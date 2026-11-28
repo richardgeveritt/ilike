@@ -185,6 +185,17 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
   this->transition_proposal_is_evaluated = another.transition_proposal_is_evaluated;
   this->prior_factors = another.prior_factors;
   this->measurement_factors = another.measurement_factors;
+  // (found with C330) the proposals whose stores a particle keeps are the
+  // copy's own kernels: SMC::make_copy copied pointers to the original's,
+  // which dangle once the original is destroyed (the copy of a model that an
+  // annealed path runs on)
+  if (this->transition_proposal != NULL)
+  {
+    std::vector<const ProposalKernel*> own = this->transition_proposal->get_proposals();
+    this->proposals_to_find_gradient_for = own;
+    if (!another.proposals_to_transform_for.empty())
+      this->proposals_to_transform_for = own;
+  }
 }
 
 SMCOutput* ParticleFilter::specific_run()
@@ -1552,6 +1563,57 @@ std::vector<std::string> ParticleFilter::state_variables(const Parameters &condi
     if (conditioned_on_parameters.find_vector(i->first) == NULL)
       names.push_back(i->first);
   return names;
+}
+
+void ParticleFilter::stored_run_terms(const Parameters &at, const SMCOutput &run,
+                                      std::vector<arma::colvec> &state, std::vector<arma::mat> &transition)
+{
+  const size_t T = run.number_of_stored_generations();
+  if (this->initialised == false)
+  {
+    this->setup(at);
+    this->initialised = true;
+  }
+  if (!this->has_backward_density())
+    Rcpp::stop("Averaging over the paths of a state-space model needs the density of its transition model.");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  VectorIndex priors(this->prior_factors);
+  VectorIndex measurements(this->measurement_factors);
+  state.assign(T, arma::colvec());
+  transition.assign((T > 0) ? T - 1 : 0, arma::mat());
+  std::vector<Particle> previous, current;
+  for (size_t t = 0; t < T; ++t)
+  {
+    const size_t time_index = this->first_index + t;
+    this->factors->set_data(time_index);
+    this->sequencer.schedule_parameters[this->index_name] = time_index;
+    this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(t)*this->update_time_step;
+    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step;
+    const size_t M = run.stored_log_weights(t).n_elem;
+    state[t].set_size(M);
+    current.clear();
+    current.reserve(M);
+    for (size_t i = 0; i < M; ++i)
+    {
+      Parameters point = run.stored_point(t, i);
+      point.merge_with_fixed(at, this->sequencer.schedule_parameters);
+      current.emplace_back(point, this->factors.get(), (const std::vector<const ProposalKernel*>*)NULL,
+                           (const std::vector<const ProposalKernel*>*)NULL);
+      double value = current.back().evaluate_likelihoods(&measurements);
+      if (t == 0)
+        value = value + current.back().evaluate_likelihoods(&priors);
+      state[t](i) = value;
+    }
+    if (t > 0)
+    {
+      arma::mat &f = transition[t - 1];
+      f.set_size(previous.size(), M);
+      for (size_t i = 0; i < previous.size(); ++i)
+        for (size_t j = 0; j < M; ++j)
+          f(i, j) = hmm->get_transition_kernel()->evaluate_kernel(current[j], previous[i]);
+    }
+    std::swap(previous, current);
+  }
 }
 
 }

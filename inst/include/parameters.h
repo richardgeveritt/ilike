@@ -201,6 +201,16 @@ public:
   size_t size() const { return this->data.size(); }
   bool empty() const { return this->data.empty(); }
   void clear() { this->data.clear(); this->index_clear(); }
+  // (conditional-smc CS4) removes the entry with this key, if any
+  void erase(const std::string &key)
+  {
+    iterator found = this->find(key);
+    if (found != this->data.end())
+    {
+      this->data.erase(found);
+      this->index_clear();
+    }
+  }
   void reserve(size_t n) { this->data.reserve(n); }
 
   iterator find(const std::string &key)
@@ -538,6 +548,8 @@ public:
    * the old one does not see the change).
    */
   void overwrite_variable(const std::string &variable, const arma::mat &value);
+  // (conditional-smc CS4) removes a variable (nothing if absent)
+  void erase_variable(const std::string &variable) { this->vector_parameters.erase(variable); this->any_parameters.erase(variable); }
 
   /**
    * @brief Gets an iterator to the beginning of vector parameters.

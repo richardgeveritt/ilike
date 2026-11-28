@@ -79,25 +79,6 @@ Parameters CompleteDataSSMFactor::conditioned_on(const Parameters &input) const
   return output;
 }
 
-arma::mat CompleteDataSSMFactor::path_of(const std::vector<const Particle*> &particles) const
-{
-  arma::mat path;
-  for (size_t t = 0; t < particles.size(); ++t)
-  {
-    const arma::mat* found = static_cast<const Parameters&>(particles[t]->parameters).find_vector(this->state_variable);
-    if (found == NULL)
-      Rcpp::stop("ssm(…, path = " + this->path_variable + "): the inner file's state is not called " + this->state_variable +
-                 " (the path takes the name of the inner state).");
-    const arma::mat &state = *found;
-    if (t == 0)
-      path.set_size(particles.size(), state.n_elem);
-    if (state.n_elem != path.n_cols)
-      Rcpp::stop("ssm(…, path = " + this->path_variable + "): the state " + this->state_variable + " changes size between times.");
-    path.row(t) = arma::rowvec(arma::vectorise(state).t());
-  }
-  return path;
-}
-
 void CompleteDataSSMFactor::check_state(const Parameters &conditioned) const
 {
   std::vector<std::string> names = this->filter->state_variables(conditioned);

@@ -137,6 +137,12 @@ public:
   double complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states);
   void set_prior_factors(const std::vector<size_t> &prior_factors_in) { this->prior_factors = prior_factors_in; }
   size_t number_of_times() const { return this->last_index - this->first_index + 1; }
+  // (U8, MHAAR-RB for SSM) the terms of the complete-data density at the
+  // parameters `at` on a stored run's points: state[t](i) = the measurement
+  // factors' log density at point i of time t (with the prior factors' at the
+  // first time); transition[t](i, j) = log f(point i at t -> point j at t + 1)
+  void stored_run_terms(const Parameters &at, const SMCOutput &run,
+                        std::vector<arma::colvec> &state, std::vector<arma::mat> &transition);
   // the variables of the state: those a draw from the initial distribution
   // gives (drawn with a generator of its own: the run's are not used)
   std::vector<std::string> state_variables(const Parameters &conditioned_on_parameters) const;

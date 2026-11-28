@@ -140,7 +140,7 @@ test_that("annealed moves: refused with an estimated factor", {
                "  move m = annealed(norm_rw(theta, 1), bridges = 2, kernel = g)", "  termination = iterations(5)", "}"), f)
   expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 1,
                            initial_values = list(list(theta = 0.9, z = 0))),
-               "annealed moves with estimated factors are not available yet", fixed = TRUE)
+               "annealed moves with estimated factors are not available. For a state-space model", fixed = TRUE)
 })
 
 test_that("annealed moves: the posterior of the Gaussian latent model, and acceptance rising with the bridges", {

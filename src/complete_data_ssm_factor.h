@@ -49,8 +49,6 @@ public:
   // the outer parameters without the path (what the filter is conditioned on)
   std::vector<Parameters> states_of(const arma::mat &path) const;
   Parameters conditioned_on(const Parameters &input) const;
-  // a path through a filter's run (one particle per time) as the outer matrix
-  arma::mat path_of(const std::vector<const Particle*> &particles) const;
 
 protected:
 

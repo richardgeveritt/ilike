@@ -64,6 +64,10 @@ public:
   // multinomially). An empty reference: an ordinary run.
   void set_reference(const std::vector<Parameters> &reference_in) { this->reference = reference_in; }
   void clear_reference() { this->reference.clear(); }
+  // (CS5) ancestor sampling (Lindsten, Jordan & Schön 2014, PGAS): at each
+  // resampling of a conditional run, particle 0's ancestor drawn by weight
+  // times the backward density to the reference's next state
+  void set_ancestor_sampling(bool ancestor_sampling_in) { this->ancestor_sampling = ancestor_sampling_in; }
   bool is_conditional() const { return !this->reference.empty(); }
   // the log density of moving from `current` (generation t) to `next`
   // (generation t + 1), for backward sampling of a stored run's path; only
@@ -72,6 +76,19 @@ public:
   virtual double log_backward_density(const Particle &next, const Particle &current) const
   {
     Rcpp::stop("Backward sampling needs the density of the algorithm's moves between generations, which this algorithm does not have.");
+  }
+  // (CS4) a variable of the caller that this algorithm's own points hold
+  // under the same name (pf(…, path = x): the inner state x; integrate u with
+  // is(…, keep = true): u): the caller's value is removed from the
+  // parameters it is given, which would otherwise fix it in every point
+  void set_hidden_variable(const std::string &variable_in) { this->hidden_variable = variable_in; }
+  const Parameters& visible(const Parameters &parameters, Parameters &storage) const
+  {
+    if (this->hidden_variable.empty() || (parameters.find_vector(this->hidden_variable) == NULL))
+      return parameters;
+    storage = parameters;
+    storage.erase_variable(this->hidden_variable);
+    return storage;
   }
   // generations kept by a run (at least all of them, for a path through a run)
   void set_lag(size_t lag_in) { this->lag = lag_in; this->lag_proposed = lag_in; }
@@ -279,7 +296,9 @@ protected:
   // (initial: the first generation, whose proposal density it caches)
   std::vector<Parameters> reference;
   void install_reference(Particles &generation, size_t t, bool initial);
-  void conditional_resample(Particles &generation);
+  std::string hidden_variable;
+  void conditional_resample(Particles &generation, size_t g);
+  bool ancestor_sampling = false;
 
   void make_copy(const SMC &another);
 

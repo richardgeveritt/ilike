@@ -63,8 +63,10 @@ void AnnealedPathKernel::refuse_estimates(const Particle &current, const Index* 
     const LikelihoodEstimator* estimator = factors->get_likelihood_estimator(*i);
     if ((estimator != NULL) && estimator->is_estimate())
       Rcpp::stop(function + "(…, bridges = K): factor " + std::to_string(*i + 1) + ", which reads the variables the move changes, "
-                 "is an estimate (e.g. a particle filter); annealed moves with estimated factors are not available yet "
-                 "(for state-space models they will be AIS with conditional SMC).");
+                 "is an estimate (e.g. a particle filter); annealed moves with estimated factors are not available. For a "
+                 "state-space model, make its path a variable with factor latent = ssm(inner, path = x) (the complete-data "
+                 "density, exact) and use move c = conditional_smc(x, particles = N, path = backward) as the kernel: "
+                 "annealed(…, kernel = c) is then AIS with conditional SMC.");
   }
 }
 

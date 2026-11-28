@@ -15,7 +15,7 @@ csmc_model = function(move, iterations = 10000, factor = "  factor latent = ssm(
   file.copy(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"), file.path(dir, "inner.ilike"))
   f = file.path(dir, "outer.ilike")
   writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(csmc_y, collapse = ", "), "] }"),
-               "model {", "  a ~ unif(0, 1)", factor, "}", "algorithm mcmc {", paste0("  move m = ", move),
+               "model {", "  a ~ unif(0, 1)", factor, "}", "algorithm mcmc {", paste0("  move m", seq_along(move), " = ", move),
                paste0("  termination = iterations(", iterations, ")"), "}"), f)
   f
 }
@@ -44,8 +44,8 @@ test_that("ssm(inner, path = x) is the complete-data density; conditional_smc re
   refused = function(f, message) expect_error(suppressMessages(ilike::compile(f)), message, fixed = TRUE)
   refused(csmc_model("conditional_smc(x)"), "particles = N, the number of particles of the conditional filter, is needed")
   refused(csmc_model("conditional_smc(x, particles = 1)"), "is a whole number of at least 2")
-  refused(csmc_model("conditional_smc(x, particles = 5, path = forward)"), "path = ancestral (the chosen particle's ancestors) or path = backward")
-  refused(csmc_model("conditional_smc(z, particles = 5)"), "no factor ssm(inner, path = z) holds the latent path z")
+  refused(csmc_model("conditional_smc(x, particles = 5, path = forward)"), "path = ancestral (the chosen particle's ancestors), path = backward (backward sampling) or path = ancestor_sampling")
+  refused(csmc_model("conditional_smc(z, particles = 5)"), "no factor ssm(inner, path = z) or pf(inner, …, path = z) holds the latent path z")
   # the path takes the inner state's name
   f = csmc_model("conditional_smc(z, particles = 5)", iterations = 5, factor = "  factor latent = ssm(inner, path = z)")
   expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
@@ -124,4 +124,119 @@ test_that("particle Gibbs gives the posterior of the transition coefficient", {
   a = o$Value[(o$ParameterName == "a") & (o$Iteration > 1000)]
   expect_equal(mean(a), m, tolerance = 0.05)
   expect_equal(sd(a), s, tolerance = 0.1)
+})
+
+# (CS5, C328) ancestor sampling (PGAS) on the ssm path, and conditional moves
+# mixed with PMMH moves on a pf(…, path = x) factor (the move replaces the
+# factor's run, so later PMMH moves compare against its estimate)
+test_that("conditional_smc: PGAS and the mixture with PMMH, refusals", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  pf_factor = "  factor latent = pf(inner, particles = 10, path = x)"
+  expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, path = ancestor_sampling)", factor = pf_factor))),
+               "path = ancestor_sampling is not available on pf(…, path = x)", fixed = TRUE)
+  f = csmc_model("conditional_smc(x, particles = 5)", iterations = 5, factor = pf_factor)
+  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                                            initial_values = list(list(a = 0.7, x = matrix(0, 5, 1))))),
+               "the conditional filter is the factor's, with 10 particles", fixed = TRUE)
+})
+
+test_that("PGAS draws from the smoothing distribution; PMMH mixed with conditional moves gives the joint posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  exact = csmc_smoother(0.7)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 3, path = ancestor_sampling)"))),
+                               results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.7, x = matrix(0, 5, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  xx = o[(o$ParameterName == "x") & (o$Iteration > 500), ]
+  expect_lt(max(abs(tapply(xx$Value, xx$Dimension, mean) - exact$mean)), 0.05)
+  v = xx$Value[xx$Dimension == 1]
+  expect_lt(cor(v[-1], v[-length(v)]), 0.5)
+  # PMMH on a with conditional moves on x: a's posterior from the Kalman filter
+  kf_loglik = function(a) {
+    m = 0; P = 1; ll = 0
+    for (t in 1:5) {
+      if (t > 1) { m = a*m; P = a^2*P + 0.5 }
+      S = P + 1; ll = ll + dnorm(csmc_y[t], m, sqrt(S), log = TRUE); K = P/S; m = m + K*(csmc_y[t] - m); P = (1 - K)*P
+    }
+    ll
+  }
+  grid = seq(0.0005, 0.9995, by = 0.001); lp = sapply(grid, kf_loglik); p = exp(lp - max(lp)); p = p/sum(p)
+  m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
+  f = csmc_model(c("metropolis(unif_rw(a, 0.3))", "conditional_smc(x, path = backward)"), iterations = 4000,
+                 factor = "  factor latent = pf(inner, particles = 10, path = x)")
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                               initial_values = list(list(a = 0.5, x = matrix(0, 5, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  a = o$Value[(o$ParameterName == "a") & (o$Iteration > 400)]
+  expect_equal(mean(a), m, tolerance = 0.08)
+  expect_equal(sd(a), s, tolerance = 0.12)
+})
+
+# (U8, C330) AIS-cSMC (Yildirim, Andrieu & Doucet, arXiv 1809.02527): the
+# annealed move on the parameter path with conditional_smc as the latent
+# kernel at each bridge; the kernel must be reversible
+test_that("AIS-cSMC: annealed with a conditional SMC kernel; non-reversible kernels refused", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  f = csmc_model(c("conditional_smc(x, particles = 5, path = ancestor_sampling)", "annealed(norm_rw(a, 0.3), bridges = 2, kernel = m1)"),
+                 iterations = 5)
+  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                                            initial_values = list(list(a = 0.5, x = matrix(0, 5, 1))))),
+               "conditional_smc with path = ancestor_sampling is not known to be reversible", fixed = TRUE)
+  skip_on_cran()
+  kf_loglik = function(a) {
+    m = 0; P = 1; ll = 0
+    for (t in 1:5) {
+      if (t > 1) { m = a*m; P = a^2*P + 0.5 }
+      S = P + 1; ll = ll + dnorm(csmc_y[t], m, sqrt(S), log = TRUE); K = P/S; m = m + K*(csmc_y[t] - m); P = (1 - K)*P
+    }
+    ll
+  }
+  grid = seq(0.0005, 0.9995, by = 0.001); lp = sapply(grid, kf_loglik); p = exp(lp - max(lp)); p = p/sum(p)
+  m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
+  f = csmc_model(c("conditional_smc(x, particles = 5, path = backward)", "annealed(unif_rw(a, 0.3), bridges = 3, kernel = m1)"),
+                 iterations = 4000)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                               initial_values = list(list(a = 0.5, x = matrix(0, 5, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  a = o$Value[(o$ParameterName == "a") & (o$Iteration > 400)]
+  expect_equal(mean(a), m, tolerance = 0.06)
+  expect_equal(sd(a), s, tolerance = 0.1)
+})
+
+# (U8, C331) MHAAR-RB and MHAAR-S for state-space models (2101.01253 §4,
+# Algorithms 7 and 8): averaged(proposal, latent = x, points = M[, paths = N])
+# on the path of ssm(inner, path = x), the acceptance ratio averaged over the
+# paths of a conditional SMC (all M^T, or N drawn by backward sampling)
+test_that("MHAAR-RB and MHAAR-S for state-space models", {
+  expect_error(suppressMessages(ilike::compile(csmc_model("averaged(unif_rw(a, 0.3), latent = x, points = 1)"))),
+               "is a whole number of at least 2", fixed = TRUE)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data { y = [1, 2] }", "model {", "  theta ~ norm(0, 3)", "  for (t in 1:2) z[t] ~ norm(theta, 1)",
+               "  for (t in 1:2) y[t] ~ norm(z[t], 1)", "}", "algorithm mcmc {",
+               "  move m = averaged(norm_rw(theta, 0.3), latent = z, points = 3, paths = 2)", "}"), f)
+  expect_error(ilike::compile(f), "averaged(…, paths = N) is for a latent path held by ssm(inner, path = z)", fixed = TRUE)
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  kf_loglik = function(a) {
+    m = 0; P = 1; ll = 0
+    for (t in 1:5) {
+      if (t > 1) { m = a*m; P = a^2*P + 0.5 }
+      S = P + 1; ll = ll + dnorm(csmc_y[t], m, sqrt(S), log = TRUE); K = P/S; m = m + K*(csmc_y[t] - m); P = (1 - K)*P
+    }
+    ll
+  }
+  grid = seq(0.0005, 0.9995, by = 0.001); lp = sapply(grid, kf_loglik); p = exp(lp - max(lp)); p = p/sum(p)
+  m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
+  for (move in c("averaged(unif_rw(a, 0.3), latent = x, points = 5)", "averaged(unif_rw(a, 0.3), latent = x, points = 5, paths = 3)")) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model(move, iterations = 6000))), results_name = "csmc_output", seed = 1,
+                                 initial_values = list(list(a = 0.5, x = matrix(0, 5, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    a = o$Value[(o$ParameterName == "a") & (o$Iteration > 500)]
+    expect_equal(mean(a), m, tolerance = 0.06)
+    expect_equal(sd(a), s, tolerance = 0.1)
+  }
 })

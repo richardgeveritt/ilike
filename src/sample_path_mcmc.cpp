@@ -1,0 +1,145 @@
+#include "sample_path_mcmc.h"
+#include "particle.h"
+#include "index.h"
+#include "smc.h"
+#include "smc_output.h"
+#include "particle_filter.h"
+#include "vector_factor_variables.h"
+#include "likelihood_estimator_output.h"
+#include "latent_candidates.h"
+
+namespace ilike
+{
+
+SamplePathMCMC::SamplePathMCMC()
+:MetropolisHastingsMCMC()
+{
+}
+
+SamplePathMCMC::SamplePathMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,
+                               const std::string &variable_in, size_t factor_in, bool backward_in)
+:MetropolisHastingsMCMC(number_of_iterations_in, proposal_in), variable(variable_in), factor(factor_in), backward(backward_in)
+{
+}
+
+SamplePathMCMC::SamplePathMCMC(MCMCTermination* termination_in, ProposalKernel* proposal_in,
+                               const std::string &variable_in, size_t factor_in, bool backward_in)
+:MetropolisHastingsMCMC(termination_in, proposal_in), variable(variable_in), factor(factor_in), backward(backward_in)
+{
+}
+
+SamplePathMCMC::~SamplePathMCMC()
+{
+}
+
+SamplePathMCMC::SamplePathMCMC(const SamplePathMCMC &another)
+:MetropolisHastingsMCMC(another), variable(another.variable), factor(another.factor), backward(another.backward)
+{
+}
+
+void SamplePathMCMC::operator=(const SamplePathMCMC &another)
+{
+  if (this == &another)
+    return;
+  MetropolisHastingsMCMC::operator=(another);
+  this->variable = another.variable;
+  this->factor = another.factor;
+  this->backward = another.backward;
+}
+
+Kernel* SamplePathMCMC::duplicate() const
+{
+  return new SamplePathMCMC(*this);
+}
+
+MCMC* SamplePathMCMC::mcmc_duplicate() const
+{
+  return new SamplePathMCMC(*this);
+}
+
+MetropolisHastingsMCMC* SamplePathMCMC::metropolis_hastings_mcmc_duplicate() const
+{
+  return new SamplePathMCMC(*this);
+}
+
+Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
+                              const Particle &particle) const
+{
+  const std::string who = "sample_path(" + this->variable + ", …)";
+  const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
+  const LikelihoodEstimatorOutput* output = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
+  const SMCOutput* run = dynamic_cast<const SMCOutput*>(output);
+  if (run == NULL)
+    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an inner algorithm to draw from "
+               "(an annealed or tempered factor is not available).");
+  const SMC* algorithm = dynamic_cast<const SMC*>(run->get_likelihood_estimator());
+  if (this->backward && ((algorithm == NULL) || !algorithm->has_backward_density()))
+    Rcpp::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
+               "built-in transition); path = ancestral does not.");
+  const ParticleFilter* filter = dynamic_cast<const ParticleFilter*>(algorithm);
+  const size_t expected = (filter != NULL) ? filter->number_of_times() : 1;
+  if (run->number_of_stored_generations() != expected)
+    Rcpp::stop(who + ": the factor's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
+               std::to_string(expected) + ".");
+  Parameters visible_storage;
+  const Parameters &conditioned = algorithm->visible(particle.parameters, visible_storage);
+  std::vector<size_t> chosen = run->select_path(rng, this->backward, conditioned);
+  // the value: a filter's path (one row per time), or one point's x
+  arma::mat value;
+  if (filter != NULL)
+    value = run->path_matrix(chosen, this->variable, who);
+  else
+  {
+    Parameters point = run->stored_point(0, chosen[0]);
+    const arma::mat* found = static_cast<const Parameters&>(point).find_vector(this->variable);
+    if (found == NULL)
+      Rcpp::stop(who + ": the inner algorithm's points have no variable " + this->variable + ".");
+    value = *found;
+  }
+  const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
+  if ((current == NULL) || (current->n_rows != value.n_rows) || (current->n_cols != value.n_cols))
+    Rcpp::stop(who + ": " + this->variable + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
+               std::to_string(value.n_cols) + " (initial_values)" + (filter != NULL ? ", one row per time" : "") + ".");
+  if (arma::approx_equal(value, *current, "absdiff", 0.0))
+  {
+    Particle same = particle;
+    same.set_acceptance(this->proposal.get(), false);
+    return same;
+  }
+  Particle moved = particle;
+  moved.parameters.overwrite_variable(this->variable, value);
+  if ((this->index != NULL) && (this->index->begin() != this->index->end()))
+    moved.evaluate_likelihoods(this->index.get());
+  LatentCandidates::remake_stores(moved);
+  moved.set_acceptance(this->proposal.get(), true);
+  this->refresh_cut_factors(moved);
+  return moved;
+}
+
+void SamplePathMCMC::move_in_place(RandomNumberGenerator &rng,
+                                   Particle &particle) const
+{
+  particle = this->move(rng, particle);
+}
+
+void SamplePathMCMC::move_in_place(RandomNumberGenerator &rng,
+                                   Particle &particle,
+                                   Particle &scratch) const
+{
+  particle = this->move(rng, particle);
+}
+
+void SamplePathMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
+                                            Particle &particle,
+                                            Particle &scratch)
+{
+  particle = this->move(rng, particle);
+}
+
+Particle SamplePathMCMC::subsample_move(RandomNumberGenerator &rng,
+                                        const Particle &particle) const
+{
+  Rcpp::stop("sample_path with subsampling is not available.");
+}
+
+}

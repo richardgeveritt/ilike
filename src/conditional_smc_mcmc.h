@@ -31,6 +31,18 @@ class CompleteDataSSMFactor;
 // onto the reference. No acceptance step; it leaves p(x | theta, y)
 // invariant, so with any moves on theta it is particle Gibbs.
 //
+// (CS5) On a factor pf(inner, particles = N, path = x) (PMMH's), the move is
+// the Gibbs update of the PMCMC extended target as a whole: the index k drawn
+// from the factor's current run (so the reference is the run's path, not x
+// as an earlier move left it), the factor's own filter run conditionally on
+// that path at the current theta, its run made the factor's current one
+// (whose estimate a later PMMH move compares against), and x drawn from it.
+// So PMMH moves on theta and conditional moves on x can be mixed in a sweep.
+// path = ancestor_sampling (PGAS, Lindsten, Jordan & Schön 2014): at each
+// resampling particle 0's ancestor drawn by weight times the transition
+// density to the reference's next state; refused on a pf factor (a partially
+// collapsed step, whose order with PMMH moves is not settled).
+//
 // Lowered as a Metropolis-Hastings move whose proposal changes nothing
 // (InvolutionProposalKernel), as involution(…) is. Its filter is a copy of
 // the factor's, made at the first move, with N particles and all its
@@ -41,10 +53,14 @@ public:
 
   ConditionalSMCMCMC();
   // factor_in: the (0-based) factor ssm(inner, path = x)
+  // particles_in 0: the factor's own number (a pf factor); ancestor_sampling_in:
+  // PGAS's forward ancestor sampling, the path then traced by the ancestors
   ConditionalSMCMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,
-                     size_t factor_in, size_t particles_in, bool backward_in);
+                     const std::string &variable_in, size_t factor_in, size_t particles_in, bool backward_in,
+                     bool ancestor_sampling_in);
   ConditionalSMCMCMC(MCMCTermination* termination_in, ProposalKernel* proposal_in,
-                     size_t factor_in, size_t particles_in, bool backward_in);
+                     const std::string &variable_in, size_t factor_in, size_t particles_in, bool backward_in,
+                     bool ancestor_sampling_in);
   virtual ~ConditionalSMCMCMC();
 
   ConditionalSMCMCMC(const ConditionalSMCMCMC &another);
@@ -65,15 +81,32 @@ public:
                               Particle &scratch);
   Particle subsample_move(RandomNumberGenerator &rng,
                           const Particle &particle) const;
+  // (U8) as the kernel of an annealed path (AIS-cSMC): conditional SMC with
+  // or without backward sampling is reversible (Chopin & Singh 2015); with
+  // ancestor sampling it is not claimed here
+  bool reversible_parts(std::string &why) const
+  {
+    if (this->ancestor_sampling)
+    {
+      why = "conditional_smc with path = ancestor_sampling is not known to be reversible; use path = backward or ancestral";
+      return false;
+    }
+    return true;
+  }
 
 protected:
 
   const CompleteDataSSMFactor* find_factor(const Particle &particle) const;
   void make_copy(const ConditionalSMCMCMC &another);
+  // (CS5) on a pf(…, path = x) factor: the factor's own filter run
+  // conditionally, its run becoming the factor's current one
+  Particle move_on_estimated_factor(RandomNumberGenerator &rng, const Particle &particle) const;
 
+  std::string variable;
   size_t factor = 0;
   size_t particles = 10;
   bool backward = false;
+  bool ancestor_sampling = false;
   // (made at the first move from the factor's filter; a run changes it)
   mutable std::unique_ptr<ParticleFilter> filter;
 };

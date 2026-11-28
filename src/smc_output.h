@@ -26,14 +26,27 @@ class SMCOutput : public LikelihoodEstimatorOutput
   
 public:
 
-  // (dev/algorithms/conditional-smc.md CS2) one path through the run's
-  // stored generations (the first to the last; all must be kept): the
-  // last generation's particle drawn by its weights, then each earlier one
-  // either its ancestor (ancestral) or drawn by its weight times the
-  // algorithm's backward density to the chosen particle (backward sampling,
-  // Godsill, Doucet & West 2004)
-  std::vector<const Particle*> select_path(RandomNumberGenerator &rng, bool backward) const;
-  size_t number_of_stored_generations() const { return this->all_particles.size(); }
+  // (dev/algorithms/conditional-smc.md CS2, CS4) one path through the run's
+  // stored generations (the first to the last; all must be kept), as the
+  // chosen particle's index at each generation: the last generation's drawn
+  // by its weights, then each earlier one either its ancestor (ancestral) or
+  // drawn by its weight times the algorithm's backward density to the
+  // chosen particle (backward sampling, Godsill, Doucet & West 2004). Works
+  // on rich and on compacted runs (a compacted run's points are rebuilt,
+  // with `conditioned` (the caller's parameters, as the algorithm saw them)
+  // for the backward density).
+  std::vector<size_t> select_path(RandomNumberGenerator &rng, bool backward, const Parameters &conditioned) const;
+  // the algorithm's own variables of particle i at stored generation g (a
+  // rich particle's parameters; a compacted point's variables, as columns)
+  Parameters stored_point(size_t g, size_t i) const;
+  // a variable along a path (one row per generation, the variable's elements in a row)
+  arma::mat path_matrix(const std::vector<size_t> &chosen, const std::string &variable, const std::string &who) const;
+  // a stored generation's (unnormalised) log weights
+  const arma::colvec& stored_log_weights(size_t g) const
+  {
+    return this->compacted ? this->compact_generations[g].unnormalised_log_weights : this->all_particles[g].unnormalised_log_weights;
+  }
+  size_t number_of_stored_generations() const { return this->compacted ? this->compact_generations.size() : this->all_particles.size(); }
   
   SMCOutput();
   virtual ~SMCOutput();

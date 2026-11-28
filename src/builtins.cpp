@@ -1066,7 +1066,9 @@ static std::vector<Builtin> make_registry()
                    optional("exchange_max", T::Integer, RecipeValue(), "SMC^2: the largest number of particles after an exchange").at_least(1.0),
                    // (dev/plan.md 3.22 U9 R3c, C307) set by correlated = crank_nicolson(sd = s)
                    optional("correlated", T::Logical, RecipeValue(false), "MCMC: correlated estimates (correlated = crank_nicolson(sd = s))"),
-                   optional("crank_nicolson_sd", T::Real, RecipeValue(), "MCMC: the Crank-Nicolson step on the filter's standard normals").at_least(0.0)};
+                   optional("crank_nicolson_sd", T::Real, RecipeValue(), "MCMC: the Crank-Nicolson step on the filter's standard normals").at_least(0.0),
+                   // (dev/algorithms/conditional-smc.md CS4) set by path = x
+                   optional("path", T::String, RecipeValue(), "MCMC: the variable sample_path(x) draws from the filter's current run (the inner state; all generations kept)")};
     table.push_back(b);
 
     // (dev/algorithms/conditional-smc.md CS2) factor latent = ssm(inner,
@@ -1085,7 +1087,9 @@ static std::vector<Builtin> make_registry()
     b.arguments = {required("model", T::String, "the variable integrated out"),
                    required("points", T::Integer, "the number of importance points").at_least(1.0),
                    parallel(),
-                   optional("grain_size", T::Integer, RecipeValue(100000.0), "points per parallel task").at_least(0.0)};
+                   optional("grain_size", T::Integer, RecipeValue(100000.0), "points per parallel task").at_least(0.0),
+                   // (dev/algorithms/conditional-smc.md CS4) GIMH's draws of u: sample_path(u)
+                   optional("keep", T::Logical, RecipeValue(false), "MCMC: keep the points, so that sample_path(u) can draw u from them")};
     table.push_back(b);
 
     // integrate u with smc(particles = N, move = …, sequence = …) (dev/plan.md

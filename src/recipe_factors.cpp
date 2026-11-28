@@ -1013,6 +1013,21 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // threads for an inner particle filter with parallel = TRUE
               if (model.contains("number_of_threads"))
                 inner_pf->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
+              // (dev/algorithms/conditional-smc.md CS4) path = x: every
+              // generation of each run kept (compacted), for sample_path(x)
+              if (llhd_details["parameters"].contains("path"))
+              {
+                const std::string path = llhd_details["parameters"]["path"].as_string();
+                if (factor_plan.data_tempered)
+                {
+                  delete inner_pf;
+                  stop("pf(…, path = " + path + "): a filter taking its observations in one at a time (SMC^2) keeps no whole run to draw a path from.");
+                }
+                inner_pf->check_conditional_run("pf(…, path = " + path + ")");
+                // (kept compacted, as numbers: points, weights, ancestors)
+                inner_pf->set_lag(inner_pf->number_of_times() + 1);
+                inner_pf->set_hidden_variable(path);
+              }
               new_likelihood_estimator = inner_pf;
             } else if (iequals(llhd_type, "ssm")) {
               // (dev/algorithms/conditional-smc.md CS2) the complete-data
@@ -1048,11 +1063,25 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               size_t number_of_points = is_params[0];
               bool parallel = is_params[1];
               size_t grain_size = is_params[2];
-              new_likelihood_estimator = get_importance_sampler(
+              ImportanceSampler *inner_is = get_importance_sampler(
                   rng_in, data_in, llhd_model, model_parameters, algorithm_parameters,
                   number_of_points, parallel, grain_size, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators, &nested);
+              // (dev/algorithms/conditional-smc.md CS4) keep = true: the
+              // points kept whole, for sample_path(u)
+              if (bool(is_params[3]))
+              {
+                if (!nested.types.empty())
+                {
+                  delete inner_is;
+                  stop("integrate … with is(…, keep = true): with an outer SMC sequence that changes the factor, sample_path is not available.");
+                }
+                inner_is->set_lag(1);
+                inner_is->set_force_rich_generations(true);
+                inner_is->set_hidden_variable(llhd_details["model_file"].as_string());
+              }
+              new_likelihood_estimator = inner_is;
             } else if (iequals(llhd_type, "smc")) {
               // integrate u with smc(particles = N, move = …, sequence = …)
               // (dev/plan.md 3.21, (c1)): an SMC sampler with MCMC moves over

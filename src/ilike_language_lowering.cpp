@@ -7168,14 +7168,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         parameters.push_back(RecipeValue(sd), "crank_nicolson_sd");
         continue;
       }
-      if ((type == "ssm") && (key == "path"))
+      if (((type == "ssm") || (type == "pf")) && (key == "path"))
       {
         // (dev/algorithms/conditional-smc.md CS2) the outer variable holding
         // the latent path (named as the inner file's state)
         const RecipeValue &path = arguments[k];
         if ((kind_of(path) != "name") || !path["namespace"].as_string().empty() || this->data_names.count(path["name"].as_string()) ||
             this->constant_names.count(path["name"].as_string()))
-          this->error(path, "ssm(inner, path = x): x, the parameter holding the latent path (named as the inner file's state), is a name.");
+          this->error(path, type + "(inner, path = x): x, the parameter holding the latent path (named as the inner file's state), is a name.");
         parameters.push_back(RecipeValue(path["name"].as_string()), "path");
         continue;
       }
@@ -9205,7 +9205,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   Move lower_averaged(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"proposal", "latent", "points", "refresh", "factors", "cut_factors", "adapt", "transform"}, 1);
+    this->allow_only(call, arguments, {"proposal", "latent", "points", "refresh", "paths", "factors", "cut_factors", "adapt", "transform"}, 1);
     RecipeValue proposal = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("proposal") ? arguments.named["proposal"] : RecipeValue());
     if (proposal.is_null())
@@ -9217,12 +9217,28 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     this->moved_variables(proposal, moved);
     if (moved.count(z))
       this->error(proposal, "averaged(…, latent = " + z + "): the proposal changes " + z + ", which the move takes along itself; propose the other parameters.");
+    // (U8, 2101.01253 §4) z the path of a factor ssm(inner, path = z):
+    // MHAAR-RB for state-space models, averaging over a conditional SMC's paths
+    size_t path_factor = 0;
+    for (size_t n = 0; n < this->factor_entries.size(); ++n)
+    {
+      const RecipeValue &entry = this->factor_entries[n];
+      if (!entry.is_list() || !entry.contains("algorithmic_likelihood"))
+        continue;
+      const RecipeValue &node = entry["algorithmic_likelihood"];
+      if (node.contains("type") && (node["type"].as_string() == "ssm") && node.contains("parameters") &&
+          node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == z))
+        path_factor = n + 1;
+    }
     double points = 2.0;
     if (arguments.has("points"))
     {
       arma::mat number;
-      if (!this->numeric(arguments.named["points"], number) || (number.n_elem != 1) || (number(0) < 2.0) || (number(0) != std::floor(number(0))))
-        this->error(arguments.named["points"], "averaged(…, points = M): M, the number of candidates for each element (the current one and M - 1 draws), is a whole number of at least 2.");
+      if (!this->numeric(arguments.named["points"], number) || (number.n_elem != 1) || (number(0) < 2.0) ||
+          (number(0) != std::floor(number(0))))
+        this->error(arguments.named["points"], (path_factor != 0)
+                    ? "averaged(…, points = M): M, the number of particles of the conditional SMC (the current path and M - 1 others), is a whole number of at least 2."
+                    : "averaged(…, points = M): M, the number of candidates for each element (the current one and M - 1 draws), is a whole number of at least 2.");
       points = number(0);
     }
     bool refresh = true;
@@ -9233,6 +9249,33 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         this->error(r, "averaged(…, refresh = true | false): whether a rejection refreshes the latent variable among the candidates.");
       refresh = r["value"].as_bool();
     }
+    if (path_factor != 0)
+    {
+      std::string proposal_type = ((kind_of(proposal) == "call") && !this->is_function_value(proposal)) ? this->builtin_name(proposal) : "";
+      bool symmetric = !proposal_type.empty() && role_exists(proposal_type, BuiltinRole::MProposal);
+      RecipeValue outer = RecipeValue::list();
+      outer.push_back(proposal, "");
+      for (const char *key : {"factors", "cut_factors", "adapt", "transform"})
+        if (arguments.has(key))
+          outer.push_back(arguments.named[key], key);
+      Move move = this->lower_move(statement, name, call_with(call, symmetric ? "metropolis" : "metropolis_hastings", outer));
+      RecipeValue settings = RecipeValue::list();
+      settings.push_back(RecipeValue(z), "variable");
+      settings.push_back(RecipeValue(points), "points");
+      settings.push_back(RecipeValue(refresh), "refresh");
+      settings.push_back(RecipeValue(double(path_factor)), "path_factor");
+      if (arguments.has("paths"))
+      {
+        arma::mat number;
+        if (!this->numeric(arguments.named["paths"], number) || (number.n_elem != 1) || (number(0) < 1.0) || (number(0) != std::floor(number(0))))
+          this->error(arguments.named["paths"], "averaged(…, paths = N): N, the number of paths drawn by backward sampling (MHAAR-S), is a whole number of at least 1.");
+        settings.push_back(RecipeValue(number(0)), "paths");
+      }
+      move.entry.push_back(settings, "averaged");
+      return move;
+    }
+    if (arguments.has("paths"))
+      this->error(arguments.named["paths"], "averaged(…, paths = N) is for a latent path held by ssm(inner, path = " + z + ") (MHAAR-S).");
     // the factors reading z, and the one holding its statement
     std::vector<double> latent_factors, own_factors;
     {
@@ -9359,32 +9402,138 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       this->error(call, "conditional_smc(x, particles = N): x, the latent path the move draws again, is missing (a name).");
     const std::string x = variable["name"].as_string();
     const std::string who = "conditional_smc(" + x + ", …)";
-    // the factor ssm(inner, path = x)
+    // the factor ssm(inner, path = x), or (CS5) pf(inner, …, path = x)
     size_t factor = 0;
+    bool estimated = false;
     for (size_t n = 0; n < this->factor_entries.size(); ++n)
     {
       const RecipeValue &entry = this->factor_entries[n];
       if (!entry.is_list() || !entry.contains("algorithmic_likelihood"))
         continue;
       const RecipeValue &node = entry["algorithmic_likelihood"];
-      if (node.contains("type") && (node["type"].as_string() == "ssm") && node.contains("parameters") &&
+      const std::string type = node.contains("type") ? node["type"].as_string() : std::string();
+      if (((type == "ssm") || (type == "pf")) && node.contains("parameters") &&
           node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == x))
       {
         if (factor != 0)
-          this->error(call, who + ": two factors ssm(…, path = " + x + ").");
+          this->error(call, who + ": two factors hold the path " + x + ".");
         factor = n + 1;
+        estimated = (type == "pf");
       }
     }
     if (factor == 0)
-      this->error(variable, who + ": no factor ssm(inner, path = " + x + ") holds the latent path " + x + ".");
-    if (!arguments.has("particles"))
+      this->error(variable, who + ": no factor ssm(inner, path = " + x + ") or pf(inner, …, path = " + x + ") holds the latent path " + x + ".");
+    if (!arguments.has("particles") && !estimated)
       this->error(call, who + ": particles = N, the number of particles of the conditional filter, is needed.");
-    double particles = 2.0;
+    double particles = 0.0;
+    if (arguments.has("particles"))
     {
       arma::mat number;
       if (!this->numeric(arguments.named["particles"], number) || (number.n_elem != 1) || (number(0) < 2.0) || (number(0) != std::floor(number(0))))
         this->error(arguments.named["particles"], who + ": particles = N is a whole number of at least 2 (the reference path and N - 1 others).");
       particles = number(0);
+    }
+    bool backward = false, ancestor_sampling = false;
+    if (arguments.has("path"))
+    {
+      const RecipeValue &path = arguments.named["path"];
+      const std::string value = ((kind_of(path) == "name") && path["namespace"].as_string().empty()) ? path["name"].as_string()
+                              : ((kind_of(path) == "string") ? path["value"].as_string() : std::string());
+      if ((value != "ancestral") && (value != "backward") && (value != "ancestor_sampling"))
+        this->error(path, who + ": path = ancestral (the chosen particle's ancestors), path = backward (backward sampling) or "
+                          "path = ancestor_sampling (PGAS).");
+      backward = (value == "backward");
+      ancestor_sampling = (value == "ancestor_sampling");
+      if (ancestor_sampling && estimated)
+        this->error(path, who + ": path = ancestor_sampling is not available on pf(…, path = " + x + ") (ancestor sampling is a partially "
+                          "collapsed step, whose order with the PMMH moves is not settled): use path = ancestral or backward.");
+    }
+    RecipeValue settings = RecipeValue::list();
+    settings.push_back(RecipeValue(x), "variable");
+    settings.push_back(RecipeValue(double(factor)), "factor");
+    settings.push_back(RecipeValue(particles), "particles");
+    settings.push_back(RecipeValue(backward), "backward");
+    settings.push_back(RecipeValue(ancestor_sampling), "ancestor_sampling");
+    Move move;
+    move.name = name;
+    move.prefix = "mh";
+    move.code = 1;
+    RecipeValue entry = RecipeValue::list();
+    entry.push_back(settings, "conditional_smc");
+    if (estimated)
+    {
+      // (the factor's run is replaced by the move, not evaluated again: only
+      // other factors reading x are)
+      std::vector<size_t> numbers;
+      for (size_t n = 1; n <= this->factor_entries.size(); ++n)
+      {
+        auto found = this->generated_factor_reads.find(n);
+        if ((n != factor) && (found != this->generated_factor_reads.end()) && found->second.count(x))
+          numbers.push_back(n);
+      }
+      entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
+    }
+    else
+    {
+      std::vector<size_t> numbers = this->automatic_factor_index(x);
+      if (!numbers.empty())
+        entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
+    }
+    move.entry = entry;
+    return move;
+  }
+
+  // (dev/algorithms/conditional-smc.md CS4) move m = sample_path(x, path =
+  // ancestral | backward): x drawn from the current run of the factor that
+  // keeps it — pf(inner, …, path = x) (a path: one row per time) or integrate
+  // x with is(…, keep = true) (one of the points) — by the run's final
+  // weights, and back through the ancestors or by backward sampling: the
+  // Gibbs draw of the index k on the extended target of PMMH or GIMH
+  // (property 4). Always accepted; placed after the moves on the parameters.
+  Move lower_sample_path(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
+  {
+    Arguments arguments = this->split_arguments(call);
+    this->allow_only(call, arguments, {"variable", "path"}, 1);
+    RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
+                         : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
+    if (variable.is_null() || (kind_of(variable) != "name") || !variable["namespace"].as_string().empty())
+      this->error(call, "sample_path(x): x, the variable drawn from a factor's current run, is missing (a name).");
+    const std::string x = variable["name"].as_string();
+    const std::string who = "sample_path(" + x + ", …)";
+    size_t factor = 0;
+    if (this->integrated_variables.count(x))
+    {
+      const RecipeValue &method = this->integrations[0].method;
+      bool keep = false;
+      const RecipeValue &settings = method["arguments"];
+      std::vector<std::string> keys = settings.names();
+      for (size_t k = 0; k < settings.size(); ++k)
+        if ((k < keys.size()) && (keys[k] == "keep") && (kind_of(settings[k]) == "logical"))
+          keep = settings[k]["value"].as_bool();
+      const std::string function = method["function"].as_string();
+      if (((function != "is") && (function != "abc")) || !keep)
+        this->error(variable, who + ": " + x + " is integrated out without its points kept: integrate " + x + " with is(points = N, keep = true).");
+      factor = this->factor_numbers.at(x);
+    }
+    else
+    {
+      for (size_t n = 0; n < this->factor_entries.size(); ++n)
+      {
+        const RecipeValue &entry = this->factor_entries[n];
+        if (!entry.is_list() || !entry.contains("algorithmic_likelihood"))
+          continue;
+        const RecipeValue &node = entry["algorithmic_likelihood"];
+        if (node.contains("type") && (node["type"].as_string() == "pf") && node.contains("parameters") &&
+            node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == x))
+        {
+          if (factor != 0)
+            this->error(call, who + ": two factors pf(…, path = " + x + ").");
+          factor = n + 1;
+        }
+      }
+      if (factor == 0)
+        this->error(variable, who + ": no factor keeps a run to draw " + x + " from: pf(inner, particles = N, path = " + x +
+                              "), or integrate " + x + " with is(points = N, keep = true).");
     }
     bool backward = false;
     if (arguments.has("path"))
@@ -9399,17 +9548,23 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     RecipeValue settings = RecipeValue::list();
     settings.push_back(RecipeValue(x), "variable");
     settings.push_back(RecipeValue(double(factor)), "factor");
-    settings.push_back(RecipeValue(particles), "particles");
     settings.push_back(RecipeValue(backward), "backward");
+    // the factors reading x other than the one it comes from (none, usually):
+    // never the source, whose estimate the move must not draw again
+    std::vector<size_t> numbers;
+    for (size_t n = 1; n <= this->factor_entries.size(); ++n)
+    {
+      auto found = this->generated_factor_reads.find(n);
+      if ((n != factor) && (found != this->generated_factor_reads.end()) && found->second.count(x))
+        numbers.push_back(n);
+    }
     Move move;
     move.name = name;
     move.prefix = "mh";
     move.code = 1;
     RecipeValue entry = RecipeValue::list();
-    entry.push_back(settings, "conditional_smc");
-    std::vector<size_t> numbers = this->automatic_factor_index(x);
-    if (!numbers.empty())
-      entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
+    entry.push_back(settings, "sample_path");
+    entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
     move.entry = entry;
     return move;
   }
@@ -9509,6 +9664,10 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
 
   Move lower_move(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
+    // (dev/algorithms/conditional-smc.md CS4) sample_path(u) draws a variable
+    // integrated out (with keep = true) from the inner sampler's points
+    if ((kind_of(call) == "call") && (call["function"].as_string() == "sample_path") && call["namespace"].as_string().empty())
+      return this->lower_sample_path(statement, name, call);
     // (dev/plan.md 3.21, step (b)) a variable integrated out is not a
     // parameter of the outer algorithm
     if (!this->integrated_variables.empty() && !this->lowering_inner_algorithm)
@@ -9620,7 +9779,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       {"independent_mh", {"imh", 2}}, {"unadjusted", {"unadjusted", 4}}};
     if (kind_of(call) != "call" || !kinds.count(call["function"].as_string()))
       this->error(statement["value"], "a move is metropolis(…), metropolis_hastings(…), independent_mh(…), unadjusted(…), "
-                  "nuts(…), slice(…), exchange(…), involution(…), conditional_is(…), conditional_smc(…) or gibbs(…).");
+                  "nuts(…), slice(…), exchange(…), involution(…), conditional_is(…), conditional_smc(…), sample_path(…) or gibbs(…).");
     std::string kind = call["function"].as_string();
     Move move;
     move.name = name;

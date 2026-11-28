@@ -64,6 +64,8 @@ public:
                               Particle &scratch);
   Particle subsample_move(RandomNumberGenerator &rng,
                           const Particle &particle) const;
+  // (iterated conditional importance sampling is reversible: Andrieu, Lee & Vihola 2018)
+  bool reversible_parts(std::string &why) const { return true; }
 
 protected:
 

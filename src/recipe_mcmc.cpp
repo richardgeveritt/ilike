@@ -2,6 +2,8 @@
 #include "slice_mcmc.h"
 #include "conditional_importance_mcmc.h"
 #include "conditional_smc_mcmc.h"
+#include "sample_path_mcmc.h"
+#include "averaged_path_step.h"
 #include "ratio_estimating_mcmc.h"
 #include "ratio_estimating_mh_mcmc.h"
 #include "involution_proposal_kernel.h"
@@ -699,8 +701,13 @@ void attach_smc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_in
 }
 
 // (dev/plan.md 3.22 U5b, C312) MHAAR-RB's step from its settings
-static AveragedLatentStep* read_averaged_step(const RecipeValue &averaged)
+static RatioStep* read_averaged_step(const RecipeValue &averaged)
 {
+  // (U8) the latent variable is the path of an ssm(…, path = z) factor: MHAAR-RB for SSM
+  if (averaged.contains("path_factor"))
+    return new AveragedPathStep(averaged["variable"].as_string(), size_t(averaged["path_factor"].as_double()) - 1,
+                                size_t(averaged["points"].as_double()), averaged["refresh"].as_bool(),
+                                averaged.contains("paths") ? size_t(averaged["paths"].as_double()) : size_t(0));
   std::vector<double> latent = averaged["latent_factors"], own = averaged["own_factors"];
   std::vector<size_t> latent_factors, own_factors;
   for (double f : latent) latent_factors.push_back(size_t(f) - 1);
@@ -918,19 +925,40 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
         simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
       } else if (((*i) == 1) && model.contains("mh_proposal") &&
                  model["mh_proposal"][simulate_mh_proposal_index].is_list() &&
+                 model["mh_proposal"][simulate_mh_proposal_index].contains("sample_path")) {
+        // (dev/algorithms/conditional-smc.md CS4) a latent variable drawn
+        // from a factor's current run: the Gibbs draw of k in PMMH or GIMH
+        RecipeValue info = model["mh_proposal"][simulate_mh_proposal_index];
+        RecipeValue settings = info["sample_path"];
+        const std::string variable = settings["variable"].as_string();
+        const size_t factor = size_t(settings["factor"].as_double()) - 1;
+        const bool backward = settings["backward"].as_bool();
+        InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
+        if (several)
+          mcmc = new SamplePathMCMC(1, kernel, variable, factor, backward);
+        else
+          mcmc = new SamplePathMCMC(termination_method, kernel, variable, factor, backward);
+        move_factors.push_back(set_move_factor_indices(
+            mcmc, info, "mh", full_index,
+            check_factor_index, simulate_mh_proposal_index + 1, appended));
+        simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
+      } else if (((*i) == 1) && model.contains("mh_proposal") &&
+                 model["mh_proposal"][simulate_mh_proposal_index].is_list() &&
                  model["mh_proposal"][simulate_mh_proposal_index].contains("conditional_smc")) {
         // (dev/algorithms/conditional-smc.md CS2) conditional SMC on a
         // state-space model's latent path: particle Gibbs's x-step
         RecipeValue info = model["mh_proposal"][simulate_mh_proposal_index];
         RecipeValue settings = info["conditional_smc"];
+        const std::string variable = settings["variable"].as_string();
         const size_t factor = size_t(settings["factor"].as_double()) - 1;
         const size_t particles = size_t(settings["particles"].as_double());
         const bool backward = settings["backward"].as_bool();
+        const bool ancestor_sampling = settings["ancestor_sampling"].as_bool();
         InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
         if (several)
-          mcmc = new ConditionalSMCMCMC(1, kernel, factor, particles, backward);
+          mcmc = new ConditionalSMCMCMC(1, kernel, variable, factor, particles, backward, ancestor_sampling);
         else
-          mcmc = new ConditionalSMCMCMC(termination_method, kernel, factor, particles, backward);
+          mcmc = new ConditionalSMCMCMC(termination_method, kernel, variable, factor, particles, backward, ancestor_sampling);
         move_factors.push_back(set_move_factor_indices(
             mcmc, info, "mh", full_index,
             check_factor_index, simulate_mh_proposal_index + 1, appended));
@@ -1023,7 +1051,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
             mcmc = bd_move;
           } else if (proposal_infos[simulate_mh_proposal_index].contains("averaged")) {
             // (U5b) MHAAR-RB with a proposal that is not symmetric
-            AveragedLatentStep *step = read_averaged_step(proposal_infos[simulate_mh_proposal_index]["averaged"]);
+            RatioStep *step = read_averaged_step(proposal_infos[simulate_mh_proposal_index]["averaged"]);
             mcmc = (several) ? new RatioEstimatingMHMCMC(1, proposal, step)
                                               : new RatioEstimatingMHMCMC(termination_method, proposal, step);
           } else if (proposal_infos[simulate_mh_proposal_index].contains("annealed")) {
@@ -1244,7 +1272,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
 
           if (proposal_infos[simulate_m_proposal_index].contains("averaged")) {
             // (dev/plan.md 3.22 U5b) MHAAR-RB: a state step of the ratio-estimating move
-            AveragedLatentStep *step = read_averaged_step(proposal_infos[simulate_m_proposal_index]["averaged"]);
+            RatioStep *step = read_averaged_step(proposal_infos[simulate_m_proposal_index]["averaged"]);
             mcmc = (several) ? new RatioEstimatingMCMC(1, proposal, step)
                                               : new RatioEstimatingMCMC(termination_method, proposal, step);
           } else if (proposal_infos[simulate_m_proposal_index].contains("annealed")) {

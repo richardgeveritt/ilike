@@ -18,14 +18,18 @@ ConditionalSMCMCMC::ConditionalSMCMCMC()
 }
 
 ConditionalSMCMCMC::ConditionalSMCMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,
-                                       size_t factor_in, size_t particles_in, bool backward_in)
-:MetropolisHastingsMCMC(number_of_iterations_in, proposal_in), factor(factor_in), particles(particles_in), backward(backward_in)
+                                       const std::string &variable_in, size_t factor_in, size_t particles_in, bool backward_in,
+                                       bool ancestor_sampling_in)
+:MetropolisHastingsMCMC(number_of_iterations_in, proposal_in), variable(variable_in), factor(factor_in), particles(particles_in),
+ backward(backward_in), ancestor_sampling(ancestor_sampling_in)
 {
 }
 
 ConditionalSMCMCMC::ConditionalSMCMCMC(MCMCTermination* termination_in, ProposalKernel* proposal_in,
-                                       size_t factor_in, size_t particles_in, bool backward_in)
-:MetropolisHastingsMCMC(termination_in, proposal_in), factor(factor_in), particles(particles_in), backward(backward_in)
+                                       const std::string &variable_in, size_t factor_in, size_t particles_in, bool backward_in,
+                                       bool ancestor_sampling_in)
+:MetropolisHastingsMCMC(termination_in, proposal_in), variable(variable_in), factor(factor_in), particles(particles_in),
+ backward(backward_in), ancestor_sampling(ancestor_sampling_in)
 {
 }
 
@@ -49,9 +53,11 @@ void ConditionalSMCMCMC::operator=(const ConditionalSMCMCMC &another)
 
 void ConditionalSMCMCMC::make_copy(const ConditionalSMCMCMC &another)
 {
+  this->variable = another.variable;
   this->factor = another.factor;
   this->particles = another.particles;
   this->backward = another.backward;
+  this->ancestor_sampling = another.ancestor_sampling;
   if (another.filter != NULL)
     this->filter.reset(static_cast<ParticleFilter*>(another.filter->smc_duplicate()));
   else
@@ -100,6 +106,12 @@ struct ReferenceGuard
 Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
                                   const Particle &particle) const
 {
+  {
+    const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
+    const LikelihoodEstimatorOutput* output = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
+    if (dynamic_cast<const SMCOutput*>(output) != NULL)
+      return this->move_on_estimated_factor(rng, particle);
+  }
   const CompleteDataSSMFactor* ssm = this->find_factor(particle);
   const std::string who = "conditional_smc(" + ssm->get_path_variable() + ", …)";
   if (this->filter == NULL)
@@ -109,18 +121,20 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
     this->filter->set_number_of_particles(this->particles);
     this->filter->set_compact_stored_output(false);
     this->filter->set_lag(this->filter->number_of_times() + 1);
-    if (this->backward && !this->filter->has_backward_density())
-      Rcpp::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
-                 "built-in transition); path = ancestral does not.");
+    if ((this->backward || this->ancestor_sampling) && !this->filter->has_backward_density())
+      Rcpp::stop(who + ": path = backward and path = ancestor_sampling need the density of the transition model "
+                 "(evaluate_log_transition_model, or a built-in transition); path = ancestral does not.");
+    this->filter->set_ancestor_sampling(this->ancestor_sampling);
   }
   const arma::mat &current = static_cast<const Parameters&>(particle.parameters)[ssm->get_path_variable()];
   this->filter->set_reference(ssm->states_of(current));
   ReferenceGuard guard{this->filter.get()};
-  std::unique_ptr<SMCOutput> run(this->filter->run(ssm->conditioned_on(particle.parameters)));
+  const Parameters conditioned = ssm->conditioned_on(particle.parameters);
+  std::unique_ptr<SMCOutput> run(this->filter->run(conditioned));
   if (run->number_of_stored_generations() != this->filter->number_of_times())
     Rcpp::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(this->filter->number_of_times()) + ".");
-  arma::mat path = ssm->path_of(run->select_path(rng, this->backward));
+  arma::mat path = run->path_matrix(run->select_path(rng, this->backward, conditioned), ssm->get_state_variable(), who);
   if ((path.n_rows != current.n_rows) || (path.n_cols != current.n_cols))
     Rcpp::stop(who + ": the filter's state has " + std::to_string(path.n_cols) + " elements, while " + ssm->get_path_variable() +
                " has " + std::to_string(current.n_cols) + " columns.");
@@ -133,6 +147,72 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
   Particle moved = particle;
   moved.parameters.overwrite_variable(ssm->get_path_variable(), path);
   moved.evaluate_likelihoods(this->index.get());
+  LatentCandidates::remake_stores(moved);
+  moved.set_acceptance(this->proposal.get(), true);
+  this->refresh_cut_factors(moved);
+  return moved;
+}
+
+// (CS5) the PMCMC update on a pf(…, path = x) factor
+Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng, const Particle &particle) const
+{
+  const std::string who = "conditional_smc(" + this->variable + ", …)";
+  if (this->ancestor_sampling)
+    Rcpp::stop(who + ": path = ancestor_sampling is not available on pf(…, path = " + this->variable + "), whose run the move "
+               "makes the factor's current one (ancestor sampling is a partially collapsed step; its order with the PMMH moves "
+               "is not settled). Use path = ancestral or path = backward.");
+  Particle moved = particle;
+  VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(moved.factor_variables.get());
+  SMCOutput* current = dynamic_cast<SMCOutput*>(factor_variables->get_output(this->factor));
+  ParticleFilter* filter = dynamic_cast<ParticleFilter*>(current->get_likelihood_estimator());
+  if (filter == NULL)
+    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " is not pf(inner, …, path = " + this->variable + ") or ssm(inner, path = " +
+               this->variable + ").");
+  filter->check_conditional_run(who);
+  if ((this->particles != 0) && (this->particles != filter->get_number_of_particles()))
+    Rcpp::stop(who + ": on pf(…, path = " + this->variable + ") the conditional filter is the factor's, with " +
+               std::to_string(filter->get_number_of_particles()) + " particles (leave particles out, or give that number).");
+  if (this->backward && !filter->has_backward_density())
+    Rcpp::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
+               "built-in transition); path = ancestral does not.");
+  const size_t T = filter->number_of_times();
+  if (current->number_of_stored_generations() != T)
+    Rcpp::stop(who + ": the factor's run kept " + std::to_string(current->number_of_stored_generations()) + " generations, not " +
+               std::to_string(T) + ".");
+  // k given the current run (the reference: a path of that run), by its ancestors
+  Parameters visible_storage;
+  const Parameters &conditioned = filter->visible(moved.parameters, visible_storage);
+  std::vector<size_t> reference_indices = current->select_path(rng, false, conditioned);
+  std::vector<Parameters> reference(T);
+  for (size_t t = 0; t < T; ++t)
+  {
+    Parameters point = current->stored_point(t, reference_indices[t]);
+    const arma::mat* state = static_cast<const Parameters&>(point).find_vector(this->variable);
+    if (state == NULL)
+      Rcpp::stop(who + ": the inner file's state is not called " + this->variable + " (the path takes the name of the inner state).");
+    reference[t][this->variable] = *state;
+  }
+  // the factor's filter run conditionally at the current parameters
+  filter->set_reference(reference);
+  std::unique_ptr<SMCOutput> run;
+  {
+    ReferenceGuard guard{filter};
+    run.reset(filter->run(conditioned));
+  }
+  run->write_to_file_flag = false;
+  if (run->number_of_stored_generations() != T)
+    Rcpp::stop(who + ": the conditional run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
+               std::to_string(T) + ".");
+  arma::mat path = run->path_matrix(run->select_path(rng, this->backward, conditioned), this->variable, who);
+  const arma::mat* x = static_cast<const Parameters&>(moved.parameters).find_vector(this->variable);
+  if ((x == NULL) || (x->n_rows != path.n_rows) || (x->n_cols != path.n_cols))
+    Rcpp::stop(who + ": " + this->variable + " needs an initial value of " + std::to_string(path.n_rows) + " x " +
+               std::to_string(path.n_cols) + " (initial_values), one row per time.");
+  // the run is now the factor's current one (and its estimate the current estimate)
+  factor_variables->put_back_output(this->factor, std::unique_ptr<LikelihoodEstimatorOutput>(run.release()));
+  moved.parameters.overwrite_variable(this->variable, path);
+  if ((this->index != NULL) && (this->index->begin() != this->index->end()))
+    moved.evaluate_likelihoods(this->index.get());
   LatentCandidates::remake_stores(moved);
   moved.set_acceptance(this->proposal.get(), true);
   this->refresh_cut_factors(moved);

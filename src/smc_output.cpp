@@ -139,15 +139,19 @@ void SMCOutput::evaluate_smcadaptive_part_given_smcfixed()
   }
 }
 
-void SMCOutput::simulate(const Parameters &parameters)
+void SMCOutput::simulate(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->estimator->simulate_smc(this, parameters);
 }
 
 // (dev/plan.md 3.21) a proposed particle's run, deferred to evaluation when
 // the estimator allows it
-void SMCOutput::simulate_when_needed(const Parameters &parameters)
+void SMCOutput::simulate_when_needed(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   if (this->estimator->crank_nicolson_sd > 0.0)
   {
     // (C307) a new u, unless carry_over_from gives the current one
@@ -241,21 +245,27 @@ void SMCOutput::carry_over_from(const LikelihoodEstimatorOutput &previous,
 
 // (dev/plan.md 3.21 (c2)) the caller's move stage: the estimator takes the
 // random part of its step at the caller's current target
-void SMCOutput::advance_at_caller_target(const Parameters &parameters)
+void SMCOutput::advance_at_caller_target(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->estimator->advance_at_caller_target_smc(this, parameters);
 }
 
-void SMCOutput::run_if_pending(const Parameters &parameters)
+void SMCOutput::run_if_pending(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   if (!this->pending)
     return;
   this->pending = false;
   this->estimator->simulate_smc(this, parameters);
 }
 
-double SMCOutput::evaluate_with_threshold(const Parameters &parameters, double threshold, bool &below)
+double SMCOutput::evaluate_with_threshold(const Parameters &given_parameters, double threshold, bool &below)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   below = false;
   if (!this->pending)
     return this->evaluate(parameters);
@@ -263,8 +273,10 @@ double SMCOutput::evaluate_with_threshold(const Parameters &parameters, double t
   return this->estimator->run_with_threshold(this, parameters, threshold, below);
 }
 
-void SMCOutput::evaluate_smcfixed_part(const Parameters &parameters)
+void SMCOutput::evaluate_smcfixed_part(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->run_if_pending(parameters);
   if (this->estimator->smcfixed_flag)
   {
@@ -276,8 +288,10 @@ void SMCOutput::evaluate_smcfixed_part(const Parameters &parameters)
   }
 }
 
-void SMCOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
+void SMCOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->run_if_pending(parameters);
   if (!this->estimator->smcfixed_flag)
   {
@@ -310,13 +324,17 @@ void SMCOutput::subsample_evaluate_smcadaptive_part_given_smcfixed()
   }
 }
 
-void SMCOutput::subsample_simulate(const Parameters &parameters)
+void SMCOutput::subsample_simulate(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->estimator->subsample_simulate_smc(this, parameters);
 }
 
-void SMCOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
+void SMCOutput::subsample_evaluate_smcfixed_part(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   if (this->estimator->smcfixed_flag)
   {
     this->estimator->subsample_evaluate_smc(this, parameters);
@@ -327,43 +345,106 @@ void SMCOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
   }
 }
 
-void SMCOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
+void SMCOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &given_parameters)
 {
+  Parameters visible_storage;
+  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   if (!this->estimator->smcfixed_flag)
   {
     this->estimator->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(this,parameters);
   }
 }
 
-std::vector<const Particle*> SMCOutput::select_path(RandomNumberGenerator &rng, bool backward) const
+Parameters SMCOutput::stored_point(size_t g, size_t i) const
 {
-  const size_t G = this->all_particles.size();
+  if (!this->compacted)
+    return this->all_particles[g][i]->back().parameters;
+  const CompactGeneration &generation = this->compact_generations[g];
+  if (i >= generation.points_transposed.n_cols)
+    Rcpp::stop("A path through an SMC run: a stored generation has fewer points than its weights.");
+  Parameters point;
+  size_t row = 0;
+  for (size_t v = 0; v < this->estimator->vector_variables.size(); ++v)
+  {
+    const size_t n = this->estimator->vector_variable_sizes[v];
+    point[this->estimator->vector_variables[v]] = arma::mat(generation.points_transposed.submat(row, i, row + n - 1, i));
+    row += n;
+  }
+  return point;
+}
+
+std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool backward, const Parameters &conditioned) const
+{
+  const size_t G = this->number_of_stored_generations();
   if (G == 0)
     Rcpp::stop("A path through an SMC run needs its generations kept.");
-  for (const Particles &generation : this->all_particles)
-    if (generation.flat)
-      Rcpp::stop("A path through an SMC run needs its particles kept individually.");
-  std::vector<const Particle*> path(G, NULL);
-  const Particles &last = this->all_particles[G - 1];
-  size_t k = LatentCandidates::draw_from(rng, arma::rowvec(last.normalised_log_weights.t()));
-  path[G - 1] = &last[k]->back();
+  if (!this->compacted)
+    for (const Particles &generation : this->all_particles)
+      if (generation.flat)
+        Rcpp::stop("A path through an SMC run needs its particles kept individually.");
+  // a generation's weights (unnormalised: a run inside a factor ends without
+  // normalising its last generation's; the draws need them only up to a
+  // constant per generation) and its number of points
+  auto weights = [this](size_t g) -> const arma::colvec& {
+    return this->compacted ? this->compact_generations[g].unnormalised_log_weights : this->all_particles[g].unnormalised_log_weights;
+  };
+  // a point as a particle, for the backward density (a compacted point with the caller's parameters)
+  auto particle_at = [this, &conditioned](size_t g, size_t i) -> Particle {
+    if (!this->compacted)
+      return this->all_particles[g][i]->back();
+    Parameters point = this->stored_point(g, i);
+    point.merge_with_fixed(conditioned);
+    return Particle(point);
+  };
+  std::vector<size_t> chosen(G, 0);
+  const arma::colvec &last = weights(G - 1);
+  if (last.n_elem == 0)
+    Rcpp::stop("A path through an SMC run needs its last generation's weights.");
+  chosen[G - 1] = LatentCandidates::draw_from(rng, arma::rowvec(last.t()));
+  Particle after = backward ? particle_at(G - 1, chosen[G - 1]) : Particle();
   for (size_t g = G - 1; g > 0; --g)
   {
-    const Particles &earlier = this->all_particles[g - 1];
+    const arma::colvec &earlier = weights(g - 1);
     if (backward)
     {
-      arma::rowvec log_weights(earlier.size());
-      for (size_t j = 0; j < earlier.size(); ++j)
-        log_weights[j] = earlier.normalised_log_weights[j] + this->estimator->log_backward_density(*path[g], earlier[j]->back());
-      k = LatentCandidates::draw_from(rng, log_weights);
+      arma::rowvec log_weights(earlier.n_elem);
+      for (size_t j = 0; j < earlier.n_elem; ++j)
+      {
+        if (!this->compacted)
+          log_weights[j] = earlier[j] + this->estimator->log_backward_density(after, this->all_particles[g - 1][j]->back());
+        else
+          log_weights[j] = earlier[j] + this->estimator->log_backward_density(after, particle_at(g - 1, j));
+      }
+      chosen[g - 1] = LatentCandidates::draw_from(rng, log_weights);
+      after = particle_at(g - 1, chosen[g - 1]);
     }
     else
     {
-      if (earlier.ancestor_variables.size() != earlier.size())
+      // (a compacted generation keeps the ancestors of its particles in the previous one)
+      const std::vector<size_t> &ancestors = this->compacted ? this->compact_generations[g].ancestors
+                                                             : this->all_particles[g - 1].ancestor_variables;
+      if (ancestors.size() <= chosen[g])
         Rcpp::stop("A path through an SMC run needs each generation's ancestors.");
-      k = earlier.ancestor_variables[k];
+      chosen[g - 1] = ancestors[chosen[g]];
     }
-    path[g - 1] = &earlier[k]->back();
+  }
+  return chosen;
+}
+
+arma::mat SMCOutput::path_matrix(const std::vector<size_t> &chosen, const std::string &variable, const std::string &who) const
+{
+  arma::mat path;
+  for (size_t g = 0; g < chosen.size(); ++g)
+  {
+    Parameters point = this->stored_point(g, chosen[g]);
+    const arma::mat* found = static_cast<const Parameters&>(point).find_vector(variable);
+    if (found == NULL)
+      Rcpp::stop(who + ": the inner algorithm's points have no variable " + variable + " (it takes the name of the inner state).");
+    if (g == 0)
+      path.set_size(chosen.size(), found->n_elem);
+    if (found->n_elem != path.n_cols)
+      Rcpp::stop(who + ": " + variable + " changes size between times.");
+    path.row(g) = arma::rowvec(arma::vectorise(*found).t());
   }
   return path;
 }
@@ -456,6 +537,10 @@ void SMCOutput::update_weights(const arma::colvec &latest_unnormalised_log_incre
 
 void SMCOutput::normalise_and_resample_weights()
 {
+  // (CS5) a run kept in compact form has no rich generations left to weight
+  // (SMC::run ends with this after the run has terminated and compacted)
+  if (this->compacted)
+    return;
   this->log_likelihood_pre_last_step = this->log_likelihood;
   this->all_particles.back().normalise_weights();
   this->resample();

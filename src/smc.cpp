@@ -1,3 +1,4 @@
+#include "latent_candidates.h"
 #include "smc.h"
 #include "progress_reporter.h"
 #include <mutex>
@@ -190,6 +191,8 @@ void SMC::make_copy(const SMC &another)
   this->number_of_particles = another.number_of_particles;
   this->lag = another.lag;
   this->reference = another.reference;
+  this->hidden_variable = another.hidden_variable;
+  this->ancestor_sampling = another.ancestor_sampling;
   this->lag_proposed = another.lag_proposed;
   this->proposal_is_evaluated = another.proposal_is_evaluated;
   this->proposed_particles_inputted = another.proposed_particles_inputted;
@@ -237,8 +240,11 @@ SMCOutput* SMC::run()
   return this->specific_run();
 }
 
-SMCOutput* SMC::run(const Parameters &conditioned_on_parameters)
+SMCOutput* SMC::run(const Parameters &given_parameters)
 {
+  // (CS4) without the caller's value of a variable the points hold
+  Parameters storage;
+  const Parameters &conditioned_on_parameters = this->visible(given_parameters, storage);
   this->setup(conditioned_on_parameters);
   return this->specific_run(conditioned_on_parameters);
 }
@@ -817,9 +823,10 @@ LikelihoodEstimatorOutput* SMC::initialise(const Parameters &conditioned_on_para
   return this->initialise_smc(conditioned_on_parameters);
 }
 
-SMCOutput* SMC::initialise_smc(const Parameters &conditioned_on_parameters)
+SMCOutput* SMC::initialise_smc(const Parameters &given_parameters)
 {
-  
+  Parameters storage;
+  const Parameters &conditioned_on_parameters = this->visible(given_parameters, storage);
   if (this->initialised==false)
   {
     this->setup(conditioned_on_parameters);
@@ -870,7 +877,7 @@ void SMC::resample(SMCOutput* current_state)
     // Sample ancestor variables.
     current_particles_iterator->resampled_flag = true;
     if (!this->reference.empty())
-      this->conditional_resample(*current_particles_iterator);
+      this->conditional_resample(*current_particles_iterator, current_state->number_of_smc_iterations() - 1);
     else
       current_particles_iterator->resample();
   }
@@ -882,7 +889,7 @@ void SMC::resample(SMCOutput* current_state)
 
 // (CS2) conditional multinomial resampling: particle 0 keeps its own
 // ancestor (the reference path continues), the others are drawn by the weights
-void SMC::conditional_resample(Particles &generation)
+void SMC::conditional_resample(Particles &generation, size_t g)
 {
   const size_t N = generation.size();
   arma::colvec w = arma::exp(generation.normalised_log_weights - generation.normalised_log_weights.max());
@@ -895,6 +902,20 @@ void SMC::conditional_resample(Particles &generation)
     while ((k + 1 < N) && (u >= cumulative[k]))
       ++k;
     generation.ancestor_variables[i] = k;
+  }
+  // (CS5) ancestor sampling: particle 0's ancestor drawn with probability
+  // proportional to w_g^j p(x_{g+1}^ref | x_g^j) (Lindsten, Jordan & Schön
+  // 2014), the reference's next state put in a copy of particle 0's variables
+  if (this->ancestor_sampling && (g + 1 < this->reference.size()))
+  {
+    Particle next(static_cast<const Parameters&>(generation[0]->back().parameters));
+    const Parameters &values = this->reference[g + 1];
+    for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
+      next.parameters.overwrite_variable(i->first, *i->second.first);
+    arma::rowvec log_weights(N);
+    for (size_t j = 0; j < N; ++j)
+      log_weights[j] = generation.normalised_log_weights[j] + this->log_backward_density(next, generation[j]->back());
+    generation.ancestor_variables[0] = LatentCandidates::draw_from(*this->rng, log_weights);
   }
 }
 
