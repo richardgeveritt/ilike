@@ -211,6 +211,8 @@ public:
 
   void evaluate_smcfixed_part_of_likelihoods(const Index* index);
   double evaluate_smcadaptive_part_given_smcfixed_likelihoods(const Index* index);
+  // (2026-11-28) the gradients the proposals stored are of the previous target
+  void forget_gradients();
 
   double evaluate_likelihoods(const Index* index);
   // (dev/plan.md 3.21) early rejection

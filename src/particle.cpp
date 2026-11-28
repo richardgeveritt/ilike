@@ -979,9 +979,25 @@ void Particle::subsample_evaluate_smcfixed_part_of_likelihoods(const Index* inde
     this->factor_variables->subsample_evaluate_smcfixed_part_of_likelihoods(index);
 }
 
+// (2026-11-28) a gradient-based proposal keeps the gradient of the target at
+// the particle once found (DirectGradientEstimatorOutput). When the target
+// changes (SMC's next distribution: annealing, a path's next bridge) it is no
+// longer the target's gradient, and the first move there would drift by the
+// previous target's gradient: a kernel that depends on the history, which
+// does not leave the new target invariant
+void Particle::forget_gradients()
+{
+  for (auto i = this->current_proposal_store.begin(); i != this->current_proposal_store.end(); ++i)
+  {
+    GradientEstimatorOutput* output = i->second.get_gradient_estimator_output();
+    if (output != NULL)
+      output->forget_gradients();
+  }
+}
+
 double Particle::evaluate_smcadaptive_part_given_smcfixed_likelihoods(const Index* index)
 {
-  
+  this->forget_gradients();
   if (this->factor_variables!=NULL)
   {
     this->target_evaluated = this->factor_variables->evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
@@ -993,6 +1009,7 @@ double Particle::evaluate_smcadaptive_part_given_smcfixed_likelihoods(const Inde
 
 double Particle::subsample_evaluate_smcadaptive_part_given_smcfixed_likelihoods(const Index* index)
 {
+  this->forget_gradients();
   if (this->factor_variables!=NULL)
   {
     this->target_evaluated = this->factor_variables->subsample_evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);

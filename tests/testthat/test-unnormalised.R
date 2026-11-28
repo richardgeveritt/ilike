@@ -825,9 +825,12 @@ test_that("an ising field written as a block: beta by exchange and by SAV throug
   skip_on_cran()
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(c(f, "unnormalised_block"), recursive = TRUE), add = TRUE)
-  # exchange (one particle: no bridges); SAV with annealed runs resampled, as
-  # waste-free SMC (sav(…, waste_free = 2), the general engine's)
+  # exchange (one particle: no bridges); annealed exchange, whose path runs
+  # the block's gibbs moves as a symmetric scan at each bridge (stage C); SAV
+  # with annealed runs resampled, as waste-free SMC (sav(…, waste_free = 2),
+  # the general engine's)
   for (setup in list(c("", "move b = exchange(norm_rw(beta, 1), transform = auto)"),
+                     c("", "move b = exchange(norm_rw(beta, 1), bridges = 3, transform = auto)"),
                      c(", normaliser = sav(points = 8, at = 0.35, bridges = 3, resampling = ess(0.5), waste_free = 2)",
                        "move b = metropolis(norm_rw(beta, 0.5))")))
   {
@@ -914,8 +917,6 @@ test_that("x ~ unnormalised(…) { … } refuses what does not apply", {
   expect_error(ilike::compile(f), "a discrete distribution per element", fixed = TRUE)
   writeLines(block("for (i in 1:3) x[i] ~ bern(0.5)", "mu ~ norm(0, 1)"), f)
   expect_error(ilike::compile(f), "holds x's base measure", fixed = TRUE)
-  writeLines(block("for (i in 1:3) x[i] ~ bern(0.5)", term, move = "  move b = exchange(norm_rw(beta, 0.2), bridges = 2)"), f)
-  expect_error(ilike::compile(f), "needs reversible moves at each bridge", fixed = TRUE)
   writeLines(block("for (i in 1:3) x[i] ~ bern(0.5)", term, move = "  move b = metropolis(norm_rw(beta, 0.2))"), f)
   expect_error(ilike::compile(f), "a parameter of the normalising constant", fixed = TRUE)
   g = lattice(3)

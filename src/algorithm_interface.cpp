@@ -1512,8 +1512,9 @@ ParticleFilter *get_particle_filter(
     }
   }
 
+  ParticleFilter *filter = NULL;
   if (write_to_file_at_each_iteration) {
-    return new ParticleFilter(
+    filter = new ParticleFilter(
         rng, seed, the_data, Parameters(), number_of_particles,
         smc_iterations_to_store, smc_iterations_to_store, index_name_in,
         time_name_in, time_diff_name_in, first_index_in, last_index_in,
@@ -1525,7 +1526,7 @@ ParticleFilter *get_particle_filter(
         smcfixed_flag, true, false, parallel_in, grain_size_in,
         results_name_in.c_str());
   } else {
-    return new ParticleFilter(
+    filter = new ParticleFilter(
         rng, seed, the_data, Parameters(), number_of_particles,
         smc_iterations_to_store, smc_iterations_to_store, index_name_in,
         time_name_in, time_diff_name_in, first_index_in, last_index_in,
@@ -1536,6 +1537,17 @@ ParticleFilter *get_particle_filter(
         proposal_is_evaluated_in, transition_proposal_is_evaluated_in,
         smcfixed_flag, true, false, parallel_in, grain_size_in, "");
   }
+  // (dev/algorithms/conditional-smc.md CS2) the factors evaluated only at
+  // the first time: the state's prior (every factor but the measurements)
+  std::vector<size_t> prior_factors;
+  if ((full_index != NULL) && (evaluated_in_pf_weight_update != NULL)) {
+    std::vector<size_t> measurements = evaluated_in_pf_weight_update->get_indices();
+    for (size_t f : full_index->get_indices())
+      if (std::find(measurements.begin(), measurements.end(), f) == measurements.end())
+        prior_factors.push_back(f);
+  }
+  filter->set_prior_factors(prior_factors);
+  return filter;
 }
 
 // [[Rcpp::export]]

@@ -63,6 +63,8 @@ public:
   arma::mat likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const;
 protected:
   void specific_set_data() {}
+  void at_image(const Parameters &input, Parameters &reverse, Parameters &mapped, Parameters &source) const;
+  void make_inner_outputs(const Parameters &mapped) const;
   std::unique_ptr<InvolutionFunctions> functions;
   std::string indicator;
   std::vector<std::string> variables;

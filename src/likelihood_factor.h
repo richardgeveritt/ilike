@@ -29,6 +29,9 @@ public:
   // in input (e.g. the state of a measurement model), at its data: +inf if
   // not known
   virtual double log_maximum(const Parameters &input) const { return arma::datum::inf; }
+  // (CS2) false when evaluating changes state the factor keeps (it cannot be
+  // evaluated from several threads at once)
+  virtual bool thread_safe() const { return true; }
   
   arma::mat evaluate_gradient(const std::string &variable,
                               const Parameters &input) const;

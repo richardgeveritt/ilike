@@ -1,3 +1,4 @@
+#include "latent_candidates.h"
 #include <algorithm>
 #include <numeric>
 #include <sstream>
@@ -332,6 +333,39 @@ void SMCOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Paramet
   {
     this->estimator->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(this,parameters);
   }
+}
+
+std::vector<const Particle*> SMCOutput::select_path(RandomNumberGenerator &rng, bool backward) const
+{
+  const size_t G = this->all_particles.size();
+  if (G == 0)
+    Rcpp::stop("A path through an SMC run needs its generations kept.");
+  for (const Particles &generation : this->all_particles)
+    if (generation.flat)
+      Rcpp::stop("A path through an SMC run needs its particles kept individually.");
+  std::vector<const Particle*> path(G, NULL);
+  const Particles &last = this->all_particles[G - 1];
+  size_t k = LatentCandidates::draw_from(rng, arma::rowvec(last.normalised_log_weights.t()));
+  path[G - 1] = &last[k]->back();
+  for (size_t g = G - 1; g > 0; --g)
+  {
+    const Particles &earlier = this->all_particles[g - 1];
+    if (backward)
+    {
+      arma::rowvec log_weights(earlier.size());
+      for (size_t j = 0; j < earlier.size(); ++j)
+        log_weights[j] = earlier.normalised_log_weights[j] + this->estimator->log_backward_density(*path[g], earlier[j]->back());
+      k = LatentCandidates::draw_from(rng, log_weights);
+    }
+    else
+    {
+      if (earlier.ancestor_variables.size() != earlier.size())
+        Rcpp::stop("A path through an SMC run needs each generation's ancestors.");
+      k = earlier.ancestor_variables[k];
+    }
+    path[g - 1] = &earlier[k]->back();
+  }
+  return path;
 }
 
 Particles* SMCOutput::add_particles()

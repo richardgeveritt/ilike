@@ -1,3 +1,4 @@
+#include "complete_data_ssm_factor.h"
 #include "recipe_internal.h"
 #include <set>
 #include <algorithm>
@@ -1013,6 +1014,22 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if (model.contains("number_of_threads"))
                 inner_pf->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
               new_likelihood_estimator = inner_pf;
+            } else if (iequals(llhd_type, "ssm")) {
+              // (dev/algorithms/conditional-smc.md CS2) the complete-data
+              // density of the inner state-space model, its latent path a
+              // variable of this model; its filter (built here, from the same
+              // blocks) is what conditional_smc(x, …) runs conditionally
+              RecipeValue ssm_parameters = llhd_details["parameters"];
+              if (!ssm_parameters.contains("path"))
+                stop("ssm(inner, path = x): the variable holding the path is missing.");
+              const std::string path = ssm_parameters["path"].as_string();
+              ParticleFilter *inner_pf = get_particle_filter(
+                  rng_in, data_in, llhd_model, model_parameters,
+                  algorithm_parameters, 1, 1, false, false, 1, "", seed_in,
+                  data_created_in_get_likelihood_estimators,
+                  data_created_in_get_measurement_covariance_estimators);
+              new_likelihood_estimator = new ExactLikelihoodEstimator(
+                  rng_in, seed_in, data_in, new CompleteDataSSMFactor(inner_pf, path, path), factor_is_fixed_in_smc);
             } else if (iequals(llhd_type, "is")) {
               // integrate u with is(points = N) (dev/plan.md 3.21, step
               // (b)): an importance sampler over u, given the outer
@@ -2154,7 +2171,7 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
                        const RecipeValue &model, const RecipeValue &model_parameters,
                        const std::string &x, const std::string &mode,
                        size_t particles, size_t steps, size_t sweeps,
-                       double resampling, size_t waste_free)
+                       double resampling, size_t waste_free, bool symmetric)
 {
   if (!model.contains("unnormalised_engines") || !model["unnormalised_engines"].contains(x))
     stop(x + " ~ unnormalised(…) { … }: its inner model was not prepared (compile the file with ilike::compile).");
@@ -2208,6 +2225,12 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
           factors.push_back(factor, "");
       }
       run_model.set("factor", factors);
+      // (stage C) the kernel at each bridge as a symmetric scan of the
+      // block's moves, a reversible kernel: annealed exchange is exact only
+      // with reversible kernels at the bridges (Murray, Ghahramani & MacKay
+      // 2006, section 5; C292)
+      if (symmetric)
+        run_model.set("symmetric_scan", RecipeValue(true));
     }
     smc = make_path_smc(rng, seed, data, run_model, model_parameters, weights, mode,
                         // the factors the sequence changes: on a path, the base measure (whose

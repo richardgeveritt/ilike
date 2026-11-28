@@ -8,6 +8,7 @@ using namespace Rcpp;
 #include <string>
 #include <vector>
 #include "ratio_step.h"
+#include "latent_candidates.h"
 #include "ilike_header.h"
 
 namespace ilike
@@ -60,21 +61,9 @@ public:
 
 protected:
 
-  // the changes, at each element t and candidate i, of the factors reading
-  // z (full) and of the factor holding its statement (own), at the
-  // particle's parameters
-  void element_changes(Particle &particle, const std::vector<arma::mat> &candidates, arma::mat &full, arma::mat &own) const;
-  // z set to the chosen candidates, the factors reading it evaluated
-  void install(Particle &particle, const std::vector<arma::mat> &candidates, const std::vector<size_t> &chosen) const;
-
-  std::string variable;
-  size_t points = 2;
+  // the candidates and their weights (shared with conditional_is, CS1)
+  LatentCandidates latent;
   bool refresh = true;
-  SimulateIndependentProposalPtr simulate = NULL;
-  std::vector<size_t> latent_factors;
-  std::vector<size_t> own_factors;
-  std::shared_ptr<Index> latent_index;
-  std::shared_ptr<Index> own_index;
 };
 
 }

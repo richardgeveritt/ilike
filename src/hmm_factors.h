@@ -44,6 +44,8 @@ public:
   void setup(const Parameters &conditioned_on_parameters);
   
   Data* get_current_data();
+  // (CS2) the transition model (NULL if none)
+  const ProposalKernel* get_transition_kernel() const { return this->transition_kernel.get(); }
   
   //std::shared_ptr<Data> get
   

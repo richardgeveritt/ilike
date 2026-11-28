@@ -7168,6 +7168,17 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         parameters.push_back(RecipeValue(sd), "crank_nicolson_sd");
         continue;
       }
+      if ((type == "ssm") && (key == "path"))
+      {
+        // (dev/algorithms/conditional-smc.md CS2) the outer variable holding
+        // the latent path (named as the inner file's state)
+        const RecipeValue &path = arguments[k];
+        if ((kind_of(path) != "name") || !path["namespace"].as_string().empty() || this->data_names.count(path["name"].as_string()) ||
+            this->constant_names.count(path["name"].as_string()))
+          this->error(path, "ssm(inner, path = x): x, the parameter holding the latent path (named as the inner file's state), is a name.");
+        parameters.push_back(RecipeValue(path["name"].as_string()), "path");
+        continue;
+      }
       if (key == "increase")
       {
         // (dev/plan.md 3.21 (c2''), F2) SMC^2's exchange step: increase =
@@ -8517,10 +8528,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       DrawMethod draws = this->draw_method(arguments.has("simulate") ? &arguments.named["simulate"] : NULL, *record, call);
       bool use_exact = draws.exact;
       double sweeps = draws.sweeps;
-      if ((bridges > 0.0) && (record->kind == "block"))
-        this->error(call, "exchange(…, bridges = …) with " + record->variable + " written as a block needs reversible moves at each bridge "
-                          "(a symmetric or random scan), which the general engine does not make yet.");
-      if ((bridges > 0.0) && (record->sweep.empty() || record->reverse_sweep.empty()))
+      // (a block's path runs its moves as a symmetric scan, which is
+      // reversible: stage C)
+      if ((bridges > 0.0) && (record->kind != "block") && (record->sweep.empty() || record->reverse_sweep.empty()))
         this->error(call, "exchange(…, bridges = …) moves " + record->variable + " by a sweep and a reverse sweep at each bridge (give simulate = sweeps(cpp::sweep, m) and reverse = cpp::reverse_sweep in its statement).");
       if (!use_exact)
         this->notes.push_back("The exchange move " + name + " draws " + record->variable + " by " + number_text(sweeps) +
@@ -8548,7 +8558,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       {
         field.push_back(RecipeValue(bridges), "bridges");
         field.push_back(RecipeValue(bridge_sweeps), "bridge_sweeps");
-        field.push_back(this->placeholder(record->reverse_sweep, "unnormalised_sweep"), "reverse_sweep");
+        if (!record->reverse_sweep.empty())
+          field.push_back(this->placeholder(record->reverse_sweep, "unnormalised_sweep"), "reverse_sweep");
       }
       field.push_back(RecipeValue(record->normaliser), "normaliser");
       fields.push_back(field, "");
@@ -8722,11 +8733,31 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // statements of z in the file's order, as the prior's simulation writes
   // them; z's elements must not depend on each other
   std::set<std::string> latent_simulators;
-  std::string latent_simulator(const RecipeValue &where, const std::string &z)
+  // (who: the move as the messages name it.) Shared by averaged(…) and
+  // conditional_is(…) (dev/algorithms/conditional-smc.md CS1), whose
+  // candidates' weights take z's own density to be the change in the prior
+  // factor: refused when another statement of the prior reads z, whose change
+  // that would also take out (bug found 2026-11-28, dev/done.md C324)
+  std::string latent_simulator(const RecipeValue &where, const std::string &z, const std::string &who)
   {
     std::string name = "ilike_latent_simulate_" + z;
     if (this->latent_simulators.count(z))
       return name;
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.variable == z) || st.observed || (st.op != "~"))
+        continue;
+      std::set<std::string> found;
+      this->read_parameters(st.value, found);
+      for (size_t i = 0; i < st.indices.size(); ++i)
+        this->read_parameters(st.indices[i], found);
+      for (const ModelLoop &loop : st.loops)
+        found.erase(loop.index);
+      if (found.count(z))
+        this->error(where, who + ": the distribution of " + st.variable + " reads " + z + ", which is not available yet: the move "
+                           "weights its candidates for " + z + " by the factors reading " + z + " less the prior's change, which would "
+                           "then leave out " + st.variable + "'s statement. Use other moves on " + z + ".");
+    }
     std::string body = "Parameters parameters = ilike_given;\n";
     bool any = false, allocated = false;
     for (const ModelStatement &st : this->model_statements)
@@ -8739,7 +8770,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       for (const ModelLoop &loop : st.loops)
         found.erase(loop.index);
       if (found.count(z))
-        this->error(where, "averaged(…, latent = " + z + "): the distribution of " + z + " reads " + z +
+        this->error(where, who + ": the distribution of " + z + " reads " + z +
                            " itself, so its elements are not independent given the other variables.");
       any = true;
       CodeContext loop_context;
@@ -8761,7 +8792,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       body += this->loops_code(st, fresh, assign, "");
     }
     if (!any)
-      this->error(where, "averaged(…, latent = " + z + "): " + z + " has no distribution in the model statements (" + z + " ~ …).");
+      this->error(where, who + ": " + z + " has no distribution in the model statements (" + z + " ~ …).");
     body += "Parameters ilike_own;\nilike_own[" + quoted(z) + "] = parameters[" + quoted(z) + "];\nreturn ilike_own;\n";
     this->deferred_function_code += "Parameters " + name + "(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n" + body + "}\n\n";
     this->latent_simulators.insert(z);
@@ -8815,10 +8846,195 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // log_auxiliary = cpp::g, map = cpp::h, log_jacobian = cpp::j, check = 10,
   // points = N): reversible jump with the user's dimension-matching map; the
   // functions see the parameters with the proposed indicator as <k>_proposed
+  // (C322) whether a C++ function is written as a template on the number
+  // type (it takes ParametersT)
+  bool is_template_cpp(const std::string &f)
+  {
+    return find_cpp_function_signature(this->user_code, f).find("ParametersT") != std::string::npos;
+  }
+
+  // the double instance of an involution function written as a template:
+  // the map (ValuesT<double> to Parameters, shaped like the parameters) or a
+  // log density
+  std::string involution_template_wrapper(const std::string &f, bool map)
+  {
+    std::string key = f + (map ? " map" : " log");
+    auto found = this->template_log_wrappers.find(key);
+    if (found != this->template_log_wrappers.end())
+      return found->second;
+    std::string w = "ilike_generated_involution_" + std::to_string(++this->generated_count);
+    if (map)
+      this->generated_code += "Parameters " + w + "(const Parameters &parameters, const Data &data)\n{\n"
+                              "  return values_to_parameters(::" + f + "<double>(ParametersT<double>(parameters), data), parameters);\n}\n\n";
+    else
+      this->generated_code += "double " + w + "(const Parameters &parameters, const Data &data)\n{\n"
+                              "  return ::" + f + "<double>(ParametersT<double>(parameters), data);\n}\n\n";
+    this->template_log_wrappers[key] = w;
+    return w;
+  }
+
+  // (C322) rj(…, gradient = …): the derivatives that gradient-based moves in
+  // an annealed jump's kernel need through the user's map, as for a user's
+  // density (density(log = …, gradient = …)):
+  //   gradient = autodiff | autodiff(finite_difference | forward | reverse)
+  //   gradient = derivatives(map = cpp::J, log_auxiliary = cpp::g[, log_jacobian = cpp::h])
+  // (each entry of derivatives(…) may itself be autodiff(…)). The map enters
+  // through its vector-Jacobian product, the gradient of the scalar
+  // sum_n <G_n, map(xi)_n> (G: the gradients at the image), so finite
+  // differences and automatic differentiation are those of scalar functions,
+  // as for densities; the user's Jacobian J(output, input, parameters, data)
+  // gives the product as sum_n J(n, variable)^T G_n
+  void involution_gradients(Arguments &arguments, RecipeValue &functions)
+  {
+    const RecipeValue &value = arguments.named["gradient"];
+    const bool has_jacobian = arguments.has("log_jacobian");
+    std::map<std::string, RecipeValue> entries;
+    if (!this->autodiff_backend(value).empty())
+    {
+      entries["map"] = value;
+      entries["log_auxiliary"] = value;
+      if (has_jacobian)
+        entries["log_jacobian"] = value;
+    }
+    else
+    {
+      if ((kind_of(value) != "call") || !value["namespace"].as_string().empty() || (value["function"].as_string() != "derivatives"))
+        this->error(value, "rj(…, gradient = …) is autodiff, autodiff(finite_difference | forward | reverse), or "
+                           "derivatives(map = cpp::…, log_auxiliary = cpp::…, log_jacobian = cpp::…).");
+      Arguments given = this->split_arguments(value);
+      this->allow_only(value, given, {"map", "log_auxiliary", "log_jacobian"}, 0);
+      for (const char *key : {"map", "log_auxiliary", "log_jacobian"})
+      {
+        if (given.has(key))
+          entries[key] = given.named[key];
+        else if ((std::string(key) != "log_jacobian") || has_jacobian)
+          this->error(value, std::string("rj(…, gradient = derivatives(…)): ") + key + " = cpp::… (or autodiff) is needed" +
+                             (std::string(key) == "map" ? " (the map's Jacobian, J(output, input, parameters, data))." : " (its gradient)."));
+      }
+      if (given.has("log_jacobian") && !has_jacobian)
+        this->error(given.named["log_jacobian"], "rj(…, gradient = derivatives(…, log_jacobian = …)): the move has no log_jacobian.");
+    }
+    auto user_function = [&](const std::string &key) { return this->cpp_function(arguments.named[key], key); };
+    bool approximate = false;
+    // the map's vector-Jacobian product
+    {
+      const RecipeValue &entry = entries["map"];
+      std::string backend = this->autodiff_backend(entry);
+      std::string f = user_function("map");
+      bool templated = this->is_template_cpp(f);
+      std::string g = "ilike_generated_vjp_" + std::to_string(++this->generated_count);
+      std::string head = "arma::mat " + g + "(const std::string &variable, const Parameters &gradients, const Parameters &parameters, const Data &data)\n{\n";
+      std::string body;
+      if (backend.empty())
+      {
+        std::string J = this->cpp_function(entry, "map");
+        body = "  const arma::mat &ilike_x = parameters[variable];\n"
+               "  arma::colvec ilike_g(ilike_x.n_elem, arma::fill::zeros);\n"
+               "  for (auto ilike_v = gradients.vector_begin(); ilike_v != gradients.vector_end(); ++ilike_v)\n  {\n"
+               "    arma::mat ilike_J = ::" + J + "(ilike_v->first, variable, parameters, data);\n"
+               "    if (ilike_J.n_elem == 0) continue;\n"
+               "    const arma::mat &ilike_G = *ilike_v->second.first;\n"
+               "    if ((ilike_J.n_rows != ilike_G.n_elem) || (ilike_J.n_cols != ilike_x.n_elem))\n"
+               "      Rcpp::stop(\"rj(…): cpp::" + J + "(\" + ilike_v->first + \", \" + variable + \") is \" + std::to_string(ilike_J.n_rows) + \" x \" + "
+               "std::to_string(ilike_J.n_cols) + \", but \" + ilike_v->first + \" has \" + std::to_string(ilike_G.n_elem) + \" elements and \" + variable + \" has \" + "
+               "std::to_string(ilike_x.n_elem) + \".\");\n"
+               "    ilike_g += ilike_J.t() * arma::vectorise(ilike_G);\n  }\n"
+               "  return arma::reshape(ilike_g, ilike_x.n_rows, ilike_x.n_cols);\n";
+      }
+      else
+      {
+        if (((backend == "forward") || (backend == "reverse")) && !templated)
+          this->error(entry, "autodiff(" + backend + ") needs the map written in C++ as a template on the number type: "
+                             "template <class T> ValuesT<T> " + f + "(const ParametersT<T> &parameters, const Data &data) (see ilike_autodiff.h).");
+        if (templated && (backend != "finite_difference"))
+        {
+          auto call = [&](const std::string &number) {
+            return std::string(number == "Dual" ? "forward_gradient" : "reverse_gradient") + "([&](const ParametersT<" + number + "> &p) {\n"
+                   "    ValuesT<" + number + "> ilike_out = ::" + f + "<" + number + ">(p, data);\n"
+                   "    " + number + " ilike_s = 0.0;\n"
+                   "    for (const auto &ilike_v : ilike_out)\n    {\n"
+                   "      const arma::mat* ilike_G = gradients.find_vector(ilike_v.first);\n"
+                   "      if (ilike_G == nullptr) continue;\n"
+                   "      for (size_t ilike_i = 0; (ilike_i < ilike_v.second.size()) && (ilike_i < ilike_G->n_elem); ++ilike_i)\n"
+                   "        ilike_s = ilike_s + (*ilike_G)(ilike_i) * ilike_v.second[ilike_i];\n    }\n"
+                   "    return ilike_s; }, variable, parameters)";
+          };
+          if (backend == "forward")
+            body = "  return " + call("Dual") + ";\n";
+          else if (backend == "reverse")
+            body = "  return " + call("Var") + ";\n";
+          else
+            body = "  if (parameters[variable].n_elem < 10)\n    return " + call("Dual") + ";\n  return " + call("Var") + ";\n";
+        }
+        else
+        {
+          approximate = true;
+          this->emit_finite_difference_helper();
+          std::string m = templated ? this->involution_template_wrapper(f, true) : f;
+          body = "  return ilike_finite_difference_gradient([&](const Parameters &p) {\n"
+                 "    Parameters ilike_out = ::" + m + "(p, data);\n"
+                 "    double ilike_s = 0.0;\n"
+                 "    for (auto ilike_v = gradients.vector_begin(); ilike_v != gradients.vector_end(); ++ilike_v)\n    {\n"
+                 "      const arma::mat* ilike_o = static_cast<const Parameters&>(ilike_out).find_vector(ilike_v->first);\n"
+                 "      if (ilike_o != nullptr) ilike_s += arma::accu(arma::vectorise(*ilike_o) % arma::vectorise(*ilike_v->second.first));\n    }\n"
+                 "    return ilike_s; }, variable, parameters);\n";
+        }
+      }
+      this->generated_code += head + body + "}\n\n";
+      functions.push_back(this->placeholder(g, "involution_vjp"), "vjp");
+    }
+    // the gradients of the log densities
+    for (const char *key : {"log_auxiliary", "log_jacobian"})
+    {
+      if (entries.find(key) == entries.end())
+        continue;
+      const RecipeValue &entry = entries[key];
+      std::string backend = this->autodiff_backend(entry);
+      std::string setting = std::string("gradient_") + key;
+      if (backend.empty())
+      {
+        functions.push_back(this->function_placeholder(entry, "involution_gradient", setting), setting);
+        continue;
+      }
+      std::string f = user_function(key);
+      bool templated = this->is_template_cpp(f);
+      if (((backend == "forward") || (backend == "reverse")) && !templated)
+        this->error(entry, "autodiff(" + backend + ") needs " + key + " written in C++ as a template on the number type: "
+                           "template <class T> T " + f + "(const ParametersT<T> &parameters, const Data &data) (see ilike_autodiff.h).");
+      std::string g = "ilike_generated_gradient_" + std::to_string(++this->generated_count);
+      std::string body;
+      if (templated && (backend != "finite_difference"))
+      {
+        auto call = [&](const std::string &number) {
+          return std::string(number == "Dual" ? "forward_gradient" : "reverse_gradient") + "([&](const ParametersT<" + number +
+                 "> &p) { return ::" + f + "<" + number + ">(p, data); }, variable, parameters)";
+        };
+        if (backend == "forward")
+          body = "  return " + call("Dual") + ";\n";
+        else if (backend == "reverse")
+          body = "  return " + call("Var") + ";\n";
+        else
+          body = "  if (parameters[variable].n_elem < 10)\n    return " + call("Dual") + ";\n  return " + call("Var") + ";\n";
+      }
+      else
+      {
+        approximate = true;
+        this->emit_finite_difference_helper();
+        std::string d = templated ? this->involution_template_wrapper(f, false) : f;
+        body = "  return ilike_finite_difference_gradient([&](const Parameters &p) { return (double)::" + d + "(p, data); }, variable, parameters);\n";
+      }
+      this->generated_code += "arma::mat " + g + "(const std::string &variable, const Parameters &parameters, const Data &data)\n{\n" + body + "}\n\n";
+      functions.push_back(this->placeholder(g, "involution_gradient"), setting);
+    }
+    if (approximate)
+      this->notes.push_back("The gradients through rj(…)'s map are computed by finite differences, so they are approximate: "
+                            "metropolis_hastings moves using them stay exact (functions written in C++ as templates on the number type get exact gradients).");
+  }
+
   Move lower_rj(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"auxiliary", "log_auxiliary", "map", "log_jacobian", "check", "points", "bridges", "kernel", "sweeps"}, 2);
+    this->allow_only(call, arguments, {"auxiliary", "log_auxiliary", "map", "log_jacobian", "check", "points", "bridges", "kernel", "sweeps", "gradient"}, 2);
     if ((arguments.positional.size() != 2) || (kind_of(arguments.positional[0]) != "name"))
       this->error(call, "rj(k, [x, y], auxiliary = cpp::…, log_auxiliary = cpp::…, map = cpp::…): the model indicator, and the variables the map changes.");
     const RecipeValue &k_node = arguments.positional[0];
@@ -8855,8 +9071,15 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       const RecipeValue &value = arguments.named[f.first];
       if (!this->is_function_reference(value) || this->is_foreign(value))
         this->error(value, "rj(…): " + f.first + " is a function written in C++ (cpp::name).");
-      functions.push_back(this->function_placeholder(value, f.second, f.first), f.first);
+      // (C322) a map or log density written as a template on the number
+      // type (for gradient = autodiff): its double instance
+      if ((f.first != "auxiliary") && this->is_template_cpp(this->cpp_function(value, f.first)))
+        functions.push_back(this->placeholder(this->involution_template_wrapper(this->cpp_function(value, f.first), f.first == "map"), f.second), f.first);
+      else
+        functions.push_back(this->function_placeholder(value, f.second, f.first), f.first);
     }
+    if (arguments.has("gradient"))
+      this->involution_gradients(arguments, functions);
     double check = 10.0, points = 1.0;
     for (const char *setting : {"check", "points"})
       if (arguments.has(setting))
@@ -8924,6 +9147,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // read the entry's position or the variable itself
     std::string simulate = "Parameters ilike_birth_simulate_" + k + "(RandomNumberGenerator &rng, const Parameters &parameters)\n{\n  Parameters ilike_values;\n";
     std::string log_density = "double ilike_birth_log_" + k + "(const Parameters &ilike_values, const Parameters &parameters)\n{\n  double ilike_log = 0.0;\n";
+    std::vector<const ModelStatement*> statements;
     for (const std::string &v : variables)
     {
       const ModelStatement* found = NULL;
@@ -8944,6 +9168,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       CodeContext context;
       context.prior = true;
       context.indices.insert(found->loops[0].index);
+      statements.push_back(found);
       simulate += "  ilike_values[" + quoted(v) + "] = arma::mat(1, 1, arma::fill::value(" + this->random_code(*found, context) + "));\n";
       log_density += "  ilike_log += " + this->density_code(*found, "ilike_values[" + quoted(v) + "](0)", context) + ";\n";
     }
@@ -8958,6 +9183,16 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     settings.push_back(RecipeValue(points), "points");
     settings.push_back(this->placeholder("ilike_birth_simulate_" + k, "birth_simulate"), "simulate");
     settings.push_back(this->placeholder("ilike_birth_log_" + k, "birth_log"), "log");
+    // (stage C) the gradient of the variables' statements, which at a state
+    // with k = 1 and each variable the new entry is the gradient of the new
+    // entries' log density (for gradient-based moves in an annealed jump's
+    // kernel); none if they cannot be differentiated
+    if (arguments.has("bridges"))
+    {
+      std::string gradient = this->generate_gradient("birth_" + k, statements, true);
+      if (!gradient.empty())
+        settings.push_back(this->placeholder(gradient, "birth_gradient"), "gradient");
+    }
     move.entry.push_back(settings, "birth_death");
     this->jump_path(call, arguments, move, "birth_death");
     return move;
@@ -9012,7 +9247,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         this->error(call, "averaged(…, latent = " + z + "): " + z + " has no distribution in the model statements.");
       own_factors.push_back(double(this->factor_numbers.at("model_prior")));
     }
-    std::string simulator = this->latent_simulator(call, z);
+    std::string simulator = this->latent_simulator(call, z, "averaged(…, latent = " + z + ")");
     std::string proposal_type = ((kind_of(proposal) == "call") && !this->is_function_value(proposal)) ? this->builtin_name(proposal) : "";
     bool symmetric = !proposal_type.empty() && role_exists(proposal_type, BuiltinRole::MProposal);
     RecipeValue outer = RecipeValue::list();
@@ -9029,6 +9264,153 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     settings.push_back(RecipeValue(own_factors), "own_factors");
     settings.push_back(this->placeholder(simulator, "simulate_prior_given"), "simulate");
     move.entry.push_back(settings, "averaged");
+    return move;
+  }
+
+  // (dev/algorithms/conditional-smc.md CS1) move m = conditional_is(u,
+  // points = N, by = block | element): conditional importance sampling on the
+  // latent u, the x-step of Gibbs GIMH: u kept as one of N candidates, the
+  // others drawn from u's statements given the other parameters, u set to one
+  // drawn by the weights (the factors reading u, less u's statement). Always
+  // accepted. by = element: the same for each element of u in turn.
+  Move lower_conditional_is(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
+  {
+    Arguments arguments = this->split_arguments(call);
+    this->allow_only(call, arguments, {"variable", "points", "by"}, 1);
+    RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
+                         : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
+    if (variable.is_null() || (kind_of(variable) != "name") || !variable["namespace"].as_string().empty())
+      this->error(call, "conditional_is(u, points = N): u, the latent variable the move draws again, is missing (a name).");
+    const std::string z = variable["name"].as_string();
+    const std::string who = "conditional_is(" + z + ", …)";
+    if (this->data_names.count(z) || this->constant_names.count(z))
+      this->error(variable, who + ": " + z + " is not a parameter of the model.");
+    if (this->normaliser_parameters.count(z))
+      this->error(variable, who + ": " + z + " is a parameter of the normalising constant of " + this->normaliser_parameters.at(z) +
+                            "'s distribution, which is not known.");
+    if (!arguments.has("points"))
+      this->error(call, who + ": points = N, the number of candidates (the current " + z + " and N - 1 draws), is needed.");
+    double points = 2.0;
+    {
+      arma::mat number;
+      if (!this->numeric(arguments.named["points"], number) || (number.n_elem != 1) || (number(0) < 2.0) || (number(0) != std::floor(number(0))))
+        this->error(arguments.named["points"], who + ": points = N, the number of candidates (the current " + z +
+                                               " and N - 1 draws), is a whole number of at least 2.");
+      points = number(0);
+    }
+    bool by_element = false;
+    if (arguments.has("by"))
+    {
+      const RecipeValue &by = arguments.named["by"];
+      const std::string value = ((kind_of(by) == "name") && by["namespace"].as_string().empty()) ? by["name"].as_string()
+                              : ((kind_of(by) == "string") ? by["value"].as_string() : std::string());
+      if ((value != "block") && (value != "element"))
+        this->error(by, who + ": by = block (" + z + " drawn again as a whole) or by = element (each element in turn).");
+      by_element = (value == "element");
+    }
+    // the factors reading z, and the one holding its statement
+    std::vector<double> latent_factors, own_factors;
+    std::vector<size_t> index_numbers;
+    {
+      size_t total = this->factor_entries.size();
+      for (size_t n = 1; n <= total; ++n)
+      {
+        auto found = this->generated_factor_reads.find(n);
+        if ((found == this->generated_factor_reads.end()) || found->second.count(z))
+        {
+          latent_factors.push_back(double(n));
+          index_numbers.push_back(n);
+        }
+      }
+      if (!this->factor_numbers.count("model_prior"))
+        this->error(call, who + ": " + z + " has no distribution in the model statements (" + z + " ~ …).");
+      own_factors.push_back(double(this->factor_numbers.at("model_prior")));
+    }
+    std::string simulator = this->latent_simulator(call, z, who);
+    RecipeValue settings = RecipeValue::list();
+    settings.push_back(RecipeValue(z), "variable");
+    settings.push_back(RecipeValue(points), "points");
+    settings.push_back(RecipeValue(by_element), "by_element");
+    settings.push_back(RecipeValue(latent_factors), "latent_factors");
+    settings.push_back(RecipeValue(own_factors), "own_factors");
+    settings.push_back(this->placeholder(simulator, "simulate_prior_given"), "simulate");
+    Move move;
+    move.name = name;
+    move.prefix = "mh";
+    move.code = 1;
+    RecipeValue entry = RecipeValue::list();
+    entry.push_back(settings, "conditional_is");
+    entry.push_back(this->placeholder(this->generate_factor_index_numbers(index_numbers), "mh_factor_index"), "mh_factor_index");
+    move.entry = entry;
+    return move;
+  }
+
+  // (dev/algorithms/conditional-smc.md CS2) move m = conditional_smc(x,
+  // particles = N, path = ancestral | backward): conditional SMC on the
+  // latent path x of a factor ssm(inner, path = x): the x-step of particle
+  // Gibbs. Always accepted.
+  Move lower_conditional_smc(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
+  {
+    Arguments arguments = this->split_arguments(call);
+    this->allow_only(call, arguments, {"variable", "particles", "path"}, 1);
+    RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
+                         : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
+    if (variable.is_null() || (kind_of(variable) != "name") || !variable["namespace"].as_string().empty())
+      this->error(call, "conditional_smc(x, particles = N): x, the latent path the move draws again, is missing (a name).");
+    const std::string x = variable["name"].as_string();
+    const std::string who = "conditional_smc(" + x + ", …)";
+    // the factor ssm(inner, path = x)
+    size_t factor = 0;
+    for (size_t n = 0; n < this->factor_entries.size(); ++n)
+    {
+      const RecipeValue &entry = this->factor_entries[n];
+      if (!entry.is_list() || !entry.contains("algorithmic_likelihood"))
+        continue;
+      const RecipeValue &node = entry["algorithmic_likelihood"];
+      if (node.contains("type") && (node["type"].as_string() == "ssm") && node.contains("parameters") &&
+          node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == x))
+      {
+        if (factor != 0)
+          this->error(call, who + ": two factors ssm(…, path = " + x + ").");
+        factor = n + 1;
+      }
+    }
+    if (factor == 0)
+      this->error(variable, who + ": no factor ssm(inner, path = " + x + ") holds the latent path " + x + ".");
+    if (!arguments.has("particles"))
+      this->error(call, who + ": particles = N, the number of particles of the conditional filter, is needed.");
+    double particles = 2.0;
+    {
+      arma::mat number;
+      if (!this->numeric(arguments.named["particles"], number) || (number.n_elem != 1) || (number(0) < 2.0) || (number(0) != std::floor(number(0))))
+        this->error(arguments.named["particles"], who + ": particles = N is a whole number of at least 2 (the reference path and N - 1 others).");
+      particles = number(0);
+    }
+    bool backward = false;
+    if (arguments.has("path"))
+    {
+      const RecipeValue &path = arguments.named["path"];
+      const std::string value = ((kind_of(path) == "name") && path["namespace"].as_string().empty()) ? path["name"].as_string()
+                              : ((kind_of(path) == "string") ? path["value"].as_string() : std::string());
+      if ((value != "ancestral") && (value != "backward"))
+        this->error(path, who + ": path = ancestral (the chosen particle's ancestors) or path = backward (backward sampling).");
+      backward = (value == "backward");
+    }
+    RecipeValue settings = RecipeValue::list();
+    settings.push_back(RecipeValue(x), "variable");
+    settings.push_back(RecipeValue(double(factor)), "factor");
+    settings.push_back(RecipeValue(particles), "particles");
+    settings.push_back(RecipeValue(backward), "backward");
+    Move move;
+    move.name = name;
+    move.prefix = "mh";
+    move.code = 1;
+    RecipeValue entry = RecipeValue::list();
+    entry.push_back(settings, "conditional_smc");
+    std::vector<size_t> numbers = this->automatic_factor_index(x);
+    if (!numbers.empty())
+      entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
+    move.entry = entry;
     return move;
   }
 
@@ -9146,6 +9528,10 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       return this->lower_annealed(statement, name, call);
     if ((kind_of(call) == "call") && (call["function"].as_string() == "averaged") && call["namespace"].as_string().empty())
       return this->lower_averaged(statement, name, call);
+    if ((kind_of(call) == "call") && (call["function"].as_string() == "conditional_is") && call["namespace"].as_string().empty())
+      return this->lower_conditional_is(statement, name, call);
+    if ((kind_of(call) == "call") && (call["function"].as_string() == "conditional_smc") && call["namespace"].as_string().empty())
+      return this->lower_conditional_smc(statement, name, call);
     if ((kind_of(call) == "call") && (call["function"].as_string() == "birth_death") && call["namespace"].as_string().empty())
       return this->lower_birth_death(statement, name, call);
     if ((kind_of(call) == "call") && (call["function"].as_string() == "rj") && call["namespace"].as_string().empty())
@@ -9234,7 +9620,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       {"independent_mh", {"imh", 2}}, {"unadjusted", {"unadjusted", 4}}};
     if (kind_of(call) != "call" || !kinds.count(call["function"].as_string()))
       this->error(statement["value"], "a move is metropolis(…), metropolis_hastings(…), independent_mh(…), unadjusted(…), "
-                  "nuts(…), slice(…), exchange(…), involution(…) or gibbs(…).");
+                  "nuts(…), slice(…), exchange(…), involution(…), conditional_is(…), conditional_smc(…) or gibbs(…).");
     std::string kind = call["function"].as_string();
     Move move;
     move.name = name;

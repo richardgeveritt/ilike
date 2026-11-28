@@ -189,6 +189,7 @@ void SMC::make_copy(const SMC &another)
   this->sequencer_limit_is_fixed = another.sequencer_limit_is_fixed;
   this->number_of_particles = another.number_of_particles;
   this->lag = another.lag;
+  this->reference = another.reference;
   this->lag_proposed = another.lag_proposed;
   this->proposal_is_evaluated = another.proposal_is_evaluated;
   this->proposed_particles_inputted = another.proposed_particles_inputted;
@@ -868,12 +869,56 @@ void SMC::resample(SMCOutput* current_state)
   {
     // Sample ancestor variables.
     current_particles_iterator->resampled_flag = true;
-    current_particles_iterator->resample();
+    if (!this->reference.empty())
+      this->conditional_resample(*current_particles_iterator);
+    else
+      current_particles_iterator->resample();
   }
   else
   {
     current_particles_iterator->ancestor_variables = this->default_ancestor_variables;
   }
+}
+
+// (CS2) conditional multinomial resampling: particle 0 keeps its own
+// ancestor (the reference path continues), the others are drawn by the weights
+void SMC::conditional_resample(Particles &generation)
+{
+  const size_t N = generation.size();
+  arma::colvec w = arma::exp(generation.normalised_log_weights - generation.normalised_log_weights.max());
+  arma::colvec cumulative = arma::cumsum(w / arma::accu(w));
+  generation.ancestor_variables.assign(N, 0);
+  for (size_t i = 1; i < N; ++i)
+  {
+    double u = runif(*this->rng);
+    size_t k = 0;
+    while ((k + 1 < N) && (u >= cumulative[k]))
+      ++k;
+    generation.ancestor_variables[i] = k;
+  }
+}
+
+// (CS2) particle 0 of the generation set to the reference's values; what it
+// cached at its old values is made again (the initial proposal's density,
+// which the first weights subtract; its proposals' stores). Its factors are
+// evaluated when the generation is weighted.
+void SMC::install_reference(Particles &generation, size_t t, bool initial)
+{
+  if (this->reference.empty())
+    return;
+  if (t >= this->reference.size())
+    Rcpp::stop("A conditional SMC run has more generations (" + std::to_string(t + 1) + ") than its reference path (" +
+               std::to_string(this->reference.size()) + ").");
+  if (generation.size() == 0)
+    Rcpp::stop("A conditional SMC run needs its particles kept individually.");
+  Particle &particle = generation[0]->back();
+  const Parameters &values = this->reference[t];
+  for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
+    particle.parameters.overwrite_variable(i->first, *i->second.first);
+  if (initial && this->proposal_is_evaluated)
+    particle.previous_target_evaluated = this->particle_simulator->evaluate(particle);
+  particle.current_proposal_store.clear();
+  particle.simulate_proposal_variables(particle.proposals_to_transform_for_pointer, particle.proposals_to_find_gradient_for_pointer);
 }
 
 void SMC::setup_default_ancestor_variables()

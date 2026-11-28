@@ -7,6 +7,7 @@ using namespace Rcpp;
 #include <vector>
 
 #include "likelihood_estimator.h"
+#include "likelihood_factor.h"
 #include "ilike_header.h"
 #include "parameters.h"
 #include "ilike_hdf5_utils.h"
@@ -112,7 +113,14 @@ public:
   bool supports_flat_generations() const { return this->smcfixed_flag; }
   bool supports_restore_from_summary() const { return this->smcfixed_flag; }
   bool supports_reinitialise() const { return true; }
-  bool supports_parallel_chunks() const { return true; }
+  // (CS2) unless a factor keeps state while evaluating (ssm(…, path = x)'s filter)
+  bool supports_parallel_chunks() const
+  {
+    for (const auto &factor : this->numerator_likelihood_factors)
+      if (!factor->thread_safe())
+        return false;
+    return true;
+  }
   LikelihoodEstimatorOutput* initialise(const Parameters &parameters);
   
   void setup();
@@ -121,6 +129,10 @@ public:
   // (dev/plan.md 3.21) the sum of its factors' maxima (+inf unless every
   // part has one)
   double log_maximum(const Parameters &parameters) const;
+
+  // (CS2) its likelihood factors (to find the filter of an ssm(…, path = x) factor)
+  size_t number_of_likelihood_factors() const { return this->numerator_likelihood_factors.size(); }
+  const LikelihoodFactor* get_likelihood_factor(size_t i) const { return this->numerator_likelihood_factors[i].get(); }
 
 protected:
   

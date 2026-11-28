@@ -39,6 +39,7 @@ public:
                                           const Particle &particle);
 
   void simulate_auxiliary_variables();
+  void forget_gradients() { this->gradients.clear(); this->subsample_gradients.clear(); }
 
 protected:
   

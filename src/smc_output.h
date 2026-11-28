@@ -25,6 +25,15 @@ class SMCOutput : public LikelihoodEstimatorOutput
 {
   
 public:
+
+  // (dev/algorithms/conditional-smc.md CS2) one path through the run's
+  // stored generations (the first to the last; all must be kept): the
+  // last generation's particle drawn by its weights, then each earlier one
+  // either its ancestor (ancestral) or drawn by its weight times the
+  // algorithm's backward density to the chosen particle (backward sampling,
+  // Godsill, Doucet & West 2004)
+  std::vector<const Particle*> select_path(RandomNumberGenerator &rng, bool backward) const;
+  size_t number_of_stored_generations() const { return this->all_particles.size(); }
   
   SMCOutput();
   virtual ~SMCOutput();

@@ -57,6 +57,24 @@ public:
   {
     this->sequencer.set_path(names, start, end);
   }
+  // (dev/algorithms/conditional-smc.md CS2) a conditional run (conditional
+  // SMC, Andrieu, Doucet & Holenstein 2010): generation t's particle 0 is set
+  // to reference[t] (the variables it holds) after the generation is made,
+  // and resampling keeps particle 0's ancestor at 0 (the others drawn
+  // multinomially). An empty reference: an ordinary run.
+  void set_reference(const std::vector<Parameters> &reference_in) { this->reference = reference_in; }
+  void clear_reference() { this->reference.clear(); }
+  bool is_conditional() const { return !this->reference.empty(); }
+  // the log density of moving from `current` (generation t) to `next`
+  // (generation t + 1), for backward sampling of a stored run's path; only
+  // algorithms with such a density (a particle filter's transition model)
+  virtual bool has_backward_density() const { return false; }
+  virtual double log_backward_density(const Particle &next, const Particle &current) const
+  {
+    Rcpp::stop("Backward sampling needs the density of the algorithm's moves between generations, which this algorithm does not have.");
+  }
+  // generations kept by a run (at least all of them, for a path through a run)
+  void set_lag(size_t lag_in) { this->lag = lag_in; this->lag_proposed = lag_in; }
   // parallel = TRUE was asked for but some step ran sequentially (G4)
   bool parallel_was_refused() const { return this->parallel_refused; }
   // The index over which this SMC weights (for repointing a flat
@@ -256,6 +274,12 @@ protected:
                                                                       const Parameters &parameters)=0;
   
   void setup_default_ancestor_variables();
+
+  // (CS2) particle 0 of a generation set to the reference at generation t
+  // (initial: the first generation, whose proposal density it caches)
+  std::vector<Parameters> reference;
+  void install_reference(Particles &generation, size_t t, bool initial);
+  void conditional_resample(Particles &generation);
 
   void make_copy(const SMC &another);
 

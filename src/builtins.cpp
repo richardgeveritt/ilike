@@ -1069,6 +1069,15 @@ static std::vector<Builtin> make_registry()
                    optional("crank_nicolson_sd", T::Real, RecipeValue(), "MCMC: the Crank-Nicolson step on the filter's standard normals").at_least(0.0)};
     table.push_back(b);
 
+    // (dev/algorithms/conditional-smc.md CS2) factor latent = ssm(inner,
+    // path = x): the complete-data density of the inner state-space model
+    // with its latent path x a variable of the outer model (the same name as
+    // the inner file's state); conditional_smc(x, …) moves it
+    b.name = "ssm";
+    b.description = "complete-data density of a state-space model whose latent path is a variable";
+    b.arguments = {model(), required("path", T::String, "the variable holding the path (the inner file's state, one row per time)")};
+    table.push_back(b);
+
     // integrate u with is(points = N) (dev/plan.md 3.21, step (b)): the
     // "model" is the variable integrated out (set by the lowering)
     b.name = "is";

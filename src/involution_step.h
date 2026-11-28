@@ -18,6 +18,10 @@ namespace ilike
 typedef Parameters (*InvolutionAuxiliaryPtr)(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data);
 typedef double (*InvolutionLogDensityPtr)(const Parameters &parameters, const Data &data);
 typedef Parameters (*InvolutionMapPtr)(const Parameters &parameters, const Data &data);
+// (C322) the map's vector-Jacobian product: the gradient with respect to the
+// parameters' `variable` of sum_n <gradients_n, map(parameters)_n>
+typedef arma::mat (*InvolutionVJPPtr)(const std::string &variable, const Parameters &gradients,
+                                      const Parameters &parameters, const Data &data);
 
 // What an involution move draws and maps (dev/plan.md 3.22, C316): given xi
 // (the state, with the proposed value of a model indicator as <k>_proposed
@@ -41,6 +45,15 @@ public:
   virtual bool checked() const { return true; }
   // whether the jump k -> k_new is one the functions can make
   virtual bool possible(double k, double k_new) const { return true; }
+  // (stage C) gradients, for gradient-based moves in the kernel of an
+  // annealed jump (the bridges' factors, src/jump_factors.h): the chain rule
+  // through the map, the gradient with respect to xi's `variable` of
+  // g(phi(xi)) given g's gradients at the image (by the image's names); and
+  // the gradients of log q(u | x) and log |J| with respect to xi's variables.
+  // Not available for a map written in C++ (its Jacobian is not given).
+  virtual arma::mat pull_back(const std::string &variable, const Parameters &xi, const Parameters &image_gradients) const;
+  virtual arma::mat log_density_gradient(const std::string &variable, const Parameters &xi) const;
+  virtual arma::mat log_jacobian_gradient(const std::string &variable, const Parameters &xi) const;
 };
 
 class UserInvolutionFunctions : public InvolutionFunctions
@@ -53,11 +66,21 @@ public:
   double log_density(const Parameters &xi) const;
   Parameters map(const Parameters &xi) const;
   double log_jacobian(const Parameters &xi) const;
+  // (C322) rj(…, gradient = …): the map's vector-Jacobian product and the
+  // gradients of log_auxiliary and log_jacobian (generated or the user's)
+  void set_gradients(InvolutionVJPPtr vjp_in, EvaluateGradientLogLikelihoodPtr log_auxiliary_gradient_in,
+                     EvaluateGradientLogLikelihoodPtr log_jacobian_gradient_in);
+  arma::mat pull_back(const std::string &variable, const Parameters &xi, const Parameters &image_gradients) const;
+  arma::mat log_density_gradient(const std::string &variable, const Parameters &xi) const;
+  arma::mat log_jacobian_gradient(const std::string &variable, const Parameters &xi) const;
 protected:
   InvolutionAuxiliaryPtr auxiliary = NULL;
   InvolutionLogDensityPtr log_auxiliary = NULL;
   InvolutionMapPtr map_function = NULL;
   InvolutionLogDensityPtr log_jacobian_function = NULL; // (NULL: volume-preserving, or discrete)
+  InvolutionVJPPtr vjp = NULL;
+  EvaluateGradientLogLikelihoodPtr log_auxiliary_gradient = NULL;
+  EvaluateGradientLogLikelihoodPtr log_jacobian_gradient_function = NULL;
   const Data* data = NULL;
 };
 
@@ -72,7 +95,8 @@ class BirthDeathFunctions : public InvolutionFunctions
 {
 public:
   BirthDeathFunctions(const std::string &indicator_in, size_t maximum_in, const std::vector<std::string> &variables_in,
-                      SimulateIndependentProposalPtr simulate_in, EvaluateLogIndependentProposalPtr log_density_in);
+                      SimulateIndependentProposalPtr simulate_in, EvaluateLogIndependentProposalPtr log_density_in,
+                      EvaluateGradientLogDistributionPtr gradient_in = NULL);
   InvolutionFunctions* duplicate() const { return new BirthDeathFunctions(*this); }
   Parameters draw(RandomNumberGenerator &rng, const Parameters &xi) const;
   double log_density(const Parameters &xi) const;
@@ -80,12 +104,21 @@ public:
   double first_direction_probability(double k, double k_new) const { return (k_new > k) ? 1.0 : 0.0; }
   bool checked() const { return false; }
   bool possible(double k, double k_new) const;
+  // (stage C) the map only moves entries, so its chain rule re-indexes the
+  // gradients (the new entry's from the gradient of its density), and |J| = 1
+  arma::mat pull_back(const std::string &variable, const Parameters &xi, const Parameters &image_gradients) const;
+  arma::mat log_density_gradient(const std::string &variable, const Parameters &xi) const;
+  arma::mat log_jacobian_gradient(const std::string &variable, const Parameters &xi) const;
 protected:
   std::string indicator;
   size_t maximum = 1;
   std::vector<std::string> variables;
   SimulateIndependentProposalPtr simulate = NULL;
   EvaluateLogIndependentProposalPtr log_density_function = NULL;
+  // the gradient of the statements of the listed variables (generated; NULL
+  // if they cannot be differentiated), evaluated with k = 1 and each
+  // variable the new entry: the gradient of the new entries' log density
+  EvaluateGradientLogDistributionPtr gradient_function = NULL;
 };
 
 // Every involution move as a state step of the ratio-estimating moves

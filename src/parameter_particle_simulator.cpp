@@ -234,4 +234,9 @@ double ParameterParticleSimulator::subsample_evaluate(const Particle &input) con
   return this->proposal->subsample_evaluate_independent_kernel(input.parameters);
 }
 
+Parameters ParameterParticleSimulator::simulate_parameters(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters) const
+{
+  return this->proposal->independent_simulate(rng, conditioned_on_parameters);
+}
+
 }

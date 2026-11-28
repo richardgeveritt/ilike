@@ -53,8 +53,10 @@ static std::string born_name(const std::string &variable)
 }
 
 BirthDeathFunctions::BirthDeathFunctions(const std::string &indicator_in, size_t maximum_in, const std::vector<std::string> &variables_in,
-                                         SimulateIndependentProposalPtr simulate_in, EvaluateLogIndependentProposalPtr log_density_in)
+                                         SimulateIndependentProposalPtr simulate_in, EvaluateLogIndependentProposalPtr log_density_in,
+                                         EvaluateGradientLogDistributionPtr gradient_in)
 {
+  this->gradient_function = gradient_in;
   this->indicator = indicator_in;
   this->maximum = maximum_in;
   this->variables = variables_in;
@@ -142,6 +144,148 @@ Parameters BirthDeathFunctions::map(const Parameters &xi) const
 bool BirthDeathFunctions::possible(double k, double k_new) const
 {
   return ((k_new == k + 1.0) || (k_new == k - 1.0)) && (k_new >= 1.0) && (k_new <= double(this->maximum));
+}
+
+// ---- gradients (stage C) -----------------------------------------------------
+
+static void no_gradients()
+{
+  Rcpp::stop("Annealed reversible jump: the kernel's moves use gradients, which through a map written in C++ need its Jacobian: "
+             "give rj(…, gradient = autodiff) or gradient = derivatives(map = cpp::…, log_auxiliary = cpp::…), or use moves without gradients in the kernel.");
+}
+
+arma::mat InvolutionFunctions::pull_back(const std::string &variable, const Parameters &xi, const Parameters &image_gradients) const
+{
+  no_gradients();
+  return arma::mat();
+}
+
+arma::mat InvolutionFunctions::log_density_gradient(const std::string &variable, const Parameters &xi) const
+{
+  no_gradients();
+  return arma::mat();
+}
+
+arma::mat InvolutionFunctions::log_jacobian_gradient(const std::string &variable, const Parameters &xi) const
+{
+  no_gradients();
+  return arma::mat();
+}
+
+static arma::mat zeros_like(const Parameters &xi, const std::string &variable)
+{
+  return arma::zeros(arma::size(static_cast<const Parameters&>(xi)[variable]));
+}
+
+// The map moves entries: a death of entry j (xi on the larger side) sends
+// entry i of x' to entry i (i < j), to the new entry's value (i = j) or to
+// entry i - 1 (i > j); a birth at j the reverse. So the gradient of
+// g(phi(xi)) is g's gradient at the image re-indexed the same way (padding:
+// 0). The variables the map does not change keep their gradients.
+arma::mat BirthDeathFunctions::pull_back(const std::string &variable, const Parameters &xi, const Parameters &image_gradients) const
+{
+  const Parameters &G = image_gradients;
+  if (std::find(this->variables.begin(), this->variables.end(), variable) == this->variables.end())
+    return G[variable];
+  const size_t K = size_t(std::lround(scalar(xi, this->indicator)));
+  const bool birth = (static_cast<const Parameters&>(xi).find_vector(birth_position) != NULL);
+  const size_t j = size_t(std::lround(scalar(xi, birth ? birth_position : death_position)));
+  const arma::mat &image = G[variable];
+  arma::mat gradient = zeros_like(xi, variable);
+  for (size_t i = 0; (i < K) && (i < gradient.n_elem); ++i)
+  {
+    if (birth)
+      gradient(i) = (i < j) ? image(i) : image(i + 1);
+    else if (i == j)
+      gradient(i) = G[born_name(variable)](0);
+    else
+      gradient(i) = (i < j) ? image(i) : image(i - 1);
+  }
+  return gradient;
+}
+
+// q(u | x): the new entries' density on a birth (the positions' probabilities
+// left out, as in log_density), nothing on a death. Its gradient is that of
+// the variables' statements at a state with one entry, the new one (their
+// distributions read neither the position nor the variables: the lowering
+// checks)
+arma::mat BirthDeathFunctions::log_density_gradient(const std::string &variable, const Parameters &xi) const
+{
+  if (static_cast<const Parameters&>(xi).find_vector(birth_position) == NULL)
+    return zeros_like(xi, variable);
+  if (std::find(this->variables.begin(), this->variables.end(), variable) != this->variables.end())
+    return zeros_like(xi, variable);
+  if (this->gradient_function == NULL)
+    Rcpp::stop("birth_death(…, bridges = …): the kernel's moves use gradients, and the density of the new entries cannot be differentiated.");
+  Parameters one = xi.deep_copy();
+  one[this->indicator] = arma::mat(1, 1, arma::fill::value(1.0));
+  for (const std::string &v : this->variables)
+    one[v] = static_cast<const Parameters&>(xi)[born_name(v)];
+  for (const std::string &v : this->variables)
+    if (variable == born_name(v))
+      return this->gradient_function(v, one);
+  return this->gradient_function(variable, one);
+}
+
+arma::mat BirthDeathFunctions::log_jacobian_gradient(const std::string &variable, const Parameters &xi) const
+{
+  return zeros_like(xi, variable);
+}
+
+// (C322) the user's map
+void UserInvolutionFunctions::set_gradients(InvolutionVJPPtr vjp_in, EvaluateGradientLogLikelihoodPtr log_auxiliary_gradient_in,
+                                            EvaluateGradientLogLikelihoodPtr log_jacobian_gradient_in)
+{
+  this->vjp = vjp_in;
+  this->log_auxiliary_gradient = log_auxiliary_gradient_in;
+  this->log_jacobian_gradient_function = log_jacobian_gradient_in;
+}
+
+// J^T G through the vector-Jacobian product, over the outputs the map
+// returns; a variable the map does not return is unchanged by it, so its own
+// gradient at the image passes through as well
+arma::mat UserInvolutionFunctions::pull_back(const std::string &variable, const Parameters &xi, const Parameters &image_gradients) const
+{
+  if (this->vjp == NULL)
+    no_gradients();
+  Parameters image = this->map(xi);
+  Parameters returned;
+  for (auto v = image.vector_begin(); v != image.vector_end(); ++v)
+  {
+    const arma::mat* g = image_gradients.find_vector(v->first);
+    if (g != NULL)
+    {
+      if (g->n_elem != v->second.first->n_elem)
+        Rcpp::stop("rj(…): the map returns " + v->first + " with " + std::to_string(v->second.first->n_elem) +
+                   " elements, but the variable has " + std::to_string(g->n_elem) + ".");
+      returned[v->first] = *g;
+    }
+  }
+  arma::mat gradient = this->vjp(variable, returned, xi, *this->data);
+  const arma::mat &x = static_cast<const Parameters&>(xi)[variable];
+  if (gradient.n_elem != x.n_elem)
+    Rcpp::stop("rj(…, gradient = …): the gradient through the map with respect to " + variable + " has " +
+               std::to_string(gradient.n_elem) + " elements, but " + variable + " has " + std::to_string(x.n_elem) + ".");
+  gradient.reshape(x.n_rows, x.n_cols);
+  if (static_cast<const Parameters&>(image).find_vector(variable) == NULL)
+    gradient += image_gradients[variable];
+  return gradient;
+}
+
+arma::mat UserInvolutionFunctions::log_density_gradient(const std::string &variable, const Parameters &xi) const
+{
+  if (this->log_auxiliary_gradient == NULL)
+    no_gradients();
+  return this->log_auxiliary_gradient(variable, xi, *this->data);
+}
+
+arma::mat UserInvolutionFunctions::log_jacobian_gradient(const std::string &variable, const Parameters &xi) const
+{
+  if (this->log_jacobian_function == NULL)
+    return zeros_like(xi, variable);
+  if (this->log_jacobian_gradient_function == NULL)
+    no_gradients();
+  return this->log_jacobian_gradient_function(variable, xi, *this->data);
 }
 
 // ---- the step ----------------------------------------------------------------

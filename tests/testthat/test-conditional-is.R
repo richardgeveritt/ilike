@@ -1,0 +1,85 @@
+# (dev/algorithms/conditional-smc.md CS1, C324) conditional importance
+# sampling: move m = conditional_is(u, points = N, by = block | element), the
+# x-step of Gibbs GIMH (u kept as one of N candidates, the others drawn from
+# u's statements given theta, u set to one drawn by the weights), alternated
+# with moves on theta
+
+cis_model = function(moves, T = 8, iterations = 10000, data = NULL, extra = NULL, y = NULL)
+{
+  if (is.null(y)) { set.seed(1); z = rnorm(T, 1.5, 1); y = round(rnorm(T, z, 1), 3) }
+  c("ilike 1.0", paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  theta ~ norm(0, 3)",
+    paste0("  for (t in 1:", T, ") u[t] ~ norm(theta, 1)"), extra,
+    if (is.null(data)) paste0("  for (t in 1:", T, ") y[t] ~ norm(u[t], 1)") else data, "}",
+    "algorithm mcmc {", paste0("  move ", letters[seq_along(moves)], " = ", moves),
+    paste0("  termination = iterations(", iterations, ")"), "}")
+}
+
+test_that("conditional_is: the refusals", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "cis_output"), recursive = TRUE), add = TRUE)
+  refused = function(lines, message) { writeLines(lines, f); expect_error(ilike::compile(f), message, fixed = TRUE) }
+  refused(cis_model("conditional_is(u)", T = 3), "points = N, the number of candidates")
+  refused(cis_model("conditional_is(u, points = 1)", T = 3), "is a whole number of at least 2")
+  refused(cis_model("conditional_is(u, points = 5, by = rows)", T = 3), "by = block (u drawn again as a whole) or by = element")
+  refused(cis_model("conditional_is(y, points = 5)", T = 3), "y is not a parameter of the model")
+  # another statement of the prior reading u (also refused for averaged(…),
+  # whose weights would leave its change out: C324)
+  w = "  for (t in 1:3) w[t] ~ norm(u[t], 1)"
+  refused(cis_model("conditional_is(u, points = 5)", T = 3, extra = w), "the distribution of w reads u")
+  refused(cis_model("averaged(norm_rw(theta, 0.5), latent = u, points = 5)", T = 3, extra = w), "the distribution of w reads u")
+  # by = element with a data term reading two elements of u
+  writeLines(cis_model("conditional_is(u, points = 5, by = element)", T = 3, iterations = 5,
+                       data = "  for (t in 1:2) y[t] ~ norm(u[t] + u[t + 1], 1)"), f)
+  expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "cis_output", seed = 1,
+                           initial_values = list(list(theta = 0, u = rep(0, 3)))),
+               "has a term reading more than one element of u", fixed = TRUE)
+})
+
+test_that("conditional_is changes only u", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "cis_output"), recursive = TRUE), add = TRUE)
+  for (by in c("block", "element")) {
+    writeLines(cis_model(paste0("conditional_is(u, points = 5, by = ", by, ")"), T = 3, iterations = 200), f)
+    unlink("cis_output", recursive = TRUE)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "cis_output", seed = 1,
+                initial_values = list(list(theta = 0.7, u = rep(0, 3))))
+    o = ilike::load_mcmc_output("cis_output")
+    expect_true(all(o$Value[o$ParameterName == "theta"] == 0.7))
+    expect_gt(length(unique(o$Value[(o$ParameterName == "u") & (o$Dimension == 1)])), 20)
+  }
+})
+
+test_that("Gibbs GIMH: conditional_is with moves on theta gives the joint posterior", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "cis_output"), recursive = TRUE), add = TRUE)
+  # by = element, with the exact draw of theta (the collapsed step): theta ~
+  # N(0, 9), u_t ~ N(theta, 1), y_t ~ N(u_t, 1), so y_t ~ N(theta, 2)
+  T = 8; set.seed(1); z = rnorm(T, 1.5, 1); y = round(rnorm(T, z, 1), 3)
+  prec = 1/9 + T/2; m = (sum(y)/2)/prec; v = 1/prec
+  writeLines(cis_model(c("conditional_is(u, points = 10, by = element)", "gibbs(theta)"), y = y), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "cis_output", seed = 1,
+              initial_values = list(list(theta = 0, u = rep(0, T))))
+  o = ilike::load_mcmc_output("cis_output")
+  a = o$Value[(o$ParameterName == "theta") & (o$Iteration > 500)]
+  expect_equal(mean(a), m, tolerance = 0.03)
+  expect_equal(sd(a), sqrt(v), tolerance = 0.05)
+  # u_t given y: mean (E[theta | y] + y_t)/2, sd sqrt(1/2 + var(theta | y)/4)
+  uu = o[(o$ParameterName == "u") & (o$Iteration > 500), ]
+  expect_lt(max(abs(tapply(uu$Value, uu$Dimension, mean) - (m + y)/2)), 0.05)
+  expect_equal(mean(tapply(uu$Value, uu$Dimension, sd)), sqrt(0.5 + v/4), tolerance = 0.03)
+  # by = block (the lecture's move) where element-wise is not available: each
+  # y_t reads u_t + u_{t+1}; y ~ N(theta A 1, A A' + I), Gaussian posterior
+  T = 4; y = c(2.1, 3.4, 2.6)
+  A = cbind(diag(3), 0) + cbind(0, diag(3)); S = A %*% t(A) + diag(3); a1 = A %*% rep(1, T)
+  prec = 1/9 + drop(t(a1) %*% solve(S, a1)); m = drop(t(a1) %*% solve(S, y))/prec
+  unlink("cis_output", recursive = TRUE)
+  writeLines(cis_model(c("conditional_is(u, points = 10)", "metropolis(norm_rw(theta, 1))"), T = T, y = y,
+                       data = "  for (t in 1:3) y[t] ~ norm(u[t] + u[t + 1], 1)"), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "cis_output", seed = 1,
+              initial_values = list(list(theta = 0, u = rep(0, T))))
+  o = ilike::load_mcmc_output("cis_output")
+  a = o$Value[(o$ParameterName == "theta") & (o$Iteration > 500)]
+  expect_equal(mean(a), m, tolerance = 0.05)
+  expect_equal(sd(a), sqrt(1/prec), tolerance = 0.08)
+})

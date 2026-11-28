@@ -78,6 +78,7 @@ ParticleFilter::ParticleFilter(RandomNumberGenerator* rng_in,
   this->initial_time = initial_time_in;
   this->current_index = this->first_index;
   
+  this->measurement_factors = evaluated_in_pf_weight_update->get_indices();
   this->index.reset(new HMMIndex(evaluated_in_initial_weight_update->get_indices(),
                              evaluated_in_pf_weight_update->get_indices(),
                              transition_proposal_is_evaluated_in,
@@ -182,6 +183,8 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
   this->current_index = another.current_index;
   this->lag = another.lag;
   this->transition_proposal_is_evaluated = another.transition_proposal_is_evaluated;
+  this->prior_factors = another.prior_factors;
+  this->measurement_factors = another.measurement_factors;
 }
 
 SMCOutput* ParticleFilter::specific_run()
@@ -453,6 +456,9 @@ void ParticleFilter::simulate_smc(SMCOutput* current_state,
   {
     // Simulate from the proposal.
     this->simulate_proposal(current_state, conditioned_on_parameters);
+    // (CS2) a conditional run: particle 0 the reference's first state
+    if (!this->reference.empty())
+      this->install_reference(current_state->back(), 0, true);
   }
   else
   {
@@ -484,6 +490,9 @@ void ParticleFilter::simulate_smc(SMCOutput* current_state,
       this->the_worker->move(next_particles,
                              current_particles);
     }
+    // (CS2) a conditional run: particle 0 the reference's state at this time
+    if (!this->reference.empty())
+      this->install_reference(*next_particles, this->current_index - this->first_index, false);
     
     current_state->increment_smc_iteration();
     // involves complete evaluation of weights using current adaptive param
@@ -987,7 +996,7 @@ bool ParticleFilter::supports_parallel_copies() const
 
 bool ParticleFilter::can_move_in_chunks() const
 {
-  return (this->factors!=NULL) && this->factors->supports_parallel_chunks() &&
+  return this->reference.empty() && (this->factors!=NULL) && this->factors->supports_parallel_chunks() &&
     (this->transition_proposal!=NULL) &&
     (dynamic_cast<const SequentialSMCWorker*>(this->the_worker.get())!=NULL);
 }
@@ -1460,6 +1469,89 @@ void ParticleFilter::correlated_resample(SMCOutput* current_state)
   }
   particles.ancestor_variables = ancestors;
   particles.resampled_flag = true;
+}
+
+// (dev/algorithms/conditional-smc.md CS2)
+void ParticleFilter::check_conditional_run(const std::string &who) const
+{
+  if (this->crank_nicolson_sd > 0.0)
+    Rcpp::stop(who + ": a correlated filter (correlated = crank_nicolson(…)) cannot be run conditionally on a path.");
+  if (this->follows_caller_target)
+    Rcpp::stop(who + ": a filter following its caller's data tempering (SMC^2) cannot be run conditionally on a path.");
+  if (this->predictions_per_update != 1)
+    Rcpp::stop(who + ": a filter with more than one prediction per update keeps no state at the intermediate times, so it "
+               "cannot be run conditionally on a path (predictions_per_update = 1 is needed).");
+}
+
+bool ParticleFilter::has_backward_density() const
+{
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  return (hmm != NULL) && (hmm->get_transition_kernel() != NULL) && hmm->get_transition_kernel()->can_be_evaluated();
+}
+
+double ParticleFilter::log_backward_density(const Particle &next, const Particle &current) const
+{
+  if (!this->has_backward_density())
+    Rcpp::stop("Backward sampling needs the density of the transition model (evaluate_log_transition_model, or a built-in transition).");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  return hmm->get_transition_kernel()->evaluate_kernel(next, current);
+}
+
+double ParticleFilter::complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states)
+{
+  if (states.size() != this->number_of_times())
+    Rcpp::stop("The path of the state-space model has " + std::to_string(states.size()) + " times, the model " +
+               std::to_string(this->number_of_times()) + ".");
+  if (this->initialised == false)
+  {
+    this->setup(conditioned_on_parameters);
+    this->initialised = true;
+  }
+  if (!this->has_backward_density())
+    Rcpp::stop("The complete-data density of a state-space model needs the density of its transition model (evaluate_log_transition_model, or a built-in transition).");
+  if (this->prior_factors.empty())
+    Rcpp::stop("The complete-data density of a state-space model needs the density of the state's prior at the first time "
+               "(its prior is given only as a simulator).");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  VectorIndex priors(this->prior_factors);
+  VectorIndex measurements(this->measurement_factors);
+  double result = 0.0;
+  Particle previous;
+  for (size_t t = 0; t < states.size(); ++t)
+  {
+    const size_t time_index = this->first_index + t;
+    this->factors->set_data(time_index);
+    this->sequencer.schedule_parameters[this->index_name] = time_index;
+    this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(t)*this->update_time_step;
+    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step;
+    Parameters at = states[t];
+    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+    Particle current(at, this->factors.get(), NULL, NULL);
+    if (t == 0)
+      result = result + current.evaluate_likelihoods(&priors);
+    else
+      result = result + hmm->get_transition_kernel()->evaluate_kernel(current, previous);
+    result = result + current.evaluate_likelihoods(&measurements);
+    if (result == -arma::datum::inf)
+      return result;
+    previous = std::move(current);
+  }
+  return result;
+}
+
+std::vector<std::string> ParticleFilter::state_variables(const Parameters &conditioned_on_parameters) const
+{
+  const ParameterParticleSimulator* simulator = dynamic_cast<const ParameterParticleSimulator*>(this->particle_simulator.get());
+  if (simulator == NULL)
+    Rcpp::stop("The state of the state-space model could not be found.");
+  RandomNumberGenerator local;
+  local.seed(1);
+  Parameters draw = simulator->simulate_parameters(local, conditioned_on_parameters);
+  std::vector<std::string> names;
+  for (auto i = draw.vector_begin(); i != draw.vector_end(); ++i)
+    if (conditioned_on_parameters.find_vector(i->first) == NULL)
+      names.push_back(i->first);
+  return names;
 }
 
 }

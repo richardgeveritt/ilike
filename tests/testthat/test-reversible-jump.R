@@ -124,6 +124,103 @@ test_that("annealed reversible jump: no bridges is the plain move, and the refus
   expect_error(ilike::compile(f), "move j changes k, the model indicator the jump changes", fixed = TRUE)
 })
 
+# (stage C) the gradients of the bridges' factors, for gradient-based moves in
+# the kernel: at a particle of a path on the larger side (k' = 3, the entry
+# that dies at position 1, t = 0.4), f0's gradient (the model at k through the
+# map, re-indexed, and the new entry's density, which reads m0) and that of
+# the whole target, against central differences; rj(…) with a map in C++
+# refuses them (its Jacobian is not given)
+test_that("annealed reversible jump: the bridges' gradients, against finite differences", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)
+  langevin = "  move w = metropolis_hastings(langevin(mu, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0.3))"
+  model = rj_model("birth_death(k, [mu], bridges = 5, kernel = w)", mu_statement = "  for (j in 1:k) mu[j] ~ norm(m0, 2)", iterations = 10)
+  model$lines = sub("model {", "model {\n  m0 ~ norm(0.5, 1)", model$lines, fixed = TRUE)
+  model$lines = sub("  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))", langevin, model$lines, fixed = TRUE)
+  writeLines(model$lines, f)
+  r = suppressMessages(ilike::compile(f))
+  p = list(k = 3, mu = c(0.3, -0.4, 1.1), m0 = 0.2, ilike_jump_k_proposed = 2, ilike_jump_ilike_death_position = 1, ilike_jump_t_0 = 0.4)
+  start = length(r$factor) + 1
+  for (index in list(start, integer(0)))
+    for (v in c("mu", "m0")) {
+      at = if (length(index)) matrix(index) else matrix(0, 0, 0)
+      differences = sapply(seq_along(p[[v]]), function(i) {
+        a = p; b = p; a[[v]][i] = a[[v]][i] + 1e-5; b[[v]][i] = b[[v]][i] - 1e-5
+        (ilike::evaluate_log(r, parameters = a, index = at) - ilike::evaluate_log(r, parameters = b, index = at))/2e-5 })
+      expect_equal(as.vector(ilike:::evaluate_gradient_log(r, p, v, index)), differences, tolerance = 1e-6)
+    }
+  model = rj_map_model("rj(k, [mu], auxiliary = cpp::draw_u, log_auxiliary = cpp::log_u, map = cpp::jump, bridges = 2, kernel = w)", iterations = 50)
+  model$lines = sub("  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))", langevin, model$lines, fixed = TRUE)
+  writeLines(model$lines, f)
+  expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 1, initial_values = list(list(k = 1, mu = c(0, 0, 0)))),
+               "need its Jacobian", fixed = TRUE)
+})
+
+# (C322) rj(…, gradient = …): a map whose Jacobian is not the identity
+# (a birth sets mu[k + 1] = u + mu[k]/2, a death reads u = mu[k] - mu[k - 1]/2)
+# and an auxiliary density that reads mu (u ~ N(0.3 mu[k], 1)), so the
+# gradient reaches mu through u too; the same functions as templates
+rj_gradient_cpp = c("cpp {",
+  "Parameters draw_u(RandomNumberGenerator &rng, const Parameters &p, const Data &d) { Parameters u; int k = (int)p[\"k\"][0]; if (p[\"k_proposed\"][0] > k) u[\"u\"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, 0.3 * p[\"mu\"][k - 1], 1.0))); return u; }",
+  "double log_u(const Parameters &p, const Data &d) { int k = (int)p[\"k\"][0]; if (p[\"k_proposed\"][0] > k) return dnorm(p[\"u\"][0], 0.3 * p[\"mu\"][k - 1], 1.0); return 0.0; }",
+  "Parameters jump(const Parameters &p, const Data &d) { Parameters out; arma::mat mu = p[\"mu\"]; int k = (int)p[\"k\"][0];",
+  "  if (p[\"k_proposed\"][0] > k) mu(k) = p[\"u\"][0] + 0.5 * mu(k - 1); else out[\"u\"] = arma::mat(1, 1, arma::fill::value(mu(k - 1) - 0.5 * mu(k - 2)));",
+  "  out[\"mu\"] = mu; return out; }",
+  "arma::mat J(const std::string &o, const std::string &i, const Parameters &p, const Data &d) { int k = (int)p[\"k\"][0]; size_t n = p[\"mu\"].n_elem; bool birth = p[\"k_proposed\"][0] > k;",
+  "  if ((o == \"mu\") && (i == \"mu\")) { arma::mat M = arma::eye(n, n); if (birth) { M.row(k).zeros(); M(k, k - 1) = 0.5; } return M; }",
+  "  if (birth && (o == \"mu\") && (i == \"u\")) { arma::mat M(n, 1, arma::fill::zeros); M(k) = 1.0; return M; }",
+  "  if (!birth && (o == \"u\") && (i == \"mu\")) { arma::mat M(1, n, arma::fill::zeros); M(k - 1) = 1.0; M(k - 2) = -0.5; return M; }",
+  "  return arma::mat(); }",
+  "arma::mat g(const std::string &v, const Parameters &p, const Data &d) { int k = (int)p[\"k\"][0]; arma::mat out(arma::size(p[v]), arma::fill::zeros); if (!(p[\"k_proposed\"][0] > k)) return out;",
+  "  double r = p[\"u\"][0] - 0.3 * p[\"mu\"][k - 1]; if (v == \"u\") out(0) = -r; if (v == \"mu\") out(k - 1) = 0.3 * r; return out; }",
+  "template <class T> T log_t(const ParametersT<T> &p, const Data &d) { int k = (int)value_of(p[\"k\"][0]); if (value_of(p[\"k_proposed\"][0]) > k) return dnorm(p[\"u\"][0], 0.3 * p[\"mu\"][k - 1], 1.0); return T(0.0); }",
+  "template <class T> ValuesT<T> jump_t(const ParametersT<T> &p, const Data &d) { ValuesT<T> out; int k = (int)value_of(p[\"k\"][0]); std::vector<T> mu(p[\"mu\"].n_elem);",
+  "  for (size_t i = 0; i < mu.size(); ++i) mu[i] = p[\"mu\"][i];",
+  "  if (value_of(p[\"k_proposed\"][0]) > k) mu[k] = p[\"u\"][0] + 0.5 * p[\"mu\"][k - 1]; else out[\"u\"] = std::vector<T>(1, p[\"mu\"][k - 1] - 0.5 * p[\"mu\"][k - 2]);",
+  "  out[\"mu\"] = mu; return out; }",
+  "}")
+rj_gradient_model = function(moves, iterations = 10)
+{
+  model = rj_model(moves[1], iterations = iterations)
+  model$lines = sub("  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))",
+                    "  move w = metropolis_hastings(langevin(mu, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0.3))", model$lines, fixed = TRUE)
+  if (length(moves) > 1)
+    model$lines = append(model$lines, paste0("  move bd", seq_along(moves)[-1], " = ", moves[-1]), after = grep("move bd = ", model$lines))
+  model$lines = append(model$lines, rj_gradient_cpp, after = which(model$lines == "}")[1])
+  model
+}
+rj_gradient_move = function(functions, gradient, bridges = 2)
+  paste0("rj(k, [mu], auxiliary = cpp::draw_u, ", functions, ", gradient = ", gradient, ", bridges = ", bridges, ", kernel = w)")
+
+# the four ways, as four moves of one chain (their paths' variables are
+# ilike_jump_t_0 to _3), each against central differences of the target at a
+# particle of its path
+test_that("rj(…, gradient = …): the user's Jacobian, finite differences and automatic differentiation, against finite differences", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  plain = "log_auxiliary = cpp::log_u, map = cpp::jump"
+  templated = "log_auxiliary = cpp::log_t, map = cpp::jump_t"
+  writeLines(rj_gradient_model(c(rj_gradient_move(plain, "derivatives(map = cpp::J, log_auxiliary = cpp::g)"),
+                                 rj_gradient_move(plain, "autodiff(finite_difference)"),
+                                 rj_gradient_move(templated, "autodiff"),
+                                 rj_gradient_move(templated, "autodiff(reverse)")))$lines, f)
+  r = suppressMessages(ilike::compile(f))
+  for (j in 0:3) {
+    p = list(k = 3, mu = c(0.3, -0.4, 1.1), ilike_jump_k_proposed = 2)
+    p[[paste0("ilike_jump_t_", j)]] = 0.4
+    differences = sapply(1:3, function(i) {
+      a = p; b = p; a$mu[i] = a$mu[i] + 1e-5; b$mu[i] = b$mu[i] - 1e-5
+      (ilike::evaluate_log(r, parameters = a) - ilike::evaluate_log(r, parameters = b))/2e-5 })
+    expect_equal(as.vector(ilike:::evaluate_gradient_log(r, p, "mu")), differences, tolerance = 1e-6)
+  }
+  writeLines(rj_gradient_model(rj_gradient_move(plain, "autodiff(forward)"))$lines, f)
+  expect_error(ilike::compile(f), "needs the map written in C++ as a template", fixed = TRUE)
+  writeLines(rj_gradient_model(rj_gradient_move(plain, "derivatives(map = cpp::J)"))$lines, f)
+  expect_error(ilike::compile(f), "log_auxiliary = cpp::… (or autodiff) is needed", fixed = TRUE)
+  writeLines(rj_gradient_model(rj_gradient_move(plain, "cpp::J"))$lines, f)
+  expect_error(ilike::compile(f), "rj(…, gradient = …) is autodiff", fixed = TRUE)
+})
+
 test_that("annealed reversible jump: the posterior model probabilities, and acceptance rising with the bridges", {
   skip_on_cran()
   f = tempfile(fileext = ".ilike")
@@ -140,6 +237,14 @@ test_that("annealed reversible jump: the posterior model probabilities, and acce
     model = rj_model(move, iterations = 40000)
     expect_lt(max(abs(probabilities(model, 40000)$p - model$posterior)), 0.02)
   }
+  # (stage C) kernels that use the bridges' gradients (MALA on the padded mu):
+  # birth_death's, and through rj's map by automatic differentiation (C322)
+  model = rj_model("birth_death(k, [mu], bridges = 5, kernel = w)", iterations = 40000)
+  model$lines = sub("  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))",
+                    "  move w = metropolis_hastings(langevin(mu, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0.3))", model$lines, fixed = TRUE)
+  expect_lt(max(abs(probabilities(model, 40000)$p - model$posterior)), 0.02)
+  model = rj_gradient_model(rj_gradient_move("log_auxiliary = cpp::log_t, map = cpp::jump_t", "autodiff", bridges = 5), iterations = 40000)
+  expect_lt(max(abs(probabilities(model, 40000)$p - model$posterior)), 0.02)
   model = rj_map_model("rj(k, [mu], auxiliary = cpp::draw_u, log_auxiliary = cpp::log_u, map = cpp::jump, bridges = 5, kernel = w)", iterations = 40000)
   expect_lt(max(abs(probabilities(model, 40000)$p - model$posterior)), 0.02)
   # births from a wide prior (sd 5), poorly matched to the likelihood: the

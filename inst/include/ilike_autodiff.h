@@ -20,6 +20,7 @@
 
 #include <cmath>
 #include <limits>
+#include <map>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -380,6 +381,30 @@ private:
   const std::string &variable;
   std::vector<TapeNode> *tape;
 };
+
+// --- maps written as templates (C322) -------------------------------------------------
+
+// what a map written as a template returns (rj(…, gradient = autodiff)): each
+// variable's elements, in column-major order
+//   template <class T> ValuesT<T> map(const ParametersT<T> &parameters, const Data &data)
+template <class T> using ValuesT = std::map<std::string, std::vector<T>>;
+
+// the double instance's values as Parameters: a variable that `like` also has,
+// with as many elements, takes its shape; otherwise a column
+inline Parameters values_to_parameters(const ValuesT<double> &values, const Parameters &like)
+{
+  Parameters output;
+  for (const auto &v : values)
+  {
+    const arma::mat* shape = like.find_vector(v.first);
+    arma::mat m = ((shape != nullptr) && (shape->n_elem == v.second.size())) ? arma::mat(shape->n_rows, shape->n_cols)
+                                                                              : arma::mat(v.second.size(), 1);
+    for (arma::uword i = 0; i < m.n_elem; ++i)
+      m(i) = v.second[i];
+    output[v.first] = m;
+  }
+  return output;
+}
 
 // --- gradients ---------------------------------------------------------------------
 

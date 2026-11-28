@@ -239,6 +239,6 @@ InvolutionFunctions *read_involution_functions(const RecipeValue &settings, cons
 SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &path, const std::vector<double> &path_factors, bool reversed);
 RecipeValue with_appended_factors(const RecipeValue &model, const CancellationPlan &plan);
 SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &inner, const std::vector<double> &path_factors, size_t steps, size_t sweeps);
-SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const std::string &x, const std::string &mode, size_t particles, size_t steps, size_t sweeps, double resampling, size_t waste_free);
+SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const std::string &x, const std::string &mode, size_t particles, size_t steps, size_t sweeps, double resampling, size_t waste_free, bool symmetric = false);
 
 #endif

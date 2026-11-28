@@ -1,5 +1,7 @@
 #include "recipe_internal.h"
 #include "slice_mcmc.h"
+#include "conditional_importance_mcmc.h"
+#include "conditional_smc_mcmc.h"
 #include "ratio_estimating_mcmc.h"
 #include "ratio_estimating_mh_mcmc.h"
 #include "involution_proposal_kernel.h"
@@ -743,7 +745,7 @@ static std::vector<ExchangeField> read_exchange_fields(const RecipeValue &entrie
       static size_t placeholder_seed = 0;
       field.engine.reset(make_smc_path(&placeholder_rng, &placeholder_seed, data, model, model_parameters,
                                        entry["engine"].as_string(), "path", 1, field.bridges + 1,
-                                       field.bridge_sweeps, 1.0, 0));
+                                       field.bridge_sweeps, 1.0, 0, field.bridges > 0));
     }
     fields.push_back(field);
   }
@@ -757,13 +759,20 @@ InvolutionFunctions *read_involution_functions(const RecipeValue &settings, cons
     std::vector<std::string> variables = settings["variables"];
     return new BirthDeathFunctions(settings["indicator"].as_string(), size_t(settings["maximum"].as_double()), variables,
                                    settings["simulate"].function_pointer<SimulateIndependentProposalPtr>(),
-                                   settings["log"].function_pointer<EvaluateLogIndependentProposalPtr>());
+                                   settings["log"].function_pointer<EvaluateLogIndependentProposalPtr>(),
+                                   settings.contains("gradient") ? settings["gradient"].function_pointer<EvaluateGradientLogDistributionPtr>() : NULL);
   }
-  return new UserInvolutionFunctions(settings["auxiliary"].function_pointer<InvolutionAuxiliaryPtr>(),
+  UserInvolutionFunctions* functions = new UserInvolutionFunctions(settings["auxiliary"].function_pointer<InvolutionAuxiliaryPtr>(),
                                      settings["log_auxiliary"].function_pointer<InvolutionLogDensityPtr>(),
                                      settings["map"].function_pointer<InvolutionMapPtr>(),
                                      settings.contains("log_jacobian") ? settings["log_jacobian"].function_pointer<InvolutionLogDensityPtr>() : NULL,
                                      data);
+  // (C322) rj(…, gradient = …)
+  if (settings.contains("vjp"))
+    functions->set_gradients(settings["vjp"].function_pointer<InvolutionVJPPtr>(),
+                             settings["gradient_log_auxiliary"].function_pointer<EvaluateGradientLogLikelihoodPtr>(),
+                             settings.contains("gradient_log_jacobian") ? settings["gradient_log_jacobian"].function_pointer<EvaluateGradientLogLikelihoodPtr>() : NULL);
+  return functions;
 }
 
 // (stage B) annealed reversible jump: the path (bridges = K, kernel = g) of
@@ -903,6 +912,50 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
           mcmc = new RatioEstimatingMHMCMC(1, kernel, step);
         else
           mcmc = new RatioEstimatingMHMCMC(termination_method, kernel, step);
+        move_factors.push_back(set_move_factor_indices(
+            mcmc, info, "mh", full_index,
+            check_factor_index, simulate_mh_proposal_index + 1, appended));
+        simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
+      } else if (((*i) == 1) && model.contains("mh_proposal") &&
+                 model["mh_proposal"][simulate_mh_proposal_index].is_list() &&
+                 model["mh_proposal"][simulate_mh_proposal_index].contains("conditional_smc")) {
+        // (dev/algorithms/conditional-smc.md CS2) conditional SMC on a
+        // state-space model's latent path: particle Gibbs's x-step
+        RecipeValue info = model["mh_proposal"][simulate_mh_proposal_index];
+        RecipeValue settings = info["conditional_smc"];
+        const size_t factor = size_t(settings["factor"].as_double()) - 1;
+        const size_t particles = size_t(settings["particles"].as_double());
+        const bool backward = settings["backward"].as_bool();
+        InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
+        if (several)
+          mcmc = new ConditionalSMCMCMC(1, kernel, factor, particles, backward);
+        else
+          mcmc = new ConditionalSMCMCMC(termination_method, kernel, factor, particles, backward);
+        move_factors.push_back(set_move_factor_indices(
+            mcmc, info, "mh", full_index,
+            check_factor_index, simulate_mh_proposal_index + 1, appended));
+        simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
+      } else if (((*i) == 1) && model.contains("mh_proposal") &&
+                 model["mh_proposal"][simulate_mh_proposal_index].is_list() &&
+                 model["mh_proposal"][simulate_mh_proposal_index].contains("conditional_is")) {
+        // (dev/algorithms/conditional-smc.md CS1) conditional importance
+        // sampling on a latent variable: Gibbs GIMH's x-step, always accepted
+        RecipeValue info = model["mh_proposal"][simulate_mh_proposal_index];
+        RecipeValue settings = info["conditional_is"];
+        std::vector<double> latent = settings["latent_factors"], own = settings["own_factors"];
+        std::vector<size_t> latent_factors, own_factors;
+        for (double f : latent) latent_factors.push_back(size_t(f) - 1);
+        for (double f : own) own_factors.push_back(size_t(f) - 1);
+        const std::string u = settings["variable"].as_string();
+        LatentCandidates candidates(u, "conditional_is(" + u + ", …)", size_t(settings["points"].as_double()),
+                                    settings["simulate"].function_pointer<SimulateIndependentProposalPtr>(),
+                                    latent_factors, own_factors);
+        const bool by_element = settings["by_element"].as_bool();
+        InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
+        if (several)
+          mcmc = new ConditionalImportanceMCMC(1, kernel, candidates, by_element);
+        else
+          mcmc = new ConditionalImportanceMCMC(termination_method, kernel, candidates, by_element);
         move_factors.push_back(set_move_factor_indices(
             mcmc, info, "mh", full_index,
             check_factor_index, simulate_mh_proposal_index + 1, appended));
@@ -1286,7 +1339,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
       for (MCMC *move : moves) {
         std::string why;
         if (!move->reversible_parts(why))
-          stop("annealed(…, kernel = …): the kernel must be reversible, and one of its moves is not (" + why +
+          stop("The kernel of an annealed path must be reversible, and one of its moves is not (" + why +
                "). Its moves can be Metropolis or Metropolis-Hastings moves (any proposal) or gibbs moves, singly or in loops.");
       }
       MCMC *scan = new SymmetricScanMCMC(termination_method, moves);

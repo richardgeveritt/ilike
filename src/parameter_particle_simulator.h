@@ -80,6 +80,9 @@ public:
   
   double subsample_evaluate(const Particle &input) const;
 
+  // (CS2) one draw of the proposal's variables (the state's names)
+  Parameters simulate_parameters(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters) const;
+
 protected:
   
   void make_copy(const ParameterParticleSimulator &another);

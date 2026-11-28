@@ -33,6 +33,10 @@ public:
 
   virtual void simulate_auxiliary_variables()=0;
 
+  // (2026-11-28) forget the gradients found so far: the target has changed
+  // (SMC's next distribution), so they are no longer its gradients
+  virtual void forget_gradients() {}
+
 protected:
   
   void make_copy(const GradientEstimatorOutput &another);
