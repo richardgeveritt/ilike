@@ -112,6 +112,8 @@ public:
   // smcfixed (dev/plan.md 2.6a)
   bool supports_flat_generations() const { return this->smcfixed_flag; }
   bool supports_restore_from_summary() const { return this->smcfixed_flag; }
+  // (dev/efficiency.md W5, route F) otherwise kept through the points
+  bool restores_by_evaluating() const { return !this->smcfixed_flag; }
   bool supports_reinitialise() const { return true; }
   // (CS2) unless a factor keeps state while evaluating (ssm(…, path = x)'s filter)
   bool supports_parallel_chunks() const

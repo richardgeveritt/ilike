@@ -12,6 +12,7 @@ namespace ilike
 class Particle;
 class Index;
 class Factors;
+class SampleStore;
 
 class FactorVariables
 {
@@ -164,13 +165,21 @@ public:
   {
     Rcpp::stop("FactorVariables::smcadaptive_from_summary: not available.");
   }
-  // the same for n points whose summaries are `stride` numbers apart
+  // the same for n points whose summaries are `stride` numbers apart; when
+  // summaries_need_points (dev/efficiency.md W5, route F: a factor of index is
+  // kept through the points, LikelihoodEstimator::restores_by_evaluating),
+  // `points` holds the points' variables, the first of them in row
+  // first_point, and such a factor is evaluated at each point's variables
+  // with the schedule in parameters
+  virtual bool summaries_need_points(const Index* index) const { return false; }
   virtual void smcadaptive_from_summaries(const Index* index,
                                           const double* values,
                                           size_t stride,
                                           size_t n,
                                           const Parameters &parameters,
-                                          double* results) const
+                                          double* results,
+                                          const SampleStore* points = NULL,
+                                          size_t first_point = 0) const
   {
     for (size_t i = 0; i < n; ++i)
       results[i] = this->smcadaptive_from_summary(index, values + i*stride, parameters);
@@ -180,10 +189,14 @@ public:
   // last evaluated with this adaptive summary (restore_from_summary at
   // parameters) and whose factors of other_index are new (reinitialise);
   // false if not possible (dev/plan.md 2.6a, G3). Default: not possible.
+  // (W5, route F) a factor kept through the points is evaluated at
+  // `variables` (the point's variables with the schedule) when given, else
+  // at the particle's variables with the schedule in parameters.
   virtual bool restore_from_summary(const Index* index,
                                     const Index* other_index,
                                     const double* values,
-                                    const Parameters &parameters) { return false; }
+                                    const Parameters &parameters,
+                                    const Parameters* variables = NULL) { return false; }
 
   // Make these factor variables (and their outputs) belong to `factors`, an
   // object equal to their own (G5); false if not possible (the default).

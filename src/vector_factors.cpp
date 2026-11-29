@@ -147,7 +147,8 @@ bool VectorFactors::supports_flat_moves(const Index* index, const Index* other_i
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
     if ((*i >= role.size()) || (this->likelihood_estimators[*i]==NULL) ||
-        !this->likelihood_estimators[*i]->supports_restore_from_summary())
+        !(this->likelihood_estimators[*i]->supports_restore_from_summary() ||
+          this->likelihood_estimators[*i]->restores_by_evaluating())) // (W5, route F)
       return false;
     role[*i] = 1;
   }
@@ -192,13 +193,13 @@ std::string VectorFactors::flat_move_obstacle(const Index* index, const Index* o
     const std::string name = "factor " + std::to_string(*i + 1);
     if ((*i >= role.size()) || (this->likelihood_estimators[*i]==NULL))
       return name + " is missing";
-    if (!this->likelihood_estimators[*i]->supports_restore_from_summary())
+    if (!this->likelihood_estimators[*i]->supports_restore_from_summary() &&
+        !this->likelihood_estimators[*i]->restores_by_evaluating())
     {
       if (this->likelihood_estimators[*i]->is_estimate())
         return name + " is an estimate (e.g. a particle filter), which a flat generation cannot keep";
-      return name + " changes with the SMC's sequence parameter (e.g. a tolerance or a parameter path: sequence = parameter(…)), "
-                    "and a flat generation, which waste-free chains need, can only keep factors it can restore without evaluating "
-                    "them again (dev/efficiency.md W)";
+      return name + " changes along the SMC's sequence and keeps a state in each particle that a flat generation cannot "
+                    "keep (e.g. under data tempering, the values of the data taken in so far: dev/efficiency.md W5)";
     }
     role[*i] = 1;
   }

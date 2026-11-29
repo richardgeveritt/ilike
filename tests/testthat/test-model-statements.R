@@ -89,6 +89,31 @@ test_that("model statements give clear errors", {
                "a loop in an algorithm holds one move \\(move name = metropolis")
 })
 
+# A name with no index where one number is expected reads the variable as one
+# number, so it must have one element (dev/bugs.md, 2026-11-29: it used to read
+# only the first). Data given as values are refused when compiling; parameters,
+# and data given by a function, when the model is first evaluated.
+test_that("a name with no index used as one number must have one element", {
+  run = function(data, statements)
+  {
+    f = tempfile(fileext = ".ilike")
+    on.exit(unlink(f))
+    writeLines(c("ilike 1.0", data, "model {", statements, "}", "algorithm smc {", "  move a = metropolis(norm_rw(theta, 0.5))",
+                 "  termination = iterations(1)", "  sequence = annealing(power, [0, 1])", "  particles = 20", "}"), f)
+    suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), seed = 1))
+  }
+  expect_error(run("data { y = [0.9, 1.1, 0.4] }", c("  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)")),
+               "5:3: y has 3 elements, but is used as one number .* for \\(i in 1:3\\) y\\[i\\] ~")
+  expect_error(run("data { y = [0.9, 1.1, 0.4] }", c("  for (k in 1:2) mu[k] ~ norm(0, 1)", "  theta ~ norm(mu, 1)",
+                                                    "  for (i in 1:3) y[i] ~ norm(theta, 1)")),
+               "mu \\(.*:5:16\\) has 2 row\\(s\\) and 1 column\\(s\\), but is used as one number")
+  expect_error(run("data { y = r::c(0.9, 1.1) }", c("  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)")),
+               "y \\(.*:5:3\\) has 2 row\\(s\\) and 1 column\\(s\\), but is used as one number")
+  # one element: a number, as before
+  expect_true(is.finite(run("data { y = r::c(0.9) }", c("  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)"))))
+  expect_true(is.finite(run("data { y = 0.9 }", c("  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)"))))
+})
+
 # Plates (I4b): each factor from model statements keeps its terms' values, and
 # a move recomputes only the terms reading an element it changed; a move on
 # known variables evaluates only the factors that may read them. The factor's

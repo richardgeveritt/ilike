@@ -98,17 +98,21 @@ public:
   double smcadaptive_from_summary(const Index* index,
                                   const double* values,
                                   const Parameters &parameters) const;
+  bool summaries_need_points(const Index* index) const;
   void smcadaptive_from_summaries(const Index* index,
                                   const double* values,
                                   size_t stride,
                                   size_t n,
                                   const Parameters &parameters,
-                                  double* results) const;
+                                  double* results,
+                                  const SampleStore* points = NULL,
+                                  size_t first_point = 0) const;
 
   bool restore_from_summary(const Index* index,
                             const Index* other_index,
                             const double* values,
-                            const Parameters &parameters);
+                            const Parameters &parameters,
+                            const Parameters* variables = NULL);
 
   bool repoint_to(const Factors* factors);
 

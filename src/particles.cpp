@@ -227,7 +227,9 @@ bool Particles::prepare_adaptive_summaries(const Index* index)
   if (first == NULL)
     return false;
   int n = first->adaptive_summary_size(index);
-  if (n < 0)
+  // (dev/efficiency.md W5, route F) a factor kept through the points: a rich
+  // generation is weighted from its particles, as before
+  if ((n < 0) || first->summaries_need_points(index))
     return false;
   this->adaptive_summaries.set_size(size_t(n), N);
   this->adaptive_previous_targets.set_size(N);

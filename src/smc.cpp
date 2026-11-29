@@ -686,7 +686,23 @@ void SMC::weight_from_summaries_if_possible(const Index* index,
   size_t K = (B == 0) ? 0 : (n + B - 1)/B;
   size_t stride = current_particles.adaptive_summaries.n_rows;
   const double* summaries = current_particles.adaptive_summaries.memptr();
-  run_chunk_groups(0, K, this->parallel, this->number_of_threads,
+  // (dev/efficiency.md W5, route F) a factor kept through the points is
+  // evaluated at each point's variables (a flat generation's: its chains'
+  // final states, or its simulated points), in parallel only if the factors
+  // may be evaluated by several threads at once
+  const SampleStore* points = NULL;
+  bool in_parallel = this->parallel;
+  if (evaluator->summaries_need_points(index))
+  {
+    points = (current_particles.flat_final_points.size() > 0) ? &current_particles.flat_final_points
+                                                              : &current_particles.flat_points;
+    if (this->parallel && !this->factors->supports_parallel_chunks())
+    {
+      in_parallel = false;
+      this->parallel_refused = true;
+    }
+  }
+  run_chunk_groups(0, K, in_parallel, this->number_of_threads,
                    [&](size_t group, size_t first_chunk, size_t end_chunk)
                    {
                      size_t first = first_chunk*B;
@@ -697,7 +713,9 @@ void SMC::weight_from_summaries_if_possible(const Index* index,
                                                              stride,
                                                              last - first,
                                                              schedule_parameters,
-                                                             targets.data() + first);
+                                                             targets.data() + first,
+                                                             points,
+                                                             first);
                    });
   for (size_t i = 0; i < n; ++i)
   {
@@ -739,12 +757,23 @@ void SMC::finish_weighting_from_summaries(const Index* index,
     {
       FactorVariables* writer = current_particles.flat_record_writer.get();
       std::vector<double> records(writer->number_of_compact_values());
+      // (W5, route F) a factor kept through the points is evaluated at the
+      // point's variables with that schedule
+      const bool by_points = writer->summaries_need_points(index);
+      const SampleStore &points = (current_particles.flat_final_points.size() > 0) ? current_particles.flat_final_points
+                                                                                 : current_particles.flat_points;
+      Parameters point_parameters;
+      if (by_points)
+        point_parameters.merge_with_fixed(current_particles.last_trial_schedule);
       for (size_t i = 0; i < current_particles.size(); ++i)
       {
+        if (by_points)
+          points.assign_into(i, point_parameters);
         if (!writer->restore_from_summary(index,
                                           NULL,
                                           current_particles.adaptive_summaries.colptr(i),
-                                          current_particles.last_trial_schedule))
+                                          current_particles.last_trial_schedule,
+                                          by_points ? &point_parameters : NULL))
           Rcpp::stop("SMC::finish_weighting_from_summaries: the factor records could not be recomputed.");
         writer->compact_values(records.data());
         current_particles.flat_points.set_extras(i, records.data());

@@ -6,6 +6,7 @@
 #include "vector_factors.h"
 #include "likelihood_estimator.h"
 #include "exact_likelihood_estimator_output.h"
+#include "sample_store.h"
 
 namespace ilike
 {
@@ -605,6 +606,25 @@ bool VectorFactorVariables::recycle_with_new_outputs(const FactorVariables* sour
   return true;
 }
 
+// (dev/efficiency.md W5, route F) a factor kept through the points: its
+// summary has size 0 and its value is the factor evaluated afresh
+static bool kept_through_points(const LikelihoodEstimatorOutput* output)
+{
+  const LikelihoodEstimator* estimator = (output == NULL) ? NULL : output->get_likelihood_estimator();
+  return (estimator != NULL) && estimator->restores_by_evaluating();
+}
+
+bool VectorFactorVariables::summaries_need_points(const Index* index) const
+{
+  if (index == NULL)
+    return false;
+  for (auto i=index->begin(); i!=index->end(); ++i)
+    if ((*i < this->likelihood_estimator_outputs.size()) &&
+        kept_through_points(this->likelihood_estimator_outputs[*i].get()))
+      return true;
+  return false;
+}
+
 int VectorFactorVariables::adaptive_summary_size(const Index* index) const
 {
   if (index==NULL)
@@ -645,6 +665,8 @@ double VectorFactorVariables::smcadaptive_from_summary(const Index* index,
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
     const LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
+    if (kept_through_points(output))
+      Rcpp::stop("VectorFactorVariables::smcadaptive_from_summary: a factor is kept through the points, which are not given.");
     result = result + output->smcadaptive_from_summary(values + offset, parameters);
     offset = offset + size_t(output->adaptive_summary_size());
   }
@@ -654,14 +676,40 @@ double VectorFactorVariables::smcadaptive_from_summary(const Index* index,
 bool VectorFactorVariables::restore_from_summary(const Index* index,
                                                 const Index* other_index,
                                                 const double* values,
-                                                const Parameters &parameters)
+                                                const Parameters &parameters,
+                                                const Parameters* variables)
 {
+  // (W5, route F) the variables at which a factor kept through the points is
+  // evaluated: the point's, with the restore's schedule (a shallow copy of
+  // the particle's parameters, the schedule's matrices replacing its own)
+  Parameters with_schedule;
+  bool have_variables = (variables != NULL);
   size_t offset = 0;
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
     LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
     if (output==NULL)
       return false;
+    if (kept_through_points(output))
+    {
+      // the state its evaluation at these variables leaves (as on the rich
+      // path: a plate's terms are all computed, so moves that change one
+      // element in place update only the terms reading it)
+      if (!have_variables)
+      {
+        if (this->particle == NULL)
+          return false;
+        with_schedule = this->particle->parameters;
+        with_schedule.merge_with_fixed(parameters);
+        variables = &with_schedule;
+        have_variables = true;
+      }
+      if (!output->reinitialise(*variables))
+        return false;
+      output->evaluate_smcfixed_part(*variables);
+      output->evaluate_smcadaptive_part_given_smcfixed(*variables);
+      continue; // (its summary has size 0)
+    }
     output->restore_from_summary(values + offset, parameters);
     offset = offset + size_t(output->adaptive_summary_size());
   }
@@ -700,16 +748,43 @@ void VectorFactorVariables::smcadaptive_from_summaries(const Index* index,
                                                          size_t stride,
                                                          size_t n,
                                                          const Parameters &parameters,
-                                                         double* results) const
+                                                         double* results,
+                                                         const SampleStore* points,
+                                                         size_t first_point) const
 {
   // as smcadaptive_from_summary for each point: the same sum, in the same
   // order (results start at 0.0 and each output's value is added in turn)
   std::fill(results, results + n, 0.0);
   std::vector<double> values_of_output(n);
+  // (W5, route F) the variables of a point with the trial schedule, where a
+  // factor kept through the points is evaluated, by an output of its own
+  // (made here: nothing shared is written, so chunks may run in parallel)
+  Parameters point_parameters;
+  bool point_parameters_made = false;
   size_t offset = 0;
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
     const LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
+    if (kept_through_points(output))
+    {
+      if (points == NULL)
+        Rcpp::stop("VectorFactorVariables::smcadaptive_from_summaries: a factor is kept through the points, which are not given.");
+      if (!point_parameters_made)
+      {
+        point_parameters.merge_with_fixed(parameters);
+        point_parameters_made = true;
+      }
+      std::unique_ptr<LikelihoodEstimatorOutput> scratch(output->duplicate());
+      for (size_t j = 0; j < n; ++j)
+      {
+        points->assign_into(first_point + j, point_parameters);
+        scratch->reinitialise(point_parameters);
+        scratch->evaluate_smcfixed_part(point_parameters);
+        scratch->evaluate_smcadaptive_part_given_smcfixed(point_parameters);
+        results[j] = results[j] + scratch->log_likelihood;
+      }
+      continue; // (its summary has size 0)
+    }
     output->smcadaptive_from_summaries(values + offset, stride, n, parameters, values_of_output.data());
     for (size_t j = 0; j < n; ++j)
       results[j] = results[j] + values_of_output[j];

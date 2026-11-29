@@ -275,8 +275,9 @@ test_that("waste-free SMC targets the posterior and gives the evidence, the same
 # kernel (y ~ abc_uniform(theta, epsilon)) has a two-number summary from which
 # its value at any tolerance is computed and (W5, F2) its output restored, so
 # its generations are flat; a factor that reads the sequence parameter with
-# no summary (y ~ norm(theta, epsilon)) keeps them rich (the rich waste-free
-# move). parallel = sequential on both; the evidence and posterior are exact
+# no summary (y ~ norm(theta, epsilon)) is kept through the points (W5, route
+# F: evaluated afresh at each point), so its generations are flat too.
+# parallel = sequential on both; the evidence and posterior are exact
 waste_free_abc = function(particles, chains, kernel = "abc_uniform(theta, epsilon)", tolerances = "[Inf, 2, 1, 0.5]")
 {
   f = tempfile(fileext = ".ilike")
@@ -287,13 +288,46 @@ waste_free_abc = function(particles, chains, kernel = "abc_uniform(theta, epsilo
   suppressMessages(ilike::compile(f))
 }
 
-test_that("waste-free SMC with a parameter sequence: the rich waste-free move, parallel = sequential", {
-  on.exit(unlink(c("wfr_s", "wfr_p"), recursive = TRUE), add = TRUE)
+# (W5, route F) five observations y[i] ~ N(theta, s) with theta ~ N(0, 1),
+# along s = 10 to 1 (fixed steps, or chosen by the CESS); at s = 1 the
+# evidence and posterior are exact
+route_f_model = function(particles, chains, adaptive = FALSE)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data { y = [0.9, 1.1, 0.4, 1.7, 0.2] }", "model {", "  theta ~ norm(0, 1)",
+               "  for (i in 1:5) y[i] ~ norm(theta, s)", "}", "algorithm smc {", "  move a = metropolis(norm_rw(theta, 0.5))",
+               "  termination = iterations(5)",
+               if (adaptive) c("  sequence = parameter(s, [10, 1])", "  target = cess(0.9)") else "  sequence = parameter(s, [10, 5, 2, 1])",
+               paste0("  particles = ", particles), if (chains > 0) paste0("  waste_free_chains = ", chains), "}"), f)
+  suppressMessages(ilike::compile(f))
+}
+
+test_that("a parameter sequence with no summary keeps flat generations (W5, route F): the rich run, parallel = sequential", {
+  on.exit(unlink(c("wfr_s", "wfr_p", "wfr_r", "wfr_rp"), recursive = TRUE), add = TRUE)
   recipe = waste_free_abc(200, 20, kernel = "norm(theta, epsilon)", tolerances = "[10, 3, 1]")
   z = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr_s", seed = 3, grain_size = 4))
   z_par = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr_p", seed = 3, grain_size = 4, parallel = TRUE))
   expect_identical(z_par, z)
   expect_identical(loaded_without_time("wfr_p"), loaded_without_time("wfr_s"))
+  # the factor evaluated at the points gives the values the rich particles
+  # hold, and the flat and rich moves draw the same numbers: the same run as
+  # the rich waste-free move (W2), which is itself the same in parallel
+  rich = recipe; rich$force_rich_generations = TRUE
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(rich, results_name = "wfr_r", seed = 3, grain_size = 4)), z)
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(rich, results_name = "wfr_rp", seed = 3, grain_size = 4, parallel = TRUE)), z)
+  expect_identical(loaded_without_time("wfr_r"), loaded_without_time("wfr_s"))
+  expect_identical(loaded_without_time("wfr_rp"), loaded_without_time("wfr_s"))
+  # an ordinary SMC (no waste-free chains) and an adaptive sequence likewise
+  ordinary = waste_free_abc(200, 0, kernel = "norm(theta, epsilon)", tolerances = "[10, 3, 1]")
+  z1 = suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4))
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4, parallel = TRUE)), z1)
+  ordinary$force_rich_generations = TRUE
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4)), z1)
+  adaptive = route_f_model(200, 0, adaptive = TRUE)
+  z2 = suppressMessages(ilike::SMC_with_MCMC(adaptive, seed = 3, grain_size = 4))
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(adaptive, seed = 3, grain_size = 4, parallel = TRUE)), z2)
+  adaptive$force_rich_generations = TRUE
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(adaptive, seed = 3, grain_size = 4)), z2)
 })
 
 test_that("ABC-SMC with a tolerance sequence keeps flat generations (W5, F2), parallel = sequential", {
@@ -331,4 +365,22 @@ test_that("waste-free SMC with a parameter sequence has the exact evidence and p
   zz = integrate(dnorm, 0.4, 1.4)$value
   m1 = integrate(function(x) x*dnorm(x), 0.4, 1.4)$value/zz
   expect_equal(unname(m[nrow(m), "mean"]), m1, tolerance = 0.05)
+})
+
+test_that("a parameter sequence kept through the points (W5, route F) gives the evidence and the posterior", {
+  skip_on_cran()
+  on.exit(unlink("route_f", recursive = TRUE), add = TRUE)
+  y = c(0.9, 1.1, 0.4, 1.7, 0.2); n = length(y)
+  exact = -0.5*n*log(2*pi) - 0.5*log(1 + n) - 0.5*(sum(y^2) - sum(y)^2/(1 + n))
+  # (10 seeds each, 2000 particles: mean Z/Z_exact 1.000 ordinary, 0.976 waste-free with 200 chains, log Z sd
+  # 0.015 and 0.034; the same numbers as rich generations, which give the same runs. The waste-free posterior
+  # mean varies more, about 0.03 between seeds: each chain's 10 states are correlated)
+  z = suppressMessages(ilike::SMC_with_MCMC(route_f_model(2000, 0, adaptive = TRUE), results_name = "route_f", seed = 1))
+  expect_lt(abs(z - exact), 0.1)
+  o = ilike::load_smc_output("route_f")
+  m = smc_weighted_moments_by_target(o[o$ParameterName == "theta", ])
+  expect_equal(unname(m[nrow(m), "mean"]), sum(y)/(1 + n), tolerance = 0.05)
+  expect_equal(unname(m[nrow(m), "var"]), 1/(1 + n), tolerance = 0.15)
+  z_wf = suppressMessages(ilike::SMC_with_MCMC(route_f_model(2000, 200, adaptive = TRUE), seed = 1))
+  expect_lt(abs(z_wf - exact), 0.15)
 })

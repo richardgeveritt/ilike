@@ -201,15 +201,17 @@ void ExactLikelihoodEstimatorOutput::close_ofstreams()
 
 // Adaptive summary (dev/plan.md 2.6a): when the estimator is smcfixed the
 // adaptive part is the cached smcfixed value; otherwise the model is
-// evaluated again at the new target (no summary).
+// evaluated again at the new target, from the point's variables (size 0:
+// dev/efficiency.md W5, route F; VectorFactorVariables does it).
 int ExactLikelihoodEstimatorOutput::adaptive_summary_size() const
 {
-  return this->estimator->smcfixed_flag ? 1 : -1;
+  return this->estimator->smcfixed_flag ? 1 : 0;
 }
 
 void ExactLikelihoodEstimatorOutput::adaptive_summary(double *values) const
 {
-  values[0] = this->log_likelihood_smcfixed_part;
+  if (this->estimator->smcfixed_flag)
+    values[0] = this->log_likelihood_smcfixed_part;
 }
 
 double ExactLikelihoodEstimatorOutput::smcadaptive_from_summary(const double *values,

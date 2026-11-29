@@ -94,7 +94,9 @@ int PlateLikelihoodEstimatorOutput::adaptive_summary_size() const
 {
   if (this->plate->smcfixed_flag)
     return ExactLikelihoodEstimatorOutput::adaptive_summary_size();
-  return this->plate->has_kernel_summary() ? 2 : -1;
+  if (this->plate->has_kernel_summary())
+    return 2;
+  return this->plate->restores_by_evaluating() ? 0 : -1; // (W5 route F: from the point)
 }
 
 void PlateLikelihoodEstimatorOutput::adaptive_summary(double *values) const
@@ -104,6 +106,8 @@ void PlateLikelihoodEstimatorOutput::adaptive_summary(double *values) const
     ExactLikelihoodEstimatorOutput::adaptive_summary(values);
     return;
   }
+  if (!this->plate->has_kernel_summary())
+    return;
   values[0] = this->kernel_values[0];
   values[1] = this->kernel_values[1];
 }

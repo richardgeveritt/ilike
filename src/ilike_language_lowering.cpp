@@ -3828,6 +3828,27 @@ private:
     return name + "[...] (" + where + ")";
   }
 
+  // (dev/bugs.md, 2026-11-29; owner: "Refuse it") a variable read as one
+  // number: data given as values with more than one element are refused when
+  // compiling; otherwise the generated code checks that it has one element
+  // (data given by a function, parameters, constants, C++ nodes)
+  std::string one_number(const std::string &matrix, const std::string &name, const RecipeValue &node)
+  {
+    for (const auto &item : this->literal_data)
+      if ((item.first == name) && (item.second.as_matrix().n_elem != 1))
+      {
+        arma::uword n = item.second.as_matrix().n_elem;
+        this->error(node, name + " has " + std::to_string(n) + " elements, but is used as one number (a name with no index), "
+                    "which would read only its first: write its elements, as in for (i in 1:" + std::to_string(n) + ") " +
+                    name + "[i] ~ ….");
+      }
+    std::string where = "@ILIKE_FILE@";
+    this->element_file = this->file;
+    if (node.is_list() && node.contains("line"))
+      where = where + ":" + std::to_string(node["line"].as_int()) + ":" + std::to_string(node["column"].as_int());
+    return "ilike_model_one(" + matrix + ", " + quoted(name + " (" + where + ")") + ")";
+  }
+
   std::string index_code(const RecipeValue &expression, const CodeContext &context)
   {
     return "(int)(" + this->scalar_code(expression, context) + ") - 1";
@@ -3863,7 +3884,7 @@ private:
         return "(double)" + name;
       if (this->is_deterministic(name))
         return this->deterministic_call(name, RecipeValue::list(), expression, context);
-      return "(" + this->variable_matrix(name, expression, context) + ")(0)";
+      return this->one_number(this->variable_matrix(name, expression, context), name, expression);
     }
     if (kind == "index")
     {
@@ -4077,7 +4098,7 @@ private:
     {
       std::string matrix = this->variable_matrix(name, node, context);
       if (indices.size() == 0)
-        return "(" + matrix + ")(0)";
+        return this->one_number(matrix, name, node);
       std::string checked = "false, " + quoted(this->element_description(name, node));
       if (indices.size() == 1)
         return "ilike_model_at(" + matrix + ", " + this->index_code(indices[0], context) + ", " + checked + ")";
@@ -4469,7 +4490,7 @@ private:
       return base;
     }
     if (st.indices.size() == 0)
-      return "(" + base + ")(0)";
+      return writable ? "(" + base + ")(0)" : this->one_number(base, st.variable, st.node);
     if (st.indices.size() > 2)
       this->error(st.node, "at most two indices.");
     if (writable)
@@ -5820,6 +5841,15 @@ inline double ilike_model_at(const arma::mat &m, int i, bool stochastic, const c
   if ((i < 0) || ((arma::uword)i >= m.n_elem))
     ilike_model_outside_index(m, i, -1, stochastic, what);
   return m(i);
+}
+// a variable read as one number (a name with no index where one number is
+// expected) must have one element: otherwise only its first would be read
+inline double ilike_model_one(const arma::mat &m, const char *what)
+{
+  if (m.n_elem != 1)
+    Rcpp::stop(ilike_model_where(what) + " has " + std::to_string(m.n_rows) + " row(s) and " + std::to_string(m.n_cols) +
+               " column(s), but is used as one number (a name with no index): write its elements, x[i], in a loop.");
+  return m(0);
 }
 inline double ilike_model_at(const arma::mat &m, int i, int j, bool stochastic, const char *what)
 {

@@ -71,6 +71,12 @@ public:
   // a new one's state (LikelihoodEstimatorOutput::reinitialise). Default:
   // neither.
   virtual bool supports_restore_from_summary() const { return false; }
+  // (dev/efficiency.md W5, route F) an exact factor that changes along the
+  // SMC's sequence and has no summary: a flat generation keeps it through its
+  // points instead, its value at a trial target being the factor evaluated
+  // afresh at the point's variables with that target's schedule (the same
+  // evaluations a rich generation makes). Its outputs' summary has size 0.
+  virtual bool restores_by_evaluating() const { return false; }
   // (dev/plan.md 3.21) its outputs may defer their draws to their first
   // evaluation (LikelihoodEstimatorOutput::simulation_pending)
   virtual bool defers_simulation() const { return false; }

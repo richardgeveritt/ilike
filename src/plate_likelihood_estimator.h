@@ -109,6 +109,10 @@ public:
   // numbers (its value at the restore's tolerance computed from them), so the
   // SMC's moves keep flat generations along a tolerance sequence too
   bool supports_restore_from_summary() const { return this->smcfixed_flag || this->has_kernel_summary(); }
+  // (dev/efficiency.md W5, route F) otherwise kept through the points, except
+  // under data tempering, whose per-term values are the particle's state (a
+  // new step evaluates only the data added; owner: "Keep them rich")
+  bool restores_by_evaluating() const { return !this->smcfixed_flag && !this->tempered && !this->has_kernel_summary(); }
   int terms_read_one_element(const std::string &variable) const; // (U5b)
   double log_maximum(const Parameters &parameters) const
   {
