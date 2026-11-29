@@ -1,6 +1,7 @@
 #include "latent_candidates.h"
 #include <algorithm>
 #include <numeric>
+#include <unordered_map>
 #include <sstream>
 #include "smc_output.h"
 #include "factor_variables.h"
@@ -85,6 +86,53 @@ SMCOutput* SMCOutput::smc_duplicate() const
   return( new SMCOutput(*this));
 }
 
+// (dev/bugs.md, 2026-11-29) a particle's previous_self points to its
+// ancestor in the previous generation, and a copied particle keeps the
+// pointer: in a copied output it would point into the source output's
+// generation, which may be destroyed, or its particles recycled as spares,
+// before the copy weights its last generation by the transition density (a
+// filter whose proposal is not the transition: HMMFactorVariables reads
+// previous_self). Each copied particle that points into the source's previous
+// generation is pointed into the copy's, at the same position (the ancestor's
+// position first, from the generation's ancestor_variables; otherwise found)
+static void relink_previous_selves(std::deque<Particles> &copied, const std::deque<Particles> &source)
+{
+  for (size_t g = 1; (g < copied.size()) && (g < source.size()); ++g)
+  {
+    const Particles &source_before = source[g - 1];
+    Particles &copied_before = copied[g - 1];
+    size_t n_before = source_before.particles.size();
+    if ((n_before == 0) || (copied_before.particles.size() != n_before) || copied[g].particles.empty())
+      continue;
+    std::unordered_map<const Particle*, size_t> position; // (made only if needed)
+    for (size_t i = 0; i < copied[g].particles.size(); ++i)
+    {
+      if (copied[g].particles[i] == NULL)
+        continue;
+      Particle &particle = copied[g].particles[i]->back();
+      if (particle.previous_self == NULL)
+        continue;
+      size_t k = n_before;
+      if ((i < source_before.ancestor_variables.size()) && (source_before.ancestor_variables[i] < n_before) &&
+          (source_before.particles[source_before.ancestor_variables[i]] != NULL) &&
+          (&source_before.particles[source_before.ancestor_variables[i]]->back() == particle.previous_self))
+        k = source_before.ancestor_variables[i];
+      else
+      {
+        if (position.empty())
+          for (size_t j = 0; j < n_before; ++j)
+            if (source_before.particles[j] != NULL)
+              position[&source_before.particles[j]->back()] = j;
+        auto found = position.find(particle.previous_self);
+        if (found != position.end())
+          k = found->second;
+      }
+      if ((k < n_before) && (copied_before.particles[k] != NULL))
+        particle.previous_self = &copied_before.particles[k]->back();
+    }
+  }
+}
+
 void SMCOutput::make_copy(const SMCOutput &another)
 {
   this->pending = another.pending;
@@ -98,6 +146,7 @@ void SMCOutput::make_copy(const SMCOutput &another)
   this->committed_log_likelihood = another.committed_log_likelihood;
   this->followed_steps = another.followed_steps;
   this->all_particles = another.all_particles;
+  relink_previous_selves(this->all_particles, another.all_particles);
   this->all_proposed = another.all_proposed;
   this->lag = another.lag;
   this->output_lag = another.output_lag;

@@ -11,7 +11,7 @@
 # particles when the moves' acceptance rate falls (the exchange step)
 
 smc2_files = function(n, outer_particles, inner_particles, anneal = "false", extra = character(0), schedule = NULL,
-                      pf = "pf(inner)", algorithm = NULL, inner_file = "inner.ilike")
+                      pf = "pf(inner)", algorithm = NULL, inner_file = "inner.ilike", transition_proposal = FALSE)
 {
   set.seed(4); x = numeric(n); x[1] = rnorm(1)
   for (t in 2:n) x[t] = 0.7*x[t-1] + rnorm(1, 0, sqrt(0.5))
@@ -23,8 +23,16 @@ smc2_files = function(n, outer_particles, inner_particles, anneal = "false", ext
                                 "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}", "cpp {",
                                 "arma::mat transition_matrix(const Parameters &parameters) { arma::mat A(1, 1); A(0, 0) = parameters[\"a\"][0]; return A; }",
                                 "double meas(const Parameters &parameters, const Data &data) { return dnorm(data[\"y\"][0], parameters[\"x\"][0], 1.0); }",
+                                # (a proposal that is not the transition: the weights then evaluate
+                                # the transition density from each particle's ancestor, previous_self)
+                                "Parameters proposal_state(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data) {",
+                                "  return Parameters(\"x\", rnorm(rng, parameters[\"a\"][0]*parameters[\"x\"][0], 1.0)); }",
+                                "double log_proposal(const Parameters &proposed, const Parameters &parameters, const Data &data) {",
+                                "  return dnorm(proposed[\"x\"][0], parameters[\"a\"][0]*parameters[\"x\"][0], 1.0); }",
                                 "}", alg)
-  writeLines(inner("  factor obs = density(log = cpp::meas)", c("algorithm filter {", paste0("  particles = ", inner_particles), "}")),
+  writeLines(inner("  factor obs = density(log = cpp::meas)",
+                   c("algorithm filter {", paste0("  particles = ", inner_particles),
+                     if (transition_proposal) "  transition_proposal = density(simulate = cpp::proposal_state, log = cpp::log_proposal)", "}")),
              file.path(d, "inner.ilike"))
   writeLines(inner("  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = 1)", c("algorithm kalman {", "}")),
              file.path(d, "inner_kf.ilike"))
@@ -266,6 +274,20 @@ test_that("SMC^2 with a particle filter gives the same run in parallel, waste-fr
     expect_identical(p, s)
     unlink(c("smc2_pf_s", "smc2_pf_p"), recursive = TRUE)
   }
+})
+
+# (dev/bugs.md, 2026-11-29) a filter whose proposal is not the transition
+# weights each particle with the transition density from its ancestor
+# (previous_self); in a copied output (a waste-free chain's kept states) that
+# pointer pointed into the original output, whose particles were recycled, and
+# the run stopped ("variable 'a' not found") or read another particle
+test_that("waste-free SMC^2 with a filter's transition proposal runs, the same in parallel", {
+  d = smc2_files(6, 100, 20, extra = "  waste_free_chains = 10", transition_proposal = TRUE)
+  on.exit(unlink(d, recursive = TRUE), add = TRUE)
+  r = suppressMessages(ilike::compile(file.path(d, "smc2.ilike")))
+  z = suppressMessages(ilike::SMC_with_MCMC(r, seed = 1, grain_size = 8))
+  expect_true(is.finite(z))
+  expect_identical(suppressWarnings(suppressMessages(ilike::SMC_with_MCMC(r, seed = 1, grain_size = 8, parallel = TRUE))), z)
 })
 
 test_that("SMC^2 refuses a Kalman filter's steady_state (C276)", {
