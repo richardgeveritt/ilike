@@ -41,6 +41,7 @@ public:
   int adaptive_summary_size() const;
   void adaptive_summary(double *values) const;
   double smcadaptive_from_summary(const double *values, const Parameters &parameters) const;
+  void restore_from_summary(const double *values, const Parameters &parameters);
   void subsample_evaluate_smcfixed_part(const Parameters &parameters);
   void subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters);
 

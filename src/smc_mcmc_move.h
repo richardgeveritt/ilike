@@ -267,6 +267,10 @@ protected:
   // (dev/plan.md 3.21 (c2''), F2) SMC^2's exchange step, after the moves
   void exchange_inner_filters(SMCOutput *current_state);
   bool last_step_moved = false; // (the latest move stage moved the particles)
+  // (dev/efficiency.md W4) the latest waste-free step's acceptance rate (the
+  // fraction of its MCMC moves that changed the state), for the exchange
+  // step; negative when the latest move stage was not a rich waste-free step
+  double last_waste_free_acceptance = -1.0;
   // per-step records written to output.h5 with the output (write_step_records),
   // kept only until then: the esjd tuners' summaries (load_smc_tuning) and
   // the exchange step's (load_smc_inner_particles)

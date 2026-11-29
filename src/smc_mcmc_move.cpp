@@ -1414,8 +1414,8 @@ std::string SMCMCMCMove::rich_waste_free_obstacle() const
     return "a move adapts (a waste-free chain's kernel is fixed during the step)";
   if (this->move_only_after_resampling)
     return "the particles move only after resampling";
-  if ((this->factors != NULL) && this->factors->has_estimated_factor(this->index.get()))
-    return "a factor is an estimate (e.g. a particle filter: waste-free SMC^2 is not written yet, dev/efficiency.md W4)";
+  if (!this->reference.empty() && (this->factors != NULL) && this->factors->has_estimated_factor(this->index.get()))
+    return "a factor is an estimate (a conditional run of waste-free SMC^2 is not tested yet)";
   return "";
 }
 
@@ -1437,6 +1437,8 @@ void SMCMCMCMove::waste_free_step(Particles* next_particles, Particles* current_
   }
   this->move_waste_free_rich(next_particles, current_particles, generation);
 }
+
+static bool particle_moved(const Particle &now, const Particle &before);
 
 // (dev/efficiency.md W2) the waste-free move with every state kept as a rich
 // particle: the chains of W1's plan (the same ancestors, rows and streams as
@@ -1463,6 +1465,8 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
     this->parallel_refused = true;
   next_particles->particles.clear();
   next_particles->particles.resize(N);
+  // (W4) each chunk's moves and accepted moves (a chunk is run by one group)
+  std::vector<size_t> moves_in_chunk(K, 0), accepted_in_chunk(K, 0);
 
   run_chunk_groups(0, K, in_parallel, this->number_of_threads,
                    [&](size_t group, size_t first_chunk, size_t end_chunk)
@@ -1526,12 +1530,22 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                            }
                            this->mcmc->move_in_place(local_rng, current, scratch);
                            current.tell_factors_to_forget_they_were_already_written_to_file();
+                           moves_in_chunk[k] += 1;
+                           if (particle_moved(current, next_particles->particles[m*P + s - 1]->back()))
+                             accepted_in_chunk[k] += 1;
                            keep(current, m*P + s);
                          }
                        }
                      }
                    });
 
+  size_t moves = 0, accepted = 0;
+  for (size_t k = 0; k < K; ++k)
+  {
+    moves += moves_in_chunk[k];
+    accepted += accepted_in_chunk[k];
+  }
+  this->last_waste_free_acceptance = (moves > 0) ? double(accepted)/double(moves) : 0.0;
   this->finish_waste_free_step(next_particles);
 }
 
@@ -1812,6 +1826,7 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     // ABC-SMC^2), before resampling, as in arXiv:2211.02172's algorithm 4
     this->advance_inner_states(current_state);
     this->last_step_moved = false;
+    this->last_waste_free_acceptance = -1.0;
 
     // update MCMC proposals
     this->mcmc->smc_adapt(current_state);
@@ -2558,14 +2573,25 @@ void SMCMCMCMove::exchange_inner_filters(SMCOutput *current_state)
   if (filters.empty())
     return;
 
-  size_t moved = 0;
-  for (size_t i = 0; i < N; ++i)
+  // (dev/efficiency.md W4) after a waste-free step every state's previous
+  // self is its chain's ancestor, so the fraction of particles that differ
+  // from it would count a state as moved if any move up the chain was
+  // accepted: there the rate is the waste-free step's own, the fraction of
+  // its moves that were accepted (the PMMH kernel's acceptance rate)
+  double acceptance_rate;
+  if (this->last_waste_free_acceptance >= 0.0)
+    acceptance_rate = this->last_waste_free_acceptance;
+  else
   {
-    const Particle &now = generation[i]->back();
-    if ((now.previous_self != NULL) && particle_moved(now, *now.previous_self))
-      ++moved;
+    size_t moved = 0;
+    for (size_t i = 0; i < N; ++i)
+    {
+      const Particle &now = generation[i]->back();
+      if ((now.previous_self != NULL) && particle_moved(now, *now.previous_self))
+        ++moved;
+    }
+    acceptance_rate = double(moved)/double(N);
   }
-  double acceptance_rate = double(moved)/double(N);
 
   for (auto &f : filters)
   {

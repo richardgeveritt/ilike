@@ -271,26 +271,46 @@ test_that("waste-free SMC targets the posterior and gives the evidence, the same
                "must divide the number of particles")
 })
 
-# (dev/efficiency.md W2) waste-free SMC with a parameter sequence: the factor
-# changes with the tolerance, so the generations are rich (the rich waste-free
-# move); parallel = sequential, and the evidence and posterior are exact
-waste_free_abc = function(particles, chains)
+# (dev/efficiency.md W2) waste-free SMC with a parameter sequence. An ABC
+# kernel (y ~ abc_uniform(theta, epsilon)) has a two-number summary from which
+# its value at any tolerance is computed and (W5, F2) its output restored, so
+# its generations are flat; a factor that reads the sequence parameter with
+# no summary (y ~ norm(theta, epsilon)) keeps them rich (the rich waste-free
+# move). parallel = sequential on both; the evidence and posterior are exact
+waste_free_abc = function(particles, chains, kernel = "abc_uniform(theta, epsilon)", tolerances = "[Inf, 2, 1, 0.5]")
 {
   f = tempfile(fileext = ".ilike")
-  writeLines(c("ilike 1.0", "data { y = 0.9 }", "model {", "  theta ~ norm(0, 1)", "  y ~ abc_uniform(theta, epsilon)", "}",
+  writeLines(c("ilike 1.0", "data { y = 0.9 }", "model {", "  theta ~ norm(0, 1)", paste0("  y ~ ", kernel), "}",
                "algorithm smc {", "  move a = metropolis(norm_rw(theta, 0.5))", "  termination = iterations(3)",
-               "  sequence = parameter(epsilon, [Inf, 2, 1, 0.5])", paste0("  particles = ", particles),
-               paste0("  waste_free_chains = ", chains), "}"), f)
+               paste0("  sequence = parameter(epsilon, ", tolerances, ")"), paste0("  particles = ", particles),
+               if (chains > 0) paste0("  waste_free_chains = ", chains), "}"), f)
   suppressMessages(ilike::compile(f))
 }
 
 test_that("waste-free SMC with a parameter sequence: the rich waste-free move, parallel = sequential", {
   on.exit(unlink(c("wfr_s", "wfr_p"), recursive = TRUE), add = TRUE)
-  recipe = waste_free_abc(200, 20)
+  recipe = waste_free_abc(200, 20, kernel = "norm(theta, epsilon)", tolerances = "[10, 3, 1]")
   z = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr_s", seed = 3, grain_size = 4))
   z_par = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr_p", seed = 3, grain_size = 4, parallel = TRUE))
   expect_identical(z_par, z)
   expect_identical(loaded_without_time("wfr_p"), loaded_without_time("wfr_s"))
+})
+
+test_that("ABC-SMC with a tolerance sequence keeps flat generations (W5, F2), parallel = sequential", {
+  on.exit(unlink(c("wff_s", "wff_p"), recursive = TRUE), add = TRUE)
+  recipe = waste_free_abc(200, 20)
+  z = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wff_s", seed = 3, grain_size = 4))
+  z_par = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wff_p", seed = 3, grain_size = 4, parallel = TRUE))
+  expect_identical(z_par, z)
+  expect_identical(loaded_without_time("wff_p"), loaded_without_time("wff_s"))
+  # the flat move (its chunk streams) differs from the rich one, forced
+  rich = recipe; rich$force_rich_generations = TRUE
+  expect_false(identical(suppressMessages(ilike::SMC_with_MCMC(rich, seed = 3, grain_size = 4)), z))
+  # and an ordinary ABC-SMC (no waste-free chains) moves flat too
+  ordinary = waste_free_abc(200, 0)
+  z1 = suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4))
+  ordinary$force_rich_generations = TRUE
+  expect_false(identical(suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4)), z1))
 })
 
 test_that("waste-free SMC with a parameter sequence has the exact evidence and posterior", {
@@ -303,7 +323,8 @@ test_that("waste-free SMC with a parameter sequence has the exact evidence and p
     unlink("wfr", recursive = TRUE)
     as.numeric(suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr", seed = seed)))
   })
-  # (20 seeds gave a mean Z/Z_exact of 1.009, log Z sd 0.042; an ordinary SMC 0.999, 0.037)
+  # (rich generations, before W5: 20 seeds gave a mean Z/Z_exact of 1.009, log Z sd 0.042; an ordinary SMC
+  # 0.999, 0.037. Flat (W5), with one move per particle: 1.000, 0.079; ordinary 1.000, 0.033)
   expect_equal(mean(exp(z)), exact, tolerance = 0.04)
   o = ilike::load_smc_output("wfr")
   m = smc_weighted_moments_by_target(o[o$ParameterName == "theta", ])

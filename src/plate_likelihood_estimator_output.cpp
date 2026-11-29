@@ -115,6 +115,26 @@ double PlateLikelihoodEstimatorOutput::smcadaptive_from_summary(const double *va
   return this->plate->kernel_from_summary(values, parameters);
 }
 
+// (dev/efficiency.md W5, F2) the state of an output whose last evaluation
+// gave this summary: when smcfixed, the value (ExactLikelihoodEstimatorOutput);
+// with an ABC kernel's summary, a new output (no terms kept) holding the two
+// numbers, its value the kernel at the tolerance in parameters (the
+// expression the weights use). No random numbers.
+void PlateLikelihoodEstimatorOutput::restore_from_summary(const double *values, const Parameters &parameters)
+{
+  if (this->plate->smcfixed_flag)
+  {
+    ExactLikelihoodEstimatorOutput::restore_from_summary(values, parameters);
+    return;
+  }
+  if (!this->plate->has_kernel_summary())
+    Rcpp::stop("PlateLikelihoodEstimatorOutput::restore_from_summary: this factor has no summary.");
+  this->reinitialise(parameters);
+  this->kernel_values[0] = values[0];
+  this->kernel_values[1] = values[1];
+  this->log_likelihood = this->plate->kernel_from_summary(values, parameters);
+}
+
 void PlateLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
   if (this->plate->smcfixed_flag)

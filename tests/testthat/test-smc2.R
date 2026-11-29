@@ -255,3 +255,39 @@ test_that("SMC^2 refuses a Kalman filter's steady_state (C276)", {
   on.exit(unlink(d, recursive = TRUE), add = TRUE)
   expect_error(suppressMessages(ilike::SMC_with_MCMC(ilike::compile(file.path(d, "smc2.ilike")), seed = 1)), "steady_state is not available")
 })
+
+# (dev/efficiency.md W4) waste-free SMC^2: the rich waste-free move (W2) with
+# estimated factors. Each of the N states of the M chains is a particle with
+# its own filter (as an ordinary SMC^2 with N particles holds), the PMMH
+# kernel leaving the extended target invariant; the exchange step reads the
+# waste-free step's own acceptance rate (the fraction of its moves accepted)
+test_that("waste-free SMC^2 with Kalman or ensemble Kalman filters gives the same run in parallel", {
+  for (factor in c("kf(inner)", "enkf(inner, ensemble_members = 20, shifter = \"stochastic\")")) {
+    d = smc2_files(6, 200, 10, pf = factor, inner_file = "inner_kf.ilike", extra = "  waste_free_chains = 20")
+    on.exit(unlink(d, recursive = TRUE), add = TRUE)
+    r = suppressMessages(ilike::compile(file.path(d, "smc2.ilike")))
+    expect_identical(suppressMessages(ilike::SMC_with_MCMC(r, seed = 1, parallel = TRUE, grain_size = 4)),
+                     suppressMessages(ilike::SMC_with_MCMC(r, seed = 1, parallel = FALSE, grain_size = 4)))
+  }
+})
+
+test_that("waste-free SMC^2 with a particle filter and the exchange step gives the evidence and the posterior", {
+  skip_on_cran()
+  d = smc2_files(20, 1000, 10, pf = "pf(inner, increase = exchange(below = 0.6, max = 400))",
+                 extra = "  waste_free_chains = 100")
+  on.exit(unlink(c(d, "smc2_wf_output"), recursive = TRUE), add = TRUE)
+  exact = smc2_kf_exact(d)
+  z = suppressMessages(ilike::SMC_with_MCMC(ilike::compile(file.path(d, "smc2.ilike")), results_name = "smc2_wf_output", seed = 1))
+  expect_lt(abs(z - exact[["log_z"]]), 0.2)
+  o = ilike::load_smc_output("smc2_wf_output")
+  o = o[o$Target == max(o$Target), ]
+  w = exp(o$LogWeight - max(o$LogWeight))
+  expect_equal(sum(w*o$Value)/sum(w), exact[["mean"]], tolerance = 0.05)
+  x = ilike::load_smc_inner_particles("smc2_wf_output")
+  expect_equal(x$particles_before[1], 10)
+  expect_equal(tail(x$particles_after, 1), 400)
+  expect_true(all(x$acceptance_rate[x$particles_after > x$particles_before] < 0.6))
+  # the rate is the moves' (not the fraction of states that differ from
+  # their chain's start, which is near 1 for chains of 10 states)
+  expect_lt(min(x$acceptance_rate), 0.5)
+})
