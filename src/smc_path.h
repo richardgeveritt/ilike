@@ -70,6 +70,15 @@ public:
                       const Parameters &start, const Parameters &end,
                       const ParticleTuning* tuning = NULL) const;
 
+  // (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, …) with u
+  // in the model: the engine (an annealing sequence on the move's factors)
+  // run conditionally, from a first generation of the state with u set to
+  // each of starts (starts[0] the current u, the others drawn from u's
+  // statements), its reference made backwards from the current u; returns
+  // the new u, the last generation's point drawn by its weights
+  arma::mat conditional_state(RandomNumberGenerator &rng, const Parameters &state, const std::string &variable,
+                              const std::vector<arma::mat> &starts, const ParticleTuning* tuning = NULL) const;
+
   // (A2) the path's moves are these moves of the caller's cycle (an annealed
   // move's kernel), not its own
   void link_kernel(const std::vector<const MCMC*> &moves);

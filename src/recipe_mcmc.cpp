@@ -11,6 +11,7 @@
 #include "symmetric_scan_mcmc.h"
 #include "exchange_ratio_step.h"
 #include "annealed_latent_step.h"
+#include "smc_path.h"
 #include "averaged_latent_step.h"
 #include "slice_point_proposal_kernel.h"
 #include "choice_proposal_kernel.h"
@@ -950,6 +951,60 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
         RecipeValue info = model["mh_proposal"][simulate_mh_proposal_index];
         RecipeValue settings = info["conditional_smc"];
         const std::string variable = settings["variable"].as_string();
+        if (settings.contains("model_variable") && settings["model_variable"].as_bool()) {
+          // (CS2b-4) the variable in the model: a conditional sampler from
+          // its statement to its full conditional, made backwards from it
+          std::vector<double> latent = settings["latent_factors"], own = settings["own_factors"];
+          std::vector<size_t> latent_factors, own_factors;
+          std::vector<double> annealed_factors;
+          for (double f : latent) latent_factors.push_back(size_t(f) - 1);
+          for (double f : own) own_factors.push_back(size_t(f) - 1);
+          for (double f : latent)
+            if (std::find(own.begin(), own.end(), f) == own.end())
+              annealed_factors.push_back(f);
+          const size_t particles = size_t(settings["particles"].as_double());
+          LatentCandidates candidates(variable, "conditional_smc(" + variable + ", …)", particles,
+                                      settings["simulate"].function_pointer<SimulateIndependentProposalPtr>(),
+                                      latent_factors, own_factors);
+          if (!info.contains("conditional_path"))
+            stop("conditional_smc(" + variable + ", …): the sampler's kernel was not prepared (compile the file with ilike::compile).");
+          RecipeValue path = info["conditional_path"];
+          const size_t bridges = size_t(path["bridges"].as_double());
+          if (full_index == NULL)
+            stop("conditional_smc(" + variable + ", …): the index of the model's factors is not available.");
+          // (placeholders: the sampler's SMC is redirected to a stream of the move's own at each run)
+          static RandomNumberGenerator placeholder_rng;
+          static size_t placeholder_seed = 0;
+          // (CS2b-4b) sequence = parameter(epsilon, [...]): the factors reading
+          // the parameter, at the given values in turn
+          std::string sequence_variable;
+          std::vector<double> schedule;
+          if (settings.contains("sequence_variable")) {
+            sequence_variable = settings["sequence_variable"].as_string();
+            schedule = static_cast<std::vector<double>>(settings["schedule"]);
+            annealed_factors = static_cast<std::vector<double>>(settings["sequence_factors"]);
+          }
+          SMCPath *engine = make_conditional_sampler(&placeholder_rng, &placeholder_seed, data, model, model_parameters,
+                                                     path["inner"], annealed_factors, particles,
+                                                     sequence_variable.empty() ? bridges + 1 : schedule.size() - 1,
+                                                     size_t(path["sweeps"].as_double()), sequence_variable, schedule,
+                                                     settings.contains("waste_free") ? size_t(settings["waste_free"].as_double()) : 0);
+          std::vector<size_t> kernel_positions;
+          for (double position : static_cast<std::vector<double>>(path["kernel"]))
+            kernel_positions.push_back(size_t(position));
+          AnnealedPathKernel sampler(bridges, engine, full_index->duplicate(), kernel_positions);
+          InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
+          if (several)
+            mcmc = new ConditionalSMCMCMC(1, kernel, candidates, particles, sampler);
+          else
+            mcmc = new ConditionalSMCMCMC(termination_method, kernel, candidates, particles, sampler);
+          move_factors.push_back(set_move_factor_indices(
+              mcmc, info, "mh", full_index,
+              check_factor_index, simulate_mh_proposal_index + 1, appended));
+          simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
+          moves.push_back(mcmc);
+          continue;
+        }
         const size_t factor = size_t(settings["factor"].as_double()) - 1;
         const size_t particles = size_t(settings["particles"].as_double());
         const bool backward = settings["backward"].as_bool();

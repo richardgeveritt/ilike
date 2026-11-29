@@ -178,11 +178,12 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
   std::unique_ptr<SMCOutput> output(run_smc->run(Parameters()));
   double log_ratio = output->log_likelihood;
   run_smc->set_caller_tuning(NULL);
-  // the states at the end of the path (the last generation's points)
+  // the states at the end of the path (the last generation's points; (W3)
+  // kept flat after waste-free moves on flat generations)
   Particles &last = output->back();
   for (size_t i = 0; (i < points.size()) && (i < last.size()); ++i)
   {
-    const Parameters &final_parameters = last[i]->back().parameters;
+    const Parameters final_parameters = run_smc->point_of(last, i);
     for (auto v = points[i].vector_begin(); v != points[i].vector_end(); ++v)
       v->second.first = std::make_shared<arma::mat>(final_parameters[v->first]);
   }
@@ -227,6 +228,54 @@ double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
   for (const std::string &name : names)
     state.overwrite_variable(name, end[name]);
   return log_ratio;
+}
+
+arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameters &state, const std::string &variable,
+                                     const std::vector<arma::mat> &starts, const ParticleTuning* tuning) const
+{
+  if (this->smc == NULL)
+    Rcpp::stop("conditional_smc(" + variable + ", …): the move's sampler was not built.");
+  Lease lease(this);
+  SMCMCMCMove* run_smc = lease.smc;
+  run_smc->set_caller_tuning(tuning);
+  // (the run's random numbers: a stream of its own, as run_from's)
+  RandomNumberGenerator local_rng(rng);
+  size_t local_seed = size_t(rng());
+  local_rng.seed(local_seed);
+  run_smc->redirect_random_numbers(&local_rng, &local_seed);
+  // the first generation: the state's variables (not the fixed ones, which
+  // the SMC's own parameters supply, nor (CS2b-4b) the sequence's parameter,
+  // which the sequencer sets at each target), u set to each start
+  const std::string &sequenced = run_smc->schedule_variable();
+  const arma::mat* chain_value = state.find_vector(sequenced);
+  if (chain_value != NULL)
+  {
+    // (the last target must be u's full conditional in the model: the
+    // sequence ends at the chain's own value of its parameter)
+    const double last = run_smc->final_schedule_point();
+    if ((chain_value->n_elem != 1) || ((*chain_value)(0) != last))
+    {
+      run_smc->set_caller_tuning(NULL);
+      Rcpp::stop("conditional_smc(" + variable + ", …, sequence = parameter(" + sequenced + ", …)): the sequence ends at " +
+                 std::to_string(last) + ", but the chain's value of " + sequenced + " is not that: the last target must be " +
+                 variable + "'s full conditional in the model, so give " + sequenced + " that value (initial_values).");
+    }
+  }
+  Parameters point;
+  for (auto v = state.vector_begin(); v != state.vector_end(); ++v)
+    if (!v->second.second && (v->first != sequenced))
+      point[v->first] = *v->second.first;
+  std::vector<Parameters> points;
+  points.reserve(starts.size());
+  for (const arma::mat &start : starts)
+  {
+    Parameters p = point.deep_copy();
+    p[variable] = start;
+    points.push_back(std::move(p));
+  }
+  arma::mat chosen = run_smc->run_conditionally_from(points, variable);
+  run_smc->set_caller_tuning(NULL);
+  return chosen;
 }
 
 void SMCPath::draw(RandomNumberGenerator &rng, Parameters &state, const Parameters &at, size_t sweeps) const

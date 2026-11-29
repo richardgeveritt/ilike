@@ -169,6 +169,53 @@ bool VectorFactors::supports_flat_moves(const Index* index, const Index* other_i
   return true;
 }
 
+bool VectorFactors::has_estimated_factor(const Index* index) const
+{
+  if (index == NULL)
+    return false;
+  for (auto i = index->begin(); i != index->end(); ++i)
+    if ((*i < this->likelihood_estimators.size()) && (this->likelihood_estimators[*i] != NULL) &&
+        this->likelihood_estimators[*i]->is_estimate())
+      return true;
+  return false;
+}
+
+// (dev/efficiency.md W0) the first factor that keeps supports_flat_moves
+// false, and why ("" when there is none)
+std::string VectorFactors::flat_move_obstacle(const Index* index, const Index* other_index) const
+{
+  if (index==NULL)
+    return "the SMC has no index of its factors";
+  std::vector<int> role(this->likelihood_estimators.size(), 0);
+  for (auto i=index->begin(); i!=index->end(); ++i)
+  {
+    const std::string name = "factor " + std::to_string(*i + 1);
+    if ((*i >= role.size()) || (this->likelihood_estimators[*i]==NULL))
+      return name + " is missing";
+    if (!this->likelihood_estimators[*i]->supports_restore_from_summary())
+    {
+      if (this->likelihood_estimators[*i]->is_estimate())
+        return name + " is an estimate (e.g. a particle filter), which a flat generation cannot keep";
+      return name + " changes with the SMC's sequence parameter (e.g. a tolerance or a parameter path: sequence = parameter(…)), "
+                    "and a flat generation, which waste-free chains need, can only keep factors it can restore without evaluating "
+                    "them again (dev/efficiency.md W)";
+    }
+    role[*i] = 1;
+  }
+  if (other_index!=NULL)
+    for (auto i=other_index->begin(); i!=other_index->end(); ++i)
+    {
+      if ((*i >= role.size()) || (role[*i]!=0) || (this->likelihood_estimators[*i]==NULL) ||
+          !this->likelihood_estimators[*i]->supports_reinitialise())
+        return "factor " + std::to_string(*i + 1) + " (outside the weights) cannot be made again in a flat generation";
+      role[*i] = 2;
+    }
+  for (size_t k = 0; k < role.size(); ++k)
+    if (role[k]==0)
+      return "factor " + std::to_string(k + 1) + " is in none of the SMC's indices";
+  return "";
+}
+
 bool VectorFactors::supports_flat_generations(const Index* index) const
 {
   if (index==NULL)

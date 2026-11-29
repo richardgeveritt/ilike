@@ -347,6 +347,11 @@ protected:
   arma::colvec log_probabilities_of_initial_values;
   bool initial_particles_once = false;      // (U4: set_initial_particles, for the next run only)
   bool initial_from_first_target = false;
+  // (CS2b-4) the current run's first generation was given (set_initial_particles),
+  // and from the first target: install_reference then evaluates particle 0 as
+  // finish_initial_particles evaluated the given points, not by the proposal
+  bool run_started_from_given = false;
+  bool run_started_from_first_target = false;
   
   std::vector<std::string> vector_variables;
   std::vector<std::string> any_variables;

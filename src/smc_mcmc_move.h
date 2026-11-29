@@ -344,6 +344,25 @@ public:
   void set_path_run(bool path_run_in) { this->path_run = path_run_in; }
   void link_kernel(const std::vector<const MCMC*> &moves);
   void set_caller_tuning(const ParticleTuning* tuning);
+  // (dev/algorithms/conditional-smc.md CS2b-4) a conditional run whose
+  // reference is made backwards from a point of the last generation, end:
+  // the last generation's point is end, and each earlier one is the kernel
+  // that made the generation after it, run at that generation's target from
+  // the point after it (for a reversible kernel K_t the backward kernel of
+  // the extended target, the time reversal of K_t, is K_t itself). One entry
+  // per generation, holding `variable`.
+  std::vector<Parameters> reference_backwards(const Parameters &end, const std::string &variable);
+  // the run from the given first generation (points; points[0] the point of
+  // the last generation the reference ends at, replaced by the reference's
+  // first point), conditionally on that reference; returns `variable` at the
+  // last generation's point drawn by the final weights
+  arma::mat run_conditionally_from(std::vector<Parameters> &points, const std::string &variable);
+  // (dev/efficiency.md W3) the variables of point i of a generation, rich or
+  // flat (a waste-free run's last generation may be kept flat)
+  Parameters point_of(const Particles &generation, size_t i) const;
+  // (CS2b-4b) the (last) schedule variable and the schedule's last point
+  const std::string& schedule_variable() const { return this->sequencer.variable_names.back(); }
+  double final_schedule_point() const { return this->sequencer.schedules.back().back(); }
 protected:
   bool path_run = false;
   // the proposals whose stores the particles make, from this SMC's MCMC
@@ -365,6 +384,11 @@ protected:
   // every value are those of the per-particle path (one chunk); chunks of
   // chunk_size particles use their own streams, as in importance sampling.
   bool can_move_flat() const;
+  // (CS2b-3) the conditions on the moves and factors of can_move_flat, which
+  // waste-free moves need too (without its refusal of conditional runs)
+  bool flat_move_conditions() const;
+  // (dev/efficiency.md W0) why flat_move_conditions is false, for messages ("" if it is true)
+  std::string flat_move_obstacle() const;
   bool can_simulate_flat() const;
   const Index* get_weighting_index() const { return this->index.get(); }
 
@@ -381,8 +405,40 @@ protected:
                  Particles* current_particles);
   // waste-free SMC (dev/plan.md 2.7): M ancestors, each run as a chain of
   // N/M states, all of them the next generation
+  // (dev/efficiency.md W1) the chains of a waste-free step, shared by the
+  // flat and rich waste-free moves: M chains of P states, chain m from
+  // ancestors[m] (rows m*P + s of the next generation), B chains per chunk
+  // in K chunks with a stream each; in a conditional run, chain 0's states
+  // up to the reference point
+  struct WasteFreeChains
+  {
+    size_t M = 0, P = 0, B = 0, K = 0;
+    std::vector<size_t> ancestors;
+    const std::vector<Particle>* reference_chain = NULL;
+    std::vector<RandomNumberGenerator> streams;
+  };
+  WasteFreeChains plan_waste_free_chains(Particles* next_particles, Particles* current_particles, size_t generation) const;
+  void finish_waste_free_step(Particles* next_particles);
+  // (dev/efficiency.md W2) the waste-free move on rich generations, for
+  // factors a flat generation cannot keep (those changed by a parameter
+  // sequence); rich_waste_free_obstacle says why it cannot run ("" if it can)
+  void move_waste_free_rich(Particles* next_particles,
+                            Particles* current_particles,
+                            size_t generation = 0);
+  std::string rich_waste_free_obstacle() const;
+  // the waste-free step: flat when the flat move applies, else rich (owner,
+  // 2026-11-29: "Flat where it applies"); who names the setting in messages
+  void waste_free_step(Particles* next_particles, Particles* current_particles, size_t generation,
+                       bool flat_possible, const std::string &who);
+  // generation: the new generation's index (for a conditional run's reference chain)
   void move_waste_free(Particles* next_particles,
-                       Particles* current_particles);
+                       Particles* current_particles,
+                       size_t generation = 0);
+  // (CS2b-3) a conditional run with waste-free chains: at each generation
+  // g >= 1, chain 0's states up to the reference point (entry 0 the ancestor,
+  // the previous generation's reference point), and the reference point's row
+  std::vector<std::vector<Particle>> reference_chain_states;
+  std::vector<size_t> reference_rows;
   void restore_particle(Particle &particle,
                         const Particles &generation,
                         size_t row,

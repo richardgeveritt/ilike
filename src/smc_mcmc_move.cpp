@@ -28,6 +28,7 @@
 #include "custom_distribution_proposal_kernel.h"
 #include "vector_factors.h"
 #include "vector_index.h"
+#include "latent_candidates.h"
 #include "particle_filter.h"
 #include "vector_factor_variables.h"
 
@@ -731,6 +732,114 @@ void SMCMCMCMove::link_kernel(const std::vector<const MCMC*> &moves)
   this->take_proposals(transform);
 }
 
+std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, const std::string &variable)
+{
+  // a fixed schedule: generation 0 at its first point, generation g (g >= 1)
+  // made by the moves at its point g (after reweighting to it); the last
+  // point only reweights, unless the moves also run there
+  if (this->sequencer.schedules.size() != 1)
+    Rcpp::stop("A conditional run with its reference made backwards needs one schedule variable.");
+  const std::vector<double> &schedule = this->sequencer.schedules.back();
+  if (schedule.size() < 2)
+    Rcpp::stop("A conditional run with its reference made backwards needs a schedule of at least two points.");
+  const size_t G = schedule.size() - (this->mcmc_at_last_step ? 0 : 1);
+  const arma::mat* last = end.find_vector(variable);
+  if (last == NULL)
+    Rcpp::stop("A conditional run's reference: the point has no variable " + variable + ".");
+  std::vector<Parameters> reference(G);
+  reference[G - 1][variable] = *last;
+  if (G == 1)
+    return reference;
+  // (the particle reads the schedule parameters, which the sequencer changes in place)
+  Particle particle(end, this->factors.get(), &this->proposals_to_transform_for, &this->proposals_to_find_gradient_for,
+                    Parameters(), this->sequencer.schedule_parameters);
+  const double saved = this->sequencer.last_value();
+  // (CS2b-3) waste-free chains (M chains of P states): each generation's
+  // reference is a chain, the reference point at a uniform position p of
+  // chain 0 and the states before it a backward chain of p kernel steps
+  // (one iteration each, as the waste-free move makes them), whose first
+  // state is the previous generation's reference point
+  const size_t M = this->waste_free_chains;
+  const size_t P = (M > 0) ? this->number_of_particles/M : 0;
+  this->reference_chain_states.clear();
+  this->reference_rows.clear();
+  if (M > 0)
+  {
+    if ((M >= this->number_of_particles) || ((this->number_of_particles % M) != 0))
+      Rcpp::stop("A conditional run with waste-free chains: the number of chains must divide the number of particles, with at least two states each.");
+    this->reference_chain_states.resize(G);
+    this->reference_rows.assign(G, 0);
+  }
+  Particle scratch;
+  for (size_t g = G - 1; g > 0; --g)
+  {
+    this->sequencer.set_last_value(schedule[g]);
+    particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+    particle.evaluate_likelihoods(this->index.get());
+    if (M > 0)
+    {
+      if (this->cancelled_index != NULL)
+        particle.evaluate_likelihoods(this->cancelled_index.get());
+      const size_t p = size_t(std::floor(double(P)*runif(*this->rng)));
+      std::vector<Particle> &chain = this->reference_chain_states[g];
+      chain.assign(std::min(p, P - 1) + 1, Particle());
+      this->reference_rows[g] = chain.size() - 1;
+      chain.back() = particle;
+      for (size_t k = chain.size() - 1; k > 0; --k)
+      {
+        this->mcmc->move_in_place(*this->rng, particle, scratch);
+        chain[k - 1] = particle;
+      }
+    }
+    else
+    {
+      std::unique_ptr<MoveOutput> moved(this->move(*this->rng, particle));
+      particle = moved->back();
+    }
+    reference[g - 1][variable] = static_cast<const Parameters&>(particle.parameters)[variable];
+  }
+  this->sequencer.set_last_value(saved);
+  return reference;
+}
+
+namespace
+{
+struct ClearReference
+{
+  SMC* smc;
+  ~ClearReference() { smc->clear_reference(); }
+};
+}
+
+arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, const std::string &variable)
+{
+  if (points.empty())
+    Rcpp::stop("A conditional run needs its first generation.");
+  // (the factors set up for these points before the reference is made)
+  this->set_initial_particles(points, true);
+  this->setup(Parameters());
+  this->initialised = true;
+  std::vector<Parameters> reference = this->reference_backwards(points[0], variable);
+  this->initial_particles[0].overwrite_variable(variable, static_cast<const Parameters&>(reference[0])[variable]);
+  this->set_reference(reference);
+  std::unique_ptr<SMCOutput> output;
+  {
+    ClearReference guard{this};
+    output.reset(this->run(Parameters()));
+  }
+  this->reference_chain_states.clear();
+  this->reference_rows.clear();
+  output->write_to_file_flag = false;
+  Particles &last = output->back();
+  if (last.normalised_log_weights.n_elem != this->number_of_particles)
+    Rcpp::stop("A conditional run's last generation has " + std::to_string(last.normalised_log_weights.n_elem) + " weights, not " +
+               std::to_string(this->number_of_particles) + ".");
+  const size_t k = LatentCandidates::draw_from(*this->rng, arma::rowvec(last.normalised_log_weights.t()));
+  // (CS2b-3: a generation made by waste-free chains may be kept flat)
+  const Parameters point = this->point_of(last, k);
+  return point[variable];
+}
+
 void SMCMCMCMove::set_caller_tuning(const ParticleTuning* tuning)
 {
   if (SymmetricScanMCMC* scan = dynamic_cast<SymmetricScanMCMC*>(this->mcmc.get()))
@@ -1069,6 +1178,36 @@ bool SMCMCMCMove::can_move_flat() const
   // (CS2b-2: a conditional run keeps rich generations, for its particle 0)
   if (this->force_rich_generations || this->move_only_after_resampling || !this->reference.empty())
     return false;
+  return this->flat_move_conditions();
+}
+
+std::string SMCMCMCMove::flat_move_obstacle() const
+{
+  if (this->force_rich_generations)
+    return "this SMC keeps its generations rich";
+  if (this->move_only_after_resampling)
+    return "the particles move only after resampling";
+  if (dynamic_cast<const SequentialSMCWorker*>(this->the_worker.get()) == NULL)
+    return "this SMC's worker cannot keep flat generations";
+  if (this->mcmc == NULL)
+    return "there are no moves";
+  if (!this->mcmc->reads_cached_factors())
+    return "a move does not read the factors' cached values";
+  if (this->mcmc->adapts())
+    return "a move adapts (adaptive moves need each chain's own history)";
+  if (this->mcmc->known_number_of_iterations() == 0)
+    return "the moves' number of iterations is not fixed";
+  std::vector<std::string> diagnostics;
+  this->mcmc->diagnostic_names(diagnostics);
+  if (!diagnostics.empty())
+    return "a move records per-iteration diagnostics (e.g. nuts)";
+  if (this->factors == NULL)
+    return "there are no factors";
+  return this->factors->flat_move_obstacle(this->index.get(), this->cancelled_index.get());
+}
+
+bool SMCMCMCMove::flat_move_conditions() const
+{
   if (dynamic_cast<const SequentialSMCWorker*>(this->the_worker.get()) == NULL)
     return false;
   if ((this->mcmc == NULL) || !this->mcmc->reads_cached_factors() || this->mcmc->adapts())
@@ -1133,7 +1272,8 @@ void SMCMCMCMove::restore_particle(Particle &particle,
 }
 
 void SMCMCMCMove::move_waste_free(Particles* next_particles,
-                                  Particles* current_particles)
+                                  Particles* current_particles,
+                                  size_t generation)
 {
   // Waste-free SMC (Dau & Chopin 2020, Algorithm 2; dev/plan.md 2.7). The N
   // weighted points of the current generation give M ancestors, by
@@ -1145,42 +1285,15 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
   // summary and its target over the SMC's index, the next weights' previous
   // target). The ancestor of particle m*P + s is a_m. Chunks are groups of
   // chains, each with its own stream; in parallel when asked.
-  SMCWorker* worker = this->the_worker.get();
-  size_t N = this->number_of_particles;
-  size_t M = this->waste_free_chains;
-  if ((M == 0) || (M > N) || ((N % M) != 0))
-    Rcpp::stop("SMC_with_MCMC: waste_free_chains must divide the number of particles.");
-  size_t P = N/M;
-  size_t B = ((this->chunk_size == 0) || (this->chunk_size > M)) ? M : this->chunk_size;
-  size_t K = (M + B - 1)/B;
+  WasteFreeChains plan = this->plan_waste_free_chains(next_particles, current_particles, generation);
+  const size_t N = this->number_of_particles, M = plan.M, P = plan.P, B = plan.B, K = plan.K;
+  const std::vector<size_t> &chain_ancestors = plan.ancestors;
+  const bool conditional = (plan.reference_chain != NULL);
+  const std::vector<Particle>* reference_chain = plan.reference_chain;
   bool from_flat = current_particles->is_flat();
   const Parameters &restore_parameters =
     (from_flat && current_particles->adaptive_summaries_used) ? current_particles->last_trial_schedule
                                                                : this->sequencer.schedule_parameters;
-
-  // M ancestors from the N weighted points (stratified), and the ancestor of
-  // every particle of the next generation (for the output)
-  arma::colvec weights = exp(current_particles->normalised_log_weights - log_sum_exp(current_particles->normalised_log_weights));
-  arma::colvec cumulative = cumsum(weights/arma::accu(weights));
-  std::vector<size_t> chain_ancestors(M);
-  size_t j = 0;
-  for (size_t m = 0; m < M; ++m)
-  {
-    double v = (current_particles->resampling_variables[m] + double(m))/double(M);
-    while ((j < N - 1) && (cumulative[j] < v))
-      j = j + 1;
-    chain_ancestors[m] = j;
-  }
-  current_particles->ancestor_variables.assign(N, 0);
-  for (size_t m = 0; m < M; ++m)
-    for (size_t s = 0; s < P; ++s)
-      current_particles->ancestor_variables[m*P + s] = chain_ancestors[m];
-  current_particles->resampled_flag = true;
-  // every step resamples: the new particles start with equal weights
-  // (add_particles copied the current weights if the resampling criterion
-  // had not resampled)
-  next_particles->previous_normalised_log_weights.set_size(N);
-  next_particles->previous_normalised_log_weights.fill(-log(double(N)));
 
   next_particles->flat = true;
   next_particles->flat_size = N;
@@ -1191,9 +1304,7 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
   int summary_size = -1;
   std::once_flag setup;
 
-  RandomNumberGenerator first_stream(*worker->get_rng());
-  first_stream.seed(worker->get_seed());
-  std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+  std::vector<RandomNumberGenerator> &streams = plan.streams;
 
   auto keep_state = [&](Particle &state, size_t row, std::vector<double> &records)
   {
@@ -1259,7 +1370,18 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
                          if (this->cancelled_index != NULL)
                            current.evaluate_likelihoods(this->cancelled_index.get());
                          keep_state(current, m*P, records);
-                         for (size_t s = 1; s < P; ++s)
+                         size_t s = 1;
+                         if (conditional && (m == 0))
+                         {
+                           // (CS2b-3) the reference's states, then forwards from the reference point
+                           for (; s < reference_chain->size(); ++s)
+                           {
+                             current = (*reference_chain)[s];
+                             current.tell_factors_to_forget_they_were_already_written_to_file();
+                             keep_state(current, s, records);
+                           }
+                         }
+                         for (; s < P; ++s)
                          {
                            this->mcmc->move_in_place(local_rng, current, scratch);
                            current.tell_factors_to_forget_they_were_already_written_to_file();
@@ -1269,7 +1391,227 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
                      }
                    });
 
-  // as SMCWorker::move
+  this->finish_waste_free_step(next_particles);
+}
+
+Parameters SMCMCMCMove::point_of(const Particles &generation, size_t i) const
+{
+  if (!generation.is_flat())
+    return generation.particles[i]->back().parameters;
+  Particle point;
+  this->restore_particle(point, generation, i, this->sequencer.schedule_parameters);
+  return point.parameters;
+}
+
+// (dev/efficiency.md W2) why the rich waste-free move cannot run ("" if it can)
+std::string SMCMCMCMove::rich_waste_free_obstacle() const
+{
+  if (dynamic_cast<const SequentialSMCWorker*>(this->the_worker.get()) == NULL)
+    return "this SMC's worker cannot make waste-free chains";
+  if (this->mcmc == NULL)
+    return "there are no moves";
+  if (this->mcmc->adapts())
+    return "a move adapts (a waste-free chain's kernel is fixed during the step)";
+  if (this->move_only_after_resampling)
+    return "the particles move only after resampling";
+  if ((this->factors != NULL) && this->factors->has_estimated_factor(this->index.get()))
+    return "a factor is an estimate (e.g. a particle filter: waste-free SMC^2 is not written yet, dev/efficiency.md W4)";
+  return "";
+}
+
+void SMCMCMCMove::waste_free_step(Particles* next_particles, Particles* current_particles, size_t generation,
+                                  bool flat_possible, const std::string &who)
+{
+  if (this->adaptive_termination() != NULL)
+    Rcpp::stop(who + " needs a fixed number of MCMC iterations, not adaptive_iterations.");
+  if (flat_possible)
+  {
+    this->move_waste_free(next_particles, current_particles, generation);
+    return;
+  }
+  const std::string rich = this->rich_waste_free_obstacle();
+  if (!rich.empty())
+  {
+    const std::string flat = this->flat_move_obstacle();
+    Rcpp::stop(who + " is not available here: " + rich + (flat.empty() ? std::string() : " (and for flat generations: " + flat + ")") + ".");
+  }
+  this->move_waste_free_rich(next_particles, current_particles, generation);
+}
+
+// (dev/efficiency.md W2) the waste-free move with every state kept as a rich
+// particle: the chains of W1's plan (the same ancestors, rows and streams as
+// the flat move), each state a copy of the chain's particle after its move
+// (its factor outputs as the move left them, its target over the SMC's index
+// cached for the next weights), the ancestor itself as state 0. It needs no
+// summaries, so it serves factors that change with a parameter sequence. In
+// a conditional run (CS2b-3) chain 0's states up to the reference point are
+// the reference chain's. Chunks of chains run in groups, in parallel when the
+// factors allow it (with a copy of the factors per group, as
+// move_rich_in_chunks), each chunk with its own stream: parallel = sequential.
+void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
+                                       Particles* current_particles,
+                                       size_t generation)
+{
+  if (current_particles->is_flat())
+    Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the current generation is flat.");
+  WasteFreeChains plan = this->plan_waste_free_chains(next_particles, current_particles, generation);
+  const size_t N = this->number_of_particles, M = plan.M, P = plan.P, B = plan.B, K = plan.K;
+  const int mode = this->rich_chunk_mode();
+  const bool copies = (mode == 2);
+  const bool in_parallel = this->parallel && (mode > 0);
+  if (this->parallel && !in_parallel)
+    this->parallel_refused = true;
+  next_particles->particles.clear();
+  next_particles->particles.resize(N);
+
+  run_chunk_groups(0, K, in_parallel, this->number_of_threads,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     std::unique_ptr<Factors> own_factors;
+                     RandomNumberGenerator group_rng;
+                     size_t group_seed = 0;
+                     const Factors* factors_for_group = this->factors.get();
+                     if (copies)
+                     {
+                       own_factors.reset(this->factors->duplicate());
+                       own_factors->redirect_random_numbers(&group_rng, &group_seed);
+                       factors_for_group = own_factors.get();
+                     }
+                     auto use_group_factors = [&](Particle &particle) {
+                       if (copies && (particle.factor_variables != NULL) && !particle.factor_variables->repoint_to(factors_for_group))
+                         Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
+                     };
+                     Particle current;
+                     Particle scratch;
+                     for (size_t k = first_chunk; k < end_chunk; ++k)
+                     {
+                       size_t first = k*B;
+                       size_t n = std::min(B, M - first);
+                       RandomNumberGenerator local_rng(plan.streams[k]);
+                       for (size_t m = first; m < first + n; ++m)
+                       {
+                         const Particle &ancestor = (*current_particles)[plan.ancestors[m]]->back();
+                         // a kept state: a copy pointing at the SMC's own factors
+                         auto keep = [&](const Particle &state, size_t row) {
+                           Particle kept = state;
+                           if (copies && (kept.factor_variables != NULL) && !kept.factor_variables->repoint_to(this->factors.get()))
+                             Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
+                           kept.target_evaluated = kept.get_cached_likelihoods(this->index.get());
+                           kept.previous_self = &ancestor;
+                           kept.tuning = NULL;
+                           next_particles->particles[row].reset(new SinglePointMoveOutput(std::move(kept)));
+                         };
+                         current = ancestor;
+                         current.tuning = NULL;
+                         if (this->cancelled_index != NULL)
+                           current.evaluate_likelihoods(this->cancelled_index.get());
+                         keep(current, m*P);
+                         size_t s = 1;
+                         if ((plan.reference_chain != NULL) && (m == 0))
+                         {
+                           for (; s < plan.reference_chain->size(); ++s)
+                           {
+                             current = (*plan.reference_chain)[s];
+                             current.tell_factors_to_forget_they_were_already_written_to_file();
+                             keep(current, s);
+                           }
+                         }
+                         use_group_factors(current);
+                         for (; s < P; ++s)
+                         {
+                           if (copies)
+                           {
+                             group_seed = size_t(local_rng());
+                             group_rng.seed(group_seed);
+                           }
+                           this->mcmc->move_in_place(local_rng, current, scratch);
+                           current.tell_factors_to_forget_they_were_already_written_to_file();
+                           keep(current, m*P + s);
+                         }
+                       }
+                     }
+                   });
+
+  this->finish_waste_free_step(next_particles);
+}
+
+// (dev/efficiency.md W1) the chains of a waste-free step, shared by the flat
+// move (move_waste_free) and the rich one (W2): M ancestors from the N
+// weighted points of the current generation (stratified with its first M
+// resampling variables; in a conditional run (CS2b-3) chain 0 from the
+// previous reference point's row and the others multinomial, each from its
+// own uniform resampling variable), the ancestor of every particle of the
+// next generation (m*P + s from a_m), equal weights for the next generation
+// (every step resamples), and the chunks (groups of chains) with a stream each
+SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next_particles,
+                                                                 Particles* current_particles,
+                                                                 size_t generation) const
+{
+  WasteFreeChains plan;
+  SMCWorker* worker = this->the_worker.get();
+  const size_t N = this->number_of_particles;
+  const size_t M = this->waste_free_chains;
+  if ((M == 0) || (M > N) || ((N % M) != 0))
+    Rcpp::stop("SMC_with_MCMC: waste_free_chains must divide the number of particles.");
+  const size_t P = N/M;
+  plan.M = M;
+  plan.P = P;
+  plan.B = ((this->chunk_size == 0) || (this->chunk_size > M)) ? M : this->chunk_size;
+  plan.K = (M + plan.B - 1)/plan.B;
+
+  arma::colvec weights = exp(current_particles->normalised_log_weights - log_sum_exp(current_particles->normalised_log_weights));
+  arma::colvec cumulative = cumsum(weights/arma::accu(weights));
+  plan.ancestors.assign(M, 0);
+  if (!this->reference.empty())
+  {
+    if ((generation == 0) || (generation >= this->reference_rows.size()) || (generation >= this->reference_chain_states.size()))
+      Rcpp::stop("A conditional run with waste-free chains has more generations than its reference.");
+    plan.reference_chain = &this->reference_chain_states[generation];
+    if (plan.reference_chain->empty() || (plan.reference_chain->size() > P))
+      Rcpp::stop("A conditional run with waste-free chains: the reference chain does not fit the chains of the run.");
+    plan.ancestors[0] = this->reference_rows[generation - 1];
+    for (size_t m = 1; m < M; ++m)
+    {
+      double v = current_particles->resampling_variables[m];
+      size_t a = 0;
+      while ((a < N - 1) && (cumulative[a] < v))
+        a = a + 1;
+      plan.ancestors[m] = a;
+    }
+  }
+  else
+  {
+    size_t j = 0;
+    for (size_t m = 0; m < M; ++m)
+    {
+      double v = (current_particles->resampling_variables[m] + double(m))/double(M);
+      while ((j < N - 1) && (cumulative[j] < v))
+        j = j + 1;
+      plan.ancestors[m] = j;
+    }
+  }
+  current_particles->ancestor_variables.assign(N, 0);
+  for (size_t m = 0; m < M; ++m)
+    for (size_t s = 0; s < P; ++s)
+      current_particles->ancestor_variables[m*P + s] = plan.ancestors[m];
+  current_particles->resampled_flag = true;
+  // every step resamples: the new particles start with equal weights
+  // (add_particles copied the current weights if the resampling criterion
+  // had not resampled)
+  next_particles->previous_normalised_log_weights.set_size(N);
+  next_particles->previous_normalised_log_weights.fill(-log(double(N)));
+
+  RandomNumberGenerator first_stream(*worker->get_rng());
+  first_stream.seed(worker->get_seed());
+  plan.streams = chunk_streams(first_stream, plan.K);
+  return plan;
+}
+
+// the seed bookkeeping after a waste-free step, as SMCWorker::move's
+void SMCMCMCMove::finish_waste_free_step(Particles* next_particles)
+{
+  SMCWorker* worker = this->the_worker.get();
+  const size_t N = this->number_of_particles;
   worker->set_seed(worker->get_seed() + N);
   this->rng->seed(worker->get_seed());
   next_particles->simulate_resampling_variables(*this->rng);
@@ -1498,12 +1840,9 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     this->start_adaptive_moves();
     if (this->waste_free_chains > 0)
     {
-      if (this->adaptive_termination() != NULL)
-        Rcpp::stop("SMC_with_MCMC: waste_free_chains needs a fixed number of MCMC iterations, not adaptive_iterations.");
-      if (!this->can_move_flat())
-        Rcpp::stop("SMC_with_MCMC: waste_free_chains needs exact or annealed factors, a move that does not adapt and a fixed number of MCMC iterations.");
-      this->move_waste_free(next_particles,
-                            current_particles);
+      // (dev/efficiency.md W2) flat where the flat move applies, else rich
+      this->waste_free_step(next_particles, current_particles, current_state->get_smc_iteration() + 1,
+                            this->can_move_flat(), "SMC_with_MCMC: waste_free_chains");
     }
     else if (this->can_move_flat())
     {
@@ -1713,16 +2052,34 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     Particles* next_particles = current_state->add_particles(current_particles);
     this->mcmc->set_store_iterations(this->chains_only || this->outputs_written); // (c5: stored only when written)
     this->start_adaptive_moves(); // (dev/plan.md 3.21 (c3))
-    this->the_worker->move(next_particles,
-                           current_particles);
+    // (CS2b-3; dev/efficiency.md W3) waste-free chains in the runs of this
+    // overload too: in a factor, a move or an annealed path (sav(…,
+    // waste_free = M): before W3 its runs moved as an ordinary SMC) and in a
+    // conditional run (conditional_smc(u, …, waste_free = M)). (W2) Flat
+    // where the flat move applies (its restored particles would not carry the
+    // caller's parameters, so only when there are none), else rich.
+    if (this->waste_free_chains > 0)
+    {
+      const bool flat_possible = (conditioned_on_parameters.vector_size() == 0) && !this->force_rich_generations &&
+                                 !this->move_only_after_resampling && this->flat_move_conditions();
+      this->waste_free_step(next_particles, current_particles, current_state->get_smc_iteration() + 1, flat_possible,
+                            this->reference.empty() ? std::string("waste_free = M (an inner SMC's waste-free chains)")
+                                                    : std::string("conditional_smc(…, waste_free = M): waste-free chains"));
+    }
+    else
+      this->the_worker->move(next_particles,
+                             current_particles);
     this->finish_adaptive_moves(next_particles);
     // (CS2b-2) a conditional run: particle 0 the reference's point of this
     // generation, evaluated at the current target as a moved particle is (the
     // next weights use its evaluations: the target's parts, and the target
-    // itself, which becomes the previous target)
-    if (!this->reference.empty())
+    // itself, which becomes the previous target); (CS2b-3) with waste-free
+    // chains the reference chain was placed by move_waste_free
+    if (!this->reference.empty() && (this->waste_free_chains == 0))
     {
-      this->install_reference(*next_particles, current_state->number_of_smc_iterations() - 1, false); // (the new generation's index)
+      // (the new generation's index: the steps made so far plus one, not the
+      // generations stored, which a run keeping only its last few (lag) caps)
+      this->install_reference(*next_particles, current_state->get_smc_iteration() + 1, false);
       Particle &reference_particle = (*next_particles)[0]->back();
       reference_particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
       reference_particle.evaluate_likelihoods(this->index.get());

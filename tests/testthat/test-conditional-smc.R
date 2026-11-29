@@ -329,3 +329,179 @@ test_that("conditional_smc on an SMC sampler, alone and with PMMH, has the exact
   u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
   expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.06)
 })
+
+# (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, particles = N,
+# bridges = K, kernel = g) with u in the model: a conditional SMC sampler from
+# u's statement to its full conditional, the reference made backwards from u
+csmc_model_variable = function(moves, iterations = 200)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data { y = 1.5 }", "model {", "  theta ~ norm(0, 1)", "  u ~ norm(theta, 1)", "  y ~ norm(u, 1)", "}",
+               "algorithm mcmc {", paste0("  move ", names(moves), " = ", moves), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+
+test_that("conditional_smc on a variable in the model: refusals, and the move changes only u", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  refused = function(moves, message) expect_error(suppressMessages(ilike::compile(csmc_model_variable(moves))), message, fixed = TRUE)
+  refused(c(g = "metropolis(norm_rw(u, 1))", c = "conditional_smc(u, bridges = 2, kernel = g)"), "particles = N, the number of particles of the conditional sampler")
+  refused(c(c = "conditional_smc(u, particles = 3, bridges = 2)"), "kernel = g, the moves on u")
+  refused(c(g = "metropolis(norm_rw(theta, 1))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g)"),
+          "move g changes theta; the kernel's moves must change only u")
+  refused(c(g = "metropolis(norm_rw(u, 1))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g, path = backward)"),
+          "the new value is the sampler's last point")
+  refused(c(g = "metropolis(norm_rw(u, 1))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g)",
+            a = "annealed(norm_rw(theta, 1), bridges = 2, kernel = c)"), "cannot be part of another's kernel")
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model_variable(
+    c(g = "metropolis(norm_rw(u, 0.05))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g)")))),
+    results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_true(all(o$Value[o$ParameterName == "theta"] == 0.5))
+  expect_gt(length(unique(o$Value[o$ParameterName == "u"])), 50)
+})
+
+test_that("conditional_smc on a variable in the model has the exact posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(moves) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model_variable(moves, iterations = 20000))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o[o$Iteration > 1000, ]
+  }
+  # (theta fixed, u | theta, y ~ N(1, 0.5); the kernel's own steps are tiny, so
+  # the conditional sampler does the mixing. Before the fix to the reference's
+  # generation index, a run keeping only its last generations put the same
+  # reference point into every generation after the first: u's mean 0.93 and
+  # variance 0.57 with kernel steps of 1)
+  o = run(c(g = "metropolis(norm_rw(u, 0.05))", c = "conditional_smc(u, particles = 5, bridges = 3, kernel = g)"))
+  u = o$Value[o$ParameterName == "u"]
+  expect_equal(c(mean(u), var(u)), c(1, 0.5), tolerance = 0.05)
+  expect_lt(acf(u, plot = FALSE)$acf[2], 0.8)
+  o = run(c(t = "metropolis(norm_rw(theta, 1))", g = "metropolis(norm_rw(u, 1))", c = "conditional_smc(u, particles = 2, bridges = 3, kernel = g)"))
+  u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
+  expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.06)
+})
+
+# (CS2b-4b) conditional_smc(u, …, sequence = parameter(epsilon, [...])): the
+# rare-event ABC sampler with u in the model, epsilon fixed in the chain at
+# the sequence's last value
+csmc_abc_model = function(moves, iterations = 200, epsilon_line = NULL)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", if (is.null(epsilon_line)) "data { y = 0.9 }" else c("data {", "  y = 0.9", epsilon_line, "}"),
+               "model {", "  theta ~ norm(0, 1)", "  u ~ norm(theta, 1)", "  y ~ abc_uniform(u, epsilon)", "}",
+               "algorithm mcmc {", paste0("  move ", names(moves), " = ", moves), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+csmc_abc_sequence = "conditional_smc(u, particles = 3, sequence = parameter(epsilon, [Inf, 2, 1, 0.5]), kernel = g)"
+
+test_that("conditional_smc with a parameter sequence: refusals, and a short run", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  g = c(g = "metropolis(norm_rw(u, 0.5))")
+  refused = function(f, message) expect_error(suppressMessages(ilike::compile(f)), message, fixed = TRUE)
+  refused(csmc_abc_model(c(g, c = csmc_abc_sequence), epsilon_line = "  epsilon = 0.5"), "epsilon is data or a constant")
+  refused(csmc_abc_model(c(g, e = "metropolis(norm_rw(epsilon, 0.1))", c = csmc_abc_sequence)), "move e changes epsilon")
+  refused(csmc_abc_model(c(g, c = sub("kernel = g", "kernel = g, bridges = 2", csmc_abc_sequence))), "not both")
+  initial = list(list(theta = 0.5, u = matrix(0.9, 1, 1), epsilon = 0.4))
+  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_abc_model(c(g, c = csmc_abc_sequence), iterations = 5))),
+                                            results_name = "csmc_output", seed = 1, initial_values = initial)),
+               "the sequence ends at 0.500000, but the chain's value of epsilon is not that", fixed = TRUE)
+  unlink("csmc_output", recursive = TRUE)
+  initial[[1]]$epsilon = 0.5
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_abc_model(c(g = "metropolis(norm_rw(u, 0.05))", c = csmc_abc_sequence)))),
+                               results_name = "csmc_output", seed = 1, initial_values = initial))
+  o = ilike::load_mcmc_output("csmc_output")
+  u = o$Value[o$ParameterName == "u"]
+  expect_true(all(abs(u - 0.9) <= 0.5))
+  expect_gt(length(unique(u)), 50)
+})
+
+test_that("conditional_smc with a parameter sequence has the exact posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(moves) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_abc_model(moves, iterations = 20000))), results_name = "csmc_output",
+                                 seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0.9, 1, 1), epsilon = 0.5))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o[o$Iteration > 1000, ]
+  }
+  # moments of a normal truncated to [0.4, 1.4]
+  truncated = function(m, s) {
+    z = integrate(function(x) dnorm(x, m, s), 0.4, 1.4)$value
+    e1 = integrate(function(x) x*dnorm(x, m, s), 0.4, 1.4)$value/z
+    c(e1, integrate(function(x) x^2*dnorm(x, m, s), 0.4, 1.4)$value/z - e1^2)
+  }
+  # theta fixed: u ~ N(0.5, 1) truncated; the kernel's steps are tiny, so the conditional sampler mixes
+  o = run(c(g = "metropolis(norm_rw(u, 0.05))", c = sub("particles = 3", "particles = 5", csmc_abc_sequence)))
+  u = o$Value[o$ParameterName == "u"]
+  expect_equal(c(mean(u), var(u)), truncated(0.5, 1), tolerance = 0.05)
+  expect_lt(acf(u, plot = FALSE)$acf[2], 0.8)
+  # the joint: u ~ N(0, 2) truncated, theta | u ~ N(u/2, 1/2)
+  o = run(c(t = "metropolis(norm_rw(theta, 1))", g = "metropolis(norm_rw(u, 0.5))", c = csmc_abc_sequence))
+  u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
+  m = truncated(0, sqrt(2))
+  expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(m[1]/2, 0.5 + m[2]/4, m[1], m[2]), tolerance = 0.06)
+})
+
+# (CS2b-3) conditional_smc(u, …, waste_free = M): waste-free chains (M chains
+# of N/M states) in the conditional sampler, each generation's reference a
+# chain with the reference point at a uniform position
+test_that("conditional_smc with waste-free chains: refusals, and a short run", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  refused = function(moves, message) expect_error(suppressMessages(ilike::compile(csmc_model_variable(moves))), message, fixed = TRUE)
+  g = c(g = "metropolis(norm_rw(u, 1))")
+  refused(c(g, c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 4)"), "waste_free = M, the number of chains")
+  refused(c(g, c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 6)"), "waste_free = M, the number of chains")
+  refused(c(g, c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2, sweeps = 2)"), "leave sweeps out")
+  # (dev/efficiency.md W2) with a parameter sequence the generations are rich
+  # (the rich waste-free move); a short run
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_abc_model(
+    c(g, c = sub("kernel = g", "kernel = g, waste_free = 1", csmc_abc_sequence)), iterations = 50))),
+    results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0.9, 1, 1), epsilon = 0.5))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_true(all(abs(o$Value[o$ParameterName == "u"] - 0.9) <= 0.5))
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model_variable(
+    c(g, c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2)")))),
+    results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_true(all(o$Value[o$ParameterName == "theta"] == 0.5))
+  expect_gt(length(unique(o$Value[o$ParameterName == "u"])), 50)
+})
+
+test_that("conditional_smc with waste-free chains has the exact posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(moves) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model_variable(moves, iterations = 20000))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o[o$Iteration > 1000, ]
+  }
+  # (theta fixed: u ~ N(1, 0.5); 200,000 iterations gave 1.000, 0.502 with
+  # random-walk steps of 2, and 0.994, 0.509 with the reference always at the
+  # end of its chain instead of a uniform position)
+  o = run(c(g = "metropolis(norm_rw(u, 2))", c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2)"))
+  u = o$Value[o$ParameterName == "u"]
+  expect_equal(c(mean(u), var(u)), c(1, 0.5), tolerance = 0.05)
+  o = run(c(t = "metropolis(norm_rw(theta, 1))", g = "metropolis(norm_rw(u, 1))",
+            c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2)"))
+  u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
+  expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.06)
+  # (dev/efficiency.md W2) with a parameter sequence: the rich waste-free move
+  # (100,000 iterations gave u 0.868, 0.0800 against 0.868, 0.0800)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_abc_model(
+    c(g = "metropolis(norm_rw(u, 0.5))", c = sub("particles = 3", "particles = 6, waste_free = 2", csmc_abc_sequence)), iterations = 20000))),
+    results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0.9, 1, 1), epsilon = 0.5))))
+  o = ilike::load_mcmc_output("csmc_output"); o = o[o$Iteration > 1000, ]
+  u = o$Value[o$ParameterName == "u"]
+  zz = integrate(function(x) dnorm(x, 0.5), 0.4, 1.4)$value
+  m1 = integrate(function(x) x*dnorm(x, 0.5), 0.4, 1.4)$value/zz
+  m2 = integrate(function(x) x^2*dnorm(x, 0.5), 0.4, 1.4)$value/zz - m1^2
+  expect_equal(c(mean(u), var(u)), c(m1, m2), tolerance = 0.05)
+})

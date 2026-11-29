@@ -33,6 +33,20 @@ ConditionalSMCMCMC::ConditionalSMCMCMC(MCMCTermination* termination_in, Proposal
 {
 }
 
+ConditionalSMCMCMC::ConditionalSMCMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,
+                                       const LatentCandidates &candidates_in, size_t particles_in, const AnnealedPathKernel &sampler_in)
+:MetropolisHastingsMCMC(number_of_iterations_in, proposal_in), variable(candidates_in.get_variable()), particles(particles_in),
+ on_model_variable(true), candidates(candidates_in), sampler(sampler_in)
+{
+}
+
+ConditionalSMCMCMC::ConditionalSMCMCMC(MCMCTermination* termination_in, ProposalKernel* proposal_in,
+                                       const LatentCandidates &candidates_in, size_t particles_in, const AnnealedPathKernel &sampler_in)
+:MetropolisHastingsMCMC(termination_in, proposal_in), variable(candidates_in.get_variable()), particles(particles_in),
+ on_model_variable(true), candidates(candidates_in), sampler(sampler_in)
+{
+}
+
 ConditionalSMCMCMC::~ConditionalSMCMCMC()
 {
 }
@@ -62,6 +76,9 @@ void ConditionalSMCMCMC::make_copy(const ConditionalSMCMCMC &another)
     this->filter.reset(static_cast<ParticleFilter*>(another.filter->smc_duplicate()));
   else
     this->filter.reset();
+  this->on_model_variable = another.on_model_variable;
+  this->candidates = another.candidates;
+  this->sampler = another.sampler;
 }
 
 Kernel* ConditionalSMCMCMC::duplicate() const
@@ -106,6 +123,8 @@ struct ReferenceGuard
 Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
                                   const Particle &particle) const
 {
+  if (this->on_model_variable)
+    return this->move_on_model_variable(rng, particle);
   {
     const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
     const LikelihoodEstimatorOutput* output = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
@@ -236,6 +255,42 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   if ((this->index != NULL) && (this->index->begin() != this->index->end()))
     moved.evaluate_likelihoods(this->index.get());
   LatentCandidates::remake_stores(moved);
+  moved.set_acceptance(this->proposal.get(), true);
+  this->refresh_cut_factors(moved);
+  return moved;
+}
+
+// (CS2b-4) the Gibbs update of the extended target of the conditional
+// sampler (Del Moral, Doucet & Jasra 2006; properties 3-5 of lecture 9 with
+// the last generation's point in place of the path): the reference given u
+// (made backwards: for reversible kernels the backward kernels are the
+// kernels), the other particles given the reference (the conditional run),
+// and the index given the run (the final weights)
+Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, const Particle &particle) const
+{
+  const std::string who = "conditional_smc(" + this->variable + ", …)";
+  this->candidates.refuse_estimates(particle);
+  if (!this->sampler.path)
+    Rcpp::stop(who + ": the move's sampler was not built.");
+  const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
+  if (current == NULL)
+    Rcpp::stop(who + ": " + this->variable + " has no value (initial_values).");
+  // the first generation: the current u (replaced by the reference's first
+  // point) and N - 1 draws from u's statements given theta
+  std::vector<arma::mat> starts = this->candidates.draw(rng, particle.parameters, *current);
+  if (starts.size() != this->particles)
+    Rcpp::stop(who + ": " + std::to_string(starts.size()) + " starting points for " + std::to_string(this->particles) + " particles.");
+  arma::mat chosen = this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning);
+  if ((chosen.n_rows != current->n_rows) || (chosen.n_cols != current->n_cols))
+    Rcpp::stop(who + ": the sampler's point of " + this->variable + " has another size than " + this->variable + ".");
+  if (arma::approx_equal(chosen, *current, "absdiff", 0.0))
+  {
+    Particle same = particle;
+    same.set_acceptance(this->proposal.get(), false);
+    return same;
+  }
+  Particle moved = particle;
+  this->candidates.install_whole(moved, chosen);
   moved.set_acceptance(this->proposal.get(), true);
   this->refresh_cut_factors(moved);
   return moved;

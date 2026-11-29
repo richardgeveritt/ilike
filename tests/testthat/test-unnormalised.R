@@ -827,11 +827,13 @@ test_that("an ising field written as a block: beta by exchange and by SAV throug
   on.exit(unlink(c(f, "unnormalised_block"), recursive = TRUE), add = TRUE)
   # exchange (one particle: no bridges); annealed exchange, whose path runs
   # the block's gibbs moves as a symmetric scan at each bridge (stage C); SAV
-  # with annealed runs resampled, as waste-free SMC (sav(…, waste_free = 2),
-  # the general engine's)
+  # with annealed runs as waste-free SMC (sav(…, waste_free = 2): 2 chains of 4
+  # runs, the rich waste-free move, its path being a parameter sequence;
+  # dev/efficiency.md W3. Before W0 it took resampling = ess(0.5) and its
+  # waste_free had no effect)
   for (setup in list(c("", "move b = exchange(norm_rw(beta, 1), transform = auto)"),
                      c("", "move b = exchange(norm_rw(beta, 1), bridges = 3, transform = auto)"),
-                     c(", normaliser = sav(points = 8, at = 0.35, bridges = 3, resampling = ess(0.5), waste_free = 2)",
+                     c(", normaliser = sav(points = 8, at = 0.35, bridges = 3, waste_free = 2)",
                        "move b = metropolis(norm_rw(beta, 0.5))")))
   {
     z = block_ising(setup[1])
@@ -923,6 +925,14 @@ test_that("x ~ unnormalised(…) { … } refuses what does not apply", {
   writeLines(c("ilike 1.0", paste0("data { ", g$data, "; x = [1, 1, 0, 1, 0, 0, 1, 0, 0] }"), "model {", "  beta ~ unif(0, 1)",
                "  x ~ ising(beta, nb, nn, normaliser = sav(at = 0.3, waste_free = 2))", "}"), f)
   expect_error(ilike::compile(f), "the fast engine has no waste-free SMC", fixed = TRUE)
+  # (dev/efficiency.md W0) waste-free runs resample at every step; M divides the runs
+  waste_free = function(setting) block("for (i in 1:3) x[i] ~ bern(0.5)", term, extra = paste0(", normaliser = sav(at = 0.3, ", setting, ")"))
+  writeLines(waste_free("points = 8, bridges = 2, resampling = ess(0.5), waste_free = 2"), f)
+  expect_error(suppressMessages(ilike::compile(f)), "waste-free SMC resamples at every step, so leave resampling out", fixed = TRUE)
+  writeLines(waste_free("points = 8, bridges = 2, waste_free = 3"), f)
+  expect_error(suppressMessages(ilike::compile(f)), "M dividing N and less than it", fixed = TRUE)
+  writeLines(waste_free("points = 8, bridges = 2, waste_free = 2, normalise = smc(particles = 9)"), f)
+  expect_error(suppressMessages(ilike::compile(f)), "M must divide P and be less than it", fixed = TRUE)
 })
 
 # (C298, dev/plan.md 3.22 U4 step 2b) domain declarations, x[i] in {0, 1}:

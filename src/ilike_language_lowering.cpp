@@ -3496,6 +3496,20 @@ private:
       settings.push_back(RecipeValue(bridges), "bridges");
       settings.push_back(RecipeValue(bridge_sweeps), "bridge_sweeps");
     }
+    // (dev/efficiency.md W0; owner 2026-11-29) waste_free = M: waste-free SMC
+    // resamples at every step, so the annealed runs are moved together and
+    // resampled at every bridge (resampling given is refused), M chains of
+    // points/M runs
+    if (given.count("waste_free") && (kind == "block"))
+    {
+      const double chains = this->numeric(given["waste_free"], number) ? number(0) : 0.0;
+      if (given.count("resampling"))
+        this->error(given["resampling"], "sav(…, waste_free = M): waste-free SMC resamples at every step, so leave resampling out.");
+      if ((bridges == 0.0) || (points < 2.0) || (chains >= points) || (std::fmod(points, chains) != 0.0))
+        this->error(given["waste_free"], "sav(…, waste_free = M): the annealed runs are M waste-free chains of points/M runs each, so it needs "
+                                         "bridges = K (K ≥ 1) and points = N with M dividing N and less than it.");
+      settings.push_back(RecipeValue(1.0), "resampling");
+    }
     // (dev/plan.md 3.22 U3c) resampling = ess(p), as for SMC: the annealed
     // runs moved together, resampled when their ESS falls below p M
     if (given.count("resampling"))
@@ -3524,6 +3538,16 @@ private:
             this->error(smc_arguments.named[kv.first], "smc(…): " + kv.first + " is a whole number of at least 1.");
           kv.second = number(0);
         }
+      // (dev/efficiency.md W0) waste_free = M applies to this SMC too
+      if (given.count("waste_free") && (kind == "block"))
+      {
+        arma::mat chains_value;
+        const double chains = this->numeric(given["waste_free"], chains_value) ? chains_value(0) : 0.0;
+        if (smc_arguments.has("resampling"))
+          this->error(smc_arguments.named["resampling"], "sav(…, waste_free = M, normalise = smc(…)): waste-free SMC resamples at every step, so leave resampling out.");
+        if ((chains >= values["particles"]) || (std::fmod(values["particles"], chains) != 0.0))
+          this->error(normalise, "sav(…, waste_free = M, normalise = smc(particles = P, …)): M must divide P and be less than it.");
+      }
       RecipeValue entry = RecipeValue::list();
       for (const auto &kv : values)
         entry.push_back(RecipeValue(kv.second), kv.first);
@@ -7283,6 +7307,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // (stage B) a jump move's factors (numbered from 1): those reading the
     // indicator or the jump's variables
     std::vector<size_t> factor_numbers;
+    // (CS2b-4b) conditional_smc(u, …, sequence = parameter(e, …)): e, which no move may change
+    std::string sequence_variable;
   };
 
   // a copy of an expression with the loop indices replaced by their values
@@ -9433,16 +9459,199 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       this->error(where, who + ": the sampler's runs must be kept: integrate " + x + " with smc(particles = N, …, keep = true).");
   }
 
+  // (dev/algorithms/conditional-smc.md CS2b-4) move m = conditional_smc(u,
+  // particles = N, bridges = K, kernel = g, sweeps = 1) with u in the model:
+  // the Gibbs update of u given the other parameters by a conditional SMC
+  // sampler from u's statement to its full conditional (the move's factors,
+  // those reading u less its statement, raised to k/(K + 1)), its kernel at
+  // each step the moves named g (moves of the algorithm on u, run forward
+  // and then in reverse order, as annealed(…)'s), its reference made
+  // backwards from the current u. Always accepted.
+  Move lower_conditional_sampler(const RecipeValue &call, const std::string &name, Arguments &arguments,
+                                 const RecipeValue &variable, const std::string &x, const std::string &who)
+  {
+    if (this->data_names.count(x) || this->constant_names.count(x))
+      this->error(variable, who + ": " + x + " is not a parameter of the model.");
+    if (this->normaliser_parameters.count(x))
+      this->error(variable, who + ": " + x + " is a parameter of the normalising constant of " + this->normaliser_parameters.at(x) +
+                            "'s distribution, which is not known.");
+    if (!arguments.has("particles"))
+      this->error(call, who + ": particles = N, the number of particles of the conditional sampler, is needed.");
+    double particles = 2.0;
+    {
+      arma::mat number;
+      if (!this->numeric(arguments.named["particles"], number) || (number.n_elem != 1) || (number(0) < 2.0) || (number(0) != std::floor(number(0))))
+        this->error(arguments.named["particles"], who + ": particles = N is a whole number of at least 2 (the reference and N - 1 others).");
+      particles = number(0);
+    }
+    if (arguments.has("path"))
+    {
+      const RecipeValue &path = arguments.named["path"];
+      const std::string value = ((kind_of(path) == "name") && path["namespace"].as_string().empty()) ? path["name"].as_string()
+                              : ((kind_of(path) == "string") ? path["value"].as_string() : std::string());
+      if (value != "ancestral")
+        this->error(path, who + ": with " + x + " in the model the new value is the sampler's last point drawn by the final weights "
+                          "(path = ancestral); backward and ancestor sampling are for the path of a state-space model.");
+    }
+    double bridges = 0.0, sweeps = 1.0;
+    for (const char *setting : {"bridges", "sweeps"})
+      if (arguments.has(setting))
+      {
+        arma::mat number;
+        double lowest = (std::string(setting) == "bridges") ? 0.0 : 1.0;
+        if (!this->numeric(arguments.named[setting], number) || (number.n_elem != 1) || (number(0) < lowest) || (number(0) != std::floor(number(0))))
+          this->error(arguments.named[setting], who + ": " + setting + " is a whole number of at least " + number_text(lowest) + ".");
+        (std::string(setting) == "bridges" ? bridges : sweeps) = number(0);
+      }
+    if (!arguments.has("kernel"))
+      this->error(call, who + ": kernel = g, the moves on " + x + " run at each of the sampler's targets, by name (moves of the "
+                        "algorithm, which also run on their own), is needed. (With bridges = 0 the kernel never runs and the move is "
+                        "conditional_is(" + x + ", points = N).)");
+    // (CS2b-4b) sequence = parameter(epsilon, [Inf, 2, 1, 0.5]): the targets
+    // are the model with the parameter at each value in turn (rare-event ABC
+    // with u in the model); the last value is the chain's own (checked at run)
+    std::string sequence_variable;
+    std::vector<double> schedule, sequence_factors;
+    if (arguments.has("sequence"))
+    {
+      const RecipeValue &sequence = arguments.named["sequence"];
+      if (arguments.has("bridges"))
+        this->error(sequence, who + ": give bridges = K (powers of the terms reading " + x + ") or sequence = parameter(…, […]), not both.");
+      const std::string form = who + ": sequence = parameter(epsilon, [v1, …, vT]), a parameter the terms reading " + x +
+                               " read and the values it takes, the last its value in the chain.";
+      if ((kind_of(sequence) != "call") || (sequence["function"].as_string() != "parameter") || !sequence["namespace"].as_string().empty())
+        this->error(sequence, form);
+      Arguments parts = this->split_arguments(sequence);
+      if ((parts.positional.size() != 2) || (kind_of(parts.positional[0]) != "name") || !parts.positional[0]["namespace"].as_string().empty())
+        this->error(sequence, form);
+      sequence_variable = parts.positional[0]["name"].as_string();
+      arma::mat values;
+      if (!this->numeric(parts.positional[1], values) || (values.n_elem < 2))
+        this->error(parts.positional[1], form + " (at least two values)");
+      for (size_t k = 0; k < values.n_elem; ++k)
+        schedule.push_back(values(k));
+      const std::string &e = sequence_variable;
+      if ((e == x) || this->data_names.count(e) || this->constant_names.count(e))
+        this->error(parts.positional[0], who + ": " + e + " is data or a constant, whose value is fixed when the file is compiled; the "
+                                         "sequence's parameter is one the model reads as a parameter, fixed in the chain at its last "
+                                         "value (give it in initial_values, with no statement and no move).");
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.variable == e) && !st.observed)
+          this->error(parts.positional[0], who + ": " + e + " has a statement in the model; the sequence's parameter is fixed in the chain "
+                                           "at its last value (give it in initial_values, with no statement).");
+      for (size_t n = 1; n <= this->factor_entries.size(); ++n)
+      {
+        auto found = this->generated_factor_reads.find(n);
+        if ((found == this->generated_factor_reads.end()) || !found->second.count(e))
+          continue;
+        if (this->factor_numbers.count("model_prior") && (n == this->factor_numbers.at("model_prior")))
+          this->error(parts.positional[0], who + ": the distributions in the model statements read " + e + "; the sampler's first "
+                                           "generation is drawn from " + x + "'s distribution at the chain's values, so " + e +
+                                           " may only be read by the other terms (e.g. y ~ abc_uniform(s, " + e + ")).");
+        auto reads_x = this->generated_factor_reads.find(n);
+        if ((reads_x != this->generated_factor_reads.end()) && !reads_x->second.count(x))
+          this->error(parts.positional[0], who + ": factor " + std::to_string(n) + " reads " + e + " but not " + x +
+                                           ": the sequence may change only the terms reading " + x + ".");
+        sequence_factors.push_back(double(n));
+      }
+      if (sequence_factors.empty())
+        this->error(parts.positional[0], who + ": no term reading " + x + " reads " + e + ".");
+      bridges = double(schedule.size() - 2);
+    }
+    // the factors reading x, and the one holding its statement (as conditional_is)
+    std::vector<double> latent_factors, own_factors;
+    std::vector<size_t> index_numbers;
+    for (size_t n = 1; n <= this->factor_entries.size(); ++n)
+    {
+      auto found = this->generated_factor_reads.find(n);
+      if ((found == this->generated_factor_reads.end()) || found->second.count(x))
+      {
+        latent_factors.push_back(double(n));
+        index_numbers.push_back(n);
+      }
+    }
+    if (!this->factor_numbers.count("model_prior"))
+      this->error(call, who + ": " + x + " has no distribution in the model statements (" + x + " ~ …).");
+    own_factors.push_back(double(this->factor_numbers.at("model_prior")));
+    std::string simulator = this->latent_simulator(call, x, who);
+    RecipeValue settings = RecipeValue::list();
+    settings.push_back(RecipeValue(x), "variable");
+    settings.push_back(RecipeValue(true), "model_variable");
+    settings.push_back(RecipeValue(particles), "particles");
+    settings.push_back(RecipeValue(latent_factors), "latent_factors");
+    settings.push_back(RecipeValue(own_factors), "own_factors");
+    settings.push_back(this->placeholder(simulator, "simulate_prior_given"), "simulate");
+    // (CS2b-3) waste_free = M: M chains of N/M states each generation, one
+    // kernel iteration per state (Dau & Chopin's waste-free SMC, run conditionally)
+    if (arguments.has("waste_free"))
+    {
+      arma::mat number;
+      if (!this->numeric(arguments.named["waste_free"], number) || (number.n_elem != 1) || (number(0) < 1.0) ||
+          (number(0) != std::floor(number(0))) || (number(0) >= particles) || (std::fmod(particles, number(0)) != 0.0))
+        this->error(arguments.named["waste_free"], who + ": waste_free = M, the number of chains, is a whole number that divides "
+                                                   "particles = N and is less than it (each chain has N/M states, at least two).");
+      if (sweeps != 1.0)
+        this->error(arguments.named["sweeps"], who + ": with waste_free each state of a chain is one iteration of the kernel; leave sweeps out.");
+      settings.push_back(RecipeValue(number(0)), "waste_free");
+    }
+    if (!sequence_variable.empty())
+    {
+      settings.push_back(RecipeValue(sequence_variable), "sequence_variable");
+      settings.push_back(RecipeValue(schedule), "schedule");
+      settings.push_back(RecipeValue(sequence_factors), "sequence_factors");
+    }
+    Move move;
+    move.name = name;
+    move.prefix = "mh";
+    move.code = 1;
+    RecipeValue entry = RecipeValue::list();
+    entry.push_back(settings, "conditional_smc");
+    entry.push_back(this->placeholder(this->generate_factor_index_numbers(index_numbers), "mh_factor_index"), "mh_factor_index");
+    move.entry = entry;
+    move.sequence_variable = sequence_variable;
+    RecipeValue sampler = RecipeValue::list();
+    sampler.push_back(RecipeValue(bridges), "bridges");
+    sampler.push_back(RecipeValue(sweeps), "sweeps");
+    move.annealed = sampler;
+    move.kernel_names = this->kernel_names_of(arguments.named["kernel"], "conditional_smc");
+    move.path_key = "conditional_path";
+    move.moved.clear();
+    move.moved.insert(x);
+    return move;
+  }
+
   Move lower_conditional_smc(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"variable", "particles", "path"}, 1);
+    this->allow_only(call, arguments, {"variable", "particles", "path", "bridges", "kernel", "sweeps", "sequence", "waste_free"}, 1);
     RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
     if (variable.is_null() || (kind_of(variable) != "name") || !variable["namespace"].as_string().empty())
       this->error(call, "conditional_smc(x, particles = N): x, the latent path the move draws again, is missing (a name).");
     const std::string x = variable["name"].as_string();
     const std::string who = "conditional_smc(" + x + ", …)";
+    // (CS2b-4) x in the model: neither integrated out nor the path of a factor
+    if (!this->integrated_variables.count(x))
+    {
+      bool held = false;
+      for (size_t n = 0; (n < this->factor_entries.size()) && !held; ++n)
+      {
+        const RecipeValue &entry = this->factor_entries[n];
+        if (!entry.is_list() || !entry.contains("algorithmic_likelihood"))
+          continue;
+        const RecipeValue &node = entry["algorithmic_likelihood"];
+        held = node.contains("parameters") && node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == x);
+      }
+      bool parameter = false;
+      for (const ModelStatement &st : this->model_statements)
+        parameter = parameter || ((st.variable == x) && !st.observed && (st.op == "~"));
+      if (!held && parameter)
+        return this->lower_conditional_sampler(call, name, arguments, variable, x, who);
+    }
+    for (const char *key : {"bridges", "kernel", "sweeps", "sequence", "waste_free"})
+      if (arguments.has(key))
+        this->error(arguments.named[key], who + ": " + key + " is for a variable in the model (its own conditional sampler); here the "
+                                          "conditional run is that of the factor holding " + x + ".");
     // the factor ssm(inner, path = x), or (CS5) pf(inner, …, path = x), or
     // (CS2b-2) integrate x with smc(…, keep = true)
     size_t factor = 0;
@@ -9471,7 +9680,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     }
     if (factor == 0)
       this->error(variable, who + ": no factor ssm(inner, path = " + x + ") or pf(inner, …, path = " + x + ") holds the latent path " + x +
-                            ", and " + x + " is not integrated out with smc(…, keep = true).");
+                            ", " + x + " is not integrated out with smc(…, keep = true), and it is not a parameter of the model (" + x + " ~ …).");
     if (!arguments.has("particles") && !estimated)
       this->error(call, who + ": particles = N, the number of particles of the conditional filter, is needed.");
     double particles = 0.0;
@@ -10460,6 +10669,13 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       for (const Move &m : moves)
         ordered.push_back(&m);
 
+    // (CS2b-4b) a conditional sampler's sequence parameter is fixed in the chain
+    for (const Move *m : ordered)
+      if (!m->sequence_variable.empty())
+        for (const Move *other : ordered)
+          if (other->moved.count(m->sequence_variable))
+            this->error(section, "conditional_smc(…, sequence = parameter(" + m->sequence_variable + ", …)): move " + other->name +
+                                 " changes " + m->sequence_variable + ", which must stay at the sequence's last value in the chain.");
     RecipeValue algorithm = RecipeValue::list();
     std::vector<double> order;
     std::map<std::string, RecipeValue> by_kind;
@@ -10484,12 +10700,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           for (size_t j = 0; j < ordered.size(); ++j)
             if (ordered[j]->name == kernel_name)
               position = j;
+          const std::string function = (m->path_key == "conditional_path") ? "conditional_smc" : "annealed";
           if (position == ordered.size())
-            this->error(section, "annealed(…, kernel = " + kernel_name + "): there is no move called " + kernel_name + " in the algorithm.");
+            this->error(section, function + "(…, kernel = " + kernel_name + "): there is no move called " + kernel_name + " in the algorithm.");
           if (kernel_name == m->name)
-            this->error(section, "annealed(…, kernel = " + kernel_name + "): the kernel is made of other moves (on the latent variables).");
+            this->error(section, function + "(…, kernel = " + kernel_name + "): the kernel is made of other moves (on the latent variables).");
           if (!ordered[position]->annealed.is_null())
-            this->error(section, "annealed(…, kernel = " + kernel_name + "): an annealed move cannot be part of another's kernel.");
+            this->error(section, function + "(…, kernel = " + kernel_name + "): a move with a path or sampler of its own (annealed, "
+                                 "conditional_smc with a kernel, a jump with bridges) cannot be part of another's kernel.");
           positions.push_back(double(position));
         }
         // (stage A) the kernel's own algorithm, for the path's SMC: its moves'
@@ -10501,7 +10719,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         {
           const Move *k = ordered[size_t(position)];
           for (const std::string &v : k->moved)
-            if (m->moved.count(v))
+            if (m->path_key == "conditional_path")
+            {
+              // (CS2b-4) the sampler's kernel moves only the move's variable
+              if (!m->moved.count(v))
+                this->error(section, "conditional_smc(" + *m->moved.begin() + ", …, kernel = " + k->name + "): move " + k->name +
+                                     " changes " + v + "; the kernel's moves must change only " + *m->moved.begin() + ".");
+            }
+            else if (m->moved.count(v))
               this->error(section, (m->path_key == "path")
                 ? "kernel = " + k->name + ": move " + k->name + " changes " + v + ", the model indicator the jump changes; "
                   "the kernel's moves must be on other variables (the jump's variables, or others)."

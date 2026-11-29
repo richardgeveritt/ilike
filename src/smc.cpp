@@ -663,7 +663,10 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
 void SMC::weight_from_summaries_if_possible(const Index* index,
                                             Particles &current_particles)
 {
-  if (this->force_rich_generations || !this->reference.empty() ||
+  // (a conditional run's rich generation has slot 0 replaced by the reference
+  // after the move, so its summaries are stale; (CS2b-3) a flat one, made by
+  // waste-free chains with the reference chain in place, has its own)
+  if (this->force_rich_generations || (!this->reference.empty() && !current_particles.is_flat()) ||
       (dynamic_cast<SequentialSMCWorker*>(this->the_worker.get()) == NULL) ||
       !current_particles.prepare_adaptive_summaries(index))
   {
@@ -800,6 +803,8 @@ void SMC::simulate_proposal(SMCOutput* current_state)
 {
   // Simulate from proposal.
   Particles* next_particles = current_state->add_particles();
+  this->run_started_from_given = this->proposed_particles_inputted;
+  this->run_started_from_first_target = false;
   
   if (!this->proposed_particles_inputted)
   {
@@ -813,6 +818,7 @@ void SMC::simulate_proposal(SMCOutput* current_state)
                           &this->proposals_to_transform_for,
                           &this->proposals_to_find_gradient_for,
                           this->sequencer.schedule_parameters);
+    this->run_started_from_first_target = this->initial_from_first_target;
     this->finish_initial_particles(*next_particles);
   }
   
@@ -842,6 +848,8 @@ void SMC::simulate_proposal(SMCOutput* current_state,
 {
   // Simulate from proposal.
   Particles* next_particles = current_state->add_particles();
+  this->run_started_from_given = this->proposed_particles_inputted;
+  this->run_started_from_first_target = false;
   
   if (!this->proposed_particles_inputted)
   {
@@ -857,6 +865,7 @@ void SMC::simulate_proposal(SMCOutput* current_state,
                           &this->proposals_to_find_gradient_for,
                           conditioned_on_parameters,
                           this->sequencer.schedule_parameters);
+    this->run_started_from_first_target = this->initial_from_first_target;
     this->finish_initial_particles(*next_particles);
   }
   
@@ -940,10 +949,27 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
   const Parameters &values = this->reference[t];
   for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
     particle.parameters.overwrite_variable(i->first, *i->second.first);
-  if (initial && this->proposal_is_evaluated)
+  if (initial && !this->run_started_from_given && this->proposal_is_evaluated)
     particle.previous_target_evaluated = this->particle_simulator->evaluate(particle);
   particle.current_proposal_store.clear();
   particle.simulate_proposal_variables(particle.proposals_to_transform_for_pointer, particle.proposals_to_find_gradient_for_pointer);
+  // (CS2b-4) a first generation given to the run (a conditional sampler built
+  // inside a move: the reference and draws from u's own distribution) is not
+  // weighted by the proposal: as finish_initial_particles did for the given
+  // points, its previous target is the first target's value (or zero)
+  if (initial && this->run_started_from_given)
+  {
+    if (this->run_started_from_first_target)
+    {
+      const Index* index = this->get_weighting_index();
+      double next = this->sequencer.last_value();
+      this->sequencer.set_last_value(this->sequencer.first_point());
+      particle.previous_target_evaluated = particle.evaluate_likelihoods(index);
+      this->sequencer.set_last_value(next);
+    }
+    else
+      particle.previous_target_evaluated = 0.0;
+  }
   // (CS2b-2) slot 0 as a single point: a move's output (an MCMC chain) keeps
   // its stored states apart from its current point, and the stored output
   // (the compact store, the lineage of the next reference) is made from the

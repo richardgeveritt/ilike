@@ -270,3 +270,44 @@ test_that("waste-free SMC targets the posterior and gives the evidence, the same
   expect_error(ilike::SMC_with_MCMC(recipe, number_of_particles = 2000, waste_free_chains = 300, seed = 2),
                "must divide the number of particles")
 })
+
+# (dev/efficiency.md W2) waste-free SMC with a parameter sequence: the factor
+# changes with the tolerance, so the generations are rich (the rich waste-free
+# move); parallel = sequential, and the evidence and posterior are exact
+waste_free_abc = function(particles, chains)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data { y = 0.9 }", "model {", "  theta ~ norm(0, 1)", "  y ~ abc_uniform(theta, epsilon)", "}",
+               "algorithm smc {", "  move a = metropolis(norm_rw(theta, 0.5))", "  termination = iterations(3)",
+               "  sequence = parameter(epsilon, [Inf, 2, 1, 0.5])", paste0("  particles = ", particles),
+               paste0("  waste_free_chains = ", chains), "}"), f)
+  suppressMessages(ilike::compile(f))
+}
+
+test_that("waste-free SMC with a parameter sequence: the rich waste-free move, parallel = sequential", {
+  on.exit(unlink(c("wfr_s", "wfr_p"), recursive = TRUE), add = TRUE)
+  recipe = waste_free_abc(200, 20)
+  z = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr_s", seed = 3, grain_size = 4))
+  z_par = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr_p", seed = 3, grain_size = 4, parallel = TRUE))
+  expect_identical(z_par, z)
+  expect_identical(loaded_without_time("wfr_p"), loaded_without_time("wfr_s"))
+})
+
+test_that("waste-free SMC with a parameter sequence has the exact evidence and posterior", {
+  skip_on_cran()
+  on.exit(unlink("wfr", recursive = TRUE), add = TRUE)
+  # theta ~ N(0, 1) truncated to [0.4, 1.4]; Z = (Phi(1.4) - Phi(0.4))/(2 epsilon)
+  exact = (pnorm(1.4) - pnorm(0.4))/(2*0.5)
+  recipe = waste_free_abc(2000, 200)
+  z = sapply(1:10, function(seed) {
+    unlink("wfr", recursive = TRUE)
+    as.numeric(suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wfr", seed = seed)))
+  })
+  # (20 seeds gave a mean Z/Z_exact of 1.009, log Z sd 0.042; an ordinary SMC 0.999, 0.037)
+  expect_equal(mean(exp(z)), exact, tolerance = 0.04)
+  o = ilike::load_smc_output("wfr")
+  m = smc_weighted_moments_by_target(o[o$ParameterName == "theta", ])
+  zz = integrate(dnorm, 0.4, 1.4)$value
+  m1 = integrate(function(x) x*dnorm(x), 0.4, 1.4)$value/zz
+  expect_equal(unname(m[nrow(m), "mean"]), m1, tolerance = 0.05)
+})

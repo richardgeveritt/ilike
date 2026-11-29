@@ -2174,7 +2174,8 @@ SMCMCMCMove *make_path_smc(RandomNumberGenerator *rng, size_t *seed, Data *data,
                            size_t particles, size_t steps, size_t sweeps,
                            double resampling, size_t waste_free,
                            std::vector<Data> &data_a, std::vector<Data> &data_b,
-                           const std::string &variable = "ilike_path_t")
+                           const std::string &variable = "ilike_path_t",
+                           const std::vector<double> &schedule_in = std::vector<double>())
 {
   RecipeValue run_model = run_model_in;
   // the SMC's resampling: an ESS fraction
@@ -2194,6 +2195,9 @@ SMCMCMCMove *make_path_smc(RandomNumberGenerator *rng, size_t *seed, Data *data,
   std::vector<double> schedule(T + 1);
   for (size_t k = 0; k <= T; ++k)
     schedule[k] = (k == T) ? 1.0 : double(k)/double(T);
+  // (CS2b-4b) a schedule given as it is: a parameter sequence (e.g. decreasing tolerances)
+  if (!schedule_in.empty())
+    schedule = schedule_in;
   RecipeValue sequence = RecipeValue::list();
   sequence.push_back(RecipeValue(mode == "path" ? std::string("parameter") : std::string("annealing")), "ilike_path_type");
   sequence.push_back(RecipeValue(variable), "ilike_path_variable");
@@ -2334,6 +2338,43 @@ SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data
   data_a->reserve(64); data_b->reserve(64);
   SMCMCMCMove *smc = make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
                                    path_factors, true, 1, steps, sweeps, 1.0, 0, *data_a, *data_b);
+  SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());
+  path->keep_data(data_a);
+  path->keep_data(data_b);
+  return path;
+}
+
+// (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, particles =
+// N, bridges = K, kernel = g, sweeps = s) with u in the model: the general
+// engine on the model with N particles, its algorithm the kernel's moves
+// (inner) as a symmetric scan, along an annealing sequence from 0 to 1 at
+// k/(K + 1): the move's factors (annealed_factors, numbered from 1, those
+// reading u less its statement) with power t, the others (u's statement
+// among them) whole. Its runs start from given points (the reference's first
+// point and draws from u's statements), weighted from the first target
+// (set_initial_particles), so the prior is not their proposal.
+SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data *data,
+                                  const RecipeValue &model, const RecipeValue &model_parameters,
+                                  const RecipeValue &inner, const std::vector<double> &annealed_factors,
+                                  size_t particles, size_t steps, size_t sweeps,
+                                  const std::string &sequence_variable, const std::vector<double> &schedule,
+                                  size_t waste_free)
+{
+  RecipeValue run_model = model;
+  std::vector<std::string> keys = inner.names();
+  for (size_t k = 0; k < inner.size(); ++k)
+    run_model.set(keys[k], inner[k]);
+  run_model.set("symmetric_scan", RecipeValue(true));
+  std::shared_ptr<std::vector<Data>> data_a = std::make_shared<std::vector<Data>>();
+  std::shared_ptr<std::vector<Data>> data_b = std::make_shared<std::vector<Data>>();
+  data_a->reserve(64); data_b->reserve(64);
+  // (CS2b-4b) sequence = parameter(epsilon, [...]): the factors reading the
+  // parameter (annealed_factors) evaluated at each of the given values in turn
+  SMCMCMCMove *smc = sequence_variable.empty()
+    ? make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "evidence",
+                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b)
+    : make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
+                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, sequence_variable, schedule);
   SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());
   path->keep_data(data_a);
   path->keep_data(data_b);

@@ -54,6 +54,14 @@ public:
   // NULL), the estimators of index support restore_from_summary and those of
   // other_index support reinitialise (dev/plan.md 2.6a, G3). Default: false.
   virtual bool supports_flat_moves(const Index* index, const Index* other_index) const { return false; }
+  // (dev/efficiency.md W2) whether a factor of index is an estimate (its
+  // value a random draw: a particle filter, an inner SMC)
+  virtual bool has_estimated_factor(const Index* index) const { return false; }
+  // (dev/efficiency.md W0) why supports_flat_moves is false, for messages
+  virtual std::string flat_move_obstacle(const Index* index, const Index* other_index) const
+  {
+    return "the factors cannot be kept in a flat generation";
+  }
 
   // True if every estimator supports_parallel_chunks (G4). Default: false.
   virtual bool supports_parallel_chunks() const { return false; }

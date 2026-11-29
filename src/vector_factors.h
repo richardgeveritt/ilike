@@ -35,6 +35,8 @@ public:
   FactorVariables* simulate_factor_variables(const Parameters &simulated_parameters) const;
   bool supports_flat_generations(const Index* index) const;
   bool supports_flat_moves(const Index* index, const Index* other_index) const;
+  std::string flat_move_obstacle(const Index* index, const Index* other_index) const;
+  bool has_estimated_factor(const Index* index) const;
   bool supports_parallel_chunks() const;
   bool supports_parallel_copies() const;
   void redirect_random_numbers(RandomNumberGenerator* rng_in,
