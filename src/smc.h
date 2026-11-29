@@ -77,6 +77,20 @@ public:
   {
     Rcpp::stop("Backward sampling needs the density of the algorithm's moves between generations, which this algorithm does not have.");
   }
+  // the schedule (time, index, data) of generation g, under which the moves
+  // into generation g are evaluated: set before log_backward_density(next at
+  // g, current at g - 1). The particles hold the schedule variables by
+  // pointer to get_schedule_parameters(), so after a run they all see its
+  // last time unless this is called (a particle filter's transition may read
+  // the time or the data). Nothing for algorithms without such a schedule.
+  virtual void set_generation_context(size_t g) {}
+  // (CS2b-2) refuses (with `who` in the message) what this algorithm cannot
+  // do in a conditional run, whose reference is fixed before the run
+  virtual void check_conditional_run(const std::string &who) const
+  {
+    Rcpp::stop(who + ": this algorithm cannot be run conditionally on a reference.");
+  }
+  const Parameters& get_schedule_parameters() const { return this->sequencer.schedule_parameters; }
   // (CS4) a variable of the caller that this algorithm's own points hold
   // under the same name (pf(…, path = x): the inner state x; integrate u with
   // is(…, keep = true): u): the caller's value is removed from the
@@ -92,6 +106,10 @@ public:
   }
   // generations kept by a run (at least all of them, for a path through a run)
   void set_lag(size_t lag_in) { this->lag = lag_in; this->lag_proposed = lag_in; }
+  size_t get_number_of_particles() const { return this->number_of_particles; }
+  // (CS2b-2) a lag that keeps every generation of a run (SMCOutput's
+  // trimming compares it with the number made)
+  static constexpr size_t all_generations = 1000000;
   // parallel = TRUE was asked for but some step ran sequentially (G4)
   bool parallel_was_refused() const { return this->parallel_refused; }
   // The index over which this SMC weights (for repointing a flat
@@ -344,6 +362,16 @@ protected:
   // not stored here
   std::vector<const ProposalKernel*> proposals_to_transform_for;
   std::vector<const ProposalKernel*> proposals_to_find_gradient_for;
+  // the proposals whose stores the particles keep, set to `own` (the kernels
+  // this object owns); a subclass's make_copy calls it after duplicating its
+  // kernels, since SMC's copy copies the lists, which point into the
+  // original's kernels and dangle once the original is destroyed (found with
+  // C330)
+  void use_own_proposals(const std::vector<const ProposalKernel*> &own, bool transform)
+  {
+    this->proposals_to_find_gradient_for = own;
+    this->proposals_to_transform_for = transform ? own : std::vector<const ProposalKernel*>();
+  }
   
   std::shared_ptr<HighFive::File> h5_file;
   // per-step records of the algorithm (not of a generation), appended to the

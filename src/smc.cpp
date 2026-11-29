@@ -11,6 +11,7 @@
 #include "smc_criterion.h"
 #include "ess_smc_criterion.h"
 #include "move_output.h"
+#include "single_point_move_output.h"
 #include "particle_simulator.h"
 #include "smc_termination.h"
 #include "ess_smc_criterion.h"
@@ -662,7 +663,7 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
 void SMC::weight_from_summaries_if_possible(const Index* index,
                                             Particles &current_particles)
 {
-  if (this->force_rich_generations ||
+  if (this->force_rich_generations || !this->reference.empty() ||
       (dynamic_cast<SequentialSMCWorker*>(this->the_worker.get()) == NULL) ||
       !current_particles.prepare_adaptive_summaries(index))
   {
@@ -912,9 +913,12 @@ void SMC::conditional_resample(Particles &generation, size_t g)
     const Parameters &values = this->reference[g + 1];
     for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
       next.parameters.overwrite_variable(i->first, *i->second.first);
+    // (the move into generation g + 1 at its time and data, then back to g's)
+    this->set_generation_context(g + 1);
     arma::rowvec log_weights(N);
     for (size_t j = 0; j < N; ++j)
       log_weights[j] = generation.normalised_log_weights[j] + this->log_backward_density(next, generation[j]->back());
+    this->set_generation_context(g);
     generation.ancestor_variables[0] = LatentCandidates::draw_from(*this->rng, log_weights);
   }
 }
@@ -940,6 +944,13 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
     particle.previous_target_evaluated = this->particle_simulator->evaluate(particle);
   particle.current_proposal_store.clear();
   particle.simulate_proposal_variables(particle.proposals_to_transform_for_pointer, particle.proposals_to_find_gradient_for_pointer);
+  // (CS2b-2) slot 0 as a single point: a move's output (an MCMC chain) keeps
+  // its stored states apart from its current point, and the stored output
+  // (the compact store, the lineage of the next reference) is made from the
+  // states; with the reference put only in the current point, the stored
+  // run kept the point the move had made
+  if (dynamic_cast<SinglePointMoveOutput*>(generation[0]) == NULL)
+    generation.particles[0].reset(new SinglePointMoveOutput(Particle(particle)));
 }
 
 void SMC::setup_default_ancestor_variables()

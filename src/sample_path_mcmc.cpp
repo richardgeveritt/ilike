@@ -77,10 +77,12 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
     Rcpp::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
                "built-in transition); path = ancestral does not.");
   const ParticleFilter* filter = dynamic_cast<const ParticleFilter*>(algorithm);
-  const size_t expected = (filter != NULL) ? filter->number_of_times() : 1;
-  if (run->number_of_stored_generations() != expected)
-    Rcpp::stop(who + ": the factor's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
-               std::to_string(expected) + ".");
+  // (a filter keeps every time; IS its one generation; CS2b-1/2: an SMC
+  // sampler keeps every generation, of which the last holds u's values)
+  const size_t G = run->number_of_stored_generations();
+  if ((G == 0) || ((filter != NULL) && (G != filter->number_of_times())))
+    Rcpp::stop(who + ": the factor's run kept " + std::to_string(G) + " generations, not " +
+               std::to_string((filter != NULL) ? filter->number_of_times() : 1) + ".");
   Parameters visible_storage;
   const Parameters &conditioned = algorithm->visible(particle.parameters, visible_storage);
   std::vector<size_t> chosen = run->select_path(rng, this->backward, conditioned);
@@ -90,7 +92,7 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
     value = run->path_matrix(chosen, this->variable, who);
   else
   {
-    Parameters point = run->stored_point(0, chosen[0]);
+    Parameters point = run->stored_point(G - 1, chosen[G - 1]);
     const arma::mat* found = static_cast<const Parameters&>(point).find_vector(this->variable);
     if (found == NULL)
       Rcpp::stop(who + ": the inner algorithm's points have no variable " + this->variable + ".");

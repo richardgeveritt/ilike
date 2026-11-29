@@ -1134,6 +1134,22 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 // follows the outer sequence keeps rich states between steps.)
                 static_cast<SMCMCMCMove*>(new_likelihood_estimator)->set_compact_stored_output(true);
               }
+              // (dev/algorithms/conditional-smc.md CS2b-1, CS2b-2) keep =
+              // true: the run's generations kept (compactly), for
+              // sample_path(u) (u drawn by the final weights is distributed,
+              // with the outer parameters, as their joint posterior: property
+              // 4) and conditional_smc(u) (the reference: a point's lineage)
+              if (bool(smc_params[3]))
+              {
+                if (!nested.types.empty())
+                {
+                  delete new_likelihood_estimator;
+                  stop("integrate " + u_name + " with smc(…, keep = true): with an outer SMC sequence that changes the factor, sample_path is not available.");
+                }
+                SMCMCMCMove* kept = static_cast<SMCMCMCMove*>(new_likelihood_estimator);
+                kept->set_lag(SMC::all_generations);
+                kept->set_hidden_variable(u_name);
+              }
             } else {
               stop("Invalid type for 'likelihood'.");
             }

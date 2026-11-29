@@ -360,8 +360,16 @@ Parameters SMCOutput::stored_point(size_t g, size_t i) const
   if (!this->compacted)
     return this->all_particles[g][i]->back().parameters;
   const CompactGeneration &generation = this->compact_generations[g];
-  if (i >= generation.points_transposed.n_cols)
+  // (CS2b-1) particle i's columns are its stored states (an SMC sampler's
+  // particle may keep its MCMC chain: output_lengths), the last its point
+  if (i >= generation.output_lengths.size())
     Rcpp::stop("A path through an SMC run: a stored generation has fewer points than its weights.");
+  size_t column = 0;
+  for (size_t j = 0; j <= i; ++j)
+    column += size_t(generation.output_lengths[j]);
+  if ((column == 0) || (column > generation.points_transposed.n_cols))
+    Rcpp::stop("A path through an SMC run: a stored generation's particle " + std::to_string(i) + " has no point.");
+  i = column - 1;
   Parameters point;
   size_t row = 0;
   for (size_t v = 0; v < this->estimator->vector_variables.size(); ++v)
@@ -393,7 +401,7 @@ std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool back
     if (!this->compacted)
       return this->all_particles[g][i]->back();
     Parameters point = this->stored_point(g, i);
-    point.merge_with_fixed(conditioned);
+    point.merge_with_fixed(conditioned, this->estimator->get_schedule_parameters());
     return Particle(point);
   };
   std::vector<size_t> chosen(G, 0);
@@ -407,6 +415,8 @@ std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool back
     const arma::colvec &earlier = weights(g - 1);
     if (backward)
     {
+      // (the moves into generation g at g's time and data)
+      this->estimator->set_generation_context(g);
       arma::rowvec log_weights(earlier.n_elem);
       for (size_t j = 0; j < earlier.n_elem; ++j)
       {

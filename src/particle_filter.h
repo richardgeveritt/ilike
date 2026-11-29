@@ -118,7 +118,6 @@ public:
   bool has_exchange() const { return this->exchange_below >= 0.0; }
   size_t exchange_size(double acceptance_rate, const Parameters &caller_parameters) const; // (0: no exchange)
   void set_number_of_particles(size_t number_of_particles_in);
-  size_t get_number_of_particles() const { return this->number_of_particles; }
   size_t get_number_of_inner_particles() const { return this->number_of_particles; }
   void set_number_of_inner_particles(size_t number_of_inner_particles_in) { this->set_number_of_particles(number_of_inner_particles_in); }
   void advance_at_caller_target_smc(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
@@ -133,6 +132,7 @@ public:
   // the filter runs on: the prior factors at the first time, the transition
   // model's density, the measurement factors at every time
   bool has_backward_density() const;
+  void set_generation_context(size_t g);
   double log_backward_density(const Particle &next, const Particle &current) const;
   double complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states);
   void set_prior_factors(const std::vector<size_t> &prior_factors_in) { this->prior_factors = prior_factors_in; }
@@ -147,7 +147,7 @@ public:
   // gives (drawn with a generator of its own: the run's are not used)
   std::vector<std::string> state_variables(const Parameters &conditioned_on_parameters) const;
   // stops unless the filter can be run conditionally on a reference path
-  void check_conditional_run(const std::string &who) const;
+  void check_conditional_run(const std::string &who) const override;
 protected:
   std::vector<size_t> prior_factors;      // (CS2) the factors evaluated only at the first time (the prior of the state)
   std::vector<size_t> measurement_factors; // (CS2) the factors evaluated at every time

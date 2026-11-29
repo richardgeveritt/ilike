@@ -8,11 +8,12 @@ csmc_y = c(0.5, 1.0, 0.2, -0.3, 0.8)
 # the outer model (a ~ U(0, 1) and the path x of the inner linear-Gaussian
 # model: x_0 ~ N(0, 1), x_t = a x_{t-1} + N(0, 0.5), y_t ~ N(x_t, 1)) in a
 # temporary directory beside a copy of the inner file
-csmc_model = function(move, iterations = 10000, factor = "  factor latent = ssm(inner, path = x)")
+csmc_model = function(move, iterations = 10000, factor = "  factor latent = ssm(inner, path = x)",
+                      inner = "lang_algorithmic_inner.ilike")
 {
   dir = tempfile("csmc")
   dir.create(dir)
-  file.copy(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"), file.path(dir, "inner.ilike"))
+  file.copy(system.file("extdata", inner, package = "ilike"), file.path(dir, "inner.ilike"))
   f = file.path(dir, "outer.ilike")
   writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(csmc_y, collapse = ", "), "] }"),
                "model {", "  a ~ unif(0, 1)", factor, "}", "algorithm mcmc {", paste0("  move m", seq_along(move), " = ", move),
@@ -20,16 +21,17 @@ csmc_model = function(move, iterations = 10000, factor = "  factor latent = ssm(
   f
 }
 
-# the Kalman (Rauch-Tung-Striebel) smoother of the same model at a
-csmc_smoother = function(a, y = csmc_y, Q = 0.5, R = 1)
+# the Kalman (Rauch-Tung-Striebel) smoother of the same model at a (s: the
+# sign of the transition at each time, for lang_algorithmic_inner_time.ilike)
+csmc_smoother = function(a, y = csmc_y, Q = 0.5, R = 1, s = rep(1, length(y)))
 {
-  T = length(y); m = P = mp = Pp = numeric(T)
+  T = length(y); m = P = mp = Pp = numeric(T); A = s*a
   for (t in 1:T) {
-    if (t == 1) { mp[t] = 0; Pp[t] = 1 } else { mp[t] = a*m[t - 1]; Pp[t] = a^2*P[t - 1] + Q }
+    if (t == 1) { mp[t] = 0; Pp[t] = 1 } else { mp[t] = A[t]*m[t - 1]; Pp[t] = A[t]^2*P[t - 1] + Q }
     K = Pp[t]/(Pp[t] + R); m[t] = mp[t] + K*(y[t] - mp[t]); P[t] = (1 - K)*Pp[t]
   }
   ms = m; Ps = P
-  for (t in (T - 1):1) { J = P[t]*a/Pp[t + 1]; ms[t] = m[t] + J*(ms[t + 1] - mp[t + 1]); Ps[t] = P[t] + J^2*(Ps[t + 1] - Pp[t + 1]) }
+  for (t in (T - 1):1) { J = P[t]*A[t + 1]/Pp[t + 1]; ms[t] = m[t] + J*(ms[t + 1] - mp[t + 1]); Ps[t] = P[t] + J^2*(Ps[t + 1] - Pp[t + 1]) }
   list(mean = ms, var = Ps)
 }
 
@@ -137,7 +139,7 @@ test_that("conditional_smc: PGAS and the mixture with PMMH, refusals", {
   f = csmc_model("conditional_smc(x, particles = 5)", iterations = 5, factor = pf_factor)
   expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
                                             initial_values = list(list(a = 0.7, x = matrix(0, 5, 1))))),
-               "the conditional filter is the factor's, with 10 particles", fixed = TRUE)
+               "on pf(…, path = x) the conditional run is the factor's, with 10 particles", fixed = TRUE)
 })
 
 test_that("PGAS draws from the smoothing distribution; PMMH mixed with conditional moves gives the joint posterior", {
@@ -239,4 +241,91 @@ test_that("MHAAR-RB and MHAAR-S for state-space models", {
     expect_equal(mean(a), m, tolerance = 0.06)
     expect_equal(sd(a), s, tolerance = 0.1)
   }
+})
+
+# (dev/algorithms/conditional-smc.md, the time-dependent transitions check)
+# after a run the stored particles all see the filter's last time, so backward
+# and ancestor sampling evaluated a transition that reads the time at the
+# wrong time, and backward sampling on a kept (compacted) run did not find
+# the time at all; SMC::set_generation_context sets each generation's
+csmc_time_sign = ifelse((0:4) %% 2 == 0, 1, -1)
+
+test_that("backward sampling on a kept run finds the time of a time-dependent transition", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  f = csmc_model(c("metropolis(unif_rw(a, 0.3))", "sample_path(x, path = backward)"), iterations = 50,
+                 factor = "  factor latent = pf(inner, particles = 10, path = x)", inner = "lang_algorithmic_inner_time.ilike")
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                               initial_values = list(list(a = 0.9, x = matrix(0, 5, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 1)])), 5)
+})
+
+test_that("backward and ancestor sampling with a time-dependent transition draw from the smoothing distribution", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  exact = csmc_smoother(0.9, s = csmc_time_sign)
+  for (path in c("backward", "ancestor_sampling")) {
+    unlink("csmc_output", recursive = TRUE)
+    f = csmc_model(paste0("conditional_smc(x, particles = 10, path = ", path, ")"), inner = "lang_algorithmic_inner_time.ilike")
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                                 initial_values = list(list(a = 0.9, x = matrix(0, 5, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o = o[(o$ParameterName == "x") & (o$Iteration > 500), ]
+    # (evaluated at the last time, as before the fix, x_0's mean was 0.27 against 0.00)
+    expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - exact$mean)), 0.05)
+  }
+})
+
+# (dev/algorithms/conditional-smc.md CS2b-2) conditional_smc(u) on integrate u
+# with smc(…, keep = true): the factor's SMC sampler run conditionally on the
+# lineage of a final point of its current run, which becomes the factor's run
+# (theta ~ N(0, 1), u ~ N(theta, 1), y = 1.5 ~ N(u, 1): theta | y ~ N(0.5, 2/3),
+# u | y ~ N(1, 2/3), u | theta = 0.5, y ~ N(1, 1/2))
+csmc_sampler_model = function(moves, iterations = 200, settings = ", keep = true", particles = 5)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data { y = 1.5 }", "model {", "  theta ~ norm(0, 1)",
+               paste0("  integrate u with smc(particles = ", particles, ", move = metropolis(norm_rw(u, 1)), ",
+                      "sequence = annealing(power, [0, 0.25, 0.5, 1]), termination = iterations(1)", settings, ")"),
+               "  u ~ norm(theta, 1)", "  y ~ norm(u, 1)", "}", "algorithm mcmc {", paste0("  move m", seq_along(moves), " = ", moves),
+               paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+
+test_that("conditional_smc on an SMC sampler: refusals, and the move changes only u", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  refused = function(f, message) expect_error(suppressMessages(ilike::compile(f)), message, fixed = TRUE)
+  refused(csmc_sampler_model("conditional_smc(u)", settings = ""), "the sampler's runs must be kept")
+  refused(csmc_sampler_model("conditional_smc(u)", settings = ", target = cess(0.9), keep = true"), "an adaptive sequence (target = …)")
+  f = csmc_sampler_model("conditional_smc(u)")
+  writeLines(sub("metropolis(norm_rw(u, 1))", "metropolis(norm_rw(u, 1), smc_adapt = gaussian(2.38))", readLines(f), fixed = TRUE), f)
+  refused(f, "moves tuned from the population (smc_adapt)")
+  expect_error(ilike::MCMC(suppressMessages(ilike::compile(csmc_sampler_model("conditional_smc(u, path = backward)", iterations = 5))),
+                           results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))),
+               "path = backward is for a particle filter", fixed = TRUE)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_sampler_model("conditional_smc(u)"))), results_name = "csmc_output",
+                               seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_true(all(o$Value[o$ParameterName == "theta"] == 0.5))
+  expect_gt(length(unique(o$Value[o$ParameterName == "u"])), 50)
+})
+
+test_that("conditional_smc on an SMC sampler, alone and with PMMH, has the exact posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(moves) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_sampler_model(moves, iterations = 20000, particles = 2))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o[o$Iteration > 1000, ]
+  }
+  # (before C334 the stored run kept slot 0's moved point, not the reference: u's mean 0.94 and variance 0.55 here)
+  o = run("conditional_smc(u)")
+  u = o$Value[o$ParameterName == "u"]
+  expect_equal(c(mean(u), var(u)), c(1, 0.5), tolerance = 0.05)
+  o = run(c("metropolis(norm_rw(theta, 1))", "conditional_smc(u)"))
+  u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
+  expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.06)
 })

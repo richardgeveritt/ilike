@@ -162,7 +162,8 @@ RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue
 // integrate u with smc(particles = N, …) (dev/plan.md 3.21, (c1))
 RecipeValue get_integrate_smc_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood) {
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
-  return RecipeValue::list({size_t(a.integer("particles")), a.logical("parallel"), size_t(a.integer("grain_size"))});
+  return RecipeValue::list({size_t(a.integer("particles")), a.logical("parallel"), size_t(a.integer("grain_size")),
+                            a.logical("keep")});
 }
 
 // integrate u with is(points = N) (dev/plan.md 3.21, step (b))

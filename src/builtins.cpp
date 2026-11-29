@@ -1100,7 +1100,8 @@ static std::vector<Builtin> make_registry()
     b.arguments = {required("model", T::String, "the variable integrated out"),
                    required("particles", T::Integer, "the number of particles").at_least(1.0),
                    parallel(),
-                   optional("grain_size", T::Integer, RecipeValue(64.0), "particles per parallel task").at_least(0.0)};
+                   optional("grain_size", T::Integer, RecipeValue(64.0), "particles per parallel task").at_least(0.0),
+                   optional("keep", T::Logical, RecipeValue(false), "MCMC: keep the final generation, so that sample_path(u) can draw u from it")};
     table.push_back(b);
   }
 

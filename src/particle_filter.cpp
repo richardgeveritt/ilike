@@ -185,17 +185,9 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
   this->transition_proposal_is_evaluated = another.transition_proposal_is_evaluated;
   this->prior_factors = another.prior_factors;
   this->measurement_factors = another.measurement_factors;
-  // (found with C330) the proposals whose stores a particle keeps are the
-  // copy's own kernels: SMC::make_copy copied pointers to the original's,
-  // which dangle once the original is destroyed (the copy of a model that an
-  // annealed path runs on)
+  // (found with C330: the copy of a model that an annealed path runs on)
   if (this->transition_proposal != NULL)
-  {
-    std::vector<const ProposalKernel*> own = this->transition_proposal->get_proposals();
-    this->proposals_to_find_gradient_for = own;
-    if (!another.proposals_to_transform_for.empty())
-      this->proposals_to_transform_for = own;
-  }
+    this->use_own_proposals(this->transition_proposal->get_proposals(), !another.proposals_to_transform_for.empty());
 }
 
 SMCOutput* ParticleFilter::specific_run()
@@ -1508,6 +1500,17 @@ double ParticleFilter::log_backward_density(const Particle &next, const Particle
   return hmm->get_transition_kernel()->evaluate_kernel(next, current);
 }
 
+// time g of the run (index first_index + g): the measurement data and the
+// schedule variables, as the run had them when it made generation g
+void ParticleFilter::set_generation_context(size_t g)
+{
+  const size_t time_index = this->first_index + g;
+  this->factors->set_data(time_index);
+  this->sequencer.schedule_parameters[this->index_name] = time_index;
+  this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(g)*this->update_time_step;
+  this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step;
+}
+
 double ParticleFilter::complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states)
 {
   if (states.size() != this->number_of_times())
@@ -1530,11 +1533,7 @@ double ParticleFilter::complete_data_log_density(const Parameters &conditioned_o
   Particle previous;
   for (size_t t = 0; t < states.size(); ++t)
   {
-    const size_t time_index = this->first_index + t;
-    this->factors->set_data(time_index);
-    this->sequencer.schedule_parameters[this->index_name] = time_index;
-    this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(t)*this->update_time_step;
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step;
+    this->set_generation_context(t);
     Parameters at = states[t];
     at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
     Particle current(at, this->factors.get(), NULL, NULL);
@@ -1584,11 +1583,7 @@ void ParticleFilter::stored_run_terms(const Parameters &at, const SMCOutput &run
   std::vector<Particle> previous, current;
   for (size_t t = 0; t < T; ++t)
   {
-    const size_t time_index = this->first_index + t;
-    this->factors->set_data(time_index);
-    this->sequencer.schedule_parameters[this->index_name] = time_index;
-    this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(t)*this->update_time_step;
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step;
+    this->set_generation_context(t);
     const size_t M = run.stored_log_weights(t).n_elem;
     state[t].set_size(M);
     current.clear();

@@ -9392,6 +9392,47 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // particles = N, path = ancestral | backward): conditional SMC on the
   // latent path x of a factor ssm(inner, path = x): the x-step of particle
   // Gibbs. Always accepted.
+  // (CS2b-2) conditional_smc(u) on integrate u with smc(…, keep = true):
+  // the sampler's settings that would make the run depend on its population
+  // (the reference is fixed before the run) are refused
+  void check_conditional_smc_sampler(const RecipeValue &where, const std::string &x, const std::string &who)
+  {
+    const Integration* found = NULL;
+    for (const Integration &integration : this->integrations)
+      if (integration.variable == x)
+        found = &integration;
+    if (found == NULL)
+      this->error(where, who + ": " + x + " is integrated out, but its integrate statement was not found.");
+    const std::string function = found->method["function"].as_string();
+    if ((function != "smc") && (function != "rare_event_abc"))
+      this->error(where, who + ": " + x + " is integrated out with " + function + "(…); conditional_smc needs integrate " + x +
+                         " with smc(particles = N, …, keep = true) (for importance sampling, sample_path(" + x + ") or conditional_is).");
+    const RecipeValue &settings = found->method["arguments"];
+    std::vector<std::string> keys = settings.names();
+    bool keep = false;
+    for (size_t k = 0; k < settings.size(); ++k)
+    {
+      const std::string key = (k < keys.size()) ? keys[k] : std::string();
+      if ((key == "keep") && (kind_of(settings[k]) == "logical"))
+        keep = settings[k]["value"].as_bool();
+      if (key == "target")
+        this->error(settings[k], who + ": an adaptive sequence (target = …) depends on the whole population, so the sampler cannot "
+                                 "be run conditionally: give a fixed sequence.");
+      if ((key == "termination") && !((kind_of(settings[k]) == "call") && (settings[k]["function"].as_string() == "iterations")))
+        this->error(settings[k], who + ": the sampler's moves need a fixed number of iterations (termination = iterations(n)) to "
+                                 "be run conditionally.");
+      if ((key == "move") && (kind_of(settings[k]) == "call"))
+      {
+        Arguments move = this->split_arguments(settings[k]);
+        if (move.has("smc_adapt") || move.has("adapt"))
+          this->error(settings[k], who + ": moves tuned from the population (smc_adapt) or adapted (adapt) cannot be used in a "
+                                   "conditional run (the reference is fixed before it): give the moves fixed settings.");
+      }
+    }
+    if (!keep)
+      this->error(where, who + ": the sampler's runs must be kept: integrate " + x + " with smc(particles = N, …, keep = true).");
+  }
+
   Move lower_conditional_smc(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
@@ -9402,10 +9443,17 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       this->error(call, "conditional_smc(x, particles = N): x, the latent path the move draws again, is missing (a name).");
     const std::string x = variable["name"].as_string();
     const std::string who = "conditional_smc(" + x + ", …)";
-    // the factor ssm(inner, path = x), or (CS5) pf(inner, …, path = x)
+    // the factor ssm(inner, path = x), or (CS5) pf(inner, …, path = x), or
+    // (CS2b-2) integrate x with smc(…, keep = true)
     size_t factor = 0;
     bool estimated = false;
-    for (size_t n = 0; n < this->factor_entries.size(); ++n)
+    if (this->integrated_variables.count(x))
+    {
+      this->check_conditional_smc_sampler(variable, x, who);
+      factor = this->factor_numbers.at(x);
+      estimated = true;
+    }
+    for (size_t n = 0; (n < this->factor_entries.size()) && (factor == 0); ++n)
     {
       const RecipeValue &entry = this->factor_entries[n];
       if (!entry.is_list() || !entry.contains("algorithmic_likelihood"))
@@ -9422,7 +9470,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       }
     }
     if (factor == 0)
-      this->error(variable, who + ": no factor ssm(inner, path = " + x + ") or pf(inner, …, path = " + x + ") holds the latent path " + x + ".");
+      this->error(variable, who + ": no factor ssm(inner, path = " + x + ") or pf(inner, …, path = " + x + ") holds the latent path " + x +
+                            ", and " + x + " is not integrated out with smc(…, keep = true).");
     if (!arguments.has("particles") && !estimated)
       this->error(call, who + ": particles = N, the number of particles of the conditional filter, is needed.");
     double particles = 0.0;
@@ -9511,8 +9560,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         if ((k < keys.size()) && (keys[k] == "keep") && (kind_of(settings[k]) == "logical"))
           keep = settings[k]["value"].as_bool();
       const std::string function = method["function"].as_string();
-      if (((function != "is") && (function != "abc")) || !keep)
-        this->error(variable, who + ": " + x + " is integrated out without its points kept: integrate " + x + " with is(points = N, keep = true).");
+      if (!keep)
+        this->error(variable, who + ": " + x + " is integrated out without its points kept: integrate " + x + " with is(points = N, keep = true) "
+                              "or smc(particles = N, …, keep = true).");
       factor = this->factor_numbers.at(x);
     }
     else
@@ -9668,6 +9718,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // integrated out (with keep = true) from the inner sampler's points
     if ((kind_of(call) == "call") && (call["function"].as_string() == "sample_path") && call["namespace"].as_string().empty())
       return this->lower_sample_path(statement, name, call);
+    // (CS2b-2: conditional_smc(u) may draw a variable integrated out with smc(…, keep = true))
+    if ((kind_of(call) == "call") && (call["function"].as_string() == "conditional_smc") && call["namespace"].as_string().empty())
+      return this->lower_conditional_smc(statement, name, call);
     // (dev/plan.md 3.21, step (b)) a variable integrated out is not a
     // parameter of the outer algorithm
     if (!this->integrated_variables.empty() && !this->lowering_inner_algorithm)
@@ -9689,8 +9742,6 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       return this->lower_averaged(statement, name, call);
     if ((kind_of(call) == "call") && (call["function"].as_string() == "conditional_is") && call["namespace"].as_string().empty())
       return this->lower_conditional_is(statement, name, call);
-    if ((kind_of(call) == "call") && (call["function"].as_string() == "conditional_smc") && call["namespace"].as_string().empty())
-      return this->lower_conditional_smc(statement, name, call);
     if ((kind_of(call) == "call") && (call["function"].as_string() == "birth_death") && call["namespace"].as_string().empty())
       return this->lower_birth_death(statement, name, call);
     if ((kind_of(call) == "call") && (call["function"].as_string() == "rj") && call["namespace"].as_string().empty())

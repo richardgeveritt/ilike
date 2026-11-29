@@ -20,11 +20,11 @@ sp_pmmh_model = function(moves, iterations = 2000, particles = 50, factor = NULL
   f
 }
 
-sp_gimh_model = function(moves, y, keep = "true", iterations = 10000)
+sp_gimh_model = function(moves, y, keep = "true", iterations = 10000, method = "is(points = 50")
 {
   T = length(y)
   c("ilike 1.0", paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  theta ~ norm(0, 3)",
-    paste0("  integrate u with is(points = 50, keep = ", keep, ")"), paste0("  for (t in 1:", T, ") u[t] ~ norm(theta, 1)"),
+    paste0("  integrate u with ", method, ", keep = ", keep, ")"), paste0("  for (t in 1:", T, ") u[t] ~ norm(theta, 1)"),
     paste0("  for (t in 1:", T, ") y[t] ~ norm(u[t], 1)"), "}", "algorithm mcmc {",
     paste0("  move ", letters[seq_along(moves)], " = ", moves), paste0("  termination = iterations(", iterations, ")"), "}")
 }
@@ -84,5 +84,32 @@ test_that("PMMH and GIMH runs give draws of the latent variables", {
   o = ilike::load_mcmc_output("sp_output")
   uu = o[(o$ParameterName == "u") & (o$Iteration > 500), ]
   expect_lt(max(abs(tapply(uu$Value, uu$Dimension, mean) - (mt + y)/2)), 0.05)
+  expect_equal(mean(tapply(uu$Value, uu$Dimension, sd)), sqrt(0.5 + vt/4), tolerance = 0.05)
+})
+
+# (dev/algorithms/conditional-smc.md CS2b-1) integrate u with smc(…, keep =
+# true): an SMC sampler's final generation kept, and sample_path(u) draws u
+# from it by the final weights (the model of the GIMH check above)
+sp_smc = "smc(particles = 20, move = metropolis(norm_rw(u, 0.7)), sequence = annealing(power, [0, 0.5, 1]), termination = iterations(2)"
+
+test_that("sample_path draws u from an SMC sampler's final generation", {
+  on.exit(unlink("sp_output", recursive = TRUE), add = TRUE)
+  f = tempfile(fileext = ".ilike")
+  writeLines(sp_gimh_model("sample_path(u)", y = c(1, 2), keep = "false", method = sp_smc), f)
+  expect_error(suppressMessages(ilike::compile(f)), "or smc(particles = N, …, keep = true)", fixed = TRUE)
+  set.seed(1); y = round(rnorm(8, rnorm(8, 1.5, 1), 1), 3)
+  prec = 1/9 + 8/2; mt = (sum(y)/2)/prec; vt = 1/prec
+  writeLines(sp_gimh_model(c("metropolis(norm_rw(theta, 0.8))", "sample_path(u)"), y = y, method = sp_smc,
+                           iterations = if (identical(Sys.getenv("NOT_CRAN"), "true")) 10000 else 100), f)
+  unlink("sp_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "sp_output", seed = 1,
+                               initial_values = list(list(theta = 0, u = rep(0, 8)))))
+  o = ilike::load_mcmc_output("sp_output")
+  uu = o[(o$ParameterName == "u") & (o$Iteration > 50), ]
+  expect_gt(length(unique(uu$Value[uu$Dimension == 1])), 10)
+  skip_on_cran()
+  # (before C333 the draws came from the last move's chain states, not its final points: the intermediate target)
+  uu = uu[uu$Iteration > 500, ]
+  expect_lt(max(abs(tapply(uu$Value, uu$Dimension, mean) - (mt + y)/2)), 0.08)
   expect_equal(mean(tapply(uu$Value, uu$Dimension, sd)), sqrt(0.5 + vt/4), tolerance = 0.05)
 })

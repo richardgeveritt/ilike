@@ -331,6 +331,9 @@ public:
   // (dev/plan.md 3.21 (c2')) move the particles only at the steps where they
   // are resampled, as in SMC^2 (Chopin et al. 2013): at the other steps they
   // go to the next generation unmoved
+  // (CS2b-2) a conditional run: nothing in it may depend on the population
+  // (the reference is fixed first); slot 0 refreshed after each move
+  void check_conditional_run(const std::string &who) const override;
   void set_move_only_after_resampling(bool move_only_after_resampling_in)
   {
     this->move_only_after_resampling = move_only_after_resampling_in;

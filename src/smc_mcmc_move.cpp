@@ -718,10 +718,7 @@ void SMCMCMCMove::take_proposals(bool transform)
 {
   if (this->mcmc==NULL)
     return;
-  std::vector<const ProposalKernel*> proposals = this->mcmc->get_proposals();
-  this->proposals_to_find_gradient_for = proposals;
-  if (transform)
-    this->proposals_to_transform_for = proposals;
+  this->use_own_proposals(this->mcmc->get_proposals(), transform);
 }
 
 void SMCMCMCMove::link_kernel(const std::vector<const MCMC*> &moves)
@@ -1069,7 +1066,8 @@ bool SMCMCMCMove::can_move_flat() const
   // fixed in advance (iterations(n): no termination reading the chain); and
   // every factor restorable from its summary (the SMC's factors) or
   // reinitialisable (the cancelled ones).
-  if (this->force_rich_generations || this->move_only_after_resampling)
+  // (CS2b-2: a conditional run keeps rich generations, for its particle 0)
+  if (this->force_rich_generations || this->move_only_after_resampling || !this->reference.empty())
     return false;
   if (dynamic_cast<const SequentialSMCWorker*>(this->the_worker.get()) == NULL)
     return false;
@@ -1690,6 +1688,9 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
   {
     // Simulate from the proposal.
     this->simulate_proposal(current_state, conditioned_on_parameters);
+    // (CS2b-2) a conditional run: particle 0 the reference's first point
+    if (!this->reference.empty())
+      this->install_reference(current_state->back(), 0, true);
   }
   else
   {
@@ -1715,6 +1716,17 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     this->the_worker->move(next_particles,
                            current_particles);
     this->finish_adaptive_moves(next_particles);
+    // (CS2b-2) a conditional run: particle 0 the reference's point of this
+    // generation, evaluated at the current target as a moved particle is (the
+    // next weights use its evaluations: the target's parts, and the target
+    // itself, which becomes the previous target)
+    if (!this->reference.empty())
+    {
+      this->install_reference(*next_particles, current_state->number_of_smc_iterations() - 1, false); // (the new generation's index)
+      Particle &reference_particle = (*next_particles)[0]->back();
+      reference_particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+      reference_particle.evaluate_likelihoods(this->index.get());
+    }
     
     current_state->increment_smc_iteration();
     // involves complete evaluation of weights using current adaptive param
@@ -2360,6 +2372,20 @@ double SMCMCMCMove::run_with_threshold(SMCOutput* simulation,
 // (dev/plan.md 3.21 (c2')) the next generation without moves: each particle
 // copied (its weight carried on; not resampled, so its own ancestor), and
 // the next resampling's random numbers drawn as a move would (the same seeds)
+void SMCMCMCMove::check_conditional_run(const std::string &who) const
+{
+  if (this->follows_caller_target)
+    Rcpp::stop(who + ": an SMC sampler following its caller's sequence (SMC^2) cannot be run conditionally.");
+  if (this->waste_free_chains > 0)
+    Rcpp::stop(who + ": waste-free chains in a conditional run are not written yet.");
+  if (this->move_only_after_resampling)
+    Rcpp::stop(who + ": an SMC sampler that moves only after resampling cannot be run conditionally (whether it moves would depend "
+               "on the whole population, the reference's weight included).");
+  if ((this->mcmc != NULL) && this->mcmc->adapts())
+    Rcpp::stop(who + ": an SMC sampler whose moves are tuned from the population cannot be run conditionally (the reference "
+               "is fixed before the run): give the moves fixed settings.");
+}
+
 void SMCMCMCMove::carry_generation(SMCOutput* current_state)
 {
   Particles* current_particles = &current_state->back();

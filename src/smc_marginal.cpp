@@ -160,6 +160,9 @@ void SMCMarginal::make_copy(const SMCMarginal &another)
     this->proposal_kernel.reset(another.proposal_kernel->proposal_kernel_duplicate());
   else
     this->proposal_kernel.reset();
+  // (the lists SMC's copy made point into another's kernel)
+  if (this->proposal_kernel!=NULL)
+    this->use_own_proposals(this->proposal_kernel->get_proposals(), !another.proposals_to_transform_for.empty());
   
   if (another.index!=NULL)
     this->index.reset(another.index->duplicate());
