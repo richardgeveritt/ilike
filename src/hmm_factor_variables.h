@@ -57,6 +57,8 @@ public:
                                                  const std::string &variable) const;
   
   const Factors* get_factors() const;
+  // (dev/efficiency.md item 3) to an equal HMMFactors object
+  bool repoint_to(const Factors* factors);
 
   bool recycle_all_outputs(const Factors* factors,
   

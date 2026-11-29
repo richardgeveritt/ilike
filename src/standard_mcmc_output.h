@@ -75,6 +75,7 @@ public:
   
   size_t length() const;
   bool repoint_to(const Factors* factors);
+  bool repoint_home(const ParticleHome &home);
   
   void close_ofstreams();
   

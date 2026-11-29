@@ -250,6 +250,24 @@ test_that("SMC^2 with Kalman or ensemble Kalman filters gives the same run in pa
   }
 })
 
+# (dev/efficiency.md item 3) a following particle filter's output keeps its
+# last generation rich: when an outer particle's move ran on a group's copy of
+# the filter, its inner particles are repointed to the main filter; run
+# sequentially, the main filter draws from each group's generator instead
+test_that("SMC^2 with a particle filter gives the same run in parallel, waste-free too", {
+  for (extra in c("", "  waste_free_chains = 20")) {
+    d = smc2_files(6, 200, 10, extra = if (extra == "") character(0) else extra)
+    on.exit(unlink(c(d, "smc2_pf_s", "smc2_pf_p"), recursive = TRUE), add = TRUE)
+    r = suppressMessages(ilike::compile(file.path(d, "smc2.ilike")))
+    z = suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_pf_s", seed = 1, parallel = FALSE, grain_size = 8))
+    z_par = suppressWarnings(suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_pf_p", seed = 1, parallel = TRUE, grain_size = 8)))
+    expect_identical(z_par, z)
+    s = ilike::load_smc_output("smc2_pf_s"); p = ilike::load_smc_output("smc2_pf_p"); s$Time = NULL; p$Time = NULL
+    expect_identical(p, s)
+    unlink(c("smc2_pf_s", "smc2_pf_p"), recursive = TRUE)
+  }
+})
+
 test_that("SMC^2 refuses a Kalman filter's steady_state (C276)", {
   d = smc2_files(6, 50, 10, pf = "kf(inner, steady_state = 1e-9)", inner_file = "inner_kf.ilike")
   on.exit(unlink(d, recursive = TRUE), add = TRUE)

@@ -188,6 +188,15 @@ void Particles::forget_adaptive_summaries()
   this->adaptive_summaries_used = false;
 }
 
+bool Particles::repoint_rich_to(const ParticleHome &home)
+{
+  for (auto i = this->particles.begin(); i != this->particles.end(); ++i)
+    if ((*i != NULL) && !(*i)->repoint_home(home))
+      return false;
+  this->forget_adaptive_summaries();
+  return true;
+}
+
 bool Particles::repoint_flat_to(const Factors* factors,
                                 const Index* index)
 {

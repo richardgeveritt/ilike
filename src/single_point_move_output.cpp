@@ -192,6 +192,11 @@ bool SinglePointMoveOutput::repoint_to(const Factors* factors)
 }
 
 
+bool SinglePointMoveOutput::repoint_home(const ParticleHome &home)
+{
+  return this->output.repoint_home(home);
+}
+
 bool SinglePointMoveOutput::records_signs() const
 {
   return (this->output.factor_variables != NULL) && this->output.factor_variables->may_be_negative();

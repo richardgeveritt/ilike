@@ -63,6 +63,18 @@ private:
   std::vector<std::pair<int, bool>> records;
 };
 
+// (dev/efficiency.md item 3) what a particle of an inner algorithm points to
+// in the algorithm that made it (its factors, the schedule variables its
+// parameters share, its lists of proposals), so that it can be made to point
+// to another copy of that algorithm (Particle::repoint_home)
+struct ParticleHome
+{
+  const Factors* factors = NULL;
+  const Parameters* schedule = NULL;
+  const std::vector<const ProposalKernel*>* proposals_to_transform_for = NULL;
+  const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for = NULL;
+};
+
 class Particle
 {
   
@@ -261,6 +273,13 @@ public:
   // one's factor variables pointing back to the particle that now holds them.
   // Used to accept a proposal held in a scratch particle in O(1).
   void swap(Particle &another);
+
+  // (dev/efficiency.md item 3) make this particle point to `home` instead of
+  // the copy of the algorithm that made it: its factor variables, the
+  // schedule variables (shared again with home's), its proposal lists; its
+  // proposal store is cleared (transforms and gradients are recomputed from
+  // the variables when needed). False if not possible.
+  bool repoint_home(const ParticleHome &home);
   
   GradientEstimatorOutput* get_gradient_estimator_output(const ProposalKernel* proposal_in) const;
 

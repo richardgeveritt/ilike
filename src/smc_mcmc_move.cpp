@@ -1052,6 +1052,33 @@ int SMCMCMCMove::rich_chunk_mode() const
   return 0;
 }
 
+// (dev/efficiency.md item 3) the copies mode run sequentially: rather than a
+// copy of the factors per group (whose outputs, and the particles moved from,
+// would have to be copied and repointed), the SMC's own factors draw from the
+// group's generator and seed counter, which give the draws a copy would make
+// (each particle's are seeded from its own stream, and the results do not
+// depend on how the chunks are grouped); the factors' own generator and seed
+// counter, those of the SMC (an estimator and its factors draw from the
+// same), are put back afterwards, also if the moves stop with an error
+struct FactorsDrawingFromGroup
+{
+  Factors* factors;
+  RandomNumberGenerator* own_rng;
+  size_t* own_seed;
+  FactorsDrawingFromGroup(Factors* factors_in, RandomNumberGenerator* group_rng, size_t* group_seed,
+                          RandomNumberGenerator* own_rng_in, size_t* own_seed_in)
+  : factors(factors_in), own_rng(own_rng_in), own_seed(own_seed_in)
+  {
+    if (this->factors != NULL)
+      this->factors->redirect_random_numbers(group_rng, group_seed);
+  }
+  ~FactorsDrawingFromGroup()
+  {
+    if (this->factors != NULL)
+      this->factors->redirect_random_numbers(this->own_rng, this->own_seed);
+  }
+};
+
 void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
                                       Particles* current_particles,
                                       bool copies)
@@ -1079,17 +1106,22 @@ void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
                    [&](size_t group, size_t first_chunk, size_t end_chunk)
                    {
                      // the group's copy of the factors, drawing from its own
-                     // generator and seed counter
+                     // generator and seed counter (run sequentially, the
+                     // SMC's own factors drawing from them: FactorsDrawingFromGroup)
                      std::unique_ptr<Factors> own_factors;
                      RandomNumberGenerator group_rng;
                      size_t group_seed = 0;
                      const Factors* factors_for_group = this->factors.get();
-                     if (copies)
+                     const bool group_copy = copies && in_parallel;
+                     std::unique_ptr<FactorsDrawingFromGroup> drawing;
+                     if (group_copy)
                      {
                        own_factors.reset(this->factors->duplicate());
                        own_factors->redirect_random_numbers(&group_rng, &group_seed);
                        factors_for_group = own_factors.get();
                      }
+                     else if (copies)
+                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->rng, this->seed));
                      for (size_t k = first_chunk; k < end_chunk; ++k)
                      {
                        size_t first = k*B;
@@ -1102,14 +1134,17 @@ void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
                          bool tuned = !this->tuners.empty();
                          if (copies)
                          {
-                           group_seed = size_t(local_rng());
                            // (C270) the group's generator too, from the
                            // particle's seed: an estimator that draws from it
                            // directly (the ensemble filter's measurement
                            // noise) then draws the same numbers whatever the
                            // grouping of the chunks (one group when run
                            // sequentially, several in parallel)
+                           group_seed = size_t(local_rng());
                            group_rng.seed(group_seed);
+                         }
+                         if (group_copy)
+                         {
                            Particle start = ancestor;
                            if (tuned)
                              start.tuning = &this->particle_tunings[i];
@@ -1150,11 +1185,27 @@ void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
                      }
                    });
 
+  if (copies && !in_parallel)
+    this->repoint_after_drawing_from_group(next_particles);
+
   // as SMCWorker::move
   worker->set_seed(worker->get_seed() + N);
   this->rng->seed(worker->get_seed());
   next_particles->simulate_resampling_variables(*this->rng);
   worker->set_seed(worker->get_seed() + N);
+}
+
+// (dev/efficiency.md item 3) after moves run sequentially in the copies mode
+// (FactorsDrawingFromGroup): an output made while the factors drew from the
+// group's generator may keep that generator (an ensemble filter's output has
+// its own copy of the filter, which takes the filter's generator), so every
+// kept particle is repointed to the SMC's factors, now drawing from their
+// own again (for an output already pointing to them, only the generator)
+void SMCMCMCMove::repoint_after_drawing_from_group(Particles* next_particles)
+{
+  for (auto i = next_particles->particles.begin(); i != next_particles->particles.end(); ++i)
+    if ((*i != NULL) && !(*i)->repoint_to(this->factors.get()))
+      Rcpp::stop("SMCMCMCMove: the factors could not be repointed after the moves.");
 }
 
 bool SMCMCMCMove::can_simulate_flat() const
@@ -1475,14 +1526,20 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                      RandomNumberGenerator group_rng;
                      size_t group_seed = 0;
                      const Factors* factors_for_group = this->factors.get();
-                     if (copies)
+                     // (item 3) run sequentially, the SMC's own factors draw
+                     // from the group's generator: no copies, no repointing
+                     const bool group_copy = copies && in_parallel;
+                     std::unique_ptr<FactorsDrawingFromGroup> drawing;
+                     if (group_copy)
                      {
                        own_factors.reset(this->factors->duplicate());
                        own_factors->redirect_random_numbers(&group_rng, &group_seed);
                        factors_for_group = own_factors.get();
                      }
+                     else if (copies)
+                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->rng, this->seed));
                      auto use_group_factors = [&](Particle &particle) {
-                       if (copies && (particle.factor_variables != NULL) && !particle.factor_variables->repoint_to(factors_for_group))
+                       if (group_copy && (particle.factor_variables != NULL) && !particle.factor_variables->repoint_to(factors_for_group))
                          Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
                      };
                      Particle current;
@@ -1498,7 +1555,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                          // a kept state: a copy pointing at the SMC's own factors
                          auto keep = [&](const Particle &state, size_t row) {
                            Particle kept = state;
-                           if (copies && (kept.factor_variables != NULL) && !kept.factor_variables->repoint_to(this->factors.get()))
+                           if (group_copy && (kept.factor_variables != NULL) && !kept.factor_variables->repoint_to(this->factors.get()))
                              Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
                            kept.target_evaluated = kept.get_cached_likelihoods(this->index.get());
                            kept.previous_self = &ancestor;
@@ -1546,6 +1603,8 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
     accepted += accepted_in_chunk[k];
   }
   this->last_waste_free_acceptance = (moves > 0) ? double(accepted)/double(moves) : 0.0;
+  if (copies && !in_parallel)
+    this->repoint_after_drawing_from_group(next_particles);
   this->finish_waste_free_step(next_particles);
 }
 

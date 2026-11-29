@@ -258,6 +258,20 @@ bool HMMFactorVariables::recycle_all_outputs(const Factors* factors,
   return true;
 }
 
+bool HMMFactorVariables::repoint_to(const Factors* factors)
+{
+  const HMMFactors* hmm_factors_in = dynamic_cast<const HMMFactors*>(factors);
+  if ((hmm_factors_in == NULL) ||
+      (hmm_factors_in->likelihood_estimators.size() != this->likelihood_estimator_outputs.size()))
+    return false;
+  for (size_t i = 0; i < this->likelihood_estimator_outputs.size(); ++i)
+    if ((this->likelihood_estimator_outputs[i] != NULL) &&
+        !this->likelihood_estimator_outputs[i]->repoint_estimator(hmm_factors_in->likelihood_estimators[i].get()))
+      return false;
+  this->hmm_factors = hmm_factors_in;
+  return true;
+}
+
 const Factors* HMMFactorVariables::get_factors() const
 {
   return this->hmm_factors;

@@ -993,7 +993,10 @@ void ParticleFilter::increment_time_index()
 
 bool ParticleFilter::supports_parallel_copies() const
 {
-  return (this->compact_stored_output || (this->lag == 0)) &&
+  // (dev/efficiency.md item 3) a filter that follows the caller's target
+  // keeps its last generation rich, whose particles are repointed to the
+  // main filter when the output leaves a group's copy (SMCOutput::repoint_estimator)
+  return (this->compact_stored_output || (this->lag == 0) || this->follows_caller_target) &&
     (this->factors!=NULL) && this->factors->supports_parallel_copies();
 }
 

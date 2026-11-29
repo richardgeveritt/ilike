@@ -1205,14 +1205,29 @@ double SMCOutput::smcadaptive_from_summary(const double *values,
 
 bool SMCOutput::repoint_estimator(LikelihoodEstimator* estimator_in)
 {
-  // the stored generations must hold no rich particles (they would point to
-  // the copy's factors): compacted, flat, or none
+  // compacted or flat generations are repointed to its factors; a rich one
+  // (a filter that follows the caller's target keeps its last generation,
+  // dev/efficiency.md item 3) has each particle repointed to it: its factor
+  // variables, the schedule variables its parameters share with the filter's
+  // sequencer, and its proposal lists
   SMC* smc = dynamic_cast<SMC*>(estimator_in);
   if (smc == NULL)
     return false;
+  if (smc == this->estimator)
+    return true; // (already its: made by it, or repointed to it)
+  ParticleHome home;
+  home.factors = smc->factors.get();
+  home.schedule = &smc->sequencer.schedule_parameters;
+  home.proposals_to_transform_for = &smc->proposals_to_transform_for;
+  home.proposals_to_find_gradient_for = &smc->proposals_to_find_gradient_for;
   for (auto g = this->all_particles.begin(); g != this->all_particles.end(); ++g)
   {
-    if (!g->repoint_flat_to(smc->factors.get(), smc->get_weighting_index()))
+    if (g->particles.size() > 0)
+    {
+      if (!g->repoint_rich_to(home))
+        return false;
+    }
+    else if (!g->repoint_flat_to(smc->factors.get(), smc->get_weighting_index()))
       return false;
   }
   for (auto g = this->all_proposed.begin(); g != this->all_proposed.end(); ++g)

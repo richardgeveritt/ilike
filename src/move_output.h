@@ -93,6 +93,9 @@ public:
   // `factors` (an object equal to theirs; dev/plan.md 2.6b, G5). False if not
   // possible (the default).
   virtual bool repoint_to(const Factors* factors) { return false; }
+  // (dev/efficiency.md item 3) every particle it holds repointed to `home`
+  // (Particle::repoint_home); false if not possible (the default)
+  virtual bool repoint_home(const ParticleHome &home) { return false; }
   
   virtual void close_ofstreams()=0;
   

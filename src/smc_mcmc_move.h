@@ -388,6 +388,7 @@ protected:
   // every value are those of the per-particle path (one chunk); chunks of
   // chunk_size particles use their own streams, as in importance sampling.
   bool can_move_flat() const;
+  void repoint_after_drawing_from_group(Particles* next_particles); // (dev/efficiency.md item 3)
   // (CS2b-3) the conditions on the moves and factors of can_move_flat, which
   // waste-free moves need too (without its refusal of conditional runs)
   bool flat_move_conditions() const;

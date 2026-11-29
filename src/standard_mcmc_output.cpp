@@ -425,6 +425,16 @@ bool StandardMCMCOutput::repoint_to(const Factors* factors)
   return true;
 }
 
+bool StandardMCMCOutput::repoint_home(const ParticleHome &home)
+{
+  if (!this->current.repoint_home(home))
+    return false;
+  for (auto i = this->output.begin(); i != this->output.end(); ++i)
+    if (!i->repoint_home(home))
+      return false;
+  return true;
+}
+
 void StandardMCMCOutput::start_recording_adaptation()
 {
   this->records_adaptation = true;

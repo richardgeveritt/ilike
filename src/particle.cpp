@@ -1206,6 +1206,22 @@ arma::rowvec Particle::get_rowvec(const std::vector<std::string> &state_names) c
   return this->parameters.get_rowvec(state_names);
 }
 
+bool Particle::repoint_home(const ParticleHome &home)
+{
+  if (this->ensemble_factor_variables != NULL)
+    return false;
+  if ((this->factor_variables != NULL) && !this->factor_variables->repoint_to(home.factors))
+    return false;
+  if (home.schedule != NULL)
+    this->parameters.merge_with_fixed(*home.schedule);
+  if (this->proposals_to_transform_for_pointer != NULL)
+    this->proposals_to_transform_for_pointer = home.proposals_to_transform_for;
+  if (this->proposals_to_find_gradient_for_pointer != NULL)
+    this->proposals_to_find_gradient_for_pointer = home.proposals_to_find_gradient_for;
+  this->current_proposal_store.clear();
+  return true;
+}
+
 void Particle::swap(Particle &another)
 {
   if (this == &another)

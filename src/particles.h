@@ -209,6 +209,10 @@ public:
   bool repoint_flat_to(const Factors* factors,
                        const Index* index = NULL);
   void forget_adaptive_summaries();
+  // (dev/efficiency.md item 3) a rich generation's particles repointed to
+  // `home` (Particle::repoint_home), its summaries forgotten (they were over
+  // the copy's index); false if a particle cannot be repointed
+  bool repoint_rich_to(const ParticleHome &home);
   
   void close_ofstreams();
   
