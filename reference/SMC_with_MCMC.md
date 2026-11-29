@@ -160,9 +160,9 @@ SMC_with_MCMC(
   MCMC chain of number_of_particles/M states (itself and
   number_of_particles/M - 1 moves, whatever mcmc_termination says), and
   all the states form the next generation. Must divide
-  number_of_particles. Needs exact or annealed factors, a move that does
-  not adapt, and mcmc_termination ilike::iterations. Default 0: standard
-  SMC.
+  number_of_particles. Needs a move that does not adapt and
+  mcmc_termination ilike::iterations (it is available with estimated
+  factors, as in SMC2, since version 0.0.3.0). Default 0: standard SMC.
 
 - algorithm:
 
