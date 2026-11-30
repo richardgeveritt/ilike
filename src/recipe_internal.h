@@ -188,7 +188,14 @@ std::vector<KalmanUpdater *> get_kalman_updaters(const RecipeValue &model, const
 KalmanPredictor *get_kalman_predictor(const RecipeValue &model, const RecipeValue &model_parameters);
 ProposalKernel *get_transition_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
 ProposalKernel *get_transition_model(const RecipeValue &model, const RecipeValue &model_parameters);
-RecipeValue get_prior_mean_and_covariance(const RecipeValue &model, const RecipeValue &model_parameters);
+RecipeValue get_prior_mean_and_covariance(const RecipeValue &model, const RecipeValue &model_parameters,
+                                          const std::string &variable = "");
+// (dev/algorithms/state-space.md ST1) the Kalman filter's prior, prediction and
+// measurements for a state drawn by several transition statements
+void make_stacked_kalman(const RecipeValue &model, const RecipeValue &model_parameters,
+                         arma::colvec &prior_mean, arma::mat &prior_covariance,
+                         KalmanPredictor *&predictor, std::vector<KalmanUpdater*> &updaters,
+                         std::vector<std::string> &names, std::vector<size_t> &sizes);
 // The means and covariances of a prior made only of built-in Gaussian or
 // log-normal priors (norm, mvnorm, lnorm, mvlnorm), one entry per variable, on
 // the Gaussian scale; log_variables are the log-normal ones (MFDS, dev/plan.md 3.16).
@@ -238,6 +245,10 @@ InvolutionFunctions *read_involution_functions(const RecipeValue &settings, cons
 // at k' annealed from the start f0 (the model at k, through the map)
 SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &path, const std::vector<double> &path_factors, bool reversed);
 RecipeValue with_appended_factors(const RecipeValue &model, const CancellationPlan &plan);
+// (dev/algorithms/conditional-smc.md B3) the names of a latent path of several
+// state variables, joined by commas in the recipe ("x,v"; one name as it is)
+std::vector<std::string> split_path_names(const std::string &joined);
+
 SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &inner, const std::vector<double> &path_factors, size_t steps, size_t sweeps, const std::vector<double> &schedule = std::vector<double>());
 // (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, …) with u in the model: its sampler, the general engine on the model
 SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &inner, const std::vector<double> &annealed_factors, size_t particles, size_t steps, size_t sweeps, const std::string &sequence_variable = std::string(), const std::vector<double> &schedule = std::vector<double>(), size_t waste_free = 0);

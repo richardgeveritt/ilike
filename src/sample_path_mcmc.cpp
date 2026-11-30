@@ -65,7 +65,9 @@ MetropolisHastingsMCMC* SamplePathMCMC::metropolis_hastings_mcmc_duplicate() con
 Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
                               const Particle &particle) const
 {
-  const std::string who = "sample_path(" + this->variable + ", …)";
+  const std::string who = "sample_path(" + LatentCandidates::listed(this->variable) + ", …)";
+  // ((B3) a path of several state variables: each drawn from the same particles)
+  const std::vector<std::string> names = LatentCandidates::split_names(this->variable);
   const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
   const LikelihoodEstimatorOutput* output = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
   const SMCOutput* run = dynamic_cast<const SMCOutput*>(output);
@@ -86,30 +88,40 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
   Parameters visible_storage;
   const Parameters &conditioned = algorithm->visible(particle.parameters, visible_storage);
   std::vector<size_t> chosen = run->select_path(rng, this->backward, conditioned);
-  // the value: a filter's path (one row per time), or one point's x
-  arma::mat value;
-  if (filter != NULL)
-    value = run->path_matrix(chosen, this->variable, who);
-  else
+  // the values: a filter's path (one row per time), or one point's x
+  std::vector<arma::mat> values;
+  Parameters point;
+  if (filter == NULL)
+    point = run->stored_point(G - 1, chosen[G - 1]);
+  bool same = true;
+  for (const std::string &v : names)
   {
-    Parameters point = run->stored_point(G - 1, chosen[G - 1]);
-    const arma::mat* found = static_cast<const Parameters&>(point).find_vector(this->variable);
-    if (found == NULL)
-      Rcpp::stop(who + ": the inner algorithm's points have no variable " + this->variable + ".");
-    value = *found;
+    arma::mat value;
+    if (filter != NULL)
+      value = run->path_matrix(chosen, v, who);
+    else
+    {
+      const arma::mat* found = static_cast<const Parameters&>(point).find_vector(v);
+      if (found == NULL)
+        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + ".");
+      value = *found;
+    }
+    const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(v);
+    if ((current == NULL) || (current->n_rows != value.n_rows) || (current->n_cols != value.n_cols))
+      Rcpp::stop(who + ": " + v + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
+                 std::to_string(value.n_cols) + " (initial_values)" + (filter != NULL ? ", one row per time" : "") + ".");
+    same = same && arma::approx_equal(value, *current, "absdiff", 0.0);
+    values.push_back(value);
   }
-  const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
-  if ((current == NULL) || (current->n_rows != value.n_rows) || (current->n_cols != value.n_cols))
-    Rcpp::stop(who + ": " + this->variable + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
-               std::to_string(value.n_cols) + " (initial_values)" + (filter != NULL ? ", one row per time" : "") + ".");
-  if (arma::approx_equal(value, *current, "absdiff", 0.0))
+  if (same)
   {
-    Particle same = particle;
-    same.set_acceptance(this->proposal.get(), false);
-    return same;
+    Particle unchanged = particle;
+    unchanged.set_acceptance(this->proposal.get(), false);
+    return unchanged;
   }
   Particle moved = particle;
-  moved.parameters.overwrite_variable(this->variable, value);
+  for (size_t j = 0; j < names.size(); ++j)
+    moved.parameters.overwrite_variable(names[j], values[j]);
   if ((this->index != NULL) && (this->index->begin() != this->index->end()))
     moved.evaluate_likelihoods(this->index.get());
   LatentCandidates::remake_stores(moved);

@@ -8,6 +8,7 @@
 // are generated here as C++ code.
 
 #include <functional>
+#include <algorithm>
 #include <RcppArmadillo.h>
 
 #include <cctype>
@@ -192,6 +193,7 @@ public:
         factors.push_back(factor);
       this->recipe.push_back(factors, "factor");
     }
+    this->order_transitions();
     if (this->transitions.size() > 0)
       this->recipe.push_back(this->transitions, "transition_model");
     if (this->model_methods.size() > 0)
@@ -277,6 +279,20 @@ private:
   std::set<std::string> defined_names;
   std::vector<std::pair<std::string, RecipeValue>> literal_data;
   RecipeValue transitions = RecipeValue::list();   // transition_model
+  // (dev/algorithms/state-space.md ST1) each transition statement, kept until
+  // the model section is read: its variable, the state variables whose new
+  // value it reads (given = [...]), what a linear_gaussian matrix multiplies
+  // (state = [...]), its declared reads, its recipe entry; checked and put in
+  // an order respecting given by order_transitions()
+  struct TransitionStatement
+  {
+    std::string variable;
+    std::vector<std::string> given, state, reads;
+    RecipeValue node, given_node, state_node, reads_node, entry;
+    bool user_written = false; // (density(…): its draw may hold other variables)
+  };
+  std::vector<TransitionStatement> transition_statements;
+  std::vector<std::pair<std::string, RecipeValue>> builtin_priors; // (ST1) v ~ dist(…) outside loops: variable, statement
   RecipeValue model_methods = RecipeValue::list(); // method entries of the model (ssm)
   std::map<std::string, std::pair<std::string, std::string>> modules; // alias -> (path, importing file)
   // functions in other languages (I5): namespace -> language, the code
@@ -1456,6 +1472,7 @@ private:
         RecipeValue factor = RecipeValue::list();
         factor.push_back(this->builtin_node(value, true, name), "prior");
         this->add_factor(statement, name, factor);
+        this->builtin_priors.push_back(std::make_pair(name, statement)); // (ST1)
         std::string family = this->builtin_name(value);
         if (family == "lnorm" || family == "mvlnorm")
           this->mfds_log_variables.push_back(name);
@@ -1487,7 +1504,7 @@ private:
         this->mfds_reasons.push_back("the model is a state-space model");
         this->define(statement, "transition " + name);
         this->state_names.insert(name);
-        this->transitions.push_back(this->transition_model(name, value));
+        this->transition_statements.push_back(this->transition_model(name, value));
         continue;
       }
       if (keyword == "factor")
@@ -2937,6 +2954,70 @@ private:
     if (!d.exact && record.sweep.empty() && (record.kind != "block"))
       this->error(where, record.variable + "'s distribution has no sweep for draws by sweeps (give simulate = sweeps(cpp::sweep, m) in its statement).");
     return d;
+  }
+
+  // (dev/algorithms/conditional-smc.md B3) a latent path of several state
+  // variables: written x or [x, v]; in the recipe the names joined by commas
+  // ("x,v"; one name as it is, so that single-variable recipes are unchanged)
+  std::vector<std::string> path_names(const RecipeValue &value, const std::string &form)
+  {
+    std::vector<std::string> names;
+    auto add = [&](const RecipeValue &item) {
+      if ((kind_of(item) != "name") || !item["namespace"].as_string().empty() || this->data_names.count(item["name"].as_string()) ||
+          this->constant_names.count(item["name"].as_string()))
+        this->error(item, form);
+      for (const std::string &n : names)
+        if (n == item["name"].as_string())
+          this->error(item, form + " (" + n + " is named twice)");
+      names.push_back(item["name"].as_string());
+    };
+    if (kind_of(value) == "vector")
+    {
+      const RecipeValue &elements = value["elements"];
+      if (elements.size() == 0)
+        this->error(value, form);
+      for (size_t j = 0; j < elements.size(); ++j)
+        add(elements[j]);
+    }
+    else
+      add(value);
+    return names;
+  }
+  static std::string joined_names(const std::vector<std::string> &names)
+  {
+    std::string out;
+    for (const std::string &n : names)
+      out += (out.empty() ? "" : ",") + n;
+    return out;
+  }
+  static std::vector<std::string> split_names(const std::string &text)
+  {
+    std::vector<std::string> names;
+    std::string current;
+    for (char c : text)
+    {
+      if (c == ',') { names.push_back(current); current.clear(); }
+      else current += c;
+    }
+    names.push_back(current);
+    return names;
+  }
+  static std::string listed_names(const std::vector<std::string> &names)
+  {
+    if (names.size() == 1)
+      return names[0];
+    std::string out;
+    for (const std::string &n : names)
+      out += (out.empty() ? "" : ", ") + n;
+    return "[" + out + "]";
+  }
+  // the recipe's path (joined) holds exactly these names, in any order
+  static bool same_path(const std::string &recipe_path, const std::vector<std::string> &names)
+  {
+    std::vector<std::string> a = split_names(recipe_path), b = names;
+    std::sort(a.begin(), a.end());
+    std::sort(b.begin(), b.end());
+    return a == b;
   }
 
   // (dev/algorithms/conditional-smc.md B1) sequence = annealing([0, b1, …, 1]):
@@ -7101,14 +7182,48 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
 
   // transition x = linear_gaussian(matrix = …, covariance = …),
   // nonlinear_gaussian(function = cpp::f, covariance = …),
-  // density(simulate = cpp::f, log = cpp::g), or a built-in (norm_rw(x, …))
-  RecipeValue transition_model(const std::string &variable, const RecipeValue &value)
+  // density(simulate = cpp::f, log = cpp::g), or a built-in (norm_rw(x, …)).
+  // (dev/algorithms/state-space.md ST1) Each statement reads the previous
+  // value of every state variable, and the new value of those it names in
+  // given = [...] (not for built-ins, which read only their own variable);
+  // linear_gaussian(state = [x, v], …): what its matrix multiplies, stacked
+  // in that order (default: its own variable). Checked once every statement
+  // is read (order_transitions).
+  TransitionStatement transition_model(const std::string &variable, const RecipeValue &value)
   {
+    TransitionStatement statement;
+    statement.variable = variable;
+    statement.node = value;
     RecipeValue entry = RecipeValue::list();
     if (kind_of(value) != "call")
       this->error(value, "a transition is linear_gaussian(…), nonlinear_gaussian(…), density(…) or a built-in (e.g. norm_rw(x, 1)).");
     std::string function = value["function"].as_string();
     Arguments arguments = this->split_arguments(value);
+    // given = [s] (ST1): names of other state variables, as a list
+    auto names_of = [&](const std::string &argument, const std::string &form) {
+      const RecipeValue &list = arguments.named[argument];
+      return this->path_names(list, form);
+    };
+    if (arguments.has("given"))
+    {
+      statement.given_node = arguments.named["given"];
+      statement.given = names_of("given", function + ": given lists the state variables whose new value this transition reads "
+                                 "(e.g. given = [s]).");
+      for (const std::string &g : statement.given)
+        if (g == variable)
+          this->error(statement.given_node, function + ": given may not name the transition's own variable (" + variable +
+                      "): it reads its previous value.");
+    }
+    // the variable, given and state in the entry (ST1)
+    auto finish = [&](RecipeValue &the_entry) {
+      the_entry.push_back(RecipeValue(variable), "transition_variable");
+      if (!statement.given.empty())
+        the_entry.push_back(RecipeValue(statement.given), "transition_given");
+      if (!statement.state.empty())
+        the_entry.push_back(RecipeValue(statement.state), "transition_state");
+      statement.entry = the_entry;
+      return statement;
+    };
     if (function == "linear_gaussian" || function == "nonlinear_gaussian")
     {
       bool linear = (function == "linear_gaussian");
@@ -7116,12 +7231,24 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                                               : std::vector<std::string>{"function", "covariance"};
       std::set<std::string> allowed(order.begin(), order.end());
       allowed.insert("reads"); // (C269: what the matrix and covariance functions read)
+      allowed.insert("given"); // (ST1)
+      if (linear)
+        allowed.insert("state"); // (ST1)
       this->allow_only(value, arguments, allowed, order.size());
       for (size_t k = 0; k < arguments.positional.size(); ++k)
         arguments.named[order[k]] = arguments.positional[k];
       for (const std::string &a : order)
         if (!arguments.has(a))
           this->error(value, function + ": " + a + " is missing.");
+      if (arguments.has("state"))
+      {
+        statement.state_node = arguments.named["state"];
+        statement.state = names_of("state", "linear_gaussian: state lists the state variables its matrix multiplies, "
+                                   "stacked in that order (e.g. state = [x, v]).");
+        // (the default, the own variable alone, is left out of the recipe)
+        if ((statement.state.size() == 1) && (statement.state[0] == variable))
+          statement.state.clear();
+      }
       std::string prefix = linear ? "linear_gaussian_transition_" : "nonlinear_gaussian_transition_";
       // (C269, PMMH P1, owner's "declared reads") reads = [a, b]: the
       // parameters the matrix and covariance functions read (not the state,
@@ -7131,6 +7258,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (arguments.has("reads"))
       {
         const RecipeValue &reads = arguments.named["reads"];
+        statement.reads_node = reads;
         if (kind_of(reads) != "vector")
           this->error(reads, function + ": reads is a list of the parameters its functions read: reads = [a, b].");
         const RecipeValue &elements = reads["elements"];
@@ -7144,6 +7272,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           declared_reads.push_back(name);
         }
       }
+      statement.reads = declared_reads;
       arma::mat a, b;
       if (linear && this->numeric(arguments.named["matrix"], a) && this->numeric(arguments.named["covariance"], b))
       {
@@ -7157,7 +7286,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         parameters.push_back(this->value_of(arguments.named["covariance"]));
         node.push_back(parameters, "parameters");
         entry.push_back(node, "linear_gaussian_transition_model");
-        return entry;
+        return finish(entry);
       }
       bool with_parameters = linear ? this->functions_take_parameters({arguments.named["matrix"], arguments.named["covariance"]})
                                     : this->functions_take_parameters({arguments.named["covariance"]});
@@ -7177,11 +7306,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       }
       if (!declared_reads.empty())
         entry.push_back(RecipeValue(declared_reads), prefix + "reads");
-      return entry;
+      return finish(entry);
     }
     if (function == "density")
     {
-      this->allow_only(value, arguments, {"simulate", "log"}, 0);
+      this->allow_only(value, arguments, {"simulate", "log", "given"}, 0);
       if (!arguments.has("simulate"))
         this->error(value, "a transition written by the user needs density(simulate = cpp::f, log = cpp::g) (log is optional for some algorithms).");
       entry.push_back(this->function_placeholder(arguments.named["simulate"], "simulate_transition_model", "simulate"),
@@ -7189,9 +7318,12 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (arguments.has("log"))
         entry.push_back(this->function_placeholder(arguments.named["log"], "evaluate_log_transition_model", "log"),
                         "evaluate_log_transition_model");
-      return entry;
+      statement.user_written = true;
+      return finish(entry);
     }
     std::string type = this->builtin_name(value);
+    if (arguments.has("given"))
+      this->error(statement.given_node, type + ": a built-in transition reads only its own variable, so it takes no given = [...].");
     if (!role_exists(type, BuiltinRole::TransitionModel))
       find_builtin(type, BuiltinRole::TransitionModel);
     // the variable may be repeated as the first argument (norm_rw(x, 1)) or left out (norm_rw(1))
@@ -7199,7 +7331,83 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                     !this->is_function_reference(arguments.positional[0]) &&
                     arguments.positional[0]["name"].as_string() == variable;
     entry.push_back(repeated ? this->builtin_node(value, true) : this->builtin_node(value, true, variable), "transition_model");
-    return entry;
+    return finish(entry);
+  }
+
+  // (ST1) once the model section is read: the names in given and state are
+  // state variables, no transition's reads names one, given has no cycle; the
+  // entries then go into the recipe in an order in which every statement comes
+  // after those it reads the new value of (the written order where that
+  // leaves a choice): the order the filters draw them in
+  void order_transitions()
+  {
+    const std::vector<TransitionStatement> &all = this->transition_statements;
+    for (const TransitionStatement &t : all)
+    {
+      for (const std::string &g : t.given)
+        if (!this->state_names.count(g))
+          this->error(t.given_node, "transition " + t.variable + ": given names " + g +
+                      ", which is not a state variable (it has no transition statement).");
+      for (const std::string &v : t.state)
+        if ((v != t.variable) && !this->state_names.count(v))
+          this->error(t.state_node, "transition " + t.variable + ": state names " + v +
+                      ", which is not a state variable (it has no transition statement).");
+      for (const std::string &r : t.reads)
+        if (this->state_names.count(r))
+          this->error(t.reads_node, "transition " + t.variable + ": reads may not name a state variable (" + r +
+                      "): its value changes at every step.");
+    }
+    // a variable with an initial distribution (v ~ …) and no transition would
+    // keep its first draw at every time; known when no transition is written by
+    // the user (a density(…) may draw several variables, checked when it runs)
+    bool any_user_written = false;
+    for (const TransitionStatement &t : all)
+      any_user_written = any_user_written || t.user_written;
+    if (!all.empty() && !any_user_written)
+      for (const auto &p : this->builtin_priors)
+        if (!this->state_names.count(p.first))
+          this->error(p.second, p.first + " has an initial distribution but no transition statement, so it would keep its first "
+                      "draw at every time: give it one (transition " + p.first + " = …), or make it a parameter of the "
+                      "model that imports this file.");
+    if (!all.empty() && !any_user_written)
+      for (const ModelStatement &m : this->model_statements)
+        if ((m.op == "~") && !m.observed && !this->data_names.count(m.variable) && !this->state_names.count(m.variable))
+          this->error(m.node, m.variable + " has an initial distribution but no transition statement, so it would keep its first "
+                      "draw at every time: give it one (transition " + m.variable + " = …), or make it a parameter of the "
+                      "model that imports this file.");
+    std::vector<bool> placed(all.size(), false);
+    std::set<std::string> drawn;
+    for (size_t round = 0; round < all.size(); ++round)
+    {
+      bool found = false;
+      for (size_t j = 0; j < all.size(); ++j)
+      {
+        if (placed[j])
+          continue;
+        bool ready = true;
+        for (const std::string &g : all[j].given)
+          if (!drawn.count(g))
+            ready = false;
+        if (!ready)
+          continue;
+        placed[j] = true;
+        drawn.insert(all[j].variable);
+        this->transitions.push_back(all[j].entry);
+        found = true;
+        break;
+      }
+      if (!found)
+      {
+        std::string cycle;
+        for (size_t j = 0; j < all.size(); ++j)
+          if (!placed[j])
+            cycle += (cycle.empty() ? "" : ", ") + all[j].variable;
+        for (size_t j = 0; j < all.size(); ++j)
+          if (!placed[j])
+            this->error(all[j].given_node, "the transitions of " + cycle + " read each other's new values (given = [...] "
+                        "makes a cycle), so none of them can be drawn first.");
+      }
+    }
   }
 
   // pf(inner, particles = …), kf(inner), enkf(inner, …): a filter on an
@@ -7257,11 +7465,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       {
         // (dev/algorithms/conditional-smc.md CS2) the outer variable holding
         // the latent path (named as the inner file's state)
+        // (B3) or [x, v]: one variable per state variable of the inner file
         const RecipeValue &path = arguments[k];
-        if ((kind_of(path) != "name") || !path["namespace"].as_string().empty() || this->data_names.count(path["name"].as_string()) ||
-            this->constant_names.count(path["name"].as_string()))
-          this->error(path, type + "(inner, path = x): x, the parameter holding the latent path (named as the inner file's state), is a name.");
-        parameters.push_back(RecipeValue(path["name"].as_string()), "path");
+        std::vector<std::string> names = this->path_names(path, type + "(inner, path = x): x, the parameter holding the latent path (named as the "
+                                                                "inner file's state), is a name; with several state variables, [x, v] (each named as one).");
+        parameters.push_back(RecipeValue(joined_names(names)), "path");
         continue;
       }
       if (key == "increase")
@@ -9316,6 +9524,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (node.contains("type") && (node["type"].as_string() == "ssm") && node.contains("parameters") &&
           node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == z))
         path_factor = n + 1;
+      // (B3) not yet for a path of several state variables
+      if (node.contains("type") && node.contains("parameters") && node["parameters"].contains("path"))
+      {
+        std::vector<std::string> held = split_names(node["parameters"]["path"].as_string());
+        if ((held.size() > 1) && (std::find(held.begin(), held.end(), z) != held.end()))
+          this->error(arguments.named["latent"], "averaged(…, latent = " + z + "): " + z + " is part of the path " + listed_names(held) +
+                                                 " of several state variables, which averaged(…) does not take yet (its per-time densities are for one state variable).");
+      }
     }
     double points = 2.0;
     if (arguments.has("points"))
@@ -9700,12 +9916,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     this->allow_only(call, arguments, {"variable", "particles", "path", "bridges", "kernel", "sweeps", "sequence", "waste_free"}, 1);
     RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
-    if (variable.is_null() || (kind_of(variable) != "name") || !variable["namespace"].as_string().empty())
-      this->error(call, "conditional_smc(x, particles = N): x, the latent path the move draws again, is missing (a name).");
-    const std::string x = variable["name"].as_string();
-    const std::string who = "conditional_smc(" + x + ", …)";
+    if (variable.is_null() || (((kind_of(variable) != "name") || !variable["namespace"].as_string().empty()) && (kind_of(variable) != "vector")))
+      this->error(call, "conditional_smc(x, particles = N): x, the latent path the move draws again, is missing (a name, or [x, v] for a path of several state variables).");
+    // (B3) [x, v]: the path of an ssm(…) or pf(…) factor with several state variables
+    const std::vector<std::string> names = this->path_names(variable, "conditional_smc(x, …): x is a name, or [x, v] for a path of several state variables.");
+    std::string x = joined_names(names);
+    const std::string who = "conditional_smc(" + listed_names(names) + ", …)";
     // (CS2b-4) x in the model: neither integrated out nor the path of a factor
-    if (!this->integrated_variables.count(x))
+    if ((names.size() == 1) && !this->integrated_variables.count(x))
     {
       bool held = false;
       for (size_t n = 0; (n < this->factor_entries.size()) && !held; ++n)
@@ -9730,7 +9948,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // (CS2b-2) integrate x with smc(…, keep = true)
     size_t factor = 0;
     bool estimated = false;
-    if (this->integrated_variables.count(x))
+    if ((names.size() == 1) && this->integrated_variables.count(x))
     {
       this->check_conditional_smc_sampler(variable, x, who);
       factor = this->factor_numbers.at(x);
@@ -9744,17 +9962,30 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       const RecipeValue &node = entry["algorithmic_likelihood"];
       const std::string type = node.contains("type") ? node["type"].as_string() : std::string();
       if (((type == "ssm") || (type == "pf")) && node.contains("parameters") &&
-          node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == x))
+          node["parameters"].contains("path") && same_path(node["parameters"]["path"].as_string(), names))
       {
         if (factor != 0)
-          this->error(call, who + ": two factors hold the path " + x + ".");
+          this->error(call, who + ": two factors hold the path " + listed_names(names) + ".");
         factor = n + 1;
         estimated = (type == "pf");
+        x = node["parameters"]["path"].as_string(); // (the factor's order of the names)
+      }
+      // (B3) a path of several state variables is drawn as a whole: all its names
+      else if (((type == "ssm") || (type == "pf")) && node.contains("parameters") && node["parameters"].contains("path"))
+      {
+        std::vector<std::string> held = split_names(node["parameters"]["path"].as_string());
+        for (const std::string &v : names)
+          if ((held.size() > 1) && (std::find(held.begin(), held.end(), v) != held.end()))
+            this->error(variable, who + ": " + v + " is part of the path " + listed_names(held) + " of factor " + std::to_string(n + 1) +
+                                  ", whose state variables are drawn together: name them all, conditional_smc(" + listed_names(held) + ", …).");
       }
     }
     if (factor == 0)
-      this->error(variable, who + ": no factor ssm(inner, path = " + x + ") or pf(inner, …, path = " + x + ") holds the latent path " + x +
-                            ", " + x + " is not integrated out with smc(…, keep = true), and it is not a parameter of the model (" + x + " ~ …).");
+    {
+      const std::string l = listed_names(names);
+      this->error(variable, who + ": no factor ssm(inner, path = " + l + ") or pf(inner, …, path = " + l + ") holds the latent path " + l +
+                            ((names.size() == 1) ? ", " + l + " is not integrated out with smc(…, keep = true), and it is not a parameter of the model (" + l + " ~ …)." : "."));
+    }
     if (!arguments.has("particles") && !estimated)
       this->error(call, who + ": particles = N, the number of particles of the conditional filter, is needed.");
     double particles = 0.0;
@@ -9800,13 +10031,17 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       for (size_t n = 1; n <= this->factor_entries.size(); ++n)
       {
         auto found = this->generated_factor_reads.find(n);
-        if ((n != factor) && (found != this->generated_factor_reads.end()) && found->second.count(x))
+        bool reads = false;
+        for (const std::string &v : names)
+          reads = reads || ((found != this->generated_factor_reads.end()) && found->second.count(v));
+        if ((n != factor) && reads)
           numbers.push_back(n);
       }
       entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
     }
     else
     {
+      // ((B3) x may be several names joined by commas, which this reads as they are)
       std::vector<size_t> numbers = this->automatic_factor_index(x);
       if (!numbers.empty())
         entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
@@ -9828,12 +10063,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     this->allow_only(call, arguments, {"variable", "path"}, 1);
     RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
-    if (variable.is_null() || (kind_of(variable) != "name") || !variable["namespace"].as_string().empty())
-      this->error(call, "sample_path(x): x, the variable drawn from a factor's current run, is missing (a name).");
-    const std::string x = variable["name"].as_string();
-    const std::string who = "sample_path(" + x + ", …)";
+    if (variable.is_null() || (((kind_of(variable) != "name") || !variable["namespace"].as_string().empty()) && (kind_of(variable) != "vector")))
+      this->error(call, "sample_path(x): x, the variable drawn from a factor's current run, is missing (a name, or [x, v] for a path of several state variables).");
+    // (B3) [x, v]: the path of a pf(…) factor with several state variables
+    const std::vector<std::string> names = this->path_names(variable, "sample_path(x): x is a name, or [x, v] for a path of several state variables.");
+    std::string x = joined_names(names);
+    const std::string who = "sample_path(" + listed_names(names) + ", …)";
     size_t factor = 0;
-    if (this->integrated_variables.count(x))
+    if ((names.size() == 1) && this->integrated_variables.count(x))
     {
       const RecipeValue &method = this->integrations[0].method;
       bool keep = false;
@@ -9857,16 +10094,17 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           continue;
         const RecipeValue &node = entry["algorithmic_likelihood"];
         if (node.contains("type") && (node["type"].as_string() == "pf") && node.contains("parameters") &&
-            node["parameters"].contains("path") && (node["parameters"]["path"].as_string() == x))
+            node["parameters"].contains("path") && same_path(node["parameters"]["path"].as_string(), names))
         {
           if (factor != 0)
-            this->error(call, who + ": two factors pf(…, path = " + x + ").");
+            this->error(call, who + ": two factors pf(…, path = " + listed_names(names) + ").");
           factor = n + 1;
+          x = node["parameters"]["path"].as_string(); // (the factor's order of the names)
         }
       }
       if (factor == 0)
-        this->error(variable, who + ": no factor keeps a run to draw " + x + " from: pf(inner, particles = N, path = " + x +
-                              "), or integrate " + x + " with is(points = N, keep = true).");
+        this->error(variable, who + ": no factor keeps a run to draw " + listed_names(names) + " from: pf(inner, particles = N, path = " +
+                              listed_names(names) + ")" + ((names.size() == 1) ? ", or integrate " + x + " with is(points = N, keep = true)." : "."));
     }
     bool backward = false;
     if (arguments.has("path"))
@@ -9882,13 +10120,16 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     settings.push_back(RecipeValue(x), "variable");
     settings.push_back(RecipeValue(double(factor)), "factor");
     settings.push_back(RecipeValue(backward), "backward");
-    // the factors reading x other than the one it comes from (none, usually):
-    // never the source, whose estimate the move must not draw again
+    // the factors reading x (any of its variables) other than the one it comes
+    // from (none, usually): never the source, whose estimate the move must not draw again
     std::vector<size_t> numbers;
     for (size_t n = 1; n <= this->factor_entries.size(); ++n)
     {
       auto found = this->generated_factor_reads.find(n);
-      if ((n != factor) && (found != this->generated_factor_reads.end()) && found->second.count(x))
+      bool reads = false;
+      for (const std::string &v : names)
+        reads = reads || ((found != this->generated_factor_reads.end()) && found->second.count(v));
+      if ((n != factor) && reads)
         numbers.push_back(n);
     }
     Move move;

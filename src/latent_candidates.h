@@ -69,6 +69,11 @@ public:
   static double log_sum_exp(const arma::rowvec &values);
   // the particle's proposal stores belong to its old values: made again, as a new particle's are
   static void remake_stores(Particle &particle);
+  // (dev/algorithms/conditional-smc.md B3) a move's variable may be a path of
+  // several state variables, its names joined by commas ("x,v"): the names,
+  // and x or [x, v] for messages
+  static std::vector<std::string> split_names(const std::string &joined);
+  static std::string listed(const std::string &joined);
 
 protected:
 

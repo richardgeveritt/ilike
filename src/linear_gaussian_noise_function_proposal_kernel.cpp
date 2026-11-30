@@ -124,7 +124,7 @@ void LinearGaussianNoiseFunctionProposalKernel::simulate_into(RandomNumberGenera
   {
     double scale = i->second.get_double_scale();
     target.matrix(i->first) = source_rmvnorm_using_chol(rng,
-                                                 i->second.get_A(current_parameters)*current_parameters.get_colvec(i->first),
+                                                 i->second.get_A(current_parameters)*current_parameters.get_colvec(this->conditioned_on_variable_names),
                                                  sqrt(scale)*i->second.get_chol(current_parameters));
   }
 }
@@ -140,7 +140,7 @@ Parameters LinearGaussianNoiseFunctionProposalKernel::simulate(RandomNumberGener
   {
     double scale = i->second.get_double_scale();
     output[i->first] = source_rmvnorm_using_chol(rng,
-                                          i->second.get_A(current_parameters)*current_parameters.get_colvec(i->first),
+                                          i->second.get_A(current_parameters)*current_parameters.get_colvec(this->conditioned_on_variable_names),
                                           sqrt(scale)*i->second.get_chol(current_parameters));
   }
   return output;
@@ -163,7 +163,7 @@ Parameters LinearGaussianNoiseFunctionProposalKernel::subsample_simulate(RandomN
   Parameters output;
   const Parameters &current_parameters = particle.get_transformed_parameters(this); // (a reference: P2)
   output[variable] = source_rmvnorm_using_chol(rng,
-                                        found->second.get_A(current_parameters)*current_parameters.get_colvec(variable),
+                                        found->second.get_A(current_parameters)*current_parameters.get_colvec(this->conditioned_on_variable_names),
                                         sqrt(found->second.get_double_scale())*found->second.get_chol(current_parameters));
   return output;
 }

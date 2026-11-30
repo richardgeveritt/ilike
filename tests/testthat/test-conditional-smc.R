@@ -155,6 +155,48 @@ test_that("conditional SMC without an initial path draws one from an uncondition
   expect_lt(max(abs(tapply(x$Value, x$Dimension, var)/exact$var - 1)), 0.05)
 })
 
+# (dev/algorithms/conditional-smc.md B3) a state of several variables: the
+# inner file's state is (x, v), moved together by one transition written by
+# the user (x' = a x + N(0, 0.5), v' = 0.5 v + N(0, 0.2)), y observing x; the
+# path is one outer variable per state variable, ssm(inner, path = [x, v]).
+# x's smoothing law is the Kalman smoother's; v's is its own AR(1) law (it is
+# not observed): mean 0, variances 1, 0.45, 0.3125, …, and cor(v_1, v_2) = 0.5/sqrt(0.45)
+csmc_inner_xv = c("ilike 1.0", "model {", "  x ~ norm(0, 1)", "  v ~ norm(0, 1)",
+  "  transition x = density(simulate = cpp::simulate_state, log = cpp::log_transition)",
+  "  factor obs = linear_gaussian(y, x, matrix = 1, covariance = 1)",
+  "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}", "cpp {",
+  "Parameters simulate_state(RandomNumberGenerator &rng, const Parameters &parameters) {",
+  "  Parameters out; out[\"x\"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, parameters[\"a\"][0]*parameters[\"x\"][0], sqrt(0.5))));",
+  "  out[\"v\"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, 0.5*parameters[\"v\"][0], sqrt(0.2)))); return out; }",
+  "double log_transition(const Parameters &proposed, const Parameters &parameters) {",
+  "  return dnorm(proposed[\"x\"][0], parameters[\"a\"][0]*parameters[\"x\"][0], sqrt(0.5)) + dnorm(proposed[\"v\"][0], 0.5*parameters[\"v\"][0], sqrt(0.2)); }",
+  "}", "algorithm filter { particles = 500 }")
+
+test_that("a path of several state variables: ssm(inner, path = [x, v]) and conditional_smc([x, v], ...)", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(move, iterations, factor = "  factor latent = ssm(inner, path = [x, v])") {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model(move, iterations = iterations, inner = csmc_inner_xv, factor = factor))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.7))))
+    ilike::load_mcmc_output("csmc_output")
+  }
+  o = run("conditional_smc([x, v], path = backward)", 20, factor = "  factor latent = pf(inner, particles = 10, path = [x, v])")
+  expect_setequal(unique(o$ParameterName), c("a", "x", "v"))
+  refused = function(move, factor, message) expect_error(run(move, 5, factor), message, fixed = TRUE)
+  refused("conditional_smc(x, particles = 5)", "  factor latent = ssm(inner, path = [x, v])", "name them all, conditional_smc([x, v], …)")
+  refused("conditional_smc(x, particles = 5)", "  factor latent = ssm(inner, path = x)", "which are x, v (give path = [x, v])")
+  refused("averaged(norm_rw(a, 0.3), latent = x, points = 5)", "  factor latent = ssm(inner, path = [x, v])", "which averaged(…) does not take yet")
+  skip_on_cran()
+  exact = csmc_smoother(0.7)
+  o = run("conditional_smc([x, v], particles = 10, path = backward)", 10000)
+  x = o[(o$ParameterName == "x") & (o$Iteration > 500), ]; v = o[(o$ParameterName == "v") & (o$Iteration > 500), ]
+  expect_lt(max(abs(tapply(x$Value, x$Dimension, mean) - exact$mean)), 0.03)
+  expect_lt(max(abs(tapply(x$Value, x$Dimension, var)/exact$var - 1)), 0.06)
+  expect_lt(max(abs(tapply(v$Value, v$Dimension, mean))), 0.04)
+  expect_lt(max(abs(tapply(v$Value, v$Dimension, var)/c(1, 0.45, 0.3125, 0.278125, 0.26953125) - 1)), 0.06)
+  expect_equal(cor(v$Value[v$Dimension == 1], v$Value[v$Dimension == 2]), 0.5/sqrt(0.45), tolerance = 0.03)
+})
+
 # (CS3, C326) particle Gibbs: conditional_smc on the path with a random walk
 # on a (which evaluates the complete-data density: the lecture's collapsed
 # step); the posterior of a against the Kalman filter's exact one
@@ -622,4 +664,40 @@ test_that("conditional_smc with waste-free chains has the exact posterior", {
   m1 = integrate(function(x) x*dnorm(x, 0.5), 0.4, 1.4)$value/zz
   m2 = integrate(function(x) x^2*dnorm(x, 0.5), 0.4, 1.4)$value/zz - m1^2
   expect_equal(c(mean(u), var(u)), c(m1, m2), tolerance = 0.05)
+})
+
+# (dev/algorithms/state-space.md ST1) a state drawn by several transition
+# statements (test-ssm.R's model, y observing x): backward sampling uses the
+# transition density, the sum of the statements' densities, each at the
+# previous state with the new values it is given; x and v against the Kalman
+# smoother of the joint model s_t = A s_{t-1} + N(0, Q)
+test_that("conditional_smc([x, v]) on a state drawn by several transition statements has the smoothing distribution", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  inner = c("ilike 1.0", "model {", "  x ~ norm(0, 1)", "  v ~ norm(0, 1)",
+            "  transition v = linear_gaussian(state = [x, v], matrix = [[0.4, 0.5]], covariance = 0.2, given = [x])",
+            "  transition x = linear_gaussian(state = [x, v], matrix = [[0.7, 0.3]], covariance = 0.5)",
+            "  factor obs = linear_gaussian(y, x, 1, 1)", "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}")
+  A = matrix(c(0.7, 0.28, 0.3, 0.62), 2); Q = matrix(c(0.5, 0.2, 0.2, 0.28), 2); H = matrix(c(1, 0), 1)
+  T = length(csmc_y); m = mp = vector("list", T); P = Pp = vector("list", T)
+  for (t in 1:T) {
+    if (t == 1) { mp[[t]] = c(0, 0); Pp[[t]] = diag(2) } else { mp[[t]] = A %*% m[[t - 1]]; Pp[[t]] = A %*% P[[t - 1]] %*% t(A) + Q }
+    K = Pp[[t]] %*% t(H) / c(H %*% Pp[[t]] %*% t(H) + 1)
+    m[[t]] = mp[[t]] + K*c(csmc_y[t] - H %*% mp[[t]]); P[[t]] = (diag(2) - K %*% H) %*% Pp[[t]]
+  }
+  ms = m; Ps = P
+  for (t in (T - 1):1) {
+    J = P[[t]] %*% t(A) %*% solve(Pp[[t + 1]])
+    ms[[t]] = m[[t]] + J %*% (ms[[t + 1]] - mp[[t + 1]]); Ps[[t]] = P[[t]] + J %*% (Ps[[t + 1]] - Pp[[t + 1]]) %*% t(J)
+  }
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model("conditional_smc([x, v], particles = 10, path = backward)", 10000,
+                                                                            inner = inner, factor = "  factor latent = ssm(inner, path = [x, v], particles = 100)"))),
+                               results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.7))))
+  o = ilike::load_mcmc_output("csmc_output")
+  for (k in 1:2) {
+    s = o[(o$ParameterName == c("x", "v")[k]) & (o$Iteration > 500), ]
+    expect_lt(max(abs(tapply(s$Value, s$Dimension, mean) - sapply(ms, `[`, k))), 0.03)
+    expect_lt(max(abs(tapply(s$Value, s$Dimension, var)/sapply(Ps, function(p) p[k, k]) - 1)), 0.06)
+  }
 })

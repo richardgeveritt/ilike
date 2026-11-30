@@ -376,10 +376,19 @@ HighFive::File& KalmanFilterOutput::output_file(const std::string &dir_name)
     estimator->h5_file = h5_open_or_create(estimator->h5_file_path);
 
     auto root = estimator->h5_file->getGroup("/");
-    h5_set_str_attr(root, "variable_names",
-                    std::vector<std::string>{estimator->state_name});
-    std::vector<size_t> vsizes{estimator->state_dimension};
-    h5_set_sizet_attr(root, "variable_sizes", vsizes);
+    // (ST1) a stacked state: each of its variables, with its size
+    if (!estimator->output_names.empty())
+    {
+      h5_set_str_attr(root, "variable_names", estimator->output_names);
+      h5_set_sizet_attr(root, "variable_sizes", estimator->output_sizes);
+    }
+    else
+    {
+      h5_set_str_attr(root, "variable_names",
+                      std::vector<std::string>{estimator->state_name});
+      std::vector<size_t> vsizes{estimator->state_dimension};
+      h5_set_sizet_attr(root, "variable_sizes", vsizes);
+    }
   }
   return *estimator->h5_file;
 }

@@ -174,7 +174,7 @@ void LinearGaussianNoiseProposalKernel::simulate_into(RandomNumberGenerator &rng
   {
     double scale = i->second.get_double_scale();
     target.matrix(i->first) = source_rmvnorm_using_lower_chol(rng,
-                                                       i->second.get_A()*particle.get_transformed_parameters(this).get_colvec(i->first),
+                                                       i->second.get_A()*particle.get_transformed_parameters(this).get_colvec(this->conditioned_on_variable_names),
                                                        i->second.get_chol_lower(), sqrt(scale));
   }
 }
@@ -189,7 +189,7 @@ Parameters LinearGaussianNoiseProposalKernel::simulate(RandomNumberGenerator &rn
   {
     double scale = i->second.get_double_scale();
     output[i->first] = source_rmvnorm_using_lower_chol(rng,
-                                          i->second.get_A()*particle.get_transformed_parameters(this).get_colvec(i->first),
+                                          i->second.get_A()*particle.get_transformed_parameters(this).get_colvec(this->conditioned_on_variable_names),
                                           i->second.get_chol_lower(), sqrt(scale));
   }
   return output;
@@ -211,7 +211,7 @@ Parameters LinearGaussianNoiseProposalKernel::subsample_simulate(RandomNumberGen
   
   Parameters output;
   output[variable] = source_rmvnorm_using_lower_chol(rng,
-                                        found->second.get_A()*particle.get_transformed_parameters(this).get_colvec(variable),
+                                        found->second.get_A()*particle.get_transformed_parameters(this).get_colvec(this->conditioned_on_variable_names),
                                         found->second.get_chol_lower(), sqrt(found->second.get_double_scale()));
   return output;
 }

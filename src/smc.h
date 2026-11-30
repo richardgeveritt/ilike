@@ -95,21 +95,31 @@ public:
   // under the same name (pf(…, path = x): the inner state x; integrate u with
   // is(…, keep = true): u): the caller's value is removed from the
   // parameters it is given, which would otherwise fix it in every point
-  void set_hidden_variable(const std::string &variable_in) { this->hidden_variable = variable_in; }
+  void set_hidden_variable(const std::string &variable_in) { this->hidden_variables = std::vector<std::string>{variable_in}; }
+  // ((B3) a path of several state variables: pf(…, path = [x, v]))
+  void set_hidden_variables(const std::vector<std::string> &variables_in) { this->hidden_variables = variables_in; }
   // (dev/algorithms/conditional-smc.md B2) a chain started without that
   // variable: a run at the chain's parameters, and from it a filter's path
   // (by the final weights and the ancestors) or the last generation's point
   bool has_missing(const Parameters &parameters) const
   {
-    return !this->hidden_variable.empty() && (parameters.find_vector(this->hidden_variable) == NULL);
+    for (const std::string &v : this->hidden_variables)
+      if (parameters.find_vector(v) == NULL)
+        return true;
+    return false;
   }
   void draw_missing(RandomNumberGenerator &rng, Parameters &parameters);
   const Parameters& visible(const Parameters &parameters, Parameters &storage) const
   {
-    if (this->hidden_variable.empty() || (parameters.find_vector(this->hidden_variable) == NULL))
+    bool any = false;
+    for (const std::string &v : this->hidden_variables)
+      any = any || (parameters.find_vector(v) != NULL);
+    if (!any)
       return parameters;
     storage = parameters;
-    storage.erase_variable(this->hidden_variable);
+    for (const std::string &v : this->hidden_variables)
+      if (storage.find_vector(v) != NULL)
+        storage.erase_variable(v);
     return storage;
   }
   // generations kept by a run (at least all of them, for a path through a run)
@@ -323,7 +333,7 @@ protected:
   // (initial: the first generation, whose proposal density it caches)
   std::vector<Parameters> reference;
   void install_reference(Particles &generation, size_t t, bool initial);
-  std::string hidden_variable;
+  std::vector<std::string> hidden_variables;
   void conditional_resample(Particles &generation, size_t g);
   bool ancestor_sampling = false;
 

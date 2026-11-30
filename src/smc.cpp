@@ -193,7 +193,7 @@ void SMC::make_copy(const SMC &another)
   this->number_of_particles = another.number_of_particles;
   this->lag = another.lag;
   this->reference = another.reference;
-  this->hidden_variable = another.hidden_variable;
+  this->hidden_variables = another.hidden_variables;
   this->ancestor_sampling = another.ancestor_sampling;
   this->lag_proposed = another.lag_proposed;
   this->proposal_is_evaluated = another.proposal_is_evaluated;
@@ -1059,25 +1059,37 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
 
 void SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
 {
-  const std::string who = "a first value of " + this->hidden_variable;
+  std::string names;
+  for (const std::string &v : this->hidden_variables)
+    names += (names.empty() ? "" : ", ") + v;
+  if (this->hidden_variables.size() > 1)
+    names = "[" + names + "]";
+  const std::string who = "a first value of " + names;
+  for (const std::string &v : this->hidden_variables)
+    if (parameters.find_vector(v) != NULL)
+      Rcpp::stop(who + ": " + v + " has a value but the rest does not: give all of " + names + " in initial_values, or none.");
   std::unique_ptr<SMCOutput> run(this->run(parameters));
   run->write_to_file_flag = false;
   const size_t G = run->number_of_stored_generations();
   if (G == 0)
     Rcpp::stop(who + ": the run kept no generations.");
   std::vector<size_t> chosen = run->select_path(rng, false, parameters);
-  arma::mat value;
-  if (dynamic_cast<ParticleFilter*>(this) != NULL)
-    value = run->path_matrix(chosen, this->hidden_variable, who);
-  else
+  const bool filter = (dynamic_cast<ParticleFilter*>(this) != NULL);
+  Parameters point;
+  if (!filter)
+    point = run->stored_point(G - 1, chosen[G - 1]);
+  for (const std::string &v : this->hidden_variables)
   {
-    Parameters point = run->stored_point(G - 1, chosen[G - 1]);
-    const arma::mat* found = static_cast<const Parameters&>(point).find_vector(this->hidden_variable);
-    if (found == NULL)
-      Rcpp::stop(who + ": the inner algorithm's points have no variable " + this->hidden_variable + ".");
-    value = *found;
+    if (filter)
+      parameters.overwrite_variable(v, run->path_matrix(chosen, v, who));
+    else
+    {
+      const arma::mat* found = static_cast<const Parameters&>(point).find_vector(v);
+      if (found == NULL)
+        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + ".");
+      parameters.overwrite_variable(v, *found);
+    }
   }
-  parameters.overwrite_variable(this->hidden_variable, value);
 }
 
 void SMC::setup_default_ancestor_variables()

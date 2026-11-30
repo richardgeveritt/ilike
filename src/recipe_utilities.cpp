@@ -173,6 +173,24 @@ RecipeValue get_is_info(const RecipeValue &model_parameters, const RecipeValue &
                             a.logical("keep")});
 }
 
+std::vector<std::string> split_path_names(const std::string &joined)
+{
+  std::vector<std::string> names;
+  std::string current;
+  for (char ch : joined + ",")
+  {
+    if (ch == ',')
+    {
+      if (!current.empty())
+        names.push_back(current);
+      current.clear();
+    }
+    else
+      current += ch;
+  }
+  return names;
+}
+
 RecipeValue get_pf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood,
                  const std::string &likelihood_name) {
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);

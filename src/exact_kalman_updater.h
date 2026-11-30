@@ -46,8 +46,20 @@ public:
   void freeze_gain(const arma::mat &entering_covariance);
   void update_mean(KalmanFilterOutput* current_state,
                    const arma::colvec &current_measurement);
-  
+
+  // (dev/algorithms/state-space.md ST1) a state drawn by several transition
+  // statements: the filter's state is the stacked vector (dimension), and the
+  // variables this measurement reads are the blocks (start, size) of it, in the
+  // order of its state; its matrix is placed in those columns (zeros elsewhere)
+  // and its state is called stacked_name
+  void place_in_stacked_state(size_t dimension, const std::vector<std::pair<size_t, size_t>> &blocks,
+                              const std::string &stacked_name);
+
 protected:
+
+  std::vector<std::pair<size_t, size_t>> state_blocks;
+  size_t stacked_dimension = 0;
+  arma::mat placed(const arma::mat &H) const;
   
   void make_copy(const ExactKalmanUpdater &another);
   

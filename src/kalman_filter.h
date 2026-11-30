@@ -100,6 +100,9 @@ public:
   size_t observations() const { return this->last_index - this->first_index + 1; }
   void advance_at_caller_target_kf(KalmanFilterOutput* current_state, const Parameters &conditioned_on_parameters);
   
+  // (ST1) the variables of a stacked state and their sizes, for the output
+  void set_state_layout(const std::vector<std::string> &names, const std::vector<size_t> &sizes);
+
 protected:
 
   bool follows_caller_target = false;
@@ -147,6 +150,11 @@ protected:
   
   std::string state_name;
   size_t state_dimension;
+  // (dev/algorithms/state-space.md ST1) a state drawn by several transition
+  // statements: the variables of the stacked state and their sizes, for the
+  // output (empty: the one state_name)
+  std::vector<std::string> output_names;
+  std::vector<size_t> output_sizes;
   std::string index_name;
   std::string time_name;
   std::string time_diff_name;

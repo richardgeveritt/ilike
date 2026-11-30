@@ -1,5 +1,8 @@
 #include "complete_data_ssm_factor.h"
 #include "recipe_internal.h"
+#include "composite_proposal_kernel.h"
+#include "stacked_kalman_predictor.h"
+#include "exact_kalman_updater.h"
 #include <set>
 #include <algorithm>
 #include "plate_likelihood_estimator.h"
@@ -1026,7 +1029,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 inner_pf->check_conditional_run("pf(…, path = " + path + ")");
                 // (kept compacted, as numbers: points, weights, ancestors)
                 inner_pf->set_lag(inner_pf->number_of_times() + 1);
-                inner_pf->set_hidden_variable(path);
+                inner_pf->set_hidden_variables(split_path_names(path)); // ((B3) one or several state variables)
               }
               new_likelihood_estimator = inner_pf;
             } else if (iequals(llhd_type, "ssm")) {
@@ -1043,7 +1046,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   algorithm_parameters, 1, 1, false, false, 1, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators);
-              CompleteDataSSMFactor *ssm_factor = new CompleteDataSSMFactor(inner_pf, path, path);
+              // ((B3) several state variables: their names joined by commas)
+              CompleteDataSSMFactor *ssm_factor = new CompleteDataSSMFactor(inner_pf, split_path_names(path));
               // (B2) the filter that draws a first path for a chain started without one
               if (ssm_parameters.contains("particles") && !ssm_parameters["particles"].is_null())
                 ssm_factor->set_start_particles(size_t(ssm_parameters["particles"].as_double()));
@@ -1661,127 +1665,147 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
   stop("No valid transition proposal found.");
 }
 
-ProposalKernel *get_transition_model(const RecipeValue &model,
-                                     const RecipeValue &model_parameters) {
+// one transition statement's kernel (the statement's entry of the recipe)
+static ProposalKernel *make_transition_kernel(const RecipeValue &model,
+                                              const RecipeValue &model_parameters,
+                                              const RecipeValue &current_factor) {
 
-  if (model.contains("transition_model")) {
-    RecipeValue factors = model["transition_model"];
+    if (is_linear_gaussian_transition_model(current_factor)) {
+      LinearGaussianSpec lg = get_linear_gaussian_transition_model(
+          current_factor, model_parameters, true);
+      ProposalKernel *proposal;
+      // (ST1) state = [x, v]: what the matrix multiplies, stacked (default: the own variable)
+      std::vector<std::string> multiplied = current_factor.contains("transition_state")
+                                            ? current_factor["transition_state"].as_strings()
+                                            : std::vector<std::string>(1, lg.variable);
+      if (!lg.is_function) {
+        proposal = new LinearGaussianNoiseProposalKernel(
+            lg.variable, multiplied, lg.matrix, lg.covariance);
+      } else {
+        LinearGaussianNoiseFunctionProposalKernel *kernel = new LinearGaussianNoiseFunctionProposalKernel(
+            lg.variable, multiplied, lg.matrix_function,
+            lg.covariance_function);
+        // (C269, PMMH P1) a constant covariance beside a matrix function
+        if (current_factor.contains("linear_gaussian_transition_covariance_constant") &&
+            current_factor["linear_gaussian_transition_covariance_constant"].as_bool())
+          kernel->set_covariance_constant();
+        kernel->set_declared_reads(transition_declared_reads(model, model_parameters, current_factor,
+                                                             "linear_gaussian_transition_reads", lg.variable));
+        proposal = kernel;
+      }
 
-    for (size_t i = 0; i < factors.size(); ++i) {
+      return proposal;
+    } else if (current_factor.contains(
+                   "nonlinear_gaussian_transition_covariance")) {
 
-      if ((factors[i]).is_list()) {
-        RecipeValue current_factor = factors[i];
+      if (!current_factor.contains(
+              "nonlinear_gaussian_transition_function")) {
+        stop("nonlinear_gaussian_transition must contain both function and "
+             "covariance.");
+      }
 
-        if (is_linear_gaussian_transition_model(current_factor)) {
-          LinearGaussianSpec lg = get_linear_gaussian_transition_model(
-              current_factor, model_parameters, true);
-          ProposalKernel *proposal;
-          if (!lg.is_function) {
-            proposal = new LinearGaussianNoiseProposalKernel(
-                lg.variable, lg.variable, lg.matrix, lg.covariance);
-          } else {
-            LinearGaussianNoiseFunctionProposalKernel *kernel = new LinearGaussianNoiseFunctionProposalKernel(
-                lg.variable, lg.variable, lg.matrix_function,
-                lg.covariance_function);
-            // (C269, PMMH P1) a constant covariance beside a matrix function
-            if (current_factor.contains("linear_gaussian_transition_covariance_constant") &&
-                current_factor["linear_gaussian_transition_covariance_constant"].as_bool())
-              kernel->set_covariance_constant();
-            kernel->set_declared_reads(transition_declared_reads(model, model_parameters, current_factor,
-                                                                 "linear_gaussian_transition_reads", lg.variable));
-            proposal = kernel;
-          }
+      if (!current_factor.contains("type")) {
+        stop("nonlinear_gaussian_transition must contain a type.");
+      }
 
-          return proposal;
-        } else if (current_factor.contains(
-                       "nonlinear_gaussian_transition_covariance")) {
+      if (!current_factor.contains(
+              "nonlinear_gaussian_transition_variable")) {
+        stop("nonlinear_gaussian_transition must contain "
+             "nonlinear_gaussian_transition_variable.");
+      }
 
-          if (!current_factor.contains(
-                  "nonlinear_gaussian_transition_function")) {
-            stop("nonlinear_gaussian_transition must contain both function and "
-                 "covariance.");
-          }
+      RecipeValue nonlinear_gaussian_transition_function_value =
+          current_factor["nonlinear_gaussian_transition_function"];
+      RecipeValue nonlinear_gaussian_transition_covariance_value =
+          current_factor["nonlinear_gaussian_transition_covariance"];
+      RecipeValue nonlinear_gaussian_transition_variable_value =
+          current_factor["nonlinear_gaussian_transition_variable"];
+      size_t type = current_factor["type"];
+      ProposalKernel *proposal;
+      if (type == 1) {
+        proposal = new NonLinearGaussianNoiseProposalKernel(
+            (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()(),
+            std::make_shared<Transform>((nonlinear_gaussian_transition_function_value).function_pointer<TransformPtr>()),
+            (nonlinear_gaussian_transition_covariance_value).function_pointer<GetNoParamsMatrixPtr>()());
+      } else if (type == 2) {
+        NonLinearGaussianNoiseFunctionProposalKernel *kernel = new NonLinearGaussianNoiseFunctionProposalKernel(
+            (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()(),
+            std::make_shared<Transform>((nonlinear_gaussian_transition_function_value).function_pointer<TransformPtr>()),
+            (nonlinear_gaussian_transition_covariance_value).function_pointer<GetMatrixPtr>());
+        // (C269, PMMH P1) a constant covariance beside a function
+        if (current_factor.contains("nonlinear_gaussian_transition_covariance_constant") &&
+            current_factor["nonlinear_gaussian_transition_covariance_constant"].as_bool())
+          kernel->set_covariance_constant();
+        kernel->set_declared_reads(transition_declared_reads(model, model_parameters, current_factor,
+                                                             "nonlinear_gaussian_transition_reads", (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()()));
+        proposal = kernel;
+      } else {
+        stop("nonlinear_gaussian_transition specificiation is invalid.");
+      }
 
-          if (!current_factor.contains("type")) {
-            stop("nonlinear_gaussian_transition must contain a type.");
-          }
+      return proposal;
+    } else if (current_factor.contains("transition_model")) {
+      if ((current_factor["transition_model"]).is_list()) {
 
-          if (!current_factor.contains(
-                  "nonlinear_gaussian_transition_variable")) {
-            stop("nonlinear_gaussian_transition must contain "
-                 "nonlinear_gaussian_transition_variable.");
-          }
-
-          RecipeValue nonlinear_gaussian_transition_function_value =
-              current_factor["nonlinear_gaussian_transition_function"];
-          RecipeValue nonlinear_gaussian_transition_covariance_value =
-              current_factor["nonlinear_gaussian_transition_covariance"];
-          RecipeValue nonlinear_gaussian_transition_variable_value =
-              current_factor["nonlinear_gaussian_transition_variable"];
-          size_t type = current_factor["type"];
-          ProposalKernel *proposal;
-          if (type == 1) {
-            proposal = new NonLinearGaussianNoiseProposalKernel(
-                (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()(),
-                std::make_shared<Transform>((nonlinear_gaussian_transition_function_value).function_pointer<TransformPtr>()),
-                (nonlinear_gaussian_transition_covariance_value).function_pointer<GetNoParamsMatrixPtr>()());
-          } else if (type == 2) {
-            NonLinearGaussianNoiseFunctionProposalKernel *kernel = new NonLinearGaussianNoiseFunctionProposalKernel(
-                (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()(),
-                std::make_shared<Transform>((nonlinear_gaussian_transition_function_value).function_pointer<TransformPtr>()),
-                (nonlinear_gaussian_transition_covariance_value).function_pointer<GetMatrixPtr>());
-            // (C269, PMMH P1) a constant covariance beside a function
-            if (current_factor.contains("nonlinear_gaussian_transition_covariance_constant") &&
-                current_factor["nonlinear_gaussian_transition_covariance_constant"].as_bool())
-              kernel->set_covariance_constant();
-            kernel->set_declared_reads(transition_declared_reads(model, model_parameters, current_factor,
-                                                                 "nonlinear_gaussian_transition_reads", (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()()));
-            proposal = kernel;
-          } else {
-            stop("nonlinear_gaussian_transition specificiation is invalid.");
-          }
-
-          return proposal;
-        } else if (current_factor.contains("transition_model")) {
-          if ((current_factor["transition_model"]).is_list()) {
-
-            RecipeValue current_transition_model = current_factor["transition_model"];
-            if (current_transition_model.contains("type") &&
-                current_transition_model.contains("variables")) {
-              return make_builtin_symmetric_proposal(current_transition_model, BuiltinRole::TransitionModel, model_parameters);
-            } else {
-              stop("Missing information in transition model section of model "
-                   "file.");
-            }
-          } else {
-            stop("Error in factors section of model file.");
-          }
-        } else if (current_factor.contains(
-                       "simulate_transition_model")) {
-          RecipeValue simulate_transition_model_value =
-              current_factor["simulate_transition_model"];
-
-          if (current_factor.contains(
-                  "evaluate_log_transition_model")) {
-            RecipeValue evaluate_log_transition_model_value =
-                current_factor["evaluate_log_transition_model"];
-            return new CustomNoParamsProposalKernel(
-                (simulate_transition_model_value).function_pointer<SimulateNoParamsMCMCProposalPtr>(),
-                (evaluate_log_transition_model_value).function_pointer<EvaluateLogNoParamsMCMCProposalPtr>());
-          } else {
-            return new CustomNoParamsProposalKernel(
-                (simulate_transition_model_value).function_pointer<SimulateNoParamsMCMCProposalPtr>());
-          }
+        RecipeValue current_transition_model = current_factor["transition_model"];
+        if (current_transition_model.contains("type") &&
+            current_transition_model.contains("variables")) {
+          return make_builtin_symmetric_proposal(current_transition_model, BuiltinRole::TransitionModel, model_parameters);
+        } else {
+          stop("Missing information in transition model section of model "
+               "file.");
         }
       } else {
-        stop("Error in transition_models section of model file.");
+        stop("Error in factors section of model file.");
+      }
+    } else if (current_factor.contains(
+                   "simulate_transition_model")) {
+      RecipeValue simulate_transition_model_value =
+          current_factor["simulate_transition_model"];
+
+      if (current_factor.contains(
+              "evaluate_log_transition_model")) {
+        RecipeValue evaluate_log_transition_model_value =
+            current_factor["evaluate_log_transition_model"];
+        return new CustomNoParamsProposalKernel(
+            (simulate_transition_model_value).function_pointer<SimulateNoParamsMCMCProposalPtr>(),
+            (evaluate_log_transition_model_value).function_pointer<EvaluateLogNoParamsMCMCProposalPtr>());
+      } else {
+        return new CustomNoParamsProposalKernel(
+            (simulate_transition_model_value).function_pointer<SimulateNoParamsMCMCProposalPtr>());
       }
     }
-  } else {
-    stop("No transition_models found in model file.");
-  }
-
   stop("No valid transition model found.");
+}
+
+// the transition model: one statement's kernel, or (dev/algorithms/state-space.md
+// ST1) several statements' kernels in a CompositeProposalKernel, each drawing
+// its variable from the previous state and the new values of its given
+// variables (the lowering put the statements in an order respecting given)
+ProposalKernel *get_transition_model(const RecipeValue &model,
+                                     const RecipeValue &model_parameters) {
+  if (!model.contains("transition_model"))
+    stop("No transition_models found in model file.");
+  RecipeValue factors = model["transition_model"];
+  std::vector<ProposalKernel*> kernels;
+  std::vector<std::string> variables;
+  std::vector<std::vector<std::string>> given;
+  for (size_t i = 0; i < factors.size(); ++i) {
+    if (!(factors[i]).is_list())
+      stop("Error in transition_models section of model file.");
+    RecipeValue current_factor = factors[i];
+    kernels.push_back(make_transition_kernel(model, model_parameters, current_factor));
+    variables.push_back(current_factor.contains("transition_variable") ? current_factor["transition_variable"].as_string() : std::string());
+    given.push_back(current_factor.contains("transition_given") ? current_factor["transition_given"].as_strings() : std::vector<std::string>());
+  }
+  if (kernels.empty())
+    stop("No valid transition model found.");
+  if (kernels.size() == 1)
+    return kernels[0];
+  for (const std::string &v : variables)
+    if (v.empty())
+      stop("Several transition models need the variable of each (write the model in the ilike language).");
+  return new CompositeProposalKernel(kernels, variables, given);
 }
 
 void get_gaussian_prior_moments(const RecipeValue &model, const RecipeValue &model_parameters,
@@ -1834,7 +1858,8 @@ void get_gaussian_prior_moments(const RecipeValue &model, const RecipeValue &mod
 }
 
 RecipeValue get_prior_mean_and_covariance(const RecipeValue &model,
-                                   const RecipeValue &model_parameters) {
+                                   const RecipeValue &model_parameters,
+                                   const std::string &variable) {
   if (!model.contains("factor"))
     stop(kf_prior_requirement + " No prior was found.");
 
@@ -1862,6 +1887,9 @@ RecipeValue get_prior_mean_and_covariance(const RecipeValue &model,
     if (!(current_prior.contains("type") &&
           current_prior.contains("variables")))
       stop("Missing information for prior in model file.");
+    // (ST1) the prior of one variable of a stacked state
+    if (!variable.empty() && (current_prior["variables"].as_string() != variable))
+      continue;
 
     std::string type = current_prior["type"];
 
@@ -1887,7 +1915,99 @@ RecipeValue get_prior_mean_and_covariance(const RecipeValue &model,
     }
   }
 
+  if (!variable.empty())
+    stop(kf_prior_requirement + " No prior of " + variable + " was found.");
   stop(kf_prior_requirement + " No prior was found.");
+}
+
+// (dev/algorithms/state-space.md ST1) the Kalman filter of a state drawn by
+// several transition statements: the state is the variables of the statements
+// stacked in their order (the recipe's, which respects given), each with its
+// own Gaussian prior (independent); the prediction is StackedKalmanPredictor;
+// each measurement's matrix is placed in the columns of the variables it reads
+void make_stacked_kalman(const RecipeValue &model, const RecipeValue &model_parameters,
+                         arma::colvec &prior_mean, arma::mat &prior_covariance,
+                         KalmanPredictor *&predictor, std::vector<KalmanUpdater*> &updaters,
+                         std::vector<std::string> &names, std::vector<size_t> &sizes) {
+  RecipeValue transitions = model["transition_model"];
+  names.clear();
+  sizes.clear();
+  std::vector<size_t> starts;
+  std::vector<arma::colvec> means;
+  std::vector<arma::mat> covariances;
+  size_t total = 0;
+  for (size_t j = 0; j < transitions.size(); ++j) {
+    RecipeValue entry = transitions[j];
+    if (!entry.contains("transition_variable"))
+      stop("kf: several transition models need the variable of each (write the model in the ilike language).");
+    std::string name = entry["transition_variable"].as_string();
+    RecipeValue prior = get_prior_mean_and_covariance(model, model_parameters, name);
+    arma::colvec mean = prior[0];
+    arma::mat covariance = prior[1];
+    names.push_back(name);
+    sizes.push_back(mean.n_elem);
+    starts.push_back(total);
+    means.push_back(mean);
+    covariances.push_back(covariance);
+    total += mean.n_elem;
+  }
+  prior_mean.zeros(total);
+  prior_covariance.zeros(total, total);
+  for (size_t j = 0; j < names.size(); ++j) {
+    prior_mean.subvec(starts[j], starts[j] + sizes[j] - 1) = means[j];
+    prior_covariance.submat(starts[j], starts[j], starts[j] + sizes[j] - 1, starts[j] + sizes[j] - 1) = covariances[j];
+  }
+  auto position = [&](const std::string &name, const std::string &who) {
+    auto found = std::find(names.begin(), names.end(), name);
+    if (found == names.end())
+      stop("kf: " + who + " reads " + name + ", which is not a variable of the state.");
+    return size_t(found - names.begin());
+  };
+  std::vector<StackedTransitionPart> parts;
+  for (size_t j = 0; j < transitions.size(); ++j) {
+    RecipeValue entry = transitions[j];
+    if (!is_linear_gaussian_transition_model(entry))
+      stop("kf: with several transition statements, each must be linear_gaussian(…); transition " + names[j] + " is not.");
+    LinearGaussianSpec lg = get_linear_gaussian_transition_model(entry, model_parameters, true);
+    StackedTransitionPart part;
+    part.variable = names[j];
+    part.row_start = starts[j];
+    part.rows = sizes[j];
+    std::vector<std::string> state = entry.contains("transition_state") ? entry["transition_state"].as_strings()
+                                                                         : std::vector<std::string>(1, names[j]);
+    std::vector<std::string> given = entry.contains("transition_given") ? entry["transition_given"].as_strings()
+                                                                         : std::vector<std::string>();
+    for (const std::string &v : state) {
+      size_t k = position(v, "transition " + names[j]);
+      part.column_starts.push_back(starts[k]);
+      part.column_sizes.push_back(sizes[k]);
+      part.column_new.push_back(std::find(given.begin(), given.end(), v) != given.end());
+    }
+    if (lg.is_function) {
+      part.matrix_function = lg.matrix_function;
+      part.covariance_function = lg.covariance_function;
+    } else {
+      part.matrix = lg.matrix;
+      part.covariance = lg.covariance;
+    }
+    parts.push_back(part);
+  }
+  delete predictor;
+  predictor = new StackedKalmanPredictor(parts, total);
+  std::string stacked_name;
+  for (const std::string &n : names)
+    stacked_name += (stacked_name.empty() ? "" : ";") + n;
+  for (KalmanUpdater *updater : updaters) {
+    ExactKalmanUpdater *exact = dynamic_cast<ExactKalmanUpdater*>(updater);
+    if (exact == NULL)
+      stop("kf: with several transition statements, each measurement must be linear_gaussian(…).");
+    std::vector<std::pair<size_t, size_t>> blocks;
+    for (const std::string &v : split(updater->get_state_variable(), ';')) {
+      size_t k = position(v, "the measurement of " + updater->get_measurement_variable());
+      blocks.push_back(std::make_pair(starts[k], sizes[k]));
+    }
+    exact->place_in_stacked_state(total, blocks, stacked_name);
+  }
 }
 
 std::vector<MeasurementCovarianceEstimator *>

@@ -23,6 +23,15 @@ public:
   virtual ~CompositeProposalKernel();
   
   CompositeProposalKernel(const std::vector<ProposalKernel*> &all_kernels_in);
+  // (dev/algorithms/state-space.md ST1) the transition of a state-space model
+  // written as several statements: kernel j draws variables_in[j] from the
+  // previous state with the new values of given_in[j] put in (drawn by kernels
+  // before it, an order respecting given); its density is evaluated at the same
+  // state, so log K(new | old) = sum_j log K_j(new_j | old, new_given(j))
+  CompositeProposalKernel(const std::vector<ProposalKernel*> &all_kernels_in,
+                          const std::vector<std::string> &variables_in,
+                          const std::vector<std::vector<std::string>> &given_in);
+  const std::vector<std::string>& get_variables() const { return this->variables; }
   
   CompositeProposalKernel(const CompositeProposalKernel &another);
   
@@ -78,6 +87,16 @@ protected:
   
   // stored here
   std::vector<std::unique_ptr<ProposalKernel>> all_kernels;
+  // (ST1) empty for a composite made without them (each kernel then reads
+  // what the kernels before it drew, and is evaluated at the old particle)
+  std::vector<std::string> variables;
+  std::vector<std::vector<std::string>> given;
+  mutable bool outputs_checked = false;
+  bool is_transition() const { return !this->variables.empty(); }
+  // (ST1) what kernel j reads: the old particle's parameters with the given
+  // variables' new values (from new_values)
+  Particle reads_of(size_t j, const Particle &old_particle, const Parameters &new_values) const;
+  void check_output(size_t j, const Parameters &output) const;
   
 };
 }

@@ -31,6 +31,41 @@ CompositeProposalKernel::CompositeProposalKernel(const std::vector<ProposalKerne
     this->all_kernels.emplace_back(k);
 }
 
+CompositeProposalKernel::CompositeProposalKernel(const std::vector<ProposalKernel*> &all_kernels_in,
+                                                 const std::vector<std::string> &variables_in,
+                                                 const std::vector<std::vector<std::string>> &given_in)
+:CompositeProposalKernel(all_kernels_in)
+{
+  if ((variables_in.size() != all_kernels_in.size()) || (given_in.size() != all_kernels_in.size()))
+    Rcpp::stop("CompositeProposalKernel: one variable and one list of given variables per kernel are needed.");
+  this->variables = variables_in;
+  this->given = given_in;
+}
+
+Particle CompositeProposalKernel::reads_of(size_t j, const Particle &old_particle, const Parameters &new_values) const
+{
+  Particle reads;
+  reads.parameters = old_particle.parameters; // (shared matrices: overwrite_variable copies before writing)
+  for (const std::string &g : this->given[j])
+  {
+    const arma::mat* value = new_values.find_vector(g);
+    if (value == NULL)
+      Rcpp::stop("transition " + this->variables[j] + ": given = [" + g + "], but " + g + " has no new value.");
+    reads.parameters.overwrite_variable(g, *value);
+  }
+  return reads;
+}
+
+void CompositeProposalKernel::check_output(size_t j, const Parameters &output) const
+{
+  if (output.find_vector(this->variables[j]) == NULL)
+    Rcpp::stop("transition " + this->variables[j] + ": its draw does not contain " + this->variables[j] + ".");
+  for (size_t k = 0; k < this->variables.size(); ++k)
+    if ((k != j) && (output.find_vector(this->variables[k]) != NULL))
+      Rcpp::stop("transition " + this->variables[j] + ": its draw also contains " + this->variables[k] +
+                 ", which has a transition statement of its own: each state variable is drawn by one statement.");
+}
+
 CompositeProposalKernel::CompositeProposalKernel(const CompositeProposalKernel &another)
   :ProposalKernel(another)
 {
@@ -76,12 +111,27 @@ void CompositeProposalKernel::make_copy(const CompositeProposalKernel &another)
     else
       this->all_kernels.emplace_back();
   }
+  this->variables = another.variables;
+  this->given = another.given;
+  this->outputs_checked = another.outputs_checked;
 }
 
 double CompositeProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                          const Particle &old_particle) const
 {
   double output = 0.0;
+  if (this->is_transition())
+  {
+    for (size_t j = 0; j < this->all_kernels.size(); ++j)
+    {
+      if (this->given[j].empty())
+        output = output + this->all_kernels[j]->evaluate_kernel(proposed_particle, old_particle);
+      else
+        output = output + this->all_kernels[j]->evaluate_kernel(proposed_particle,
+                                                                this->reads_of(j, old_particle, proposed_particle.parameters));
+    }
+    return output;
+  }
   for (auto i=this->all_kernels.begin();
        i!=this->all_kernels.end();
        ++i)
@@ -96,6 +146,18 @@ double CompositeProposalKernel::specific_subsample_evaluate_kernel(const Particl
                                                                    const Particle &old_particle) const
 {
   double output = 0.0;
+  if (this->is_transition())
+  {
+    for (size_t j = 0; j < this->all_kernels.size(); ++j)
+    {
+      if (this->given[j].empty())
+        output = output + this->all_kernels[j]->subsample_evaluate_kernel(proposed_particle, old_particle);
+      else
+        output = output + this->all_kernels[j]->subsample_evaluate_kernel(proposed_particle,
+                                                                          this->reads_of(j, old_particle, proposed_particle.parameters));
+    }
+    return output;
+  }
   for (auto i=this->all_kernels.begin();
        i!=this->all_kernels.end();
        ++i)
@@ -109,6 +171,21 @@ double CompositeProposalKernel::specific_subsample_evaluate_kernel(const Particl
 Parameters CompositeProposalKernel::simulate(RandomNumberGenerator &rng,
                                              const Particle &particle) const
 {
+  if (this->is_transition())
+  {
+    // (ST1) each statement from the previous state and the new values it is given
+    Parameters drawn;
+    for (size_t j = 0; j < this->all_kernels.size(); ++j)
+    {
+      Parameters output = this->given[j].empty() ? this->all_kernels[j]->simulate(rng, particle)
+                                                 : this->all_kernels[j]->simulate(rng, this->reads_of(j, particle, drawn));
+      if (!this->outputs_checked)
+        this->check_output(j, output);
+      drawn.deep_overwrite_with_variables_in_argument(output);
+    }
+    this->outputs_checked = true;
+    return drawn;
+  }
   Particle output(particle);
   for (auto i=this->all_kernels.begin();
        i!=this->all_kernels.end();
@@ -123,6 +200,20 @@ Parameters CompositeProposalKernel::simulate(RandomNumberGenerator &rng,
 Parameters CompositeProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                        const Particle &particle) const
 {
+  if (this->is_transition())
+  {
+    Parameters drawn;
+    for (size_t j = 0; j < this->all_kernels.size(); ++j)
+    {
+      Parameters output = this->given[j].empty() ? this->all_kernels[j]->subsample_simulate(rng, particle)
+                                                 : this->all_kernels[j]->subsample_simulate(rng, this->reads_of(j, particle, drawn));
+      if (!this->outputs_checked)
+        this->check_output(j, output);
+      drawn.deep_overwrite_with_variables_in_argument(output);
+    }
+    this->outputs_checked = true;
+    return drawn;
+  }
   Particle output(particle);
   for (auto i=this->all_kernels.begin();
        i!=this->all_kernels.end();

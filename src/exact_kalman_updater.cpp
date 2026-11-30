@@ -79,6 +79,8 @@ KalmanUpdater* ExactKalmanUpdater::duplicate() const
 
 void ExactKalmanUpdater::make_copy(const ExactKalmanUpdater &another)
 {
+  this->state_blocks = another.state_blocks; // (ST1)
+  this->stacked_dimension = another.stacked_dimension;
   this->measurement_matrix = another.measurement_matrix;
   this->measurement_noise = another.measurement_noise;
   this->measurement_matrix_function = another.measurement_matrix_function;
@@ -210,7 +212,7 @@ void ExactKalmanUpdater::set_parameters(const Parameters &conditioned_on_paramet
   {
     if (this->tracks_matrix_changes)
     {
-      arma::mat H = this->measurement_matrix_function(conditioned_on_parameters_in);
+      arma::mat H = this->placed(this->measurement_matrix_function(conditioned_on_parameters_in));
       arma::mat R = this->measurement_noise_function(conditioned_on_parameters_in);
       this->changed_at_last_set = !same_matrix(H, this->measurement_matrix) || !same_matrix(R, this->measurement_noise);
       this->measurement_matrix = std::move(H);
@@ -218,10 +220,40 @@ void ExactKalmanUpdater::set_parameters(const Parameters &conditioned_on_paramet
     }
     else
     {
-      this->measurement_matrix = this->measurement_matrix_function(conditioned_on_parameters_in);
+      this->measurement_matrix = this->placed(this->measurement_matrix_function(conditioned_on_parameters_in));
       this->measurement_noise = this->measurement_noise_function(conditioned_on_parameters_in);
     }
   }
+}
+
+void ExactKalmanUpdater::place_in_stacked_state(size_t dimension, const std::vector<std::pair<size_t, size_t>> &blocks,
+                                                const std::string &stacked_name)
+{
+  this->state_blocks = blocks;
+  this->stacked_dimension = dimension;
+  this->state_variable = stacked_name;
+  if (!this->set_using_parameters)
+    this->measurement_matrix = this->placed(this->measurement_matrix);
+}
+
+arma::mat ExactKalmanUpdater::placed(const arma::mat &H) const
+{
+  if (this->stacked_dimension == 0)
+    return H;
+  size_t columns = 0;
+  for (const auto &b : this->state_blocks)
+    columns += b.second;
+  if (H.n_cols != columns)
+    Rcpp::stop("kf: the matrix of the measurement of " + this->measurement_variable + " has " + std::to_string(H.n_cols) +
+               " columns; the variables of its state have " + std::to_string(columns) + " elements.");
+  arma::mat output(H.n_rows, this->stacked_dimension, arma::fill::zeros);
+  size_t column = 0;
+  for (const auto &b : this->state_blocks)
+  {
+    output.cols(b.first, b.first + b.second - 1) = H.cols(column, column + b.second - 1);
+    column += b.second;
+  }
+  return output;
 }
 
 // (C276) for the covariance P entering this update (once the filter is in

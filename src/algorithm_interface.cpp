@@ -1155,6 +1155,13 @@ KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
   std::vector<KalmanUpdater *> updaters_in =
       get_kalman_updaters(model, parameters);
 
+  // (dev/algorithms/state-space.md ST1) several transition statements: a stacked state
+  std::vector<std::string> layout_names;
+  std::vector<size_t> layout_sizes;
+  if (model.contains("transition_model") && (model["transition_model"].size() > 1))
+    make_stacked_kalman(model, parameters, prior_mean_in, prior_covariance_in, predictor_in, updaters_in,
+                        layout_names, layout_sizes);
+
   RecipeValue filtering_info = get_ssm_info(model, parameters);
 
   std::string index_name_in = filtering_info[0];
@@ -1187,8 +1194,9 @@ KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
   //                                                    measurement_model_R);
 
 
+  KalmanFilter *filter = NULL;
   if (write_to_file_at_each_iteration) {
-    return new KalmanFilter(the_data, kf_iterations_to_store,
+    filter = new KalmanFilter(the_data, kf_iterations_to_store,
                             // state_name_in,
                             prior_mean_in, prior_covariance_in, index_name_in,
                             time_name_in, time_diff_name_in,
@@ -1198,12 +1206,15 @@ KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
                             initial_time_in, true, predictor_in, updaters_in,
                             true, results_name_in);
   } else {
-    return new KalmanFilter(
+    filter = new KalmanFilter(
         the_data, kf_iterations_to_store, prior_mean_in, prior_covariance_in,
         index_name_in, time_name_in, time_diff_name_in, first_index_in,
         last_index_in, predictions_per_update_in, update_time_step_in,
         initial_time_in, true, predictor_in, updaters_in, true, "");
   }
+  if (!layout_names.empty())
+    filter->set_state_layout(layout_names, layout_sizes); // (ST1)
+  return filter;
 }
 
 // [[Rcpp::export]]

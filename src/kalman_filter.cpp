@@ -109,6 +109,8 @@ void KalmanFilter::make_copy(const KalmanFilter &another)
   this->prior_covariance = another.prior_covariance;
   this->state_name = another.state_name;
   this->state_dimension = another.state_dimension;
+  this->output_names = another.output_names; // (ST1)
+  this->output_sizes = another.output_sizes;
   this->index_name = another.index_name;
   this->time_name = another.time_name;
   this->time_diff_name = another.time_diff_name;
@@ -544,6 +546,12 @@ void KalmanFilter::advance_at_caller_target_kf(KalmanFilterOutput* current_state
   if ((current_state->committed_log_likelihood != -arma::datum::inf) && (k == current_state->followed_steps + 1) && (r == 0.0))
     this->follow_commit(current_state, conditioned_on_parameters);
   current_state->log_likelihood = this->follow_trial_value(current_state, conditioned_on_parameters, k, r);
+}
+
+void KalmanFilter::set_state_layout(const std::vector<std::string> &names, const std::vector<size_t> &sizes)
+{
+  this->output_names = names;
+  this->output_sizes = sizes;
 }
 
 }

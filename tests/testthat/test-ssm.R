@@ -471,3 +471,53 @@ test_that("the correlated particle filter in MCMC: the posterior is the Kalman f
   expect_equal(mean(cpf2), mean(kf2), tolerance = 0.03)
   expect_equal(sd(cpf2), sd(kf2), tolerance = 0.15)
 })
+
+# (dev/algorithms/state-space.md ST1) several transition statements: x_t reads
+# x_{t-1} and v_{t-1} (state = [x, v]); v_t reads the new x_t (given = [x]) and
+# v_{t-1}. Written v first: the order of drawing comes from given. Jointly
+# s_t = A s_{t-1} + noise with A = [[0.7, 0.3], [0.28, 0.62]] and
+# Q = [[0.5, 0.2], [0.2, 0.28]] (v_t = 0.4 x_t + 0.5 v_{t-1} + N(0, 0.2))
+several_transitions = c("ilike 1.0", "data { y = [0.5, 1.0, 0.2, -0.3, 0.8]; w = [0.1, -0.4, 0.6, 0.9, 0.3] }", "model {",
+  "  x ~ norm(0, 1)", "  v ~ norm(0, 1)",
+  "  transition v = linear_gaussian(state = [x, v], matrix = [[0.4, 0.5]], covariance = 0.2, given = [x])",
+  "  transition x = linear_gaussian(state = [x, v], matrix = [[0.7, 0.3]], covariance = 0.5)",
+  "  factor obs = linear_gaussian(y, x, 1, 1)", "  factor obs2 = linear_gaussian(w, v, 1, 1)",
+  "  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,",
+  "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}")
+several_transitions_evidence = function(A, Q) {
+  y = c(0.5, 1.0, 0.2, -0.3, 0.8); w = c(0.1, -0.4, 0.6, 0.9, 0.3); m = c(0, 0); P = diag(2); ll = 0
+  for (t in 1:5) {
+    if (t > 1) { m = A %*% m; P = A %*% P %*% t(A) + Q }
+    S = P + diag(2); z = c(y[t], w[t]) - m
+    ll = ll - 0.5*(2*log(2*pi) + log(det(S)) + sum(z*solve(S, z))); K = P %*% solve(S); m = m + K %*% z; P = (diag(2) - K) %*% P
+  }
+  ll
+}
+
+test_that("several transition statements: given = [...] and state = [...], and the refusals", {
+  f = tempfile(fileext = ".ilike"); on.exit(unlink(f), add = TRUE)
+  refused = function(from, to, message, keep = TRUE) {
+    lines = sub(from, to, several_transitions, fixed = TRUE)
+    writeLines(lines[keep], f); expect_error(ilike::compile(f), message, fixed = TRUE)
+  }
+  refused("given = [x])", "given = [v])", "given may not name the transition's own variable (v)")
+  refused("given = [x])", "given = [q])", "given names q, which is not a state variable")
+  refused("covariance = 0.5)", "covariance = 0.5, given = [v])", "the transitions of v, x read each other's new values")
+  refused("state = [x, v], matrix = [[0.7", "state = [x, u], matrix = [[0.7", "state names u, which is not a state variable")
+  refused("transition x = linear_gaussian(state = [x, v], matrix = [[0.7, 0.3]], covariance = 0.5)",
+          "transition x = norm_rw(x, 1, given = [v])", "a built-in transition reads only its own variable")
+  refused("transition x = linear_gaussian(state = [x, v], matrix = [[0.7, 0.3]], covariance = 0.5)",
+          "transition x = linear_gaussian(0.7, 0.5)", "v has an initial distribution but no transition statement",
+          keep = !grepl("transition v", several_transitions))
+  skip_on_cran()
+  writeLines(several_transitions, f)
+  exact = several_transitions_evidence(matrix(c(0.7, 0.28, 0.3, 0.62), 2), matrix(c(0.5, 0.2, 0.2, 0.28), 2))
+  recipe = ilike::compile(f)
+  # the Kalman filter on the stacked state (A and Q made from the statements)
+  expect_equal(suppressMessages(ilike::KF(recipe)), exact, tolerance = 1e-8)
+  pf = suppressMessages(ilike::PF(recipe, number_of_particles = 20000, seed = 1))
+  expect_lt(abs(pf - exact), 0.05)
+  enkf = suppressMessages(ilike::EnKF(recipe, number_of_ensemble_members = 20000, seed = 1))
+  expect_lt(abs(enkf - exact), 0.05)
+  # (v reading the previous x instead would give -12.48, against -12.63)
+})

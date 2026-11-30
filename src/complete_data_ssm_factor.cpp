@@ -1,4 +1,5 @@
 #include "complete_data_ssm_factor.h"
+#include <algorithm>
 #include "particle_filter.h"
 #include "particle.h"
 #include "smc_output.h"
@@ -11,13 +12,42 @@ CompleteDataSSMFactor::CompleteDataSSMFactor()
 {
 }
 
-CompleteDataSSMFactor::CompleteDataSSMFactor(ParticleFilter* filter_in, const std::string &path_variable_in,
-                                             const std::string &state_variable_in)
+CompleteDataSSMFactor::CompleteDataSSMFactor(ParticleFilter* filter_in, const std::vector<std::string> &path_variables_in)
 :LikelihoodFactor()
 {
   this->filter.reset(filter_in);
-  this->path_variable = path_variable_in;
-  this->state_variable = state_variable_in;
+  this->path_variables = path_variables_in;
+}
+
+const std::string& CompleteDataSSMFactor::get_path_variable() const
+{
+  if (this->path_variables.size() != 1)
+    Rcpp::stop("ssm(inner, path = " + this->label() + "): this step takes a path of one state variable.");
+  return this->path_variables[0];
+}
+
+std::string CompleteDataSSMFactor::label() const
+{
+  if (this->path_variables.size() == 1)
+    return this->path_variables[0];
+  std::string out;
+  for (const std::string &v : this->path_variables)
+    out += (out.empty() ? "" : ", ") + v;
+  return "[" + out + "]";
+}
+
+bool CompleteDataSSMFactor::has_missing(const Parameters &parameters) const
+{
+  for (const std::string &v : this->path_variables)
+    if (parameters.find_vector(v) == NULL)
+      return true;
+  return false;
+}
+
+void CompleteDataSSMFactor::write_path(const SMCOutput &run, const std::vector<size_t> &chosen, Parameters &target, const std::string &who) const
+{
+  for (const std::string &v : this->path_variables)
+    target.overwrite_variable(v, run.path_matrix(chosen, v, who));
 }
 
 CompleteDataSSMFactor::~CompleteDataSSMFactor()
@@ -54,18 +84,21 @@ void CompleteDataSSMFactor::make_copy(const CompleteDataSSMFactor &another)
     this->filter.reset(static_cast<ParticleFilter*>(another.filter->smc_duplicate()));
   else
     this->filter.reset();
-  this->path_variable = another.path_variable;
-  this->state_variable = another.state_variable;
+  this->path_variables = another.path_variables;
   this->state_checked = another.state_checked;
   this->start_particles = another.start_particles;
 }
 
 void CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const
 {
-  const std::string who = "ssm(inner, path = " + this->path_variable + ")";
+  const std::string who = "ssm(inner, path = " + this->label() + ")";
+  for (const std::string &v : this->path_variables)
+    if (parameters.find_vector(v) != NULL)
+      Rcpp::stop(who + ": " + v + " has a value but the rest of the path does not: give all of " + this->label() +
+                 " in initial_values, or none (a first path is then drawn).");
   if (this->start_particles == 0)
-    Rcpp::stop(who + ": " + this->path_variable + " has no value: give it in initial_values, or give the number of particles of "
-               "the filter that draws a first path (ssm(inner, path = " + this->path_variable + ", particles = N), or particles = N "
+    Rcpp::stop(who + ": " + this->label() + " has no value: give it in initial_values, or give the number of particles of "
+               "the filter that draws a first path (ssm(inner, path = " + this->label() + ", particles = N), or particles = N "
                "in the inner file's filter).");
   Parameters conditioned = this->conditioned_on(parameters);
   this->check_state_once(conditioned);
@@ -79,27 +112,39 @@ void CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameters 
     Rcpp::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(start->number_of_times()) + ".");
   run->write_to_file_flag = false;
-  arma::mat path = run->path_matrix(run->select_path(rng, false, conditioned), this->state_variable, who);
-  parameters.overwrite_variable(this->path_variable, path);
+  this->write_path(*run, run->select_path(rng, false, conditioned), parameters, who);
+}
+
+std::vector<Parameters> CompleteDataSSMFactor::states_of(const Parameters &input) const
+{
+  const size_t T = this->filter->number_of_times();
+  std::vector<Parameters> states(T);
+  for (const std::string &v : this->path_variables)
+  {
+    const arma::mat* path = input.find_vector(v);
+    if (path == NULL)
+      Rcpp::stop("ssm(inner, path = " + this->label() + "): " + v + " has no value (give it in initial_values, or a number of particles to draw a first path).");
+    if (path->n_rows != T)
+      Rcpp::stop("ssm(…, path = " + this->label() + "): " + v + " has " + std::to_string(path->n_rows) +
+                 " rows; the model has " + std::to_string(T) + " times (one row per time, one column per element of the state).");
+    for (size_t t = 0; t < T; ++t)
+      states[t][v] = arma::mat(path->row(t).t());
+  }
+  return states;
 }
 
 std::vector<Parameters> CompleteDataSSMFactor::states_of(const arma::mat &path) const
 {
-  const size_t T = this->filter->number_of_times();
-  if (path.n_rows != T)
-    Rcpp::stop("ssm(…, path = " + this->path_variable + "): " + this->path_variable + " has " + std::to_string(path.n_rows) +
-               " rows; the model has " + std::to_string(T) + " times (one row per time, one column per element of the state).");
-  std::vector<Parameters> states(T);
-  for (size_t t = 0; t < T; ++t)
-    states[t][this->state_variable] = arma::mat(path.row(t).t());
-  return states;
+  Parameters input;
+  input[this->get_path_variable()] = path;
+  return this->states_of(input);
 }
 
 Parameters CompleteDataSSMFactor::conditioned_on(const Parameters &input) const
 {
   Parameters output;
   for (auto i = input.vector_begin(); i != input.vector_end(); ++i)
-    if (i->first != this->path_variable)
+    if (std::find(this->path_variables.begin(), this->path_variables.end(), i->first) == this->path_variables.end())
       output[i->first] = *i->second.first;
   return output;
 }
@@ -107,30 +152,33 @@ Parameters CompleteDataSSMFactor::conditioned_on(const Parameters &input) const
 void CompleteDataSSMFactor::check_state(const Parameters &conditioned) const
 {
   std::vector<std::string> names = this->filter->state_variables(conditioned);
-  if ((names.size() != 1) || (names[0] != this->state_variable))
+  std::vector<std::string> sorted_names = names, sorted_paths = this->path_variables;
+  std::sort(sorted_names.begin(), sorted_names.end());
+  std::sort(sorted_paths.begin(), sorted_paths.end());
+  if (sorted_names != sorted_paths)
   {
     std::string list;
     for (const std::string &n : names)
       list += (list.empty() ? "" : ", ") + n;
-    Rcpp::stop("ssm(inner, path = " + this->path_variable + "): the path takes the name of the inner file's state, which is " +
-               (list.empty() ? std::string("not found") : list) + (names.size() > 1 ? " (one state variable is needed)" : "") + ".");
+    if (names.size() > 1)
+      Rcpp::stop("ssm(inner, path = " + this->label() + "): the path takes the names of the inner file's state variables, which are " +
+                 list + " (give path = [" + list + "]).");
+    Rcpp::stop("ssm(inner, path = " + this->label() + "): the path takes the name of the inner file's state, which is " +
+               (list.empty() ? std::string("not found") : list) + ".");
   }
   this->state_checked = true;
 }
 
 double CompleteDataSSMFactor::likelihood_evaluate(const Parameters &input) const
 {
-  const arma::mat* path = input.find_vector(this->path_variable);
-  if (path == NULL)
-    Rcpp::stop("ssm(inner, path = " + this->path_variable + "): " + this->path_variable + " has no value (give it in initial_values).");
   Parameters conditioned = this->conditioned_on(input);
   this->check_state_once(conditioned);
-  return this->filter->complete_data_log_density(conditioned, this->states_of(*path));
+  return this->filter->complete_data_log_density(conditioned, this->states_of(input));
 }
 
 arma::mat CompleteDataSSMFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
-  Rcpp::stop("ssm(…, path = " + this->path_variable + "): gradients of the complete-data density are not available yet.");
+  Rcpp::stop("ssm(…, path = " + this->label() + "): gradients of the complete-data density are not available yet.");
 }
 
 void CompleteDataSSMFactor::specific_set_data()

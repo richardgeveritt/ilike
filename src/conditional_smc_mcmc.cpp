@@ -132,7 +132,7 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
       return this->move_on_estimated_factor(rng, particle);
   }
   const CompleteDataSSMFactor* ssm = this->find_factor(particle);
-  const std::string who = "conditional_smc(" + ssm->get_path_variable() + ", …)";
+  const std::string who = "conditional_smc(" + ssm->label() + ", …)";
   if (this->filter == NULL)
   {
     this->filter.reset(static_cast<ParticleFilter*>(ssm->get_filter()->smc_duplicate()));
@@ -145,26 +145,35 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
                  "(evaluate_log_transition_model, or a built-in transition); path = ancestral does not.");
     this->filter->set_ancestor_sampling(this->ancestor_sampling);
   }
-  const arma::mat &current = static_cast<const Parameters&>(particle.parameters)[ssm->get_path_variable()];
-  this->filter->set_reference(ssm->states_of(current));
+  // ((B3) the path: one variable per state variable of the inner file)
+  this->filter->set_reference(ssm->states_of(particle.parameters));
   ReferenceGuard guard{this->filter.get()};
   const Parameters conditioned = ssm->conditioned_on(particle.parameters);
   std::unique_ptr<SMCOutput> run(this->filter->run(conditioned));
   if (run->number_of_stored_generations() != this->filter->number_of_times())
     Rcpp::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(this->filter->number_of_times()) + ".");
-  arma::mat path = run->path_matrix(run->select_path(rng, this->backward, conditioned), ssm->get_state_variable(), who);
-  if ((path.n_rows != current.n_rows) || (path.n_cols != current.n_cols))
-    Rcpp::stop(who + ": the filter's state has " + std::to_string(path.n_cols) + " elements, while " + ssm->get_path_variable() +
-               " has " + std::to_string(current.n_cols) + " columns.");
-  if (arma::approx_equal(path, current, "absdiff", 0.0))
+  Parameters drawn;
+  ssm->write_path(*run, run->select_path(rng, this->backward, conditioned), drawn, who);
+  bool same = true;
+  for (const std::string &v : ssm->get_path_variables())
   {
-    Particle same = particle;
-    same.set_acceptance(this->proposal.get(), false);
-    return same;
+    const arma::mat &path = static_cast<const Parameters&>(drawn)[v];
+    const arma::mat &current = static_cast<const Parameters&>(particle.parameters)[v];
+    if ((path.n_rows != current.n_rows) || (path.n_cols != current.n_cols))
+      Rcpp::stop(who + ": the filter's state " + v + " has " + std::to_string(path.n_cols) + " elements, while " + v +
+                 " has " + std::to_string(current.n_cols) + " columns.");
+    same = same && arma::approx_equal(path, current, "absdiff", 0.0);
+  }
+  if (same)
+  {
+    Particle unchanged = particle;
+    unchanged.set_acceptance(this->proposal.get(), false);
+    return unchanged;
   }
   Particle moved = particle;
-  moved.parameters.overwrite_variable(ssm->get_path_variable(), path);
+  for (const std::string &v : ssm->get_path_variables())
+    moved.parameters.overwrite_variable(v, static_cast<const Parameters&>(drawn)[v]);
   moved.evaluate_likelihoods(this->index.get());
   LatentCandidates::remake_stores(moved);
   moved.set_acceptance(this->proposal.get(), true);
@@ -177,9 +186,11 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
 // run is an SMC sampler's (its final points are x's values)
 Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng, const Particle &particle) const
 {
-  const std::string who = "conditional_smc(" + this->variable + ", …)";
+  const std::string who = "conditional_smc(" + LatentCandidates::listed(this->variable) + ", …)";
+  // ((B3) pf(…, path = [x, v]): the path's state variables, drawn together)
+  const std::vector<std::string> names = LatentCandidates::split_names(this->variable);
   if (this->ancestor_sampling)
-    Rcpp::stop(who + ": path = ancestor_sampling is not available on pf(…, path = " + this->variable + "), whose run the move "
+    Rcpp::stop(who + ": path = ancestor_sampling is not available on pf(…, path = " + LatentCandidates::listed(this->variable) + "), whose run the move "
                "makes the factor's current one (ancestor sampling is a partially collapsed step; its order with the PMMH moves "
                "is not settled). Use path = ancestral or path = backward.");
   Particle moved = particle;
@@ -190,7 +201,7 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   if (filter == NULL)
     Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an SMC algorithm to condition on.");
   filter->check_conditional_run(who);
-  const std::string kind = (particle_filter != NULL) ? "pf(…, path = " + this->variable + ")"
+  const std::string kind = (particle_filter != NULL) ? "pf(…, path = " + LatentCandidates::listed(this->variable) + ")"
                                                      : "integrate " + this->variable + " with smc(…)";
   if ((this->particles != 0) && (this->particles != filter->get_number_of_particles()))
     Rcpp::stop(who + ": on " + kind + " the conditional run is the factor's, with " +
@@ -216,10 +227,13 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   for (size_t t = 0; t < T; ++t)
   {
     Parameters point = current->stored_point(t, reference_indices[t]);
-    const arma::mat* state = static_cast<const Parameters&>(point).find_vector(this->variable);
-    if (state == NULL)
-      Rcpp::stop(who + ": the inner algorithm's points have no variable " + this->variable + " (a path takes the name of the inner state).");
-    reference[t][this->variable] = *state;
+    for (const std::string &v : names)
+    {
+      const arma::mat* state = static_cast<const Parameters&>(point).find_vector(v);
+      if (state == NULL)
+        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + " (a path takes the names of the inner states).");
+      reference[t][v] = *state;
+    }
   }
   // the factor's filter run conditionally at the current parameters
   filter->set_reference(reference);
@@ -234,24 +248,32 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
                std::to_string(T) + ".");
   // the new value: a filter's path (one row per time), or a sampler's final point
   std::vector<size_t> chosen = run->select_path(rng, this->backward, conditioned);
-  arma::mat path;
-  if (particle_filter != NULL)
-    path = run->path_matrix(chosen, this->variable, who);
-  else
+  std::vector<arma::mat> paths;
+  Parameters point;
+  if (particle_filter == NULL)
+    point = run->stored_point(T - 1, chosen[T - 1]);
+  for (const std::string &v : names)
   {
-    Parameters point = run->stored_point(T - 1, chosen[T - 1]);
-    const arma::mat* found = static_cast<const Parameters&>(point).find_vector(this->variable);
-    if (found == NULL)
-      Rcpp::stop(who + ": the inner algorithm's points have no variable " + this->variable + ".");
-    path = *found;
+    arma::mat path;
+    if (particle_filter != NULL)
+      path = run->path_matrix(chosen, v, who);
+    else
+    {
+      const arma::mat* found = static_cast<const Parameters&>(point).find_vector(v);
+      if (found == NULL)
+        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + ".");
+      path = *found;
+    }
+    const arma::mat* x = static_cast<const Parameters&>(moved.parameters).find_vector(v);
+    if ((x == NULL) || (x->n_rows != path.n_rows) || (x->n_cols != path.n_cols))
+      Rcpp::stop(who + ": " + v + " needs an initial value of " + std::to_string(path.n_rows) + " x " +
+                 std::to_string(path.n_cols) + " (initial_values)" + ((particle_filter != NULL) ? ", one row per time." : "."));
+    paths.push_back(path);
   }
-  const arma::mat* x = static_cast<const Parameters&>(moved.parameters).find_vector(this->variable);
-  if ((x == NULL) || (x->n_rows != path.n_rows) || (x->n_cols != path.n_cols))
-    Rcpp::stop(who + ": " + this->variable + " needs an initial value of " + std::to_string(path.n_rows) + " x " +
-               std::to_string(path.n_cols) + " (initial_values)" + ((particle_filter != NULL) ? ", one row per time." : "."));
   // the run is now the factor's current one (and its estimate the current estimate)
   factor_variables->put_back_output(this->factor, std::unique_ptr<LikelihoodEstimatorOutput>(run.release()));
-  moved.parameters.overwrite_variable(this->variable, path);
+  for (size_t j = 0; j < names.size(); ++j)
+    moved.parameters.overwrite_variable(names[j], paths[j]);
   if ((this->index != NULL) && (this->index->begin() != this->index->end()))
     moved.evaluate_likelihoods(this->index.get());
   LatentCandidates::remake_stores(moved);

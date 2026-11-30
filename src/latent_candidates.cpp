@@ -29,6 +29,35 @@ LatentCandidates::LatentCandidates(const std::string &variable_in, const std::st
   this->own_index = std::make_shared<VectorIndex>(own_factors_in);
 }
 
+std::vector<std::string> LatentCandidates::split_names(const std::string &joined)
+{
+  std::vector<std::string> names;
+  std::string current;
+  for (char ch : joined + ",")
+  {
+    if (ch == ',')
+    {
+      if (!current.empty())
+        names.push_back(current);
+      current.clear();
+    }
+    else
+      current += ch;
+  }
+  return names;
+}
+
+std::string LatentCandidates::listed(const std::string &joined)
+{
+  std::vector<std::string> names = split_names(joined);
+  if (names.size() == 1)
+    return names[0];
+  std::string out;
+  for (const std::string &n : names)
+    out += (out.empty() ? "" : ", ") + n;
+  return "[" + out + "]";
+}
+
 void LatentCandidates::remake_stores(Particle &particle)
 {
   particle.current_proposal_store.clear();
