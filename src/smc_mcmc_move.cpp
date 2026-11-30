@@ -750,6 +750,15 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
   reference[G - 1][variable] = *last;
   if (G == 1)
     return reference;
+  // (A2) the reference's random numbers: a block of seeds of its own, as the
+  // workers take one per use. The run that follows starts from given points,
+  // which use no seeds, so without this its first move step re-seeded its
+  // generator at the seed this stream started from and replayed the
+  // reference's numbers: particle i's move at the first step repeated the
+  // reference's i-th backward kernel step, tying them together (u's variance
+  // 0.513 against 0.5 with three particles, two bridges and kernel steps of 0.3)
+  this->rng->seed(*this->seed);
+  *this->seed = *this->seed + this->number_of_particles;
   // (the particle reads the schedule parameters, which the sequencer changes in place)
   Particle particle(end, this->factors.get(), &this->proposals_to_transform_for, &this->proposals_to_find_gradient_for,
                     Parameters(), this->sequencer.schedule_parameters);

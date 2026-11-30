@@ -10709,6 +10709,80 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     RecipeValue algorithm = RecipeValue::list();
     std::vector<double> order;
     std::map<std::string, RecipeValue> by_kind;
+    // (U5a, stage A) a move's path settings: its kernel's moves as positions in
+    // the cycle, and the kernel's own algorithm for the path's SMC
+    std::function<RecipeValue(const Move*)> path_settings = [&](const Move *m) -> RecipeValue
+    {
+      // (U5a) the kernel's moves as positions in the cycle
+      std::vector<double> positions;
+      for (const std::string &kernel_name : m->kernel_names)
+      {
+        size_t position = ordered.size();
+        for (size_t j = 0; j < ordered.size(); ++j)
+          if (ordered[j]->name == kernel_name)
+            position = j;
+        const std::string function = (m->path_key == "conditional_path") ? "conditional_smc" : "annealed";
+        if (position == ordered.size())
+          this->error(section, function + "(…, kernel = " + kernel_name + "): there is no move called " + kernel_name + " in the algorithm.");
+        if (kernel_name == m->name)
+          this->error(section, function + "(…, kernel = " + kernel_name + "): the kernel is made of other moves (on the latent variables).");
+        // (A2) a conditional sampler (conditional_smc(u, …, kernel = g) with u in the
+        // model) is a reversible kernel, so it may be an annealed move's; other
+        // moves with a path or sampler of their own may not be part of a kernel
+        const bool conditional_in_annealed = (m->path_key == "annealed") && (ordered[position]->path_key == "conditional_path");
+        if (!ordered[position]->annealed.is_null() && !conditional_in_annealed)
+          this->error(section, function + "(…, kernel = " + kernel_name + "): a move with a path or sampler of its own (annealed, "
+                               "a jump with bridges, or conditional_smc with a kernel other than in an annealed move's kernel) "
+                               "cannot be part of another's kernel.");
+        positions.push_back(double(position));
+      }
+      // (stage A) the kernel's own algorithm, for the path's SMC: its moves'
+      // entries, in order (the SMC runs them as a symmetric scan); a kernel
+      // move may not change the parameters the path moves
+      std::vector<double> inner_order;
+      std::map<std::string, RecipeValue> inner_by_kind;
+      for (double position : positions)
+      {
+        const Move *k = ordered[size_t(position)];
+        for (const std::string &v : k->moved)
+          if (m->path_key == "conditional_path")
+          {
+            // (CS2b-4) the sampler's kernel moves only the move's variable
+            if (!m->moved.count(v))
+              this->error(section, "conditional_smc(" + *m->moved.begin() + ", …, kernel = " + k->name + "): move " + k->name +
+                                   " changes " + v + "; the kernel's moves must change only " + *m->moved.begin() + ".");
+          }
+          else if (m->moved.count(v))
+            this->error(section, (m->path_key == "path")
+              ? "kernel = " + k->name + ": move " + k->name + " changes " + v + ", the model indicator the jump changes; "
+                "the kernel's moves must be on other variables (the jump's variables, or others)."
+              : "annealed(…, kernel = " + k->name + "): move " + k->name + " changes " + v +
+                ", which the annealed move's proposal changes; the kernel's moves must be on other variables (the latent ones).");
+        inner_order.push_back(k->code);
+        std::string inner_key = k->prefix + "_proposal";
+        if (!inner_by_kind.count(inner_key))
+          inner_by_kind[inner_key] = RecipeValue::list();
+        // (A2) a conditional sampler in an annealed move's kernel takes its own
+        // sampler's settings with it (the path's SMC builds the move from them)
+        if (k->annealed.is_null())
+          inner_by_kind[inner_key].push_back(k->entry);
+        else
+        {
+          RecipeValue with_path = k->entry;
+          with_path.push_back(path_settings(k), k->path_key);
+          inner_by_kind[inner_key].push_back(with_path);
+        }
+      }
+      RecipeValue inner = RecipeValue::list();
+      inner.push_back(RecipeValue(inner_order), "order_of_mcmc");
+      for (const auto &kv : inner_by_kind)
+        inner.push_back(kv.second, kv.first);
+      RecipeValue annealed = m->annealed;
+      annealed.push_back(inner, "inner");
+      // (A2) and their positions in the cycle: the path runs the cycle's own moves
+      annealed.push_back(RecipeValue(positions), "kernel");
+      return annealed;
+    };
     // (stage B) the algorithm's annealed jumps: the bridges' factors of each
     // are appended after the model's, in this order, both in the model and in
     // each jump's path (so the factors are numbered alike in both)
@@ -10722,60 +10796,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       RecipeValue entry = m->entry;
       if (!m->annealed.is_null())
       {
-        // (U5a) the kernel's moves as positions in the cycle
-        std::vector<double> positions;
-        for (const std::string &kernel_name : m->kernel_names)
-        {
-          size_t position = ordered.size();
-          for (size_t j = 0; j < ordered.size(); ++j)
-            if (ordered[j]->name == kernel_name)
-              position = j;
-          const std::string function = (m->path_key == "conditional_path") ? "conditional_smc" : "annealed";
-          if (position == ordered.size())
-            this->error(section, function + "(…, kernel = " + kernel_name + "): there is no move called " + kernel_name + " in the algorithm.");
-          if (kernel_name == m->name)
-            this->error(section, function + "(…, kernel = " + kernel_name + "): the kernel is made of other moves (on the latent variables).");
-          if (!ordered[position]->annealed.is_null())
-            this->error(section, function + "(…, kernel = " + kernel_name + "): a move with a path or sampler of its own (annealed, "
-                                 "conditional_smc with a kernel, a jump with bridges) cannot be part of another's kernel.");
-          positions.push_back(double(position));
-        }
-        // (stage A) the kernel's own algorithm, for the path's SMC: its moves'
-        // entries, in order (the SMC runs them as a symmetric scan); a kernel
-        // move may not change the parameters the path moves
-        std::vector<double> inner_order;
-        std::map<std::string, RecipeValue> inner_by_kind;
-        for (double position : positions)
-        {
-          const Move *k = ordered[size_t(position)];
-          for (const std::string &v : k->moved)
-            if (m->path_key == "conditional_path")
-            {
-              // (CS2b-4) the sampler's kernel moves only the move's variable
-              if (!m->moved.count(v))
-                this->error(section, "conditional_smc(" + *m->moved.begin() + ", …, kernel = " + k->name + "): move " + k->name +
-                                     " changes " + v + "; the kernel's moves must change only " + *m->moved.begin() + ".");
-            }
-            else if (m->moved.count(v))
-              this->error(section, (m->path_key == "path")
-                ? "kernel = " + k->name + ": move " + k->name + " changes " + v + ", the model indicator the jump changes; "
-                  "the kernel's moves must be on other variables (the jump's variables, or others)."
-                : "annealed(…, kernel = " + k->name + "): move " + k->name + " changes " + v +
-                  ", which the annealed move's proposal changes; the kernel's moves must be on other variables (the latent ones).");
-          inner_order.push_back(k->code);
-          std::string inner_key = k->prefix + "_proposal";
-          if (!inner_by_kind.count(inner_key))
-            inner_by_kind[inner_key] = RecipeValue::list();
-          inner_by_kind[inner_key].push_back(k->entry);
-        }
-        RecipeValue inner = RecipeValue::list();
-        inner.push_back(RecipeValue(inner_order), "order_of_mcmc");
-        for (const auto &kv : inner_by_kind)
-          inner.push_back(kv.second, kv.first);
-        RecipeValue annealed = m->annealed;
-        annealed.push_back(inner, "inner");
-        // (A2) and their positions in the cycle: the path runs the cycle's own moves
-        annealed.push_back(RecipeValue(positions), "kernel");
+        RecipeValue annealed = path_settings(m);
         if (m->path_key == "path")
         {
           const std::string kind = m->entry.contains("rj") ? "rj" : "birth_death";

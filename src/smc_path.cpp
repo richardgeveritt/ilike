@@ -243,9 +243,12 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
   size_t local_seed = size_t(rng());
   local_rng.seed(local_seed);
   run_smc->redirect_random_numbers(&local_rng, &local_seed);
-  // the first generation: the state's variables (not the fixed ones, which
-  // the SMC's own parameters supply, nor (CS2b-4b) the sequence's parameter,
-  // which the sequencer sets at each target), u set to each start
+  // the first generation: the state's variables, u set to each start, but not
+  // (CS2b-4b) the sequence's parameter, which the sequencer sets at each
+  // target. (A2) The fixed ones are copied too: inside an annealed move's
+  // bridge the path holds its parameters (theta at the bridge's value) fixed,
+  // and the SMC's own parameters do not have them; where they do (the model's
+  // fixed values), the SMC's own are merged over these, with the same values
   const std::string &sequenced = run_smc->schedule_variable();
   const arma::mat* chain_value = state.find_vector(sequenced);
   if (chain_value != NULL)
@@ -263,7 +266,7 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
   }
   Parameters point;
   for (auto v = state.vector_begin(); v != state.vector_end(); ++v)
-    if (!v->second.second && (v->first != sequenced))
+    if (v->first != sequenced)
       point[v->first] = *v->second.first;
   std::vector<Parameters> points;
   points.reserve(starts.size());

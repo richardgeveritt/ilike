@@ -39,8 +39,17 @@ std::vector<arma::mat> LatentCandidates::draw(RandomNumberGenerator &rng, const 
 {
   std::vector<arma::mat> candidates(this->points);
   candidates[0] = z;
-  Parameters given = at;
-  given.overwrite_variable(this->variable, arma::mat()); // (the draw writes z: not the particle's)
+  // the values the draw reads, none of them fixed: the generated simulator
+  // reads them through the writable operator[], which refuses a fixed value,
+  // and (A2) inside an annealed move's bridge the path holds its parameters
+  // fixed; z left out (the draw writes z: not the particle's)
+  Parameters given;
+  for (auto v = at.vector_begin(); v != at.vector_end(); ++v)
+    if (v->first != this->variable)
+      given.overwrite_variable(v->first, *v->second.first);
+  for (auto v = at.any_begin(); v != at.any_end(); ++v)
+    if (v->first != this->variable)
+      given(v->first) = *v->second.first;
   for (size_t i = 1; i < this->points; ++i)
   {
     Parameters drawn = this->simulate(rng, given);

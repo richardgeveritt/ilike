@@ -6,7 +6,7 @@
 #' @param write_factor_output (optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.
 #' @param number_of_chains (optional) The number of chains.
 #' @param initial_values (optional) A list of lists containing the initial values for the chains. If not given, each of the number_of_chains chains starts at an independent draw from the recipe's is_proposal, or from the prior if the recipe has no is_proposal.
-#' @param parallel (optional) If TRUE, chunks of grain_size chains run in parallel threads (the number set by RcppParallel::setThreadOptions); useful only with more chains than grain_size. The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions, exact factors and a fixed number of iterations; otherwise the chains are run sequentially, with a warning.
+#' @param parallel (optional) If TRUE, chunks of grain_size chains run in parallel threads (the number set by RcppParallel::setThreadOptions); with the default grain_size of 1, each chain is a chunk, so several chains run in parallel. The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions, exact factors and a fixed number of iterations; otherwise the chains are run sequentially, with a warning.
 #' @param model_parameter_list (optional) A list containing parameters for the model.
 #' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
 #' @param fixed_parameter_list (optional) A list containing parameters to condition on.
@@ -19,7 +19,7 @@
 #' @param thin (optional) Store every thin-th iteration of each chain (default 1: every iteration). There is no burn-in option: discard iterations when analysing the output.
 #' @param seed (optional) The seed for the random number generator.
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.
-#' @param grain_size (optional) The number of chains run together (default 64). Each chunk of chains has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more chains than grain_size (and will not depend on whether the run is parallel).
+#' @param grain_size (optional) The number of chains run together (default 1: each chain its own chunk; before version 0.0.3.0 the default was 64, which ran up to 64 chains in one chunk and so on one thread). Each chunk of chains has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there is more than one chain (and will not depend on whether the run is parallel, or on the number of threads).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @return Nothing: output can be found in the output_directory.
 #' @export
@@ -39,7 +39,7 @@ MCMC = function(recipe,
                 verify_cpp_function_types=FALSE,
                 keep_temporary_recipe_code=FALSE,
                 seed = NULL,
-                grain_size = 64,
+                grain_size = 1,
                 check_factor_index = FALSE,
                 thin = 1,
                 progress = getOption("ilike.progress", interactive()),

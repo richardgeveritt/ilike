@@ -2369,10 +2369,13 @@ SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data
   std::shared_ptr<std::vector<Data>> data_b = std::make_shared<std::vector<Data>>();
   data_a->reserve(64); data_b->reserve(64);
   // (CS2b-4b) sequence = parameter(epsilon, [...]): the factors reading the
-  // parameter (annealed_factors) evaluated at each of the given values in turn
+  // parameter (annealed_factors) evaluated at each of the given values in turn.
+  // (A2) The power's variable has a name of its own, not an annealed path's
+  // ilike_path_t: the sampler may run inside an annealed move's bridge, whose
+  // particles hold that path's value fixed
   SMCMCMCMove *smc = sequence_variable.empty()
     ? make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "evidence",
-                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b)
+                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, "ilike_conditional_t")
     : make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
                     annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, sequence_variable, schedule);
   SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());

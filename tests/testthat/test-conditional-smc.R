@@ -13,7 +13,11 @@ csmc_model = function(move, iterations = 10000, factor = "  factor latent = ssm(
 {
   dir = tempfile("csmc")
   dir.create(dir)
-  file.copy(system.file("extdata", inner, package = "ilike"), file.path(dir, "inner.ilike"))
+  # (inner: a file of extdata, or the lines of an inner file)
+  if (length(inner) == 1)
+    file.copy(system.file("extdata", inner, package = "ilike"), file.path(dir, "inner.ilike"))
+  else
+    writeLines(inner, file.path(dir, "inner.ilike"))
   f = file.path(dir, "outer.ilike")
   writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(csmc_y, collapse = ", "), "] }"),
                "model {", "  a ~ unif(0, 1)", factor, "}", "algorithm mcmc {", paste0("  move m", seq_along(move), " = ", move),
@@ -91,6 +95,31 @@ test_that("conditional SMC draws from the smoothing distribution; backward sampl
   expect_gt(lag1(ancestral), 0.8)
   expect_lt(max(abs(tapply(backward$Value, backward$Dimension, mean) - exact$mean)), 0.05)
   expect_lt(max(abs(tapply(ancestral$Value, ancestral$Dimension, mean) - exact$mean)), 0.1)
+})
+
+# (dev/algorithms/conditional-smc.md A1) resampling only when the ESS falls
+# below half the particles, in a conditional run: the reference's weight enters
+# the decision, the reference keeps its ancestor at steps that resample and its
+# own line at steps that do not, and the selection uses the weights carried
+# since the last resampling. With observation variance 0.2 the filter of ten
+# particles resamples at a third to three quarters of the steps.
+test_that("conditional SMC with ESS-threshold resampling draws from the smoothing distribution", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  exact = csmc_smoother(0.7, R = 0.2)
+  inner = readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"))
+  inner = sub("R(0,0) = 1.0", "R(0,0) = 0.2", inner, fixed = TRUE)
+  inner = sub("algorithm filter { particles = 500 }", "algorithm filter {\n  particles = 500\n  resampling = ess(0.5)\n}", inner, fixed = TRUE)
+  for (path in c("ancestral", "backward", "ancestor_sampling")) {
+    unlink("csmc_output", recursive = TRUE)
+    f = csmc_model(paste0("conditional_smc(x, particles = 10, path = ", path, ")"), inner = inner)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                                 initial_values = list(list(a = 0.7, x = matrix(0, 5, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o = o[(o$ParameterName == "x") & (o$Iteration > 500), ]
+    expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - exact$mean)), 0.03)
+    expect_lt(max(abs(tapply(o$Value, o$Dimension, var)/exact$var - 1)), 0.06)
+  }
 })
 
 # (CS3, C326) particle Gibbs: conditional_smc on the path with a random walk
@@ -351,7 +380,7 @@ test_that("conditional_smc on a variable in the model: refusals, and the move ch
   refused(c(g = "metropolis(norm_rw(u, 1))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g, path = backward)"),
           "the new value is the sampler's last point")
   refused(c(g = "metropolis(norm_rw(u, 1))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g)",
-            a = "annealed(norm_rw(theta, 1), bridges = 2, kernel = c)"), "cannot be part of another's kernel")
+            d = "conditional_smc(u, particles = 3, bridges = 2, kernel = c)"), "cannot be part of another's kernel")
   suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model_variable(
     c(g = "metropolis(norm_rw(u, 0.05))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g)")))),
     results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
@@ -382,6 +411,31 @@ test_that("conditional_smc on a variable in the model has the exact posterior", 
   o = run(c(t = "metropolis(norm_rw(theta, 1))", g = "metropolis(norm_rw(u, 1))", c = "conditional_smc(u, particles = 2, bridges = 3, kernel = g)"))
   u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
   expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.06)
+})
+
+# (dev/algorithms/conditional-smc.md A2) the conditional sampler as the kernel
+# of an annealed move (AIS MCMC on theta with conditional SMC for u at each
+# bridge): it is a data-augmentation step (the sampler's system given u, then
+# u given the system), so it is reversible; theta moves only by the annealed
+# move, so a kernel that were not reversible, or that ran at the wrong theta,
+# would show in theta's moments. Inside a bridge the path holds theta fixed.
+test_that("conditional_smc with u in the model as the kernel of an annealed move has the exact posterior", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(moves, iterations) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model_variable(moves, iterations = iterations))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(1, 1, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o[o$Iteration > iterations/20, ]
+  }
+  moves = c(g = "metropolis(norm_rw(u, 0.05))", c = "conditional_smc(u, particles = 3, bridges = 2, kernel = g)",
+            a = "annealed(norm_rw(theta, 1), bridges = 2, kernel = c)")
+  o = run(moves, 20)
+  expect_gt(length(unique(o$Value[o$ParameterName == "theta"])), 1)
+  skip_on_cran()
+  o = run(moves, 40000)
+  u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
+  expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.05)
 })
 
 # (CS2b-4b) conditional_smc(u, …, sequence = parameter(epsilon, [...])): the

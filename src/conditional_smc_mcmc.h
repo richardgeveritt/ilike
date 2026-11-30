@@ -111,13 +111,6 @@ public:
   // ancestor sampling it is not claimed here
   bool reversible_parts(std::string &why) const
   {
-    // (CS2b-4, owner 2026-11-29: refused until tested inside annealed(…))
-    if (this->on_model_variable)
-    {
-      why = "conditional_smc(" + this->variable + ", …) with " + this->variable + " in the model is not yet known to be reversible "
-            "(an exactness check inside annealed(…) is to come)";
-      return false;
-    }
     if (this->ancestor_sampling)
     {
       why = "conditional_smc with path = ancestor_sampling is not known to be reversible; use path = backward or ancestral";
