@@ -22,7 +22,7 @@ MCMC(
   verify_cpp_function_types = FALSE,
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
-  grain_size = 64,
+  grain_size = 1,
   check_factor_index = FALSE,
   thin = 1,
   progress = getOption("ilike.progress", interactive()),
@@ -68,12 +68,12 @@ MCMC(
 - parallel:
 
   (optional) If TRUE, chunks of grain_size chains run in parallel
-  threads (the number set by RcppParallel::setThreadOptions); useful
-  only with more chains than grain_size. The results are exactly those
-  of the sequential run with the same seed and grain_size. Needs a model
-  written in C++ or with ilike:: built-in functions, exact factors and a
-  fixed number of iterations; otherwise the chains are run sequentially,
-  with a warning.
+  threads (the number set by RcppParallel::setThreadOptions); with the
+  default grain_size of 1, each chain is a chunk, so several chains run
+  in parallel. The results are exactly those of the sequential run with
+  the same seed and grain_size. Needs a model written in C++ or with
+  ilike:: built-in functions, exact factors and a fixed number of
+  iterations; otherwise the chains are run sequentially, with a warning.
 
 - model_parameter_list:
 
@@ -124,11 +124,13 @@ MCMC(
 
 - grain_size:
 
-  (optional) The number of chains run together (default 64). Each chunk
-  of chains has its own random-number stream, determined by the seed and
-  the chunk's position, so results depend on the seed and on grain_size
-  when there are more chains than grain_size (and will not depend on
-  whether the run is parallel).
+  (optional) The number of chains run together (default 1: each chain
+  its own chunk; before version 0.0.3.0 the default was 64, which ran up
+  to 64 chains in one chunk and so on one thread). Each chunk of chains
+  has its own random-number stream, determined by the seed and the
+  chunk's position, so results depend on the seed and on grain_size when
+  there is more than one chain (and will not depend on whether the run
+  is parallel, or on the number of threads).
 
 - check_factor_index:
 
