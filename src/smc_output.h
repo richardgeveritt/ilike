@@ -230,6 +230,14 @@ protected:
   void make_copy(const SMCOutput &another);
 
   bool pending = false;
+public:
+  // (C2) an importance sampler's estimate whose run has ended (terminate():
+  // its points are gone): evaluating it again would read them, so it keeps
+  // its value (a new run, simulate, clears this)
+  bool estimate_complete = false;
+  // (C2) the chunk size its last run was made with (0: not in chunks)
+  size_t drawn_chunk_size = 0;
+protected:
   void run_if_pending(const Parameters &parameters);
   
 };

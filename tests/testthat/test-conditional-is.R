@@ -22,11 +22,10 @@ test_that("conditional_is: the refusals", {
   refused(cis_model("conditional_is(u, points = 1)", T = 3), "is a whole number of at least 2")
   refused(cis_model("conditional_is(u, points = 5, by = rows)", T = 3), "by = block (u drawn again as a whole) or by = element")
   refused(cis_model("conditional_is(y, points = 5)", T = 3), "y is not a parameter of the model")
-  # another statement of the prior reading u (also refused for averaged(…),
-  # whose weights would leave its change out: C324)
-  w = "  for (t in 1:3) w[t] ~ norm(u[t], 1)"
-  refused(cis_model("conditional_is(u, points = 5)", T = 3, extra = w), "the distribution of w reads u")
-  refused(cis_model("averaged(norm_rw(theta, 0.5), latent = u, points = 5)", T = 3, extra = w), "the distribution of w reads u")
+  # (B4b) u's distribution reading u (an AR(1) latent): by = block only
+  ar = function(move) { x = cis_model(move, T = 3); x[grepl("u\\[t\\] ~ norm\\(theta", x)] = "  u[1] ~ norm(theta, 1)\n  for (t in 2:3) u[t] ~ norm(0.6 * u[t - 1], 1)"; x }
+  refused(ar("conditional_is(u, points = 5, by = element)"), "the distribution of u reads u itself")
+  refused(ar("averaged(norm_rw(theta, 0.5), latent = u, points = 5)"), "the distribution of u reads u itself")
   # by = element with a data term reading two elements of u
   writeLines(cis_model("conditional_is(u, points = 5, by = element)", T = 3, iterations = 5,
                        data = "  for (t in 1:2) y[t] ~ norm(u[t] + u[t + 1], 1)"), f)
@@ -82,4 +81,55 @@ test_that("Gibbs GIMH: conditional_is with moves on theta gives the joint poster
   a = o$Value[(o$ParameterName == "theta") & (o$Iteration > 500)]
   expect_equal(mean(a), m, tolerance = 0.05)
   expect_equal(sd(a), sqrt(1/prec), tolerance = 0.08)
+})
+
+# (dev/algorithms/conditional-smc.md B4a, B4b) the candidates' weights take
+# u's own density from u's statements alone, so another statement may read u
+# (here w_t ~ N(u_t, 1), y_t ~ N(w_t, 1)); before B4a the weights took the
+# prior factor's change, which also held w's statement, and such models were
+# refused (C324). And by = block on an AR(1) latent, which the simulator
+# draws in loop order. Gaussian posteriors, from the joint precision.
+test_that("conditional_is and averaged with another statement reading u, and an AR(1) latent by block", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "cis_output"), recursive = TRUE), add = TRUE)
+  y = c(1.2, 2.5, 0.4)
+  gaussian = function(P, b) { S = solve(P); list(m = drop(S %*% b), s = sqrt(diag(S))) }
+  run = function(lines, initial) {
+    unlink("cis_output", recursive = TRUE)
+    writeLines(lines, f)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "cis_output", seed = 1, initial_values = list(initial))
+    o = ilike::load_mcmc_output("cis_output")
+    o = o[o$Iteration > 500, ]
+    u = o[o$ParameterName == "u", ]
+    list(theta = o$Value[o$ParameterName == "theta"], m = tapply(u$Value, u$Dimension, mean), s = tapply(u$Value, u$Dimension, sd))
+  }
+  # (theta, u, w): theta ~ N(0, 9), u_t ~ N(theta, 1), w_t ~ N(u_t, 1)
+  P = matrix(0, 7, 7); b = rep(0, 7); P[1, 1] = 1/9
+  for (t in 1:3) {
+    P[c(1, 1 + t), c(1, 1 + t)] = P[c(1, 1 + t), c(1, 1 + t)] + matrix(c(1, -1, -1, 1), 2)
+    P[c(1 + t, 4 + t), c(1 + t, 4 + t)] = P[c(1 + t, 4 + t), c(1 + t, 4 + t)] + matrix(c(1, -1, -1, 1), 2)
+    P[4 + t, 4 + t] = P[4 + t, 4 + t] + 1; b[4 + t] = y[t]
+  }
+  exact = gaussian(P, b)
+  w = "  for (t in 1:3) w[t] ~ norm(u[t], 1)"
+  for (moves in list(c("conditional_is(u, points = 10, by = element)", "conditional_is(w, points = 10, by = element)", "metropolis(norm_rw(theta, 1))"),
+                     c("averaged(norm_rw(theta, 1), latent = u, points = 5)", "conditional_is(w, points = 10, by = element)"))) {
+    o = run(cis_model(moves, T = 3, y = y, extra = w, data = "  for (t in 1:3) y[t] ~ norm(w[t], 1)"), list(theta = 0, u = rep(0, 3), w = rep(0, 3)))
+    expect_equal(c(mean(o$theta), sd(o$theta)), c(exact$m[1], exact$s[1]), tolerance = 0.05)
+    expect_lt(max(abs(o$m - exact$m[2:4])), 0.06)
+    expect_lt(max(abs(o$s - exact$s[2:4])), 0.04)
+  }
+  # AR(1): u_1 ~ N(theta, 1), u_t ~ N(0.6 u_{t-1}, 1), y_t ~ N(u_t, 1); by = block
+  P = matrix(0, 4, 4); b = rep(0, 4); P[1, 1] = 1/9
+  P[1:2, 1:2] = P[1:2, 1:2] + matrix(c(1, -1, -1, 1), 2)
+  for (t in 2:3) P[t:(t + 1), t:(t + 1)] = P[t:(t + 1), t:(t + 1)] + c(-0.6, 1) %o% c(-0.6, 1)
+  for (t in 1:3) { P[1 + t, 1 + t] = P[1 + t, 1 + t] + 1; b[1 + t] = y[t] }
+  exact = gaussian(P, b)
+  lines = cis_model(c("conditional_is(u, points = 20)", "metropolis(norm_rw(theta, 1))"), T = 3, y = y)
+  lines[grepl("u\\[t\\] ~ norm\\(theta", lines)] = "  u[1] ~ norm(theta, 1)\n  for (t in 2:3) u[t] ~ norm(0.6 * u[t - 1], 1)"
+  o = run(lines, list(theta = 0, u = rep(0, 3)))
+  expect_equal(c(mean(o$theta), sd(o$theta)), c(exact$m[1], exact$s[1]), tolerance = 0.05)
+  expect_lt(max(abs(o$m - exact$m[2:4])), 0.05)
+  expect_lt(max(abs(o$s - exact$s[2:4])), 0.03)
 })

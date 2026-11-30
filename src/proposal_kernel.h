@@ -47,6 +47,12 @@ inline double dmvnorm_scaled_precomp(const arma::colvec &x,
     return dmvnorm_using_precomp(x, mu, (1.0/scale)*inv, dim*log(scale)+logdet);
 }
 
+class ProposalKernel;
+// (C2) a copied estimator's proposal, which pointed at the original
+// estimator's parameters (from), pointed at the copy's (to); other
+// pointers are left as they are
+void repoint_proposal_parameters(ProposalKernel* kernel, const Parameters* from, Parameters* to);
+
 class ProposalKernel : public Kernel
 {
   

@@ -158,6 +158,8 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
     this->transition_proposal.reset(another.transition_proposal->proposal_kernel_duplicate());
   else
     this->transition_proposal.reset();
+  // (C2) pointed at this copy's parameters, not the original's
+  repoint_proposal_parameters(this->transition_proposal.get(), &another.algorithm_parameters, &this->algorithm_parameters);
   
   if (another.index!=NULL)
     this->index.reset(another.index->hmm_index_duplicate());

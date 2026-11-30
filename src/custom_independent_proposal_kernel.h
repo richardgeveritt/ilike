@@ -66,6 +66,7 @@ public:
                                                   const Parameters &proposed_particle);
   
   void set_proposal_parameters(Parameters* proposal_parameters_in);
+  Parameters* get_proposal_parameters() const { return this->proposal_parameters; } // (C2: repoint_proposal_parameters)
   
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   

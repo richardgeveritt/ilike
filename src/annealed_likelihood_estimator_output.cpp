@@ -123,6 +123,19 @@ void AnnealedLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed
   }
 }
 
+void AnnealedLikelihoodEstimatorOutput::reweight_from_inner(const Parameters &parameters)
+{
+  const double current_power = this->power(parameters);
+  if (this->estimator->skip_at_zero && (current_power == 0.0))
+  {
+    this->sign = 1.0;
+    this->log_likelihood = 0.0;
+    return;
+  }
+  this->sign = this->estimator_output->sign;
+  this->log_likelihood = (current_power != 0.0) ? current_power * this->estimator_output->log_likelihood : 0.0;
+}
+
 double AnnealedLikelihoodEstimatorOutput::power(const Parameters &parameters) const
 {
   if (this->estimator->use_constant)

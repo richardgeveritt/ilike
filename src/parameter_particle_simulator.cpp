@@ -58,6 +58,12 @@ ParticleSimulator* ParameterParticleSimulator::duplicate() const
   return( new ParameterParticleSimulator(*this));
 }
 
+void ParameterParticleSimulator::repoint_proposal_parameters(const Parameters* from, Parameters* to)
+{
+  // (the proposal is this simulator's own, made non-const)
+  ilike::repoint_proposal_parameters(const_cast<IndependentProposalKernel*>(this->proposal.get()), from, to);
+}
+
 void ParameterParticleSimulator::make_copy(const ParameterParticleSimulator &another)
 {
   if (another.proposal!=NULL)

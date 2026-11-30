@@ -35,6 +35,9 @@ void LikelihoodEstimatorOutput::make_copy(const LikelihoodEstimatorOutput &anoth
   this->sign = another.sign;
   this->write_to_file_flag = another.write_to_file_flag;
   this->subsample_log_likelihood = another.subsample_log_likelihood;
+  this->drawn_seed = another.drawn_seed;
+  this->drawn_seeds_used = another.drawn_seeds_used;
+  this->drawn_seed_known = another.drawn_seed_known;
 }
 
 double LikelihoodEstimatorOutput::evaluate(const Parameters &parameters)

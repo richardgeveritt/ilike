@@ -38,6 +38,7 @@ public:
   void set_outputs_written(bool written);
   void set_compact_stored_output(bool compact_stored_output_in) { this->compact_stored_output = compact_stored_output_in; }
   void set_chunk_size(size_t chunk_size_in) { this->chunk_size = chunk_size_in; }
+  size_t get_chunk_size() const { return this->chunk_size; }
   void set_force_rich_generations(bool force_rich_generations_in) { this->force_rich_generations = force_rich_generations_in; }
   void set_number_of_threads(size_t number_of_threads_in) { this->number_of_threads = number_of_threads_in; }
   void set_show_progress(bool show_progress_in, bool progress_counts_iterations_in)
@@ -63,7 +64,22 @@ public:
   // and resampling keeps particle 0's ancestor at 0 (the others drawn
   // multinomially). An empty reference: an ordinary run.
   void set_reference(const std::vector<Parameters> &reference_in) { this->reference = reference_in; }
-  void clear_reference() { this->reference.clear(); }
+  void clear_reference()
+  {
+    this->reference.clear();
+    this->reference_estimates.clear();
+    this->reference_estimated_factors.clear();
+  }
+  // (dev/algorithms/conditional-smc.md C2) and the reference's estimates:
+  // at generation t particle 0 also takes the outputs of these factors from
+  // reference_estimates[t] (a particle of this run's factors), so that each
+  // reference point keeps its own estimate (the same random numbers) instead
+  // of the factors being evaluated again at it
+  void set_reference_estimates(const std::vector<Particle> &particles, const std::vector<size_t> &factors)
+  {
+    this->reference_estimates = particles;
+    this->reference_estimated_factors = factors;
+  }
   // (CS5) ancestor sampling (Lindsten, Jordan & Schön 2014, PGAS): at each
   // resampling of a conditional run, particle 0's ancestor drawn by weight
   // times the backward density to the reference's next state
@@ -332,6 +348,8 @@ protected:
   // (CS2) particle 0 of a generation set to the reference at generation t
   // (initial: the first generation, whose proposal density it caches)
   std::vector<Parameters> reference;
+  std::vector<Particle> reference_estimates;
+  std::vector<size_t> reference_estimated_factors;
   void install_reference(Particles &generation, size_t t, bool initial);
   std::vector<std::string> hidden_variables;
   void conditional_resample(Particles &generation, size_t g);

@@ -120,6 +120,25 @@ public:
   double sign = 1.0;
   
   double subsample_log_likelihood;
+  // (dev/algorithms/conditional-smc.md C2) where an estimate's random
+  // numbers came from: its estimator's seed counter when it drew, and how far
+  // the draw advanced it. An estimate is a function of the point and that
+  // counter, so another copy of the estimator gives it again (replay_estimate,
+  // estimate_replay.h): how conditional_smc(u) carries an estimate between the
+  // chain and its sampler. Recorded by the outputs that draw (SMCOutput,
+  // DensityLikelihoodEstimatorOutput); unknown for the others.
+  size_t drawn_seed = 0;
+  size_t drawn_seeds_used = 0;
+  bool drawn_seed_known = false;
+
+  void begin_draw(const size_t* counter) { if (counter != NULL) this->drawn_seed = *counter; }
+  void end_draw(const size_t* counter)
+  {
+    if (counter == NULL)
+      return;
+    this->drawn_seeds_used = *counter - this->drawn_seed;
+    this->drawn_seed_known = true;
+  }
   
   bool write_to_file_flag;
   
@@ -130,6 +149,10 @@ protected:
   friend HMMFactorVariables;
   friend VectorFactorVariables;
   friend AnnealedLikelihoodEstimatorOutput;
+  // (C2) draws an estimate again as it was drawn (estimate_replay.h)
+  friend LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const Parameters &parameters,
+                                                    const LikelihoodEstimatorOutput &original, const std::string &who,
+                                                    size_t factor);
   
   virtual void write_to_file(const std::string &directory_name,
                              const std::string &index = "")=0;

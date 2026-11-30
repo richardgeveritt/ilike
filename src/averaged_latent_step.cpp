@@ -12,9 +12,9 @@ namespace ilike
 
 AveragedLatentStep::AveragedLatentStep(const std::string &variable_in, size_t points_in, bool refresh_in,
                                        SimulateIndependentProposalPtr simulate_in,
-                                       const std::vector<size_t> &latent_factors_in, const std::vector<size_t> &own_factors_in)
+                                       const std::vector<size_t> &latent_factors_in, GetMatrixPtr own_log_in)
   : latent(variable_in, "averaged(…, latent = " + variable_in + ")", std::max(points_in, size_t(2)), simulate_in,
-               latent_factors_in, own_factors_in)
+               latent_factors_in, own_log_in)
 {
   this->refresh = refresh_in;
 }

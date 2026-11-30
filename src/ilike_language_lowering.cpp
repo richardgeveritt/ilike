@@ -4300,8 +4300,11 @@ private:
     const RecipeValue &arguments = st.value["arguments"];
     std::vector<std::string> keys = arguments.names();
     auto positional = [&](size_t k) { return (arguments.size() > k) && ((k >= keys.size()) || keys[k].empty()); };
+    // (the density at its mean: from the sd alone, so that the bound does not
+    // read the mean, which may be a latent variable of an integrated block,
+    // not among the parameters the bound is given; bug found 2026-11-30, C2)
     if ((f == "norm") && positional(0) && positional(1) && (arguments.size() == 2))
-      return this->density_code(st, "(double)(" + this->scalar_code(arguments[0], context) + ")", context);
+      return "dnorm(0.0, 0.0, (double)(" + this->scalar_code(arguments[1], context) + "))";
     if ((f == "mvnorm") && positional(0) && positional(1) && (arguments.size() == 2))
       return this->density_code(st, "arma::mat(" + this->matrix_code(arguments[0], context) + ")", context);
     if ((f == "abc_uniform") || (f == "abc_gaussian"))
@@ -6631,7 +6634,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           std::string maximum_line;
           while (std::getline(maximum_lines, maximum_line)) indented_maximum += "  " + maximum_line + "\n";
           this->deferred_function_code += "double " + maximum_function + "(const Parameters &parameters, const Data &data)\n{\n  try\n  {\n" +
-                                          indented_maximum + "  }\n  catch (const ilike_model_outside &)\n  {\n    return arma::datum::inf; // (not known here)\n  }\n}\n\n";
+                                          indented_maximum + "  }\n  catch (const ilike_model_outside &)\n  {\n    return arma::datum::inf; // (not known here)\n  }\n"
+                                          "  catch (const std::exception &)\n  {\n    return arma::datum::inf; // (a variable it reads is not given: a latent of an integrated block)\n  }\n}\n\n";
           factor.push_back(this->placeholder(maximum_function, "evaluate_log_likelihood"), "maximum_log_likelihood");
         }
       }
@@ -9026,48 +9030,50 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // (dev/plan.md 3.22 U5b) a function drawing the latent z from its own
   // statements, given the other parameters (MHAAR-RB's candidates): the
   // statements of z in the file's order, as the prior's simulation writes
-  // them; z's elements must not depend on each other
+  // them. (dev/algorithms/conditional-smc.md B4a) With it, z's own log
+  // density given the other parameters, element by element
+  // (ilike_latent_log_own_z: a matrix of z's size, entry t the terms of
+  // z's statements targeting element t; a statement targeting all of z
+  // puts its term in entry 0): the candidates' weights are the factors
+  // reading z less this density's change. (Before B4a the weights took
+  // the change in the prior factor, which also holds the statements of
+  // other variables reading z: models with one were refused, C324.)
+  // self_reading: z's statements may read z (block moves: the simulator
+  // draws in loop order, the density is the product of its terms); moves
+  // on one element at a time need z's elements independent given the rest.
   std::set<std::string> latent_simulators;
-  // (who: the move as the messages name it.) Shared by averaged(…) and
-  // conditional_is(…) (dev/algorithms/conditional-smc.md CS1), whose
-  // candidates' weights take z's own density to be the change in the prior
-  // factor: refused when another statement of the prior reads z, whose change
-  // that would also take out (bug found 2026-11-28, dev/done.md C324)
-  std::string latent_simulator(const RecipeValue &where, const std::string &z, const std::string &who)
+  // (who: the move as the messages name it.) Shared by averaged(…),
+  // conditional_is(…) (dev/algorithms/conditional-smc.md CS1) and
+  // conditional_smc(u) on u in the model (CS2b-4).
+  std::string latent_simulator(const RecipeValue &where, const std::string &z, const std::string &who, bool self_reading = false)
   {
     std::string name = "ilike_latent_simulate_" + z;
-    if (this->latent_simulators.count(z))
-      return name;
-    for (const ModelStatement &st : this->model_statements)
-    {
-      if ((st.variable == z) || st.observed || (st.op != "~"))
-        continue;
-      std::set<std::string> found;
-      this->read_parameters(st.value, found);
-      for (size_t i = 0; i < st.indices.size(); ++i)
-        this->read_parameters(st.indices[i], found);
-      for (const ModelLoop &loop : st.loops)
-        found.erase(loop.index);
-      if (found.count(z))
-        this->error(where, who + ": the distribution of " + st.variable + " reads " + z + ", which is not available yet: the move "
-                           "weights its candidates for " + z + " by the factors reading " + z + " less the prior's change, which would "
-                           "then leave out " + st.variable + "'s statement. Use other moves on " + z + ".");
-    }
-    std::string body = "Parameters parameters = ilike_given;\n";
-    bool any = false, allocated = false;
+    bool any = false;
     for (const ModelStatement &st : this->model_statements)
     {
       if ((st.variable != z) || st.observed || (st.op != "~"))
         continue;
+      any = true;
       // (what the distribution reads, not its target)
       std::set<std::string> found;
       this->read_parameters(st.value, found);
       for (const ModelLoop &loop : st.loops)
         found.erase(loop.index);
-      if (found.count(z))
+      if (found.count(z) && !self_reading)
         this->error(where, who + ": the distribution of " + z + " reads " + z +
                            " itself, so its elements are not independent given the other variables.");
-      any = true;
+    }
+    if (!any)
+      this->error(where, who + ": " + z + " has no distribution in the model statements (" + z + " ~ …).");
+    if (this->latent_simulators.count(z))
+      return name;
+    std::string body = "Parameters parameters = ilike_given;\n";
+    std::string own_body;
+    bool allocated = false;
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.variable != z) || st.observed || (st.op != "~"))
+        continue;
       CodeContext loop_context;
       loop_context.prior = true;
       for (const ModelLoop &loop : st.loops)
@@ -9085,13 +9091,40 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       CodeContext fresh;
       fresh.prior = true;
       body += this->loops_code(st, fresh, assign, "");
+      // the statement's terms, each into the entry of the element it targets
+      Hoist hoist;
+      CodeContext log_context = loop_context;
+      log_context.hoist = &hoist;
+      std::string x = this->target_code(st, log_context, false);
+      std::string entry = "0";
+      if (!whole && (st.indices.size() == 1))
+        entry = this->index_code(st.indices[0], loop_context);
+      else if (!whole && (st.indices.size() == 2))
+        entry = this->index_code(st.indices[0], loop_context) + ", " + this->index_code(st.indices[1], loop_context);
+      std::string term = "ilike_own_log(" + entry + ") += " + this->density_code(st, x, log_context) + ";\n";
+      CodeContext fresh_log;
+      fresh_log.prior = true;
+      own_body += "{\n" + hoist.declarations + this->loops_code(st, fresh_log, term, "") + "}\n";
     }
-    if (!any)
-      this->error(where, who + ": " + z + " has no distribution in the model statements (" + z + " ~ …).");
     body += "Parameters ilike_own;\nilike_own[" + quoted(z) + "] = parameters[" + quoted(z) + "];\nreturn ilike_own;\n";
     this->deferred_function_code += "Parameters " + name + "(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n" + body + "}\n\n";
+    this->deferred_function_code += "arma::mat ilike_latent_log_own_" + z + "(const Parameters &parameters)\n{\n"
+                                    "  const arma::mat &ilike_z = parameters[" + quoted(z) + "];\n"
+                                    "  arma::mat ilike_own_log(ilike_z.n_rows, ilike_z.n_cols, arma::fill::zeros);\n"
+                                    "  try\n  {\n" + indented_code(indented_code(own_body)) + "  }\n"
+                                    "  catch (const ilike_model_outside &)\n  {\n"
+                                    "    ilike_own_log.fill(arma::datum::nan); // (an index that reads parameters is outside its variable)\n  }\n"
+                                    "  return ilike_own_log;\n}\n\n";
     this->latent_simulators.insert(z);
     return name;
+  }
+
+  std::set<std::string> latent_own_sums; // (B4c: the sums made, ilike_latent_log_own_sum_z)
+
+  // the placeholder of z's own log density, element by element (B4a): made with its simulator
+  RecipeValue latent_own_log(const std::string &z)
+  {
+    return this->placeholder("ilike_latent_log_own_" + z, "latent_log_own");
   }
 
   // (dev/plan.md 3.22 U6) the Metropolis-Hastings move of a reversible jump on
@@ -9579,8 +9612,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     }
     if (arguments.has("paths"))
       this->error(arguments.named["paths"], "averaged(…, paths = N) is for a latent path held by ssm(inner, path = " + z + ") (MHAAR-S).");
-    // the factors reading z, and the one holding its statement
-    std::vector<double> latent_factors, own_factors;
+    // the factors reading z (its own density, from its statements: B4a)
+    std::vector<double> latent_factors;
     {
       size_t total = this->factor_entries.size();
       for (size_t n = 1; n <= total; ++n)
@@ -9589,9 +9622,6 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         if ((found == this->generated_factor_reads.end()) || found->second.count(z))
           latent_factors.push_back(double(n));
       }
-      if (!this->factor_numbers.count("model_prior"))
-        this->error(call, "averaged(…, latent = " + z + "): " + z + " has no distribution in the model statements.");
-      own_factors.push_back(double(this->factor_numbers.at("model_prior")));
     }
     std::string simulator = this->latent_simulator(call, z, "averaged(…, latent = " + z + ")");
     std::string proposal_type = ((kind_of(proposal) == "call") && !this->is_function_value(proposal)) ? this->builtin_name(proposal) : "";
@@ -9607,7 +9637,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     settings.push_back(RecipeValue(points), "points");
     settings.push_back(RecipeValue(refresh), "refresh");
     settings.push_back(RecipeValue(latent_factors), "latent_factors");
-    settings.push_back(RecipeValue(own_factors), "own_factors");
+    settings.push_back(this->latent_own_log(z), "own_log");
     settings.push_back(this->placeholder(simulator, "simulate_prior_given"), "simulate");
     move.entry.push_back(settings, "averaged");
     return move;
@@ -9654,8 +9684,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         this->error(by, who + ": by = block (" + z + " drawn again as a whole) or by = element (each element in turn).");
       by_element = (value == "element");
     }
-    // the factors reading z, and the one holding its statement
-    std::vector<double> latent_factors, own_factors;
+    // the factors reading z (its own density, from its statements: B4a)
+    std::vector<double> latent_factors;
     std::vector<size_t> index_numbers;
     {
       size_t total = this->factor_entries.size();
@@ -9668,17 +9698,15 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           index_numbers.push_back(n);
         }
       }
-      if (!this->factor_numbers.count("model_prior"))
-        this->error(call, who + ": " + z + " has no distribution in the model statements (" + z + " ~ …).");
-      own_factors.push_back(double(this->factor_numbers.at("model_prior")));
     }
-    std::string simulator = this->latent_simulator(call, z, who);
+    // (B4b) by = block: z's statements may read z (e.g. an AR(1) latent)
+    std::string simulator = this->latent_simulator(call, z, who, !by_element);
     RecipeValue settings = RecipeValue::list();
     settings.push_back(RecipeValue(z), "variable");
     settings.push_back(RecipeValue(points), "points");
     settings.push_back(RecipeValue(by_element), "by_element");
     settings.push_back(RecipeValue(latent_factors), "latent_factors");
-    settings.push_back(RecipeValue(own_factors), "own_factors");
+    settings.push_back(this->latent_own_log(z), "own_log");
     settings.push_back(this->placeholder(simulator, "simulate_prior_given"), "simulate");
     Move move;
     move.name = name;
@@ -9846,8 +9874,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         this->error(parts.positional[0], who + ": no term reading " + x + " reads " + e + ".");
       bridges = double(schedule.size() - 2);
     }
-    // the factors reading x, and the one holding its statement (as conditional_is)
-    std::vector<double> latent_factors, own_factors;
+    // the factors reading x (as conditional_is). (B4c) The sampler anneals
+    // them all with power t and x's own density (from its statements) with
+    // power 1 - t, so that its first target is x's distribution given the
+    // rest, from which its first generation is drawn, even when another
+    // statement reads x. With sequence = parameter(…) the sequence's factors
+    // change and the rest stays whole, so another statement reading x would
+    // be in the first target: refused there.
+    std::vector<double> latent_factors;
     std::vector<size_t> index_numbers;
     for (size_t n = 1; n <= this->factor_entries.size(); ++n)
     {
@@ -9858,16 +9892,40 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         index_numbers.push_back(n);
       }
     }
-    if (!this->factor_numbers.count("model_prior"))
-      this->error(call, who + ": " + x + " has no distribution in the model statements (" + x + " ~ …).");
-    own_factors.push_back(double(this->factor_numbers.at("model_prior")));
-    std::string simulator = this->latent_simulator(call, x, who);
+    if (!sequence_variable.empty())
+      for (const ModelStatement &st : this->model_statements)
+      {
+        if ((st.variable == x) || st.observed || (st.op != "~"))
+          continue;
+        std::set<std::string> found;
+        this->read_parameters(st.value, found);
+        for (size_t i = 0; i < st.indices.size(); ++i)
+          this->read_parameters(st.indices[i], found);
+        for (const ModelLoop &loop : st.loops)
+          found.erase(loop.index);
+        if (found.count(x))
+          this->error(call, who + ": the distribution of " + st.variable + " reads " + x + "; with sequence = parameter(…) the "
+                            "sampler's first target keeps it whole while its first generation is drawn from " + x +
+                            "'s distribution alone. Use bridges = K or sequence = annealing([…]).");
+      }
+    // (its statements may read x: the sampler moves x as a whole)
+    std::string simulator = this->latent_simulator(call, x, who, true);
     RecipeValue settings = RecipeValue::list();
     settings.push_back(RecipeValue(x), "variable");
     settings.push_back(RecipeValue(true), "model_variable");
     settings.push_back(RecipeValue(particles), "particles");
     settings.push_back(RecipeValue(latent_factors), "latent_factors");
-    settings.push_back(RecipeValue(own_factors), "own_factors");
+    // (B4c) x's own log density, the factor appended to the model's (conditional_own)
+    {
+      const std::string sum = "ilike_latent_log_own_sum_" + x;
+      if (!this->latent_own_sums.count(x))
+      {
+        this->deferred_function_code += "double " + sum + "(const Parameters &parameters)\n{\n  return arma::accu(ilike_latent_log_own_" +
+                                        x + "(parameters));\n}\n\n";
+        this->latent_own_sums.insert(x);
+      }
+      settings.push_back(this->placeholder(sum, "evaluate_log_prior"), "log_own");
+    }
     settings.push_back(this->placeholder(simulator, "simulate_prior_given"), "simulate");
     // (CS2b-3) waste_free = M: M chains of N/M states each generation, one
     // kernel iteration per state (Dau & Chopin's waste-free SMC, run conditionally)
@@ -11084,6 +11142,26 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // are appended after the model's, in this order, both in the model and in
     // each jump's path (so the factors are numbered alike in both)
     RecipeValue jump_paths = RecipeValue::list();
+    // (dev/algorithms/conditional-smc.md B4c) and each conditional_smc(u) on
+    // u in the model: u's own density, appended after the jumps' factors
+    RecipeValue conditional_own = RecipeValue::list();
+    std::set<std::string> conditional_own_variables;
+    for (const Move *m : ordered)
+    {
+      if (m->entry.is_list() && m->entry.contains("conditional_smc") && m->entry["conditional_smc"].contains("log_own"))
+      {
+        const RecipeValue &settings = m->entry["conditional_smc"];
+        const std::string u = settings["variable"].as_string();
+        if (!conditional_own_variables.count(u))
+        {
+          conditional_own_variables.insert(u);
+          RecipeValue own = RecipeValue::list();
+          own.push_back(RecipeValue(u), "variable");
+          own.push_back(settings["log_own"], "log_own");
+          conditional_own.push_back(own);
+        }
+      }
+    }
     for (const Move *m : ordered)
     {
       order.push_back(m->code);
@@ -11114,6 +11192,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     algorithm.push_back(order.empty() ? RecipeValue() : RecipeValue(order), "order_of_mcmc");
     if (jump_paths.size() > 0)
       algorithm.push_back(jump_paths, "jump_paths");
+    if (conditional_own.size() > 0)
+      algorithm.push_back(conditional_own, "conditional_own");
     for (const auto &kv : by_kind)
       algorithm.push_back(kv.second, kv.first);
     if (is_proposals.size() > 0)

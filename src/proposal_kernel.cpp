@@ -14,6 +14,12 @@
 
 namespace ilike
 {
+
+void repoint_proposal_parameters(ProposalKernel* kernel, const Parameters* from, Parameters* to)
+{
+  if ((kernel != NULL) && (from != NULL) && (kernel->get_proposal_parameters() == from))
+    kernel->set_proposal_parameters(to);
+}
 int ProposalKernel::instance_counter = 0;
 
 ProposalKernel::ProposalKernel()

@@ -80,6 +80,9 @@ public:
   
   double subsample_evaluate(const Particle &input) const;
 
+  // (C2) its proposal pointed at `to` where it pointed at `from` (a copied SMC's own parameters)
+  void repoint_proposal_parameters(const Parameters* from, Parameters* to);
+
   // (CS2) one draw of the proposal's variables (the state's names)
   Parameters simulate_parameters(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters) const;
 

@@ -1,6 +1,7 @@
 #include <numeric>
 #include <algorithm>
 #include "smc_mcmc_move.h"
+#include "estimate_replay.h"
 #include "symmetric_scan_mcmc.h"
 #include "single_point_move_output.h"
 #include "adaptive_iterations_mcmc_termination.h"
@@ -732,7 +733,8 @@ void SMCMCMCMove::link_kernel(const std::vector<const MCMC*> &moves)
   this->take_proposals(transform);
 }
 
-std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, const std::string &variable)
+std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, const std::string &variable,
+                                                         const Particle* chain, const std::vector<size_t> &estimated)
 {
   // a fixed schedule: generation 0 at its first point, generation g (g >= 1)
   // made by the moves at its point g (after reweighting to it); the last
@@ -748,7 +750,13 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
     Rcpp::stop("A conditional run's reference: the point has no variable " + variable + ".");
   std::vector<Parameters> reference(G);
   reference[G - 1][variable] = *last;
-  if (G == 1)
+  if (!estimated.empty() && (chain == NULL))
+    Rcpp::stop("A conditional run with estimated factors needs the chain's particle.");
+  if (!estimated.empty() && (this->waste_free_chains > 0))
+    Rcpp::stop("conditional_smc(" + variable + ", …, waste_free = M): with a factor reading " + variable + " that is an estimate, "
+               "waste-free chains are not available yet; leave waste_free out.");
+  std::vector<Particle> estimates(estimated.empty() ? 0 : G);
+  if ((G == 1) && estimated.empty())
     return reference;
   // (A2) the reference's random numbers: a block of seeds of its own, as the
   // workers take one per use. The run that follows starts from given points,
@@ -763,6 +771,23 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
   Particle particle(end, this->factors.get(), &this->proposals_to_transform_for, &this->proposals_to_find_gradient_for,
                     Parameters(), this->sequencer.schedule_parameters);
   const double saved = this->sequencer.last_value();
+  // (C2) the last point's estimates: the chain's own, drawn again here from
+  // their seeds (the same random numbers), not new ones
+  if (!estimated.empty())
+  {
+    this->sequencer.set_last_value(schedule[G - 1]);
+    for (size_t f : estimated)
+      replay_factor(particle, *chain, f, "conditional_smc(" + variable + ", …)");
+    particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+    particle.evaluate_likelihoods(this->index.get());
+    estimates[G - 1] = particle;
+    if (G == 1)
+    {
+      this->sequencer.set_last_value(saved);
+      this->set_reference_estimates(estimates, estimated);
+      return reference;
+    }
+  }
   // (CS2b-3) waste-free chains (M chains of P states): each generation's
   // reference is a chain, the reference point at a uniform position p of
   // chain 0 and the states before it a backward chain of p kernel steps
@@ -806,8 +831,12 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
       particle = moved->back();
     }
     reference[g - 1][variable] = static_cast<const Parameters&>(particle.parameters)[variable];
+    if (!estimated.empty())
+      estimates[g - 1] = particle;
   }
   this->sequencer.set_last_value(saved);
+  if (!estimated.empty())
+    this->set_reference_estimates(estimates, estimated);
   return reference;
 }
 
@@ -820,7 +849,8 @@ struct ClearReference
 };
 }
 
-arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, const std::string &variable)
+arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, const std::string &variable,
+                                              const Particle* chain, const std::vector<size_t> &estimated, Particle* chosen)
 {
   if (points.empty())
     Rcpp::stop("A conditional run needs its first generation.");
@@ -828,9 +858,10 @@ arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, c
   this->set_initial_particles(points, true);
   this->setup(Parameters());
   this->initialised = true;
-  std::vector<Parameters> reference = this->reference_backwards(points[0], variable);
+  std::vector<Parameters> reference = this->reference_backwards(points[0], variable, chain, estimated);
   this->initial_particles[0].overwrite_variable(variable, static_cast<const Parameters&>(reference[0])[variable]);
   this->set_reference(reference);
+  // (set_reference keeps the estimates reference_backwards set; clear_reference, at the end, clears both)
   std::unique_ptr<SMCOutput> output;
   {
     ClearReference guard{this};
@@ -846,6 +877,12 @@ arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, c
   const size_t k = LatentCandidates::draw_from(*this->rng, arma::rowvec(last.normalised_log_weights.t()));
   // (CS2b-3: a generation made by waste-free chains may be kept flat)
   const Parameters point = this->point_of(last, k);
+  if (chosen != NULL)
+  {
+    if (last.is_flat())
+      Rcpp::stop("A conditional run with estimated factors: its last generation was kept flat, without the points' estimates.");
+    *chosen = last[k]->back();
+  }
   return point[variable];
 }
 

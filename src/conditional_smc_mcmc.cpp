@@ -291,7 +291,11 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
 Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, const Particle &particle) const
 {
   const std::string who = "conditional_smc(" + this->variable + ", …)";
-  this->candidates.refuse_estimates(particle);
+  // (dev/algorithms/conditional-smc.md C2) factors reading u that are
+  // estimates: each point of the sampler carries its own estimate (the same
+  // random numbers), from the chain's into the reference and from the chosen
+  // point back into the chain, drawn again from their seeds
+  const std::vector<size_t> estimated = this->candidates.estimated_factors(particle);
   if (!this->sampler.path)
     Rcpp::stop(who + ": the move's sampler was not built.");
   const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
@@ -302,7 +306,11 @@ Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, 
   std::vector<arma::mat> starts = this->candidates.draw(rng, particle.parameters, *current);
   if (starts.size() != this->particles)
     Rcpp::stop(who + ": " + std::to_string(starts.size()) + " starting points for " + std::to_string(this->particles) + " particles.");
-  arma::mat chosen = this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning);
+  Particle chosen_particle;
+  arma::mat chosen = estimated.empty()
+    ? this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning)
+    : this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning,
+                                            &particle, estimated, &chosen_particle);
   if ((chosen.n_rows != current->n_rows) || (chosen.n_cols != current->n_cols))
     Rcpp::stop(who + ": the sampler's point of " + this->variable + " has another size than " + this->variable + ".");
   if (arma::approx_equal(chosen, *current, "absdiff", 0.0))
@@ -312,7 +320,10 @@ Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, 
     return same;
   }
   Particle moved = particle;
-  this->candidates.install_whole(moved, chosen);
+  if (estimated.empty())
+    this->candidates.install_whole(moved, chosen);
+  else
+    this->candidates.install_whole_with_estimates(moved, chosen, chosen_particle, estimated);
   moved.set_acceptance(this->proposal.get(), true);
   this->refresh_cut_factors(moved);
   return moved;

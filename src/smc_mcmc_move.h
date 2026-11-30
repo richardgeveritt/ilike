@@ -355,12 +355,22 @@ public:
   // the point after it (for a reversible kernel K_t the backward kernel of
   // the extended target, the time reversal of K_t, is K_t itself). One entry
   // per generation, holding `variable`.
-  std::vector<Parameters> reference_backwards(const Parameters &end, const std::string &variable);
+  // (C2) estimated: factors whose outputs are estimates; their outputs at
+  // end are the chain particle's (chain), replayed from its seeds, and each
+  // reference point keeps its own (set_reference_estimates)
+  std::vector<Parameters> reference_backwards(const Parameters &end, const std::string &variable,
+                                              const Particle* chain = NULL,
+                                              const std::vector<size_t> &estimated = std::vector<size_t>());
   // the run from the given first generation (points; points[0] the point of
   // the last generation the reference ends at, replaced by the reference's
   // first point), conditionally on that reference; returns `variable` at the
-  // last generation's point drawn by the final weights
-  arma::mat run_conditionally_from(std::vector<Parameters> &points, const std::string &variable);
+  // last generation's point drawn by the final weights. (C2) With estimated
+  // factors: chain, the chain's particle (its estimates start the
+  // reference), and chosen, given the chosen particle (with its estimates)
+  arma::mat run_conditionally_from(std::vector<Parameters> &points, const std::string &variable,
+                                   const Particle* chain = NULL,
+                                   const std::vector<size_t> &estimated = std::vector<size_t>(),
+                                   Particle* chosen = NULL);
   // (dev/efficiency.md W3) the variables of point i of a generation, rich or
   // flat (a waste-free run's last generation may be kept flat)
   Parameters point_of(const Particles &generation, size_t i) const;

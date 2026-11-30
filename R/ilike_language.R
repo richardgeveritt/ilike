@@ -44,6 +44,8 @@ internal_roles <- list(
   involution_gradient = c("arma::mat", "const std::string &variable, const Parameters &parameters, const Data &data"),
   # the prior of a variable integrated out, given the outer parameters (dev/plan.md 3.21, step (b))
   simulate_prior_given = c("Parameters", "RandomNumberGenerator &rng, const Parameters &ilike_given"),
+  # a latent's own log density given the other parameters, element by element (dev/algorithms/conditional-smc.md B4a)
+  latent_log_own = c("arma::mat", "const Parameters &parameters"),
   # a birth-death move's new entries, and their log density (dev/plan.md 3.22 U6)
   birth_simulate = c("Parameters", "RandomNumberGenerator &rng, const Parameters &parameters"),
   birth_log = c("double", "const Parameters &ilike_values, const Parameters &parameters"),

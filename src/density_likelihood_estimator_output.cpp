@@ -96,13 +96,17 @@ void DensityLikelihoodEstimatorOutput::make_copy(const DensityLikelihoodEstimato
 
 void DensityLikelihoodEstimatorOutput::simulate()
 {
+  this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->the_worker->simulate(this);
+  this->end_draw(this->estimator->get_seed_pointer());
 }
 
 void DensityLikelihoodEstimatorOutput::simulate(const Parameters &conditioned_on_parameters)
 {
+  this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->the_worker->simulate(this,
                                         conditioned_on_parameters);
+  this->end_draw(this->estimator->get_seed_pointer());
 }
 
 void DensityLikelihoodEstimatorOutput::evaluate_smcfixed_part(const Parameters &parameters)

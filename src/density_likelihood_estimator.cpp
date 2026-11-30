@@ -115,6 +115,8 @@ void DensityLikelihoodEstimator::make_copy(const DensityLikelihoodEstimator &ano
     this->proposal.reset(another.proposal->independent_proposal_kernel_duplicate());
   else
     this->proposal.reset();
+  // (C2) pointed at this copy's parameters, not the original's
+  repoint_proposal_parameters(this->proposal.get(), &another.algorithm_parameters, &this->algorithm_parameters);
   
   if (another.subsample_proposal!=NULL)
     this->subsample_proposal.reset(another.subsample_proposal->independent_proposal_kernel_duplicate());

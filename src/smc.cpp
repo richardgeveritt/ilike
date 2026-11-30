@@ -1,5 +1,8 @@
 #include "latent_candidates.h"
 #include "smc.h"
+#include "vector_factor_variables.h"
+#include "parameter_particle_simulator.h"
+#include "likelihood_estimator_output.h"
 #include "particle_filter.h"
 #include "progress_reporter.h"
 #include <mutex>
@@ -179,6 +182,12 @@ void SMC::make_copy(const SMC &another)
     this->particle_simulator.reset(another.particle_simulator->duplicate());
   else
     this->particle_simulator.reset();
+  // (C2, bug found 2026-11-30) the copied proposal read the original's
+  // parameters (the constructors point it at algorithm_parameters): a copy
+  // outliving the original (a conditional sampler's integrated factor) read
+  // freed memory
+  if (ParameterParticleSimulator* simulator = dynamic_cast<ParameterParticleSimulator*>(this->particle_simulator.get()))
+    simulator->repoint_proposal_parameters(&another.algorithm_parameters, &this->algorithm_parameters);
 
   this->sequencer = another.sequencer;
   // B29: the copy's worker and sequencer work for the copy, and its schedule
@@ -436,6 +445,7 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
 
     RandomNumberGenerator first_stream(*worker->get_rng());
     first_stream.seed(worker->get_seed());
+    current_state->drawn_chunk_size = B; // (C2: a replay of this estimate uses the same chunks, hence the same streams)
     std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
 
     auto seed_bookkeeping = [&]()
@@ -1027,6 +1037,19 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
   const Parameters &values = this->reference[t];
   for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
     particle.parameters.overwrite_variable(i->first, *i->second.first);
+  // (C2) the reference point's own estimates (its outputs of the estimated
+  // factors, copies: the outputs belong to this run's factors)
+  if (!this->reference_estimated_factors.empty())
+  {
+    if (t >= this->reference_estimates.size())
+      Rcpp::stop("A conditional SMC run's reference has no estimates for generation " + std::to_string(t + 1) + ".");
+    VectorFactorVariables* to = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
+    const VectorFactorVariables* from = dynamic_cast<const VectorFactorVariables*>(this->reference_estimates[t].factor_variables.get());
+    if ((to == NULL) || (from == NULL))
+      Rcpp::stop("A conditional SMC run with estimated factors needs the factors as a list of outputs.");
+    for (size_t f : this->reference_estimated_factors)
+      to->put_back_output(f, std::unique_ptr<LikelihoodEstimatorOutput>(from->get_output(f)->duplicate()));
+  }
   if (initial && !this->run_started_from_given && this->proposal_is_evaluated)
     particle.previous_target_evaluated = this->particle_simulator->evaluate(particle);
   particle.current_proposal_store.clear();

@@ -41,12 +41,12 @@ class AveragedLatentStep : public RatioStep
 {
 public:
 
-  // latent_factors: the factors reading z; own_factors: the factor(s)
-  // holding z's statement (0-based); simulate: z drawn from its own
-  // distribution given the other parameters
+  // latent_factors: the factors reading z (0-based); own_log: z's own log
+  // density given the other parameters, element by element (B4a); simulate:
+  // z drawn from its own distribution given the other parameters
   AveragedLatentStep(const std::string &variable_in, size_t points_in, bool refresh_in,
                      SimulateIndependentProposalPtr simulate_in,
-                     const std::vector<size_t> &latent_factors_in, const std::vector<size_t> &own_factors_in);
+                     const std::vector<size_t> &latent_factors_in, GetMatrixPtr own_log_in);
   AveragedLatentStep(const AveragedLatentStep &another);
   virtual ~AveragedLatentStep();
   RatioStep* duplicate() const;

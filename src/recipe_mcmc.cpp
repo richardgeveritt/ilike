@@ -709,12 +709,12 @@ static RatioStep* read_averaged_step(const RecipeValue &averaged)
     return new AveragedPathStep(averaged["variable"].as_string(), size_t(averaged["path_factor"].as_double()) - 1,
                                 size_t(averaged["points"].as_double()), averaged["refresh"].as_bool(),
                                 averaged.contains("paths") ? size_t(averaged["paths"].as_double()) : size_t(0));
-  std::vector<double> latent = averaged["latent_factors"], own = averaged["own_factors"];
-  std::vector<size_t> latent_factors, own_factors;
+  std::vector<double> latent = averaged["latent_factors"];
+  std::vector<size_t> latent_factors;
   for (double f : latent) latent_factors.push_back(size_t(f) - 1);
-  for (double f : own) own_factors.push_back(size_t(f) - 1);
   return new AveragedLatentStep(averaged["variable"].as_string(), size_t(averaged["points"].as_double()), averaged["refresh"].as_bool(),
-                                averaged["simulate"].function_pointer<SimulateIndependentProposalPtr>(), latent_factors, own_factors);
+                                averaged["simulate"].function_pointer<SimulateIndependentProposalPtr>(), latent_factors,
+                                averaged["own_log"].function_pointer<GetMatrixPtr>());
 }
 
 // (dev/plan.md 3.22 U1) the fields of an exchange move: one entry per
@@ -958,18 +958,25 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
         if (settings.contains("model_variable") && settings["model_variable"].as_bool()) {
           // (CS2b-4) the variable in the model: a conditional sampler from
           // its statement to its full conditional, made backwards from it
-          std::vector<double> latent = settings["latent_factors"], own = settings["own_factors"];
-          std::vector<size_t> latent_factors, own_factors;
-          std::vector<double> annealed_factors;
+          // (B4c) every factor reading u annealed with power t (u's own
+          // density, appended to the model's factors, has power 1 - t)
+          std::vector<double> latent = settings["latent_factors"];
+          std::vector<size_t> latent_factors;
+          std::vector<double> annealed_factors = latent;
           for (double f : latent) latent_factors.push_back(size_t(f) - 1);
-          for (double f : own) own_factors.push_back(size_t(f) - 1);
-          for (double f : latent)
-            if (std::find(own.begin(), own.end(), f) == own.end())
-              annealed_factors.push_back(f);
+          {
+            bool appended_own = false;
+            if (model.contains("conditional_own") && !model["conditional_own"].is_null())
+              for (size_t j = 0; j < model["conditional_own"].size(); ++j)
+                if (model["conditional_own"][j]["variable"].as_string() == variable)
+                  appended_own = true;
+            if (!appended_own)
+              stop("conditional_smc(" + variable + ", …): the model's factors lack " + variable + "'s own density (compile the file with ilike::compile).");
+          }
           const size_t particles = size_t(settings["particles"].as_double());
           LatentCandidates candidates(variable, "conditional_smc(" + variable + ", …)", particles,
                                       settings["simulate"].function_pointer<SimulateIndependentProposalPtr>(),
-                                      latent_factors, own_factors);
+                                      latent_factors, NULL);
           if (!info.contains("conditional_path"))
             stop("conditional_smc(" + variable + ", …): the sampler's kernel was not prepared (compile the file with ilike::compile).");
           RecipeValue path = info["conditional_path"];
@@ -995,7 +1002,8 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
                                                      path["inner"], annealed_factors, particles,
                                                      schedule.empty() ? bridges + 1 : schedule.size() - 1,
                                                      size_t(path["sweeps"].as_double()), sequence_variable, schedule,
-                                                     settings.contains("waste_free") ? size_t(settings["waste_free"].as_double()) : 0);
+                                                     settings.contains("waste_free") ? size_t(settings["waste_free"].as_double()) : 0,
+                                                     conditional_power_variable(variable));
           std::vector<size_t> kernel_positions;
           for (double position : static_cast<std::vector<double>>(path["kernel"]))
             kernel_positions.push_back(size_t(position));
@@ -1032,14 +1040,13 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
         // sampling on a latent variable: Gibbs GIMH's x-step, always accepted
         RecipeValue info = model["mh_proposal"][simulate_mh_proposal_index];
         RecipeValue settings = info["conditional_is"];
-        std::vector<double> latent = settings["latent_factors"], own = settings["own_factors"];
-        std::vector<size_t> latent_factors, own_factors;
+        std::vector<double> latent = settings["latent_factors"];
+        std::vector<size_t> latent_factors;
         for (double f : latent) latent_factors.push_back(size_t(f) - 1);
-        for (double f : own) own_factors.push_back(size_t(f) - 1);
         const std::string u = settings["variable"].as_string();
         LatentCandidates candidates(u, "conditional_is(" + u + ", …)", size_t(settings["points"].as_double()),
                                     settings["simulate"].function_pointer<SimulateIndependentProposalPtr>(),
-                                    latent_factors, own_factors);
+                                    latent_factors, settings["own_log"].function_pointer<GetMatrixPtr>());
         const bool by_element = settings["by_element"].as_bool();
         InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
         if (several)

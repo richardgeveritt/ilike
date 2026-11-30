@@ -70,6 +70,13 @@ public:
   
   void print(std::ostream &os) const;
   
+  // (C2) its value at parameters from the inner estimate as it is (the
+  // power there times the inner log estimate; the inner output not evaluated)
+  void reweight_from_inner(const Parameters &parameters);
+  // (C2) the output raised to the power, and replacing it (owned)
+  LikelihoodEstimatorOutput* get_inner_output() const { return this->estimator_output.get(); }
+  void set_inner_output(LikelihoodEstimatorOutput* output) { this->estimator_output.reset(output); }
+
 protected:
   
   // Stored in ModelAndAlgorithm.

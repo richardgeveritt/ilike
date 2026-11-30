@@ -251,7 +251,10 @@ std::vector<std::string> split_path_names(const std::string &joined);
 
 SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &inner, const std::vector<double> &path_factors, size_t steps, size_t sweeps, const std::vector<double> &schedule = std::vector<double>());
 // (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, …) with u in the model: its sampler, the general engine on the model
-SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &inner, const std::vector<double> &annealed_factors, size_t particles, size_t steps, size_t sweeps, const std::string &sequence_variable = std::string(), const std::vector<double> &schedule = std::vector<double>(), size_t waste_free = 0);
+SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &inner, const std::vector<double> &annealed_factors, size_t particles, size_t steps, size_t sweeps, const std::string &sequence_variable = std::string(), const std::vector<double> &schedule = std::vector<double>(), size_t waste_free = 0, const std::string &power_variable = "ilike_conditional_t");
+// (dev/algorithms/conditional-smc.md B4c) the power variable of conditional_smc(u)'s sampler: u's own
+// density, appended to the model's factors, has power 1 - t in it (0 where t is absent: not evaluated)
+std::string conditional_power_variable(const std::string &u);
 SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const std::string &x, const std::string &mode, size_t particles, size_t steps, size_t sweeps, double resampling, size_t waste_free, bool symmetric = false);
 
 #endif

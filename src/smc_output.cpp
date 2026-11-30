@@ -136,6 +136,8 @@ static void relink_previous_selves(std::deque<Particles> &copied, const std::deq
 void SMCOutput::make_copy(const SMCOutput &another)
 {
   this->pending = another.pending;
+  this->estimate_complete = another.estimate_complete;
+  this->drawn_chunk_size = another.drawn_chunk_size;
   this->cn_normals = another.cn_normals;
   this->cn_resampling = another.cn_resampling;
   this->cn_move_pending = another.cn_move_pending;
@@ -192,7 +194,10 @@ void SMCOutput::simulate(const Parameters &given_parameters)
 {
   Parameters visible_storage;
   const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
+  this->estimate_complete = false;
+  this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->simulate_smc(this, parameters);
+  this->end_draw(this->estimator->get_seed_pointer());
 }
 
 // (dev/plan.md 3.21) a proposed particle's run, deferred to evaluation when
@@ -308,7 +313,10 @@ void SMCOutput::run_if_pending(const Parameters &given_parameters)
   if (!this->pending)
     return;
   this->pending = false;
+  this->estimate_complete = false;
+  this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->simulate_smc(this, parameters);
+  this->end_draw(this->estimator->get_seed_pointer());
 }
 
 double SMCOutput::evaluate_with_threshold(const Parameters &given_parameters, double threshold, bool &below)
@@ -319,11 +327,17 @@ double SMCOutput::evaluate_with_threshold(const Parameters &given_parameters, do
   if (!this->pending)
     return this->evaluate(parameters);
   this->pending = false;
-  return this->estimator->run_with_threshold(this, parameters, threshold, below);
+  this->estimate_complete = false;
+  this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
+  const double value = this->estimator->run_with_threshold(this, parameters, threshold, below);
+  this->end_draw(this->estimator->get_seed_pointer());
+  return value;
 }
 
 void SMCOutput::evaluate_smcfixed_part(const Parameters &given_parameters)
 {
+  if (this->estimate_complete)
+    return;
   Parameters visible_storage;
   const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->run_if_pending(parameters);
@@ -339,6 +353,8 @@ void SMCOutput::evaluate_smcfixed_part(const Parameters &given_parameters)
 
 void SMCOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &given_parameters)
 {
+  if (this->estimate_complete)
+    return;
   Parameters visible_storage;
   const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->run_if_pending(parameters);

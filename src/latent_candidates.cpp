@@ -7,6 +7,8 @@
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 #include "utils.h"
+#include "estimate_replay.h"
+#include "importance_sampler.h"
 
 namespace ilike
 {
@@ -17,16 +19,27 @@ LatentCandidates::LatentCandidates()
 
 LatentCandidates::LatentCandidates(const std::string &variable_in, const std::string &who_in, size_t points_in,
                                    SimulateIndependentProposalPtr simulate_in,
-                                   const std::vector<size_t> &latent_factors_in, const std::vector<size_t> &own_factors_in)
+                                   const std::vector<size_t> &latent_factors_in, GetMatrixPtr own_log_in)
 {
   this->variable = variable_in;
   this->who = who_in;
   this->points = points_in;
   this->simulate = simulate_in;
   this->latent_factors = latent_factors_in;
-  this->own_factors = own_factors_in;
+  this->own_log = own_log_in;
   this->latent_index = std::make_shared<VectorIndex>(latent_factors_in);
-  this->own_index = std::make_shared<VectorIndex>(own_factors_in);
+}
+
+arma::mat LatentCandidates::own_at(const Parameters &parameters, const arma::mat &value) const
+{
+  if (this->own_log == NULL)
+    Rcpp::stop(this->who + ": the own density of " + this->variable + " is not available.");
+  Parameters at = parameters;
+  at.overwrite_variable(this->variable, value);
+  arma::mat out = this->own_log(at);
+  if ((out.n_rows != value.n_rows) || (out.n_cols != value.n_cols))
+    Rcpp::stop(this->who + ": the own density of " + this->variable + " does not have its size.");
+  return out;
 }
 
 std::vector<std::string> LatentCandidates::split_names(const std::string &joined)
@@ -117,7 +130,12 @@ void LatentCandidates::element_changes(Particle &particle, const std::vector<arm
   }
   arma::mat &x = particle.parameters[this->variable];
   const double base_full = particle.get_cached_likelihoods(this->latent_index.get());
-  const double base_own = particle.get_cached_likelihoods(this->own_index.get());
+  // z's own density at z and at each candidate, element by element (its
+  // elements are independent given the rest: element t's term reads only z_t)
+  const arma::mat own_base = this->own_at(particle.parameters, x);
+  std::vector<arma::mat> own_candidates(candidates.size());
+  for (size_t i = 1; i < candidates.size(); ++i)
+    own_candidates[i] = this->own_at(particle.parameters, candidates[i]);
   for (size_t f : this->latent_factors)
   {
     LikelihoodEstimatorOutput* output = factor_variables->get_output(f);
@@ -146,7 +164,8 @@ void LatentCandidates::element_changes(Particle &particle, const std::vector<arm
         changed.push_back(output);
       }
       full(t, i) = particle.get_cached_likelihoods(this->latent_index.get()) - base_full;
-      own(t, i) = particle.get_cached_likelihoods(this->own_index.get()) - base_own;
+      const double change = own_candidates[i](row, column) - own_base(row, column);
+      own(t, i) = std::isfinite(change) ? change : arma::datum::inf;
       for (auto c = changed.rbegin(); c != changed.rend(); ++c)
         (*c)->undo_in_place();
     }
@@ -171,15 +190,15 @@ arma::rowvec LatentCandidates::block_log_weights(const Particle &particle, const
   if (M < 2)
     return log_weights;
   const double base_full = particle.get_cached_likelihoods(this->latent_index.get());
-  const double base_own = particle.get_cached_likelihoods(this->own_index.get());
+  const double base_own = arma::accu(this->own_at(particle.parameters, candidates[0]));
   Particle trial = particle;
   for (size_t i = 1; i < M; ++i)
   {
     trial.parameters.overwrite_variable(this->variable, candidates[i]);
     const double full = trial.evaluate_likelihoods(this->latent_index.get());
-    const double own = trial.get_cached_likelihoods(this->own_index.get());
+    const double own = arma::accu(this->own_at(particle.parameters, candidates[i]));
     const double w = (full - base_full) - (own - base_own);
-    log_weights(i) = std::isnan(w) ? -arma::datum::inf : w;
+    log_weights(i) = (std::isnan(w) || !std::isfinite(own - base_own)) ? -arma::datum::inf : w;
   }
   return log_weights;
 }
@@ -205,6 +224,46 @@ void LatentCandidates::refuse_estimates(const Particle &particle) const
       Rcpp::stop(this->who + ": factor " + std::to_string(f + 1) + ", which reads " + this->variable +
                  ", is an estimate (e.g. a particle filter or a synthetic likelihood); the candidates' weights need its exact value.");
   }
+}
+
+std::vector<size_t> LatentCandidates::estimated_factors(const Particle &particle) const
+{
+  std::vector<size_t> estimated;
+  if (particle.factor_variables == NULL)
+    return estimated;
+  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(particle.factor_variables->get_factors());
+  if (factors == NULL)
+    return estimated;
+  for (size_t f : this->latent_factors)
+  {
+    LikelihoodEstimator* outer = factors->get_likelihood_estimator(f);
+    if ((outer == NULL) || !outer->is_estimate())
+      continue;
+    LikelihoodEstimator* estimator = estimator_of(outer);
+    const std::string named = this->who + ": factor " + std::to_string(f + 1) + ", which reads " + this->variable + ", ";
+    if (estimator->may_be_negative())
+      Rcpp::stop(named + "is an estimate that may be negative; the move needs non-negative estimates.");
+    // (C2: the kinds checked so far. Each kind's output must keep its
+    // estimate when evaluated again in the sampler (SMCOutput::
+    // estimate_complete, for an importance sampler's finished run); particle
+    // filters, inner SMC samplers and synthetic likelihoods are not checked
+    // yet)
+    if (dynamic_cast<const ImportanceSampler*>(estimator) == NULL)
+      Rcpp::stop(named + "is an estimate of a kind the move does not take yet: it takes estimates by importance sampling "
+                 "(integrate … with is(…)); particle filters, inner SMC samplers and synthetic likelihoods are planned.");
+    estimated.push_back(f);
+  }
+  return estimated;
+}
+
+void LatentCandidates::install_whole_with_estimates(Particle &particle, const arma::mat &value, const Particle &source,
+                                                    const std::vector<size_t> &estimated) const
+{
+  particle.parameters.overwrite_variable(this->variable, value);
+  for (size_t f : estimated)
+    replay_factor(particle, source, f, this->who);
+  particle.evaluate_likelihoods(this->latent_index.get());
+  remake_stores(particle);
 }
 
 size_t LatentCandidates::draw_from(RandomNumberGenerator &rng, const arma::rowvec &log_weights)

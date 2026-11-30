@@ -231,7 +231,8 @@ double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
 }
 
 arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameters &state, const std::string &variable,
-                                     const std::vector<arma::mat> &starts, const ParticleTuning* tuning) const
+                                     const std::vector<arma::mat> &starts, const ParticleTuning* tuning,
+                                     const Particle* chain, const std::vector<size_t> &estimated, Particle* chosen_particle) const
 {
   if (this->smc == NULL)
     Rcpp::stop("conditional_smc(" + variable + ", …): the move's sampler was not built.");
@@ -250,6 +251,16 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
   // and the SMC's own parameters do not have them; where they do (the model's
   // fixed values), the SMC's own are merged over these, with the same values
   const std::string &sequenced = run_smc->schedule_variable();
+  // (C2) estimates fixed along the sequence (case a): the sequence is the
+  // move's own powers; a parameter sequence would change the estimated
+  // factor's target with the same random numbers (case b, C3)
+  if (!estimated.empty() && (sequenced.rfind("ilike_conditional_t_", 0) != 0))
+  {
+    run_smc->set_caller_tuning(NULL);
+    Rcpp::stop("conditional_smc(" + variable + ", …, sequence = parameter(" + sequenced + ", …)): with a factor reading " + variable +
+               " that is an estimate, a parameter sequence is not available yet (its estimate would have to be weighted again at each "
+               "value with the same random numbers); use bridges = K or sequence = annealing([…]).");
+  }
   const arma::mat* chain_value = state.find_vector(sequenced);
   if (chain_value != NULL)
   {
@@ -276,7 +287,7 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
     p[variable] = start;
     points.push_back(std::move(p));
   }
-  arma::mat chosen = run_smc->run_conditionally_from(points, variable);
+  arma::mat chosen = run_smc->run_conditionally_from(points, variable, chain, estimated, chosen_particle);
   run_smc->set_caller_tuning(NULL);
   return chosen;
 }

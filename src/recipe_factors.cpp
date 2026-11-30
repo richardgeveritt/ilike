@@ -1372,6 +1372,27 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     }
   }
 
+  // (dev/algorithms/conditional-smc.md B4c) for each conditional_smc(u) on u
+  // in the model: u's own log density given the rest, with power 1 - t, t
+  // its sampler's variable; a factor of the model too, where t is absent and
+  // its power is 0 (not evaluated), so the moves' factor indices include it
+  // and the sampler can run the cycle's own moves
+  if (model.contains("conditional_own") && !model["conditional_own"].is_null()) {
+    const RecipeValue &owns = model["conditional_own"];
+    for (size_t j = 0; j < owns.size(); ++j) {
+      const RecipeValue &own = owns[j];
+      AnnealedLikelihoodEstimator *own_factor = new AnnealedLikelihoodEstimator(
+          rng_in, seed_in, data_in,
+          new ExactLikelihoodEstimator(rng_in, seed_in, data_in, own["log_own"].function_pointer<EvaluateLogDistributionPtr>(), false),
+          jump_start_power, conditional_power_variable(own["variable"].as_string()), false);
+      own_factor->set_skip_at_zero(true);
+      plan.appended_factors.push_back(likelihood_estimators.size());
+      full_index_vector.push_back(likelihood_estimators.size());
+      without_cancelled_index_vector.push_back(likelihood_estimators.size());
+      likelihood_estimators.push_back(own_factor);
+    }
+  }
+
   if (plan.add_proposal_path_factor) {
     plan.appended_factors.push_back(likelihood_estimators.size());
     full_index_vector.push_back(likelihood_estimators.size());
@@ -2472,17 +2493,18 @@ SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data
 // N, bridges = K, kernel = g, sweeps = s) with u in the model: the general
 // engine on the model with N particles, its algorithm the kernel's moves
 // (inner) as a symmetric scan, along an annealing sequence from 0 to 1 at
-// k/(K + 1): the move's factors (annealed_factors, numbered from 1, those
-// reading u less its statement) with power t, the others (u's statement
-// among them) whole. Its runs start from given points (the reference's first
-// point and draws from u's statements), weighted from the first target
-// (set_initial_particles), so the prior is not their proposal.
+// k/(K + 1): the move's factors (annealed_factors, numbered from 1: every
+// factor reading u) with power t, u's own density (a factor appended to the
+// model's, conditional_own) with power 1 - t, the others whole (B4c), so
+// that the first target is u's own distribution given the rest. Its runs
+// start from given points (the reference's first point and draws from u's
+// statements), weighted from the first target (set_initial_particles).
 SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data *data,
                                   const RecipeValue &model, const RecipeValue &model_parameters,
                                   const RecipeValue &inner, const std::vector<double> &annealed_factors,
                                   size_t particles, size_t steps, size_t sweeps,
                                   const std::string &sequence_variable, const std::vector<double> &schedule,
-                                  size_t waste_free)
+                                  size_t waste_free, const std::string &power_variable)
 {
   RecipeValue run_model = model;
   std::vector<std::string> keys = inner.names();
@@ -2499,7 +2521,7 @@ SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data
   // particles hold that path's value fixed
   SMCMCMCMove *smc = sequence_variable.empty()
     ? make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "evidence",
-                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, "ilike_conditional_t",
+                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, power_variable,
                     schedule) // ((B1) the powers given by sequence = annealing([…]); empty: equal steps)
     : make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
                     annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, sequence_variable, schedule);
@@ -2538,6 +2560,11 @@ SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
   engine->keep_data(data_a);
   engine->keep_data(data_b);
   return engine;
+}
+
+std::string conditional_power_variable(const std::string &u)
+{
+  return "ilike_conditional_t_" + u;
 }
 
 // (2026-11-27) the recipe given to make_mcmc, with the positions of the

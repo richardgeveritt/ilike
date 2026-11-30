@@ -15,6 +15,7 @@ namespace ilike
 {
 
 class SMCMCMCMove;
+class Particle;
 class Factors;
 class Index;
 class MCMC;
@@ -76,8 +77,13 @@ public:
   // each of starts (starts[0] the current u, the others drawn from u's
   // statements), its reference made backwards from the current u; returns
   // the new u, the last generation's point drawn by its weights
+  // (C2) estimated: the factors reading the variable that are estimates;
+  // chain: the chain's particle, whose estimates start the reference; chosen:
+  // given the chosen particle, with its estimates (of this sampler's factors)
   arma::mat conditional_state(RandomNumberGenerator &rng, const Parameters &state, const std::string &variable,
-                              const std::vector<arma::mat> &starts, const ParticleTuning* tuning = NULL) const;
+                              const std::vector<arma::mat> &starts, const ParticleTuning* tuning = NULL,
+                              const Particle* chain = NULL, const std::vector<size_t> &estimated = std::vector<size_t>(),
+                              Particle* chosen = NULL) const;
 
   // (A2) the path's moves are these moves of the caller's cycle (an annealed
   // move's kernel), not its own

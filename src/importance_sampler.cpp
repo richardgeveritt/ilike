@@ -741,6 +741,7 @@ namespace ilike
     current_state->set_time_and_reset_start();
 
     current_state->terminate();
+    current_state->estimate_complete = true; // (C2)
   }
 
   MoveOutput *ImportanceSampler::move(RandomNumberGenerator &rng,
@@ -896,7 +897,10 @@ namespace ilike
     // new targets. terminate() would discard every stored particle set when
     // no output is stored.
     if (this->sequencer_limit_is_fixed)
+    {
       current_state->terminate();
+      current_state->estimate_complete = true; // (C2)
+    }
   }
 
   void ImportanceSampler::subsample_simulate_smc(SMCOutput *current_state)
@@ -957,6 +961,7 @@ namespace ilike
     current_state->set_time_and_reset_start();
 
     current_state->terminate();
+    current_state->estimate_complete = true; // (C2)
   }
 
   void ImportanceSampler::subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput *current_state,
@@ -992,7 +997,10 @@ namespace ilike
     // new targets. terminate() would discard every stored particle set when
     // no output is stored.
     if (this->sequencer_limit_is_fixed)
+    {
       current_state->terminate();
+      current_state->estimate_complete = true; // (C2)
+    }
   }
 
   MoveOutput *ImportanceSampler::subsample_move(RandomNumberGenerator &rng,

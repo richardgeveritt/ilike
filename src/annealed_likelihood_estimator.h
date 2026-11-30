@@ -23,6 +23,8 @@ class AnnealedLikelihoodEstimator : public LikelihoodEstimator
   
 public:
   bool is_estimate() const { return (this->estimator != NULL) && this->estimator->is_estimate(); } // (dev/plan.md 3.21 (c3))
+  // (C2) the estimator raised to the power
+  LikelihoodEstimator* get_inner_estimator() const { return this->estimator.get(); }
 
   
   AnnealedLikelihoodEstimator();
