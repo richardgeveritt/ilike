@@ -77,6 +77,13 @@ public:
   // afresh at the point's variables with that target's schedule (the same
   // evaluations a rich generation makes). Its outputs' summary has size 0.
   virtual bool restores_by_evaluating() const { return false; }
+  // (dev/algorithms/conditional-smc.md B2) a variable of the chain that this
+  // factor owns (the path of ssm(…, path = x) or pf(…, path = x), u of
+  // integrate u with is/smc(…, keep = true)) and that has no value at the
+  // start: has_missing says so, draw_missing draws it (an unconditional run
+  // at the parameters and a path from it) and writes it into parameters
+  virtual bool has_missing(const Parameters &parameters) const { return false; }
+  virtual void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) {}
   // (dev/plan.md 3.21) its outputs may defer their draws to their first
   // evaluation (LikelihoodEstimatorOutput::simulation_pending)
   virtual bool defers_simulation() const { return false; }

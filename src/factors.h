@@ -76,6 +76,11 @@ public:
 
   virtual void setup()=0;
   virtual void setup(const Parameters &conditioned_on_parameters)=0;
+
+  // (B2) a variable some factor owns that has no value in parameters, and its
+  // draw (LikelihoodEstimator::has_missing, draw_missing); none by default
+  virtual bool has_missing(const Parameters &parameters) const { return false; }
+  virtual void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) {}
   
 protected:
   

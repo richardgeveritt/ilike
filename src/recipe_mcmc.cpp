@@ -840,9 +840,13 @@ static AnnealedLatentStep* read_annealed_step(const RecipeValue &info, const std
   // (placeholders: the path's SMC is redirected to a stream of the move's own at each run)
   static RandomNumberGenerator placeholder_rng;
   static size_t placeholder_seed = 0;
+  // ((B1) sequence = annealing([…]): the bridges' positions; otherwise equal steps)
+  std::vector<double> schedule;
+  if (annealed.contains("schedule"))
+    schedule = static_cast<std::vector<double>>(annealed["schedule"]);
   SMCPath *path = make_annealed_path(&placeholder_rng, &placeholder_seed, data, model, model_parameters,
                                      annealed["inner"], path_factors, bridges + 1,
-                                     size_t(annealed["sweeps"].as_double()));
+                                     size_t(annealed["sweeps"].as_double()), schedule);
   if (full_index == NULL)
     stop("annealed(…): the index of the model's factors is not available.");
   std::vector<size_t> kernel;
@@ -984,9 +988,12 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
             schedule = static_cast<std::vector<double>>(settings["schedule"]);
             annealed_factors = static_cast<std::vector<double>>(settings["sequence_factors"]);
           }
+          // (B1) sequence = annealing([…]): the powers at the given points
+          if (settings.contains("power_schedule"))
+            schedule = static_cast<std::vector<double>>(settings["power_schedule"]);
           SMCPath *engine = make_conditional_sampler(&placeholder_rng, &placeholder_seed, data, model, model_parameters,
                                                      path["inner"], annealed_factors, particles,
-                                                     sequence_variable.empty() ? bridges + 1 : schedule.size() - 1,
+                                                     schedule.empty() ? bridges + 1 : schedule.size() - 1,
                                                      size_t(path["sweeps"].as_double()), sequence_variable, schedule,
                                                      settings.contains("waste_free") ? size_t(settings["waste_free"].as_double()) : 0);
           std::vector<size_t> kernel_positions;

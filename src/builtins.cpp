@@ -1077,7 +1077,9 @@ static std::vector<Builtin> make_registry()
     // the inner file's state); conditional_smc(x, …) moves it
     b.name = "ssm";
     b.description = "complete-data density of a state-space model whose latent path is a variable";
-    b.arguments = {model(), required("path", T::String, "the variable holding the path (the inner file's state, one row per time)")};
+    b.arguments = {model(), required("path", T::String, "the variable holding the path (the inner file's state, one row per time)"),
+                   // (dev/algorithms/conditional-smc.md B2) the inner file's filter's, if it has one
+                   optional("particles", T::Integer, RecipeValue(), "particles of the filter that draws a first path when the chain starts without one").at_least(1.0)};
     table.push_back(b);
 
     // integrate u with is(points = N) (dev/plan.md 3.21, step (b)): the

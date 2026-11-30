@@ -1,6 +1,7 @@
 #include "complete_data_ssm_factor.h"
 #include "particle_filter.h"
 #include "particle.h"
+#include "smc_output.h"
 
 namespace ilike
 {
@@ -56,6 +57,30 @@ void CompleteDataSSMFactor::make_copy(const CompleteDataSSMFactor &another)
   this->path_variable = another.path_variable;
   this->state_variable = another.state_variable;
   this->state_checked = another.state_checked;
+  this->start_particles = another.start_particles;
+}
+
+void CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const
+{
+  const std::string who = "ssm(inner, path = " + this->path_variable + ")";
+  if (this->start_particles == 0)
+    Rcpp::stop(who + ": " + this->path_variable + " has no value: give it in initial_values, or give the number of particles of "
+               "the filter that draws a first path (ssm(inner, path = " + this->path_variable + ", particles = N), or particles = N "
+               "in the inner file's filter).");
+  Parameters conditioned = this->conditioned_on(parameters);
+  this->check_state_once(conditioned);
+  // the filter as conditional_smc runs it (a copy, every generation kept), unconditionally
+  std::unique_ptr<ParticleFilter> start(static_cast<ParticleFilter*>(this->filter->smc_duplicate()));
+  start->set_number_of_particles(this->start_particles);
+  start->set_compact_stored_output(false);
+  start->set_lag(start->number_of_times() + 1);
+  std::unique_ptr<SMCOutput> run(start->run(conditioned));
+  if (run->number_of_stored_generations() != start->number_of_times())
+    Rcpp::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
+               std::to_string(start->number_of_times()) + ".");
+  run->write_to_file_flag = false;
+  arma::mat path = run->path_matrix(run->select_path(rng, false, conditioned), this->state_variable, who);
+  parameters.overwrite_variable(this->path_variable, path);
 }
 
 std::vector<Parameters> CompleteDataSSMFactor::states_of(const arma::mat &path) const

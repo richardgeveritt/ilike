@@ -5,6 +5,7 @@
 using namespace Rcpp;
 
 #include "factor.h"
+#include "distributions.h"
 
 namespace ilike
 {
@@ -32,6 +33,9 @@ public:
   // (CS2) false when evaluating changes state the factor keeps (it cannot be
   // evaluated from several threads at once)
   virtual bool thread_safe() const { return true; }
+  // (B2) as LikelihoodEstimator::has_missing and draw_missing
+  virtual bool has_missing(const Parameters &parameters) const { return false; }
+  virtual void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const {}
   
   arma::mat evaluate_gradient(const std::string &variable,
                               const Parameters &input) const;

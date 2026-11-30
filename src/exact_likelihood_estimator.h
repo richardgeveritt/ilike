@@ -114,6 +114,20 @@ public:
   bool supports_restore_from_summary() const { return this->smcfixed_flag; }
   // (dev/efficiency.md W5, route F) otherwise kept through the points
   bool restores_by_evaluating() const { return !this->smcfixed_flag; }
+  // (B2) over its likelihood factors (ssm(…, path = x)'s complete-data factor)
+  bool has_missing(const Parameters &parameters) const
+  {
+    for (const auto &factor : this->numerator_likelihood_factors)
+      if (factor->has_missing(parameters))
+        return true;
+    return false;
+  }
+  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+  {
+    for (const auto &factor : this->numerator_likelihood_factors)
+      if (factor->has_missing(parameters))
+        factor->draw_missing(rng, parameters);
+  }
   bool supports_reinitialise() const { return true; }
   // (CS2) unless a factor keeps state while evaluating (ssm(…, path = x)'s filter)
   bool supports_parallel_chunks() const

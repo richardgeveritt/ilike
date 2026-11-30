@@ -2939,6 +2939,37 @@ private:
     return d;
   }
 
+  // (dev/algorithms/conditional-smc.md B1) sequence = annealing([0, b1, …, 1]):
+  // a path's points in place of bridges = K's equal steps, strictly increasing
+  // from 0 to 1, at least one between. With symmetric (an annealed move's path
+  // between theta and theta'), the points must be symmetric about 1/2: the path
+  // proposed back from theta' passes through position t at the distribution
+  // the forward path reaches at 1 - t, and AIS within Metropolis-Hastings is
+  // exact only if the two paths pass through the same distributions
+  std::vector<double> annealing_schedule(const RecipeValue &value, const std::string &who, bool symmetric)
+  {
+    const std::string form = who + ": sequence = annealing([0, b1, …, 1]), the path's points, increasing from 0 to 1 with at least one between.";
+    if ((kind_of(value) != "call") || (value["function"].as_string() != "annealing") || !value["namespace"].as_string().empty() ||
+        (value["arguments"].size() != 1))
+      this->error(value, form);
+    arma::mat numbers;
+    if (!this->numeric(value["arguments"][0], numbers) || (numbers.n_elem < 3))
+      this->error(value, form);
+    std::vector<double> schedule(numbers.begin(), numbers.end());
+    if ((schedule.front() != 0.0) || (schedule.back() != 1.0))
+      this->error(value, form + " (the first is 0 and the last 1)");
+    for (size_t k = 1; k < schedule.size(); ++k)
+      if (!(schedule[k] > schedule[k - 1]))
+        this->error(value, form + " (each larger than the one before)");
+    if (symmetric)
+      for (size_t k = 0; k < schedule.size(); ++k)
+        if (std::fabs(schedule[k] + schedule[schedule.size() - 1 - k] - 1.0) > 1e-12)
+          this->error(value, who + ": the points of sequence = annealing([…]) must be symmetric about 1/2 (t and 1 - t both "
+                             "points, e.g. [0, 0.1, 0.5, 0.9, 1]): the path proposed back from the new value passes through "
+                             "the same distributions only then, which the move's acceptance needs.");
+    return schedule;
+  }
+
   // resampling = ess(p) (dev/plan.md 3.22 U3c): p, as SMC's criterion
   double ess_threshold(const RecipeValue &value, const std::string &where)
   {
@@ -9541,8 +9572,19 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // are the model with the parameter at each value in turn (rare-event ABC
     // with u in the model); the last value is the chain's own (checked at run)
     std::string sequence_variable;
-    std::vector<double> schedule, sequence_factors;
-    if (arguments.has("sequence"))
+    std::vector<double> schedule, sequence_factors, power_schedule;
+    const bool by_powers = arguments.has("sequence") && (kind_of(arguments.named["sequence"]) == "call") &&
+                           (arguments.named["sequence"]["function"].as_string() == "annealing");
+    if (by_powers)
+    {
+      // (B1) sequence = annealing([0, b1, …, 1]): the powers of the terms
+      // reading x at the given points, in place of bridges = K's equal steps
+      if (arguments.has("bridges"))
+        this->error(arguments.named["sequence"], who + ": give bridges = K (equal steps) or sequence = annealing([…]) (the powers), not both.");
+      power_schedule = this->annealing_schedule(arguments.named["sequence"], who, false);
+      bridges = double(power_schedule.size() - 2);
+    }
+    else if (arguments.has("sequence"))
     {
       const RecipeValue &sequence = arguments.named["sequence"];
       if (arguments.has("bridges"))
@@ -9630,6 +9672,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       settings.push_back(RecipeValue(schedule), "schedule");
       settings.push_back(RecipeValue(sequence_factors), "sequence_factors");
     }
+    if (!power_schedule.empty())
+      settings.push_back(RecipeValue(power_schedule), "power_schedule");
     Move move;
     move.name = name;
     move.prefix = "mh";
@@ -9912,7 +9956,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   Move lower_annealed(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"proposal", "bridges", "kernel", "sweeps", "factors", "cut_factors", "adapt", "transform"}, 1);
+    this->allow_only(call, arguments, {"proposal", "bridges", "sequence", "kernel", "sweeps", "factors", "cut_factors", "adapt", "transform"}, 1);
     RecipeValue proposal = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("proposal") ? arguments.named["proposal"] : RecipeValue());
     if (proposal.is_null())
@@ -9935,6 +9979,16 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           this->error(arguments.named[setting], std::string("annealed(…): ") + setting + " is a whole number of at least " + number_text(lowest) + ".");
         (std::string(setting) == "bridges" ? bridges : sweeps) = number(0);
       }
+    // (dev/algorithms/conditional-smc.md B1) sequence = annealing([0, t1, …, 1]):
+    // the bridges' positions along the path from theta to theta', symmetric about 1/2
+    std::vector<double> schedule;
+    if (arguments.has("sequence"))
+    {
+      if (arguments.has("bridges"))
+        this->error(arguments.named["sequence"], "annealed(…): give bridges = K (equal steps) or sequence = annealing([…]) (the bridges' positions), not both.");
+      schedule = this->annealing_schedule(arguments.named["sequence"], "annealed(…)", true);
+      bridges = double(schedule.size() - 2);
+    }
     RecipeValue outer = RecipeValue::list();
     outer.push_back(proposal, "");
     for (const char *key : {"factors", "cut_factors", "adapt", "transform"})
@@ -9944,6 +9998,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     RecipeValue settings = RecipeValue::list();
     settings.push_back(RecipeValue(bridges), "bridges");
     settings.push_back(RecipeValue(sweeps), "sweeps");
+    if (!schedule.empty())
+      settings.push_back(RecipeValue(schedule), "schedule");
     move.annealed = settings;
     move.kernel_names = kernel_names;
     move.moved.clear();

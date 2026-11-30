@@ -96,6 +96,14 @@ public:
   // is(…, keep = true): u): the caller's value is removed from the
   // parameters it is given, which would otherwise fix it in every point
   void set_hidden_variable(const std::string &variable_in) { this->hidden_variable = variable_in; }
+  // (dev/algorithms/conditional-smc.md B2) a chain started without that
+  // variable: a run at the chain's parameters, and from it a filter's path
+  // (by the final weights and the ancestors) or the last generation's point
+  bool has_missing(const Parameters &parameters) const
+  {
+    return !this->hidden_variable.empty() && (parameters.find_vector(this->hidden_variable) == NULL);
+  }
+  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters);
   const Parameters& visible(const Parameters &parameters, Parameters &storage) const
   {
     if (this->hidden_variable.empty() || (parameters.find_vector(this->hidden_variable) == NULL))
@@ -253,6 +261,7 @@ protected:
   
   void simulate_proposal(SMCOutput* simulation);
   void finish_initial_particles(Particles &particles);
+  void complete_first_generation(Particles &generation);
   
   virtual SMCOutput* specific_run(const Parameters &conditioned_on_parameters)=0;
   

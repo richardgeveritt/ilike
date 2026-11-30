@@ -1043,8 +1043,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   algorithm_parameters, 1, 1, false, false, 1, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators);
+              CompleteDataSSMFactor *ssm_factor = new CompleteDataSSMFactor(inner_pf, path, path);
+              // (B2) the filter that draws a first path for a chain started without one
+              if (ssm_parameters.contains("particles") && !ssm_parameters["particles"].is_null())
+                ssm_factor->set_start_particles(size_t(ssm_parameters["particles"].as_double()));
               new_likelihood_estimator = new ExactLikelihoodEstimator(
-                  rng_in, seed_in, data_in, new CompleteDataSSMFactor(inner_pf, path, path), factor_is_fixed_in_smc);
+                  rng_in, seed_in, data_in, ssm_factor, factor_is_fixed_in_smc);
             } else if (iequals(llhd_type, "is")) {
               // integrate u with is(points = N) (dev/plan.md 3.21, step
               // (b)): an importance sampler over u, given the outer
@@ -2326,7 +2330,7 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
 SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
                             const RecipeValue &model, const RecipeValue &model_parameters,
                             const RecipeValue &inner, const std::vector<double> &path_factors,
-                            size_t steps, size_t sweeps)
+                            size_t steps, size_t sweeps, const std::vector<double> &schedule)
 {
   RecipeValue run_model = model;
   std::vector<std::string> keys = inner.names();
@@ -2337,7 +2341,7 @@ SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data
   std::shared_ptr<std::vector<Data>> data_b = std::make_shared<std::vector<Data>>();
   data_a->reserve(64); data_b->reserve(64);
   SMCMCMCMove *smc = make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
-                                   path_factors, true, 1, steps, sweeps, 1.0, 0, *data_a, *data_b);
+                                   path_factors, true, 1, steps, sweeps, 1.0, 0, *data_a, *data_b, "ilike_path_t", schedule);
   SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());
   path->keep_data(data_a);
   path->keep_data(data_b);
@@ -2375,7 +2379,8 @@ SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data
   // particles hold that path's value fixed
   SMCMCMCMove *smc = sequence_variable.empty()
     ? make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "evidence",
-                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, "ilike_conditional_t")
+                    annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, "ilike_conditional_t",
+                    schedule) // ((B1) the powers given by sequence = annealing([…]); empty: equal steps)
     : make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
                     annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, sequence_variable, schedule);
   SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());

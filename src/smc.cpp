@@ -1,5 +1,6 @@
 #include "latent_candidates.h"
 #include "smc.h"
+#include "particle_filter.h"
 #include "progress_reporter.h"
 #include <mutex>
 #include "chunk_parallel.h"
@@ -294,6 +295,11 @@ void SMC::setup_variables()
                                                                     this->sequencer.schedule_parameters).parameters);
   }
   
+  // (dev/algorithms/conditional-smc.md B2) a variable a factor owns that the
+  // point lacks (a latent path the chains will be given at the start) is
+  // drawn here too, so that it is one of the variables stored, with its size
+  if ((this->factors != NULL) && this->factors->has_missing(dummy_parameters))
+    this->factors->draw_missing(*this->rng, dummy_parameters);
   this->vector_variables = dummy_parameters.get_nonfixed_vector_variables();
   this->any_variables = dummy_parameters.get_nonfixed_any_variables();
   
@@ -322,6 +328,11 @@ void SMC::setup_variables(const Parameters &parameters)
                                                                     parameters,
                                                                     this->sequencer.schedule_parameters).parameters);
   }
+  // (dev/algorithms/conditional-smc.md B2) a variable a factor owns that the
+  // point lacks (a latent path the chains will be given at the start) is
+  // drawn here too, so that it is one of the variables stored, with its size
+  if ((this->factors != NULL) && this->factors->has_missing(dummy_parameters))
+    this->factors->draw_missing(*this->rng, dummy_parameters);
   this->vector_variables = dummy_parameters.get_nonfixed_vector_variables();
   this->any_variables = dummy_parameters.get_nonfixed_any_variables();
   
@@ -497,6 +508,14 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
                                                   this->sequencer.schedule_parameters);
         if (this->proposal_is_evaluated == true)
           slots[j].previous_target_evaluated = this->particle_simulator->evaluate(slots[j]);
+        // (B2) a variable a factor owns that the draw did not give (a latent
+        // path): drawn by that factor from the chunk's stream, only if missing
+        if (w.factors->has_missing(slots[j].parameters))
+        {
+          Factors* drawing = w.own_factors ? w.own_factors.get() : this->factors.get(); // (the factors w.factors points to)
+          drawing->draw_missing(local_rng, slots[j].parameters);
+          LatentCandidates::remake_stores(slots[j]);
+        }
         if (mode == copies)
           w.point_seeds[j] = w.seed;
       }
@@ -828,6 +847,32 @@ void SMC::finish_initial_particles(Particles &particles)
   this->initial_from_first_target = false;
 }
 
+// (dev/algorithms/conditional-smc.md B2) the first generation's particles
+// lacking a variable that a factor owns (a latent path, or u kept by an inner
+// sampler) get it drawn by that factor, before anything is evaluated. The
+// draws take a block of seeds of their own, and only when some particle lacks
+// a variable, so other runs' random numbers are unchanged.
+void SMC::complete_first_generation(Particles &generation)
+{
+  if ((this->factors == NULL) || generation.is_flat() || (generation.size() == 0))
+    return;
+  bool any = false;
+  for (size_t i = 0; (i < generation.size()) && !any; ++i)
+    any = this->factors->has_missing(generation[i]->back().parameters);
+  if (!any)
+    return;
+  this->rng->seed(*this->seed);
+  *this->seed = *this->seed + this->number_of_particles;
+  for (size_t i = 0; i < generation.size(); ++i)
+  {
+    Particle &particle = generation[i]->back();
+    if (!this->factors->has_missing(particle.parameters))
+      continue;
+    this->factors->draw_missing(*this->rng, particle.parameters);
+    LatentCandidates::remake_stores(particle);
+  }
+}
+
 void SMC::simulate_proposal(SMCOutput* current_state)
 {
   // Simulate from proposal.
@@ -838,6 +883,7 @@ void SMC::simulate_proposal(SMCOutput* current_state)
   if (!this->proposed_particles_inputted)
   {
     this->the_worker->simulate(next_particles);
+    this->complete_first_generation(*next_particles);
   }
   else
   {
@@ -848,6 +894,7 @@ void SMC::simulate_proposal(SMCOutput* current_state)
                           &this->proposals_to_find_gradient_for,
                           this->sequencer.schedule_parameters);
     this->run_started_from_first_target = this->initial_from_first_target;
+    this->complete_first_generation(*next_particles);
     this->finish_initial_particles(*next_particles);
   }
   
@@ -884,6 +931,7 @@ void SMC::simulate_proposal(SMCOutput* current_state,
   {
     this->the_worker->simulate(next_particles,
                                conditioned_on_parameters);
+    this->complete_first_generation(*next_particles);
   }
   else
   {
@@ -895,6 +943,7 @@ void SMC::simulate_proposal(SMCOutput* current_state,
                           conditioned_on_parameters,
                           this->sequencer.schedule_parameters);
     this->run_started_from_first_target = this->initial_from_first_target;
+    this->complete_first_generation(*next_particles);
     this->finish_initial_particles(*next_particles);
   }
   
@@ -1006,6 +1055,29 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
   // run kept the point the move had made
   if (dynamic_cast<SinglePointMoveOutput*>(generation[0]) == NULL)
     generation.particles[0].reset(new SinglePointMoveOutput(Particle(particle)));
+}
+
+void SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+{
+  const std::string who = "a first value of " + this->hidden_variable;
+  std::unique_ptr<SMCOutput> run(this->run(parameters));
+  run->write_to_file_flag = false;
+  const size_t G = run->number_of_stored_generations();
+  if (G == 0)
+    Rcpp::stop(who + ": the run kept no generations.");
+  std::vector<size_t> chosen = run->select_path(rng, false, parameters);
+  arma::mat value;
+  if (dynamic_cast<ParticleFilter*>(this) != NULL)
+    value = run->path_matrix(chosen, this->hidden_variable, who);
+  else
+  {
+    Parameters point = run->stored_point(G - 1, chosen[G - 1]);
+    const arma::mat* found = static_cast<const Parameters&>(point).find_vector(this->hidden_variable);
+    if (found == NULL)
+      Rcpp::stop(who + ": the inner algorithm's points have no variable " + this->hidden_variable + ".");
+    value = *found;
+  }
+  parameters.overwrite_variable(this->hidden_variable, value);
 }
 
 void SMC::setup_default_ancestor_variables()

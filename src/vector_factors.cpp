@@ -347,4 +347,20 @@ void VectorFactors::set_outputs_written(bool written)
       estimator->set_outputs_written(written);
 }
 
+// (dev/algorithms/conditional-smc.md B2) over the likelihood estimators
+bool VectorFactors::has_missing(const Parameters &parameters) const
+{
+  for (const auto &estimator : this->likelihood_estimators)
+    if (estimator->has_missing(parameters))
+      return true;
+  return false;
+}
+
+void VectorFactors::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+{
+  for (auto &estimator : this->likelihood_estimators)
+    if (estimator->has_missing(parameters))
+      estimator->draw_missing(rng, parameters);
+}
+
 }

@@ -122,6 +122,39 @@ test_that("conditional SMC with ESS-threshold resampling draws from the smoothin
   }
 })
 
+# (dev/algorithms/conditional-smc.md B2) a chain started without the path:
+# the factor draws one from an unconditional run of its filter at the chain's
+# a (ssm: with the inner file's particles, or ssm(…, particles = N); pf: its
+# own filter), so x is stored from the first iteration
+test_that("conditional SMC without an initial path draws one from an unconditional run", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(f, iterations) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                                 initial_values = list(list(a = 0.7))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o[o$ParameterName == "x", ]
+  }
+  x = run(csmc_model("conditional_smc(x, particles = 5, path = backward)", iterations = 20), 20)
+  expect_equal(nrow(x), 20*5)
+  expect_false(all(x$Value[x$Iteration == 1] == 0))
+  x = run(csmc_model("conditional_smc(x, path = backward)", iterations = 20, factor = "  factor latent = pf(inner, particles = 10, path = x)"), 20)
+  expect_equal(nrow(x), 20*5)
+  inner = readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"))
+  inner = inner[!grepl("^algorithm filter", inner)]
+  expect_error(run(csmc_model("conditional_smc(x, particles = 5, path = backward)", iterations = 5, inner = inner), 5),
+               "give it in initial_values, or give the number of particles of the filter that draws a first path", fixed = TRUE)
+  x = run(csmc_model("conditional_smc(x, particles = 5, path = backward)", iterations = 5, inner = inner,
+                     factor = "  factor latent = ssm(inner, path = x, particles = 50)"), 5)
+  expect_equal(nrow(x), 5*5)
+  skip_on_cran()
+  exact = csmc_smoother(0.7)
+  x = run(csmc_model("conditional_smc(x, particles = 10, path = backward)"), 10000)
+  x = x[x$Iteration > 500, ]
+  expect_lt(max(abs(tapply(x$Value, x$Dimension, mean) - exact$mean)), 0.03)
+  expect_lt(max(abs(tapply(x$Value, x$Dimension, var)/exact$var - 1)), 0.05)
+})
+
 # (CS3, C326) particle Gibbs: conditional_smc on the path with a random walk
 # on a (which evaluates the complete-data density: the lecture's collapsed
 # step); the posterior of a against the Kalman filter's exact one
@@ -436,6 +469,37 @@ test_that("conditional_smc with u in the model as the kernel of an annealed move
   o = run(moves, 40000)
   u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
   expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.05)
+})
+
+# (dev/algorithms/conditional-smc.md B1) sequence = annealing([0, b1, …, 1]):
+# unequal powers for the conditional sampler, unequal (symmetric) positions for
+# an annealed move's bridges; equal points give bridges = K's run exactly
+test_that("sequence = annealing([...]) in conditional_smc and annealed: equal steps as bridges, refusals, exactness", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(moves, iterations) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model_variable(moves, iterations = iterations))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(theta = 0.5, u = matrix(1, 1, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o[o$Iteration > iterations/20, ]
+  }
+  g = c(g = "metropolis(norm_rw(u, 0.3))")
+  expect_identical(run(c(g, c = "conditional_smc(u, particles = 3, bridges = 3, kernel = g)"), 100)$Value,
+                   run(c(g, c = "conditional_smc(u, particles = 3, sequence = annealing([0, 0.25, 0.5, 0.75, 1]), kernel = g)"), 100)$Value)
+  expect_identical(run(c(g, a = "annealed(norm_rw(theta, 1), bridges = 3, kernel = g)"), 100)$Value,
+                   run(c(g, a = "annealed(norm_rw(theta, 1), sequence = annealing([0, 0.25, 0.5, 0.75, 1]), kernel = g)"), 100)$Value)
+  refused = function(moves, message) expect_error(suppressMessages(ilike::compile(csmc_model_variable(moves))), message, fixed = TRUE)
+  refused(c(g, c = "conditional_smc(u, particles = 3, sequence = annealing([0, 0.5, 0.4, 1]), kernel = g)"), "(each larger than the one before)")
+  refused(c(g, c = "conditional_smc(u, particles = 3, sequence = annealing([0, 0.5, 0.9]), kernel = g)"), "(the first is 0 and the last 1)")
+  refused(c(g, c = "conditional_smc(u, particles = 3, bridges = 2, sequence = annealing([0, 0.5, 1]), kernel = g)"), "not both")
+  refused(c(g, a = "annealed(norm_rw(theta, 1), sequence = annealing([0, 0.2, 0.5, 1]), kernel = g)"), "must be symmetric about 1/2")
+  skip_on_cran()
+  o = run(c(g, c = "conditional_smc(u, particles = 3, sequence = annealing([0, 0.05, 0.3, 1]), kernel = g)"), 40000)
+  u = o$Value[o$ParameterName == "u"]
+  expect_equal(c(mean(u), var(u)), c(1, 0.5), tolerance = 0.05)
+  o = run(c(g, a = "annealed(norm_rw(theta, 1), sequence = annealing([0, 0.1, 0.5, 0.9, 1]), kernel = g)"), 40000)
+  u = o$Value[o$ParameterName == "u"]; theta = o$Value[o$ParameterName == "theta"]
+  expect_equal(c(mean(theta), var(theta), mean(u), var(u)), c(0.5, 2/3, 1, 2/3), tolerance = 0.06)
 })
 
 # (CS2b-4b) conditional_smc(u, …, sequence = parameter(epsilon, [...])): the
