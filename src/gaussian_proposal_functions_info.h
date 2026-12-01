@@ -10,6 +10,12 @@ using namespace Rcpp;
 namespace ilike
 {
 
+// (C375, dev/algorithms/conditional-smc.md E (b)) the vector-Jacobian product
+// of a matrix function of the parameters, f: the gradient of
+// <adjoint, f(parameters)> in `variable` (generated for a C++ function
+// written as a template on the number type)
+typedef arma::mat (*MatrixVJPPtr)(const std::string &variable, const arma::mat &adjoint, const Parameters &parameters);
+
 class GaussianProposalFunctionsInfo
 {
   
@@ -46,6 +52,19 @@ public:
   // preparation costs time, never correctness). prepare is called at
   // sequential points only; the calls during the run only read.
   void set_declared_reads(const std::vector<std::string> &reads_in);
+  // (C375) the reads declared (empty: not declared), whether the covariance
+  // is a constant, and the vector-Jacobian products of the matrix and
+  // covariance functions (NULL: not available)
+  const std::vector<std::string>& get_declared_reads() const { return this->declared_reads; }
+  bool is_covariance_constant() const { return this->covariance_constant; }
+  void set_A_vjp(MatrixVJPPtr A_vjp_in) { this->A_vjp = A_vjp_in; }
+  void set_covariance_vjp(MatrixVJPPtr covariance_vjp_in) { this->covariance_vjp = covariance_vjp_in; }
+  MatrixVJPPtr get_A_vjp() const { return this->A_vjp; }
+  // (C375) the matrix or covariance given as numbers (reads no parameter)
+  void set_numeric(bool A_numeric_in, bool covariance_numeric_in) { this->A_numeric = A_numeric_in; this->covariance_numeric = covariance_numeric_in; }
+  bool is_A_numeric() const { return this->A_numeric; }
+  bool is_covariance_numeric() const { return this->covariance_numeric; }
+  MatrixVJPPtr get_covariance_vjp() const { return this->covariance_vjp; }
   void prepare(const Parameters &parameters);
   
   arma::colvec get_mean(const Parameters &parameters) const;
@@ -75,6 +94,10 @@ protected:
   arma::mat chol;
   bool covariance_constant = false;
   std::vector<std::string> declared_reads;
+  MatrixVJPPtr A_vjp = NULL;
+  MatrixVJPPtr covariance_vjp = NULL;
+  bool A_numeric = false;
+  bool covariance_numeric = false;
   bool cache_valid = false;
   std::vector<arma::mat> cached_values; // (of the declared variables)
   arma::mat cached_A;

@@ -1,3 +1,4 @@
+#include "gaussian_parameter_gradient.h"
 #include <iterator>
 #include "normal_source.h"
 #include "linear_gaussian_noise_proposal_kernel.h"
@@ -282,4 +283,33 @@ double LinearGaussianNoiseProposalKernel::log_density_maximum(const Parameters &
   }
   return output;
 }
+
+// (C375) A and Sigma are numbers: the density reads the conditioned side only
+// through the state A multiplies, d/dz = A' Sigma^{-1} (x - A z)/s; any other
+// variable is not read (gradient zero)
+bool LinearGaussianNoiseProposalKernel::has_parameter_gradient(const std::string &variable) const
+{
+  return (ProposalKernel::transform == NULL) && (this->proposal_info.find(variable) == this->proposal_info.end());
+}
+
+arma::mat LinearGaussianNoiseProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                                                       const Parameters &proposed_parameters,
+                                                                       const Parameters &old_parameters) const
+{
+  const arma::mat &value = old_parameters[variable];
+  arma::mat gradient(value.n_rows, value.n_cols, arma::fill::zeros);
+  if (!among(this->conditioned_on_variable_names, variable))
+    return gradient;
+  const arma::colvec z = old_parameters.get_colvec(this->conditioned_on_variable_names);
+  for (auto i = this->proposal_info.begin(); i != this->proposal_info.end(); ++i)
+  {
+    arma::colvec adjoint_mean;
+    arma::mat adjoint_covariance;
+    gaussian_log_density_adjoints(proposed_parameters.get_colvec(i->first), i->second.get_A()*z, i->second.get_inv(),
+                                  i->second.get_double_scale(), adjoint_mean, adjoint_covariance);
+    add_stacked_part(gradient, i->second.get_A().t()*adjoint_mean, this->conditioned_on_variable_names, variable, old_parameters);
+  }
+  return gradient;
+}
+
 }

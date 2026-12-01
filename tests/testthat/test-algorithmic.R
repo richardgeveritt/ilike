@@ -92,3 +92,30 @@ test_that("nested output: every inner generation and its ancestors when asked fo
     expect_true(all(a >= 1 & a <= 50))
   }
 })
+
+# (C374) a filter's factors receive all the data of the file that runs them;
+# at each index only the series (a row for every index) are cut to their
+# row, and other data (here a vector of two the outer model does not read)
+# are passed whole. Taking row t of every variable stopped the run with an
+# index out of bounds (pf, kf, enkf and ssm(…, path = x) alike).
+test_that("filters on an inner model: data other than the series are passed whole", {
+  dir = tempfile("series")
+  dir.create(dir)
+  on.exit(unlink(c(dir, "series_output"), recursive = TRUE), add = TRUE)
+  file.copy(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  out = "series_output"
+  y = "y = [0.5, 1.0, 0.2, -0.3, 0.8]"
+  chain = function(data, factor, moves = "  move m = metropolis(norm_rw(a, 0.3))") {
+    writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { ", data, " }"), "model {", "  a ~ unif(0, 1)",
+                 paste0("  factor latent = ", factor), "}", "algorithm mcmc {", moves, "  termination = iterations(200)", "}"), f)
+    unlink(out, recursive = TRUE)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = out, seed = 1, initial_values = list(list(a = 0.5)))
+    ilike::load_mcmc_output(out)
+  }
+  for (factor in c("pf(inner, particles = 5)", "kf(inner)", "enkf(inner, ensemble_members = 20, shifter = \"stochastic\")"))
+    expect_identical(chain(paste0(y, "; w = [0.4, 0.1]"), factor)$Value, chain(y, factor)$Value)
+  o = chain(paste0(y, "; w = 0.4"), "ssm(inner, path = x)",
+            c("  move m = metropolis(norm_rw(a, 0.3))", "  move c = conditional_smc(x, particles = 5, path = backward)"))
+  expect_true(all(is.finite(o$Value)))
+})

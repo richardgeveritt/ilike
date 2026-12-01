@@ -93,6 +93,13 @@ arma::mat GaussianDistributionFactor::distribution_evaluate_gradient(const std::
                                                                      const Parameters &input) const
 {
   auto found = this->proposal_info.find(variable);
+  // (C375) a variable the factor does not read: zero (it read past the end of
+  // proposal_info before)
+  if (found == this->proposal_info.end())
+  {
+    const arma::mat &value = input[variable];
+    return arma::mat(value.n_rows, value.n_cols, arma::fill::zeros);
+  }
   return -(1.0/found->second.get_double_scale())*found->second.get_inv()*(input[variable]-found->second.get_mean());
 }
 }

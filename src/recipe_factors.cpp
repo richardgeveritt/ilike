@@ -66,6 +66,34 @@ TargetSpecification target_specification(
 
 // A factor written as model statements (I4b): a plate of terms, when its
 // entry has "plate"; otherwise the exact estimator of its whole function.
+// (C375, dev/algorithms/conditional-smc.md E (b)) the vector-Jacobian
+// products of a Gaussian transition's or data model's functions written as
+// templates (<prefix>matrix_vjp, <prefix>covariance_vjp, <prefix>function_vjp),
+// given to the kernel built from them: its gradient in a parameter the
+// functions read is then exact
+static void attach_gaussian_vjps(ProposalKernel *kernel, const RecipeValue &factor) {
+  for (const std::string prefix : {"linear_gaussian_transition_", "nonlinear_gaussian_transition_",
+                                   "linear_gaussian_data_", "nonlinear_gaussian_data_"}) {
+    MatrixVJPPtr matrix_vjp = factor.contains(prefix + "matrix_vjp") ? factor[prefix + "matrix_vjp"].function_pointer<MatrixVJPPtr>() : NULL;
+    MatrixVJPPtr covariance_vjp = factor.contains(prefix + "covariance_vjp") ? factor[prefix + "covariance_vjp"].function_pointer<MatrixVJPPtr>() : NULL;
+    FunctionVJPPtr function_vjp = factor.contains(prefix + "function_vjp") ? factor[prefix + "function_vjp"].function_pointer<FunctionVJPPtr>() : NULL;
+    // (numbers: that part reads no parameter)
+    const bool matrix_numeric = factor.contains(prefix + "matrix_numeric");
+    const bool covariance_numeric = factor.contains(prefix + "covariance_numeric");
+    if ((matrix_vjp == NULL) && (covariance_vjp == NULL) && (function_vjp == NULL) && !matrix_numeric && !covariance_numeric)
+      continue;
+    if (LinearGaussianNoiseFunctionProposalKernel *k = dynamic_cast<LinearGaussianNoiseFunctionProposalKernel *>(kernel)) {
+      k->set_vjps(matrix_vjp, covariance_vjp);
+      k->set_numeric(matrix_numeric, covariance_numeric);
+    } else if (NonLinearGaussianNoiseFunctionProposalKernel *k = dynamic_cast<NonLinearGaussianNoiseFunctionProposalKernel *>(kernel)) {
+      k->set_function_vjp(function_vjp);
+      k->set_covariance_vjp(covariance_vjp);
+      k->set_covariance_numeric(covariance_numeric);
+    } else if (NonLinearGaussianNoiseProposalKernel *k = dynamic_cast<NonLinearGaussianNoiseProposalKernel *>(kernel))
+      k->set_function_vjp(function_vjp);
+  }
+}
+
 LikelihoodEstimator *make_model_statement_estimator(
     const RecipeValue &factor, const RecipeValue &model,
     RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in,
@@ -751,6 +779,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             stop("linear_gaussian_data specificiation is invalid.");
           }
 
+          attach_gaussian_vjps(proposal, current_factor); // (C375)
           LikelihoodEstimator *new_likelihood_estimator =
               new ExactLikelihoodEstimator(rng_in, seed_in, data_in, proposal,
                                            factor_is_fixed_in_smc);
@@ -818,6 +847,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             stop("nonlinear_gaussian_data specificiation is invalid.");
           }
 
+          attach_gaussian_vjps(proposal, current_factor); // (C375)
           LikelihoodEstimator *new_likelihood_estimator =
               new ExactLikelihoodEstimator(rng_in, seed_in, data_in, proposal,
                                            factor_is_fixed_in_smc);
@@ -1604,6 +1634,8 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
             stop("linear_gaussian_transition specificiation is invalid.");
           }
 
+          attach_gaussian_vjps(proposal, current_factor); // (C375)
+
           return proposal;
         } else if (current_factor.contains(
                        "nonlinear_gaussian_transition_covariance")) {
@@ -1652,6 +1684,8 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
           } else {
             stop("nonlinear_gaussian_transition specificiation is invalid.");
           }
+
+          attach_gaussian_vjps(proposal, current_factor); // (C375)
 
           return proposal;
         } else if (current_factor.contains("transition_proposal")) {
@@ -1727,6 +1761,8 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
         proposal = kernel;
       }
 
+      attach_gaussian_vjps(proposal, current_factor); // (C375)
+
       return proposal;
     } else if (current_factor.contains(
                    "nonlinear_gaussian_transition_covariance")) {
@@ -1776,6 +1812,8 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
         stop("nonlinear_gaussian_transition specificiation is invalid.");
       }
 
+      attach_gaussian_vjps(proposal, current_factor); // (C375)
+
       return proposal;
     } else if (current_factor.contains("transition_model")) {
       if ((current_factor["transition_model"]).is_list()) {
@@ -1800,9 +1838,14 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
               "evaluate_log_transition_model")) {
         RecipeValue evaluate_log_transition_model_value =
             current_factor["evaluate_log_transition_model"];
-        return new CustomNoParamsProposalKernel(
+        CustomNoParamsProposalKernel *kernel = new CustomNoParamsProposalKernel(
             (simulate_transition_model_value).function_pointer<SimulateNoParamsMCMCProposalPtr>(),
             (evaluate_log_transition_model_value).function_pointer<EvaluateLogNoParamsMCMCProposalPtr>());
+        // (C375) its gradient in a parameter it reads (density(…, gradient = …))
+        if (current_factor.contains("evaluate_gradient_log_transition_model"))
+          kernel->set_parameter_gradient(current_factor["evaluate_gradient_log_transition_model"]
+                                             .function_pointer<EvaluateGradientLogNoParamsMCMCProposalPtr>());
+        return kernel;
       } else {
         return new CustomNoParamsProposalKernel(
             (simulate_transition_model_value).function_pointer<SimulateNoParamsMCMCProposalPtr>());

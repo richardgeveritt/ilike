@@ -47,7 +47,7 @@ public:
   void operator=(const VectorEnsembleFactors &another);
   EnsembleFactors* duplicate() const;
   
-  void set_data(const Index* index);
+  void set_data(const Index* index, size_t last_index);
   
   // should be updated to return std::vector<arma::colvec>, one for each factor
   std::vector<arma::colvec*> get_measurements();

@@ -85,6 +85,7 @@ public:
   bool is_tempered() const { return this->tempered; }
   void tempering_point(const Parameters &parameters, size_t &k, double &r) const;
   void set_gradient(PlateGradientPtr gradient_in) { this->gradient_function = gradient_in; }
+  bool gradient_available(const std::string &variable) const { return this->gradient_function != NULL; } // (C375)
   // (dev/plan.md 3.21 (c4)) the factor's largest value (generated from its
   // terms' maxima), for early rejection; without it, not known (+Inf). (It
   // used to be ExactLikelihoodEstimator's, which with no factors of its own

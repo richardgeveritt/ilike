@@ -227,11 +227,18 @@ double HMMFactorVariables::subsample_evaluate_likelihoods(const Index* index) co
   return result;
 }
 
+// (C375) the sum of the factors' gradients in the variable (the transition,
+// which needs the previous state, is not included: the complete-data
+// density's gradient takes it from the kernel, ParticleFilter::complete_data_gradient)
 arma::mat HMMFactorVariables::direct_get_gradient_of_log(const Index* index,
                                                          const std::string &variable) const
 {
-  Rcpp::stop("HMMFactorVariables::direct_get_gradient_of_log - not written yet..");
-  
+  const arma::mat &value = static_cast<const Parameters&>(this->particle->parameters)[variable];
+  arma::mat result(value.n_rows, value.n_cols, arma::fill::zeros);
+  for (auto i = index->begin(); i != index->end(); ++i)
+    if (this->likelihood_estimator_outputs[*i] != NULL)
+      result = result + this->likelihood_estimator_outputs[*i]->get_gradient_of_log(variable, this->particle->parameters);
+  return result;
 }
 
 arma::mat HMMFactorVariables::direct_subsample_get_gradient_of_log(const Index* index,

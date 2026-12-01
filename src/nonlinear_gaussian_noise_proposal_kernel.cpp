@@ -95,6 +95,7 @@ void NonLinearGaussianNoiseProposalKernel::make_copy(const NonLinearGaussianNois
 {
   this->proposal_info = another.proposal_info;
   this->transform = another.transform;
+  this->function_vjp = another.function_vjp;
 }
 
 double NonLinearGaussianNoiseProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
@@ -269,4 +270,31 @@ double NonLinearGaussianNoiseProposalKernel::log_density_maximum(const Parameter
   }
   return output;
 }
+
+// (C375) mean h(theta, z) (the function), covariance s Sigma (numbers): the
+// gradient in v is the function's vector-Jacobian product with d/dm
+bool NonLinearGaussianNoiseProposalKernel::has_parameter_gradient(const std::string &variable) const
+{
+  return (ProposalKernel::transform == NULL) && (this->proposal_info.find(variable) == this->proposal_info.end()) &&
+         (this->function_vjp != NULL);
+}
+
+arma::mat NonLinearGaussianNoiseProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                        const Parameters &proposed_parameters,
+                                        const Parameters &old_parameters) const
+{
+  Parameters mean = this->transform->transform(old_parameters);
+  Parameters adjoints;
+  for (auto i = this->proposal_info.begin(); i != this->proposal_info.end(); ++i)
+  {
+    arma::colvec adjoint_mean;
+    arma::mat adjoint_covariance;
+    gaussian_log_density_adjoints(proposed_parameters.get_colvec(i->first), mean.get_colvec(i->first), i->second.get_inv(),
+                                  i->second.get_double_scale(), adjoint_mean, adjoint_covariance);
+    const arma::mat &shape = static_cast<const Parameters&>(mean)[i->first];
+    adjoints[i->first] = arma::reshape(adjoint_mean, shape.n_rows, shape.n_cols);
+  }
+  return this->function_vjp(variable, adjoints, old_parameters);
+}
+
 }

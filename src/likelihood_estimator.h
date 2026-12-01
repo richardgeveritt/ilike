@@ -105,6 +105,10 @@ public:
   // algorithm, a synthetic likelihood, an estimated normalising constant):
   // moves that need the exact target (slice sampling) refuse it
   virtual bool is_estimate() const { return false; }
+  // (C375, dev/algorithms/conditional-smc.md E (b)) whether its output's
+  // gradient in this variable is exact (false where it is missing, not
+  // written, approximate, or the factor is an estimate)
+  virtual bool gradient_available(const std::string &variable) const { return false; }
   // (dev/plan.md 3.22 U9 R2) its estimates may be negative (signed
   // pseudo-marginal): only MCMC uses it, writing each iteration's sign
   virtual bool may_be_negative() const { return false; }

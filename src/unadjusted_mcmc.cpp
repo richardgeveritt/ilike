@@ -2,6 +2,7 @@
 #include "distributions.h"
 #include "utils.h"
 #include "unadjusted_mcmc.h"
+#include "exact_gradient_required.h"
 #include "symmetric_proposal_kernel.h"
 #include "ensemble_kalman_output.h"
 #include "unadjusted_standard_mcmc_output.h"
@@ -109,6 +110,9 @@ Particle UnadjustedMCMC::move(RandomNumberGenerator &rng,
   // cut factors, and carries the others over. make_mcmc refuses to combine
   // this move with a move whose acceptance ratio would read the unevaluated
   // values (check_unadjusted_compatibility).
+  // (C375) a gradient its proposal reads must be exact (a factor whose
+  // gradient is partly differenced refuses it, exact_gradient_required.h)
+  ExactGradientRequired exact;
   return this->proposal->move(rng,
                               particle,
                               this->get_new_outputs_index(this->index.get()));

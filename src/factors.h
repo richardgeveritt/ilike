@@ -26,8 +26,9 @@ public:
   void operator=(const Factors &another);
   virtual Factors* duplicate() const=0;
   
-  void set_data(size_t index);
-  virtual void set_data(const Index* index)=0;
+  // (C374) the data at index t of a filter whose indices run to last_index
+  void set_data(size_t index, size_t last_index);
+  virtual void set_data(const Index* index, size_t last_index)=0;
   
   void change_data(Data* new_data);
   

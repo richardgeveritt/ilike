@@ -1498,7 +1498,7 @@ determine_block_type = function(split_block_name,blocks,line_counter,block_type,
   ilike_transition_model_types = c("transition_model")
   linear_gaussian_transition_model_types = c("linear_gaussian_transition_model","linear_gaussian_transition_matrix","linear_gaussian_transition_covariance","linear_gaussian_transition_variable")
   nonlinear_gaussian_transition_model_types = c("nonlinear_gaussian_transition_model","nonlinear_gaussian_transition_function","nonlinear_gaussian_transition_covariance","nonlinear_gaussian_transition_variable")
-  custom_transition_model_types = c("simulate_transition_model","evaluate_log_transition_model")
+  custom_transition_model_types = c("simulate_transition_model","evaluate_log_transition_model","evaluate_gradient_log_transition_model")
   transition_model_types = c(ilike_transition_model_types,linear_gaussian_transition_model_types,nonlinear_gaussian_transition_model_types,custom_transition_model_types)
   custom_potential_function_types = c("evaluate_log_potential_function")
   ilike_potential_function_types = c("potential_function")
@@ -3112,6 +3112,28 @@ return_types_for_cpp <- function(block_name,line_counter,which_proposed_paramete
     arguments[2] = "const Parameters &parameters"
     #args_for_typedef = "const Parameters&"
     R_args = "proposed_parameters,parameters"
+  }
+  else if (block_name=="evaluate_gradient_log_transition_model")
+  {
+    # (C375, dev/algorithms/conditional-smc.md E (b)) the gradient of the
+    # transition's log density in a variable of parameters (a parameter it
+    # reads), as evaluate_gradient_log_prior is to evaluate_log_prior
+    if (sum(which_proposal_parameters)>0)
+    {
+      stop(paste("Block ",block_name,", line number ",line_counter,": using variables from proposal parameters not possible in this function.",sep=""))
+    }
+
+    if (sum(which_data)>0)
+    {
+      stop(paste("Block ",block_name,", line number ",line_counter,": using variables from data not possible in this function.",sep=""))
+    }
+
+    return_type = "arma::mat"
+    arguments = c()
+    arguments[1] = "const std::string &variable"
+    arguments[2] = "const Parameters &proposed_parameters"
+    arguments[3] = "const Parameters &parameters"
+    R_args = "variable,proposed_parameters,parameters"
   }
   else if (block_name=="evaluate_log_potential_function")
   {

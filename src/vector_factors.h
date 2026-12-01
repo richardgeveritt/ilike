@@ -30,7 +30,7 @@ public:
   void operator=(const VectorFactors &another);
   Factors* duplicate() const;
   
-  void set_data(const Index* index);
+  void set_data(const Index* index, size_t last_index);
   
   FactorVariables* simulate_factor_variables(const Parameters &simulated_parameters) const;
   bool supports_flat_generations(const Index* index) const;

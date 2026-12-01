@@ -40,6 +40,7 @@ public:
   DistributionFactor* distribution_factor_duplicate() const;
   
   double distribution_evaluate(const Parameters &input) const;
+  bool gradient_available(const std::string &variable) const { return true; } // (C375)
   
   arma::mat distribution_evaluate_gradient(const std::string &variable,
                                            const Parameters &input) const;

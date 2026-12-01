@@ -301,4 +301,19 @@ GaussianProposalInfo* GaussianRandomWalkProposalKernel::get_gaussian_proposal_in
   return &found->second;
 }
 
+// (C375) a random walk with a fixed scale reads only its own variable: the
+// gradient in any other is zero
+bool GaussianRandomWalkProposalKernel::has_parameter_gradient(const std::string &variable) const
+{
+  return (ProposalKernel::transform == NULL) && (this->proposal_info.find(variable) == this->proposal_info.end());
+}
+
+arma::mat GaussianRandomWalkProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                        const Parameters &proposed_parameters,
+                                        const Parameters &old_parameters) const
+{
+  const arma::mat &value = old_parameters[variable];
+  return arma::mat(value.n_rows, value.n_cols, arma::fill::zeros);
+}
+
 }

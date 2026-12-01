@@ -1,6 +1,7 @@
 #ifndef NONLINEARGAUSSIANNOISEFUNCTIONPROPOSALKERNEL_H
 #define NONLINEARGAUSSIANNOISEFUNCTIONPROPOSALKERNEL_H
 
+#include "gaussian_parameter_gradient.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -45,6 +46,13 @@ public:
   std::vector<const ProposalKernel*> get_proposals() const;
   
   void set_index(Index* index_in);
+  // (C375) the vector-Jacobian product of the mean function (a template, C375)
+  void set_function_vjp(FunctionVJPPtr function_vjp_in) { this->function_vjp = function_vjp_in; }
+  // (C375) the gradient of the log density in a variable on the conditioned side
+  bool has_parameter_gradient(const std::string &variable) const;
+  arma::mat parameter_gradient_of_log(const std::string &variable,
+                                      const Parameters &proposed_parameters,
+                                      const Parameters &old_parameters) const;
   void set_index_if_null(Index* index_in);
   
   // Mh has its own parameters.
@@ -69,6 +77,9 @@ public:
   // (C269) the functions read only these variables (reads = [...]): their
   // values are kept for a filter run (prepare_for_parameters)
   void set_declared_reads(const std::vector<std::string> &reads);
+  // (C375) the vector-Jacobian product of the covariance function
+  void set_covariance_vjp(MatrixVJPPtr covariance_vjp);
+  void set_covariance_numeric(bool covariance_numeric);
   void prepare_for_parameters(const Parameters &parameters);
 protected:
   Parameters simulate(RandomNumberGenerator &rng,
@@ -97,6 +108,7 @@ protected:
   
   boost::unordered_map< std::string, GaussianProposalFunctionsInfo> proposal_info;
   std::shared_ptr<Transform> transform;
+  FunctionVJPPtr function_vjp = NULL;
   
 };
 }

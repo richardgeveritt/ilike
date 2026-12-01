@@ -51,6 +51,11 @@ public:
   std::vector<const ProposalKernel*> get_proposals() const;
   
   void set_index(Index* index_in);
+  // (C375) the gradient of the log density in a variable on the conditioned side
+  bool has_parameter_gradient(const std::string &variable) const;
+  arma::mat parameter_gradient_of_log(const std::string &variable,
+                                      const Parameters &proposed_parameters,
+                                      const Parameters &old_parameters) const;
   void set_index_if_null(Index* index_in);
   
   // Mh has its own parameters.
@@ -75,6 +80,9 @@ public:
   // (C269) the functions read only these variables (reads = [...]): their
   // values are kept for a filter run (prepare_for_parameters)
   void set_declared_reads(const std::vector<std::string> &reads);
+  // (C375) the vector-Jacobian products of the matrix and covariance functions
+  void set_vjps(MatrixVJPPtr A_vjp, MatrixVJPPtr covariance_vjp);
+  void set_numeric(bool A_numeric, bool covariance_numeric);
   void prepare_for_parameters(const Parameters &parameters);
 protected:
   Parameters simulate(RandomNumberGenerator &rng,

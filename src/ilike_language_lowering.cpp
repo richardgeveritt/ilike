@@ -409,6 +409,7 @@ private:
   std::map<std::string, std::string> normaliser_parameters;
   RecipeValue unnormalised_entries = RecipeValue::list();
   std::vector<std::string> finite_difference_gradients;
+  bool transition_unseeded_emitted = false; // (C375)
   bool finite_difference_helper_emitted = false;
   std::map<std::string, std::string> template_log_wrappers; // "f prior"/"f likelihood" -> double instance
 
@@ -7079,6 +7080,78 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // a matrix argument of a Gaussian model: a function (cpp::f, r::f, …), or
   // numbers, for which a function is generated (taking the parameters if
   // with_parameters)
+  // (C375, dev/algorithms/conditional-smc.md E (b)) the vector-Jacobian
+  // product of a function written as a template, by forward mode (one Dual
+  // evaluation per element of the variable) below 10 elements, else reverse
+  // mode; `value` is the T expression of the function's output contracted
+  // with the adjoint (given p, the ParametersT<T>)
+  std::string generated_vjp(const std::string &adjoint_argument, const std::string &dual_value, const std::string &var_value)
+  {
+    std::string v = "ilike_generated_vjp_" + std::to_string(++this->generated_count);
+    this->generated_code += "arma::mat " + v + "(const std::string &variable, " + adjoint_argument + ", const Parameters &parameters)\n{\n"
+      "  if (parameters[variable].n_elem < 10)\n  {\n"
+      "    const arma::mat &x = parameters[variable];\n    arma::mat gradient(x.n_rows, x.n_cols);\n"
+      "    for (arma::uword k = 0; k < x.n_elem; ++k)\n    {\n"
+      "      ParametersT<Dual> p(parameters, variable, k);\n" + dual_value + "\n      gradient(k) = s.derivative;\n    }\n"
+      "    return gradient;\n  }\n"
+      "  return reverse_gradient([&](const ParametersT<Var> &p) {\n" + var_value + "\n    return s; }, variable, parameters);\n}\n\n";
+    return v;
+  }
+
+  // (C375) a matrix argument of a Gaussian transition or data model (matrix,
+  // covariance): as matrix_placeholder; for a C++ function written as a
+  // template, template <class T> MatrixT<T> f(const ParametersT<T> &parameters),
+  // its double instance in the role, and (role + "_vjp") the gradient of
+  // <adjoint, f> in a variable it reads, from which the kernel's gradient in
+  // that variable is exact
+  void push_gaussian_matrix(RecipeValue &entry, const RecipeValue &expression, const std::string &what, bool with_parameters,
+                            const std::string &role)
+  {
+    if (!this->is_template_log(expression))
+    {
+      entry.push_back(this->matrix_placeholder(expression, what, with_parameters, role), role);
+      // (numbers: it reads no parameter, so its part of a gradient is zero)
+      arma::mat value;
+      if (!this->is_function_value(expression) && this->numeric(expression, value))
+        entry.push_back(RecipeValue::logicals(std::vector<int>(1, 1)), role + "_numeric");
+      return;
+    }
+    std::string f = this->cpp_function(expression, what);
+    std::string w = "ilike_generated_matrix_" + std::to_string(++this->generated_count);
+    this->generated_code += "arma::mat " + w + "(const Parameters &parameters)\n{\n  return matrix_to_arma(::" + f +
+                            "<double>(ParametersT<double>(parameters)));\n}\n\n";
+    std::string contract = "for (arma::uword i = 0; i < m.n_elem; ++i) s += m(i)*adjoint(i);";
+    std::string v = this->generated_vjp("const arma::mat &adjoint",
+                                        "      MatrixT<Dual> m = ::" + f + "<Dual>(p); Dual s(0.0); " + contract,
+                                        "    MatrixT<Var> m = ::" + f + "<Var>(p); Var s(0.0); " + contract);
+    entry.push_back(this->placeholder(w, role), role);
+    entry.push_back(this->placeholder(v, "gaussian_matrix_vjp"), role + "_vjp");
+  }
+
+  // (C375) the mean function of nonlinear_gaussian(…): as before; written as a
+  // template, template <class T> ValuesT<T> h(const ParametersT<T> &parameters)
+  // (as rj's maps), its double instance and (role + "_vjp") the gradient of
+  // sum_v <adjoints[v], h[v]> in a variable it reads
+  void push_gaussian_function(RecipeValue &entry, const RecipeValue &expression, const std::string &role)
+  {
+    if (!this->is_template_log(expression))
+    {
+      entry.push_back(this->function_placeholder(expression, role, "function"), role);
+      return;
+    }
+    std::string f = this->cpp_function(expression, "function");
+    std::string w = "ilike_generated_function_" + std::to_string(++this->generated_count);
+    this->generated_code += "Parameters " + w + "(const Parameters &parameters)\n{\n  return values_to_parameters(::" + f +
+                            "<double>(ParametersT<double>(parameters)), parameters);\n}\n\n";
+    std::string contract = "for (const auto &out : h) { const arma::mat &a = adjoints[out.first]; "
+                           "for (arma::uword i = 0; i < a.n_elem; ++i) s += out.second[i]*a(i); }";
+    std::string v = this->generated_vjp("const Parameters &adjoints",
+                                        "      ValuesT<Dual> h = ::" + f + "<Dual>(p); Dual s(0.0); " + contract,
+                                        "    ValuesT<Var> h = ::" + f + "<Var>(p); Var s(0.0); " + contract);
+    entry.push_back(this->placeholder(w, role), role);
+    entry.push_back(this->placeholder(v, "gaussian_function_vjp"), role + "_vjp");
+  }
+
   RecipeValue matrix_placeholder(const RecipeValue &expression, const std::string &what, bool with_parameters,
                                  const std::string &role)
   {
@@ -7176,15 +7249,15 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                        "linear_gaussian_data_variable");
       factor.push_back(this->placeholder(this->generate_string_function(state), "linear_gaussian_data_state_variable"),
                        "linear_gaussian_data_state_variable");
-      factor.push_back(this->matrix_placeholder(arguments.named["matrix"], "matrix", with_parameters, "linear_gaussian_data_matrix"), "linear_gaussian_data_matrix");
-      factor.push_back(this->matrix_placeholder(arguments.named["covariance"], "covariance", with_parameters, "linear_gaussian_data_covariance"), "linear_gaussian_data_covariance");
+      this->push_gaussian_matrix(factor, arguments.named["matrix"], "matrix", with_parameters, "linear_gaussian_data_matrix");
+      this->push_gaussian_matrix(factor, arguments.named["covariance"], "covariance", with_parameters, "linear_gaussian_data_covariance");
       return factor;
     }
     bool with_parameters = this->functions_take_parameters({arguments.named["covariance"]});
     factor.push_back(this->placeholder(this->generate_string_function(data), "nonlinear_gaussian_data_variable"),
                      "nonlinear_gaussian_data_variable");
-    factor.push_back(this->function_placeholder(arguments.named["function"], "nonlinear_gaussian_data_function", "function"), "nonlinear_gaussian_data_function");
-    factor.push_back(this->matrix_placeholder(arguments.named["covariance"], "covariance", with_parameters, "nonlinear_gaussian_data_covariance"), "nonlinear_gaussian_data_covariance");
+    this->push_gaussian_function(factor, arguments.named["function"], "nonlinear_gaussian_data_function");
+    this->push_gaussian_matrix(factor, arguments.named["covariance"], "covariance", with_parameters, "nonlinear_gaussian_data_covariance");
     return factor;
   }
 
@@ -7197,6 +7270,77 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // linear_gaussian(state = [x, v], …): what its matrix multiplies, stacked
   // in that order (default: its own variable). Checked once every statement
   // is read (order_transitions).
+  // (C375, dev/algorithms/conditional-smc.md E (b)) a transition's log density
+  // written as a template on the number type,
+  //   template <class T> T g(const ParametersT<T> &proposed_parameters, const ParametersT<T> &parameters),
+  // and its double instance, the function evaluate_log_transition_model takes
+  std::string template_transition_log_wrapper(const RecipeValue &log)
+  {
+    std::string f = this->cpp_function(log, "log");
+    std::string key = f + " transition";
+    auto found = this->template_log_wrappers.find(key);
+    if (found != this->template_log_wrappers.end())
+      return found->second;
+    std::string w = "ilike_generated_log_" + std::to_string(++this->generated_count);
+    this->generated_code += "double " + w + "(const Parameters &proposed_parameters, const Parameters &parameters)\n{\n  return ::" + f +
+                            "<double>(ParametersT<double>(proposed_parameters), ParametersT<double>(parameters));\n}\n\n";
+    this->template_log_wrappers[key] = w;
+    return w;
+  }
+
+  // (C375) density(…, gradient = …) on a transition: the gradient of
+  // log f(proposed | parameters) in a variable of `parameters` (a parameter
+  // the transition reads), the role evaluate_gradient_log_transition_model:
+  // the user's function (cpp::h, with h(variable, proposed_parameters,
+  // parameters)), or by automatic differentiation of a log density written as
+  // a template. Inside a filter the parameter is in both arguments, so both
+  // are seeded (the derivative whichever the function reads it from). By
+  // finite differences (autodiff(finite_difference), or autodiff of a log
+  // density that is not a template), nothing: the filter differences the
+  // transition alone, and says so when the model runs.
+  RecipeValue transition_gradient(const RecipeValue &where, Arguments &arguments)
+  {
+    const RecipeValue &gradient = arguments.named["gradient"];
+    std::string backend = this->autodiff_backend(gradient);
+    if (backend.empty())
+      return this->function_placeholder(gradient, "evaluate_gradient_log_transition_model", "gradient");
+    if (!arguments.has("log"))
+      this->error(where, "gradient = autodiff differentiates the log density, so the log density is needed too: "
+                         "density(simulate = …, log = …, gradient = autodiff).");
+    const RecipeValue &log = arguments.named["log"];
+    bool template_log = this->is_template_log(log);
+    if (((backend == "forward") || (backend == "reverse")) && !template_log)
+      this->error(where, "autodiff(" + backend + ") needs the transition's log density written in C++ as a template on the number type: "
+                         "template <class T> T g(const ParametersT<T> &proposed_parameters, const ParametersT<T> &parameters) "
+                         "(see ilike_autodiff.h).");
+    if (!template_log || (backend == "finite_difference"))
+      return RecipeValue();
+    std::string f = this->cpp_function(log, "log");
+    if (!this->transition_unseeded_emitted)
+    {
+      this->generated_code += "static const std::string ilike_unseeded_variable = \"\";\n\n";
+      this->transition_unseeded_emitted = true;
+    }
+    const std::string proposed_name = "(proposed_parameters.find_vector(variable) != NULL ? variable : ilike_unseeded_variable)";
+    std::string forward = "  {\n    const arma::mat &x = parameters[variable];\n    arma::mat gradient(x.n_rows, x.n_cols);\n"
+                          "    for (arma::uword k = 0; k < x.n_elem; ++k)\n"
+                          "      gradient(k) = ::" + f + "<Dual>(ParametersT<Dual>(proposed_parameters, " + proposed_name +
+                          ", k), ParametersT<Dual>(parameters, variable, k)).derivative;\n    return gradient;\n  }\n";
+    std::string reverse = "  return reverse_gradient([&](const ParametersT<Var> &p) { return ::" + f +
+                          "<Var>(ParametersT<Var>(proposed_parameters, " + proposed_name + ", &reverse_tape()), p); }, variable, parameters);\n";
+    std::string body;
+    if (backend == "forward")
+      body = forward;
+    else if (backend == "reverse")
+      body = reverse;
+    else
+      body = "  if (parameters[variable].n_elem < 10)\n" + forward + reverse;
+    std::string g = "ilike_generated_gradient_" + std::to_string(++this->generated_count);
+    this->generated_code += "arma::mat " + g + "(const std::string &variable, const Parameters &proposed_parameters, const Parameters &parameters)\n{\n" +
+                            body + "}\n\n";
+    return this->placeholder(g, "evaluate_gradient_log_transition_model");
+  }
+
   TransitionStatement transition_model(const std::string &variable, const RecipeValue &value)
   {
     TransitionStatement statement;
@@ -7300,11 +7444,10 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                                     : this->functions_take_parameters({arguments.named["covariance"]});
       entry.push_back(this->placeholder(this->generate_string_function(variable), prefix + "variable"), prefix + "variable");
       if (linear)
-        entry.push_back(this->matrix_placeholder(arguments.named["matrix"], "matrix", with_parameters, prefix + "matrix"), prefix + "matrix");
+        this->push_gaussian_matrix(entry, arguments.named["matrix"], "matrix", with_parameters, prefix + "matrix");
       else
-        entry.push_back(this->function_placeholder(arguments.named["function"], prefix + "function", "function"),
-                        prefix + "function");
-      entry.push_back(this->matrix_placeholder(arguments.named["covariance"], "covariance", with_parameters, prefix + "covariance"), prefix + "covariance");
+        this->push_gaussian_function(entry, arguments.named["function"], prefix + "function");
+      this->push_gaussian_matrix(entry, arguments.named["covariance"], "covariance", with_parameters, prefix + "covariance");
       // (C269, PMMH P1) a constant covariance given beside a function: its
       // Cholesky factor (and inverse, log-determinant) is computed once
       {
@@ -7318,14 +7461,24 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     }
     if (function == "density")
     {
-      this->allow_only(value, arguments, {"simulate", "log", "given"}, 0);
+      this->allow_only(value, arguments, {"simulate", "log", "gradient", "given"}, 0);
       if (!arguments.has("simulate"))
         this->error(value, "a transition written by the user needs density(simulate = cpp::f, log = cpp::g) (log is optional for some algorithms).");
       entry.push_back(this->function_placeholder(arguments.named["simulate"], "simulate_transition_model", "simulate"),
                       "simulate_transition_model");
       if (arguments.has("log"))
-        entry.push_back(this->function_placeholder(arguments.named["log"], "evaluate_log_transition_model", "log"),
+      {
+        const RecipeValue &log = arguments.named["log"];
+        entry.push_back(this->is_template_log(log) ? this->placeholder(this->template_transition_log_wrapper(log), "evaluate_log_transition_model")
+                                                   : this->function_placeholder(log, "evaluate_log_transition_model", "log"),
                         "evaluate_log_transition_model");
+      }
+      if (arguments.has("gradient"))
+      {
+        RecipeValue gradient = this->transition_gradient(value, arguments);
+        if (!gradient.is_null())
+          entry.push_back(gradient, "evaluate_gradient_log_transition_model");
+      }
       statement.user_written = true;
       return finish(entry);
     }
@@ -7478,11 +7631,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         std::vector<std::string> names = this->path_names(path, type + "(inner, path = x): x, the parameter holding the latent path (named as the "
                                                                 "inner file's state), is a name; with several state variables, [x, v] (each named as one).");
         parameters.push_back(RecipeValue(joined_names(names)), "path");
-        // (dev/algorithms/conditional-smc.md E) the complete-data density's
-        // gradient in the parameters is by finite differences: unadjusted
-        // moves refuse it
-        if (type == "ssm")
-          this->finite_difference_gradients.push_back("ssm(…, path = " + (names.size() == 1 ? names[0] : "[" + joined_names(names) + "]") + ")");
+        // (dev/algorithms/conditional-smc.md E; C375) the complete-data
+        // density's gradient is exact or partly by finite differences
+        // depending on the inner model, compiled when the model is run: an
+        // unadjusted move refuses a partly differenced one then
+        // (exact_gradient_required.h), not here
         continue;
       }
       if (key == "increase")

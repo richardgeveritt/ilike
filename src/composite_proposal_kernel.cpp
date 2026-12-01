@@ -331,4 +331,34 @@ void CompositeProposalKernel::set_data(Data* data_in)
   }
 }
 
+// (C375) a transition of several statements: the sum of each statement's
+// gradient, statement j's conditioned side holding the new values of the
+// variables it is given (as specific_evaluate_kernel evaluates it)
+bool CompositeProposalKernel::has_parameter_gradient(const std::string &variable) const
+{
+  if ((ProposalKernel::transform != NULL) || !this->is_transition())
+    return false;
+  for (const auto &kernel : this->all_kernels)
+    if ((kernel == NULL) || !kernel->has_parameter_gradient(variable))
+      return false;
+  return true;
+}
+
+arma::mat CompositeProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                                             const Parameters &proposed_parameters,
+                                                             const Parameters &old_parameters) const
+{
+  const arma::mat &value = old_parameters[variable];
+  arma::mat gradient(value.n_rows, value.n_cols, arma::fill::zeros);
+  for (size_t j = 0; j < this->all_kernels.size(); ++j)
+  {
+    if (this->given[j].empty())
+      gradient = gradient + this->all_kernels[j]->parameter_gradient_of_log(variable, proposed_parameters, old_parameters);
+    else
+      gradient = gradient + this->all_kernels[j]->parameter_gradient_of_log(variable, proposed_parameters,
+                                                                            this->reads_of(j, Particle(old_parameters), proposed_parameters).parameters);
+  }
+  return gradient;
+}
+
 }

@@ -58,6 +58,7 @@ void CustomNoParamsProposalKernel::make_copy(const CustomNoParamsProposalKernel 
 {
   this->proposal_evaluate = another.proposal_evaluate;
   this->proposal_simulate = another.proposal_simulate;
+  this->parameter_gradient = another.parameter_gradient;
 }
 
 double CustomNoParamsProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
@@ -154,4 +155,17 @@ void CustomNoParamsProposalKernel::set_data(Data* data_in)
 {
   
 }
+
+bool CustomNoParamsProposalKernel::has_parameter_gradient(const std::string &variable) const
+{
+  return (ProposalKernel::transform == NULL) && (this->parameter_gradient != NULL);
+}
+
+arma::mat CustomNoParamsProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                                                  const Parameters &proposed_parameters,
+                                                                  const Parameters &old_parameters) const
+{
+  return this->parameter_gradient(variable, proposed_parameters, old_parameters);
+}
+
 }

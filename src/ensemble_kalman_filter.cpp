@@ -202,7 +202,7 @@ EnsembleKalmanOutput* EnsembleKalmanFilter::specific_run()
 EnsembleKalmanOutput* EnsembleKalmanFilter::specific_ensemble_kalman_initialise()
 {
   this->current_index = this->first_index;
-  this->ensemble_factors->set_data(this->current_index);
+  this->ensemble_factors->set_data(this->current_index, this->last_index);
   
   this->sequencer.schedule_parameters = Parameters();//this->time_name,this->current_time);
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -251,7 +251,7 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate(EnsembleKalmanOutput* curren
   else
   {
     this->current_index = this->first_index;
-    this->ensemble_factors->set_data(this->current_index);
+    this->ensemble_factors->set_data(this->current_index, this->last_index);
     
     this->sequencer.schedule_parameters = Parameters();//this->time_name,this->current_time);
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -381,7 +381,7 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
     
     this->current_index = this->current_index+1;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
-    this->ensemble_factors->set_data(this->current_index);
+    this->ensemble_factors->set_data(this->current_index, this->last_index);
     this->current_time = this->current_time + this->update_time_step;
     this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
@@ -403,7 +403,7 @@ EnsembleKalmanOutput* EnsembleKalmanFilter::specific_run(const Parameters &condi
 EnsembleKalmanOutput* EnsembleKalmanFilter::specific_ensemble_kalman_initialise(const Parameters &parameters)
 {
   this->current_index = this->first_index;
-  this->ensemble_factors->set_data(this->current_index);
+  this->ensemble_factors->set_data(this->current_index, this->last_index);
   
   this->sequencer.schedule_parameters = Parameters();//this->time_name,this->current_time);
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -513,7 +513,7 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate(EnsembleKalmanOutput* curren
   else
   {
     this->current_index = this->first_index;
-    this->ensemble_factors->set_data(this->current_index);
+    this->ensemble_factors->set_data(this->current_index, this->last_index);
     
     this->sequencer.schedule_parameters = Parameters();//this->time_name,this->current_time);
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -537,7 +537,7 @@ void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate(EnsembleKalmanOutp
   else
   {
     this->current_index = this->first_index;
-    this->ensemble_factors->set_data(this->current_index);
+    this->ensemble_factors->set_data(this->current_index, this->last_index);
     
     this->sequencer.schedule_parameters = Parameters();//this->time_name,this->current_time);
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -593,7 +593,7 @@ void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate_smcadaptive_part_g
     
     this->current_index = this->current_index+1;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
-    this->ensemble_factors->set_data(this->current_index);
+    this->ensemble_factors->set_data(this->current_index, this->last_index);
     this->current_time = this->current_time + this->update_time_step;
     this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
@@ -656,7 +656,7 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
     this->current_index = this->current_index+1;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
     
-    this->ensemble_factors->set_data(this->current_index);
+    this->ensemble_factors->set_data(this->current_index, this->last_index);
     this->current_time = this->current_time + this->update_time_step;
     this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
@@ -751,7 +751,7 @@ void EnsembleKalmanFilter::follow_set_time_step(size_t step)
 {
   this->current_index = this->first_index + step;
   this->current_time = this->initial_time + double(step)*this->update_time_step;
-  this->ensemble_factors->set_data(this->current_index);
+  this->ensemble_factors->set_data(this->current_index, this->last_index);
   this->sequencer.schedule_parameters = Parameters();
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
   this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);

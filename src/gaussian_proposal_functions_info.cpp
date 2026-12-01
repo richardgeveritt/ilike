@@ -46,6 +46,10 @@ void GaussianProposalFunctionsInfo::make_copy(const GaussianProposalFunctionsInf
   this->constant_inv = another.constant_inv;
   this->constant_logdet = another.constant_logdet;
   this->declared_reads = another.declared_reads;
+  this->A_vjp = another.A_vjp;
+  this->covariance_vjp = another.covariance_vjp;
+  this->A_numeric = another.A_numeric;
+  this->covariance_numeric = another.covariance_numeric;
   this->cache_valid = another.cache_valid;
   this->cached_values = another.cached_values;
   this->cached_A = another.cached_A;
@@ -86,6 +90,10 @@ void GaussianProposalFunctionsInfo::make_copy(GaussianProposalFunctionsInfo &&an
   this->constant_inv = std::move(another.constant_inv);
   this->constant_logdet = another.constant_logdet;
   this->declared_reads = std::move(another.declared_reads);
+  this->A_vjp = another.A_vjp;
+  this->covariance_vjp = another.covariance_vjp;
+  this->A_numeric = another.A_numeric;
+  this->covariance_numeric = another.covariance_numeric;
   this->cache_valid = another.cache_valid;
   this->cached_values = std::move(another.cached_values);
   this->cached_A = std::move(another.cached_A);

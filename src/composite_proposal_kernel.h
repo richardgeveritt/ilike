@@ -46,6 +46,11 @@ public:
   std::vector<const ProposalKernel*> get_proposals() const;
   
   void set_index(Index* index_in);
+  // (C375) the gradient of the log density in a variable on the conditioned side
+  bool has_parameter_gradient(const std::string &variable) const;
+  arma::mat parameter_gradient_of_log(const std::string &variable,
+                                      const Parameters &proposed_parameters,
+                                      const Parameters &old_parameters) const;
   void set_index_if_null(Index* index_in);
   
   bool can_be_evaluated() const;

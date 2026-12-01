@@ -362,7 +362,37 @@ arma::mat ExactLikelihoodEstimator::evaluate_gradient(const std::string &variabl
                                                         parameters);
   }
   
+  // (C375) a measurement that is a kernel (a linear or nonlinear Gaussian data
+  // model): its gradient in the variable on its conditioned side (it was left
+  // out before, adding zero silently)
+  for (auto i=this->numerator_likelihood_proposals.begin();
+       i!=this->numerator_likelihood_proposals.end();
+       ++i)
+  {
+    if (!(*i)->has_parameter_gradient(variable))
+      Rcpp::stop("The gradient in " + variable + " of a Gaussian data model (linear_gaussian or nonlinear_gaussian) is not "
+                 "available: write its matrix, function and covariance in C++ as templates on the number type, or use "
+                 "moves that do not need gradients.");
+    result = result + (*i)->parameter_gradient_of_log(variable, *this->current_data, parameters);
+  }
+  
   return result;
+}
+
+bool ExactLikelihoodEstimator::gradient_available(const std::string &variable) const
+{
+  for (const auto &factor : this->numerator_distribution_factors)
+    if (!factor->gradient_available(variable))
+      return false;
+  for (const auto &factor : this->numerator_likelihood_factors)
+    if (!factor->gradient_available(variable))
+      return false;
+  if (!this->numerator_proposals.empty())
+    return false;
+  for (const ProposalKernel* kernel : this->numerator_likelihood_proposals)
+    if (!kernel->has_parameter_gradient(variable))
+      return false;
+  return true;
 }
 
 arma::mat ExactLikelihoodEstimator::subsample_evaluate_gradient(const std::string &variable,

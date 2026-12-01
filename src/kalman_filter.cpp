@@ -338,7 +338,9 @@ void KalmanFilter::kf_step(KalmanFilterOutput* current_state,
     current_state->set_current_posterior_to_be_current_predicted();
     for (auto i=this->updaters.begin(); i!=this->updaters.end(); ++i)
     {
-      arma::colvec current_measurement = arma::vectorise(this->data->row(index)[(*i)->get_measurement_variable()]);
+      // (C374) row index of the measurement variable alone (other data, such as
+      // a number given for the model that runs the filter, have fewer rows)
+      arma::colvec current_measurement = arma::vectorise(static_cast<const Data&>(*this->data)[(*i)->get_measurement_variable()].row(index));
       (*i)->update_mean(current_state, current_measurement);
     }
     current_state->set_current_posterior_covariance(this->frozen_posterior_covariance);
@@ -381,7 +383,7 @@ void KalmanFilter::kf_step(KalmanFilterOutput* current_state,
   {
     if (freeze)
       (*i)->freeze_gain(current_state->get_current_posterior_covariance());
-    arma::colvec current_measurement = arma::vectorise(this->data->row(index)[(*i)->get_measurement_variable()]);
+    arma::colvec current_measurement = arma::vectorise(static_cast<const Data&>(*this->data)[(*i)->get_measurement_variable()].row(index));
     (*i)->update(current_state, current_measurement);
   }
   if (freeze)

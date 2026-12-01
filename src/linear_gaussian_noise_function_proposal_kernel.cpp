@@ -1,3 +1,4 @@
+#include "gaussian_parameter_gradient.h"
 #include <iterator>
 #include "normal_source.h"
 #include "linear_gaussian_noise_function_proposal_kernel.h"
@@ -228,6 +229,21 @@ void LinearGaussianNoiseFunctionProposalKernel::set_covariance_constant()
 }
 
 // (C269)
+void LinearGaussianNoiseFunctionProposalKernel::set_vjps(MatrixVJPPtr A_vjp, MatrixVJPPtr covariance_vjp)
+{
+  for (auto i=this->proposal_info.begin(); i!=this->proposal_info.end(); ++i)
+  {
+    i->second.set_A_vjp(A_vjp);
+    i->second.set_covariance_vjp(covariance_vjp);
+  }
+}
+
+void LinearGaussianNoiseFunctionProposalKernel::set_numeric(bool A_numeric, bool covariance_numeric)
+{
+  for (auto i=this->proposal_info.begin(); i!=this->proposal_info.end(); ++i)
+    i->second.set_numeric(A_numeric, covariance_numeric);
+}
+
 void LinearGaussianNoiseFunctionProposalKernel::set_declared_reads(const std::vector<std::string> &reads)
 {
   for (auto i=this->proposal_info.begin(); i!=this->proposal_info.end(); ++i)
@@ -238,6 +254,57 @@ void LinearGaussianNoiseFunctionProposalKernel::prepare_for_parameters(const Par
 {
   for (auto i=this->proposal_info.begin(); i!=this->proposal_info.end(); ++i)
     i->second.prepare(parameters);
+}
+
+// (C375) mean A(theta) z, covariance s Sigma(theta): the gradient in v is
+// A' d/dm (v among the states A multiplies) + <d/dm z', dA/dv> +
+// <d/dSigma, dSigma/dv>. A function's part is zero when its declared reads
+// leave v out (or the covariance is a constant), else needs its
+// vector-Jacobian product (a function written as a template, C375)
+static bool function_part_known(const GaussianProposalFunctionsInfo &info, const std::string &variable, bool covariance)
+{
+  const std::vector<std::string> &reads = info.get_declared_reads();
+  if (!reads.empty() && !among(reads, variable))
+    return true;
+  if (covariance)
+    return info.is_covariance_constant() || info.is_covariance_numeric() || (info.get_covariance_vjp() != NULL);
+  return info.is_A_numeric() || (info.get_A_vjp() != NULL);
+}
+
+bool LinearGaussianNoiseFunctionProposalKernel::has_parameter_gradient(const std::string &variable) const
+{
+  if ((ProposalKernel::transform != NULL) || (this->proposal_info.find(variable) != this->proposal_info.end()))
+    return false;
+  for (auto i = this->proposal_info.begin(); i != this->proposal_info.end(); ++i)
+    if (!function_part_known(i->second, variable, false) || !function_part_known(i->second, variable, true))
+      return false;
+  return true;
+}
+
+arma::mat LinearGaussianNoiseFunctionProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                                                               const Parameters &proposed_parameters,
+                                                                               const Parameters &old_parameters) const
+{
+  const arma::mat &value = old_parameters[variable];
+  arma::mat gradient(value.n_rows, value.n_cols, arma::fill::zeros);
+  const arma::colvec z = old_parameters.get_colvec(this->conditioned_on_variable_names);
+  for (auto i = this->proposal_info.begin(); i != this->proposal_info.end(); ++i)
+  {
+    const GaussianProposalFunctionsInfo &info = i->second;
+    const arma::mat A = info.get_A(old_parameters);
+    arma::colvec adjoint_mean;
+    arma::mat adjoint_covariance;
+    gaussian_log_density_adjoints(proposed_parameters.get_colvec(i->first), A*z, info.get_inv(old_parameters),
+                                  info.get_double_scale(), adjoint_mean, adjoint_covariance);
+    add_stacked_part(gradient, A.t()*adjoint_mean, this->conditioned_on_variable_names, variable, old_parameters);
+    const std::vector<std::string> &reads = info.get_declared_reads();
+    const bool unread = !reads.empty() && !among(reads, variable);
+    if (!unread && (info.get_A_vjp() != NULL))
+      gradient = gradient + info.get_A_vjp()(variable, adjoint_mean*z.t(), old_parameters);
+    if (!unread && !info.is_covariance_constant() && (info.get_covariance_vjp() != NULL))
+      gradient = gradient + info.get_covariance_vjp()(variable, adjoint_covariance, old_parameters);
+  }
+  return gradient;
 }
 
 }

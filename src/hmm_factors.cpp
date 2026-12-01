@@ -1,5 +1,6 @@
 #include "index.h"
 #include "hmm_factors.h"
+#include "series_data.h"
 #include "proposal_kernel.h"
 #include "hmm_factor_variables.h"
 #include "likelihood_estimator.h"
@@ -81,7 +82,7 @@ void HMMFactors::make_copy(const HMMFactors &another)
   this->likelihood_estimator_temp_data = another.likelihood_estimator_temp_data;
 }
 
-void HMMFactors::set_data(const Index* index)
+void HMMFactors::set_data(const Index* index, size_t last_index)
 {
   if (this->likelihood_estimators.size()==0)
     return;
@@ -93,11 +94,11 @@ void HMMFactors::set_data(const Index* index)
   
   if (this->likelihood_estimator_temp_data.size()==0)
   {
-    this->likelihood_estimator_temp_data.push_back(std::make_shared<Data>(all_data->rows(indices)));
+    this->likelihood_estimator_temp_data.push_back(std::make_shared<Data>(rows_of_series(*all_data, indices, last_index)));
   }
   else
   {
-    this->likelihood_estimator_temp_data[0] = std::make_shared<Data>(all_data->rows(indices));
+    this->likelihood_estimator_temp_data[0] = std::make_shared<Data>(rows_of_series(*all_data, indices, last_index));
   }
   
   for (auto i=this->likelihood_estimators.begin();

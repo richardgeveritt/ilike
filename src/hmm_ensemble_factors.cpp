@@ -1,4 +1,5 @@
 #include "hmm_ensemble_factors.h"
+#include "series_data.h"
 #include "measurement_covariance_estimator.h"
 #include "measurement_covariance_estimator_output.h"
 #include "hmm_ensemble_factor_variables.h"
@@ -131,7 +132,7 @@ arma::colvec HMMEnsembleFactors::compact_noise(size_t j)
   return this->measurement_covariance_estimators[j]->compact_noise();
 }
 
-void HMMEnsembleFactors::set_data(const Index* index)
+void HMMEnsembleFactors::set_data(const Index* index, size_t last_index)
 {
   if (this->measurement_covariance_estimators.size()==0)
     return;
@@ -143,11 +144,11 @@ void HMMEnsembleFactors::set_data(const Index* index)
   
   if (this->measurement_covariance_estimator_temp_data.size()==0)
   {
-    this->measurement_covariance_estimator_temp_data.push_back(std::make_shared<Data>(all_data->rows(indices)));
+    this->measurement_covariance_estimator_temp_data.push_back(std::make_shared<Data>(rows_of_series(*all_data, indices, last_index)));
   }
   else
   {
-    this->measurement_covariance_estimator_temp_data[0] = std::make_shared<Data>(all_data->rows(indices));
+    this->measurement_covariance_estimator_temp_data[0] = std::make_shared<Data>(rows_of_series(*all_data, indices, last_index));
   }
   
   for (auto i=this->measurement_covariance_estimators.begin();

@@ -42,6 +42,9 @@ internal_roles <- list(
   # rj(…, gradient = …): the map's vector-Jacobian product and the log densities' gradients (C322)
   involution_vjp = c("arma::mat", "const std::string &variable, const Parameters &gradients, const Parameters &parameters, const Data &data"),
   involution_gradient = c("arma::mat", "const std::string &variable, const Parameters &parameters, const Data &data"),
+  # Gaussian transitions and data models whose functions are templates: their vector-Jacobian products (C375)
+  gaussian_matrix_vjp = c("arma::mat", "const std::string &variable, const arma::mat &adjoint, const Parameters &parameters"),
+  gaussian_function_vjp = c("arma::mat", "const std::string &variable, const Parameters &adjoints, const Parameters &parameters"),
   # the prior of a variable integrated out, given the outer parameters (dev/plan.md 3.21, step (b))
   simulate_prior_given = c("Parameters", "RandomNumberGenerator &rng, const Parameters &ilike_given"),
   # a latent's own log density given the other parameters, element by element (dev/algorithms/conditional-smc.md B4a)

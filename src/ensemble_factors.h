@@ -59,8 +59,9 @@ public:
   void operator=(const EnsembleFactors &another);
   virtual EnsembleFactors* duplicate() const=0;
   
-  void set_data(size_t index);
-  virtual void set_data(const Index* index)=0;
+  // (C374) the data at index t of a filter whose indices run to last_index
+  void set_data(size_t index, size_t last_index);
+  virtual void set_data(const Index* index, size_t last_index)=0;
   
   // should be updated to return std::vector<arma::colvec>, one for each factor
   virtual std::vector<arma::colvec*> get_measurements()=0;

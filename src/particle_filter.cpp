@@ -1,3 +1,6 @@
+#include <functional>
+#include <limits>
+#include <cmath>
 #include "vector_factors.h"
 #include <numeric>
 #include "particle_filter.h"
@@ -210,7 +213,7 @@ SMCOutput* ParticleFilter::specific_initialise_smc()
   this->first_index = 0;
   this->current_index = this->first_index;
   this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-  this->factors->set_data(this->current_index);
+  this->factors->set_data(this->current_index, this->last_index);
   this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
   this->sequencer.schedule_parameters[this->time_name] = this->current_time;
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -271,7 +274,7 @@ void ParticleFilter::evaluate_smc(SMCOutput* current_state)
   {
     this->current_index = this->first_index;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-    this->factors->set_data(this->current_index);
+    this->factors->set_data(this->current_index, this->last_index);
     this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -441,7 +444,7 @@ SMCOutput* ParticleFilter::specific_initialise_smc(const Parameters &conditioned
   this->first_index = 0;
   this->current_index = this->first_index;
   this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-  this->factors->set_data(this->current_index);
+  this->factors->set_data(this->current_index, this->last_index);
   this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
   this->sequencer.schedule_parameters[this->time_name] = this->current_time;
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -516,7 +519,7 @@ void ParticleFilter::evaluate_smc(SMCOutput* current_state,
   {
     this->current_index = this->first_index;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-    this->factors->set_data(this->current_index);
+    this->factors->set_data(this->current_index, this->last_index);
     this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -565,7 +568,7 @@ double ParticleFilter::run_with_threshold(SMCOutput* simulation,
   for (size_t k = 0; k < T; ++k)
   {
     size_t step = this->first_index + k;
-    this->factors->set_data(step);
+    this->factors->set_data(step, this->last_index);
     this->index->set_time_index(step);
     if (!this->index_name.empty())
       at_step[this->index_name] = arma::mat(1, 1, arma::fill::value(double(step)));
@@ -744,7 +747,7 @@ void ParticleFilter::subsample_evaluate_smc(SMCOutput* current_state)
   {
     this->current_index = this->first_index;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-    this->factors->set_data(this->current_index);
+    this->factors->set_data(this->current_index, this->last_index);
     this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -864,7 +867,7 @@ void ParticleFilter::subsample_evaluate_smc(SMCOutput* current_state,
   {
     this->current_index = this->first_index;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-    this->factors->set_data(this->current_index);
+    this->factors->set_data(this->current_index, this->last_index);
     this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
@@ -997,7 +1000,7 @@ void ParticleFilter::increment_time_index()
   // should move to sequencer
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
   
-  this->factors->set_data(this->current_index);
+  this->factors->set_data(this->current_index, this->last_index);
   this->index->set_time_index(this->current_index);
   this->current_time = this->current_time + this->update_time_step;
   this->sequencer.schedule_parameters[this->time_name] = this->current_time;
@@ -1198,7 +1201,7 @@ void ParticleFilter::set_time_step(size_t step)
   this->current_time = this->initial_time + double(step - this->first_index)*this->update_time_step;
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
   this->sequencer.schedule_parameters[this->time_name] = this->current_time;
-  this->factors->set_data(this->current_index);
+  this->factors->set_data(this->current_index, this->last_index);
   this->index->set_time_index(this->current_index);
 }
 
@@ -1520,7 +1523,7 @@ double ParticleFilter::log_backward_density(const Particle &next, const Particle
 void ParticleFilter::set_generation_context(size_t g)
 {
   const size_t time_index = this->first_index + g;
-  this->factors->set_data(time_index);
+  this->factors->set_data(time_index, this->last_index);
   this->sequencer.schedule_parameters[this->index_name] = time_index;
   this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(g)*this->update_time_step;
   this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step;
@@ -1562,6 +1565,116 @@ double ParticleFilter::complete_data_log_density(const Parameters &conditioned_o
     previous = std::move(current);
   }
   return result;
+}
+
+// (C375) which blocks of the complete-data density lack an exact gradient in
+// the variable (named for messages)
+std::vector<std::string> ParticleFilter::complete_data_differenced_blocks(const std::string &variable,
+                                                                          const Parameters &conditioned_on_parameters)
+{
+  if (this->initialised == false)
+  {
+    this->setup(conditioned_on_parameters);
+    this->initialised = true;
+  }
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  std::vector<std::string> blocks;
+  for (size_t f : this->prior_factors)
+    if (!hmm->get_likelihood_estimator(f)->gradient_available(variable))
+      blocks.push_back("the state's prior (factor " + std::to_string(f + 1) + " of the inner model)");
+  for (size_t f : this->measurement_factors)
+    if (!hmm->get_likelihood_estimator(f)->gradient_available(variable))
+      blocks.push_back("a measurement (factor " + std::to_string(f + 1) + " of the inner model)");
+  if ((hmm->get_transition_kernel() != NULL) && !hmm->get_transition_kernel()->has_parameter_gradient(variable))
+    blocks.push_back("the transition");
+  return blocks;
+}
+
+// (C375) d/dtheta log p_theta(x, y) = d/dtheta log mu_theta(x_0)
+// + sum_t d/dtheta log f_theta(x_t | x_{t-1}) + sum_t d/dtheta log g_theta(y_t | x_t),
+// each term exact where its block can give it, else central differences of
+// that block alone (h = cbrt(eps) max(1, |theta_k|), as gradient = autodiff's
+// helper), at each time with the time's data and time variables
+arma::mat ParticleFilter::complete_data_gradient(const std::string &variable, const Parameters &conditioned_on_parameters,
+                                                 const std::vector<Parameters> &states)
+{
+  if (states.size() != this->number_of_times())
+    Rcpp::stop("The path of the state-space model has " + std::to_string(states.size()) + " times, the model " +
+               std::to_string(this->number_of_times()) + ".");
+  if (this->initialised == false)
+  {
+    this->setup(conditioned_on_parameters);
+    this->initialised = true;
+  }
+  if (!this->has_backward_density())
+    Rcpp::stop("The complete-data density of a state-space model needs the density of its transition model (evaluate_log_transition_model, or a built-in transition).");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  const ProposalKernel* transition = hmm->get_transition_kernel();
+  const arma::mat theta = conditioned_on_parameters[variable];
+  arma::mat gradient(theta.n_rows, theta.n_cols, arma::fill::zeros);
+  const double step = std::cbrt(std::numeric_limits<double>::epsilon());
+  // central differences of one block, given its value at a value of theta
+  auto difference = [&](const std::function<double(const arma::mat&)> &value_at) {
+    arma::mat moved = theta;
+    for (arma::uword k = 0; k < theta.n_elem; ++k)
+    {
+      const double h = step*std::max(1.0, std::abs(theta(k)));
+      const double up = theta(k) + h, down = theta(k) - h;
+      moved(k) = up;
+      const double f_up = value_at(moved);
+      moved(k) = down;
+      const double f_down = value_at(moved);
+      moved(k) = theta(k);
+      gradient(k) = gradient(k) + (f_up - f_down)/(up - down);
+    }
+  };
+  // the state at time u with theta set to a value (theta is merged in as a
+  // fixed variable, so it is set before the merge)
+  auto with_theta = [&](size_t u, const arma::mat &value) {
+    Parameters conditioned = conditioned_on_parameters.deep_copy();
+    conditioned.overwrite_variable(variable, value);
+    Parameters moved = states[u];
+    moved.merge_with_fixed(conditioned, this->sequencer.schedule_parameters);
+    return moved;
+  };
+  Parameters previous_at;
+  for (size_t t = 0; t < states.size(); ++t)
+  {
+    this->set_generation_context(t);
+    Parameters at = states[t];
+    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+    std::vector<size_t> factors = this->measurement_factors;
+    if (t == 0)
+      factors.insert(factors.begin(), this->prior_factors.begin(), this->prior_factors.end());
+    for (size_t f : factors)
+    {
+      VectorIndex one(f);
+      if (hmm->get_likelihood_estimator(f)->gradient_available(variable))
+      {
+        Particle current(at, this->factors.get(), NULL, NULL);
+        current.evaluate_likelihoods(&one);
+        gradient = gradient + current.direct_get_gradient_of_log(variable, &one);
+      }
+      else
+        difference([&](const arma::mat &value) {
+          Particle moved(with_theta(t, value), this->factors.get(), NULL, NULL);
+          return moved.evaluate_likelihoods(&one);
+        });
+    }
+    if (t > 0)
+    {
+      if (transition->has_parameter_gradient(variable))
+        gradient = gradient + transition->parameter_gradient_of_log(variable, at, previous_at);
+      else
+        difference([&](const arma::mat &value) {
+          Particle moved(with_theta(t, value), this->factors.get(), NULL, NULL);
+          Particle moved_previous(with_theta(t - 1, value), this->factors.get(), NULL, NULL);
+          return transition->evaluate_kernel(moved, moved_previous);
+        });
+    }
+    previous_at = std::move(at);
+  }
+  return gradient;
 }
 
 std::vector<std::string> ParticleFilter::state_variables(const Parameters &conditioned_on_parameters) const

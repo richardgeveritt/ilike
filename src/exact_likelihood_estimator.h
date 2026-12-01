@@ -148,6 +148,9 @@ public:
 
   // (CS2) its likelihood factors (to find the filter of an ssm(…, path = x) factor)
   size_t number_of_likelihood_factors() const { return this->numerator_likelihood_factors.size(); }
+  // (C375) exact if every factor's gradient is and every measurement kernel
+  // gives its gradient in the variable (independent proposals as factors: no)
+  bool gradient_available(const std::string &variable) const;
   const LikelihoodFactor* get_likelihood_factor(size_t i) const { return this->numerator_likelihood_factors[i].get(); }
 
 protected:

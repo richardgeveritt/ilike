@@ -211,6 +211,18 @@ public:
   }
   
   virtual bool can_be_evaluated() const=0;
+
+  // (C375, dev/algorithms/conditional-smc.md E (b)) the gradient of the log
+  // kernel density in a variable read on the conditioned (old) side (a
+  // parameter of a state-space model's transition or Gaussian data model, or
+  // the state a measurement is conditioned on), at given values: available
+  // only where the kernel can give it exactly (has_parameter_gradient); old
+  // holds the variable. Used by the complete-data density's gradient and by
+  // factors whose measurement is a kernel.
+  virtual bool has_parameter_gradient(const std::string &variable) const { return false; }
+  virtual arma::mat parameter_gradient_of_log(const std::string &variable,
+                                              const Parameters &proposed_parameters,
+                                              const Parameters &old_parameters) const;
   
   virtual void set_data(Data* data_in)=0;
   

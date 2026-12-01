@@ -511,6 +511,13 @@ int ProposalKernel::get_instance_index() const
   return instance_index;
 }
 
+arma::mat ProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                                    const Parameters &proposed_parameters,
+                                                    const Parameters &old_parameters) const
+{
+  Rcpp::stop("The gradient of this kernel's log density in " + variable + " is not available.");
+}
+
 arma::mat ProposalKernel::gradient_of_log(const std::string &variable,
                                           const Particle &proposed_particle,
                                           const Particle &old_particle)

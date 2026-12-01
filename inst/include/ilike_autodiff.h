@@ -406,6 +406,40 @@ inline Parameters values_to_parameters(const ValuesT<double> &values, const Para
   return output;
 }
 
+// --- matrices written as templates (C375) ----------------------------------------------
+
+// what a matrix function written as a template returns: the matrix and
+// covariance of linear_gaussian(…) and the covariance of nonlinear_gaussian(…)
+// (transitions and data models), e.g. a transition matrix reading a
+//   template <class T> MatrixT<T> A(const ParametersT<T> &parameters)
+//   { MatrixT<T> m(1, 1); m(0, 0) = parameters["a"][0]; return m; }
+// its elements numbered column by column, as arma::mat's; made with zeros
+template <class T> class MatrixT
+{
+public:
+  MatrixT(arma::uword n_rows_in, arma::uword n_cols_in)
+    : n_rows(n_rows_in), n_cols(n_cols_in), n_elem(n_rows_in * n_cols_in), values(n_rows_in * n_cols_in, T(0.0)) {}
+  T &operator[](arma::uword i) { return this->values[i]; }
+  const T &operator[](arma::uword i) const { return this->values[i]; }
+  T &operator()(arma::uword i) { return this->values[i]; }
+  const T &operator()(arma::uword i) const { return this->values[i]; }
+  T &operator()(arma::uword row, arma::uword column) { return this->values[row + column * this->n_rows]; }
+  const T &operator()(arma::uword row, arma::uword column) const { return this->values[row + column * this->n_rows]; }
+  arma::uword n_rows;
+  arma::uword n_cols;
+  arma::uword n_elem;
+  std::vector<T> values;
+};
+
+// the double instance's matrix as an arma::mat
+inline arma::mat matrix_to_arma(const MatrixT<double> &m)
+{
+  arma::mat output(m.n_rows, m.n_cols);
+  for (arma::uword i = 0; i < m.n_elem; ++i)
+    output(i) = m.values[i];
+  return output;
+}
+
 // --- gradients ---------------------------------------------------------------------
 
 // forward mode: one Dual evaluation of f (called as f(parameters_T)) per element

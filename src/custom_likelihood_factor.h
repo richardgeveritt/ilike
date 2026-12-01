@@ -38,6 +38,7 @@ public:
   {
     return (this->maximum != NULL) ? this->maximum(input, *this->data) : arma::datum::inf;
   }
+  bool gradient_available(const std::string &variable) const { return this->likelihood_gradient != NULL; } // (C375)
   arma::mat likelihood_evaluate_gradient(const std::string &variable,
                                          const Parameters &input) const;
   

@@ -252,8 +252,129 @@ test_that("ssm(inner, path = x): the gradient in a parameter; gradients in the p
   expect_equal(as.numeric(g), sum((x[-1] - 0.3*x[-5])*x[-5])/0.5, tolerance = 1e-6)
   expect_error(suppressMessages(ilike:::evaluate_gradient_log(f, list(a = 0.3, x = matrix(x, 5, 1)), "x", index = 2L)),
                "gradients in the path x are not available")
-  expect_error(suppressMessages(ilike::compile(csmc_model("unadjusted(langevin(a, 0.01, 1))"))),
-               "unadjusted moves need exact gradients, but the gradient of ssm(…, path = x)", fixed = TRUE)
+  # (C375) the inner model's transition and data model are C++ functions
+  # (not templates): those blocks are differenced, so an unadjusted move is
+  # refused when it runs (the inner model is compiled then)
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model("unadjusted(langevin(a, 0.01, 1))", iterations = 5))),
+                                            results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.3, x = matrix(x, 5, 1))))),
+               "unadjusted moves need exact gradients, but the gradient of ssm(…, path = x) in a is computed in part by finite differences", fixed = TRUE)
+})
+
+# (C375, dev/algorithms/conditional-smc.md E (b)) exact gradients block by
+# block: a transition written by the user with its gradient (density(…,
+# gradient = cpp::h), h(variable, proposed_parameters, parameters)), Gaussian
+# transitions and data models whose functions are templates on the number type
+# (template <class T> MatrixT<T> A(const ParametersT<T> &), ValuesT<T> for a
+# nonlinear mean). Five observations y, path x fixed; exact gradients:
+# transition x_t = a x_{t-1} + N(0, s): sum_t (r_t x_{t-1})/s and
+# sum_t (r_t^2/(2 s^2) - 1/(2 s)), r_t = x_t - a x_{t-1}; data y_t ~ N(b x_t, 1):
+# sum_t (y_t - b x_t) x_t
+csmc_exact_inner = function(transition, obs) c("ilike 1.0", "data { vector y }", "model {", "  x ~ norm(0, 1)",
+  paste0("  transition x = ", transition), paste0("  factor obs = ", obs), "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}", "cpp {",
+  "Parameters sim(RandomNumberGenerator &rng, const Parameters &parameters) {",
+  "  Parameters out; out[\"x\"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, parameters[\"a\"][0]*parameters[\"x\"][0], sqrt(0.5)))); return out; }",
+  "template <class T> T logf(const ParametersT<T> &proposed_parameters, const ParametersT<T> &parameters) {",
+  "  return dnorm(proposed_parameters[\"x\"][0], parameters[\"a\"][0]*parameters[\"x\"][0], sqrt(0.5)); }",
+  "arma::mat h(const std::string &variable, const Parameters &proposed_parameters, const Parameters &parameters) {",
+  "  if (variable != \"a\") return arma::zeros(arma::size(parameters[variable]));",
+  "  double r = proposed_parameters[\"x\"][0] - parameters[\"a\"][0]*parameters[\"x\"][0];",
+  "  return arma::mat(1, 1, arma::fill::value(r*parameters[\"x\"][0]/0.5)); }",
+  "template <class T> MatrixT<T> A(const ParametersT<T> &parameters) { MatrixT<T> m(1, 1); m(0, 0) = parameters[\"a\"][0]; return m; }",
+  "template <class T> MatrixT<T> Q(const ParametersT<T> &parameters) { MatrixT<T> m(1, 1); m(0, 0) = parameters[\"s\"][0]; return m; }",
+  "template <class T> ValuesT<T> hy(const ParametersT<T> &parameters) { ValuesT<T> out; out[\"y\"] = std::vector<T>{parameters[\"b\"][0]*parameters[\"x\"][0]}; return out; }",
+  "}", "algorithm filter { particles = 100 }")
+
+csmc_exact_outer = function(parameters, move = "metropolis(norm_rw(a, 0.15))", iterations = 10)
+  c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(csmc_y, collapse = ", "), "] }"), "model {",
+    paste0("  ", parameters, " ~ norm(0.5, 1)"), "  factor latent = ssm(inner, path = x)", "}", "algorithm mcmc {",
+    paste0("  move c = ", move), paste0("  termination = iterations(", iterations, ")"), "}")
+
+test_that("ssm(inner, path = x): exact gradients from the user's transition gradient and from templated Gaussian functions", {
+  dir = tempfile("exact"); dir.create(dir)
+  on.exit(unlink(c(dir, "csmc_output"), recursive = TRUE), add = TRUE)
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5); r = x[-1] - 0.3*x[-5]
+  f = file.path(dir, "outer.ilike")
+  gradient = function(at, variable) {
+    messages = character(0)
+    # (each parameter's prior statement is a factor: the ssm factor is the last)
+    g = withCallingHandlers(ilike:::evaluate_gradient_log(f, c(at, list(x = matrix(x, 5, 1))), variable, index = length(at) + 1L),
+                            message = function(m) { messages <<- c(messages, conditionMessage(m)); invokeRestart("muffleMessage") })
+    expect_false(any(grepl("finite differences", messages)))
+    as.numeric(g)
+  }
+  writeLines(csmc_exact_inner("density(simulate = cpp::sim, log = cpp::logf, gradient = cpp::h)",
+                              "nonlinear_gaussian(y, function = cpp::hy, covariance = 1)"), file.path(dir, "inner.ilike"))
+  writeLines(csmc_exact_outer(c("a", "b")), f)
+  expect_equal(gradient(list(a = 0.3, b = 0.6), "a"), sum(r*x[-5])/0.5, tolerance = 1e-10)
+  expect_equal(gradient(list(a = 0.3, b = 0.6), "b"), sum((csmc_y - 0.6*x)*x), tolerance = 1e-10)
+  writeLines(csmc_exact_inner("linear_gaussian(matrix = cpp::A, covariance = cpp::Q)", "linear_gaussian(y, x, matrix = 1, covariance = 1)"),
+             file.path(dir, "inner.ilike"))
+  writeLines(csmc_exact_outer(c("a", "s")), f)
+  expect_equal(gradient(list(a = 0.3, s = 0.5), "a"), sum(r*x[-5])/0.5, tolerance = 1e-10)
+  expect_equal(gradient(list(a = 0.3, s = 0.5), "s"), sum(r^2/(2*0.25) - 1/(2*0.5)), tolerance = 1e-10)
+  # an unadjusted move may use the exact gradient
+  writeLines(csmc_exact_outer(c("a", "s"), "unadjusted(langevin(a, 0.01, 1))", 50), f)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                               initial_values = list(list(a = 0.3, s = 0.5, x = matrix(x, 5, 1)))))
+  a = ilike::load_mcmc_output("csmc_output")
+  expect_true(all(is.finite(a$Value[a$ParameterName == "a"])))
+})
+
+# (C375) the long checks: the transition's gradient by automatic
+# differentiation of its templated log density; particle Gibbs with MALA on a,
+# the transition matrix a template, against the Kalman filter's posterior (the
+# fifty observations of "particle Gibbs gives the posterior …"); an unadjusted
+# Langevin move on a with the path fixed, against p(a | x, y), Gaussian with
+# a ~ N(0.5, 1), whose variance the move inflates by 1/(1 - h/(4 sigma^2))
+# (the discretisation's own bias, h = 0.01)
+test_that("ssm(inner, path = x) with exact gradients: autodiff of the transition, MALA in particle Gibbs, unadjusted Langevin", {
+  skip_on_cran()
+  dir = tempfile("exact"); dir.create(dir)
+  on.exit(unlink(c(dir, "csmc_output"), recursive = TRUE), add = TRUE)
+  x5 = c(0.1, 0.4, -0.2, 0.3, 0.5)
+  writeLines(csmc_exact_inner("density(simulate = cpp::sim, log = cpp::logf, gradient = autodiff)",
+                              "linear_gaussian(y, x, matrix = 1, covariance = 1)"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  writeLines(csmc_exact_outer("a"), f)
+  messages = character(0)
+  g = withCallingHandlers(ilike:::evaluate_gradient_log(f, list(a = 0.3, x = matrix(x5, 5, 1)), "a", index = 2L),
+                          message = function(m) { messages <<- c(messages, conditionMessage(m)); invokeRestart("muffleMessage") })
+  expect_equal(as.numeric(g), sum((x5[-1] - 0.3*x5[-5])*x5[-5])/0.5, tolerance = 1e-10)
+  expect_false(any(grepl("finite differences", messages)))
+  set.seed(3); T = 50; x = numeric(T); x[1] = rnorm(1)
+  for (t in 2:T) x[t] = 0.7*x[t - 1] + rnorm(1, 0, sqrt(0.5))
+  y = round(x + rnorm(T), 3)
+  kf_loglik = function(a) {
+    m = 0; P = 1; ll = 0
+    for (t in 1:T) {
+      if (t > 1) { m = a*m; P = a^2*P + 0.5 }
+      S = P + 1; ll = ll + dnorm(y[t], m, sqrt(S), log = TRUE); K = P/S; m = m + K*(y[t] - m); P = (1 - K)*P
+    }
+    ll
+  }
+  grid = seq(0.0005, 0.9995, by = 0.001); lp = sapply(grid, kf_loglik); p = exp(lp - max(lp)); p = p/sum(p)
+  m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
+  inner = sub("ssm(i, 0, 4,", paste0("ssm(i, 0, ", T - 1, ","), csmc_exact_inner("linear_gaussian(matrix = cpp::A, covariance = 0.5)",
+                                                                                 "linear_gaussian(y, x, matrix = 1, covariance = 1)"), fixed = TRUE)
+  writeLines(inner, file.path(dir, "inner.ilike"))
+  run = function(prior, moves, initial) {
+    writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"),
+                 "model {", paste0("  a ~ ", prior), "  factor latent = ssm(inner, path = x)", "}", "algorithm mcmc {",
+                 moves, "  termination = iterations(10000)", "}"), f)
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(initial)))
+    o = ilike::load_mcmc_output("csmc_output")
+    o$Value[(o$ParameterName == "a") & (o$Iteration > 1000)]
+  }
+  a = run("unif(0, 1)", c("  move b = conditional_smc(x, particles = 5, path = backward)", "  move c = metropolis_hastings(langevin(a, 0.01, 1))"),
+          list(a = 0.5, x = matrix(0, T, 1)))
+  expect_equal(mean(a), m, tolerance = 0.05)
+  expect_equal(sd(a), s, tolerance = 0.1)
+  precision = 1 + sum(x[-T]^2)/0.5
+  a = run("norm(0.5, 1)", "  move c = unadjusted(langevin(a, 0.01, 1))", list(a = 0.5, x = matrix(x, T, 1)))
+  expect_equal(mean(a), (0.5 + sum(x[-1]*x[-T])/0.5)/precision, tolerance = 0.02)
+  expect_equal(var(a), (1/precision)/(1 - 0.01*precision/4), tolerance = 0.1)
 })
 
 # (CS5, C328) ancestor sampling (PGAS) on the ssm path, and conditional moves

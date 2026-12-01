@@ -135,6 +135,16 @@ public:
   void set_generation_context(size_t g);
   double log_backward_density(const Particle &next, const Particle &current) const;
   double complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states);
+  // (C375, dev/algorithms/conditional-smc.md E (b)) its gradient in a
+  // parameter, block by block: the state's prior at the first time, each
+  // measurement factor at each time, the transition at each later time. A
+  // block with an exact gradient in the variable gives it; the others are
+  // differenced alone (central differences in each element). The blocks
+  // differenced are those complete_data_differenced_blocks names (empty: the
+  // gradient is exact).
+  arma::mat complete_data_gradient(const std::string &variable, const Parameters &conditioned_on_parameters,
+                                   const std::vector<Parameters> &states);
+  std::vector<std::string> complete_data_differenced_blocks(const std::string &variable, const Parameters &conditioned_on_parameters);
   void set_prior_factors(const std::vector<size_t> &prior_factors_in) { this->prior_factors = prior_factors_in; }
   size_t number_of_times() const { return this->last_index - this->first_index + 1; }
   // (U8, MHAAR-RB for SSM) the terms of the complete-data density at the

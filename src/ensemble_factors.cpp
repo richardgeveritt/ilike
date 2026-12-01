@@ -29,10 +29,10 @@ void EnsembleFactors::make_copy(const EnsembleFactors &another)
   this->measurement_names = another.measurement_names;
 }
 
-void EnsembleFactors::set_data(size_t index)
+void EnsembleFactors::set_data(size_t index, size_t last_index)
 {
   VectorIndex vector_index(index);
-  this->set_data(&vector_index);
+  this->set_data(&vector_index, last_index);
 }
 
 }

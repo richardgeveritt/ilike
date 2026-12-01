@@ -1,6 +1,7 @@
 #ifndef NONLINEARGAUSSIANNOISEPROPOSALKERNEL_H
 #define NONLINEARGAUSSIANNOISEPROPOSALKERNEL_H
 
+#include "gaussian_parameter_gradient.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -66,6 +67,13 @@ public:
   std::vector<const ProposalKernel*> get_proposals() const;
   
   void set_index(Index* index_in);
+  // (C375) the vector-Jacobian product of the mean function (a template, C375)
+  void set_function_vjp(FunctionVJPPtr function_vjp_in) { this->function_vjp = function_vjp_in; }
+  // (C375) the gradient of the log density in a variable on the conditioned side
+  bool has_parameter_gradient(const std::string &variable) const;
+  arma::mat parameter_gradient_of_log(const std::string &variable,
+                                      const Parameters &proposed_parameters,
+                                      const Parameters &old_parameters) const;
   void set_index_if_null(Index* index_in);
   
   // Mh has its own parameters.
@@ -110,6 +118,7 @@ protected:
   
   boost::unordered_map< std::string, GaussianProposalInfo> proposal_info;
   std::shared_ptr<Transform> transform;
+  FunctionVJPPtr function_vjp = NULL;
   
 };
 }

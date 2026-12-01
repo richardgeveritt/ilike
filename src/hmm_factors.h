@@ -34,7 +34,7 @@ public:
   void operator=(const HMMFactors &another);
   Factors* duplicate() const;
   
-  void set_data(const Index* index);
+  void set_data(const Index* index, size_t last_index);
   
   FactorVariables* simulate_factor_variables(const Parameters &simulated_parameters) const;
   FactorVariables* subsample_simulate_factor_variables(const Parameters &simulated_parameters) const;
@@ -46,6 +46,8 @@ public:
   Data* get_current_data();
   // (CS2) the transition model (NULL if none)
   const ProposalKernel* get_transition_kernel() const { return this->transition_kernel.get(); }
+  // (C375) its data-model and prior estimators
+  const LikelihoodEstimator* get_likelihood_estimator(size_t i) const { return this->likelihood_estimators[i].get(); }
   
   //std::shared_ptr<Data> get
   
