@@ -1352,16 +1352,18 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           data_created_in_get_measurement_covariance_estimators);
       delete plain_without_cancelled; delete plain_without_priors; delete plain_full;
       std::vector<LikelihoodEstimator *> inner;
+      std::vector<size_t> inner_factors;
       for (size_t i = 0; i < plain_estimators.size(); ++i) {
-        if (std::find(numbers.begin(), numbers.end(), double(i + 1)) != numbers.end())
+        if (std::find(numbers.begin(), numbers.end(), double(i + 1)) != numbers.end()) {
           inner.push_back(plain_estimators[i]);
-        else
+          inner_factors.push_back(i);
+        } else
           delete plain_estimators[i];
       }
       std::vector<std::string> variables = settings["variables"];
       const std::string t = jump_path_variable(j);
       MappedBackFactor *start = new MappedBackFactor(read_involution_functions(settings, kind, data_in),
-                                                     settings["indicator"].as_string(), variables, inner, data_in);
+                                                     settings["indicator"].as_string(), variables, inner, inner_factors, data_in);
       ReverseAuxiliaryFactor *reverse = new ReverseAuxiliaryFactor(read_involution_functions(settings, kind, data_in), data_in);
       // (the other side's, mapped: 1 - t; the side's own auxiliary density: t;
       // swapped on a path run from the larger model's side to the smaller)

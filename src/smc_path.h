@@ -70,13 +70,17 @@ public:
   // (C4) estimated: factors that are estimates (not reading names): the
   // path's first point takes chain's estimates, and end_particle is given
   // the path's last point with its own
+  // (C373) jump_templates: for annealed reversible jump, the particle of the
+  // smaller model whose estimates the mapped-back factor draws again along
+  // the path (the reverse jump's auxiliary streams)
   double single_state(RandomNumberGenerator &rng, Parameters &state,
                       const std::vector<std::string> &names,
                       const Parameters &start, const Parameters &end,
                       const ParticleTuning* tuning = NULL,
                       const Particle* chain = NULL, const std::vector<size_t> &estimated = std::vector<size_t>(),
                       Particle* end_particle = NULL,
-                      const std::vector<size_t> &redrawn = std::vector<size_t>()) const;
+                      const std::vector<size_t> &redrawn = std::vector<size_t>(),
+                      const Particle* jump_templates = NULL) const;
 
   // (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, …) with u
   // in the model: the engine (an annealing sequence on the move's factors)
@@ -126,7 +130,8 @@ protected:
                   const ParticleTuning* tuning = NULL,
                   const Particle* chain = NULL, const std::vector<size_t> &estimated = std::vector<size_t>(),
                   Particle* end_particle = NULL,
-                  const std::vector<size_t> &redrawn = std::vector<size_t>()) const;
+                  const std::vector<size_t> &redrawn = std::vector<size_t>(),
+                  const Particle* jump_templates = NULL) const;
 
   // (A2) A run writes to its SMC (its path, starting particles, generator
   // and sequencer), so runs on several threads at once each take their own

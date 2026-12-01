@@ -1,4 +1,5 @@
 #include "averaged_path_step.h"
+#include "zero_target.h"
 #include "complete_data_ssm_factor.h"
 #include "particle_filter.h"
 #include "smc_output.h"
@@ -105,6 +106,14 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
   LatentCandidates::remake_stores(at_vartheta);
   const double L_theta = current.get_cached_likelihoods(index);
   const double L_vartheta = at_vartheta.evaluate_likelihoods(index);
+  // (from a current point of zero target, any rule for the next state leaves
+  // the target invariant, which puts no mass there: the new state is
+  // (vartheta, the current latent), accepted if its target is positive)
+  if (leaves_zero_target(L_vartheta, L_theta))
+  {
+    proposed = std::move(at_vartheta);
+    return arma::datum::inf;
+  }
   if ((L_theta == -arma::datum::inf) || (L_vartheta == -arma::datum::inf) || std::isnan(L_vartheta))
     return -arma::datum::inf;
   const arma::mat &z = static_cast<const Parameters&>(current.parameters)[this->variable];

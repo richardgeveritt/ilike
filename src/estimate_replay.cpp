@@ -193,19 +193,11 @@ static VectorFactorVariables* factor_variables_of(const Particle &particle, cons
   return variables;
 }
 
-void replay_factor(Particle &target, const Particle &source, size_t factor, const std::string &who)
+// the output of factor f of target replaced by `replayed` (an estimate of
+// f's estimator, or of the one inside an annealed one), evaluated there
+static void put_estimate(Particle &target, VectorFactorVariables* to, LikelihoodEstimator* outer, LikelihoodEstimator* inner,
+                         LikelihoodEstimatorOutput* replayed, size_t factor, const std::string &who)
 {
-  VectorFactorVariables* to = factor_variables_of(target, who);
-  VectorFactorVariables* from = factor_variables_of(source, who);
-  const LikelihoodEstimatorOutput* original = estimate_of(from->get_output(factor));
-  if (original == NULL)
-    Rcpp::stop(who + ": factor " + std::to_string(factor + 1) + " has no estimate to carry.");
-  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(to->get_factors());
-  if (factors == NULL)
-    Rcpp::stop(who + ": the model's factors are needed as a list.");
-  LikelihoodEstimator* outer = factors->get_likelihood_estimator(factor);
-  LikelihoodEstimator* inner = estimator_of(outer);
-  LikelihoodEstimatorOutput* replayed = replay_estimate(inner, target.parameters, *original, who, factor, &source.parameters);
   LikelihoodEstimatorOutput* current = to->get_output(factor);
   AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(current);
   if (outer != inner)
@@ -220,6 +212,33 @@ void replay_factor(Particle &target, const Particle &source, size_t factor, cons
   }
   else
     to->put_back_output(factor, std::unique_ptr<LikelihoodEstimatorOutput>(replayed));
+}
+
+void redraw_factor(Particle &target, const LikelihoodEstimatorOutput &original, size_t factor, const std::string &who)
+{
+  VectorFactorVariables* to = factor_variables_of(target, who);
+  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(to->get_factors());
+  if (factors == NULL)
+    Rcpp::stop(who + ": the model's factors are needed as a list.");
+  LikelihoodEstimator* outer = factors->get_likelihood_estimator(factor);
+  LikelihoodEstimator* inner = estimator_of(outer);
+  put_estimate(target, to, outer, inner, redraw_estimate(inner, target.parameters, original, who, factor), factor, who);
+}
+
+void replay_factor(Particle &target, const Particle &source, size_t factor, const std::string &who)
+{
+  VectorFactorVariables* to = factor_variables_of(target, who);
+  VectorFactorVariables* from = factor_variables_of(source, who);
+  const LikelihoodEstimatorOutput* original = estimate_of(from->get_output(factor));
+  if (original == NULL)
+    Rcpp::stop(who + ": factor " + std::to_string(factor + 1) + " has no estimate to carry.");
+  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(to->get_factors());
+  if (factors == NULL)
+    Rcpp::stop(who + ": the model's factors are needed as a list.");
+  LikelihoodEstimator* outer = factors->get_likelihood_estimator(factor);
+  LikelihoodEstimator* inner = estimator_of(outer);
+  LikelihoodEstimatorOutput* replayed = replay_estimate(inner, target.parameters, *original, who, factor, &source.parameters);
+  put_estimate(target, to, outer, inner, replayed, factor, who);
 }
 
 }

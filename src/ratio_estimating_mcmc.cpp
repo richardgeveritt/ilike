@@ -93,6 +93,8 @@ bool RatioEstimatingMCMC::decide(RandomNumberGenerator &rng,
     if ((target == -arma::datum::inf) || std::isnan(target))
       return false;
     double log_ratio = this->log_ratio(0.0, 0.0, particle, proposed_particle) + target;
+    if (target == arma::datum::inf)
+      log_ratio = arma::datum::inf; // (the step left a point of zero target: accepted whatever the proposal's terms)
     if (log_ratio >= 0.0)
       acceptance_probability = 1.0;
     else if (!std::isnan(log_ratio))

@@ -113,6 +113,9 @@ public:
     this->redraw_factors = factors;
     this->redraw_variables = variables;
   }
+  // (C373) annealed reversible jump: the mapped-back factors' estimates
+  // drawn again from other's (NULL clears them)
+  void give_jump_templates(const Particle* other, const std::string &who);
   void set_initial_estimates(const Particle* source, const std::vector<size_t> &factors)
   {
     this->initial_estimates_source = source;

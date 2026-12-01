@@ -63,6 +63,17 @@ double EstimatedRatio::averaged_state_log_term(RandomNumberGenerator &rng, const
     double largest = -arma::datum::inf;
     for (double t : terms)
       largest = std::max(largest, t);
+    if (largest == arma::datum::inf)
+    {
+      // (from a current point of zero target: one of the states of positive
+      // target, chosen uniformly, accepted; any rule is valid there)
+      std::vector<size_t> infinite;
+      for (size_t i = 0; i < N; ++i)
+        if (terms[i] == arma::datum::inf)
+          infinite.push_back(i);
+      proposed = std::move(states[infinite[std::min(size_t(runif(rng)*double(infinite.size())), infinite.size() - 1)]]);
+      return arma::datum::inf;
+    }
     if (!std::isfinite(largest))
       return -arma::datum::inf;
     double total = 0.0;
@@ -86,6 +97,12 @@ double EstimatedRatio::averaged_state_log_term(RandomNumberGenerator &rng, const
   }
   Particle forward = proposed;
   const double t_forward = this->step->draw_state(rng, index, current, forward);
+  if (t_forward == arma::datum::inf)
+  {
+    // (from a current point of zero target: the state drawn, accepted)
+    proposed = std::move(forward);
+    return arma::datum::inf;
+  }
   if (!std::isfinite(t_forward))
     return -arma::datum::inf;
   terms[0] = -t_forward;

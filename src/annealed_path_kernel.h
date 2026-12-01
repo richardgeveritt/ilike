@@ -50,9 +50,6 @@ struct AnnealedPathKernel
   }
   // the kernel's moves from the cycle's (MCMC::link_kernel)
   void link_kernel(const std::vector<const MCMC*> &cycle, const std::string &function) const;
-  // (A2) refused: an estimated factor in index (each bridge would draw a new
-  // estimate); for state-space models this will be AIS with conditional SMC (U8)
-  void refuse_estimates(const Particle &current, const Index* index, const std::string &function) const;
 };
 
 }

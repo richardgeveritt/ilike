@@ -25,6 +25,7 @@
 #include "factor_variables.h"
 #include "transform.h"
 #include "factors.h"
+#include "jump_factors.h"
 
 namespace ilike
 {
@@ -890,6 +891,11 @@ RandomNumberGenerator* SMC::factor_rng_pointer()
 size_t* SMC::factor_seed_pointer()
 {
   return this->factors_separated ? &this->separate_factor_seed : this->seed;
+}
+
+void SMC::give_jump_templates(const Particle* other, const std::string &who)
+{
+  ilike::set_jump_templates(this->factors.get(), other, who);
 }
 
 void SMC::finish_initial_particles(Particles &particles)

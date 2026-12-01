@@ -101,6 +101,18 @@ ElementRandomWalkProposalKernel* InPlaceElementScanMCMC::element_kernel(size_t e
   return dynamic_cast<ElementRandomWalkProposalKernel*>(move->get_symmetric_proposal());
 }
 
+// (gibbs, normal and gamma-type conditionals) the target zero at all three
+// points the conditional is fitted from: a conditional of the family is
+// positive throughout its support, so the zero comes from the rest of the
+// state (in an annealed move's bridge, a parameter outside its prior's
+// support, a point of zero weight), where the conditional is not defined and
+// any rule leaves the target invariant; the element is left as it is, as
+// the discrete-state branch does when every state has zero target
+static bool zero_everywhere(double a, double b, double c)
+{
+  return (a == -arma::datum::inf) && (b == -arma::datum::inf) && (c == -arma::datum::inf);
+}
+
 // the element's step: its kernel's (which adaptation may change), or the
 // scan's own for gibbs scans (which hold no element moves)
 double InPlaceElementScanMCMC::step_scale(size_t e) const
@@ -405,9 +417,15 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       double centre = denominator;
       double h = std::max(1.0, std::abs(old_value))*1e-2;
       double mean = 0.0, sd = 0.0;
+      bool zero_target = false;
       for (int pass = 0; pass < 2; ++pass)
       {
         double below = target_at(old_value - h), above = target_at(old_value + h);
+        if (zero_everywhere(centre, below, above))
+        {
+          zero_target = true;
+          break;
+        }
         double A = (above - 2.0*centre + below)/(2.0*h*h);
         double slope = (above - below)/(2.0*h); // f'(old) = 2 A old + B
         if (!(A < 0.0) || !std::isfinite(A) || !std::isfinite(slope))
@@ -422,6 +440,8 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         h = sd;
       }
       x(row, column) = old_value;
+      if (zero_target)
+        continue;
       double proposed = rnorm(rng, mean, sd);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
@@ -491,6 +511,11 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       }
       for (int k = 0; k < 3; ++k)
         f[k] = ((k == 1) && inside) ? denominator : target_at(v[k]);
+      if (zero_everywhere(f[0], f[1], f[2]))
+      {
+        x(row, column) = old_value;
+        continue;
+      }
       double p[3][2];
       for (int k = 0; k < 3; ++k)
         phi(v[k], p[k][0], p[k][1]);

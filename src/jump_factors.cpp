@@ -2,6 +2,12 @@
 #include "jump_factors.h"
 #include "likelihood_estimator.h"
 #include "likelihood_estimator_output.h"
+#include "annealed_likelihood_estimator.h"
+#include "exact_likelihood_estimator.h"
+#include "vector_factors.h"
+#include "vector_factor_variables.h"
+#include "estimate_replay.h"
+#include "particle.h"
 
 namespace ilike
 {
@@ -91,16 +97,21 @@ arma::mat ReverseAuxiliaryFactor::likelihood_evaluate_gradient(const std::string
 
 MappedBackFactor::MappedBackFactor(InvolutionFunctions* functions_in, const std::string &indicator_in,
                                    const std::vector<std::string> &variables_in,
-                                   const std::vector<LikelihoodEstimator*> &inner_in, Data* data_in)
-  : LikelihoodFactor(data_in), functions(functions_in), indicator(indicator_in), variables(variables_in)
+                                   const std::vector<LikelihoodEstimator*> &inner_in,
+                                   const std::vector<size_t> &inner_factors_in, Data* data_in)
+  : LikelihoodFactor(data_in), functions(functions_in), indicator(indicator_in), variables(variables_in),
+    inner_factors(inner_factors_in)
 {
   for (LikelihoodEstimator* e : inner_in)
     this->inner.emplace_back(e);
+  if (this->inner_factors.size() != this->inner.size())
+    Rcpp::stop("Annealed reversible jump: the mapped-back factor needs the number of each of its factors.");
 }
 
+// (a copy has no templates: they are given for one run of a path)
 MappedBackFactor::MappedBackFactor(const MappedBackFactor &another)
   : LikelihoodFactor(another), functions(another.functions->duplicate()), indicator(another.indicator),
-    variables(another.variables)
+    variables(another.variables), inner_factors(another.inner_factors)
 {
   for (const auto &e : another.inner)
     this->inner.emplace_back(e->duplicate());
@@ -162,12 +173,62 @@ void MappedBackFactor::make_inner_outputs(const Parameters &mapped) const
   }
 }
 
+void MappedBackFactor::set_templates(const Particle* other, const std::string &who) const
+{
+  this->templates.clear();
+  this->drawn_at.clear();
+  this->drawn_at_known = false;
+  this->templates_who = who;
+  if (other == NULL)
+    return;
+  const VectorFactorVariables* outputs = dynamic_cast<const VectorFactorVariables*>(other->factor_variables.get());
+  this->templates.resize(this->inner.size());
+  for (size_t j = 0; j < this->inner.size(); ++j)
+  {
+    if (!this->inner[j]->is_estimate())
+      continue;
+    const size_t f = this->inner_factors[j];
+    if (outputs == NULL)
+      Rcpp::stop(who + ": the model's factors are needed as a list of outputs.");
+    const LikelihoodEstimatorOutput* original = estimate_of(outputs->get_output(f));
+    if (original == NULL)
+      Rcpp::stop(who + ": factor " + std::to_string(f + 1) + " has no estimate to carry into the path.");
+    // (the stream checked once, where the estimate enters the path: drawn
+    // again from its seed at other's point, it must give other's value)
+    LikelihoodEstimatorOutput* replayed = replay_estimate(estimator_of(this->inner[j].get()), other->parameters, *original, who, f);
+    delete replayed;
+    this->templates[j].reset(original->duplicate());
+  }
+}
+
+void MappedBackFactor::redraw_estimates(const Parameters &mapped) const
+{
+  if (this->templates.empty())
+    return;
+  std::vector<std::pair<std::string, arma::mat>> now;
+  for (auto v = mapped.vector_begin(); v != mapped.vector_end(); ++v)
+    now.emplace_back(v->first, *v->second.first);
+  bool same = this->drawn_at_known && (now.size() == this->drawn_at.size());
+  for (size_t i = 0; same && (i < now.size()); ++i)
+    same = (now[i].first == this->drawn_at[i].first) && (arma::size(now[i].second) == arma::size(this->drawn_at[i].second)) &&
+           arma::approx_equal(now[i].second, this->drawn_at[i].second, "absdiff", 0.0);
+  if (same)
+    return;
+  for (size_t j = 0; j < this->templates.size(); ++j)
+    if (this->templates[j])
+      this->inner_outputs[j].reset(redraw_estimate(estimator_of(this->inner[j].get()), mapped, *this->templates[j],
+                                                   this->templates_who, this->inner_factors[j]));
+  this->drawn_at = now;
+  this->drawn_at_known = true;
+}
+
 double MappedBackFactor::likelihood_evaluate(const Parameters &input) const
 {
   Parameters reverse, mapped, source;
   this->at_image(input, reverse, mapped, source);
   // pi(k, z): the move's factors
   this->make_inner_outputs(mapped);
+  this->redraw_estimates(mapped);
   double log_pi = 0.0;
   for (const auto &output : this->inner_outputs)
   {
@@ -189,6 +250,7 @@ arma::mat MappedBackFactor::likelihood_evaluate_gradient(const std::string &vari
   Parameters reverse, mapped, source;
   this->at_image(input, reverse, mapped, source);
   this->make_inner_outputs(mapped);
+  this->redraw_estimates(mapped);
   // the image's names: the jump's variables, u, and the variable asked for
   // (unchanged by the map, or one of the jump's)
   const std::string to_name = this->indicator + "_proposed";
@@ -208,6 +270,26 @@ arma::mat MappedBackFactor::likelihood_evaluate_gradient(const std::string &vari
     gradients[name] = gradient;
   }
   return this->functions->pull_back(variable, reverse, gradients);
+}
+
+void set_jump_templates(const Factors* factors, const Particle* other, const std::string &who)
+{
+  const VectorFactors* list = dynamic_cast<const VectorFactors*>(factors);
+  if (list == NULL)
+    return;
+  for (size_t i = 0; i < list->number_of_likelihood_estimators(); ++i)
+  {
+    const AnnealedLikelihoodEstimator* annealed = dynamic_cast<const AnnealedLikelihoodEstimator*>(list->get_likelihood_estimator(i));
+    const ExactLikelihoodEstimator* exact = (annealed != NULL) ? dynamic_cast<const ExactLikelihoodEstimator*>(annealed->get_inner_estimator()) : NULL;
+    if (exact == NULL)
+      continue;
+    for (size_t k = 0; k < exact->number_of_likelihood_factors(); ++k)
+    {
+      const MappedBackFactor* start = dynamic_cast<const MappedBackFactor*>(exact->get_likelihood_factor(k));
+      if (start != NULL)
+        start->set_templates(other, who);
+    }
+  }
 }
 
 }

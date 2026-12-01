@@ -37,6 +37,10 @@ LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const
 // the factor then evaluated at its parameters (its power there, if annealed).
 // The particles' cached sums are not updated: evaluate their indices after.
 void replay_factor(Particle &target, const Particle &source, size_t factor, const std::string &who);
+// (C373) factor f of `target` given the estimate drawn again at target's
+// parameters from original's seed (redraw_estimate: no comparison); target's
+// output then evaluated there. The cached sums are not updated.
+void redraw_factor(Particle &target, const LikelihoodEstimatorOutput &original, size_t factor, const std::string &who);
 
 // (C2, C4) stops unless the estimator (or the one inside an annealed one)
 // is of a kind whose output keeps its estimate when evaluated again, and

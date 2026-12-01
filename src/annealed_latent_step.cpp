@@ -1,4 +1,5 @@
 #include <cmath>
+#include "zero_target.h"
 #include "annealed_latent_step.h"
 #include "estimate_replay.h"
 #include "particle.h"
@@ -74,8 +75,11 @@ double AnnealedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
     return 0.0;
   }
   const double cached = annealed.get_cached_likelihoods(index);
-  if (cached == -arma::datum::inf)
-    return -arma::datum::inf;
+  // (from a current point of zero target, any rule for the next state leaves
+  // the target invariant, which puts no mass there: the move without a path,
+  // accepted if the new target is positive; a path could not start there,
+  // its first weight being infinite)
+  const bool use_path = (this->annealing.bridges > 0) && (cached != -arma::datum::inf);
   double log_ratio = 0.0;
   // (C368, dev/algorithms/conditional-smc.md C4 case B) the estimates the
   // move's factors include (they read the moved variables): drawn again from
@@ -83,7 +87,7 @@ double AnnealedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
   // ratio is Zhat(theta_{k+1}, u, s)/Zhat(theta_k, u, s) with the same s
   std::vector<size_t> redrawn;
   VectorFactorVariables* annealed_variables = dynamic_cast<VectorFactorVariables*>(annealed.factor_variables.get());
-  if (this->annealing.bridges == 0)
+  if (!use_path)
   {
     // (no bridges: r = q-ratio x gamma_1(x_0)/gamma_0(x_0), the estimate at
     // theta' from the chain's own seed)
@@ -145,18 +149,18 @@ double AnnealedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
   // the move's factors at the new state (with no bridges, the whole ratio);
   // after a path, which changed the latent variables too, every factor (the
   // particle's cached values, read by the next moves)
-  if ((this->annealing.bridges > 0) && (this->annealing.state_index != NULL))
+  if (use_path && (this->annealing.state_index != NULL))
   {
     const double all = annealed.evaluate_likelihoods(this->annealing.state_index.get());
     if ((all == -arma::datum::inf) || std::isnan(all))
       return -arma::datum::inf;
   }
-  const double now = (this->annealing.bridges > 0) ? annealed.get_cached_likelihoods(index) : annealed.evaluate_likelihoods(index);
+  const double now = use_path ? annealed.get_cached_likelihoods(index) : annealed.evaluate_likelihoods(index);
   if ((now == -arma::datum::inf) || std::isnan(now))
     return -arma::datum::inf;
-  if (this->annealing.bridges == 0)
-    log_ratio = now - cached;
-  if (!redrawn.empty() && (this->annealing.bridges == 0))
+  if (!use_path)
+    log_ratio = leaves_zero_target(now, cached) ? arma::datum::inf : now - cached;
+  if (!redrawn.empty() && !use_path)
     annealed_variables->set_redraw(std::vector<size_t>(), std::vector<std::string>(), ""); // (the chain's particle: not redrawn by other moves)
   proposed = std::move(annealed);
   return log_ratio;

@@ -154,7 +154,7 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
                          const Parameters &start, const Parameters &end,
                          const ParticleTuning* tuning,
                          const Particle* chain, const std::vector<size_t> &estimated, Particle* end_particle,
-                         const std::vector<size_t> &redrawn) const
+                         const std::vector<size_t> &redrawn, const Particle* jump_templates) const
 {
   if (this->smc == NULL)
     Rcpp::stop("engine = smc(…): this distribution's inner SMC was not built.");
@@ -181,20 +181,28 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
   // (C368, case B) the estimates reading the path's variables drawn again
   // from their own seeds at each bridge (common random numbers)
   run_smc->set_redraw(redrawn, names);
-  // (the run given parameters resets the sequencer to the schedule's start)
+  // (C373) annealed reversible jump: the mapped-back factor's estimates
+  // drawn again from the smaller model's particle's seeds
   std::unique_ptr<SMCOutput> output;
   try
   {
+    if (jump_templates != NULL)
+      run_smc->give_jump_templates(jump_templates, "rj(…, bridges = K)");
+    // (the run given parameters resets the sequencer to the schedule's start)
     output.reset(run_smc->run(Parameters()));
   }
   catch (...)
   {
     run_smc->set_initial_estimates(NULL, std::vector<size_t>());
     run_smc->set_redraw(std::vector<size_t>(), std::vector<std::string>());
+    if (jump_templates != NULL)
+      run_smc->give_jump_templates(NULL, "");
     throw;
   }
   run_smc->set_initial_estimates(NULL, std::vector<size_t>());
   run_smc->set_redraw(std::vector<size_t>(), std::vector<std::string>());
+  if (jump_templates != NULL)
+    run_smc->give_jump_templates(NULL, "");
   double log_ratio = output->log_likelihood;
   run_smc->set_caller_tuning(NULL);
   // the states at the end of the path (the last generation's points; (W3)
@@ -241,7 +249,7 @@ double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
                              const Parameters &start, const Parameters &end,
                              const ParticleTuning* tuning,
                              const Particle* chain, const std::vector<size_t> &estimated, Particle* end_particle,
-                             const std::vector<size_t> &redrawn) const
+                             const std::vector<size_t> &redrawn, const Particle* jump_templates) const
 {
   // the state's variables other than the path's (and the fixed ones, which
   // the SMC's own parameters supply)
@@ -250,7 +258,7 @@ double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
     if (!v->second.second && (std::find(names.begin(), names.end(), v->first) == names.end()))
       point[v->first] = *v->second.first;
   std::vector<Parameters> points(1, point);
-  double log_ratio = this->run_from(rng, points, names, start, end, tuning, chain, estimated, end_particle, redrawn);
+  double log_ratio = this->run_from(rng, points, names, start, end, tuning, chain, estimated, end_particle, redrawn, jump_templates);
   for (auto v = points[0].vector_begin(); v != points[0].vector_end(); ++v)
     state.overwrite_variable(v->first, *v->second.first);
   for (const std::string &name : names)

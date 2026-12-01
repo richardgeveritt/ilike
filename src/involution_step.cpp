@@ -1,4 +1,5 @@
 #include <cmath>
+#include "zero_target.h"
 #include <algorithm>
 #include "involution_step.h"
 #include "particle.h"
@@ -6,6 +7,9 @@
 #include "distributions.h"
 #include "factor_variables.h"
 #include "jump_factors.h"
+#include "estimate_replay.h"
+#include "vector_factor_variables.h"
+#include "likelihood_estimator_output.h"
 
 namespace ilike
 {
@@ -440,6 +444,14 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
     proposed = std::move(out);
     return -arma::datum::inf;
   }
+  // (from a current point of zero target, any rule for the next state leaves
+  // the target invariant, which puts no mass there: the plain step, without
+  // a path, accepted if the new target is positive)
+  if (leaves_zero_target(L_new, L))
+  {
+    proposed = std::move(out);
+    return arma::datum::inf;
+  }
   if (!this->annealing.runs())
   {
     proposed = std::move(out);
@@ -450,7 +462,35 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
   // through the map) to f1 (the model at k'), starting at x' with the reverse
   // move's auxiliary variables (and k, as <k>_proposed) under prefixed names;
   // its weight is the target part (with no bridges it is the one above)
-  this->annealing.refuse_estimates(current, index, jumps ? "rj" : "involution");
+  // (C373, dev/algorithms/conditional-smc.md C4) estimated factors: their
+  // random numbers are part of the state. The new model's estimates of the
+  // move's factors use a fresh stream, and the old model's become the
+  // reverse jump's auxiliary variables: the larger model's estimates start
+  // the path (the side's) and move with its kernel, the smaller model's are
+  // the mapped-back factor's, drawn again from their seeds wherever the
+  // path's point maps back to (held fixed along the path)
+  const std::string who = std::string(jumps ? "rj" : "involution") + "(…, bridges = K)";
+  const std::vector<size_t> estimated = estimated_factors_of(current, who);
+  std::vector<size_t> own; // (the estimates among the move's factors)
+  for (size_t f : estimated)
+    if (std::find(index->begin(), index->end(), f) != index->end())
+      own.push_back(f);
+  if (!own.empty())
+  {
+    // (fresh, even where the proposal carried an output over: a carried
+    // stream would tie the reverse jump's auxiliary variables to the state)
+    VectorFactorVariables* outputs = dynamic_cast<VectorFactorVariables*>(out.factor_variables.get());
+    if (outputs == NULL)
+      Rcpp::stop(who + ": the model's factors are needed as a list of outputs.");
+    for (size_t f : own)
+      outputs->replace_with_new_output(f, out.parameters);
+    const double L_fresh = out.evaluate_likelihoods(index);
+    if ((L_fresh == -arma::datum::inf) || std::isnan(L_fresh))
+    {
+      proposed = std::move(out);
+      return -arma::datum::inf;
+    }
+  }
   // the path runs in the larger model's coordinates, with the kernel moving
   // that model's variables and the auxiliary variables of that side fixed:
   // for a jump up from the new state x' = phi(x, u) (with u' and k), for a
@@ -466,8 +506,21 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
   const SMCPath* engine = up ? this->annealing.path.get() : this->annealing.reverse_path.get();
   if (engine == NULL)
     Rcpp::stop("rj(…, bridges = K): the path's SMC was not built.");
-  const double log_weight = engine->single_state(rng, path_state, std::vector<std::string>(),
-                                                 Parameters(), Parameters(), current.tuning);
+  // (C373) the smaller model's particle, whose estimates the mapped-back
+  // factor draws again; on a jump down, its fresh estimates kept for the end
+  const Particle &other = up ? current : out;
+  std::vector<std::unique_ptr<LikelihoodEstimatorOutput>> fresh;
+  if (!up)
+  {
+    const VectorFactorVariables* outputs = dynamic_cast<const VectorFactorVariables*>(out.factor_variables.get());
+    for (size_t f : own)
+      fresh.emplace_back(estimate_of(outputs->get_output(f))->duplicate());
+  }
+  Particle end_particle;
+  const double log_weight = estimated.empty()
+    ? engine->single_state(rng, path_state, std::vector<std::string>(), Parameters(), Parameters(), current.tuning)
+    : engine->single_state(rng, path_state, std::vector<std::string>(), Parameters(), Parameters(), current.tuning,
+                           &side, estimated, &end_particle, std::vector<size_t>(), own.empty() ? NULL : &other);
   if (std::isnan(log_weight) || (log_weight == -arma::datum::inf))
   {
     proposed = std::move(out);
@@ -493,6 +546,18 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
   // (the path changed the jump's variables: every factor at the new state)
   if ((out.factor_variables != NULL) && (current.factor_variables != NULL))
     out.factor_variables->redo_carry_over(current.factor_variables.get(), out.parameters, this->annealing.state_index.get());
+  // (C373) the new state's estimates: the larger model's, the path's last
+  // point's (moved by its kernel); on a jump down, those of the move's
+  // factors at the smaller model, drawn again from the fresh stream at the
+  // new state (the mapped-back factor's at the path's last point)
+  for (size_t f : estimated)
+  {
+    const auto found = std::find(own.begin(), own.end(), f);
+    if (up || (found == own.end()))
+      replay_factor(out, end_particle, f, who);
+    else
+      redraw_factor(out, *fresh[size_t(found - own.begin())], f, who);
+  }
   out.current_proposal_store.clear();
   out.simulate_proposal_variables(out.proposals_to_transform_for_pointer, out.proposals_to_find_gradient_for_pointer);
   const double all = out.evaluate_likelihoods(this->annealing.state_index.get());

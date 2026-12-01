@@ -65,3 +65,57 @@ test_that("chains started at a point of zero target move to positive target", {
     expect_true(all(theta[moved:length(theta)] > 0 & theta[moved:length(theta)] < 1))
   }
 })
+
+# (C370) The steps that make the new state themselves (annealed moves, with
+# and without bridges; averaged moves on a latent variable and on a
+# state-space path; birth-death moves, plain, annealed and with points = N)
+# also leave a start of zero target: from such a point any rule for the next
+# state leaves the target invariant (it puts no mass there), so they make the
+# move without a path and accept a new state of positive target. They used to
+# stay at the start. Only the move under test changes the offending variable.
+test_that("annealed, averaged and birth-death moves started at a point of zero target move to positive target", {
+  dir = tempfile("zero_steps"); dir.create(dir)
+  results = basename(tempfile("zero_steps"))
+  on.exit(unlink(c(dir, results), recursive = TRUE), add = TRUE)
+  file.copy(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  first_moved = function(lines, init, name) {
+    writeLines(lines, f)
+    unlink(results, recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = results, seed = 1, initial_values = list(init)))
+    o = ilike::load_mcmc_output(results)
+    v = o$Value[o$ParameterName == name]
+    list(v = v, moved = which(v != v[1])[1])
+  }
+  # theta ~ U(0, 4), z[t] ~ N(theta, 1), y[t] ~ N(z[t], 1), started at theta = 4.5
+  T = 5; y = c(1.2, 2.1, 0.7, 1.9, 1.4)
+  latent = function(move, others = character(0))
+    c("ilike 1.0", paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  theta ~ unif(0, 4)",
+      paste0("  for (t in 1:", T, ") z[t] ~ norm(theta, 1)"), paste0("  for (t in 1:", T, ") y[t] ~ norm(z[t], 1)"), "}",
+      "algorithm mcmc {", others, paste0("  move m = ", move), "  termination = iterations(300)", "}")
+  kernel = paste0("  for (t in 1:", T, ") move g = metropolis(norm_rw(z[t], 1))")
+  for (case in list(list("annealed(norm_rw(theta, 0.3), bridges = 0, kernel = g)", kernel),
+                    list("annealed(norm_rw(theta, 0.3), bridges = 3, kernel = g)", kernel),
+                    list("averaged(norm_rw(theta, 0.3), latent = z, points = 3)", character(0))))
+  {
+    r = first_moved(latent(case[[1]], case[[2]]), list(theta = 4.5, z = rep(1.5, T)), "theta")
+    expect_false(is.na(r$moved), info = case[[1]])
+    expect_true(all(r$v[r$moved:length(r$v)] > 0 & r$v[r$moved:length(r$v)] < 4), info = case[[1]])
+  }
+  # a ~ U(0, 1) and the path x of a linear-Gaussian model, started at a = 1.2
+  r = first_moved(c("ilike 1.0", 'import "inner.ilike" as inner', "data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }", "model {", "  a ~ unif(0, 1)",
+                    "  factor latent = ssm(inner, path = x)", "}", "algorithm mcmc {", "  move m = averaged(norm_rw(a, 0.3), latent = x, points = 5)",
+                    "  termination = iterations(300)", "}"), list(a = 1.2, x = matrix(0, 5, 1)), "a")
+  expect_false(is.na(r$moved))
+  expect_true(all(r$v[r$moved:length(r$v)] > 0 & r$v[r$moved:length(r$v)] < 1))
+  # mu[j] ~ U(-3, 3), started with k = 2 and mu[2] = 5; only the jump can remove mu[2]
+  for (move in c("birth_death(k, [mu])", "birth_death(k, [mu], bridges = 2, kernel = w)", "birth_death(k, [mu], points = 3)"))
+  {
+    lines = c("ilike 1.0", "data { y = [[0.4, 1.1, 0.3], [1.2, 0.2, -0.1], [0.9, 0.8, 0.5], [0.6, 0.3, 0.2]] }", "model {",
+              "  k ~ categorical([0.4, 0.3, 0.3])", "  for (j in 1:k) mu[j] ~ unif(-3, 3)", "  for (j in 1:k) for (i in 1:4) y[i, j] ~ norm(mu[j], 1)", "}",
+              "algorithm mcmc {", "  for (j in 1:1) move w = metropolis(norm_rw(mu[j], 0.7))", paste0("  move bd = ", move),
+              "  termination = iterations(300)", "}")
+    r = first_moved(lines, list(k = 2, mu = c(0, 5, 0)), "k")
+    expect_false(is.na(r$moved), info = move)
+  }
+})

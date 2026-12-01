@@ -51,28 +51,4 @@ void AnnealedPathKernel::link_kernel(const std::vector<const MCMC*> &cycle, cons
     this->reverse_path->link_kernel(moves);
 }
 
-void AnnealedPathKernel::refuse_estimates(const Particle &current, const Index* index, const std::string &function) const
-{
-  if (current.factor_variables == NULL)
-    return;
-  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(current.factor_variables->get_factors());
-  if (factors == NULL)
-    return;
-  // (bug found 2026-11-30, C4) every factor, not only those reading the
-  // variables the move changes (index): the path's state is evaluated again
-  // along the path, so an estimate reading only the kernel's variables was
-  // drawn afresh (a new v, requirement 7 of the extended-space argument) and
-  // the chain was biased (theta's mean 3.5 standard errors off in a check)
-  for (size_t i = 0; i < factors->number_of_likelihood_estimators(); ++i)
-  {
-    const LikelihoodEstimator* estimator = factors->get_likelihood_estimator(i);
-    if ((estimator != NULL) && estimator->is_estimate())
-      Rcpp::stop(function + "(…, bridges = K): factor " + std::to_string(i + 1) + " is an estimate (e.g. a particle filter or an "
-                 "integrated variable); annealed moves with estimated factors are not available. For a "
-                 "state-space model, make its path a variable with factor latent = ssm(inner, path = x) (the complete-data "
-                 "density, exact) and use move c = conditional_smc(x, particles = N, path = backward) as the kernel: "
-                 "annealed(…, kernel = c) is then AIS with conditional SMC.");
-  }
-}
-
 }

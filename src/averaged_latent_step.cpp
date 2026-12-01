@@ -1,4 +1,5 @@
 #include <cmath>
+#include "zero_target.h"
 #include "averaged_latent_step.h"
 #include "particle.h"
 #include "vector_index.h"
@@ -76,6 +77,14 @@ double AveragedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
   LatentCandidates::remake_stores(at_vartheta);
   const double L_theta = current.get_cached_likelihoods(index);
   const double L_vartheta = at_vartheta.evaluate_likelihoods(index);
+  // (from a current point of zero target, any rule for the next state leaves
+  // the target invariant, which puts no mass there: the new state is
+  // (vartheta, the current latent), accepted if its target is positive)
+  if (leaves_zero_target(L_vartheta, L_theta))
+  {
+    proposed = std::move(at_vartheta);
+    return arma::datum::inf;
+  }
   if ((L_theta == -arma::datum::inf) || (L_vartheta == -arma::datum::inf) || std::isnan(L_vartheta))
     return -arma::datum::inf;
   // the candidates: z, and M - 1 draws from z's own distribution at q's parameters

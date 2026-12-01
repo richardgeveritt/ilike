@@ -257,3 +257,49 @@ test_that("annealed reversible jump: the posterior model probabilities, and acce
                                                                 mu_statement = "  for (j in 1:k) mu[j] ~ norm(0, 5)", iterations = 20000), 20000)$changes)
   expect_gt(changes[2], changes[1] + 0.1)
 })
+
+# (C373, dev/algorithms/conditional-smc.md C4) annealed reversible jump with an
+# estimated factor: y[i, j] ~ N(mu[j], 1) written as an integrated latent
+# v[i, j] ~ N(mu[j], 1/2), y[i, j] ~ N(v[i, j], 1/2) (the same marginal, so the
+# same model probabilities). The new model's estimates use a fresh stream; the
+# old model's are held by the mapped-back factor and drawn again from their
+# seeds along the path. Without that (the mapped-back factor's estimates drawn
+# once and kept), p(k) came out (0.83, 0.17, 0.0002) and (0.45, 0.54, 0.01).
+rj_estimate_model = function(move, iterations)
+{
+  model = rj_model(move, iterations = iterations)
+  lik = grep("y[i, j] ~ norm(mu[j], 1)", model$lines, fixed = TRUE)
+  model$lines = c(model$lines[1:(lik - 1)], "  integrate v with is(points = 3)",
+                  "  for (j in 1:k) for (i in 1:4) v[i, j] ~ norm(mu[j], 0.7071067811865476)",
+                  "  for (j in 1:k) for (i in 1:4) y[i, j] ~ norm(v[i, j], 0.7071067811865476)", model$lines[(lik + 1):length(model$lines)])
+  model
+}
+
+test_that("annealed reversible jump with an estimated factor: no bridges is the plain move, and bridges run", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)
+  chain = function(move) {
+    writeLines(rj_estimate_model(move, 300)$lines, f)
+    unlink("rj_output", recursive = TRUE)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 1, initial_values = list(list(k = 1, mu = c(0, 0, 0))))
+    o = ilike::load_mcmc_output("rj_output")
+    o$Value[o$ParameterName == "k"]
+  }
+  expect_identical(chain("birth_death(k, [mu], bridges = 0, kernel = w)"), chain("birth_death(k, [mu])"))
+  k = chain("birth_death(k, [mu], bridges = 2, kernel = w)")
+  expect_true(all(k %in% 1:3))
+  expect_gt(mean(diff(k) != 0), 0.1)
+})
+
+test_that("annealed reversible jump with an estimated factor: the posterior model probabilities", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)
+  model = rj_estimate_model("birth_death(k, [mu], bridges = 5, kernel = w)", 60000)
+  writeLines(model$lines, f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 1, initial_values = list(list(k = 1, mu = c(0, 0, 0))))
+  o = ilike::load_mcmc_output("rj_output")
+  k = o$Value[(o$ParameterName == "k") & (o$Iteration > 6000)]
+  # (the probabilities' standard errors are about 0.01 here)
+  expect_lt(max(abs(tabulate(k, 3)/length(k) - model$posterior)), 0.03)
+})

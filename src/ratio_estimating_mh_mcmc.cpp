@@ -95,6 +95,8 @@ bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
       return false;
     double log_ratio = target + this->proposal->evaluate_kernel(particle, proposed_particle) -
       this->proposal->evaluate_kernel(proposed_particle, particle);
+    if (target == arma::datum::inf)
+      log_ratio = arma::datum::inf; // (the step left a point of zero target: accepted whatever the proposal's densities)
     if (log_ratio >= 0.0)
       acceptance_probability = 1.0;
     else if (!std::isnan(log_ratio))

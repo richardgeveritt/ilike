@@ -150,6 +150,33 @@ test_that("annealed moves with an estimated factor reading theta run", {
   expect_true(all(is.finite(theta)))
 })
 
+# (C371) a gibbs kernel at a bridge whose theta is outside its prior's support:
+# the prior statements are one factor, so the conditional of z[t] (normal) or
+# s (gamma) reads the zero prior; the element is left as it is (the path's
+# weight is zero there) instead of stopping the run. (The posteriors were
+# checked against the exact values in long runs.)
+test_that("annealed moves: gibbs kernels at bridges of zero target", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "annealed_output"), recursive = TRUE), add = TRUE)
+  run = function(lines, initial) {
+    writeLines(lines, f)
+    unlink("annealed_output", recursive = TRUE)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 1, initial_values = list(initial))
+    o = ilike::load_mcmc_output("annealed_output")
+    o$Value[o$ParameterName == "theta"]
+  }
+  model = annealed_model("annealed(norm_rw(theta, 0.3), bridges = 3, kernel = g)", T = 3, iterations = 300)
+  theta = run(sub("theta ~ norm(0, 10)", "theta ~ unif(0, 4)", model$lines, fixed = TRUE), list(theta = 1.5, z = rep(1.5, 3)))
+  expect_true(all(theta > 0 & theta < 4))
+  expect_gt(mean(diff(theta) != 0), 0.2)
+  theta = run(c("ilike 1.0", "data { y = [0.103, 1.185, 2.588, -0.13, 0.92] }", "model {", "  theta ~ unif(0, 4)", "  s ~ gamma(2, 1)",
+                "  for (t in 1:5) y[t] ~ norm(theta, 1/sqrt(s))", "}", "algorithm mcmc {", "  move g = gibbs(s)",
+                "  move m = annealed(norm_rw(theta, 0.5), bridges = 3, kernel = g)", "  termination = iterations(300)", "}"),
+              list(theta = 1, s = 1))
+  expect_true(all(theta > 0 & theta < 4))
+  expect_gt(mean(diff(theta) != 0), 0.2)
+})
+
 # (C368, case B) exactness: u ~ N(theta, 1), integrate z with is(points = 3),
 # z ~ N(u + theta, 1) (the estimate and its points read theta), y = 0.9 ~
 # abc_uniform(z, 0.5), against a grid. Keeping the estimate's stored value
@@ -178,6 +205,42 @@ test_that("annealed moves with an estimate reading theta have the exact posterio
   expect_lt(abs(var(theta)/(sum(pt*g^2) - sum(pt*g)^2) - 1), 0.07)
   expect_lt(abs(mean(u) - sum(pu*g)), 0.03)
   expect_lt(abs(var(u)/(sum(pu*g^2) - sum(pu*g)^2) - 1), 0.07)
+})
+
+# (C372, dev/algorithms/conditional-smc.md C4) the same argument for a
+# particle filter whose transition reads the moved parameter: a ~ U(0, 1),
+# u ~ N(a, 1), pf(inner, particles = 5) with x_t = a x_{t-1} + N(0, 0.5),
+# y_t ~ N(x_t, 1); p(a | y) from the Kalman filter on a grid, u | a ~ N(a, 1).
+# Keeping the filter's stored value along the path (with the end check off)
+# gave a's mean 0.4965 against 0.4676 (z = 11.5 at 100,000 iterations).
+test_that("annealed moves with a particle filter whose transition reads theta have the exact posterior", {
+  skip_on_cran()
+  dir = tempfile("annealed_pf")
+  dir.create(dir)
+  on.exit(unlink(c(dir, "annealed_output"), recursive = TRUE), add = TRUE)
+  file.copy(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"), file.path(dir, "inner.ilike"))
+  y = c(0.5, 1.0, 0.2, -0.3, 0.8)
+  kf = function(a) { m = 0; P = 1; ll = 0
+    for (t in seq_along(y)) { if (t > 1) { m = a*m; P = a^2*P + 0.5 }; S = P + 1; ll = ll + dnorm(y[t], m, sqrt(S), log = TRUE)
+      K = P/S; m = m + K*(y[t] - m); P = (1 - K)*P }
+    ll }
+  g = seq(0.0005, 0.9995, length.out = 1000); p = exp(sapply(g, kf)); p = p/sum(p)
+  mean_a = sum(p*g); var_a = sum(p*g^2) - mean_a^2
+  f = file.path(dir, "outer.ilike")
+  writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"),
+               "model {", "  a ~ unif(0, 1)", "  u ~ norm(a, 1)", "  factor latent = pf(inner, particles = 5)", "}",
+               "algorithm mcmc {", "  move g = metropolis(norm_rw(u, 1))", "  move m = annealed(norm_rw(a, 0.3), bridges = 2, kernel = g)",
+               "  termination = iterations(60000)", "}"), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 1,
+              initial_values = list(list(a = 0.5, u = 0.4)))
+  o = ilike::load_mcmc_output("annealed_output")
+  o = o[o$Iteration > 1000, ]
+  a = o$Value[o$ParameterName == "a"]; u = o$Value[o$ParameterName == "u"]
+  # (standard errors of the means about 0.003 for a and 0.009 for u)
+  expect_lt(abs(mean(a) - mean_a), 0.012)
+  expect_lt(abs(var(a)/var_a - 1), 0.04)
+  expect_lt(abs(mean(u) - mean_a), 0.03)
+  expect_lt(abs(var(u)/(var_a + 1) - 1), 0.04)
 })
 
 test_that("annealed moves: the posterior of the Gaussian latent model, and acceptance rising with the bridges", {
