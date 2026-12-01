@@ -1,8 +1,12 @@
 #include "complete_data_ssm_factor.h"
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include "particle_filter.h"
 #include "particle.h"
 #include "smc_output.h"
+
+void inform_once(const std::string &note); // (recipe_utilities.cpp)
 
 namespace ilike
 {
@@ -176,9 +180,39 @@ double CompleteDataSSMFactor::likelihood_evaluate(const Parameters &input) const
   return this->filter->complete_data_log_density(conditioned, this->states_of(input));
 }
 
+// (dev/algorithms/conditional-smc.md E, option a) the gradient of
+// log p(x, y | theta) in a parameter theta by central differences, element by
+// element, with the step rule of gradient = autodiff's generated helper
+// (h = cbrt(eps) max(1, |theta_k|)). The gradient only shapes proposals:
+// Metropolis-Hastings, HMC and NUTS using it stay exact; unadjusted moves
+// refuse it (the lowering lists the factor among the finite-difference
+// gradients). Gradients in the path itself (HMC on x) are refused: the path
+// moves by conditional SMC.
 arma::mat CompleteDataSSMFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
-  Rcpp::stop("ssm(…, path = " + this->label() + "): gradients of the complete-data density are not available yet.");
+  if (std::find(this->path_variables.begin(), this->path_variables.end(), variable) != this->path_variables.end())
+    Rcpp::stop("ssm(…, path = " + this->label() + "): gradients in the path " + variable +
+               " are not available (move the path with conditional_smc(" + variable + ", …)).");
+  inform_once("The gradient of the complete-data density of ssm(…, path = " + this->label() +
+              ") is computed by finite differences, so it is approximate: metropolis_hastings, hmc and nuts moves "
+              "using it stay exact.");
+  Parameters moved = input.deep_copy();
+  arma::mat &x = moved[variable];
+  arma::mat gradient(x.n_rows, x.n_cols);
+  const double scale = std::cbrt(std::numeric_limits<double>::epsilon());
+  for (arma::uword k = 0; k < x.n_elem; ++k)
+  {
+    const double value = x(k);
+    const double h = scale*std::max(1.0, std::abs(value));
+    const double up = value + h, down = value - h;
+    x(k) = up;
+    const double f_up = this->likelihood_evaluate(moved);
+    x(k) = down;
+    const double f_down = this->likelihood_evaluate(moved);
+    x(k) = value;
+    gradient(k) = (f_up - f_down)/(up - down); // (up - down: the step actually taken)
+  }
+  return gradient;
 }
 
 void CompleteDataSSMFactor::specific_set_data()

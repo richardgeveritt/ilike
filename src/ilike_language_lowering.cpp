@@ -7478,6 +7478,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         std::vector<std::string> names = this->path_names(path, type + "(inner, path = x): x, the parameter holding the latent path (named as the "
                                                                 "inner file's state), is a name; with several state variables, [x, v] (each named as one).");
         parameters.push_back(RecipeValue(joined_names(names)), "path");
+        // (dev/algorithms/conditional-smc.md E) the complete-data density's
+        // gradient in the parameters is by finite differences: unadjusted
+        // moves refuse it
+        if (type == "ssm")
+          this->finite_difference_gradients.push_back("ssm(…, path = " + (names.size() == 1 ? names[0] : "[" + joined_names(names) + "]") + ")");
         continue;
       }
       if (key == "increase")

@@ -223,16 +223,37 @@ test_that("particle Gibbs gives the posterior of the transition coefficient", {
   inner = readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"))
   writeLines(sub("ssm(i, 0, 4,", paste0("ssm(i, 0, ", T - 1, ","), inner, fixed = TRUE), file.path(dir, "inner.ilike"))
   f = file.path(dir, "outer.ilike")
-  writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"),
-               "model {", "  a ~ unif(0, 1)", "  factor latent = ssm(inner, path = x)", "}", "algorithm mcmc {",
-               "  move b = conditional_smc(x, particles = 5, path = backward)", "  move c = metropolis(norm_rw(a, 0.15))",
-               "  termination = iterations(10000)", "}"), f)
-  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
-                               initial_values = list(list(a = 0.5, x = matrix(0, T, 1)))))
-  o = ilike::load_mcmc_output("csmc_output")
-  a = o$Value[(o$ParameterName == "a") & (o$Iteration > 1000)]
-  expect_equal(mean(a), m, tolerance = 0.05)
-  expect_equal(sd(a), s, tolerance = 0.1)
+  # (E, C369) and with a gradient move on a: the complete-data density's
+  # gradient by finite differences shapes the proposal only
+  for (move in c("metropolis(norm_rw(a, 0.15))", "metropolis_hastings(langevin(a, 0.01, 1))"))
+  {
+    writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"),
+                 "model {", "  a ~ unif(0, 1)", "  factor latent = ssm(inner, path = x)", "}", "algorithm mcmc {",
+                 "  move b = conditional_smc(x, particles = 5, path = backward)", paste0("  move c = ", move),
+                 "  termination = iterations(10000)", "}"), f)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                                 initial_values = list(list(a = 0.5, x = matrix(0, T, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    unlink("csmc_output", recursive = TRUE)
+    a = o$Value[(o$ParameterName == "a") & (o$Iteration > 1000)]
+    expect_equal(mean(a), m, tolerance = 0.05)
+    expect_equal(sd(a), s, tolerance = 0.1)
+  }
+})
+
+# (E, C369) the gradient of the complete-data density in a parameter, by
+# central differences: against the exact one,
+# sum_t (x_t - a x_{t-1}) x_{t-1} / 0.5; gradients in the path, and
+# unadjusted moves (which need exact gradients), refused
+test_that("ssm(inner, path = x): the gradient in a parameter; gradients in the path and unadjusted moves refused", {
+  f = csmc_model("metropolis(norm_rw(a, 0.15))")
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5)
+  g = suppressMessages(ilike:::evaluate_gradient_log(f, list(a = 0.3, x = matrix(x, 5, 1)), "a", index = 2L))
+  expect_equal(as.numeric(g), sum((x[-1] - 0.3*x[-5])*x[-5])/0.5, tolerance = 1e-6)
+  expect_error(suppressMessages(ilike:::evaluate_gradient_log(f, list(a = 0.3, x = matrix(x, 5, 1)), "x", index = 2L)),
+               "gradients in the path x are not available")
+  expect_error(suppressMessages(ilike::compile(csmc_model("unadjusted(langevin(a, 0.01, 1))"))),
+               "unadjusted moves need exact gradients, but the gradient of ssm(…, path = x)", fixed = TRUE)
 })
 
 # (CS5, C328) ancestor sampling (PGAS) on the ssm path, and conditional moves
