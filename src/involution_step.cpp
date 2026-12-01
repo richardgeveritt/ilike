@@ -313,6 +313,7 @@ InvolutionStep::InvolutionStep(const InvolutionStep &another)
   this->variables = another.variables;
   this->check = another.check;
   this->checked_draws = another.checked_draws; // (one count for the move and its copies)
+  this->shared_streams = another.shared_streams;
 }
 
 InvolutionStep::~InvolutionStep()
@@ -437,6 +438,22 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
   // the proposal left unchanged; the map changed more)
   if ((out.factor_variables != NULL) && (current.factor_variables != NULL))
     out.factor_variables->redo_carry_over(current.factor_variables.get(), out.parameters, index);
+  // (C387, conditional-smc.md C4, streams = shared) the estimates of the
+  // move's factors share the chain's random numbers s across the jump: the
+  // new model's drawn again from the chain's seeds at the new state, so the
+  // ratio is pi_k'(x') Zhat_k'(x', s) / (pi_k(x) Zhat_k(x, s)) (correlated
+  // estimates); s itself is refreshed only by other moves
+  const std::string who_shared = std::string(jumps ? "rj" : "involution") + "(…, streams = shared)";
+  std::vector<size_t> shared_own;
+  if (this->shared_streams)
+  {
+    for (size_t f : estimated_factors_of(current, who_shared))
+      if (std::find(index->begin(), index->end(), f) != index->end())
+        shared_own.push_back(f);
+    const VectorFactorVariables* chain_outputs = dynamic_cast<const VectorFactorVariables*>(current.factor_variables.get());
+    for (size_t f : shared_own)
+      redraw_factor(out, *estimate_of(chain_outputs->get_output(f)), f, who_shared);
+  }
   const double L = current.get_cached_likelihoods(index);
   const double L_new = out.evaluate_likelihoods(index);
   if ((L_new == -arma::datum::inf) || std::isnan(L_new) || !std::isfinite(log_q) || std::isnan(log_q_reverse))
@@ -475,6 +492,8 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
   for (size_t f : estimated)
     if (std::find(index->begin(), index->end(), f) != index->end())
       own.push_back(f);
+  if (this->shared_streams && !own.empty())
+    Rcpp::stop(who + ": streams = shared is for jumps without bridges.");
   if (!own.empty())
   {
     // (fresh, even where the proposal carried an output over: a carried

@@ -14,6 +14,8 @@
 #include "particle_filter.h"
 #include "smc_mcmc_move.h"
 #include "density_likelihood_estimator.h"
+#include "ensemble_kalman_filter.h"
+#include "unnormalised_normaliser_estimator.h"
 
 namespace ilike
 {
@@ -33,8 +35,16 @@ LikelihoodEstimator* estimator_of(LikelihoodEstimator* estimator)
 void check_estimate_kind(LikelihoodEstimator* outer, const std::string &named)
 {
   LikelihoodEstimator* estimator = estimator_of(outer);
-  if (estimator->may_be_negative())
-    Rcpp::stop(named + "is an estimate that may be negative; the move needs non-negative estimates.");
+  // (C382) an estimate that may be negative (signed pseudo-marginal) is
+  // taken: the chain's target is |phi Zhat q| with the sign a function of the
+  // state; the samplers weight by |Zhat| and the replay compares signs
+  const UnnormalisedNormaliserEstimator* normaliser = dynamic_cast<const UnnormalisedNormaliserEstimator*>(estimator);
+  if ((normaliser != NULL) && normaliser->tempered())
+    Rcpp::stop(named + "is an estimated normalising constant under data tempering, whose replicates are drawn as they enter "
+               "the target; not available with this move yet.");
+  if ((normaliser != NULL) && normaliser->carries_seeds())
+    Rcpp::stop(named + "is a correlated block-Poisson estimate, which carries its blocks' seeds between iterations; not available "
+               "with this move yet (block_poisson(…, correlated = false) is).");
   // (C2: the kinds whose output keeps its estimate when evaluated again: a
   // finished run of an importance sampler, particle filter or SMC sampler
   // (SMCOutput::estimate_complete), and a synthetic likelihood, whose
@@ -43,10 +53,18 @@ void check_estimate_kind(LikelihoodEstimator* outer, const std::string &named)
   const bool kind_known = (dynamic_cast<const ImportanceSampler*>(estimator) != NULL) ||
                           (dynamic_cast<const ParticleFilter*>(estimator) != NULL) ||
                           (dynamic_cast<const SMCMCMCMove*>(estimator) != NULL) ||
-                          (dynamic_cast<const DensityLikelihoodEstimator*>(estimator) != NULL);
+                          (dynamic_cast<const DensityLikelihoodEstimator*>(estimator) != NULL) ||
+                          (dynamic_cast<const EnsembleKalmanFilter*>(estimator) != NULL) || (normaliser != NULL);
   if (!kind_known)
     Rcpp::stop(named + "is an estimate of a kind the move does not take yet: it takes estimates by importance sampling, "
-               "particle filters, SMC samplers and synthetic likelihoods.");
+               "particle filters, SMC samplers, ensemble Kalman filters, synthetic likelihoods and estimated normalising constants.");
+  // (C382) an ensemble Kalman filter whose members' random numbers are
+  // carried between iterations (correlated = …) draws from them, not from
+  // its seed counter alone
+  const EnsembleKalman* enk = dynamic_cast<const EnsembleKalman*>(estimator);
+  if ((enk != NULL) && enk->correlated)
+    Rcpp::stop(named + "is a correlated estimate (correlated = …), which carries its own random numbers; "
+               "not available with this move yet.");
   if ((smc != NULL) && (smc->crank_nicolson_sd > 0.0))
     Rcpp::stop(named + "is a correlated estimate (correlated = crank_nicolson(…)), which carries its own random numbers; "
                "not available with this move yet.");
@@ -63,7 +81,7 @@ std::vector<size_t> estimated_factors_of(const Particle &particle, const std::st
   for (size_t f = 0; f < factors->number_of_likelihood_estimators(); ++f)
   {
     LikelihoodEstimator* outer = factors->get_likelihood_estimator(f);
-    if ((outer == NULL) || !outer->is_estimate())
+    if ((outer == NULL) || !outer->value_is_estimated())
       continue;
     check_estimate_kind(outer, who + ": factor " + std::to_string(f + 1) + " ");
     estimated.push_back(f);
@@ -110,14 +128,29 @@ LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const
     smc->set_chunk_size(original_run->drawn_chunk_size);
   // (a particle filter's or SMC sampler's run goes on when it is evaluated,
   // from a seed of its own: that part from that seed)
-  const bool two_parts = (original_run != NULL) && original_run->drawn_run_seed_known;
+  // ((C382) any estimate whose run goes on at evaluation records it)
+  const bool two_parts = original.drawn_run_seed_known;
+  // ((C382) and the generator's state, for an estimate that draws from it
+  // as a running stream; restored afterwards)
+  RandomNumberGenerator* stream = estimator->get_rng_pointer();
+  const bool streams = (stream != NULL) && original.drawn_stream_known;
+  RandomNumberGenerator saved_stream;
+  if (streams)
+  {
+    saved_stream = *stream;
+    *stream = original.drawn_stream;
+  }
   LikelihoodEstimatorOutput* output = estimator->initialise(parameters);
   output->simulate(parameters);
   if (two_parts)
-    *counter = original_run->drawn_run_seed;
+    *counter = original.drawn_run_seed;
+  if (streams && original.drawn_run_stream_known)
+    *stream = original.drawn_run_stream;
   output->evaluate(compared_at);
   output->write_to_file_flag = false;
   *counter = saved;
+  if (streams)
+    *stream = saved_stream;
   // (the original's value at the same parameters: evaluated again, which
   // for a finished estimate keeps its value and for one following the
   // caller's target weights its points again, drawing nothing)
@@ -125,8 +158,7 @@ LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const
   original_there->evaluate(compared_at);
   if (smc != NULL)
     smc->set_chunk_size(saved_chunk_size);
-  const SMCOutput* run = dynamic_cast<const SMCOutput*>(output);
-  const bool same_seeds = two_parts ? ((run != NULL) && run->drawn_run_seed_known && (run->drawn_run_seeds_used == original_run->drawn_run_seeds_used))
+  const bool same_seeds = two_parts ? (output->drawn_run_seed_known && (output->drawn_run_seeds_used == original.drawn_run_seeds_used))
                                     : (output->drawn_seeds_used == original.drawn_seeds_used);
   if (!output->drawn_seed_known || !same_seeds ||
       !same_value(output->log_likelihood, original_there->log_likelihood) || (output->sign != original_there->sign))
@@ -160,19 +192,31 @@ LikelihoodEstimatorOutput* redraw_estimate(LikelihoodEstimator* estimator, const
   const size_t saved_chunk_size = (smc != NULL) ? smc->get_chunk_size() : 0;
   if ((smc != NULL) && (original_run != NULL) && (original_run->drawn_chunk_size > 0))
     smc->set_chunk_size(original_run->drawn_chunk_size);
-  const bool two_parts = (original_run != NULL) && original_run->drawn_run_seed_known;
+  const bool two_parts = original.drawn_run_seed_known;
+  RandomNumberGenerator* stream = estimator->get_rng_pointer();
+  const bool streams = (stream != NULL) && original.drawn_stream_known;
+  RandomNumberGenerator saved_stream;
+  if (streams)
+  {
+    saved_stream = *stream;
+    *stream = original.drawn_stream;
+  }
   LikelihoodEstimatorOutput* output = NULL;
   try
   {
     output = estimator->initialise(parameters);
     output->simulate(parameters);
     if (two_parts)
-      *counter = original_run->drawn_run_seed;
+      *counter = original.drawn_run_seed;
+    if (streams && original.drawn_run_stream_known)
+      *stream = original.drawn_run_stream;
     output->evaluate(parameters);
   }
   catch (...)
   {
     *counter = saved;
+    if (streams)
+      *stream = saved_stream;
     if (smc != NULL)
       smc->set_chunk_size(saved_chunk_size);
     delete output;
@@ -180,6 +224,8 @@ LikelihoodEstimatorOutput* redraw_estimate(LikelihoodEstimator* estimator, const
   }
   output->write_to_file_flag = false;
   *counter = saved;
+  if (streams)
+    *stream = saved_stream;
   if (smc != NULL)
     smc->set_chunk_size(saved_chunk_size);
   return output;

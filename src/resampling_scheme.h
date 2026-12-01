@@ -42,7 +42,17 @@ std::vector<size_t> resample_ancestors(ResamplingScheme scheme,
 void conditional_resample_ancestors(ResamplingScheme scheme,
                                     const arma::colvec &W,
                                     RandomNumberGenerator &rng,
-                                    std::vector<size_t> &ancestors);
+                                    std::vector<size_t> &ancestors,
+                                    size_t draws = 0);
+
+// (C385) the same with the reference at any position of the weights' order
+// (draw 0's ancestor is `reference`), M draws (M = N unless given)
+void conditional_resample_ancestors_at(ResamplingScheme scheme,
+                                       const arma::colvec &W,
+                                       size_t reference,
+                                       RandomNumberGenerator &rng,
+                                       std::vector<size_t> &ancestors,
+                                       size_t draws = 0);
 
 }
 

@@ -317,8 +317,17 @@ void EnsembleKalmanOutput::simulate()
 void EnsembleKalmanOutput::simulate(const Parameters &parameters)
 {
   this->pending = false;
+  // (C382) a new draw: not a finished estimate; where its random numbers
+  // come from (the initial ensemble here; the run, made when it is
+  // evaluated, recorded by the filter)
+  this->estimate_complete = false;
+  this->drawn_run_seed_known = false;
+  this->drawn_run_stream_known = false;
+  this->begin_draw(this->estimator->get_seed_pointer());
+  this->begin_stream(this->estimator->get_rng_pointer());
   this->prepare_member_seeds();
   this->estimator->ensemble_kalman_simulate(this, parameters);
+  this->end_draw(this->estimator->get_seed_pointer());
 }
 
 void EnsembleKalmanOutput::simulate_when_needed(const Parameters &parameters)
@@ -378,6 +387,10 @@ void EnsembleKalmanOutput::run_if_pending(const Parameters &parameters)
 
 void EnsembleKalmanOutput::evaluate_smcfixed_part(const Parameters &conditioned_on_parameters)
 {
+  // (C382) a finished run keeps its estimate (evaluated again it would run
+  // the filter again with new random numbers, adding to its value)
+  if (this->estimate_complete && !this->pending)
+    return;
   this->run_if_pending(conditioned_on_parameters);
   if (this->estimator->smcfixed_flag)
   {
@@ -391,6 +404,8 @@ void EnsembleKalmanOutput::evaluate_smcfixed_part(const Parameters &conditioned_
 
 void EnsembleKalmanOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &conditioned_on_parameters)
 {
+  if (this->estimate_complete && !this->pending)
+    return;
   this->run_if_pending(conditioned_on_parameters);
   if (!this->estimator->smcfixed_flag)
   {

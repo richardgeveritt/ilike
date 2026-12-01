@@ -622,6 +622,10 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
     this->follow_evaluate(current_state, conditioned_on_parameters);
     return;
   }
+  // (C382) the run's random numbers: the moves' from the seed counter, the
+  // measurement noise from the generator's running stream
+  current_state->begin_run_stream(this->get_rng_pointer());
+  current_state->begin_run_draw(this->get_seed_pointer());
   // set sequencer to have values from conditioned_on_parameters
   //if (!this->sequencer_limit_is_fixed)
   //  this->sequencer.set_next_with_parameter(conditioned_on_parameters);
@@ -650,6 +654,13 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
     if (this->check_termination())
     {
       current_state->terminate();
+      // (C382) a finished run of a fixed sequence keeps its estimate (as a
+      // particle filter's, C2), and the seeds the run used are recorded
+      if (this->sequencer_limit_is_fixed)
+      {
+        current_state->estimate_complete = true;
+        current_state->end_run_draw(this->get_seed_pointer());
+      }
       break;
     }
     

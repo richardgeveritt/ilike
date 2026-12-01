@@ -156,6 +156,11 @@ struct MoveFactors {
   bool unadjusted;
   std::vector<size_t> used;
   std::vector<size_t> cut;
+  // (C377) false for a move that reads no cached factor value (an unadjusted
+  // move may then change its factors: check_unadjusted_compatibility)
+  bool reads_cached = true;
+  // (C387) a jump with streams = shared (another move must refresh its estimates)
+  bool shared_streams = false;
 };
 
 void inform_once(const std::string &note);

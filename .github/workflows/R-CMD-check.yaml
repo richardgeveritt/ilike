@@ -34,7 +34,10 @@ jobs:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-      _R_CHECK_ELAPSED_TIMEOUT_: 3600
+      # (the tests' own limit: the nightly tests took 49-53 minutes on the
+      # usual runners by 2026-12-01, and a runner 1.5 times slower ran out at
+      # 60; pushes run only the fast tests)
+      _R_CHECK_ELAPSED_TIMEOUT_: 7200
       # the slow tests marked skip_on_cran(): in the nightly and on-demand runs
       NOT_CRAN: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
 
@@ -108,9 +111,9 @@ jobs:
           needs: check
 
       - uses: r-lib/actions/check-r-package@v2
-        # (installing the package takes about 10 minutes before the tests'
-        # own limit of 60, _R_CHECK_ELAPSED_TIMEOUT_)
-        timeout-minutes: 90
+        # (installing the package takes 10-15 minutes before the tests' own
+        # limit of 120, _R_CHECK_ELAPSED_TIMEOUT_)
+        timeout-minutes: 150
         with:
           upload-snapshots: true
           error-on: ' "error" '

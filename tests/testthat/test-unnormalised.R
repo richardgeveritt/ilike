@@ -1364,3 +1364,45 @@ test_that("signed importance sampling and SMC: the posterior of beta and the evi
   expect_equal(r$mean, ex$mean, tolerance = 0.03)
   expect_lt(abs(r$z - ex$log_evidence), 0.15)
 })
+
+# (C384, dev/algorithms/conditional-smc.md D1) resampling_scheme in the
+# field's own populations: sav(…, resampling = ess(p)) and the SMC of
+# estimate(smc(…)) / normalise = smc(…); each scheme keeps the estimates
+# unbiased (Z by enumeration on a 4 x 4 lattice)
+test_that("resampling_scheme in a field's populations: the refusals", {
+  g = lattice(3)
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  field = function(normaliser) c("ilike 1.0", paste0("data { ", g$data, "; x = [1, 1, 0, 0, 1, 1, 0, 0, 1] }"), "model {",
+                                 "  beta ~ unif(0, 1)", paste0("  x ~ ising(beta, nb, nn, normaliser = ", normaliser, ")"), "}")
+  writeLines(field("sav(points = 5, at = 0.3, bridges = 2, resampling_scheme = stratified)"), f)
+  expect_error(ilike::compile(f), "it needs resampling = ess(p)", fixed = TRUE)
+  writeLines(field("estimate(smc(particles = 10, steps = 4, resampling_scheme = sorted))"), f)
+  expect_error(ilike::compile(f), "resampling_scheme = multinomial, stratified (the default), systematic or residual", fixed = TRUE)
+})
+
+test_that("resampling_scheme in a field's populations keeps the estimates unbiased", {
+  skip_on_cran()
+  g = lattice(4); e = unnormalised_edges(g)
+  x = c(1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0)
+  stat = function(z) { s = 2*z - 1; sum(s[e[, 1]] * s[e[, 2]]) }
+  S_all = apply(as.matrix(expand.grid(rep(list(0:1), 16))), 1, stat)
+  logZ = function(b) { a = b*S_all; max(a) + log(sum(exp(a - max(a)))) }
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  values = function(normaliser) {
+    writeLines(c("ilike 1.0", paste0("data { ", g$data, "; x = [", paste(x, collapse = ", "), "] }"), "model {",
+                 "  beta ~ unif(0, 1)", paste0("  x ~ ising(beta, nb, nn, normaliser = ", normaliser, ")"), "}"), f)
+    r = suppressMessages(ilike::compile(f))
+    # (factor 4: the estimate)
+    sapply(1:300, function(s) as.numeric(suppressMessages(ilike::evaluate_log(r, parameters = list(beta = 0.6), seed = s, index = 4L))))
+  }
+  for (scheme in c("multinomial", "stratified", "systematic", "residual")) {
+    # estimate(smc(…)): -log of Z(beta)/Z(0) (the base measure normalised)
+    r = exp(-values(paste0("estimate(smc(particles = 40, steps = 4, resampling_scheme = ", scheme, "))")) - (logZ(0.6) - 16*log(2)))
+    expect_lt(abs(mean(r) - 1), 4*sd(r)/sqrt(length(r)))
+    # sav: an estimate of Z(at)/Z(beta)
+    q = exp(values(paste0("sav(points = 10, at = 0.3, bridges = 3, resampling = ess(1), resampling_scheme = ", scheme, ")")) - (logZ(0.3) - logZ(0.6)))
+    expect_lt(abs(mean(q) - 1), 4*sd(q)/sqrt(length(q)))
+  }
+})

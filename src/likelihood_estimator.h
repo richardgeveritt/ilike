@@ -105,6 +105,12 @@ public:
   // algorithm, a synthetic likelihood, an estimated normalising constant):
   // moves that need the exact target (slice sampling) refuse it
   virtual bool is_estimate() const { return false; }
+  // (C381, dev/algorithms/conditional-smc.md C2) whether the factor's value
+  // is an estimate that the estimate-carrying moves (conditional_smc(u),
+  // conditional_is(u, by = block), annealed moves and jumps) must carry with
+  // its point: an estimate whose value is known exactly (the gradient
+  // estimate's, 0) need not be
+  virtual bool value_is_estimated() const { return this->is_estimate(); }
   // (C375, dev/algorithms/conditional-smc.md E (b)) whether its output's
   // gradient in this variable is exact (false where it is missing, not
   // written, approximate, or the factor is an estimate)

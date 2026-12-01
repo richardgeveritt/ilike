@@ -14,13 +14,19 @@
 namespace ilike
 {
 
-AveragedPathStep::AveragedPathStep(const std::string &variable_in, size_t factor_in, size_t points_in, bool refresh_in, size_t paths_in)
-: variable(variable_in), factor(factor_in), points(std::max(points_in, size_t(1))), refresh(refresh_in), paths(paths_in)
+AveragedPathStep::AveragedPathStep(const std::string &variable_in, size_t factor_in, size_t points_in, bool refresh_in, size_t paths_in,
+                                   bool midpoint_in)
+: variable(variable_in), factor(factor_in), points(std::max(points_in, size_t(1))), refresh(refresh_in), paths(paths_in),
+  midpoint(midpoint_in)
 {
+  if (this->midpoint && this->refresh)
+    Rcpp::stop("averaged(…, latent = " + this->variable + ", at = midpoint): refresh needs the conditional run at the current "
+               "parameters (at = current); give refresh = false.");
 }
 
 AveragedPathStep::AveragedPathStep(const AveragedPathStep &another)
-: variable(another.variable), factor(another.factor), points(another.points), refresh(another.refresh), paths(another.paths)
+: variable(another.variable), factor(another.factor), points(another.points), refresh(another.refresh), paths(another.paths),
+  midpoint(another.midpoint)
 {
   if (another.filter != NULL)
     this->filter.reset(static_cast<ParticleFilter*>(another.filter->smc_duplicate()));
@@ -87,7 +93,11 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
     this->filter->set_lag(this->filter->number_of_times() + 1);
   }
   // the variables the proposal changed (theta), and their proposed values
+  // ((C378) and their midpoints)
   Particle at_vartheta = current;
+  Parameters middle;
+  if (this->midpoint)
+    middle = current.parameters;
   {
     const Parameters &before = current.parameters;
     const Parameters &after = proposed.parameters;
@@ -101,6 +111,8 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
       if (a->first == this->variable)
         Rcpp::stop(who + ": the proposal changes " + this->variable + ", which the move takes along itself; propose the other parameters.");
       at_vartheta.parameters.overwrite_variable(a->first, *a->second.first);
+      if (this->midpoint)
+        middle.overwrite_variable(a->first, 0.5*(*b + *a->second.first));
     }
   }
   LatentCandidates::remake_stores(at_vartheta);
@@ -122,8 +134,22 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
   const Parameters vartheta = ssm->conditioned_on(at_vartheta.parameters);
   const double s_theta = this->filter->complete_data_log_density(theta, reference);
   const double s_vartheta = this->filter->complete_data_log_density(vartheta, reference);
-  // the conditional run at zeta_c, conditionally on z
-  const Parameters &zeta = (direction == 1) ? theta : vartheta;
+  // the conditional run at zeta_c, conditionally on z ((C378) the midpoint
+  // in both directions, with the brackets of the general ratio)
+  Parameters zeta_storage;
+  if (this->midpoint)
+    zeta_storage = ssm->conditioned_on(middle);
+  const Parameters &zeta = this->midpoint ? zeta_storage : ((direction == 1) ? theta : vartheta);
+  const double s_zeta = this->midpoint ? this->filter->complete_data_log_density(zeta, reference)
+                                       : ((direction == 1) ? s_theta : s_vartheta);
+  // c = 1: s_zeta(z) - s_theta(z); c = 2: s_vartheta(z') - s_zeta(z'), z' the new path
+  auto new_path_bracket = [&](const arma::mat &path) {
+    if (!this->midpoint)
+      return 0.0;
+    const std::vector<Parameters> states = ssm->states_of(path);
+    return this->filter->complete_data_log_density(vartheta, states) - this->filter->complete_data_log_density(zeta, states);
+  };
+  const double zeta_bracket = (direction == 1) ? (s_zeta - s_theta) : 0.0;
   this->filter->set_reference(reference);
   std::unique_ptr<SMCOutput> run;
   {
@@ -156,7 +182,7 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
       for (size_t i = 0; i < N; ++i)
       {
         const std::vector<Parameters> states = ssm->states_of(u[i]);
-        log_terms(i) = this->filter->complete_data_log_density(vartheta, states) - this->filter->complete_data_log_density(theta, states);
+        log_terms(i) = this->filter->complete_data_log_density(vartheta, states) - this->filter->complete_data_log_density(zeta, states);
       }
       k = LatentCandidates::draw_from(rng, arma::rowvec(log_terms.t()));
     }
@@ -168,12 +194,13 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
       for (size_t i = 0; i < N; ++i)
       {
         const std::vector<Parameters> states = ssm->states_of(u[i]);
-        log_terms(i) = this->filter->complete_data_log_density(theta, states) - this->filter->complete_data_log_density(vartheta, states);
+        log_terms(i) = this->filter->complete_data_log_density(theta, states) - this->filter->complete_data_log_density(zeta, states);
       }
       u[k] = chosen_path;
     }
     const double log_mean = LatentCandidates::log_sum_exp(arma::rowvec(log_terms.t())) - std::log(double(N));
-    double log_ratio_s = (L_vartheta - L_theta) - (s_vartheta - s_theta) + ((direction == 1) ? log_mean : -log_mean);
+    double log_ratio_s = (L_vartheta - L_theta) - (s_vartheta - s_theta) + ((direction == 1) ? log_mean : -log_mean) +
+                         zeta_bracket + ((direction == 2) ? new_path_bracket(u[k]) : 0.0);
     at_vartheta.parameters.overwrite_variable(this->variable, u[k]);
     at_vartheta.evaluate_likelihoods(index);
     LatentCandidates::remake_stores(at_vartheta);
@@ -193,23 +220,31 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
     return log_ratio_s;
   }
   // the complete-data terms on the run's points at theta and at vartheta
-  std::vector<arma::colvec> state_theta, state_vartheta, log_w(T);
-  std::vector<arma::mat> f_theta, f_vartheta;
+  // ((C378) and at the midpoint, at which the run was made)
+  std::vector<arma::colvec> state_theta, state_vartheta, state_middle, log_w(T);
+  std::vector<arma::mat> f_theta, f_vartheta, f_middle;
   this->filter->stored_run_terms(theta, *run, state_theta, f_theta);
   this->filter->stored_run_terms(vartheta, *run, state_vartheta, f_vartheta);
+  if (this->midpoint)
+    this->filter->stored_run_terms(zeta, *run, state_middle, f_middle);
+  const std::vector<arma::colvec> &state_zeta = this->midpoint ? state_middle : ((direction == 1) ? state_theta : state_vartheta);
+  const std::vector<arma::mat> &f_zeta = this->midpoint ? f_middle : ((direction == 1) ? f_theta : f_vartheta);
   for (size_t t = 0; t < T; ++t)
     log_w[t] = run->stored_log_weights(t);
   std::vector<size_t> chosen;
-  double log_ratio = (L_vartheta - L_theta) - (s_vartheta - s_theta);
+  double log_ratio = (L_vartheta - L_theta) - (s_vartheta - s_theta) + zeta_bracket;
   if (direction == 1)
-    log_ratio += averaged_path_log_sum(log_w, f_theta, state_theta, state_vartheta, f_vartheta, &rng, &chosen);
+    log_ratio += averaged_path_log_sum(log_w, f_zeta, state_zeta, state_vartheta, f_vartheta, &rng, &chosen);
   else
   {
-    log_ratio -= averaged_path_log_sum(log_w, f_vartheta, state_vartheta, state_theta, f_theta, NULL, NULL);
+    log_ratio -= averaged_path_log_sum(log_w, f_zeta, state_zeta, state_theta, f_theta, NULL, NULL);
     chosen = run->select_path(rng, true, zeta);
   }
+  const arma::mat new_path = run->path_matrix(chosen, ssm->get_state_variable(), who);
+  if (direction == 2)
+    log_ratio += new_path_bracket(new_path);
   // the new state (vartheta, v^k), and the refreshed current one (c = 1)
-  at_vartheta.parameters.overwrite_variable(this->variable, run->path_matrix(chosen, ssm->get_state_variable(), who));
+  at_vartheta.parameters.overwrite_variable(this->variable, new_path);
   at_vartheta.evaluate_likelihoods(index);
   LatentCandidates::remake_stores(at_vartheta);
   proposed = std::move(at_vartheta);

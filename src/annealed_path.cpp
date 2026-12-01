@@ -92,6 +92,15 @@ double FieldPath::single(RandomNumberGenerator &rng, Parameters &state,
   return log_weight;
 }
 
+// (C384) P ancestors by the population's scheme from P uniforms
+std::vector<size_t> FieldPath::ancestors(RandomNumberGenerator &rng, const arma::colvec &weights, size_t P) const
+{
+  arma::colvec u(P);
+  for (size_t i = 0; i < P; ++i)
+    u[i] = runif(rng);
+  return resample_ancestors(this->scheme, weights, u, P);
+}
+
 double FieldPath::population(RandomNumberGenerator &rng, std::vector<Parameters> &states,
                              const Parameters &start, const Parameters &end,
                              double threshold) const
@@ -133,13 +142,23 @@ double FieldPath::population(RandomNumberGenerator &rng, std::vector<Parameters>
       double ess = 1.0 / arma::accu(arma::exp(2.0 * log_w));
       if (ess < threshold * double(P))
       {
-        arma::colvec cumulative = arma::cumsum(arma::exp(log_w));
         std::vector<Parameters> resampled(P);
-        for (size_t i = 0; i < P; ++i)
+        if (this->scheme == ResamplingScheme::multinomial)
         {
-          double u = runif(rng);
-          size_t k = std::min(size_t(std::lower_bound(cumulative.begin(), cumulative.end(), u) - cumulative.begin()), P - 1);
-          resampled[i] = states[k].deep_copy();
+          arma::colvec cumulative = arma::cumsum(arma::exp(log_w));
+          for (size_t i = 0; i < P; ++i)
+          {
+            double u = runif(rng);
+            size_t k = std::min(size_t(std::lower_bound(cumulative.begin(), cumulative.end(), u) - cumulative.begin()), P - 1);
+            resampled[i] = states[k].deep_copy();
+          }
+        }
+        else
+        {
+          // (C384) the shared schemes, from P uniforms (resampling_scheme.h)
+          std::vector<size_t> ancestors = this->ancestors(rng, arma::exp(log_w), P);
+          for (size_t i = 0; i < P; ++i)
+            resampled[i] = states[ancestors[i]].deep_copy();
         }
         states.swap(resampled);
         log_w.fill(-std::log(double(P)));
@@ -167,15 +186,29 @@ double FieldPath::population(RandomNumberGenerator &rng, std::vector<Parameters>
     arma::colvec w(P);
     for (size_t i = 0; i < P; ++i)
       w[i] = std::exp(log_weights[i] - top);
-    arma::colvec cumulative = arma::cumsum(w / arma::accu(w));
     std::vector<Parameters> resampled(P);
-    for (size_t i = 0; i < P; ++i)
+    if (this->scheme == ResamplingScheme::multinomial)
     {
-      double u = runif(rng);
-      size_t k = std::min(size_t(std::lower_bound(cumulative.begin(), cumulative.end(), u) - cumulative.begin()), P - 1);
-      resampled[i] = states[k].deep_copy();
-      this->set_point(resampled[i], t, start, end);
-      this->move(rng, resampled[i]);
+      arma::colvec cumulative = arma::cumsum(w / arma::accu(w));
+      for (size_t i = 0; i < P; ++i)
+      {
+        double u = runif(rng);
+        size_t k = std::min(size_t(std::lower_bound(cumulative.begin(), cumulative.end(), u) - cumulative.begin()), P - 1);
+        resampled[i] = states[k].deep_copy();
+        this->set_point(resampled[i], t, start, end);
+        this->move(rng, resampled[i]);
+      }
+    }
+    else
+    {
+      // (C384) the ancestors first, by the shared scheme, then the kernel
+      std::vector<size_t> ancestors = this->ancestors(rng, w / arma::accu(w), P);
+      for (size_t i = 0; i < P; ++i)
+      {
+        resampled[i] = states[ancestors[i]].deep_copy();
+        this->set_point(resampled[i], t, start, end);
+        this->move(rng, resampled[i]);
+      }
     }
     states.swap(resampled);
   }

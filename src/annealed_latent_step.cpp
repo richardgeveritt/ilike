@@ -95,7 +95,7 @@ double AnnealedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
     bool any = false;
     if (factors != NULL)
       for (auto i = index->begin(); i != index->end(); ++i)
-        if ((factors->get_likelihood_estimator(*i) != NULL) && factors->get_likelihood_estimator(*i)->is_estimate())
+        if ((factors->get_likelihood_estimator(*i) != NULL) && factors->get_likelihood_estimator(*i)->value_is_estimated())
           any = true;
     if (any)
     {

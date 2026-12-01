@@ -30,6 +30,17 @@ class CompleteDataSSMFactor;
 //   c = 2: log r = [L(vartheta, z) - L(theta, z)] - [s_vartheta(z) - s_theta(z)]
 //                  - log sum_k b_vartheta(k | v) exp(s_theta(v^k) - s_vartheta(v^k)),
 //          the new path drawn by backward sampling at vartheta,
+// (C378) at = midpoint: the run at zeta = (theta + vartheta)/2 in both
+// directions; with the noisy ratio r_{z,z'} = [prior ratio] p_vartheta(z')
+// p_zeta(z) / (p_zeta(z') p_theta(z)) (the paper's, general zeta),
+//   c = 1: log r = [L(vartheta, z) - L(theta, z)] - [s_vartheta(z) - s_theta(z)]
+//                  + [s_zeta(z) - s_theta(z)]
+//                  + log sum_k b_zeta(k | v) exp(s_vartheta(v^k) - s_zeta(v^k)),
+//   c = 2: log r = [L(vartheta, z) - L(theta, z)] - [s_vartheta(z) - s_theta(z)]
+//                  + [s_vartheta(z') - s_zeta(z')]
+//                  - log sum_k b_zeta(k | v) exp(s_theta(v^k) - s_zeta(v^k)),
+// z' the new path (c = 2: drawn by backward sampling at zeta); with zeta =
+// theta (c = 1) and zeta = vartheta (c = 2) the added brackets are zero.
 // the averages over all M^T paths of the run by a sum-product pass in
 // O(M^2 T) (averaged_path_log_sum). With refresh, a rejection with c = 1
 // sets z to a path drawn by backward sampling from the same run (the paper's
@@ -50,7 +61,12 @@ public:
 
   // factor_in: the (0-based) factor ssm(inner, path = variable_in)
   // paths_in: 0 for MHAAR-RB (all M^T paths); N > 0 for MHAAR-S (N backward-sampled paths)
-  AveragedPathStep(const std::string &variable_in, size_t factor_in, size_t points_in, bool refresh_in, size_t paths_in = 0);
+  // midpoint_in: (C378) the conditional run at zeta = (theta + vartheta)/2
+  // in both directions (2101.01253 §4: any zeta_1(theta, vartheta) =
+  // zeta_2(vartheta, theta)) instead of zeta_1 = theta, zeta_2 = vartheta;
+  // then no refresh (the free refresh needs the run at theta)
+  AveragedPathStep(const std::string &variable_in, size_t factor_in, size_t points_in, bool refresh_in, size_t paths_in = 0,
+                   bool midpoint_in = false);
   AveragedPathStep(const AveragedPathStep &another);
   virtual ~AveragedPathStep();
   RatioStep* duplicate() const;
@@ -72,6 +88,7 @@ protected:
   size_t points = 2;
   bool refresh = true;
   size_t paths = 0;
+  bool midpoint = false;
   // (a copy of the factor's filter, made at the first move; a run changes it)
   mutable std::unique_ptr<ParticleFilter> filter;
 };

@@ -184,6 +184,8 @@ void UnnormalisedNormaliserEstimatorOutput::draw_if_pending(const Parameters &pa
   if (!this->pending)
     return;
   // (new parameters: no replicate's estimate is drawn yet)
+  this->drawn_stream_known = false;
+  this->drawn_seed_known = false;
   this->replicate_log_estimates.assign(this->estimator->replicates, arma::datum::nan);
   this->replicate_signs.assign(this->estimator->replicates, 1.0);
   this->pending = false;
@@ -192,6 +194,22 @@ void UnnormalisedNormaliserEstimatorOutput::draw_if_pending(const Parameters &pa
 double UnnormalisedNormaliserEstimatorOutput::current_log_estimate(const Parameters &parameters)
 {
   this->draw_if_pending(parameters);
+  // (C382) the replicates are drawn from the factor's generator as a running
+  // stream: its state (and the seed counter) when they are drawn, so that a
+  // copy of the estimator draws them again (estimate_replay); recorded at
+  // the first draw at these parameters
+  const bool first_draw = !this->drawn_stream_known;
+  if (first_draw)
+  {
+    this->begin_stream(this->estimator->get_rng_pointer());
+    this->begin_draw(this->estimator->get_seed_pointer());
+  }
+  struct EndDraw
+  {
+    UnnormalisedNormaliserEstimatorOutput* output;
+    bool active;
+    ~EndDraw() { if (active) output->end_draw(output->estimator->get_seed_pointer()); }
+  } end_draw_guard{this, first_draw};
   // (R4) taylor(…, joint = true): one estimate of Z^-n for the n replicates
   if (this->estimator->taylor && this->estimator->taylor_joint && (this->estimator->replicates > 1))
   {

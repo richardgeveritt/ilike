@@ -152,6 +152,9 @@ public:
   double first_direction_probability(const Particle &from, const Particle &to) const;
   double draw_state(RandomNumberGenerator &rng, const Index* index, const Particle &current, Particle &proposed) const;
   void link_kernel(const std::vector<const MCMC*> &cycle) { this->annealing.link_kernel(cycle, "rj"); }
+  // (C387, conditional-smc.md C4) streams = shared: estimated factors keep
+  // the chain's random numbers across the jump (default: fresh, C373)
+  void set_shared_streams(bool shared_in) { this->shared_streams = shared_in; }
 
 protected:
 
@@ -161,6 +164,7 @@ protected:
   std::string indicator;
   std::vector<std::string> variables;
   size_t check = 10;
+  bool shared_streams = false;
   std::shared_ptr<std::atomic<size_t>> checked_draws;
 };
 

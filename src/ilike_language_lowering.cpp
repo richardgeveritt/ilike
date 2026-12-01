@@ -363,6 +363,11 @@ private:
   std::string model_code;              // helpers and declarations
   std::string deferred_node_code;      // deterministic nodes
   std::string deferred_function_code;  // the factors' functions
+  // (C376) the matrices of Gaussian models written as expressions, with the
+  // parameters each read when lowered (checked again once the model is known)
+  std::vector<std::pair<RecipeValue, std::set<std::string>>> gaussian_expressions;
+  // (C380) the means of nonlinear_gaussian written as expressions (which read the state)
+  std::vector<std::pair<RecipeValue, std::set<std::string>>> gaussian_mean_expressions;
   bool data_function = false;
   size_t generated_count = 0;
   // gradient = autodiff (dev/plan.md 3.10): the factors whose gradients are
@@ -3391,7 +3396,7 @@ private:
       this->error(method, "normaliser = estimate(smc(…)) moves fields by sweeps, and " + x + "'s distribution has none (give simulate = sweeps(cpp::sweep, m)).");
     const RecipeValue &smc = arguments.positional[0];
     Arguments smc_arguments = this->split_arguments(smc);
-    this->allow_only(smc, smc_arguments, {"particles", "steps", "sweeps", "resampling"}, 0);
+    this->allow_only(smc, smc_arguments, {"particles", "steps", "sweeps", "resampling", "resampling_scheme"}, 0);
     std::map<std::string, double> values = {{"particles", 200.0}, {"steps", 100.0}, {"sweeps", 1.0}};
     arma::mat number;
     for (auto &kv : values)
@@ -3441,6 +3446,8 @@ private:
     for (const auto &kv : values)
       plugin.push_back(RecipeValue(kv.second), kv.first);
     plugin.push_back(RecipeValue(resampling), "resampling");
+    if (smc_arguments.has("resampling_scheme")) // (C384)
+      plugin.push_back(RecipeValue(this->resampling_scheme_argument(smc_arguments.named["resampling_scheme"], "smc(…)")), "resampling_scheme");
     settings.push_back(plugin, "plugin");
     if (use_taylor)
     {
@@ -3490,7 +3497,7 @@ private:
       this->error(method, "the normalising constant of " + x + "'s distribution depends on no parameter, so it cancels: "
                           "normaliser = … is not needed.");
     Arguments arguments = this->split_arguments(method);
-    this->allow_only(method, arguments, {"points", "at", "simulate", "bridges", "bridge_sweeps", "resampling", "normalise", "waste_free"}, 2);
+    this->allow_only(method, arguments, {"points", "at", "simulate", "bridges", "bridge_sweeps", "resampling", "resampling_scheme", "normalise", "waste_free"}, 2);
     std::map<std::string, RecipeValue> given;
     std::vector<std::string> order = {"points", "at"};
     for (size_t k = 0; k < arguments.positional.size(); ++k)
@@ -3631,6 +3638,15 @@ private:
         this->error(given["resampling"], "sav(…, resampling = ess(p)) resamples the annealed runs between bridges, so it needs bridges = K (K ≥ 1) and points = M (M ≥ 2).");
       settings.push_back(RecipeValue(this->ess_threshold(given["resampling"], "sav(…)")), "resampling");
     }
+    // (C384) the scheme of the runs' resampling (with resampling = ess(p), or
+    // waste_free = M, which resamples at every step)
+    if (given.count("resampling_scheme"))
+    {
+      if (!given.count("resampling") && !given.count("waste_free"))
+        this->error(given["resampling_scheme"], "sav(…, resampling_scheme = …) is the scheme of the annealed runs' resampling, so it needs "
+                    "resampling = ess(p) (or waste_free = M).");
+      settings.push_back(RecipeValue(this->resampling_scheme_argument(given["resampling_scheme"], "sav(…)")), "resampling_scheme");
+    }
     // (dev/plan.md 3.22 U3b) normalise = smc(particles = P, steps = T, sweeps = m):
     // log Z(at) estimated before the run and removed, so that evidence is reported
     if (given.count("normalise"))
@@ -3639,7 +3655,7 @@ private:
       if ((kind_of(normalise) != "call") || (normalise["function"].as_string() != "smc"))
         this->error(normalise, "sav(…, normalise = smc(particles = P, steps = T, sweeps = m)): log Z(at), estimated by SMC from the field's base measure.");
       Arguments smc_arguments = this->split_arguments(normalise);
-      this->allow_only(normalise, smc_arguments, {"particles", "steps", "sweeps", "resampling"}, 0);
+      this->allow_only(normalise, smc_arguments, {"particles", "steps", "sweeps", "resampling", "resampling_scheme"}, 0);
       std::map<std::string, double> values = {{"particles", 200.0}, {"steps", 100.0}, {"sweeps", 1.0}};
       double resampling = 1.0;
       if (smc_arguments.has("resampling"))
@@ -3665,6 +3681,8 @@ private:
       for (const auto &kv : values)
         entry.push_back(RecipeValue(kv.second), kv.first);
       entry.push_back(RecipeValue(resampling), "resampling");
+      if (smc_arguments.has("resampling_scheme")) // (C384)
+        entry.push_back(RecipeValue(this->resampling_scheme_argument(smc_arguments.named["resampling_scheme"], "smc(…)")), "resampling_scheme");
       settings.push_back(entry, "normalise");
     }
     RecipeValue factor = RecipeValue::list();
@@ -5897,7 +5915,25 @@ private:
 
   void finish_model_statements()
   {
-    if (this->model_statements.empty())
+    // (C376) a Gaussian model's matrix written as an expression was lowered
+    // where it stands: a name it reads that turned out to be a deterministic
+    // node or a state defined further down would have been read as a parameter
+    for (int means = 0; means < 2; ++means)
+      for (const auto &item : (means ? this->gaussian_mean_expressions : this->gaussian_expressions))
+      {
+        std::set<std::string> now;
+        this->read_parameters(item.first, now);
+        if (!means)
+          for (const std::string &name : now)
+            if (this->state_names.count(name))
+              this->error(item.first, "this matrix reads the state " + name + ": a linear-Gaussian model's matrix and covariance "
+                          "may read only parameters.");
+        if (now != item.second)
+          for (const std::string &name : item.second)
+            if (!now.count(name))
+              this->error(item.first, name + " is defined below the statement that uses it here: define it above.");
+      }
+    if (this->model_statements.empty() && this->gaussian_expressions.empty() && this->gaussian_mean_expressions.empty())
       return;
     // (C260) in a state-space model, "y ~ dist(…x…)" with y not data and x a
     // state would be a prior on a parameter y that depends on the state: a
@@ -6482,6 +6518,12 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
 }
 
 )ILIKE";
+    if (this->model_statements.empty())
+    {
+      // (C376) only the support code, for the Gaussian models' expressions
+      this->model_code = code;
+      return;
+    }
     // deterministic nodes: one function each (data may be absent, in the prior)
     std::set<std::string> deterministic_done;
     std::string node_code;
@@ -7104,9 +7146,20 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // its double instance in the role, and (role + "_vjp") the gradient of
   // <adjoint, f> in a variable it reads, from which the kernel's gradient in
   // that variable is exact
-  void push_gaussian_matrix(RecipeValue &entry, const RecipeValue &expression, const std::string &what, bool with_parameters,
-                            const std::string &role)
+  // (C376, dev/algorithms/conditional-smc.md E (c)) returns TRUE if the
+  // argument is an expression of the parameters (filling reads with what it
+  // reads); state names the variables it may not read
+  bool push_gaussian_matrix(RecipeValue &entry, const RecipeValue &expression, const std::string &what, bool with_parameters,
+                            const std::string &role, const std::set<std::string> &state = std::set<std::string>(),
+                            std::set<std::string> *reads = nullptr)
   {
+    if (this->is_gaussian_expression(expression))
+    {
+      std::set<std::string> found = this->push_expression_matrix(entry, expression, what, with_parameters, role, state);
+      if (reads != nullptr)
+        reads->insert(found.begin(), found.end());
+      return true;
+    }
     if (!this->is_template_log(expression))
     {
       entry.push_back(this->matrix_placeholder(expression, what, with_parameters, role), role);
@@ -7114,7 +7167,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       arma::mat value;
       if (!this->is_function_value(expression) && this->numeric(expression, value))
         entry.push_back(RecipeValue::logicals(std::vector<int>(1, 1)), role + "_numeric");
-      return;
+      return false;
     }
     std::string f = this->cpp_function(expression, what);
     std::string w = "ilike_generated_matrix_" + std::to_string(++this->generated_count);
@@ -7126,14 +7179,240 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                                         "    MatrixT<Var> m = ::" + f + "<Var>(p); Var s(0.0); " + contract);
     entry.push_back(this->placeholder(w, role), role);
     entry.push_back(this->placeholder(v, "gaussian_matrix_vjp"), role + "_vjp");
+    return false;
+  }
+
+  // (C376) a matrix argument of a Gaussian model written as an expression of
+  // the parameters: not numbers (folded), not a function
+  bool is_gaussian_expression(const RecipeValue &expression) const
+  {
+    if (this->is_function_value(expression))
+      return false;
+    arma::mat value;
+    return !this->numeric(expression, value);
+  }
+
+  // (C376, dev/algorithms/conditional-smc.md E (c)) a matrix or covariance
+  // written in the language: a scalar expression (1 x 1), a column [e1, e2]
+  // or rows [[e11, e12], [e21, e22]] of scalar expressions. Lowered to the two
+  // functions a template gives (C375): its value, element by element as the
+  // model statements' code (scalar_code), and (role + "_vjp") the gradient of
+  // <adjoint, M> in a variable, by the model statements' reverse-mode adjoint
+  // code (gradient_code), so its part of a gradient is exact. Returns the
+  // parameters it reads.
+  std::set<std::string> push_expression_matrix(RecipeValue &entry, const RecipeValue &expression, const std::string &what,
+                                               bool with_parameters, const std::string &role, const std::set<std::string> &state)
+  {
+    if (!with_parameters)
+      this->error(expression, what + " is an expression of the parameters, so the C++ functions beside it must take the "
+                  "parameters (const Parameters &parameters).");
+    if (this->uses_runtime_data(expression))
+      this->error(expression, what + " reads data given at run time, which its function does not receive: "
+                  "write the values in the data section, or as a constant.");
+    // (C380) a whole matrix by name (covariance = S: a parameter, a constant
+    // or data given as values), or the diagonal matrix of a vector so named
+    // (diag(v)): its value read whole, its adjoint added to the variable's
+    // gradient whole (or on the diagonal)
+    {
+      const bool is_diag = (kind_of(expression) == "call") && expression["namespace"].as_string().empty() &&
+                           (expression["function"].as_string() == "diag") && (expression["arguments"].size() == 1);
+      const RecipeValue &target = is_diag ? expression["arguments"][0] : expression;
+      if ((kind_of(target) == "name") && target["namespace"].as_string().empty() &&
+          !this->is_deterministic(target["name"].as_string()))
+        return this->push_whole_matrix(entry, target, what, role, state, is_diag);
+    }
+    // the elements, column-major ((C380) a null element is a zero)
+    std::vector<RecipeValue> elements;
+    arma::uword rows = 1, columns = 1;
+    if ((kind_of(expression) == "call") && expression["namespace"].as_string().empty() &&
+        (expression["function"].as_string() == "diag"))
+    {
+      // (C380) diag([e1, e2, …]): the diagonal matrix of a column of expressions
+      const RecipeValue &arguments = expression["arguments"];
+      if ((arguments.size() != 1) || (kind_of(arguments[0]) != "vector"))
+        this->error(expression, what + ": diag(v) with v a column of expressions [e1, e2, …], or a vector parameter by name.");
+      const RecipeValue &items = arguments[0]["elements"];
+      rows = columns = items.size();
+      for (arma::uword c = 0; c < columns; ++c)
+        for (arma::uword r = 0; r < rows; ++r)
+          elements.push_back((r == c) ? items[(size_t)r] : RecipeValue());
+      if (elements.empty())
+        this->error(expression, what + " has no elements.");
+    }
+    else if (kind_of(expression) == "vector")
+    {
+      const RecipeValue &items = expression["elements"];
+      bool all_rows = (items.size() > 0);
+      for (size_t i = 0; i < items.size(); ++i)
+        if (kind_of(items[i]) != "vector" || items[i]["elements"].size() != items[0]["elements"].size())
+          all_rows = false;
+      if (all_rows)
+      {
+        rows = items.size();
+        columns = items[0]["elements"].size();
+        for (arma::uword c = 0; c < columns; ++c)
+          for (arma::uword r = 0; r < rows; ++r)
+            elements.push_back(items[(size_t)r]["elements"][(size_t)c]);
+      }
+      else
+      {
+        rows = items.size();
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+          if (kind_of(items[i]) == "vector")
+            this->error(expression, what + " is a column [e1, e2] or rows of equal length [[e11, e12], [e21, e22]] of expressions.");
+          elements.push_back(items[i]);
+        }
+      }
+      if (elements.empty())
+        this->error(expression, what + " has no elements.");
+    }
+    else
+      elements.push_back(expression);
+    std::set<std::string> found;
+    this->read_parameters(expression, found);
+    for (const std::string &name : found)
+      if (state.count(name) || this->state_names.count(name))
+        this->error(expression, what + " reads the state " + name + ": a linear-Gaussian model's matrix and covariance may "
+                    "read only parameters (a mean that depends on the state is nonlinear_gaussian(function = …)).");
+    this->gaussian_expressions.push_back(std::make_pair(expression, found));
+    CodeContext context;
+    context.prior = true;
+    std::string w = "ilike_generated_matrix_" + std::to_string(++this->generated_count);
+    std::string value = "arma::mat " + w + "(const Parameters &parameters)\n{\n  arma::mat ilike_m(" + std::to_string(rows) + ", " +
+                        std::to_string(columns) + ");\n";
+    std::string vjp = "arma::mat " + w + "_vjp(const std::string &variable, const arma::mat &adjoint, const Parameters &parameters)\n{\n"
+                      "  std::vector<std::string> variables(1, variable);\n  std::vector<arma::mat> gradients;\n"
+                      "  ilike_model_gradients ilike_G(variables, gradients, parameters);\n";
+    for (size_t k = 0; k < elements.size(); ++k)
+    {
+      if (elements[k].is_null())
+      {
+        value += "  ilike_m(" + std::to_string(k) + ") = 0.0;\n";
+        continue;
+      }
+      value += "  ilike_m(" + std::to_string(k) + ") = " + this->scalar_code(elements[k], context) + ";\n";
+      vjp += indented_code(this->gradient_code(elements[k], "adjoint(" + std::to_string(k) + ")", context));
+    }
+    value += "  return ilike_m;\n}\n\n";
+    vjp += "  return gradients[0];\n}\n\n";
+    this->deferred_function_code += "// " + what + " written as an expression (C376)\n" + value + vjp;
+    entry.push_back(this->placeholder(w, role), role);
+    if (found.empty())
+      entry.push_back(RecipeValue::logicals(std::vector<int>(1, 1)), role + "_numeric");
+    else
+      entry.push_back(this->placeholder(w + "_vjp", "gaussian_matrix_vjp"), role + "_vjp");
+    return found;
+  }
+
+  // (C380) a matrix or covariance given whole by name, or diag of a vector so
+  // named: its value read whole; the gradient of <adjoint, M> in the variable
+  // is the adjoint itself (on the diagonal for diag)
+  std::set<std::string> push_whole_matrix(RecipeValue &entry, const RecipeValue &name_node, const std::string &what,
+                                          const std::string &role, const std::set<std::string> &state, bool is_diag)
+  {
+    const std::string name = name_node["name"].as_string();
+    std::set<std::string> found;
+    this->read_parameters(name_node, found);
+    for (const std::string &r : found)
+      if (state.count(r) || this->state_names.count(r))
+        this->error(name_node, what + " reads the state " + r + ": a linear-Gaussian model's matrix and covariance may "
+                    "read only parameters (a mean that depends on the state is nonlinear_gaussian(function = …)).");
+    this->gaussian_expressions.push_back(std::make_pair(name_node, found));
+    CodeContext context;
+    context.prior = true;
+    const std::string read = "arma::mat(" + this->variable_matrix(name, name_node, context) + ")";
+    std::string w = "ilike_generated_matrix_" + std::to_string(++this->generated_count);
+    std::string code = "// " + what + " given by name (C380)\narma::mat " + w + "(const Parameters &parameters)\n{\n  return " +
+                       (is_diag ? "arma::mat(arma::diagmat(arma::vectorise(" + read + ")))" : read) + ";\n}\n\n";
+    if (!found.empty())
+      code += "arma::mat " + w + "_vjp(const std::string &variable, const arma::mat &adjoint, const Parameters &parameters)\n{\n"
+              "  arma::mat gradient(arma::size(static_cast<const Parameters&>(parameters)[variable]), arma::fill::zeros);\n"
+              "  if (variable == " + quoted(name) + ")\n" +
+              (is_diag ? "    for (arma::uword i = 0; i < gradient.n_elem; ++i) gradient(i) = adjoint(i, i);\n"
+                       : "    gradient = arma::reshape(adjoint, gradient.n_rows, gradient.n_cols);\n") +
+              "  return gradient;\n}\n\n";
+    this->deferred_function_code += code;
+    entry.push_back(this->placeholder(w, role), role);
+    if (found.empty())
+      entry.push_back(RecipeValue::logicals(std::vector<int>(1, 1)), role + "_numeric");
+    else
+      entry.push_back(this->placeholder(w + "_vjp", "gaussian_matrix_vjp"), role + "_vjp");
+    return found;
+  }
+
+  // (C380) the mean of nonlinear_gaussian(…) written as an expression of the
+  // parameters and the state (function = a*x, or a column [e1, e2] for a
+  // vector), as the function would be: it reads the previous state (and the
+  // new values of the variables in given), and gives the mean of `output`
+  // (the transition's variable, or the data model's one data variable). Its
+  // value element by element as the model statements' code, and (role +
+  // "_vjp") the gradient of <adjoints[output], mean> in a parameter, by their
+  // adjoint code.
+  void push_expression_function(RecipeValue &entry, const RecipeValue &expression, const std::string &role,
+                                const std::string &output)
+  {
+    if (output.find(';') != std::string::npos)
+      this->error(expression, "nonlinear_gaussian: a mean written as an expression gives one variable; with several data "
+                  "variables, write the function in C++.");
+    if (this->uses_runtime_data(expression))
+      this->error(expression, "the mean reads data given at run time, which its function does not receive: "
+                  "write the values in the data section, or as a constant.");
+    std::vector<RecipeValue> elements;
+    if (kind_of(expression) == "vector")
+    {
+      const RecipeValue &items = expression["elements"];
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        if (kind_of(items[i]) == "vector")
+          this->error(expression, "nonlinear_gaussian: the mean is an expression, or a column [e1, e2] of expressions.");
+        elements.push_back(items[i]);
+      }
+      if (elements.empty())
+        this->error(expression, "the mean has no elements.");
+    }
+    else
+      elements.push_back(expression);
+    std::set<std::string> found;
+    this->read_parameters(expression, found);
+    CodeContext context;
+    context.prior = true;
+    const std::string n = std::to_string(elements.size());
+    std::string w = "ilike_generated_function_" + std::to_string(++this->generated_count);
+    std::string value = "// the mean written as an expression (C380)\nParameters " + w + "(const Parameters &parameters)\n{\n"
+                        "  const arma::mat* ilike_shape = parameters.find_vector(" + quoted(output) + ");\n"
+                        "  arma::mat ilike_m = ((ilike_shape != nullptr) && (ilike_shape->n_elem == " + n + ")) ? "
+                        "arma::mat(ilike_shape->n_rows, ilike_shape->n_cols) : arma::mat(" + n + ", 1);\n";
+    std::string vjp = "arma::mat " + w + "_vjp(const std::string &variable, const Parameters &adjoints, const Parameters &parameters)\n{\n"
+                      "  std::vector<std::string> variables(1, variable);\n  std::vector<arma::mat> gradients;\n"
+                      "  ilike_model_gradients ilike_G(variables, gradients, parameters);\n"
+                      "  const arma::mat &ilike_a = static_cast<const Parameters&>(adjoints)[" + quoted(output) + "];\n";
+    for (size_t k = 0; k < elements.size(); ++k)
+    {
+      value += "  ilike_m(" + std::to_string(k) + ") = " + this->scalar_code(elements[k], context) + ";\n";
+      vjp += indented_code(this->gradient_code(elements[k], "ilike_a(" + std::to_string(k) + ")", context));
+    }
+    value += "  Parameters ilike_out;\n  ilike_out[" + quoted(output) + "] = ilike_m;\n  return ilike_out;\n}\n\n";
+    vjp += "  return gradients[0];\n}\n\n";
+    this->deferred_function_code += value + vjp;
+    this->gaussian_mean_expressions.push_back(std::make_pair(expression, found));
+    entry.push_back(this->placeholder(w, role), role);
+    entry.push_back(this->placeholder(w + "_vjp", "gaussian_function_vjp"), role + "_vjp");
   }
 
   // (C375) the mean function of nonlinear_gaussian(…): as before; written as a
   // template, template <class T> ValuesT<T> h(const ParametersT<T> &parameters)
   // (as rj's maps), its double instance and (role + "_vjp") the gradient of
   // sum_v <adjoints[v], h[v]> in a variable it reads
-  void push_gaussian_function(RecipeValue &entry, const RecipeValue &expression, const std::string &role)
+  void push_gaussian_function(RecipeValue &entry, const RecipeValue &expression, const std::string &role,
+                              const std::string &output = "")
   {
+    // (C380) the mean written as an expression
+    if (!this->is_function_value(expression) && !output.empty())
+    {
+      this->push_expression_function(entry, expression, role, output);
+      return;
+    }
     if (!this->is_template_log(expression))
     {
       entry.push_back(this->function_placeholder(expression, role, "function"), role);
@@ -7256,7 +7535,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     bool with_parameters = this->functions_take_parameters({arguments.named["covariance"]});
     factor.push_back(this->placeholder(this->generate_string_function(data), "nonlinear_gaussian_data_variable"),
                      "nonlinear_gaussian_data_variable");
-    this->push_gaussian_function(factor, arguments.named["function"], "nonlinear_gaussian_data_function");
+    this->push_gaussian_function(factor, arguments.named["function"], "nonlinear_gaussian_data_function", data);
     this->push_gaussian_matrix(factor, arguments.named["covariance"], "covariance", with_parameters, "nonlinear_gaussian_data_covariance");
     return factor;
   }
@@ -7443,17 +7722,42 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       bool with_parameters = linear ? this->functions_take_parameters({arguments.named["matrix"], arguments.named["covariance"]})
                                     : this->functions_take_parameters({arguments.named["covariance"]});
       entry.push_back(this->placeholder(this->generate_string_function(variable), prefix + "variable"), prefix + "variable");
+      // (C376) expressions of the parameters: what they read is known
+      std::set<std::string> own_state = {variable}, expression_reads, covariance_reads;
+      bool any_expression = false;
       if (linear)
-        this->push_gaussian_matrix(entry, arguments.named["matrix"], "matrix", with_parameters, prefix + "matrix");
+        any_expression = this->push_gaussian_matrix(entry, arguments.named["matrix"], "matrix", with_parameters, prefix + "matrix",
+                                                    own_state, &expression_reads);
       else
-        this->push_gaussian_function(entry, arguments.named["function"], prefix + "function");
-      this->push_gaussian_matrix(entry, arguments.named["covariance"], "covariance", with_parameters, prefix + "covariance");
+        this->push_gaussian_function(entry, arguments.named["function"], prefix + "function", variable);
+      bool covariance_expression = this->push_gaussian_matrix(entry, arguments.named["covariance"], "covariance", with_parameters,
+                                                              prefix + "covariance", own_state, &covariance_reads);
+      any_expression = any_expression || covariance_expression;
+      expression_reads.insert(covariance_reads.begin(), covariance_reads.end());
       // (C269, PMMH P1) a constant covariance given beside a function: its
       // Cholesky factor (and inverse, log-determinant) is computed once
       {
         arma::mat constant_covariance;
-        if (this->numeric(arguments.named["covariance"], constant_covariance))
+        if (this->numeric(arguments.named["covariance"], constant_covariance) || (covariance_expression && covariance_reads.empty()))
           entry.push_back(RecipeValue::logicals(std::vector<int>(1, 1)), prefix + "covariance_constant");
+      }
+      // (C376, owner's decision 1) when what is cached (the matrix and the
+      // covariance; the covariance alone for nonlinear_gaussian) is numbers
+      // or expressions, its reads are filled in here; with a time index's
+      // variable among them there is no cache (decision 2: allowed, checked
+      // when the model is built, recipe_factors.cpp)
+      bool all_known = any_expression && (!linear || !this->is_function_value(arguments.named["matrix"])) &&
+                       !this->is_function_value(arguments.named["covariance"]);
+      if (all_known)
+      {
+        if (arguments.has("reads"))
+          this->error(arguments.named["reads"], function + ": reads is not needed here: what the matrix and covariance "
+                      "expressions read is known.");
+        if (!expression_reads.empty())
+        {
+          entry.push_back(RecipeValue(std::vector<std::string>(expression_reads.begin(), expression_reads.end())), prefix + "reads");
+          entry.push_back(RecipeValue::logicals(std::vector<int>(1, 1)), prefix + "reads_automatic");
+        }
       }
       if (!declared_reads.empty())
         entry.push_back(RecipeValue(declared_reads), prefix + "reads");
@@ -9524,7 +9828,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   Move lower_rj(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"auxiliary", "log_auxiliary", "map", "log_jacobian", "check", "points", "bridges", "kernel", "sweeps", "gradient"}, 2);
+    this->allow_only(call, arguments, {"auxiliary", "log_auxiliary", "map", "log_jacobian", "check", "points", "bridges", "kernel", "sweeps", "gradient", "streams"}, 2);
     if ((arguments.positional.size() != 2) || (kind_of(arguments.positional[0]) != "name"))
       this->error(call, "rj(k, [x, y], auxiliary = cpp::…, log_auxiliary = cpp::…, map = cpp::…): the model indicator, and the variables the map changes.");
     const RecipeValue &k_node = arguments.positional[0];
@@ -9589,9 +9893,37 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     std::vector<std::string> names = functions.names();
     for (size_t j = 0; j < functions.size(); ++j)
       settings.push_back(functions[j], names[j]);
+    if (this->shared_streams_argument(arguments, "rj"))
+      settings.push_back(RecipeValue(true), "shared_streams");
     move.entry.push_back(settings, "rj");
     this->jump_path(call, arguments, move, "rj");
     return move;
+  }
+
+  // (C387, dev/algorithms/conditional-smc.md C4) streams = fresh | shared:
+  // whether the estimates of the move's factors draw fresh random numbers at
+  // the new model (fresh, the default, C373) or keep the chain's (shared)
+  bool shared_streams_argument(Arguments &arguments, const std::string &kind)
+  {
+    if (!arguments.has("streams"))
+      return false;
+    const RecipeValue &value = arguments.named["streams"];
+    const std::string word = ((kind_of(value) == "name") && value["namespace"].as_string().empty()) ? value["name"].as_string() : "";
+    if ((word != "fresh") && (word != "shared"))
+      this->error(value, kind + "(…, streams = fresh | shared): whether estimated factors draw fresh random numbers at the new model "
+                  "(the default) or keep the chain's, so that the two models' estimates are correlated.");
+    // (with bridges the path's kernel would have to keep the stream too: its
+    // proposals draw fresh estimates (C368's redraw mode follows the path's
+    // schedule, not the kernel), which with the mapped-back factor on the old
+    // stream is not valid (a check gave p(k = 3) 0.249 against 0.2))
+    if ((word == "shared") && arguments.has("bridges"))
+    {
+      arma::mat bridges;
+      if (!this->numeric(arguments.named["bridges"], bridges) || (bridges.n_elem != 1) || (bridges(0) != 0.0))
+        this->error(value, kind + "(…, streams = shared) is for jumps without bridges, for now (along a path the kernel's moves would "
+                    "have to keep the stream too).");
+    }
+    return word == "shared";
   }
 
   // (dev/plan.md 3.22 U6) move bd = birth_death(k, [mu, tau], points = N):
@@ -9601,7 +9933,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   Move lower_birth_death(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"points", "bridges", "kernel", "sweeps"}, 2);
+    this->allow_only(call, arguments, {"points", "bridges", "kernel", "sweeps", "streams"}, 2);
     if ((arguments.positional.size() != 2) || (kind_of(arguments.positional[0]) != "name"))
       this->error(call, "birth_death(k, [x, y], points = N): the model indicator, and the variables whose loops run to it.");
     const RecipeValue &k_node = arguments.positional[0];
@@ -9683,6 +10015,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (!gradient.empty())
         settings.push_back(this->placeholder(gradient, "birth_gradient"), "gradient");
     }
+    if (this->shared_streams_argument(arguments, "birth_death"))
+      settings.push_back(RecipeValue(true), "shared_streams");
     move.entry.push_back(settings, "birth_death");
     this->jump_path(call, arguments, move, "birth_death");
     return move;
@@ -9695,7 +10029,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   Move lower_averaged(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"proposal", "latent", "points", "refresh", "paths", "factors", "cut_factors", "adapt", "transform"}, 1);
+    this->allow_only(call, arguments, {"proposal", "latent", "points", "refresh", "paths", "at", "factors", "cut_factors", "adapt", "transform"}, 1);
     RecipeValue proposal = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("proposal") ? arguments.named["proposal"] : RecipeValue());
     if (proposal.is_null())
@@ -9707,6 +10041,20 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     this->moved_variables(proposal, moved);
     if (moved.count(z))
       this->error(proposal, "averaged(…, latent = " + z + "): the proposal changes " + z + ", which the move takes along itself; propose the other parameters.");
+    // (C381, a fault found on the way) averaged(…) is lowered before the
+    // general refusal of moves that change a parameter of an unknown
+    // normalising constant, so it missed it: its ratio and its candidates'
+    // weights read the unnormalised density, which lacks Z (a latent beta of
+    // an ising field gave beta's posterior without Z: mean 0.900 against 0.365)
+    {
+      std::set<std::string> changed = moved;
+      changed.insert(z);
+      for (const std::string &v : changed)
+        if (this->normaliser_parameters.count(v))
+          this->error(call, "averaged(…) changes " + v + ", a parameter of the normalising constant of " + this->normaliser_parameters.at(v) +
+                      "'s distribution, which is not known: its acceptance ratio and its candidates' weights would need it. To infer " +
+                      v + ", use move … = exchange(proposal), or normaliser = sav(…) in " + this->normaliser_parameters.at(v) + "'s statement.");
+    }
     // (U8, 2101.01253 §4) z the path of a factor ssm(inner, path = z):
     // MHAAR-RB for state-space models, averaging over a conditional SMC's paths
     size_t path_factor = 0;
@@ -9739,13 +10087,34 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                     : "averaged(…, points = M): M, the number of candidates for each element (the current one and M - 1 draws), is a whole number of at least 2.");
       points = number(0);
     }
-    bool refresh = true;
+    // (C378, 2101.01253 §4) at = current | midpoint: where the conditional
+    // run is made (current: at theta, or at vartheta in the other direction;
+    // midpoint: at (theta + vartheta)/2 in both); (C379, §3.2) for
+    // independent latents, the intermediate distribution likewise (RB-1)
+    bool midpoint = false;
+    if (arguments.has("at"))
+    {
+      const RecipeValue &a = arguments.named["at"];
+      const std::string word = ((kind_of(a) == "name") && a["namespace"].as_string().empty()) ? a["name"].as_string() : "";
+      if ((word != "current") && (word != "midpoint"))
+        this->error(a, "averaged(…, at = current | midpoint): where the conditional SMC is run (or, for independent latents, the "
+                    "intermediate distribution is taken), at the current parameters (and at the proposed ones in the other "
+                    "direction), or at their midpoint in both.");
+      midpoint = (word == "midpoint");
+    }
+    bool refresh = !midpoint;
     if (arguments.has("refresh"))
     {
       const RecipeValue &r = arguments.named["refresh"];
       if (kind_of(r) != "logical")
         this->error(r, "averaged(…, refresh = true | false): whether a rejection refreshes the latent variable among the candidates.");
       refresh = r["value"].as_bool();
+      if (midpoint && refresh)
+        this->error(r, (path_factor != 0)
+                    ? "averaged(…, at = midpoint): a rejection cannot refresh the path, which needs the conditional run at the "
+                      "current parameters (at = current)."
+                    : "averaged(…, at = midpoint): a rejection cannot refresh the latent variable, which needs the intermediate "
+                      "distribution at the current parameters (at = current).");
     }
     if (path_factor != 0)
     {
@@ -9762,6 +10131,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       settings.push_back(RecipeValue(points), "points");
       settings.push_back(RecipeValue(refresh), "refresh");
       settings.push_back(RecipeValue(double(path_factor)), "path_factor");
+      if (midpoint)
+        settings.push_back(RecipeValue(true), "midpoint");
       if (arguments.has("paths"))
       {
         arma::mat number;
@@ -9798,6 +10169,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     settings.push_back(RecipeValue(z), "variable");
     settings.push_back(RecipeValue(points), "points");
     settings.push_back(RecipeValue(refresh), "refresh");
+    if (midpoint)
+      settings.push_back(RecipeValue(true), "midpoint");
     settings.push_back(RecipeValue(latent_factors), "latent_factors");
     settings.push_back(this->latent_own_log(z), "own_log");
     settings.push_back(this->placeholder(simulator, "simulate_prior_given"), "simulate");
@@ -10106,10 +10479,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     }
     if (arguments.has("resampling_scheme"))
     {
+      // ((C385) with waste_free, the other chains' ancestors by the scheme's
+      // conditional version around the reference's row)
       const std::string scheme = this->resampling_scheme_argument(arguments.named["resampling_scheme"], who);
-      if (arguments.has("waste_free") && (scheme != "multinomial"))
-        this->error(arguments.named["resampling_scheme"], who + ": with waste_free the other chains' ancestors are drawn multinomially "
-                                                          "(resampling_scheme = " + scheme + " is not available with it).");
       settings.push_back(RecipeValue(scheme), "resampling_scheme");
     }
     if (!sequence_variable.empty())

@@ -303,3 +303,38 @@ test_that("annealed reversible jump with an estimated factor: the posterior mode
   # (the probabilities' standard errors are about 0.01 here)
   expect_lt(max(abs(tabulate(k, 3)/length(k) - model$posterior)), 0.03)
 })
+
+# (C387, dev/algorithms/conditional-smc.md C4) streams = shared: the
+# estimated factor keeps the chain's random numbers across a plain jump (the
+# new model's estimate drawn again from the chain's seed), so the two models'
+# estimates are correlated; another move (here the random walks on mu, whose
+# factors hold it) must refresh them. Refused with bridges, and without such
+# a move.
+test_that("birth_death(…, streams = shared): a short run, and the refusals", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)
+  writeLines(rj_estimate_model("birth_death(k, [mu], bridges = 2, kernel = w, streams = shared)", 50)$lines, f)
+  expect_error(suppressMessages(ilike::compile(f)), "streams = shared) is for jumps without bridges", fixed = TRUE)
+  model = rj_estimate_model("birth_death(k, [mu], streams = shared)", 300)
+  writeLines(model$lines[!grepl("move w", model$lines)], f)
+  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 1,
+                                            initial_values = list(list(k = 1, mu = c(0, 0, 0))))),
+               "has streams = shared, but no other move's factors hold factor", fixed = TRUE)
+  writeLines(model$lines, f)
+  unlink("rj_output", recursive = TRUE)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 1, initial_values = list(list(k = 1, mu = c(0, 0, 0))))
+  o = ilike::load_mcmc_output("rj_output")
+  expect_gt(mean(diff(o$Value[o$ParameterName == "k"]) != 0), 0.1)
+})
+
+test_that("birth_death(…, streams = shared): the posterior model probabilities", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)
+  model = rj_estimate_model("birth_death(k, [mu], streams = shared)", 100000)
+  writeLines(model$lines, f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 3, initial_values = list(list(k = 1, mu = c(0, 0, 0))))
+  o = ilike::load_mcmc_output("rj_output")
+  k = o$Value[(o$ParameterName == "k") & (o$Iteration > 10000)]
+  expect_lt(max(abs(tabulate(k, 3)/length(k) - model$posterior)), 0.03)
+})

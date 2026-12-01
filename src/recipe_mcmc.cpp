@@ -563,6 +563,52 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
 // Metropolis-Hastings move reads the cached values of the factors in its own
 // factor index for its acceptance-ratio denominator, so it may not use any
 // factor that an unadjusted move changes.
+// (C377) A move that reads no cached value may: conditional_smc(x, …) on the
+// complete-data density ssm(inner, path = x) runs the inner filter at the
+// current parameters and evaluates its factors anew when the path changes
+// (ConditionalSMCMCMC::move), so unadjusted moves on theta in particle Gibbs
+// are allowed beside it.
+// (C387) whether a factor of the recipe is an estimate (its value a Monte
+// Carlo estimate whose random numbers are part of the state): an inner
+// algorithm other than a Kalman filter or the complete-data density, a
+// simulation-based likelihood, an estimated normalising constant
+static bool recipe_factor_is_estimate(const RecipeValue &factor) {
+  if (!factor.is_list())
+    return false;
+  if (factor.contains("sbi_likelihood") || factor.contains("unnormalised_normaliser"))
+    return true;
+  if (factor.contains("algorithmic_likelihood") && factor["algorithmic_likelihood"].is_list() &&
+      factor["algorithmic_likelihood"].contains("type")) {
+    const std::string type = find_builtin(factor["algorithmic_likelihood"]["type"], BuiltinRole::AlgorithmicLikelihood).name;
+    return !iequals(type, "kf") && !iequals(type, "ssm");
+  }
+  return false;
+}
+
+// (C387, the owner's Q3) a jump with streams = shared never refreshes the
+// estimates' random numbers: some other move must (one whose factors hold
+// the estimate, which draws it afresh when its variables change), or the
+// chain would keep them forever
+static void check_shared_streams(const std::vector<MoveFactors> &moves, const RecipeValue &model) {
+  if (!model.contains("factor"))
+    return;
+  for (auto u = moves.begin(); u != moves.end(); ++u) {
+    if (!u->shared_streams)
+      continue;
+    for (size_t f : u->used) {
+      if ((f >= model["factor"].size()) || !recipe_factor_is_estimate(model["factor"][f]))
+        continue;
+      bool refreshed = false;
+      for (auto m = moves.begin(); (m != moves.end()) && !refreshed; ++m)
+        if ((m != u) && (std::find(m->used.begin(), m->used.end(), f) != m->used.end()))
+          refreshed = true;
+      if (!refreshed)
+        Rcpp::stop(u->label + " has streams = shared, but no other move's factors hold factor " + std::to_string(f + 1) +
+                   ", an estimate, so its random numbers would never change: add a move on the variables it reads.");
+    }
+  }
+}
+
 static void check_unadjusted_compatibility(const std::vector<MoveFactors> &moves) {
   for (auto u = moves.begin(); u != moves.end(); ++u) {
     if (!u->unadjusted)
@@ -570,7 +616,7 @@ static void check_unadjusted_compatibility(const std::vector<MoveFactors> &moves
     std::vector<size_t> changed = u->used;
     changed.insert(changed.end(), u->cut.begin(), u->cut.end());
     for (auto m = moves.begin(); m != moves.end(); ++m) {
-      if (m->unadjusted)
+      if (m->unadjusted || !m->reads_cached)
         continue;
       std::string shared;
       for (auto f = m->used.begin(); f != m->used.end(); ++f)
@@ -708,13 +754,15 @@ static RatioStep* read_averaged_step(const RecipeValue &averaged)
   if (averaged.contains("path_factor"))
     return new AveragedPathStep(averaged["variable"].as_string(), size_t(averaged["path_factor"].as_double()) - 1,
                                 size_t(averaged["points"].as_double()), averaged["refresh"].as_bool(),
-                                averaged.contains("paths") ? size_t(averaged["paths"].as_double()) : size_t(0));
+                                averaged.contains("paths") ? size_t(averaged["paths"].as_double()) : size_t(0),
+                                averaged.contains("midpoint") && averaged["midpoint"].as_bool());
   std::vector<double> latent = averaged["latent_factors"];
   std::vector<size_t> latent_factors;
   for (double f : latent) latent_factors.push_back(size_t(f) - 1);
   return new AveragedLatentStep(averaged["variable"].as_string(), size_t(averaged["points"].as_double()), averaged["refresh"].as_bool(),
                                 averaged["simulate"].function_pointer<SimulateIndependentProposalPtr>(), latent_factors,
-                                averaged["own_log"].function_pointer<GetMatrixPtr>());
+                                averaged["own_log"].function_pointer<GetMatrixPtr>(),
+                                averaged.contains("midpoint") && averaged["midpoint"].as_bool());
 }
 
 // (dev/plan.md 3.22 U1) the fields of an exchange move: one entry per
@@ -1038,6 +1086,17 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
         move_factors.push_back(set_move_factor_indices(
             mcmc, info, "mh", full_index,
             check_factor_index, simulate_mh_proposal_index + 1, appended));
+        // (C377) on ssm(inner, path = x) the move reads no cached factor value
+        // (on pf(…, path = x) it conditions on the factor's current run; its
+        // factor index leaves the pf factor out, and an unadjusted move there
+        // has no gradient of the estimate to use)
+        if (model.contains("factor") && (factor < model["factor"].size()) && model["factor"][factor].is_list() &&
+            model["factor"][factor].contains("algorithmic_likelihood") &&
+            model["factor"][factor]["algorithmic_likelihood"].is_list() &&
+            model["factor"][factor]["algorithmic_likelihood"].contains("type") &&
+            iequals(find_builtin(model["factor"][factor]["algorithmic_likelihood"]["type"],
+                                 BuiltinRole::AlgorithmicLikelihood).name, "ssm"))
+          move_factors.back().reads_cached = false;
         simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
       } else if (((*i) == 1) && model.contains("mh_proposal") &&
                  model["mh_proposal"][simulate_mh_proposal_index].is_list() &&
@@ -1105,6 +1164,8 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
                                                       rj["indicator"].as_string(), variables, size_t(rj["check"].as_double()),
                                                       read_jump_path(proposal_infos[simulate_mh_proposal_index], rj, "rj",
                                                                      model, model_parameters, data, full_index));
+            if (rj.contains("shared_streams"))
+              step->set_shared_streams(true); // (C387)
             RatioEstimatingMHMCMC *rj_move = (several) ? new RatioEstimatingMHMCMC(1, proposal, step)
                                                                        : new RatioEstimatingMHMCMC(termination_method, proposal, step);
             rj_move->estimated_ratio().set_points(size_t(rj["points"].as_double()));
@@ -1120,6 +1181,8 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
                                                       bd["indicator"].as_string(), variables, 0,
                                                       read_jump_path(proposal_infos[simulate_mh_proposal_index], bd, "birth_death",
                                                                      model, model_parameters, data, full_index));
+            if (bd.contains("shared_streams"))
+              step->set_shared_streams(true); // (C387)
             RatioEstimatingMHMCMC *bd_move = (several) ? new RatioEstimatingMHMCMC(1, proposal, step)
                                                                        : new RatioEstimatingMHMCMC(termination_method, proposal, step);
             bd_move->estimated_ratio().set_points(size_t(bd["points"].as_double()));
@@ -1172,6 +1235,11 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
           move_factors.push_back(set_move_factor_indices(
               mcmc, current_proposal_info, "mh", full_index,
               check_factor_index, simulate_mh_proposal_index + 1, appended));
+          // (C387) a jump with streams = shared
+          for (const char *kind : {"rj", "birth_death"})
+            if (current_proposal_info.contains(kind) && current_proposal_info[kind].is_list() &&
+                current_proposal_info[kind].contains("shared_streams"))
+              move_factors.back().shared_streams = true;
 
           simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
         } else {
@@ -1435,6 +1503,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
     }
 
     check_unadjusted_compatibility(move_factors);
+    check_shared_streams(move_factors, model);
 
     if (symmetric) {
       if (mcmc_weights_method.contains("func"))

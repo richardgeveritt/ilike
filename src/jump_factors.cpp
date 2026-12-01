@@ -185,7 +185,7 @@ void MappedBackFactor::set_templates(const Particle* other, const std::string &w
   this->templates.resize(this->inner.size());
   for (size_t j = 0; j < this->inner.size(); ++j)
   {
-    if (!this->inner[j]->is_estimate())
+    if (!this->inner[j]->value_is_estimated())
       continue;
     const size_t f = this->inner_factors[j];
     if (outputs == NULL)

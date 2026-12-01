@@ -80,6 +80,9 @@ void UnnormalisedNormaliserEstimator::make_copy(const UnnormalisedNormaliserEsti
   this->tempering_variable = another.tempering_variable;
   this->engine_single = another.engine_single;
   this->engine_population = another.engine_population;
+  this->population_scheme = another.population_scheme;
+  this->normalise_scheme = another.normalise_scheme;
+  this->plugin_scheme = another.plugin_scheme;
   this->engine_normalise = another.engine_normalise;
   this->plugin = another.plugin;
   this->plugin_particles = another.plugin_particles;
@@ -117,12 +120,12 @@ double UnnormalisedNormaliserEstimator::draw_replicate_log_estimate(const Parame
       return this->taylor_log_estimate(parameters, 1, sign);
     if (!this->roulette)
       return -this->base_log_evidence(*this->rng, end, this->plugin_particles, this->plugin_steps, this->plugin_sweeps,
-                                      this->plugin_resampling);
+                                      this->plugin_resampling, this->plugin_scheme);
     // (dev/plan.md 3.22 U9 R2) Russian roulette: the scale from a pilot
     // estimate, then the randomly truncated series
     auto log_z = [&]() {
       return this->base_log_evidence(*this->rng, end, this->plugin_particles, this->plugin_steps, this->plugin_sweeps,
-                                     this->plugin_resampling);
+                                     this->plugin_resampling, this->plugin_scheme);
     };
     const double log_c = -std::log(this->roulette_scale) - log_z();
     double total = 1.0, product = 1.0, survival = 1.0;
@@ -184,7 +187,8 @@ void UnnormalisedNormaliserEstimator::set_normalise(size_t particles_in, size_t 
 {
   RandomNumberGenerator rng;
   rng.seed(seed_value ^ 0x9e3779b97f4a7c15ULL);
-  this->log_normaliser_at = this->base_log_evidence(rng, this->at_parameters(), particles_in, steps_in, sweeps_in, resampling_threshold_in);
+  this->log_normaliser_at = this->base_log_evidence(rng, this->at_parameters(), particles_in, steps_in, sweeps_in, resampling_threshold_in,
+                                                    this->normalise_scheme);
 }
 
 void UnnormalisedNormaliserEstimator::set_roulette(double continue_in, double scale_in)
@@ -327,7 +331,7 @@ double UnnormalisedNormaliserEstimator::plugin_log_z(RandomNumberGenerator &rng,
   for (const std::string &name : this->normaliser)
     end[name] = parameters[name];
   return this->base_log_evidence(rng, end, this->plugin_particles, this->plugin_steps, this->plugin_sweeps,
-                                 this->plugin_resampling);
+                                 this->plugin_resampling, this->plugin_scheme);
 }
 
 void UnnormalisedNormaliserEstimator::set_plugin(size_t particles_in, size_t steps_in, size_t sweeps_in, double resampling_threshold_in)
@@ -340,7 +344,8 @@ void UnnormalisedNormaliserEstimator::set_plugin(size_t particles_in, size_t ste
 }
 
 double UnnormalisedNormaliserEstimator::base_log_evidence(RandomNumberGenerator &rng, const Parameters &end, size_t particles_in,
-                                                          size_t steps_in, size_t sweeps_in, double resampling_threshold_in) const
+                                                          size_t steps_in, size_t sweeps_in, double resampling_threshold_in,
+                                                          ResamplingScheme scheme_in) const
 {
   if (this->engine_normalise)
   {
@@ -363,6 +368,7 @@ double UnnormalisedNormaliserEstimator::base_log_evidence(RandomNumberGenerator 
   }
   // an SMC with resampling along the path (the shared engine, dev/plan.md 3.22 U3c)
   FieldPath path(this->variable, this->potential, this->sweep, NULL, this->normaliser, T - 1, sweeps_in, false, this->current_data);
+  path.set_resampling_scheme(scheme_in);
   return path.population(rng, states, start, end, resampling_threshold_in);
 }
 
@@ -447,7 +453,9 @@ double UnnormalisedNormaliserEstimator::annealed_log_weight(const arma::mat &fie
 
 FieldPath UnnormalisedNormaliserEstimator::path() const
 {
-  return FieldPath(this->variable, this->potential, this->sweep, NULL, this->normaliser, this->bridges, this->bridge_sweeps, false, this->current_data);
+  FieldPath path(this->variable, this->potential, this->sweep, NULL, this->normaliser, this->bridges, this->bridge_sweeps, false, this->current_data);
+  path.set_resampling_scheme(this->population_scheme); // (C384)
+  return path;
 }
 
 Parameters UnnormalisedNormaliserEstimator::at_parameters() const
@@ -458,8 +466,21 @@ Parameters UnnormalisedNormaliserEstimator::at_parameters() const
   return end;
 }
 
+void UnnormalisedNormaliserEstimator::set_resampling_schemes(ResamplingScheme population_in, ResamplingScheme normalise_in,
+                                                             ResamplingScheme plugin_in)
+{
+  this->population_scheme = population_in;
+  this->normalise_scheme = normalise_in;
+  this->plugin_scheme = plugin_in;
+}
+
 void UnnormalisedNormaliserEstimator::set_engine(SMCPath* single_in, SMCPath* population_in, SMCPath* normalise_in, size_t draw_sweeps_in)
 {
+  // ((C384) the general engine's paths take the same schemes)
+  if (population_in != NULL)
+    population_in->set_resampling_scheme(this->population_scheme);
+  if (normalise_in != NULL)
+    normalise_in->set_resampling_scheme(this->normalise_scheme); // (estimate(smc(…))'s too: the recipe sets both)
   this->engine_single.reset(single_in);
   this->engine_population.reset(population_in);
   this->engine_normalise.reset(normalise_in);

@@ -137,11 +137,7 @@ static void relink_previous_selves(std::deque<Particles> &copied, const std::deq
 void SMCOutput::make_copy(const SMCOutput &another)
 {
   this->pending = another.pending;
-  this->estimate_complete = another.estimate_complete;
   this->drawn_chunk_size = another.drawn_chunk_size;
-  this->drawn_run_seed = another.drawn_run_seed;
-  this->drawn_run_seeds_used = another.drawn_run_seeds_used;
-  this->drawn_run_seed_known = another.drawn_run_seed_known;
   this->cn_normals = another.cn_normals;
   this->cn_resampling = another.cn_resampling;
   this->cn_move_pending = another.cn_move_pending;

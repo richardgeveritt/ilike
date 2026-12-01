@@ -2,6 +2,7 @@
 #define ANNEALEDPATH_H
 
 #include <RcppArmadillo.h>
+#include "resampling_scheme.h"
 using namespace Rcpp;
 
 #include <string>
@@ -73,6 +74,10 @@ public:
   double population(RandomNumberGenerator &rng, std::vector<Parameters> &states,
                     const Parameters &start, const Parameters &end,
                     double threshold = 1.0) const;
+  // (C384, conditional-smc.md D1) the population's resampling scheme
+  // (stratified unless set, as every SMC since C366; multinomial keeps its own draws)
+  void set_resampling_scheme(ResamplingScheme scheme_in) { this->scheme = scheme_in; }
+  std::vector<size_t> ancestors(RandomNumberGenerator &rng, const arma::colvec &weights, size_t P) const;
   void set_data(Data* data_in) { this->data = data_in; }
 
 protected:
@@ -86,6 +91,7 @@ protected:
   UnnormalisedSweepFunctionPtr reverse_sweep = NULL;
   std::vector<std::string> normaliser;
   size_t bridges = 0;
+  ResamplingScheme scheme = ResamplingScheme::stratified; // (C384: the default, as elsewhere since C366)
   size_t sweeps = 1;
   bool reversible = false;
   // not stored here

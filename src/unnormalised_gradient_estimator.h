@@ -30,6 +30,9 @@ class UnnormalisedGradientEstimator : public LikelihoodEstimator
 public:
 
   bool is_estimate() const { return true; }
+  // (C381) its value is 0: only its gradient is estimated, from fields drawn
+  // given the point (auxiliary variables: drawn afresh at a new point)
+  bool value_is_estimated() const { return false; }
 
   UnnormalisedGradientEstimator();
 

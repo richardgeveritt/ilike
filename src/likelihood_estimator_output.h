@@ -7,6 +7,7 @@ using namespace Rcpp;
 #include <vector>
 #include <iostream>
 #include "parameters.h"
+#include "distributions.h"
 
 namespace ilike
 {
@@ -136,6 +137,47 @@ public:
   // were when it was last drawn or evaluated
   std::vector<arma::mat> redraw_at;
   bool redraw_at_known = false;
+
+  // (C382, moved here from SMCOutput: shared by every estimate whose run
+  // goes on when it is evaluated, a particle filter's, an SMC sampler's, an
+  // ensemble Kalman filter's) a finished estimate keeps its value when
+  // evaluated again (its run would otherwise go on drawing, or be gone): a
+  // new draw (simulate) clears it; and the seed counter when the part of the
+  // run made at evaluation started, and the seeds it used
+  bool estimate_complete = false;
+  size_t drawn_run_seed = 0;
+  size_t drawn_run_seeds_used = 0;
+  bool drawn_run_seed_known = false;
+  void begin_run_draw(const size_t* counter)
+  {
+    if ((counter != NULL) && !this->drawn_run_seed_known && !this->estimate_complete)
+    {
+      this->drawn_run_seed = *counter;
+      this->drawn_run_seed_known = true;
+    }
+  }
+  void end_run_draw(const size_t* counter)
+  {
+    if ((counter != NULL) && this->drawn_run_seed_known)
+      this->drawn_run_seeds_used = *counter - this->drawn_run_seed;
+  }
+  // (C382) an estimate that also draws from its generator as a running
+  // stream (an ensemble Kalman filter's measurement noise): the generator's
+  // state when each part began, so that a replay restores it (xoshiro256+:
+  // 32 bytes). Unknown for estimates whose numbers come from the counter alone.
+  RandomNumberGenerator drawn_stream;
+  bool drawn_stream_known = false;
+  RandomNumberGenerator drawn_run_stream;
+  bool drawn_run_stream_known = false;
+  void begin_stream(const RandomNumberGenerator* g) { if (g != NULL) { this->drawn_stream = *g; this->drawn_stream_known = true; } }
+  void begin_run_stream(const RandomNumberGenerator* g)
+  {
+    if ((g != NULL) && !this->drawn_run_stream_known && !this->estimate_complete)
+    {
+      this->drawn_run_stream = *g;
+      this->drawn_run_stream_known = true;
+    }
+  }
 
   void begin_draw(const size_t* counter) { if (counter != NULL) this->drawn_seed = *counter; }
   void end_draw(const size_t* counter)

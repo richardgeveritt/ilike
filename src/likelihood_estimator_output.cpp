@@ -38,6 +38,14 @@ void LikelihoodEstimatorOutput::make_copy(const LikelihoodEstimatorOutput &anoth
   this->drawn_seed = another.drawn_seed;
   this->drawn_seeds_used = another.drawn_seeds_used;
   this->drawn_seed_known = another.drawn_seed_known;
+  this->estimate_complete = another.estimate_complete;
+  this->drawn_run_seed = another.drawn_run_seed;
+  this->drawn_run_seeds_used = another.drawn_run_seeds_used;
+  this->drawn_run_seed_known = another.drawn_run_seed_known;
+  this->drawn_stream = another.drawn_stream;
+  this->drawn_stream_known = another.drawn_stream_known;
+  this->drawn_run_stream = another.drawn_run_stream;
+  this->drawn_run_stream_known = another.drawn_run_stream_known;
   this->redraw_at = another.redraw_at;
   this->redraw_at_known = another.redraw_at_known;
 }

@@ -319,6 +319,168 @@ test_that("ssm(inner, path = x): exact gradients from the user's transition grad
                                initial_values = list(list(a = 0.3, s = 0.5, x = matrix(x, 5, 1)))))
   a = ilike::load_mcmc_output("csmc_output")
   expect_true(all(is.finite(a$Value[a$ParameterName == "a"])))
+  # (C377) and beside conditional SMC on the path, which reads no cached factor value
+  writeLines(sub("  move c = ", "  move b = conditional_smc(x, particles = 5)\n  move c = ",
+                 csmc_exact_outer(c("a", "s"), "unadjusted(langevin(a, 0.01, 1))", 50), fixed = TRUE), f)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                               initial_values = list(list(a = 0.3, s = 0.5, x = matrix(x, 5, 1)))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_true(all(is.finite(o$Value[o$ParameterName == "a"])))
+  expect_gt(length(unique(o$Value[o$ParameterName == "x"])), 5)
+})
+
+# (C376, dev/algorithms/conditional-smc.md E (c)) the matrices and
+# covariances of Gaussian models written as expressions of the parameters:
+# exact gradients by the model statements' adjoint code (no note of finite
+# differences), reads filled in, and the refusals (made before any compiling)
+test_that("ssm(inner, path = x): Gaussian matrices and covariances written as expressions have exact gradients", {
+  dir = tempfile("expr"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5); r = x[-1] - 0.3*x[-5]
+  f = file.path(dir, "outer.ilike"); inner = file.path(dir, "inner.ilike")
+  gradient = function(at, variable, index) {
+    messages = character(0)
+    g = withCallingHandlers(ilike:::evaluate_gradient_log(f, at, variable, index = index),
+                            message = function(m) { messages <<- c(messages, conditionMessage(m)); invokeRestart("muffleMessage") })
+    expect_false(any(grepl("finite differences", messages)))
+    as.numeric(g)
+  }
+  # the transition's matrix and covariance, and a nonlinear data model's covariance
+  writeLines(csmc_exact_inner("linear_gaussian(matrix = a, covariance = s^2)",
+                              "nonlinear_gaussian(y, function = cpp::hy, covariance = exp(2*l))"), inner)
+  writeLines(csmc_exact_outer(c("a", "s", "b", "l")), f)
+  at = list(a = 0.3, s = 0.7, b = 0.6, l = -0.2, x = matrix(x, 5, 1)); e = csmc_y - 0.6*x
+  expect_equal(gradient(at, "a", 5L), sum(r*x[-5])/0.49, tolerance = 1e-10)
+  expect_equal(gradient(at, "s", 5L), sum(r^2/0.7^3 - 1/0.7), tolerance = 1e-10)
+  expect_equal(gradient(at, "l", 5L), sum(e^2/exp(-0.4) - 1), tolerance = 1e-10)
+  # (and the log density: the nonlinear data model's covariance is a function
+  # of the parameters, not of its mean, C376)
+  value = suppressMessages(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = at, index = 5L))
+  expect_equal(as.numeric(value), dnorm(x[1], 0, 1, log = TRUE) + sum(dnorm(x[-1], 0.3*x[-5], 0.7, log = TRUE)) +
+               sum(dnorm(csmc_y, 0.6*x, exp(-0.2), log = TRUE)), tolerance = 1e-10)
+  # a matrix given by rows of expressions, with two states
+  two = function(matrix, extra = "") c("ilike 1.0", "data { vector y }", "model {", "  x ~ norm(0, 1)", "  v ~ norm(0, 1)",
+    paste0("  transition x = linear_gaussian(state = [x, v], matrix = ", matrix, ", covariance = s", extra, ")"),
+    "  transition v = linear_gaussian(matrix = 0.5, covariance = 1)",
+    "  factor obs = linear_gaussian(y, x, matrix = 1, covariance = 1)", "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}",
+    "algorithm filter { particles = 100 }")
+  writeLines(two("[[a, 1 - a]]"), inner)
+  writeLines(sub("path = x", "path = [x, v]", csmc_exact_outer(c("a", "s"))), f)
+  v = c(-0.3, 0.2, 0.1, -0.4, 0); r = x[-1] - 0.3*x[-5] - 0.7*v[-5]
+  at = list(a = 0.3, s = 0.6, x = matrix(x, 5, 1), v = matrix(v, 5, 1))
+  expect_equal(gradient(at, "a", 3L), sum(r*(x[-5] - v[-5]))/0.6, tolerance = 1e-10)
+  expect_equal(gradient(at, "s", 3L), sum(r^2/(2*0.36) - 1/(2*0.6)), tolerance = 1e-10)
+  # (the reads are known: filled in, so a filter computes the matrices once per run)
+  recipe = suppressMessages(ilike::compile(inner))
+  expect_setequal(unlist(recipe$transition_model[[1]]$linear_gaussian_transition_reads), c("a", "s"))
+  # refused: reading the state, reads written beside expressions, data given at run time
+  refused = function(matrix, extra, message) {
+    writeLines(two(matrix, extra), inner)
+    expect_error(suppressMessages(ilike::compile(inner)), message, fixed = TRUE)
+  }
+  refused("[[a*v, 1 - a]]", "", "reads the state v")
+  refused("[[a, 1 - a]]", ", reads = [a, s]", "reads is not needed here")
+  refused("[[y, 1 - a]]", "", "reads data given at run time")
+})
+
+# (C380, the E (c) extensions) the mean of nonlinear_gaussian as an
+# expression, diag(…) of expressions or of a vector parameter, and a matrix
+# parameter by name: exact gradients (no note of finite differences)
+csmc_two_state = function(covariance) c("ilike 1.0", "data { vector y }", "model {", "  for (k in 1:2) x[k] ~ norm(0, 1)",
+  paste0("  transition x = linear_gaussian(matrix = [[a, 0], [0, 0.5]], covariance = ", covariance, ")"),
+  "  factor obs = linear_gaussian(y, x, matrix = [[1, 0]], covariance = 1)", "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}",
+  "algorithm filter { particles = 100 }")
+
+csmc_gradient = function(f, at, variable, index) {
+  messages = character(0)
+  g = withCallingHandlers(ilike:::evaluate_gradient_log(f, at, variable, index = index),
+                          message = function(m) { messages <<- c(messages, conditionMessage(m)); invokeRestart("muffleMessage") })
+  expect_false(any(grepl("finite differences", messages)))
+  as.numeric(g)
+}
+
+test_that("ssm(inner, path = x): a nonlinear_gaussian mean written as an expression, and diag(…) of expressions", {
+  dir = tempfile("expr"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  f = file.path(dir, "outer.ilike"); inner = file.path(dir, "inner.ilike")
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5); r = x[-1] - 0.3*x[-5]; e = csmc_y - 0.6*x
+  writeLines(c("ilike 1.0", "data { vector y }", "model {", "  x ~ norm(0, 1)", "  transition x = nonlinear_gaussian(function = a*x, covariance = 0.5)",
+               "  factor obs = nonlinear_gaussian(y, function = b*x, covariance = exp(2*l))", "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}",
+               "algorithm filter { particles = 100 }"), inner)
+  writeLines(csmc_exact_outer(c("a", "b", "l")), f)
+  at = list(a = 0.3, b = 0.6, l = -0.2, x = matrix(x, 5, 1))
+  expect_equal(csmc_gradient(f, at, "a", 4L), sum(r*x[-5])/0.5, tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "b", 4L), sum(e*x)/exp(-0.4), tolerance = 1e-10)
+  value = suppressMessages(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = at, index = 4L))
+  expect_equal(as.numeric(value), dnorm(x[1], 0, 1, log = TRUE) + sum(dnorm(x[-1], 0.3*x[-5], sqrt(0.5), log = TRUE)) +
+               sum(dnorm(csmc_y, 0.6*x, exp(-0.2), log = TRUE)), tolerance = 1e-10)
+  # diag of expressions, on a state of two elements
+  X = cbind(x, c(-0.3, 0.2, 0.1, -0.4, 0)); R1 = X[-1, 1] - 0.3*X[-5, 1]; R2 = X[-1, 2] - 0.5*X[-5, 2]
+  writeLines(csmc_two_state("diag([s1, s2^2])"), inner)
+  writeLines(csmc_exact_outer(c("a", "s1", "s2")), f)
+  at = list(a = 0.3, s1 = 0.6, s2 = 0.8, x = X)
+  expect_equal(csmc_gradient(f, at, "s1", 4L), sum(R1^2/(2*0.36) - 1/(2*0.6)), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "s2", 4L), sum(R2^2/0.8^3 - 1/0.8), tolerance = 1e-10)
+  # refused: a mean as an expression for several data variables
+  writeLines(c("ilike 1.0", "data { vector y \n vector w }", "model {", "  x ~ norm(0, 1)", "  transition x = nonlinear_gaussian(function = a*x, covariance = 0.5)",
+               "  factor obs = nonlinear_gaussian([y, w], function = b*x, covariance = 1)", "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}"), inner)
+  expect_error(suppressMessages(ilike::compile(inner)), "a mean written as an expression gives one variable", fixed = TRUE)
+})
+
+test_that("ssm(inner, path = x): diag(v) of a vector parameter and a covariance matrix parameter by name", {
+  skip_on_cran()
+  dir = tempfile("expr"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  f = file.path(dir, "outer.ilike"); inner = file.path(dir, "inner.ilike")
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5); X = cbind(x, c(-0.3, 0.2, 0.1, -0.4, 0))
+  R1 = X[-1, 1] - 0.3*X[-5, 1]; R2 = X[-1, 2] - 0.5*X[-5, 2]
+  outer = function(priors) c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(csmc_y, collapse = ", "), "] }"),
+    "model {", priors, "  factor latent = ssm(inner, path = x)", "}", "algorithm mcmc {", "  move c = metropolis(norm_rw(a, 0.15))",
+    "  termination = iterations(10)", "}")
+  writeLines(csmc_two_state("diag(v)"), inner)
+  writeLines(outer(c("  a ~ norm(0.5, 1)", "  for (k in 1:2) v[k] ~ unif(0.1, 2)")), f)
+  expect_equal(csmc_gradient(f, list(a = 0.3, v = matrix(c(0.6, 0.64), 2, 1), x = X), "v", 2L),
+               c(sum(R1^2/(2*0.36) - 1/(2*0.6)), sum(R2^2/(2*0.64^2) - 1/(2*0.64))), tolerance = 1e-10)
+  writeLines(csmc_two_state("S"), inner)
+  writeLines(outer(c("  a ~ norm(0.5, 1)", "  for (k in 1:2) for (j in 1:2) S[k, j] ~ norm(0, 1)")), f)
+  S = matrix(c(0.6, 0.1, 0.1, 0.64), 2, 2); Si = solve(S); G = matrix(0, 2, 2)
+  for (t in 1:4) { rr = c(R1[t], R2[t]); G = G + (Si %*% rr %*% t(rr) %*% Si - Si)/2 }
+  expect_equal(csmc_gradient(f, list(a = 0.3, S = S, x = X), "S", 2L), as.numeric(G), tolerance = 1e-10)
+})
+
+# (C376) an expression and the template it replaces give the same chains;
+# a matrix that reads the time index (no reads cache) gives the Kalman
+# filter's likelihood computed by hand
+test_that("Gaussian matrices written as expressions: the template's chains, and a matrix varying with time", {
+  skip_on_cran()
+  dir = tempfile("expr"); dir.create(dir)
+  on.exit(unlink(c(dir, "expr_output"), recursive = TRUE), add = TRUE)
+  inner = function(matrix) c("ilike 1.0", "data { vector y }", "model {", "  x ~ norm(0, 1)",
+    paste0("  transition x = linear_gaussian(matrix = ", matrix, ", covariance = s)"),
+    "  factor obs = linear_gaussian(y, x, matrix = 1, covariance = 1)", "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}", "cpp {",
+    "template <class T> MatrixT<T> A(const ParametersT<T> &parameters) { MatrixT<T> m(1, 1); m(0, 0) = parameters[\"a\"][0]; return m; }",
+    "}", "algorithm filter { particles = 50 }")
+  outer = function(filter) c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(csmc_y, collapse = ", "), "] }"),
+    "model {", "  a ~ norm(0.5, 1)", "  s ~ unif(0.1, 2)", paste0("  factor l = ", filter, "(inner)"), "}", "algorithm mcmc {",
+    "  move c = metropolis(norm_rw(a, 0.2))", "  termination = iterations(200)", "}")
+  f = file.path(dir, "outer.ilike")
+  chain = function(matrix) {
+    writeLines(inner(matrix), file.path(dir, "inner.ilike")); writeLines(outer("pf"), f)
+    unlink("expr_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "expr_output", seed = 3,
+                                 initial_values = list(list(a = 0.3, s = 0.5))))
+    o = ilike::load_mcmc_output("expr_output"); o$Value[o$ParameterName == "a"]
+  }
+  expect_identical(chain("a"), chain("cpp::A"))
+  writeLines(inner("a*t"), file.path(dir, "inner.ilike")); writeLines(outer("kf"), f)
+  ll = ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = list(a = 0.3, s = 0.5), index = 2L)
+  m = 0; P = 1; L = 0
+  for (k in 1:5) {
+    if (k > 1) { m = 0.3*(k - 1)*m; P = (0.3*(k - 1))^2*P + 0.5 }
+    S = P + 1; L = L + dnorm(csmc_y[k], m, sqrt(S), log = TRUE); K = P/S; m = m + K*(csmc_y[k] - m); P = (1 - K)*P
+  }
+  expect_equal(as.numeric(ll), L, tolerance = 1e-10)
 })
 
 # (C375) the long checks: the transition's gradient by automatic
@@ -358,14 +520,14 @@ test_that("ssm(inner, path = x) with exact gradients: autodiff of the transition
   inner = sub("ssm(i, 0, 4,", paste0("ssm(i, 0, ", T - 1, ","), csmc_exact_inner("linear_gaussian(matrix = cpp::A, covariance = 0.5)",
                                                                                  "linear_gaussian(y, x, matrix = 1, covariance = 1)"), fixed = TRUE)
   writeLines(inner, file.path(dir, "inner.ilike"))
-  run = function(prior, moves, initial) {
+  run = function(prior, moves, initial, iterations = 10000) {
     writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"),
                  "model {", paste0("  a ~ ", prior), "  factor latent = ssm(inner, path = x)", "}", "algorithm mcmc {",
-                 moves, "  termination = iterations(10000)", "}"), f)
+                 moves, paste0("  termination = iterations(", iterations, ")"), "}"), f)
     unlink("csmc_output", recursive = TRUE)
     suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(initial)))
     o = ilike::load_mcmc_output("csmc_output")
-    o$Value[(o$ParameterName == "a") & (o$Iteration > 1000)]
+    o$Value[(o$ParameterName == "a") & (o$Iteration > iterations/10)]
   }
   a = run("unif(0, 1)", c("  move b = conditional_smc(x, particles = 5, path = backward)", "  move c = metropolis_hastings(langevin(a, 0.01, 1))"),
           list(a = 0.5, x = matrix(0, T, 1)))
@@ -375,6 +537,17 @@ test_that("ssm(inner, path = x) with exact gradients: autodiff of the transition
   a = run("norm(0.5, 1)", "  move c = unadjusted(langevin(a, 0.01, 1))", list(a = 0.5, x = matrix(x, T, 1)))
   expect_equal(mean(a), (0.5 + sum(x[-1]*x[-T])/0.5)/precision, tolerance = 0.02)
   expect_equal(var(a), (1/precision)/(1 - 0.01*precision/4), tolerance = 0.1)
+  # (C377) unadjusted Langevin on a beside conditional SMC on x (particle
+  # Gibbs with an unadjusted theta-step), a ~ N(0.5, 1): the Kalman filter's
+  # posterior up to the move's own bias (with h = 0.002 the sd about 4% above
+  # and the mean about 0.01 below, from 100,000 iterations; MALA with the
+  # same step: exact)
+  lp = sapply(grid <- seq(-0.4995, 1.4995, by = 0.001), kf_loglik) + dnorm(grid, 0.5, 1, log = TRUE)
+  p = exp(lp - max(lp)); p = p/sum(p); m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
+  a = run("norm(0.5, 1)", c("  move b = conditional_smc(x, particles = 5, path = backward)", "  move c = unadjusted(langevin(a, 0.002, 1))"),
+          list(a = 0.5, x = matrix(0, T, 1)), iterations = 40000)
+  expect_equal(mean(a), m, tolerance = 0.05)
+  expect_equal(sd(a), s, tolerance = 0.1)
 })
 
 # (CS5, C328) ancestor sampling (PGAS) on the ssm path, and conditional moves
@@ -469,6 +642,13 @@ test_that("MHAAR-RB and MHAAR-S for state-space models", {
                "  for (t in 1:2) y[t] ~ norm(z[t], 1)", "}", "algorithm mcmc {",
                "  move m = averaged(norm_rw(theta, 0.3), latent = z, points = 3, paths = 2)", "}"), f)
   expect_error(ilike::compile(f), "averaged(…, paths = N) is for a latent path held by ssm(inner, path = z)", fixed = TRUE)
+  # (C378) at = midpoint: with no refresh ((C379) on independent latents too)
+  writeLines(sub("points = 3, paths = 2", "points = 3, at = midpoint, refresh = true", readLines(f), fixed = TRUE), f)
+  expect_error(ilike::compile(f), "a rejection cannot refresh the latent variable", fixed = TRUE)
+  expect_error(suppressMessages(ilike::compile(csmc_model("averaged(unif_rw(a, 0.3), latent = x, points = 5, at = midpoint, refresh = true)"))),
+               "a rejection cannot refresh the path", fixed = TRUE)
+  expect_error(suppressMessages(ilike::compile(csmc_model("averaged(unif_rw(a, 0.3), latent = x, points = 5, at = proposed)"))),
+               "averaged(…, at = current | midpoint)", fixed = TRUE)
   skip_on_cran()
   on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
   kf_loglik = function(a) {
@@ -481,7 +661,10 @@ test_that("MHAAR-RB and MHAAR-S for state-space models", {
   }
   grid = seq(0.0005, 0.9995, by = 0.001); lp = sapply(grid, kf_loglik); p = exp(lp - max(lp)); p = p/sum(p)
   m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
-  for (move in c("averaged(unif_rw(a, 0.3), latent = x, points = 5)", "averaged(unif_rw(a, 0.3), latent = x, points = 5, paths = 3)")) {
+  # ((C378) and with the conditional run at the midpoint)
+  for (move in c("averaged(unif_rw(a, 0.3), latent = x, points = 5)", "averaged(unif_rw(a, 0.3), latent = x, points = 5, paths = 3)",
+                 "averaged(unif_rw(a, 0.3), latent = x, points = 5, at = midpoint)",
+                 "averaged(unif_rw(a, 0.3), latent = x, points = 5, paths = 3, at = midpoint)")) {
     unlink("csmc_output", recursive = TRUE)
     suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model(move, iterations = 6000))), results_name = "csmc_output", seed = 1,
                                  initial_values = list(list(a = 0.5, x = matrix(0, 5, 1)))))
@@ -671,6 +854,82 @@ csmc_estimated_model = function(moves, iterations = 200, points = 3)
   f
 }
 
+# (C382) an ensemble Kalman filter's estimate carried by conditional_smc(a):
+# a short run (its replay from the seed counter and the generator's state is
+# checked at each carry); correlated filters refused
+test_that("conditional_smc on a variable in the model with an ensemble Kalman factor: a short run, and the refusal", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(extra) {
+    f = csmc_model("metropolis(unif_rw(a, 0.02))", iterations = 100,
+                   factor = paste0("  factor latent = enkf(inner, ensemble_members = 10, shifter = \"stochastic\"", extra, ")"))
+    lines = readLines(f)
+    writeLines(c(lines[1:grep("^algorithm mcmc", lines)], "  move g = metropolis(unif_rw(a, 0.02))",
+                 "  move c = conditional_smc(a, particles = 3, bridges = 2, kernel = g)", "  termination = iterations(100)", "}"), f)
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.5))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o$Value[o$ParameterName == "a"]
+  }
+  expect_gt(length(unique(run(""))), 20)
+  expect_error(run(", correlated = true"), "is a correlated estimate", fixed = TRUE)
+})
+
+# (C382) an estimated normalising constant (an unnormalised field's 1/Z(beta)
+# by auxiliary variables, normaliser = sav(…) or estimate(…)) as the factor
+# conditional_smc(beta) carries: its replicates drawn from the generator's
+# running stream, whose state is recorded and restored for the replay; the
+# target is the exact posterior (pseudo-marginal, an unbiased estimate)
+csmc_field_model = function(normaliser, moves, iterations, prior = "unif(0, 1)")
+{
+  g = lattice(4)
+  x = c(1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", paste0("data { ", g$data, "; x = [", paste(x, collapse = ", "), "] }"), "model {",
+               paste0("  beta ~ ", prior), paste0("  x ~ ising(beta, nb, nn, normaliser = ", normaliser, ")"), "}",
+               "algorithm mcmc {", paste0("  ", moves), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+
+csmc_field_moves = c("move g = metropolis(norm_rw(beta, 0.05))", "move c = conditional_smc(beta, particles = 5, bridges = 3, kernel = g)")
+
+test_that("conditional_smc on a field's parameter with an estimated normalising constant: a short run, and the refusals", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(normaliser) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_field_model(normaliser, csmc_field_moves, 50))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(beta = 0.3))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o$Value[o$ParameterName == "beta"]
+  }
+  expect_gt(length(unique(run("sav(points = 5, at = 0.3)"))), 10)
+  # a correlated block-Poisson estimate carries its blocks' seeds between iterations
+  expect_error(run("estimate(smc(particles = 20, steps = 5), debias = block_poisson(blocks = 2, mean = 1))"),
+               "is a correlated block-Poisson estimate", fixed = TRUE)
+})
+
+test_that("conditional_smc on a field's parameter with an estimated normalising constant has the exact posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  g = lattice(4); e = do.call(rbind, lapply(seq_len(g$n), function(i) cbind(i, g$nb_list[[i]]))); e = e[e[, 1] < e[, 2], ]
+  x = c(1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0)
+  stat = function(z) { s = 2*z - 1; sum(s[e[, 1]] * s[e[, 2]]) }
+  S_all = apply(as.matrix(expand.grid(rep(list(0:1), 16))), 1, stat)
+  grid = seq(0.0005, 0.9995, by = 0.001)
+  lp = sapply(grid, function(b) { a = b * S_all; b * stat(x) - (max(a) + log(sum(exp(a - max(a))))) }); p = exp(lp - max(lp)); p = p/sum(p)
+  m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
+  # sav, and a Russian roulette estimate tuned to give no negative estimates
+  for (normaliser in c("sav(points = 5, at = 0.3)", "estimate(smc(particles = 50, steps = 10), debias = roulette(continue = 0.75, scale = 2))")) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_field_model(normaliser, csmc_field_moves, 3000))),
+                                 results_name = "csmc_output", seed = 1, initial_values = list(list(beta = 0.3))))
+    o = ilike::load_mcmc_output("csmc_output")
+    v = o$Value[(o$ParameterName == "beta") & (o$Iteration > 300)]
+    b = if ("Sign" %in% names(o)) ilike::signed_mean(o, "beta", burn_in = 300)$estimate else mean(v)
+    expect_equal(b, m, tolerance = 0.05)
+    expect_equal(sd(v), s, tolerance = 0.1)
+  }
+})
+
 test_that("conditional_smc on a variable in the model with an estimated factor: a short run", {
   on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
   initial = list(list(theta = 0.5, u = matrix(0.9, 1, 1)))
@@ -762,6 +1021,12 @@ test_that("conditional_smc on a variable in the model with a particle filter, in
   g = seq(0.0005, 0.9995, length.out = 1000); p = exp(sapply(g, kf)); p = p/sum(p)
   f = csmc_model("metropolis(unif_rw(a, 0.02))", factor = "  factor latent = pf(inner, particles = 5)")
   lines = readLines(f); lines = c(lines[1:(grep("^algorithm mcmc", lines))], moves("a", 0.02), "}"); writeLines(lines, f)
+  expect_equal(moments(f, list(a = 0.5), "a"), c(sum(p*g), sum(p*g^2) - sum(p*g)^2), tolerance = 0.06)
+  # (C382) enkf(inner, …): its target is the expectation of the EnKF's
+  # estimate, close to the Kalman filter's here (pseudo-marginal MCMC on the
+  # same estimator, 45,000 iterations: a's mean 0.475, variance 0.080)
+  lines = readLines(f); lines = sub("pf(inner, particles = 5)", "enkf(inner, ensemble_members = 20, shifter = \"stochastic\")", lines, fixed = TRUE)
+  writeLines(sub("iterations(15000)", "iterations(8000)", lines, fixed = TRUE), f)
   expect_equal(moments(f, list(a = 0.5), "a"), c(sum(p*g), sum(p*g^2) - sum(p*g)^2), tolerance = 0.06)
   # integrate u with smc(…) reading w ~ N(0, 1), u ~ N(w, 1), y = 1.5 ~ N(u, 1): w | y ~ N(0.5, 2/3)
   f = tempfile(fileext = ".ilike")
@@ -1006,11 +1271,30 @@ test_that("conditional_smc([x, v]) on a state drawn by several transition statem
 test_that("conditional_smc's resampling_scheme: refusals", {
   expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 5, path = ancestor_sampling, resampling_scheme = systematic)"))),
                "path = ancestor_sampling needs resampling_scheme = multinomial", fixed = TRUE)
-  expect_error(suppressMessages(ilike::compile(csmc_model_variable(c(g = "metropolis(norm_rw(u, 1))",
-    c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2, resampling_scheme = residual)")))),
-    "with waste_free the other chains' ancestors are drawn multinomially", fixed = TRUE)
   expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 5, resampling_scheme = random)"))),
                "resampling_scheme = multinomial, stratified (the default), systematic or residual", fixed = TRUE)
+})
+
+# (C385, dev/algorithms/conditional-smc.md D1) waste-free conditional chains
+# with each scheme: chain 0 keeps the reference's row r, the others drawn by
+# the scheme conditional on that with r where it is in the order (systematic,
+# residual), or in a shuffled order (stratified, whose law depends on where
+# the reference is: the reference chain is always chain 0). theta fixed at
+# 0.5, u | y ~ N(1, 1/2); the kernel's steps are tiny, so the sampler mixes.
+test_that("conditional_smc with waste-free chains and each resampling scheme has the exact posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  for (scheme in c("stratified", "systematic", "residual")) {
+    unlink("csmc_output", recursive = TRUE)
+    f = csmc_model_variable(c(g = "metropolis(norm_rw(u, 0.05))",
+                              c = paste0("conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2, resampling_scheme = ", scheme, ")")),
+                            iterations = 30000)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 5,
+                                 initial_values = list(list(theta = 0.5, u = 1))))
+    o = ilike::load_mcmc_output("csmc_output")
+    u = o$Value[(o$ParameterName == "u") & (o$Iteration > 3000)]
+    expect_equal(c(mean(u), var(u)), c(1, 0.5), tolerance = 0.03)
+  }
 })
 
 # Observation variance 0.2 and three particles (uneven weights): ancestral

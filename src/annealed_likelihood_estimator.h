@@ -23,6 +23,7 @@ class AnnealedLikelihoodEstimator : public LikelihoodEstimator
   
 public:
   bool is_estimate() const { return (this->estimator != NULL) && this->estimator->is_estimate(); } // (dev/plan.md 3.21 (c3))
+  bool value_is_estimated() const { return (this->estimator != NULL) && this->estimator->value_is_estimated(); } // (C381)
   // (C2) the estimator raised to the power
   LikelihoodEstimator* get_inner_estimator() const { return this->estimator.get(); }
   bool gradient_available(const std::string &variable) const { return (this->estimator != NULL) && this->estimator->gradient_available(variable); } // (C375)

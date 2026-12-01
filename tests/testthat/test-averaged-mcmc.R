@@ -31,14 +31,25 @@ test_that("averaged moves: the refusals", {
   expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "averaged_output", seed = 1,
                            initial_values = list(list(theta = 0, z = rep(0, 10)))),
                "has a term reading more than one element of z", fixed = TRUE)
+  # (C381) a parameter of an unknown normalising constant, as the latent or
+  # moved by the proposal: refused (its weights and ratio would lack Z; before,
+  # an ising field's beta as the latent took beta's posterior without Z)
+  g = lattice(3)
+  for (move in c("averaged(norm_rw(theta, 0.3), latent = beta, points = 3)", "averaged(norm_rw(beta, 0.3), latent = z, points = 3)")) {
+    writeLines(c("ilike 1.0", paste0("data { ", g$data, "; x = [1, 1, 0, 0, 1, 1, 0, 0, 1] }"), "model {", "  theta ~ norm(0, 1)",
+                 "  beta ~ unif(0, 1)", "  for (t in 1:3) z[t] ~ norm(theta, 1)", "  x ~ ising(beta, nb, nn)", "}", "algorithm mcmc {",
+                 paste0("  move m = ", move), "}"), f)
+    expect_error(ilike::compile(f), "a parameter of the normalising constant of x's distribution", fixed = TRUE)
+  }
 })
 
 test_that("averaged moves: the posterior of theta and z in the Gaussian latent model, and of a Bernoulli latent model", {
   skip_on_cran()
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(c(f, "averaged_output"), recursive = TRUE), add = TRUE)
-  for (refresh in c("true", "false")) {
-    model = averaged_model(paste0("averaged(norm_rw(theta, 0.3), latent = z, points = 5, refresh = ", refresh, ")"))
+  # ((C379) and MHAAR-RB-1, the intermediate at the midpoint, with no refresh)
+  for (refresh in c("refresh = true", "refresh = false", "at = midpoint")) {
+    model = averaged_model(paste0("averaged(norm_rw(theta, 0.3), latent = z, points = 5, ", refresh, ")"))
     writeLines(model$lines, f)
     unlink("averaged_output", recursive = TRUE)
     ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "averaged_output", seed = 1,

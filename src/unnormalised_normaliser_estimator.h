@@ -9,6 +9,7 @@ using namespace Rcpp;
 #include "likelihood_estimator.h"
 #include "annealed_path.h"
 #include "smc_path.h"
+#include "resampling_scheme.h"
 
 namespace ilike
 {
@@ -66,6 +67,11 @@ public:
   // together, resampled when their effective sample size falls below p M
   // (as SMC's resampling = ess(p)); 0: independent runs
   void set_resampling(double threshold_in) { this->resampling_threshold = threshold_in; }
+  // (C384, conditional-smc.md D1) the resampling schemes of the field's own
+  // populations: sav(…)'s runs moved together, normalise = smc(…)'s and
+  // estimate(smc(…))'s SMC from the base measure (stratified unless set, owner);
+  // the general engine's paths take them too
+  void set_resampling_schemes(ResamplingScheme population_in, ResamplingScheme normalise_in, ResamplingScheme plugin_in);
 
   // (dev/plan.md 3.22 U3b) normalise = smc(particles, steps, sweeps): log
   // Z(theta_hat) estimated once, by SMC on the field from its base measure
@@ -112,6 +118,11 @@ public:
   // the rule.
   void set_taylor(bool cycling_in, size_t pilot_in, double level_in, double alpha_in, double continue_in, bool joint_in);
   bool may_be_negative() const { return this->roulette || this->block_poisson || this->taylor; }
+  // (C382, conditional-smc.md C2) for the estimate-carrying moves: under data
+  // tempering the replicates are drawn as they enter the target; a correlated
+  // block-Poisson estimate carries its blocks' seeds between iterations
+  bool tempered() const { return !this->tempering_variable.empty(); }
+  bool carries_seeds() const { return this->block_poisson && this->block_poisson_correlated; }
 
   // (dev/plan.md 3.22 U3b) replicates = R: R independent estimates, one per
   // replicate; the value is the sum of their logs. Under data tempering
@@ -142,7 +153,8 @@ protected:
   // log Zhat(end) relative to the base measure: an SMC from the base measure
   // (the general engine's, or the fast engine's along beta from 0 to end)
   double base_log_evidence(RandomNumberGenerator &rng, const Parameters &end, size_t particles, size_t steps,
-                           size_t sweeps_in, double resampling_threshold_in) const;
+                           size_t sweeps_in, double resampling_threshold_in,
+                           ResamplingScheme scheme_in = ResamplingScheme::stratified) const;
   // a draw of the field at these parameters
   arma::mat draw(const Parameters &parameters) const;
   // one replicate's log estimate: M fresh draws at the parameters (annealed
@@ -167,6 +179,9 @@ protected:
   size_t bridges = 0;
   size_t bridge_sweeps = 1;
   double resampling_threshold = 0.0;
+  ResamplingScheme population_scheme = ResamplingScheme::stratified;
+  ResamplingScheme normalise_scheme = ResamplingScheme::stratified;
+  ResamplingScheme plugin_scheme = ResamplingScheme::stratified;
   double log_normaliser_at = 0.0;   // (normalise: the estimate of log Z(theta_hat); 0 otherwise)
   size_t replicates = 1;
   std::string tempering_variable;   // (data tempering: the sequence's variable; empty otherwise)

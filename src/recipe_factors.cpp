@@ -1241,6 +1241,20 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             static_cast<UnnormalisedNormaliserEstimator*>(new_likelihood_estimator)->set_replicates(size_t(entry["replicates"].as_double()));
           if (entry.contains("resampling"))
             static_cast<UnnormalisedNormaliserEstimator*>(new_likelihood_estimator)->set_resampling(entry["resampling"].as_double());
+          {
+            // (C384, conditional-smc.md D1) the schemes of the field's own
+            // populations (sav(…), normalise = smc(…), estimate(smc(…)));
+            // estimate(smc(…))'s is also the general engine's evidence path's
+            auto scheme_of = [](const RecipeValue &where) {
+              return where.contains("resampling_scheme")
+                ? resampling_scheme_from_name(where["resampling_scheme"].as_string(), "normaliser = …")
+                : ResamplingScheme::stratified; // (the default, owner, C384)
+            };
+            const ResamplingScheme population = scheme_of(entry);
+            const ResamplingScheme plugin = entry.contains("plugin") ? scheme_of(entry["plugin"]) : ResamplingScheme::stratified;
+            const ResamplingScheme normalise = entry.contains("normalise") ? scheme_of(entry["normalise"]) : plugin;
+            static_cast<UnnormalisedNormaliserEstimator*>(new_likelihood_estimator)->set_resampling_schemes(population, normalise, plugin);
+          }
           if (factor_plan.data_tempered)
             static_cast<UnnormalisedNormaliserEstimator*>(new_likelihood_estimator)->set_data_tempering(plan.data_variable);
           if (entry.contains("engine")) {
@@ -1566,6 +1580,16 @@ static std::vector<std::string> transition_declared_reads(const RecipeValue &mod
         forbidden.insert(ssm[5].as_string()); // (the time difference)
         break;
       }
+  }
+  // (C376) reads filled in from the matrix and covariance written as
+  // expressions: one reading a time index's variable changes within a run, so
+  // there is no cache (allowed, the owner's decision)
+  if (factor.contains(key + "_automatic"))
+  {
+    for (const std::string &name : reads)
+      if (forbidden.count(name))
+        return std::vector<std::string>();
+    return reads;
   }
   for (const std::string &name : reads)
     if (forbidden.count(name))

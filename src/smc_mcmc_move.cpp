@@ -1708,19 +1708,54 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
     plan.reference_chain = &this->reference_chain_states[generation];
     if (plan.reference_chain->empty() || (plan.reference_chain->size() > P))
       Rcpp::stop("A conditional run with waste-free chains: the reference chain does not fit the chains of the run.");
-    plan.ancestors[0] = this->reference_rows[generation - 1];
-    // (C366) the other chains multinomially (each independently); another
-    // scheme would need its conditional version around the reference's row
-    if (this->is_resampling_scheme_given() && (this->get_resampling_scheme() != ResamplingScheme::multinomial))
-      Rcpp::stop("A conditional run with waste-free chains draws the other chains' ancestors multinomially: resampling_scheme = " +
-                 resampling_scheme_name(this->get_resampling_scheme()) + " is not available with it.");
-    for (size_t m = 1; m < M; ++m)
+    const size_t r = this->reference_rows[generation - 1];
+    plan.ancestors[0] = r;
+    if (!this->is_resampling_scheme_given() || (this->get_resampling_scheme() == ResamplingScheme::multinomial))
     {
-      double v = current_particles->resampling_variables[m];
-      size_t a = 0;
-      while ((a < N - 1) && (cumulative[a] < v))
-        a = a + 1;
-      plan.ancestors[m] = a;
+      // the other chains multinomially (each independently, from its own
+      // stored uniform)
+      for (size_t m = 1; m < M; ++m)
+      {
+        double v = current_particles->resampling_variables[m];
+        size_t a = 0;
+        while ((a < N - 1) && (cumulative[a] < v))
+          a = a + 1;
+        plan.ancestors[m] = a;
+      }
+    }
+    else
+    {
+      // (C385, conditional-smc.md D1) the run's scheme conditional on chain 0
+      // keeping the reference's row r, with r where it is in the order
+      // (resampling_scheme.cpp: moving it to the front made stratified and
+      // systematic depend on which row is the reference, and biased them)
+      // (stratified: the rows in a uniformly random order first: the reference chain is
+      // always chain 0, so its row is always among the first P, and an
+      // order-dependent scheme (stratified) then saw it at a place no other
+      // row has; it came out biased (u's mean about 0.8% low, z near -3 in
+      // each of seven runs). Shuffled, the scheme is still unbiased.)
+      // Systematic needs no shuffle: its points U + i/M, U uniform, are
+      // invariant in law under any rotation of the order, so the reference's
+      // place does not matter (exact without it, and it keeps systematic's
+      // better mixing); residual and multinomial do not depend on the order.
+      std::vector<size_t> order(N);
+      for (size_t i = 0; i < N; ++i)
+        order[i] = i;
+      if (this->get_resampling_scheme() == ResamplingScheme::stratified)
+        for (size_t i = N; i > 1; --i)
+          std::swap(order[i - 1], order[std::min(size_t(runif(*this->rng)*double(i)), i - 1)]);
+      arma::colvec shuffled(N);
+      size_t r_at = 0;
+      for (size_t i = 0; i < N; ++i)
+      {
+        shuffled[i] = weights[order[i]];
+        if (order[i] == r)
+          r_at = i;
+      }
+      std::vector<size_t> drawn;
+      conditional_resample_ancestors_at(this->get_resampling_scheme(), shuffled/arma::accu(shuffled), r_at, *this->rng, drawn, M);
+      for (size_t m = 0; m < M; ++m)
+        plan.ancestors[m] = order[drawn[m]];
     }
   }
   else if (this->get_resampling_scheme() == ResamplingScheme::stratified)

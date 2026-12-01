@@ -13,17 +13,23 @@ namespace ilike
 
 AveragedLatentStep::AveragedLatentStep(const std::string &variable_in, size_t points_in, bool refresh_in,
                                        SimulateIndependentProposalPtr simulate_in,
-                                       const std::vector<size_t> &latent_factors_in, GetMatrixPtr own_log_in)
+                                       const std::vector<size_t> &latent_factors_in, GetMatrixPtr own_log_in,
+                                       bool midpoint_in)
   : latent(variable_in, "averaged(…, latent = " + variable_in + ")", std::max(points_in, size_t(2)), simulate_in,
                latent_factors_in, own_log_in)
 {
   this->refresh = refresh_in;
+  this->midpoint = midpoint_in;
+  if (this->midpoint && this->refresh)
+    Rcpp::stop("averaged(…, latent = " + variable_in + ", at = midpoint): refresh needs the intermediate at the current "
+               "parameters (at = current); give refresh = false.");
 }
 
 AveragedLatentStep::AveragedLatentStep(const AveragedLatentStep &another)
   : latent(another.latent)
 {
   this->refresh = another.refresh;
+  this->midpoint = another.midpoint;
 }
 
 AveragedLatentStep::~AveragedLatentStep()
@@ -98,12 +104,47 @@ double AveragedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
   const arma::mat &D = (direction == 1) ? own_vartheta : own_theta;
   const arma::mat a = full_vartheta - D, b = full_theta - D;
   double log_ratio = L_vartheta - L_theta;
-  for (size_t t = 0; t < a.n_rows; ++t)
-    log_ratio += LatentCandidates::log_sum_exp(a.row(t)) - LatentCandidates::log_sum_exp(b.row(t));
-  // the new latent, and the refreshed current one
   std::vector<size_t> chosen(a.n_rows), refreshed_choice(b.n_rows);
-  for (size_t t = 0; t < a.n_rows; ++t)
-    chosen[t] = LatentCandidates::draw_from(rng, a.row(t));
+  if (this->midpoint)
+  {
+    // (C379) the changes at the midpoint (a rule symmetric in theta and
+    // vartheta: rejecting when the target is zero there keeps the balance)
+    Particle at_middle = current;
+    for (size_t j = 0; j < names.size(); ++j)
+    {
+      const arma::mat &from = static_cast<const Parameters&>(current.parameters)[names[j]];
+      at_middle.parameters.overwrite_variable(names[j], 0.5*(from + end[j]));
+    }
+    LatentCandidates::remake_stores(at_middle);
+    const double L_middle = at_middle.evaluate_likelihoods(index);
+    if ((L_middle == -arma::datum::inf) || std::isnan(L_middle))
+      return -arma::datum::inf;
+    arma::mat full_middle, own_middle;
+    this->latent.element_changes(at_middle, candidates, full_middle, own_middle);
+    const arma::mat m = full_middle - D;
+    for (size_t t = 0; t < a.n_rows; ++t)
+    {
+      if (direction == 1)
+      {
+        log_ratio += LatentCandidates::log_sum_exp(a.row(t)) - LatentCandidates::log_sum_exp(m.row(t));
+        chosen[t] = LatentCandidates::draw_from(rng, a.row(t));
+      }
+      else
+      {
+        chosen[t] = LatentCandidates::draw_from(rng, m.row(t));
+        log_ratio += LatentCandidates::log_sum_exp(m.row(t)) - LatentCandidates::log_sum_exp(b.row(t)) +
+                     full_vartheta(t, chosen[t]) - full_middle(t, chosen[t]);
+      }
+    }
+  }
+  else
+  {
+    for (size_t t = 0; t < a.n_rows; ++t)
+      log_ratio += LatentCandidates::log_sum_exp(a.row(t)) - LatentCandidates::log_sum_exp(b.row(t));
+    // the new latent, and the refreshed current one
+    for (size_t t = 0; t < a.n_rows; ++t)
+      chosen[t] = LatentCandidates::draw_from(rng, a.row(t));
+  }
   if (refreshed != NULL)
     for (size_t t = 0; t < b.n_rows; ++t)
       refreshed_choice[t] = LatentCandidates::draw_from(rng, b.row(t));

@@ -257,7 +257,7 @@ void LatentCandidates::refuse_estimates(const Particle &particle) const
   for (size_t f : this->latent_factors)
   {
     const LikelihoodEstimator* estimator = factors->get_likelihood_estimator(f);
-    if ((estimator != NULL) && estimator->is_estimate())
+    if ((estimator != NULL) && estimator->value_is_estimated())
       Rcpp::stop(this->who + ": factor " + std::to_string(f + 1) + ", which reads " + this->variable +
                  ", is an estimate (e.g. a particle filter or a synthetic likelihood); the candidates' weights need its exact value.");
   }
@@ -274,7 +274,7 @@ std::vector<size_t> LatentCandidates::estimated_factors(const Particle &particle
   for (size_t f : this->latent_factors)
   {
     LikelihoodEstimator* outer = factors->get_likelihood_estimator(f);
-    if ((outer == NULL) || !outer->is_estimate())
+    if ((outer == NULL) || !outer->value_is_estimated())
       continue;
     check_estimate_kind(outer, this->who + ": factor " + std::to_string(f + 1) + ", which reads " + this->variable + ", ");
     estimated.push_back(f);

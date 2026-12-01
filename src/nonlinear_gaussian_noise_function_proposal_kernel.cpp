@@ -74,6 +74,8 @@ double NonLinearGaussianNoiseFunctionProposalKernel::specific_evaluate_kernel_fr
                                                                                               const Parameters &old_parameters) const
 {
   double output = 0.0;
+  // (C376) the mean is the function's output; the covariance a function of
+  // the parameters (as in the gradient below), not of the mean
   Parameters transformed = this->transform->transform(old_parameters);
   for (auto i=this->proposal_info.begin();
        i!=this->proposal_info.end();
@@ -81,9 +83,9 @@ double NonLinearGaussianNoiseFunctionProposalKernel::specific_evaluate_kernel_fr
   {
     output = output + dmvnorm_scaled_precomp(proposed_parameters.get_colvec(i->first),
                                              transformed.get_colvec(i->first),
-                                             i->second.get_inv(transformed),
+                                             i->second.get_inv(old_parameters),
                                              i->second.get_double_scale(),
-                                             i->second.get_logdet(transformed));
+                                             i->second.get_logdet(old_parameters));
   }
   return output;
 }
@@ -101,7 +103,8 @@ void NonLinearGaussianNoiseFunctionProposalKernel::simulate_into(RandomNumberGen
                                                                  const Particle &particle,
                                                                  ProposalTarget &target) const
 {
-  Parameters transformed = this->transform->transform(particle.get_transformed_parameters(this));
+  const Parameters &given = particle.get_transformed_parameters(this);
+  Parameters transformed = this->transform->transform(given);
   for (auto i=this->proposal_info.begin();
        i!=this->proposal_info.end();
        ++i)
@@ -109,7 +112,7 @@ void NonLinearGaussianNoiseFunctionProposalKernel::simulate_into(RandomNumberGen
     double scale = i->second.get_double_scale();
     target.matrix(i->first) = source_rmvnorm_using_chol(rng,
                                                  transformed.get_colvec(i->first),
-                                                 sqrt(scale)*i->second.get_chol(transformed));
+                                                 sqrt(scale)*i->second.get_chol(given));
   }
 }
 
@@ -118,7 +121,8 @@ Parameters NonLinearGaussianNoiseFunctionProposalKernel::simulate(RandomNumberGe
 {
   Parameters output;
   
-  Parameters transformed = this->transform->transform(particle.get_transformed_parameters(this));
+  const Parameters &given = particle.get_transformed_parameters(this);
+  Parameters transformed = this->transform->transform(given);
   for (auto i=this->proposal_info.begin();
        i!=this->proposal_info.end();
        ++i)
@@ -126,7 +130,7 @@ Parameters NonLinearGaussianNoiseFunctionProposalKernel::simulate(RandomNumberGe
     double scale = i->second.get_double_scale();
     output[i->first] = source_rmvnorm_using_chol(rng,
                                           transformed.get_colvec(i->first),
-                                          sqrt(scale)*i->second.get_chol(transformed));
+                                          sqrt(scale)*i->second.get_chol(given));
   }
   return output;
 }
@@ -145,12 +149,13 @@ Parameters NonLinearGaussianNoiseFunctionProposalKernel::subsample_simulate(Rand
   // no difference since size of data set does not impact on proposal
   auto found = this->proposal_info.find(variable);
   
-  Parameters transformed = this->transform->transform(particle.get_transformed_parameters(this));
+  const Parameters &given = particle.get_transformed_parameters(this);
+  Parameters transformed = this->transform->transform(given);
   
   Parameters output;
   output[variable] = source_rmvnorm_using_chol(rng,
                                         transformed.get_colvec(variable),
-                                        sqrt(found->second.get_double_scale())*found->second.get_chol(transformed));
+                                        sqrt(found->second.get_double_scale())*found->second.get_chol(given));
   return output;
 }
 
