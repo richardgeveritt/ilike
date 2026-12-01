@@ -131,6 +131,18 @@ public:
   // factor i for parameters (made and simulated as a proposal's would be),
   // put in place of the current one, which is returned.
   LikelihoodEstimatorOutput* get_output(size_t i) const;
+  // (C368, dev/algorithms/conditional-smc.md C4 case B) redraw mode: the
+  // estimates of these factors, when evaluated with other values of these
+  // variables than they were drawn at, are drawn again there from their own
+  // seeds (common random numbers: Zhat(theta', u, s) for Zhat(theta, u, s));
+  // set on an annealed path's particles for the estimates reading the moved
+  // variables
+  void set_redraw(const std::vector<size_t> &factors, const std::vector<std::string> &variables, const std::string &who)
+  {
+    this->redraw_factors = factors;
+    this->redraw_variables = variables;
+    this->redraw_who = who;
+  }
   std::unique_ptr<LikelihoodEstimatorOutput> replace_with_new_output(size_t i, const Parameters &parameters);
   void put_back_output(size_t i, std::unique_ptr<LikelihoodEstimatorOutput> output);
 
@@ -144,6 +156,10 @@ protected:
   // stored here
   // owned (dev/plan.md 3.5, CH3)
   std::vector<std::unique_ptr<LikelihoodEstimatorOutput>> likelihood_estimator_outputs;
+  std::vector<size_t> redraw_factors;
+  std::vector<std::string> redraw_variables;
+  std::string redraw_who;
+  void redraw_if_moved(size_t factor) const;
 
   // The factor directory names (directory + "/factorK") for the directory
   // they were last built for: write_compact_values is called once per stored

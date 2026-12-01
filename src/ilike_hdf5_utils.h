@@ -32,6 +32,7 @@
 #include <RcppArmadillo.h>
 #include <string>
 #include <vector>
+#include <map>
 
 namespace ilike
 {
@@ -81,7 +82,8 @@ inline void h5_append_double(HighFive::File &file,
 // Append a vector of doubles to a 1-D extendable dataset in a single operation.
 inline void h5_append_doubles(HighFive::File &file,
                                const std::string &dset_path,
-                               const std::vector<double> &vals)
+                               const std::vector<double> &vals,
+                               size_t max_chunk = 0)
 {
   if (vals.empty()) return;
   size_t n = vals.size();
@@ -96,7 +98,11 @@ inline void h5_append_doubles(HighFive::File &file,
   else
   {
     HighFive::DataSetCreateProps props;
-    props.add(HighFive::Chunking(std::vector<hsize_t>{std::max(n, size_t{64})}));
+    // (max_chunk, when given, caps the chunk: a buffered first write may be long)
+    size_t chunk = std::max(n, size_t{64});
+    if ((max_chunk > 0) && (chunk > max_chunk))
+      chunk = max_chunk;
+    props.add(HighFive::Chunking(std::vector<hsize_t>{chunk}));
     HighFive::DataSpace space = HighFive::DataSpace({0}, {HighFive::DataSpace::UNLIMITED});
     auto ds = file.createDataSet<double>(dset_path, space, props);
     ds.resize({n});
@@ -321,6 +327,114 @@ inline void h5_write_string(HighFive::Group &grp,
     grp.unlink(name);
   grp.createDataSet(name, val);
 }
+
+// Append ints to a 1-D extendable dataset in one operation.
+inline void h5_append_ints(HighFive::File &file,
+                           const std::string &dset_path,
+                           const std::vector<int> &vals)
+{
+  if (vals.empty()) return;
+  size_t n = vals.size();
+  if (file.exist(dset_path))
+  {
+    auto ds = file.getDataSet(dset_path);
+    size_t old_n = ds.getDimensions()[0];
+    ds.resize({old_n + n});
+    ds.select({old_n}, {n}).write(vals);
+  }
+  else
+  {
+    HighFive::DataSetCreateProps props;
+    props.add(HighFive::Chunking(std::vector<hsize_t>{std::min(std::max(n, size_t{64}), size_t{8192})}));
+    HighFive::DataSpace space = HighFive::DataSpace({0}, {HighFive::DataSpace::UNLIMITED});
+    auto ds = file.createDataSet<int>(dset_path, space, props);
+    ds.resize({n});
+    ds.select({0}, {n}).write(vals);
+  }
+}
+
+// (C367, dev/algorithms/conditional-smc.md D2) Appends to a file's
+// extendable datasets, held in memory and written in blocks. Each h5_append_*
+// call opens its dataset, extends it, writes and closes it, and the close
+// flushes a chunk to disk, so many small appends (a nested run's generations,
+// written at every outer iteration) cost far more than their data. Here each
+// dataset's appends are kept in order and written in one operation by flush,
+// so the file's contents are those the appends would have made (only its
+// chunk sizes differ). Appends to different datasets may reach the file in
+// another order, which does not change its contents.
+class H5AppendBuffer
+{
+public:
+  void doubles(const std::string &path, const double *values, size_t n)
+  {
+    Entry &e = this->entry(path, Kind::doubles, 0);
+    e.d.insert(e.d.end(), values, values + n);
+    this->count = this->count + n;
+  }
+  void value(const std::string &path, double v) { this->doubles(path, &v, 1); }
+  void integer(const std::string &path, int v)
+  {
+    Entry &e = this->entry(path, Kind::ints, 0);
+    e.i.push_back(v);
+    this->count = this->count + 1;
+  }
+  // nrows rows of ncols values, row by row (e.g. an ncols x nrows Armadillo matrix's memory)
+  void rows(const std::string &path, const double *values, size_t nrows, size_t ncols)
+  {
+    if ((nrows == 0) || (ncols == 0)) return;
+    Entry &e = this->entry(path, Kind::rows, ncols);
+    if (e.ncols != ncols)
+      Rcpp::stop("H5AppendBuffer: rows of " + std::to_string(ncols) + " values appended to " + path + ", which has rows of " + std::to_string(e.ncols) + ".");
+    e.d.insert(e.d.end(), values, values + nrows*ncols);
+    this->count = this->count + nrows*ncols;
+  }
+  bool empty() const { return this->count == 0; }
+  // about 4 MB held: time to write
+  bool full() const { return this->count >= (size_t(1) << 19); }
+  void flush(HighFive::File &file)
+  {
+    for (const std::string &path : this->order)
+    {
+      Entry &e = this->entries[path];
+      if (e.kind == Kind::doubles)
+        h5_append_doubles(file, path, e.d, 8192);
+      else if (e.kind == Kind::ints)
+        h5_append_ints(file, path, e.i);
+      else
+        h5_append_rows(file, path, e.d, e.ncols);
+    }
+    this->clear();
+  }
+  void clear()
+  {
+    this->order.clear();
+    this->entries.clear();
+    this->count = 0;
+  }
+private:
+  enum class Kind { doubles, ints, rows };
+  struct Entry
+  {
+    Kind kind = Kind::doubles;
+    size_t ncols = 0;
+    std::vector<double> d;
+    std::vector<int> i;
+  };
+  Entry &entry(const std::string &path, Kind kind, size_t ncols)
+  {
+    auto found = this->entries.find(path);
+    if (found != this->entries.end())
+      return found->second;
+    this->order.push_back(path);
+    Entry &e = this->entries[path];
+    e.kind = kind;
+    e.ncols = ncols;
+    return e;
+  }
+  std::vector<std::string> order;
+  std::map<std::string, Entry> entries;
+  size_t count = 0;
+};
 
 } // namespace ilike
 

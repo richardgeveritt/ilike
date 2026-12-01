@@ -49,6 +49,9 @@ DensityEstimatorOutput* GaussianDensityEstimatorOutput::duplicate() const
 
 void GaussianDensityEstimatorOutput::make_copy(const GaussianDensityEstimatorOutput &another)
 {
+  // (C2, bug found 2026-11-30) the copy's estimator was left unset, so a
+  // copied output could not be evaluated (a null pointer)
+  this->estimator = another.estimator;
   if (another.mean_estimator!=NULL)
     this->mean_estimator.reset(another.mean_estimator->duplicate());
   else

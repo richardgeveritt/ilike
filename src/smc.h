@@ -1,6 +1,7 @@
 #ifndef SMC_H
 #define SMC_H
 
+#include "resampling_scheme.h"
 #include <functional>
 #include <RcppArmadillo.h>
 using namespace Rcpp;
@@ -29,6 +30,9 @@ class SMC : public LikelihoodEstimator
 {
 public:
   bool is_estimate() const { return true; } // (dev/plan.md 3.21 (c3))
+  // (C3) its runs follow an outer algorithm's targets (an inner estimator
+  // reweighted, or advanced, at each of the caller's targets)
+  virtual bool follows_caller() const { return false; }
 
 
   void set_write_factor_output(bool write_factor_output_in) { this->write_factor_output = write_factor_output_in; }
@@ -80,10 +84,54 @@ public:
     this->reference_estimates = particles;
     this->reference_estimated_factors = factors;
   }
+  // (C4) a run from given points (set_initial_particles) whose first point
+  // takes these factors' estimates from source (a particle of another copy of
+  // the factors: drawn again from their seeds), before its first weights: an
+  // annealed move's path starting from the chain's state with its estimates
+  // (C362, C363: bugs found 2026-11-30) when the factors include an
+  // estimate, they draw from a generator and seed counter of their own
+  // (members of this SMC), seeded from a mix of the run's counter at each
+  // setup. A worker seeds a step's stream from the run's counter and advances
+  // it only after the step, so with the run's own counter the first estimate
+  // drawn in the step seeded its stream with the same value: its random
+  // numbers were those that drew the proposal and its uniform (or the
+  // particle), a bias that falls with the number of particles (one particle:
+  // an annealed path, the evidence 4 standard errors low). Runs without
+  // estimates are unchanged (exact factors draw nothing).
+  void separate_factor_random_numbers();
+  // where the factors draw from: their own generator and counter when
+  // separated, the run's otherwise (for helpers that redirect them for a
+  // while and put them back)
+  RandomNumberGenerator* factor_rng_pointer();
+  size_t* factor_seed_pointer();
+  // (C368, dev/algorithms/conditional-smc.md C4 case B) the factors whose
+  // estimates are drawn again from their own seeds when these variables
+  // change (an annealed path's estimates reading the moved variables): set on
+  // the first generation's particles, and so on every particle made from them
+  void set_redraw(const std::vector<size_t> &factors, const std::vector<std::string> &variables)
+  {
+    this->redraw_factors = factors;
+    this->redraw_variables = variables;
+  }
+  void set_initial_estimates(const Particle* source, const std::vector<size_t> &factors)
+  {
+    this->initial_estimates_source = source;
+    this->initial_estimated_factors = factors;
+  }
   // (CS5) ancestor sampling (Lindsten, Jordan & Schön 2014, PGAS): at each
   // resampling of a conditional run, particle 0's ancestor drawn by weight
   // times the backward density to the reference's next state
   void set_ancestor_sampling(bool ancestor_sampling_in) { this->ancestor_sampling = ancestor_sampling_in; }
+  // (C366) the resampling scheme (resampling_scheme.h): stratified unless
+  // given; with ancestor sampling, multinomial unless given (another is
+  // refused there). `given` records that the user chose it.
+  void set_resampling_scheme(ResamplingScheme scheme_in, bool given = true)
+  {
+    this->resampling_scheme = scheme_in;
+    this->resampling_scheme_given = given;
+  }
+  ResamplingScheme get_resampling_scheme() const { return this->resampling_scheme; }
+  bool is_resampling_scheme_given() const { return this->resampling_scheme_given; }
   bool is_conditional() const { return !this->reference.empty(); }
   // the log density of moving from `current` (generation t) to `next`
   // (generation t + 1), for backward sampling of a stored run's path; only
@@ -350,10 +398,21 @@ protected:
   std::vector<Parameters> reference;
   std::vector<Particle> reference_estimates;
   std::vector<size_t> reference_estimated_factors;
+  const Particle* initial_estimates_source = NULL; // (C4, not owned)
+  // (C363) the factors' own generator and seed counter, when they include an estimate
+  RandomNumberGenerator separate_factor_rng;
+  size_t separate_factor_seed = 0;
+  bool factors_separated = false;
+  std::vector<size_t> initial_estimated_factors;
+  std::vector<size_t> redraw_factors;
+  std::vector<std::string> redraw_variables;
   void install_reference(Particles &generation, size_t t, bool initial);
   std::vector<std::string> hidden_variables;
   void conditional_resample(Particles &generation, size_t g);
   bool ancestor_sampling = false;
+  ResamplingScheme resampling_scheme = ResamplingScheme::stratified;
+  bool resampling_scheme_given = false;
+  ResamplingScheme conditional_scheme() const;
 
   void make_copy(const SMC &another);
 
@@ -416,6 +475,15 @@ protected:
   }
   
   std::shared_ptr<HighFive::File> h5_file;
+  // (C367) a compact nested run's appends to h5_file, written in blocks
+  // (flush_h5_buffer: when full, when the file is closed, before any other
+  // write to it, and when the algorithm is destroyed)
+  H5AppendBuffer h5_buffer;
+  void flush_h5_buffer()
+  {
+    if (this->h5_file && !this->h5_buffer.empty())
+      this->h5_buffer.flush(*this->h5_file);
+  }
   // per-step records of the algorithm (not of a generation), appended to the
   // output file when it is written (SMCOutput::write_to_file); none by default
 public:

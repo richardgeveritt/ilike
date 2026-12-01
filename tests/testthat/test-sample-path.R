@@ -77,7 +77,8 @@ test_that("PMMH and GIMH runs give draws of the latent variables", {
   set.seed(1); y = round(rnorm(8, rnorm(8, 1.5, 1), 1), 3)
   prec = 1/9 + 8/2; mt = (sum(y)/2)/prec; vt = 1/prec
   f = tempfile(fileext = ".ilike")
-  writeLines(sp_gimh_model(c("metropolis(norm_rw(theta, 0.8))", "sample_path(u)"), y = y), f)
+  # (30,000 iterations: with 10,000 the largest of the eight means' errors was near 0.05; C363)
+  writeLines(sp_gimh_model(c("metropolis(norm_rw(theta, 0.8))", "sample_path(u)"), y = y, iterations = 30000), f)
   unlink("sp_output", recursive = TRUE)
   ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "sp_output", seed = 1,
               initial_values = list(list(theta = 0, u = rep(0, 8))))

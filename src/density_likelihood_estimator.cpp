@@ -110,6 +110,12 @@ void DensityLikelihoodEstimator::make_copy(const DensityLikelihoodEstimator &ano
     this->the_worker.reset(another.the_worker->duplicate());
   else
     this->the_worker.reset();
+  // (C2, bug found 2026-11-30) the copied worker pointed at the original
+  // estimator, so the copy drew from the original's generator and seed
+  // counter (and read freed memory once the original was gone), as SMC's
+  // workers did before B29
+  if (this->the_worker != NULL)
+    this->the_worker->set_dle(this);
   
   if (another.proposal!=NULL)
     this->proposal.reset(another.proposal->independent_proposal_kernel_duplicate());

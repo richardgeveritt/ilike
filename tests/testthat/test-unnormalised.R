@@ -253,8 +253,11 @@ test_that("beta and a latent ising field are inferred with the auxiliary variabl
                             "  for (i in 1:9) y[i] ~ norm(2 * x[i] - 1, 1)", "}")
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(c(f, "unnormalised_latent", "unnormalised_latent_smc"), recursive = TRUE), add = TRUE)
+  # (200,000 iterations: a single-point estimate is heavy-tailed, so the
+  # chain sticks after an overestimate and an unlucky run's effective sample
+  # size was about 100 in 40,000 iterations, an error above the tolerance; C363)
   writeLines(c(head(1), "algorithm mcmc {", "  for (j in 1:9) move g = gibbs(x[j])",
-               "  move m = metropolis(norm_rw(beta, 1), transform = auto)", "  termination = iterations(40000)", "}"), f)
+               "  move m = metropolis(norm_rw(beta, 1), transform = auto)", "  termination = iterations(200000)", "}"), f)
   ilike::MCMC(ilike::compile(f), results_name = "unnormalised_latent", seed = 1, initial_values = list(list(beta = 0.3, x = rep(1, 9))))
   o = ilike::load_mcmc_output("unnormalised_latent")
   keep = o$Iteration > 2000
@@ -1210,10 +1213,15 @@ test_that("Russian roulette estimates of 1/Z: the posterior of beta against enum
   o = run(roulette_model("particles = 50, steps = 10), debias = roulette(continue = 0.75, scale = 2)", iterations = 5000))
   expect_equal(ilike::signed_mean(o, "beta", burn_in = 500)$estimate, exact_mean(1), tolerance = 0.05)
   # k = 0.65 (beta below 0.6, where the SMC's estimates are not too variable):
-  # some estimates negative, and the signs correct the absolute value's bias
-  o = run(roulette_model("particles = 100, steps = 10), debias = roulette(continue = 0.8, scale = 0.65)", prior = "unif(0, 0.6)", iterations = 10000))
+  # some estimates negative, and the signs correct the absolute value's bias.
+  # (200 particles in the inner SMC (C363): with 100 the signed mean's spread
+  # across seeds was about 0.034, twice the tolerance, at 10,000 iterations as
+  # at 40,000 (the signed mean of estimates that are sometimes negative is
+  # heavy-tailed); with 200 it is within 0.008, about 0.5% of the estimates
+  # still negative)
+  o = run(roulette_model("particles = 200, steps = 10), debias = roulette(continue = 0.8, scale = 0.65)", prior = "unif(0, 0.6)", iterations = 10000))
   s = ilike::signed_mean(o, "beta", burn_in = 500)
-  expect_gt(mean(o$Sign < 0), 0.01)
+  expect_gt(mean(o$Sign < 0), 0.002)
   expect_equal(s$estimate, exact_mean(0.6), tolerance = 0.05)
 })
 
@@ -1306,7 +1314,8 @@ test_that("Taylor-series estimates: the posterior of beta against enumeration, o
   mcmc = c("algorithm mcmc {", "  move b = metropolis(norm_rw(beta, 0.3))", "  termination = iterations(5000)", "}")
   o = run(c(z$head(", normaliser = estimate(smc(particles = 20, steps = 5), debias = taylor(joint = true))"), mcmc))
   expect_equal(ilike::signed_mean(o, "beta", burn_in = 500)$estimate, z$mean, tolerance = 0.03)
-  o = run(c(z$head(", normaliser = estimate(smc(particles = 20, steps = 5))"), mcmc))
+  # (20,000 iterations: with 5,000 the error was near the tolerance; C363)
+  o = run(c(z$head(", normaliser = estimate(smc(particles = 20, steps = 5))"), sub("iterations(5000)", "iterations(20000)", mcmc, fixed = TRUE)))
   expect_equal(mean(o$Value[o$ParameterName == "beta"][-(1:500)]), z$mean, tolerance = 0.03)
 })
 

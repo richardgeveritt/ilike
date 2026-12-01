@@ -130,6 +130,12 @@ public:
   size_t drawn_seed = 0;
   size_t drawn_seeds_used = 0;
   bool drawn_seed_known = false;
+  // (C368, conditional-smc.md C4 case B) the values of the variables an
+  // estimate is redrawn for when they change (VectorFactorVariables'
+  // redraw mode: an estimate reading a path's moved variables), as they
+  // were when it was last drawn or evaluated
+  std::vector<arma::mat> redraw_at;
+  bool redraw_at_known = false;
 
   void begin_draw(const size_t* counter) { if (counter != NULL) this->drawn_seed = *counter; }
   void end_draw(const size_t* counter)
@@ -151,6 +157,9 @@ protected:
   friend AnnealedLikelihoodEstimatorOutput;
   // (C2) draws an estimate again as it was drawn (estimate_replay.h)
   friend LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const Parameters &parameters,
+                                                    const LikelihoodEstimatorOutput &original, const std::string &who,
+                                                    size_t factor, const Parameters* original_parameters);
+  friend LikelihoodEstimatorOutput* redraw_estimate(LikelihoodEstimator* estimator, const Parameters &parameters,
                                                     const LikelihoodEstimatorOutput &original, const std::string &who,
                                                     size_t factor);
   

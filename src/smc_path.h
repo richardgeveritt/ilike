@@ -1,6 +1,7 @@
 #ifndef SMCPATH_H
 #define SMCPATH_H
 
+#include "resampling_scheme.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -66,10 +67,16 @@ public:
   // end of the path (names at end): AIS MCMC's path
   // tuning: the caller's particle's (esjd in SMC), carried by the path's
   // particle during its moves (A2)
+  // (C4) estimated: factors that are estimates (not reading names): the
+  // path's first point takes chain's estimates, and end_particle is given
+  // the path's last point with its own
   double single_state(RandomNumberGenerator &rng, Parameters &state,
                       const std::vector<std::string> &names,
                       const Parameters &start, const Parameters &end,
-                      const ParticleTuning* tuning = NULL) const;
+                      const ParticleTuning* tuning = NULL,
+                      const Particle* chain = NULL, const std::vector<size_t> &estimated = std::vector<size_t>(),
+                      Particle* end_particle = NULL,
+                      const std::vector<size_t> &redrawn = std::vector<size_t>()) const;
 
   // (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, …) with u
   // in the model: the engine (an annealing sequence on the move's factors)
@@ -108,13 +115,18 @@ public:
   void keep_data(std::shared_ptr<void> kept_in) { this->kept.push_back(kept_in); }
 
   bool has_path() const { return this->smc != NULL; }
+  // (C366) the runs' resampling scheme (the original and any copies made)
+  void set_resampling_scheme(ResamplingScheme scheme);
   bool can_draw() const { return this->draw_mcmc != NULL; }
 
 protected:
   double run_from(RandomNumberGenerator &rng, std::vector<Parameters> &points,
                   const std::vector<std::string> &names,
                   const Parameters &start, const Parameters &end,
-                  const ParticleTuning* tuning = NULL) const;
+                  const ParticleTuning* tuning = NULL,
+                  const Particle* chain = NULL, const std::vector<size_t> &estimated = std::vector<size_t>(),
+                  Particle* end_particle = NULL,
+                  const std::vector<size_t> &redrawn = std::vector<size_t>()) const;
 
   // (A2) A run writes to its SMC (its path, starting particles, generator
   // and sequencer), so runs on several threads at once each take their own

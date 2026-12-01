@@ -3,6 +3,7 @@
 #include "distributions.h"
 #include "utils.h"
 #include "metropolis_hastings_mcmc.h"
+#include "zero_target.h"
 #include "normal_block_proposal_kernel.h"
 #include "particle_tuning.h"
 #include "mcmc_adaptor.h"
@@ -154,14 +155,15 @@ Particle MetropolisHastingsMCMC::move(RandomNumberGenerator &rng,
   // index or another move's factor index; see B6 in dev/plan.md.)
   double denominator = particle.get_cached_likelihoods(this->index.get());
   
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     if (particle.tuning != NULL)
       observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), 0.0);
     return particle;
   }
   
-  double log_ratio = numerator - denominator +
+  double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+      numerator - denominator +
     this->proposal->evaluate_kernel(particle, proposed_particle) -
     this->proposal->evaluate_kernel(proposed_particle, particle);
   if (particle.tuning != NULL)
@@ -207,13 +209,14 @@ void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
   }
   double numerator = proposed_particle.evaluate_likelihoods(this->index.get());
   double denominator = particle.get_cached_likelihoods(this->index.get());
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     if (particle.tuning != NULL)
       observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), 0.0);
     return;
   }
-  double log_ratio = numerator - denominator +
+  double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+      numerator - denominator +
     this->proposal->evaluate_kernel(particle, proposed_particle) -
     this->proposal->evaluate_kernel(proposed_particle, particle);
   if (particle.tuning != NULL)
@@ -238,14 +241,15 @@ Particle MetropolisHastingsMCMC::subsample_move(RandomNumberGenerator &rng,
   double numerator = proposed_particle.subsample_evaluate_likelihoods(this->index.get());
   double denominator = particle.subsample_target_evaluated;
   
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     return particle;
   }
   
-  if (log_u < numerator - denominator +
+  if (log_u < (leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+      numerator - denominator +
       this->proposal->subsample_evaluate_kernel(particle, proposed_particle) -
-      this->proposal->subsample_evaluate_kernel(proposed_particle, particle))
+      this->proposal->subsample_evaluate_kernel(proposed_particle, particle)))
   {
     proposed_particle.set_acceptance(this->proposal.get(),true);
     return proposed_particle;
@@ -349,13 +353,14 @@ void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
   }
   double numerator = scratch.evaluate_likelihoods(this->index.get());
   double denominator = particle.get_cached_likelihoods(this->index.get());
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     if (particle.tuning != NULL)
       observe_tuned_proposal(particle, scratch, this->proposal.get(), 0.0);
     return;
   }
-  double log_ratio = numerator - denominator +
+  double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+      numerator - denominator +
     this->proposal->evaluate_kernel(particle, scratch) -
     this->proposal->evaluate_kernel(scratch, particle);
   if (particle.tuning != NULL)
@@ -400,9 +405,10 @@ void MetropolisHastingsMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
   double denominator = particle.get_cached_likelihoods(this->index.get());
   bool accepted = false;
   double acceptance_probability = 0.0;
-  if ( (numerator!=-arma::datum::inf) && (denominator!=-arma::datum::inf) )
+  if (numerator!=-arma::datum::inf)
   {
-    double log_ratio = numerator - denominator +
+    double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+      numerator - denominator +
       this->proposal->evaluate_kernel(particle, scratch) -
       this->proposal->evaluate_kernel(scratch, particle);
     if (log_ratio >= 0.0)
@@ -475,9 +481,10 @@ void MetropolisHastingsMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng
   bool accepted = false;
   double acceptance_probability = 0.0;
   double log_ratio = -arma::datum::inf;
-  if ( (numerator!=-arma::datum::inf) && (denominator!=-arma::datum::inf) )
+  if (numerator!=-arma::datum::inf)
   {
-    log_ratio = numerator - denominator +
+    log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+      numerator - denominator +
       this->proposal->evaluate_kernel(particle, scratch) -
       this->proposal->evaluate_kernel(scratch, particle);
     if (log_ratio >= 0.0)

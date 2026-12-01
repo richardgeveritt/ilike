@@ -57,6 +57,14 @@ public:
   arma::rowvec block_log_weights(const Particle &particle, const std::vector<arma::mat> &candidates) const;
   // z set to one whole candidate, the factors reading it evaluated
   void install_whole(Particle &particle, const arma::mat &value) const;
+  // (dev/algorithms/conditional-smc.md C4) as block_log_weights, when
+  // factors reading z are estimates: each candidate (entry 0 the current z,
+  // with the particle's own estimates) gets new estimates of its own (fresh
+  // random numbers v_i ~ q at its value), kept in trials[i] (the particle
+  // with z set to candidate i), so that the chosen candidate keeps its own
+  // estimates: conditional importance sampling on (z, v)
+  arma::rowvec block_log_weights_with_estimates(const Particle &particle, const std::vector<arma::mat> &candidates,
+                                                const std::vector<size_t> &estimated, std::vector<Particle> &trials) const;
 
   // stops when a factor reading z is an estimate (its value at a candidate
   // would be a new draw, not a function of the candidate)

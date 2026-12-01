@@ -213,3 +213,55 @@ test_that("annealing from an importance proposal, with moves on some of the para
   expect_equal(m, 2/3, tolerance = 0.03)
   expect_equal(sum(w*(half$Value - m)^2), 2/3, tolerance = 0.05)
 })
+
+# (C366) resampling_scheme = multinomial | stratified | systematic | residual
+# in an algorithm section: SMC samplers and particle filters (top level or
+# inner, through the inner file's section). Stratified is the default, and
+# giving it changes nothing; each scheme is unbiased (one long check).
+resampling_scheme_files = function(scheme, dir)
+{
+  y = c(0.5, 1.0, 0.2, -0.3, 0.8)
+  inner = readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"))
+  inner = sub("algorithm filter { particles = 500 }", paste0("algorithm filter {\n  particles = 10\n",
+              if (!is.null(scheme)) paste0("  resampling_scheme = ", scheme, "\n"), "}"), inner, fixed = TRUE)
+  writeLines(inner, file.path(dir, "inner.ilike"))
+  writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"),
+               "model {", "  a ~ unif(0, 1)", "  factor l = pf(inner)", "}"), file.path(dir, "outer.ilike"))
+  writeLines(c("ilike 1.0", "data { y = 1.5 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 0.3)", "}",
+               "algorithm smc {", "  move m = metropolis(norm_rw(theta, 0.5))", "  termination = iterations(2)",
+               "  sequence = annealing(power, [0, 0.05, 0.2, 0.5, 1])", if (!is.null(scheme)) paste0("  resampling_scheme = ", scheme), "}"),
+             file.path(dir, "smc.ilike"))
+  list(pf = file.path(dir, "outer.ilike"), smc = file.path(dir, "smc.ilike"))
+}
+
+test_that("resampling_scheme: stratified by default, the others run, unknown names refused", {
+  dir = tempfile("schemes"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  run = function(scheme) {
+    f = resampling_scheme_files(scheme, dir)
+    c(smc = as.numeric(suppressMessages(ilike::SMC_with_MCMC(suppressMessages(ilike::compile(f$smc)), number_of_particles = 50, seed = 1))),
+      pf = ilike::evaluate_log(suppressMessages(ilike::compile(f$pf)), parameters = list(a = 0.7), seed = 1))
+  }
+  default = run(NULL)
+  expect_identical(run("stratified"), default)
+  for (scheme in c("multinomial", "systematic", "residual")) {
+    z = run(scheme)
+    expect_true(all(is.finite(z)))
+    expect_false(identical(z, default))
+  }
+  f = resampling_scheme_files("lottery", dir)
+  expect_error(ilike::compile(f$smc), "resampling_scheme = multinomial, stratified (the default), systematic or residual", fixed = TRUE)
+})
+
+test_that("each resampling scheme gives an unbiased particle filter estimate", {
+  skip_on_cran()
+  dir = tempfile("schemes"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  y = c(0.5, 1.0, 0.2, -0.3, 0.8); a = 0.7; m = 0; P = 1; exact = 0
+  for (t in 1:5) { if (t > 1) { m = a*m; P = a^2*P + 0.5 }; S = P + 1; exact = exact + dnorm(y[t], m, sqrt(S), log = TRUE); K = P/S; m = m + K*(y[t] - m); P = (1 - K)*P }
+  for (scheme in c("multinomial", "stratified", "systematic", "residual")) {
+    r = suppressMessages(ilike::compile(resampling_scheme_files(scheme, dir)$pf))
+    w = exp(sapply(1:4000, function(i) ilike::evaluate_log(r, parameters = list(a = a), seed = i)) - exact)
+    expect_lt(abs(mean(w) - 1), 3*sd(w)/sqrt(length(w)))
+  }
+})

@@ -610,6 +610,7 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
     current_state->set_latest_llhd(value);
     return;
   }
+  current_state->begin_run_draw(this->get_seed_pointer()); // (C2)
   // set sequencer to have values from conditioned_on_parameters
   if (!this->sequencer_limit_is_fixed)
     this->sequencer.set_next_with_parameter(conditioned_on_parameters);
@@ -681,6 +682,15 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
     if (this->check_termination())
     {
       current_state->terminate();
+      // (C2) a finished run of a fixed sequence keeps its estimate when
+      // evaluated again (the adaptive part is the run: it would go on
+      // drawing); and the seeds the run's part after simulate used
+      if (this->sequencer_limit_is_fixed)
+      {
+        current_state->estimate_complete = true;
+        if (current_state->drawn_run_seed_known)
+          current_state->drawn_run_seeds_used = *this->get_seed_pointer() - current_state->drawn_run_seed;
+      }
       break;
     }
     

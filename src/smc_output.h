@@ -237,6 +237,20 @@ public:
   bool estimate_complete = false;
   // (C2) the chunk size its last run was made with (0: not in chunks)
   size_t drawn_chunk_size = 0;
+  // (C2) a particle filter's or SMC sampler's run goes on after simulate (its
+  // first step) when it is evaluated, possibly after other outputs have
+  // drawn: the seed counter when that part started, and the seeds it used
+  size_t drawn_run_seed = 0;
+  size_t drawn_run_seeds_used = 0;
+  bool drawn_run_seed_known = false;
+  void begin_run_draw(const size_t* counter)
+  {
+    if ((counter != NULL) && !this->drawn_run_seed_known && !this->estimate_complete)
+    {
+      this->drawn_run_seed = *counter;
+      this->drawn_run_seed_known = true;
+    }
+  }
 protected:
   void run_if_pending(const Parameters &parameters);
   

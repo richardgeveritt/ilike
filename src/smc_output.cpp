@@ -138,6 +138,9 @@ void SMCOutput::make_copy(const SMCOutput &another)
   this->pending = another.pending;
   this->estimate_complete = another.estimate_complete;
   this->drawn_chunk_size = another.drawn_chunk_size;
+  this->drawn_run_seed = another.drawn_run_seed;
+  this->drawn_run_seeds_used = another.drawn_run_seeds_used;
+  this->drawn_run_seed_known = another.drawn_run_seed_known;
   this->cn_normals = another.cn_normals;
   this->cn_resampling = another.cn_resampling;
   this->cn_move_pending = another.cn_move_pending;
@@ -195,6 +198,7 @@ void SMCOutput::simulate(const Parameters &given_parameters)
   Parameters visible_storage;
   const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
   this->estimate_complete = false;
+  this->drawn_run_seed_known = false;
   this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->simulate_smc(this, parameters);
   this->end_draw(this->estimator->get_seed_pointer());
@@ -206,6 +210,9 @@ void SMCOutput::simulate_when_needed(const Parameters &given_parameters)
 {
   Parameters visible_storage;
   const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
+  // (C2, C4) a new draw to come: not a finished estimate
+  this->estimate_complete = false;
+  this->drawn_run_seed_known = false;
   if (this->estimator->crank_nicolson_sd > 0.0)
   {
     // (C307) a new u, unless carry_over_from gives the current one
@@ -220,7 +227,11 @@ void SMCOutput::simulate_when_needed(const Parameters &given_parameters)
     this->pending = true;
     return;
   }
+  this->estimate_complete = false;
+  this->drawn_run_seed_known = false;
+  this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->simulate_smc(this, parameters);
+  this->end_draw(this->estimator->get_seed_pointer());
 }
 
 bool SMCOutput::weighted_mean_sign(double &mean_sign) const
@@ -314,6 +325,7 @@ void SMCOutput::run_if_pending(const Parameters &given_parameters)
     return;
   this->pending = false;
   this->estimate_complete = false;
+  this->drawn_run_seed_known = false;
   this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->simulate_smc(this, parameters);
   this->end_draw(this->estimator->get_seed_pointer());
@@ -328,6 +340,7 @@ double SMCOutput::evaluate_with_threshold(const Parameters &given_parameters, do
     return this->evaluate(parameters);
   this->pending = false;
   this->estimate_complete = false;
+  this->drawn_run_seed_known = false;
   this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   const double value = this->estimator->run_with_threshold(this, parameters, threshold, below);
   this->end_draw(this->estimator->get_seed_pointer());
@@ -336,7 +349,7 @@ double SMCOutput::evaluate_with_threshold(const Parameters &given_parameters, do
 
 void SMCOutput::evaluate_smcfixed_part(const Parameters &given_parameters)
 {
-  if (this->estimate_complete)
+  if (this->estimate_complete && !this->pending)
     return;
   Parameters visible_storage;
   const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
@@ -353,7 +366,7 @@ void SMCOutput::evaluate_smcfixed_part(const Parameters &given_parameters)
 
 void SMCOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &given_parameters)
 {
-  if (this->estimate_complete)
+  if (this->estimate_complete && !this->pending)
     return;
   Parameters visible_storage;
   const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
@@ -805,28 +818,35 @@ void SMCOutput::write_compact_nested(const std::string &dir_name)
     }
   }
   HighFive::File &hf = *this->estimator->h5_file;
-  h5_append_double(hf, "log_likelihood", this->log_likelihood);
-  h5_append_double(hf, "time", this->times.empty() ? 0.0 : this->times.back());
+  // (C367) the appends held in the estimator's buffer and written in blocks
+  // (each h5_append_* opens, extends and closes its dataset, flushing a chunk:
+  // most of a PMMH run with a kept path went there); groups and strings are
+  // made at once, as before
+  H5AppendBuffer &buffer = this->estimator->h5_buffer;
+  buffer.value("log_likelihood", this->log_likelihood);
+  buffer.value("time", this->times.empty() ? 0.0 : this->times.back());
   for (auto &generation : this->compact_generations)
   {
     std::string group = "iteration/" + std::to_string(generation.iteration + 1);
     HighFive::Group grp = h5_ensure_group(hf, group);
-    h5_append_rows(hf, group + "/vector_points", generation.points_transposed.memptr(),
-                   generation.points_transposed.n_cols, generation.points_transposed.n_rows);
-    h5_append_doubles(hf, group + "/unnormalised_log_weights",
-                      std::vector<double>(generation.unnormalised_log_weights.begin(), generation.unnormalised_log_weights.end()));
-    h5_append_doubles(hf, group + "/normalised_log_weights",
-                      std::vector<double>(generation.normalised_log_weights.begin(), generation.normalised_log_weights.end()));
+    buffer.rows(group + "/vector_points", generation.points_transposed.memptr(),
+                generation.points_transposed.n_cols, generation.points_transposed.n_rows);
+    buffer.doubles(group + "/unnormalised_log_weights", generation.unnormalised_log_weights.memptr(), generation.unnormalised_log_weights.n_elem);
+    buffer.doubles(group + "/normalised_log_weights", generation.normalised_log_weights.memptr(), generation.normalised_log_weights.n_elem);
     if (!generation.ancestors.empty())
-      h5_append_doubles(hf, group + "/ancestor_index",
-                        std::vector<double>(generation.ancestors.begin(), generation.ancestors.end()));
-    h5_append_doubles(hf, group + "/output_lengths", generation.output_lengths);
-    h5_append_double(hf, group + "/incremental_log_likelihood", generation.incremental_log_likelihood);
-    h5_append_double(hf, group + "/ess", generation.ess);
-    h5_append_int(hf, group + "/resampled", generation.resampled);
+    {
+      std::vector<double> ancestors(generation.ancestors.begin(), generation.ancestors.end());
+      buffer.doubles(group + "/ancestor_index", ancestors.data(), ancestors.size());
+    }
+    buffer.doubles(group + "/output_lengths", generation.output_lengths.data(), generation.output_lengths.size());
+    buffer.value(group + "/incremental_log_likelihood", generation.incremental_log_likelihood);
+    buffer.value(group + "/ess", generation.ess);
+    buffer.integer(group + "/resampled", generation.resampled);
     if (!grp.exist("schedule_parameters"))
       h5_write_string(grp, "schedule_parameters", generation.schedule_parameters);
   }
+  if (buffer.full())
+    buffer.flush(hf);
 }
 
 void SMCOutput::write_to_file(const std::string &dir_name,
@@ -839,6 +859,8 @@ void SMCOutput::write_to_file(const std::string &dir_name,
       this->write_compact_nested(dir_name);
     return;
   }
+  // (C367) appends held from compact runs written before this run's
+  this->estimator->flush_h5_buffer();
 
   // An output set to store no iterations (e.g. the importance sampler inside
   // an ABC likelihood, built without store_output) writes nothing. (Such an
@@ -1139,7 +1161,9 @@ void SMCOutput::write_to_file(const std::string &dir_name,
 
 void SMCOutput::close_ofstreams()
 {
-  // HDF5 file stays open across iterations; reset at algorithm end.
+  // HDF5 file stays open across iterations; reset at algorithm end (the
+  // appends still held written first, C367).
+  this->estimator->flush_h5_buffer();
   this->estimator->h5_file.reset();
   
   for (auto i = this->all_particles.begin();

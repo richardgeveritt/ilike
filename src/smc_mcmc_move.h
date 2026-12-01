@@ -257,6 +257,9 @@ protected:
   void finish_adaptive_moves(Particles* next_particles);
 
   bool follows_caller_target = false;
+public:
+  bool follows_caller() const { return this->follows_caller_target; } // (C3)
+protected:
   std::string followed_variable;
   std::vector<double> followed_targets; // the caller's targets so far
   double followed_target(const Parameters &conditioned_on_parameters) const;

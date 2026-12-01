@@ -156,6 +156,9 @@ protected:
   void correlated_resample(SMCOutput* current_state);
   std::vector<std::string> correlated_state; // (the variables that differ between the particles, found at a run's first resampling)
   bool follows_caller_target = false;
+public:
+  bool follows_caller() const { return this->follows_caller_target; } // (C3)
+protected:
   std::string followed_variable;
   bool followed_anneal = false; // (F1: shares of an observation allowed)
   double exchange_below = -1.0; // (F2: no exchange when negative)

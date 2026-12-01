@@ -1,8 +1,13 @@
 #include <cmath>
 #include "annealed_latent_step.h"
+#include "estimate_replay.h"
 #include "particle.h"
 #include "index.h"
 #include "factor_variables.h"
+#include "vector_factor_variables.h"
+#include "vector_factors.h"
+#include "likelihood_estimator.h"
+#include "likelihood_estimator_output.h"
 #include "mcmc.h"
 
 namespace ilike
@@ -72,22 +77,66 @@ double AnnealedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
   if (cached == -arma::datum::inf)
     return -arma::datum::inf;
   double log_ratio = 0.0;
+  // (C368, dev/algorithms/conditional-smc.md C4 case B) the estimates the
+  // move's factors include (they read the moved variables): drawn again from
+  // their own seeds at each new value (common random numbers), so that each
+  // ratio is Zhat(theta_{k+1}, u, s)/Zhat(theta_k, u, s) with the same s
+  std::vector<size_t> redrawn;
+  VectorFactorVariables* annealed_variables = dynamic_cast<VectorFactorVariables*>(annealed.factor_variables.get());
   if (this->annealing.bridges == 0)
   {
+    // (no bridges: r = q-ratio x gamma_1(x_0)/gamma_0(x_0), the estimate at
+    // theta' from the chain's own seed)
+    const VectorFactors* factors = (annealed_variables != NULL) ? dynamic_cast<const VectorFactors*>(annealed_variables->get_factors()) : NULL;
+    bool any = false;
+    if (factors != NULL)
+      for (auto i = index->begin(); i != index->end(); ++i)
+        if ((factors->get_likelihood_estimator(*i) != NULL) && factors->get_likelihood_estimator(*i)->is_estimate())
+          any = true;
+    if (any)
+    {
+      for (size_t f : estimated_factors_of(current, "annealed(…)"))
+        for (auto i = index->begin(); i != index->end(); ++i)
+          if (*i == f)
+            redrawn.push_back(f);
+      for (size_t f : redrawn)
+        if (annealed_variables->get_output(f) != NULL)
+          annealed_variables->get_output(f)->redraw_at_known = false;
+      annealed_variables->set_redraw(redrawn, names, "annealed(…)");
+      annealed.evaluate_likelihoods(index); // (records theta for each; a drawn estimate keeps its value)
+    }
     for (const std::string &name : names)
       annealed.parameters.overwrite_variable(name, end[name]);
   }
   else
   {
-    // (A2) not with an estimated factor among those that read theta (U8 replaces this)
-    this->annealing.refuse_estimates(current, index, "annealed");
+    // (dev/algorithms/conditional-smc.md C4, case A) factors that are
+    // estimates and do not read theta: along the path each is a fixed factor
+    // of the state's other variables and its random numbers, so the path's
+    // first point takes the chain's estimates and the new state takes the
+    // path's last point's (drawn again from their seeds), the kernel's moves
+    // being pseudo-marginal; an estimate reading theta (case B) is refused
+    const std::vector<size_t> estimated = estimated_factors_of(current, "annealed(…, bridges = K)");
+    // (C368, case B) those that read the moved variables (the move's factors)
+    // are drawn again from their own seeds at each bridge; those that do not
+    // (case A) are fixed factors of the kernel's variables along the path
+    for (size_t f : estimated)
+      for (auto i = index->begin(); i != index->end(); ++i)
+        if (*i == f)
+          redrawn.push_back(f);
     // the path: the general engine with one particle from the current state
-    log_ratio = this->annealing.path->single_state(rng, annealed.parameters, names, start, end, current.tuning);
+    Particle end_particle;
+    log_ratio = estimated.empty()
+      ? this->annealing.path->single_state(rng, annealed.parameters, names, start, end, current.tuning)
+      : this->annealing.path->single_state(rng, annealed.parameters, names, start, end, current.tuning, &current, estimated, &end_particle, redrawn);
     if (std::isnan(log_ratio) || (log_ratio == -arma::datum::inf))
       return -arma::datum::inf;
     // (the outputs carried over from the current particle's: the state changed)
     if ((annealed.factor_variables != NULL) && (current.factor_variables != NULL))
       annealed.factor_variables->redo_carry_over(current.factor_variables.get(), annealed.parameters, this->annealing.state_index.get());
+    // (C4) the new state's estimates: the path's last point's
+    for (size_t f : estimated)
+      replay_factor(annealed, end_particle, f, "annealed(…, bridges = K)");
   }
   // (cached transforms and gradients belong to the old state: made again for
   // the new one, as a new particle's are)
@@ -107,6 +156,8 @@ double AnnealedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
     return -arma::datum::inf;
   if (this->annealing.bridges == 0)
     log_ratio = now - cached;
+  if (!redrawn.empty() && (this->annealing.bridges == 0))
+    annealed_variables->set_redraw(std::vector<size_t>(), std::vector<std::string>(), ""); // (the chain's particle: not redrawn by other moves)
   proposed = std::move(annealed);
   return log_ratio;
 }

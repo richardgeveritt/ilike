@@ -731,6 +731,7 @@ SMCMCMCMove *get_smc_mcmc_move(
         proposal_is_evaluated_in, true, true, false, false, parallel_in,
         grain_size_in, "");
   }
+  apply_resampling_scheme(alg, model, "SMC");
   delete full_index; // MCMC moves keep their own copies of it
   if (follows)
     alg->set_follows_caller_target(nested->variables[0]);
@@ -1548,6 +1549,7 @@ ParticleFilter *get_particle_filter(
         proposal_is_evaluated_in, transition_proposal_is_evaluated_in,
         smcfixed_flag, true, false, parallel_in, grain_size_in, "");
   }
+  apply_resampling_scheme(filter, model, "particle filter");
   // (dev/algorithms/conditional-smc.md CS2) the factors evaluated only at
   // the first time: the state's prior (every factor but the measurements)
   std::vector<size_t> prior_factors;

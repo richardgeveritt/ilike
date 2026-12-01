@@ -38,6 +38,8 @@ void LikelihoodEstimatorOutput::make_copy(const LikelihoodEstimatorOutput &anoth
   this->drawn_seed = another.drawn_seed;
   this->drawn_seeds_used = another.drawn_seeds_used;
   this->drawn_seed_known = another.drawn_seed_known;
+  this->redraw_at = another.redraw_at;
+  this->redraw_at_known = another.redraw_at_known;
 }
 
 double LikelihoodEstimatorOutput::evaluate(const Parameters &parameters)

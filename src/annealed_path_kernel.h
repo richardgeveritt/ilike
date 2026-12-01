@@ -40,6 +40,14 @@ struct AnnealedPathKernel
   AnnealedPathKernel& operator=(const AnnealedPathKernel &another);
 
   bool runs() const { return (this->bridges > 0) && this->path; }
+  // (C366) the paths' resampling scheme
+  void set_resampling_scheme(ResamplingScheme scheme)
+  {
+    if (this->path)
+      this->path->set_resampling_scheme(scheme);
+    if (this->reverse_path)
+      this->reverse_path->set_resampling_scheme(scheme);
+  }
   // the kernel's moves from the cycle's (MCMC::link_kernel)
   void link_kernel(const std::vector<const MCMC*> &cycle, const std::string &function) const;
   // (A2) refused: an estimated factor in index (each bridge would draw a new

@@ -133,3 +133,41 @@ test_that("conditional_is and averaged with another statement reading u, and an 
   expect_lt(max(abs(o$m - exact$m[2:4])), 0.05)
   expect_lt(max(abs(o$s - exact$s[2:4])), 0.03)
 })
+
+# (dev/algorithms/conditional-smc.md C4) a factor reading u that is an
+# estimate (an importance sampler over z, z ~ N(u, 1), y = 0.9 ~
+# abc_uniform(z, 0.5)): by = block, each candidate gets its own estimate (new
+# random numbers at its value), the current u keeps the chain's, and the
+# chosen candidate keeps its own (conditional importance sampling on (u, v)).
+# A fresh estimate for the chosen candidate instead gave u's variance 4% low
+# with one importance point. A current estimate of zero no longer holds the
+# chain: the candidates are then weighted by their own values.
+cis_estimated = function(move, iterations, points = 3)
+  c("ilike 1.0", "data { y = 0.9 }", "model {", "  theta ~ norm(0, 1)", "  u ~ norm(theta, 1)",
+    paste0("  integrate z with is(points = ", points, ")"), "  z ~ norm(u, 1)", "  y ~ abc_uniform(z, 0.5)", "}",
+    "algorithm mcmc {", paste0("  move a = ", move), paste0("  termination = iterations(", iterations, ")"), "}")
+
+test_that("conditional_is with an estimated factor: by = element refused", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "cis_output"), recursive = TRUE), add = TRUE)
+  initial = list(list(theta = 0.5, u = matrix(0.9, 1, 1)))
+  writeLines(cis_estimated("conditional_is(u, points = 5, by = element)", 5), f)
+  expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "cis_output", seed = 1, initial_values = initial),
+               "is an estimate, which reads all of u", fixed = TRUE)
+})
+
+test_that("conditional_is by block with an estimated factor has the exact posterior", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "cis_output"), recursive = TRUE), add = TRUE)
+  y = 0.9; eps = 0.5
+  g = seq(-6, 8, length.out = 2001)
+  p = dnorm(g, 0.5, 1)*(pnorm(y + eps - g) - pnorm(y - eps - g)); p = p/sum(p)
+  writeLines(cis_estimated("conditional_is(u, points = 10)", 30000), f)
+  # (seed 6 starts from an estimate of zero)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "cis_output", seed = 6,
+              initial_values = list(list(theta = 0.5, u = matrix(0.9, 1, 1))))
+  o = ilike::load_mcmc_output("cis_output")
+  u = o$Value[(o$ParameterName == "u") & (o$Iteration > 500)]
+  expect_equal(c(mean(u), var(u)), c(sum(p*g), sum(p*g^2) - sum(p*g)^2), tolerance = 0.03)
+})

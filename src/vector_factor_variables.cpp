@@ -1,5 +1,7 @@
 #include <algorithm>
 #include "vector_factor_variables.h"
+#include "estimate_replay.h"
+#include "annealed_likelihood_estimator_output.h"
 #include "likelihood_estimator_output.h"
 #include "index.h"
 #include "particle.h"
@@ -147,6 +149,9 @@ void VectorFactorVariables::make_copy(const VectorFactorVariables &another)
       this->likelihood_estimator_outputs.emplace_back(nullptr);
   }
   this->vector_factors = another.vector_factors;
+  this->redraw_factors = another.redraw_factors;
+  this->redraw_variables = another.redraw_variables;
+  this->redraw_who = another.redraw_who;
 }
 
 void VectorFactorVariables::evaluate_smcfixed_part_of_likelihoods(const Index* index)
@@ -272,6 +277,64 @@ double VectorFactorVariables::get_cached_likelihoods(const Index* index) const
   return result;
 }
 
+// (C368) the estimate of factor f drawn again from its own seed when the
+// variables it is redrawn for have changed since it was drawn or last
+// evaluated (an annealed path's reweighting from one bridge to the next);
+// the first evaluation of an output records them
+void VectorFactorVariables::redraw_if_moved(size_t factor) const
+{
+  if (this->redraw_factors.empty() ||
+      (std::find(this->redraw_factors.begin(), this->redraw_factors.end(), factor) == this->redraw_factors.end()))
+    return;
+  LikelihoodEstimatorOutput* current = this->likelihood_estimator_outputs[factor].get();
+  if (current == NULL)
+    return;
+  const Parameters &parameters = this->particle->parameters;
+  std::vector<arma::mat> now;
+  now.reserve(this->redraw_variables.size());
+  for (const std::string &name : this->redraw_variables)
+    now.push_back(parameters[name]);
+  if (!current->redraw_at_known)
+  {
+    current->redraw_at = now;
+    current->redraw_at_known = true;
+    return;
+  }
+  bool same = (current->redraw_at.size() == now.size());
+  for (size_t j = 0; same && (j < now.size()); ++j)
+    same = (arma::size(now[j]) == arma::size(current->redraw_at[j])) && arma::approx_equal(now[j], current->redraw_at[j], "absdiff", 0.0);
+  if (same)
+    return;
+  if (this->vector_factors == NULL)
+    Rcpp::stop(this->redraw_who + ": the model's factors are needed as a list.");
+  LikelihoodEstimator* outer = this->vector_factors->get_likelihood_estimator(factor);
+  LikelihoodEstimator* inner = estimator_of(outer);
+  const LikelihoodEstimatorOutput* original = estimate_of(current);
+  if (original == NULL)
+    Rcpp::stop(this->redraw_who + ": factor " + std::to_string(factor + 1) + " has no estimate to draw again.");
+  LikelihoodEstimatorOutput* redrawn = redraw_estimate(inner, parameters, *original, this->redraw_who, factor);
+  VectorFactorVariables* self = const_cast<VectorFactorVariables*>(this);
+  if (outer != inner)
+  {
+    AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(current);
+    if (annealed == NULL)
+    {
+      delete redrawn;
+      Rcpp::stop(this->redraw_who + ": factor " + std::to_string(factor + 1) + "'s output is not of its annealed estimator.");
+    }
+    annealed->set_inner_output(redrawn);
+    annealed->reweight_from_inner(parameters);
+    annealed->redraw_at = now;
+    annealed->redraw_at_known = true;
+  }
+  else
+  {
+    redrawn->redraw_at = now;
+    redrawn->redraw_at_known = true;
+    self->likelihood_estimator_outputs[factor].reset(redrawn);
+  }
+}
+
 double VectorFactorVariables::evaluate_likelihoods(const Index* index) const
 {
   double result = 0.0;
@@ -281,6 +344,7 @@ double VectorFactorVariables::evaluate_likelihoods(const Index* index) const
   {
     if (this->likelihood_estimator_outputs[*i]!=NULL)
     {
+      this->redraw_if_moved(*i);
       result = result + this->likelihood_estimator_outputs[*i]->evaluate(this->particle->parameters);
     }
   }
@@ -308,6 +372,8 @@ double VectorFactorVariables::evaluate_likelihoods_with_threshold(const Index* i
   std::vector<LikelihoodEstimatorOutput*> pending;
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
+    if (this->likelihood_estimator_outputs[*i] != NULL)
+      this->redraw_if_moved(*i);
     LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
     if (output == NULL)
       continue;

@@ -522,10 +522,19 @@ size_t Particles::size() const
   return(this->particles.size());
 }
 
-void Particles::resample()
+void Particles::resample(ResamplingScheme scheme)
 {
-  this->ancestor_variables = stratified_resample(this->normalised_log_weights,
-                                                 this->resampling_variables);
+  // (stratified: the original routine, so its runs are unchanged to the bit)
+  if (scheme == ResamplingScheme::stratified)
+  {
+    this->ancestor_variables = stratified_resample(this->normalised_log_weights,
+                                                   this->resampling_variables);
+    return;
+  }
+  // (C366) the other schemes from the same uniforms
+  arma::colvec W = arma::exp(this->normalised_log_weights - log_sum_exp(this->normalised_log_weights));
+  W = W/arma::accu(W);
+  this->ancestor_variables = resample_ancestors(scheme, W, this->resampling_variables, W.n_elem);
 }
 
 arma::rowvec Particles::get_output_lengths() const

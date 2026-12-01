@@ -1,7 +1,10 @@
+#include "vector_factors.h"
+#include <cstdlib>
 #include "latent_candidates.h"
 #include "smc.h"
 #include "vector_factor_variables.h"
 #include "parameter_particle_simulator.h"
+#include "estimate_replay.h"
 #include "likelihood_estimator_output.h"
 #include "particle_filter.h"
 #include "progress_reporter.h"
@@ -133,6 +136,15 @@ MoveOutput* SMC::move_reusing(RandomNumberGenerator &rng,
 
 SMC::~SMC()
 {
+  // (C367) appends still held (e.g. a run stopped by an interrupt before its
+  // output was closed): written, not lost
+  try
+  {
+    this->flush_h5_buffer();
+  }
+  catch (...)
+  {
+  }
   
   this->the_worker.reset();
   
@@ -158,6 +170,7 @@ void SMC::operator=(const SMC &another)
 
 void SMC::make_copy(const SMC &another)
 {
+  this->factors_separated = false;
   this->write_factor_output = another.write_factor_output;
   this->crank_nicolson_sd = another.crank_nicolson_sd;
   this->outputs_written = another.outputs_written;
@@ -188,6 +201,11 @@ void SMC::make_copy(const SMC &another)
   // freed memory
   if (ParameterParticleSimulator* simulator = dynamic_cast<ParameterParticleSimulator*>(this->particle_simulator.get()))
     simulator->repoint_proposal_parameters(&another.algorithm_parameters, &this->algorithm_parameters);
+  // (C363) the copied factors drew from another's own generator and counter
+  // when another had separated them (pointers into another, which may be
+  // gone): the copy's run generator until its setup separates them again
+  if (another.factors_separated && (this->factors != NULL))
+    this->factors->redirect_random_numbers(this->rng, this->seed);
 
   this->sequencer = another.sequencer;
   // B29: the copy's worker and sequencer work for the copy, and its schedule
@@ -204,6 +222,8 @@ void SMC::make_copy(const SMC &another)
   this->reference = another.reference;
   this->hidden_variables = another.hidden_variables;
   this->ancestor_sampling = another.ancestor_sampling;
+  this->resampling_scheme = another.resampling_scheme;
+  this->resampling_scheme_given = another.resampling_scheme_given;
   this->lag_proposed = another.lag_proposed;
   this->proposal_is_evaluated = another.proposal_is_evaluated;
   this->proposed_particles_inputted = another.proposed_particles_inputted;
@@ -278,11 +298,13 @@ SMCOutput* SMC::initialise_smc()
 
 void SMC::setup()
 {
+  this->separate_factor_random_numbers(); // (C363)
   this->setup_variables();
 }
 
 void SMC::setup(const Parameters &parameters)
 {
+  this->separate_factor_random_numbers(); // (C363)
   this->setup_variables(parameters);
 }
 
@@ -835,10 +857,63 @@ void SMC::set_initial_particles(const std::vector<Parameters> &points, bool from
 // from_first_target, each one's value at the first target (the schedule's
 // first point) is its previous target, so the first incremental weight is
 // the ratio of the next target to the first. They are used once.
+void SMC::separate_factor_random_numbers()
+{
+  this->factors_separated = false;
+  const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+  if ((vector_factors == NULL) || (this->rng == NULL) || (this->seed == NULL))
+    return;
+  bool estimated = false;
+  for (size_t f = 0; (f < vector_factors->number_of_likelihood_estimators()) && !estimated; ++f)
+  {
+    const LikelihoodEstimator* estimator = vector_factors->get_likelihood_estimator(f);
+    estimated = (estimator != NULL) && estimator->is_estimate();
+  }
+  if (!estimated)
+    return;
+  // (a counter far from the run's: splitmix64 of the run's current value)
+  size_t z = *this->seed + size_t(0x9E3779B97F4A7C15ULL);
+  z = (z ^ (z >> 30))*size_t(0xBF58476D1CE4E5B9ULL);
+  z = (z ^ (z >> 27))*size_t(0x94D049BB133111EBULL);
+  this->separate_factor_seed = z ^ (z >> 31);
+  this->separate_factor_rng = *this->rng;
+  this->separate_factor_rng.seed(this->separate_factor_seed);
+  this->factors->redirect_random_numbers(&this->separate_factor_rng, &this->separate_factor_seed);
+  this->factors_separated = true;
+}
+
+RandomNumberGenerator* SMC::factor_rng_pointer()
+{
+  return this->factors_separated ? &this->separate_factor_rng : this->rng;
+}
+
+size_t* SMC::factor_seed_pointer()
+{
+  return this->factors_separated ? &this->separate_factor_seed : this->seed;
+}
+
 void SMC::finish_initial_particles(Particles &particles)
 {
   if (!this->initial_particles_once)
     return;
+  // (C368) redraw mode for the estimates reading a path's variables
+  if (!this->redraw_factors.empty())
+    for (size_t i = 0; i < particles.size(); ++i)
+    {
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[i]->back().factor_variables.get());
+      if (variables == NULL)
+        Rcpp::stop("annealed(…): the path's particles need the model's factors as a list.");
+      variables->set_redraw(this->redraw_factors, this->redraw_variables, "annealed(…, bridges = K)");
+    }
+  // (C4) the first point's estimates: the source's (the chain's), drawn
+  // again here from their seeds, before anything weighs the point
+  if ((this->initial_estimates_source != NULL) && !this->initial_estimated_factors.empty())
+  {
+    if (particles.is_flat() || (particles.size() == 0))
+      Rcpp::stop("A run with estimates carried into its first point needs its particles kept individually.");
+    for (size_t f : this->initial_estimated_factors)
+      replay_factor(particles[0]->back(), *this->initial_estimates_source, f, "annealed");
+  }
   if (this->initial_from_first_target)
   {
     const Index* index = this->get_weighting_index();
@@ -883,6 +958,26 @@ void SMC::complete_first_generation(Particles &generation)
   }
 }
 
+// (C365) The resampling variables of a first generation given by
+// set_initial_particles. SMCWorker::simulate draws them for a simulated
+// generation; given points are set up without it, so they held zeros and the
+// first resampling was systematic with offset 0 (deterministic, not
+// unbiased). They are drawn here from a stream of their own, seeded from the
+// second term of the splitmix64 sequence at the run's current seed (the first,
+// + one golden-ratio step, is C363's factor generator), without advancing the
+// seed counter: runs that never read them draw exactly the numbers they did.
+static void draw_given_resampling_variables(Particles &particles, const RandomNumberGenerator* rng, const size_t* seed)
+{
+  if ((rng == NULL) || (seed == NULL))
+    return;
+  size_t z = *seed + 2*size_t(0x9E3779B97F4A7C15ULL);
+  z = (z ^ (z >> 30))*size_t(0xBF58476D1CE4E5B9ULL);
+  z = (z ^ (z >> 27))*size_t(0x94D049BB133111EBULL);
+  RandomNumberGenerator stream(*rng);
+  stream.seed(z ^ (z >> 31));
+  particles.simulate_resampling_variables(stream);
+}
+
 void SMC::simulate_proposal(SMCOutput* current_state)
 {
   // Simulate from proposal.
@@ -903,6 +998,7 @@ void SMC::simulate_proposal(SMCOutput* current_state)
                           &this->proposals_to_transform_for,
                           &this->proposals_to_find_gradient_for,
                           this->sequencer.schedule_parameters);
+    draw_given_resampling_variables(*next_particles, this->rng, this->seed);
     this->run_started_from_first_target = this->initial_from_first_target;
     this->complete_first_generation(*next_particles);
     this->finish_initial_particles(*next_particles);
@@ -952,6 +1048,7 @@ void SMC::simulate_proposal(SMCOutput* current_state,
                           &this->proposals_to_find_gradient_for,
                           conditioned_on_parameters,
                           this->sequencer.schedule_parameters);
+    draw_given_resampling_variables(*next_particles, this->rng, this->seed);
     this->run_started_from_first_target = this->initial_from_first_target;
     this->complete_first_generation(*next_particles);
     this->finish_initial_particles(*next_particles);
@@ -964,6 +1061,8 @@ void SMC::resample(SMCOutput* current_state)
 {
   if (this->crank_nicolson_sd > 0.0)
   {
+    if (this->resampling_scheme_given)
+      Rcpp::stop("correlated = crank_nicolson(…): its resampling is systematic on sorted particles, so resampling_scheme cannot be chosen.");
     this->correlated_resample(current_state);
     return;
   }
@@ -977,7 +1076,7 @@ void SMC::resample(SMCOutput* current_state)
     if (!this->reference.empty())
       this->conditional_resample(*current_particles_iterator, current_state->number_of_smc_iterations() - 1);
     else
-      current_particles_iterator->resample();
+      current_particles_iterator->resample(this->resampling_scheme);
   }
   else
   {
@@ -985,22 +1084,32 @@ void SMC::resample(SMCOutput* current_state)
   }
 }
 
-// (CS2) conditional multinomial resampling: particle 0 keeps its own
-// ancestor (the reference path continues), the others are drawn by the weights
+// (CS2, C366) conditional resampling: particle 0 keeps its own ancestor (the
+// reference path continues), the others are drawn by the run's scheme given
+// that (Chopin & Singh 2015)
+ResamplingScheme SMC::conditional_scheme() const
+{
+  // (CS5) ancestor sampling redraws particle 0's ancestor from its conditional
+  // given the others, which is weight times transition only when the others
+  // were drawn independently of it: multinomial
+  if (this->ancestor_sampling)
+  {
+    if (this->resampling_scheme_given && (this->resampling_scheme != ResamplingScheme::multinomial))
+      Rcpp::stop("conditional_smc(…, path = ancestor_sampling): ancestor sampling needs resampling_scheme = multinomial (it redraws the "
+                 "reference's ancestor given the others, which is valid only when they were drawn independently); "
+                 "resampling_scheme = " + resampling_scheme_name(this->resampling_scheme) + " was given.");
+    return ResamplingScheme::multinomial;
+  }
+  return this->resampling_scheme;
+}
+
 void SMC::conditional_resample(Particles &generation, size_t g)
 {
   const size_t N = generation.size();
   arma::colvec w = arma::exp(generation.normalised_log_weights - generation.normalised_log_weights.max());
-  arma::colvec cumulative = arma::cumsum(w / arma::accu(w));
-  generation.ancestor_variables.assign(N, 0);
-  for (size_t i = 1; i < N; ++i)
-  {
-    double u = runif(*this->rng);
-    size_t k = 0;
-    while ((k + 1 < N) && (u >= cumulative[k]))
-      ++k;
-    generation.ancestor_variables[i] = k;
-  }
+  // (C366) the run's scheme, conditional on particle 0 keeping ancestor 0
+  // (resampling_scheme.cpp; multinomial draws exactly as before)
+  conditional_resample_ancestors(this->conditional_scheme(), w / arma::accu(w), *this->rng, generation.ancestor_variables);
   // (CS5) ancestor sampling: particle 0's ancestor drawn with probability
   // proportional to w_g^j p(x_{g+1}^ref | x_g^j) (Lindsten, Jordan & Schön
   // 2014), the reference's next state put in a copy of particle 0's variables

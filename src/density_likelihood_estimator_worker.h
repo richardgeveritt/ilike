@@ -31,6 +31,8 @@ public:
   virtual std::vector<Parameters> get_points() const=0;
   size_t get_number_of_points() const;
   RandomNumberGenerator* get_rng();
+  // (C2, bug found 2026-11-30) a copied estimator's worker works for the copy
+  void set_dle(DensityLikelihoodEstimator* the_dle_in) { this->the_dle = the_dle_in; }
   size_t get_seed() const;
   void set_seed(size_t seed_in);
   

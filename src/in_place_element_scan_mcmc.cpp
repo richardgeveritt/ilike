@@ -1,5 +1,6 @@
 #include <cmath>
 #include "in_place_element_scan_mcmc.h"
+#include "zero_target.h"
 #include "esjd_adaptor.h"
 #include "index.h"
 #include "particle.h"
@@ -432,8 +433,9 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       // independent proposal q = N(mean, sd^2): ratio pi(new) q(old) / (pi(old) q(new))
       double log_q_old = -0.5*(old_value - mean)*(old_value - mean)/(sd*sd);
       double log_q_new = -0.5*(proposed - mean)*(proposed - mean)/(sd*sd);
-      bool accept = (numerator != -arma::datum::inf) && (denominator != -arma::datum::inf) &&
-                    (log_u < numerator - denominator + log_q_old - log_q_new);
+      bool accept = leaves_zero_target(numerator, denominator) || // (C364)
+                    ((numerator != -arma::datum::inf) && (denominator != -arma::datum::inf) &&
+                     (log_u < numerator - denominator + log_q_old - log_q_new));
       if (accept)
       {
         for (LikelihoodEstimatorOutput* plate : changed_plates)
@@ -590,12 +592,13 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         factor_variables->get_output(r.first)->evaluate(particle.parameters);
     double numerator = particle.get_cached_likelihoods(move_index);
 
-    bool accept = (numerator != -arma::datum::inf) && (denominator != -arma::datum::inf) &&
-                  (log_u < numerator - denominator);
+    bool accept = leaves_zero_target(numerator, denominator) || // (C364)
+                  ((numerator != -arma::datum::inf) && (denominator != -arma::datum::inf) &&
+                   (log_u < numerator - denominator));
     if (tuned_row != NULL)
     {
       // the expected squared jump of this step, alpha (y - x)^2 M_kk
-      double alpha = 0.0;
+      double alpha = leaves_zero_target(numerator, denominator) ? 1.0 : 0.0;
       if ((numerator != -arma::datum::inf) && (denominator != -arma::datum::inf))
       {
         double log_ratio = numerator - denominator;

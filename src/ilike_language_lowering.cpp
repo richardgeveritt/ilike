@@ -6958,7 +6958,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // resampling make the inner algorithm, as in an algorithm section
     const std::string method = integration.method["function"].as_string();
     const bool smc = (method == "smc") || (method == "rare_event_abc");
-    static const std::set<std::string> algorithm_keys = {"move", "sequence", "termination", "target", "resampling"};
+    static const std::set<std::string> algorithm_keys = {"move", "sequence", "termination", "target", "resampling", "resampling_scheme"};
     const RecipeValue &arguments = integration.method["arguments"];
     std::vector<std::string> keys = arguments.names();
     RecipeValue parameters = RecipeValue::list();
@@ -9895,7 +9895,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     if (!sequence_variable.empty())
       for (const ModelStatement &st : this->model_statements)
       {
-        if ((st.variable == x) || st.observed || (st.op != "~"))
+        // (a variable integrated out belongs to its integrated factor, which
+        // the sequence may change: not part of the prior kept whole; C3)
+        if ((st.variable == x) || st.observed || (st.op != "~") || this->integrated_variables.count(st.variable))
           continue;
         std::set<std::string> found;
         this->read_parameters(st.value, found);
@@ -9940,6 +9942,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         this->error(arguments.named["sweeps"], who + ": with waste_free each state of a chain is one iteration of the kernel; leave sweeps out.");
       settings.push_back(RecipeValue(number(0)), "waste_free");
     }
+    if (arguments.has("resampling_scheme"))
+    {
+      const std::string scheme = this->resampling_scheme_argument(arguments.named["resampling_scheme"], who);
+      if (arguments.has("waste_free") && (scheme != "multinomial"))
+        this->error(arguments.named["resampling_scheme"], who + ": with waste_free the other chains' ancestors are drawn multinomially "
+                                                          "(resampling_scheme = " + scheme + " is not available with it).");
+      settings.push_back(RecipeValue(scheme), "resampling_scheme");
+    }
     if (!sequence_variable.empty())
     {
       settings.push_back(RecipeValue(sequence_variable), "sequence_variable");
@@ -9968,10 +9978,20 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     return move;
   }
 
+  // (C366) resampling_scheme = multinomial | stratified | systematic | residual
+  std::string resampling_scheme_argument(const RecipeValue &value, const std::string &who)
+  {
+    const std::string text = ((kind_of(value) == "name") && value["namespace"].as_string().empty()) ? value["name"].as_string()
+                           : ((kind_of(value) == "string") ? value["value"].as_string() : std::string());
+    if ((text != "multinomial") && (text != "stratified") && (text != "systematic") && (text != "residual"))
+      this->error(value, who + ": resampling_scheme = multinomial, stratified (the default), systematic or residual.");
+    return text;
+  }
+
   Move lower_conditional_smc(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"variable", "particles", "path", "bridges", "kernel", "sweeps", "sequence", "waste_free"}, 1);
+    this->allow_only(call, arguments, {"variable", "particles", "path", "bridges", "kernel", "sweeps", "sequence", "waste_free", "resampling_scheme"}, 1);
     RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
     if (variable.is_null() || (((kind_of(variable) != "name") || !variable["namespace"].as_string().empty()) && (kind_of(variable) != "vector")))
@@ -10075,6 +10095,15 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     settings.push_back(RecipeValue(particles), "particles");
     settings.push_back(RecipeValue(backward), "backward");
     settings.push_back(RecipeValue(ancestor_sampling), "ancestor_sampling");
+    if (arguments.has("resampling_scheme"))
+    {
+      const std::string scheme = this->resampling_scheme_argument(arguments.named["resampling_scheme"], who);
+      if (ancestor_sampling && (scheme != "multinomial"))
+        this->error(arguments.named["resampling_scheme"], who + ": path = ancestor_sampling needs resampling_scheme = multinomial "
+                                                          "(it redraws the reference's ancestor given the others, valid only when "
+                                                          "they were drawn independently of it).");
+      settings.push_back(RecipeValue(scheme), "resampling_scheme");
+    }
     Move move;
     move.name = name;
     move.prefix = "mh";
@@ -10972,6 +11001,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         method("adaptive_target", this->builtin_node(value, false));
       else if (target == "resampling")
         method("adaptive_resampling", this->builtin_node(value, false));
+      else if (target == "resampling_scheme")
+        method("resampling_scheme", RecipeValue(this->resampling_scheme_argument(value, "resampling_scheme")));
       else if (target == "shifter")
         method("enk_shifter", this->builtin_node(value, false));
       else if (target == "weights")
@@ -11146,8 +11177,17 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // u in the model: u's own density, appended after the jumps' factors
     RecipeValue conditional_own = RecipeValue::list();
     std::set<std::string> conditional_own_variables;
+    // (C3) and the factors a conditional_smc(u, sequence = parameter(…))
+    // weights again along its sequence: an estimate by importance sampling
+    // among them keeps its points whole in the chain as in the sampler, so
+    // that both draw its random numbers the same way (a replay from its seed
+    // gives the same points on either side)
+    std::set<double> rich_factors;
     for (const Move *m : ordered)
     {
+      if (m->entry.is_list() && m->entry.contains("conditional_smc") && m->entry["conditional_smc"].contains("sequence_factors"))
+        for (double n : static_cast<std::vector<double>>(m->entry["conditional_smc"]["sequence_factors"]))
+          rich_factors.insert(n);
       if (m->entry.is_list() && m->entry.contains("conditional_smc") && m->entry["conditional_smc"].contains("log_own"))
       {
         const RecipeValue &settings = m->entry["conditional_smc"];
@@ -11194,6 +11234,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       algorithm.push_back(jump_paths, "jump_paths");
     if (conditional_own.size() > 0)
       algorithm.push_back(conditional_own, "conditional_own");
+    if (!rich_factors.empty())
+      algorithm.push_back(RecipeValue(std::vector<double>(rich_factors.begin(), rich_factors.end())), "ilike_rich_factors");
     for (const auto &kv : by_kind)
       algorithm.push_back(kv.second, kv.first);
     if (is_proposals.size() > 0)

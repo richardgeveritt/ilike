@@ -152,7 +152,9 @@ double SMCPath::single(RandomNumberGenerator &rng, Parameters &state,
 double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &points,
                          const std::vector<std::string> &names,
                          const Parameters &start, const Parameters &end,
-                         const ParticleTuning* tuning) const
+                         const ParticleTuning* tuning,
+                         const Particle* chain, const std::vector<size_t> &estimated, Particle* end_particle,
+                         const std::vector<size_t> &redrawn) const
 {
   if (this->smc == NULL)
     Rcpp::stop("engine = smc(…): this distribution's inner SMC was not built.");
@@ -174,8 +176,25 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
   }
   run_smc->set_path(names, a, b);
   run_smc->set_initial_particles(points, true);
+  // (C4) the first point with the chain's estimates
+  run_smc->set_initial_estimates(chain, estimated);
+  // (C368, case B) the estimates reading the path's variables drawn again
+  // from their own seeds at each bridge (common random numbers)
+  run_smc->set_redraw(redrawn, names);
   // (the run given parameters resets the sequencer to the schedule's start)
-  std::unique_ptr<SMCOutput> output(run_smc->run(Parameters()));
+  std::unique_ptr<SMCOutput> output;
+  try
+  {
+    output.reset(run_smc->run(Parameters()));
+  }
+  catch (...)
+  {
+    run_smc->set_initial_estimates(NULL, std::vector<size_t>());
+    run_smc->set_redraw(std::vector<size_t>(), std::vector<std::string>());
+    throw;
+  }
+  run_smc->set_initial_estimates(NULL, std::vector<size_t>());
+  run_smc->set_redraw(std::vector<size_t>(), std::vector<std::string>());
   double log_ratio = output->log_likelihood;
   run_smc->set_caller_tuning(NULL);
   // the states at the end of the path (the last generation's points; (W3)
@@ -186,6 +205,13 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
     const Parameters final_parameters = run_smc->point_of(last, i);
     for (auto v = points[i].vector_begin(); v != points[i].vector_end(); ++v)
       v->second.first = std::make_shared<arma::mat>(final_parameters[v->first]);
+  }
+  // (C4) the last point with its own estimates
+  if (end_particle != NULL)
+  {
+    if (last.is_flat() || (last.size() == 0))
+      Rcpp::stop("annealed: the path's last generation was kept flat, without its point's estimates.");
+    *end_particle = last[0]->back();
   }
   return log_ratio;
 }
@@ -213,7 +239,9 @@ double SMCPath::population(RandomNumberGenerator &rng, std::vector<Parameters> &
 double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
                              const std::vector<std::string> &names,
                              const Parameters &start, const Parameters &end,
-                             const ParticleTuning* tuning) const
+                             const ParticleTuning* tuning,
+                             const Particle* chain, const std::vector<size_t> &estimated, Particle* end_particle,
+                             const std::vector<size_t> &redrawn) const
 {
   // the state's variables other than the path's (and the fixed ones, which
   // the SMC's own parameters supply)
@@ -222,7 +250,7 @@ double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
     if (!v->second.second && (std::find(names.begin(), names.end(), v->first) == names.end()))
       point[v->first] = *v->second.first;
   std::vector<Parameters> points(1, point);
-  double log_ratio = this->run_from(rng, points, names, start, end, tuning);
+  double log_ratio = this->run_from(rng, points, names, start, end, tuning, chain, estimated, end_particle, redrawn);
   for (auto v = points[0].vector_begin(); v != points[0].vector_end(); ++v)
     state.overwrite_variable(v->first, *v->second.first);
   for (const std::string &name : names)
@@ -251,16 +279,6 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
   // and the SMC's own parameters do not have them; where they do (the model's
   // fixed values), the SMC's own are merged over these, with the same values
   const std::string &sequenced = run_smc->schedule_variable();
-  // (C2) estimates fixed along the sequence (case a): the sequence is the
-  // move's own powers; a parameter sequence would change the estimated
-  // factor's target with the same random numbers (case b, C3)
-  if (!estimated.empty() && (sequenced.rfind("ilike_conditional_t_", 0) != 0))
-  {
-    run_smc->set_caller_tuning(NULL);
-    Rcpp::stop("conditional_smc(" + variable + ", …, sequence = parameter(" + sequenced + ", …)): with a factor reading " + variable +
-               " that is an estimate, a parameter sequence is not available yet (its estimate would have to be weighted again at each "
-               "value with the same random numbers); use bridges = K or sequence = annealing([…]).");
-  }
   const arma::mat* chain_value = state.find_vector(sequenced);
   if (chain_value != NULL)
   {
@@ -308,6 +326,16 @@ void SMCPath::draw(RandomNumberGenerator &rng, Parameters &state, const Paramete
     this->draw_mcmc->move_in_place(rng, particle);
   for (const std::string &v : this->variables)
     state[v] = particle.parameters[v];
+}
+
+
+void SMCPath::set_resampling_scheme(ResamplingScheme scheme)
+{
+  std::lock_guard<std::mutex> lock(this->pool_mutex);
+  if (this->smc != NULL)
+    this->smc->set_resampling_scheme(scheme);
+  for (auto &copy : this->pool_copies)
+    copy->set_resampling_scheme(scheme);
 }
 
 }

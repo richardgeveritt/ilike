@@ -1,6 +1,7 @@
 #ifndef CONDITIONALSMCMCMC_H
 #define CONDITIONALSMCMCMC_H
 
+#include "resampling_scheme.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -68,6 +69,14 @@ class CompleteDataSSMFactor;
 class ConditionalSMCMCMC : public MetropolisHastingsMCMC
 {
 public:
+  // (C366) the conditional runs' resampling scheme, when the move gives one
+  void set_resampling_scheme(ResamplingScheme scheme_in)
+  {
+    this->resampling_scheme = scheme_in;
+    this->resampling_scheme_given = true;
+    if (this->on_model_variable)
+      this->sampler.set_resampling_scheme(scheme_in);
+  }
 
   ConditionalSMCMCMC();
   // factor_in: the (0-based) factor ssm(inner, path = x)
@@ -137,6 +146,9 @@ protected:
   size_t particles = 10;
   bool backward = false;
   bool ancestor_sampling = false;
+  // (C366) resampling_scheme given to the move (else the filter's own)
+  ResamplingScheme resampling_scheme = ResamplingScheme::stratified;
+  bool resampling_scheme_given = false;
   // (made at the first move from the factor's filter; a run changes it)
   mutable std::unique_ptr<ParticleFilter> filter;
   // (CS2b-4)

@@ -9,6 +9,10 @@
 #include "vector_factor_variables.h"
 #include "smc.h"
 #include "smc_output.h"
+#include "importance_sampler.h"
+#include "particle_filter.h"
+#include "smc_mcmc_move.h"
+#include "density_likelihood_estimator.h"
 
 namespace ilike
 {
@@ -25,17 +29,67 @@ LikelihoodEstimator* estimator_of(LikelihoodEstimator* estimator)
   return (annealed != NULL) ? annealed->get_inner_estimator() : estimator;
 }
 
+void check_estimate_kind(LikelihoodEstimator* outer, const std::string &named)
+{
+  LikelihoodEstimator* estimator = estimator_of(outer);
+  if (estimator->may_be_negative())
+    Rcpp::stop(named + "is an estimate that may be negative; the move needs non-negative estimates.");
+  // (C2: the kinds whose output keeps its estimate when evaluated again: a
+  // finished run of an importance sampler, particle filter or SMC sampler
+  // (SMCOutput::estimate_complete), and a synthetic likelihood, whose
+  // evaluation reads only its stored simulations)
+  const SMC* smc = dynamic_cast<const SMC*>(estimator);
+  const bool kind_known = (dynamic_cast<const ImportanceSampler*>(estimator) != NULL) ||
+                          (dynamic_cast<const ParticleFilter*>(estimator) != NULL) ||
+                          (dynamic_cast<const SMCMCMCMove*>(estimator) != NULL) ||
+                          (dynamic_cast<const DensityLikelihoodEstimator*>(estimator) != NULL);
+  if (!kind_known)
+    Rcpp::stop(named + "is an estimate of a kind the move does not take yet: it takes estimates by importance sampling, "
+               "particle filters, SMC samplers and synthetic likelihoods.");
+  if ((smc != NULL) && (smc->crank_nicolson_sd > 0.0))
+    Rcpp::stop(named + "is a correlated estimate (correlated = crank_nicolson(…)), which carries its own random numbers; "
+               "not available with this move yet.");
+}
+
+std::vector<size_t> estimated_factors_of(const Particle &particle, const std::string &who)
+{
+  std::vector<size_t> estimated;
+  if (particle.factor_variables == NULL)
+    return estimated;
+  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(particle.factor_variables->get_factors());
+  if (factors == NULL)
+    return estimated;
+  for (size_t f = 0; f < factors->number_of_likelihood_estimators(); ++f)
+  {
+    LikelihoodEstimator* outer = factors->get_likelihood_estimator(f);
+    if ((outer == NULL) || !outer->is_estimate())
+      continue;
+    check_estimate_kind(outer, who + ": factor " + std::to_string(f + 1) + " ");
+    estimated.push_back(f);
+  }
+  return estimated;
+}
+
 static bool same_value(double a, double b)
 {
   if (std::isnan(a) || std::isnan(b))
     return std::isnan(a) && std::isnan(b);
-  return a == b;
+  if (!std::isfinite(a) || !std::isfinite(b))
+    return a == b;
+  // (C3: equal up to rounding: a run following the caller's target and a
+  // fixed run take the log of the mean weight by different routes)
+  return std::fabs(a - b) <= 1e-10*(1.0 + std::fabs(a));
 }
 
 LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const Parameters &parameters,
                                            const LikelihoodEstimatorOutput &original, const std::string &who,
-                                           size_t factor)
+                                           size_t factor, const Parameters* original_parameters)
 {
+  // (C3) where the comparison is made: the original's parameters (an
+  // estimate weighted again along a parameter sequence has a value at each
+  // of its values; the replay is compared at the original's, then evaluated
+  // at the target's)
+  const Parameters &compared_at = (original_parameters != NULL) ? *original_parameters : parameters;
   const std::string named = who + ": factor " + std::to_string(factor + 1);
   if (!original.drawn_seed_known)
     Rcpp::stop(named + "'s estimate has no record of the random numbers it was drawn from, so it cannot be carried to the "
@@ -53,22 +107,80 @@ LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const
   const size_t saved_chunk_size = (smc != NULL) ? smc->get_chunk_size() : 0;
   if ((smc != NULL) && (original_run != NULL) && (original_run->drawn_chunk_size > 0))
     smc->set_chunk_size(original_run->drawn_chunk_size);
+  // (a particle filter's or SMC sampler's run goes on when it is evaluated,
+  // from a seed of its own: that part from that seed)
+  const bool two_parts = (original_run != NULL) && original_run->drawn_run_seed_known;
   LikelihoodEstimatorOutput* output = estimator->initialise(parameters);
   output->simulate(parameters);
-  output->evaluate(parameters);
+  if (two_parts)
+    *counter = original_run->drawn_run_seed;
+  output->evaluate(compared_at);
   output->write_to_file_flag = false;
   *counter = saved;
+  // (the original's value at the same parameters: evaluated again, which
+  // for a finished estimate keeps its value and for one following the
+  // caller's target weights its points again, drawing nothing)
+  std::unique_ptr<LikelihoodEstimatorOutput> original_there(original.duplicate());
+  original_there->evaluate(compared_at);
   if (smc != NULL)
     smc->set_chunk_size(saved_chunk_size);
-  if (!output->drawn_seed_known || (output->drawn_seeds_used != original.drawn_seeds_used) ||
-      !same_value(output->log_likelihood, original.log_likelihood) || (output->sign != original.sign))
+  const SMCOutput* run = dynamic_cast<const SMCOutput*>(output);
+  const bool same_seeds = two_parts ? ((run != NULL) && run->drawn_run_seed_known && (run->drawn_run_seeds_used == original_run->drawn_run_seeds_used))
+                                    : (output->drawn_seeds_used == original.drawn_seeds_used);
+  if (!output->drawn_seed_known || !same_seeds ||
+      !same_value(output->log_likelihood, original_there->log_likelihood) || (output->sign != original_there->sign))
   {
     const double got = output->log_likelihood;
     delete output;
     Rcpp::stop(named + ": its estimate drawn again from the same seed is not the same (log " + std::to_string(got) + " against " +
-               std::to_string(original.log_likelihood) + "), so its random numbers do not come from its seed counter alone; the move "
+               std::to_string(original_there->log_likelihood) + "), so its random numbers do not come from its seed counter alone; the move "
                "needs the same random numbers on both sides.");
   }
+  if (original_parameters != NULL)
+    output->evaluate(parameters);
+  return output;
+}
+
+LikelihoodEstimatorOutput* redraw_estimate(LikelihoodEstimator* estimator, const Parameters &parameters,
+                                           const LikelihoodEstimatorOutput &original, const std::string &who,
+                                           size_t factor)
+{
+  const std::string named = who + ": factor " + std::to_string(factor + 1);
+  if (!original.drawn_seed_known)
+    Rcpp::stop(named + "'s estimate has no record of the random numbers it was drawn from, so it cannot be drawn again at "
+               "other parameters from the same ones.");
+  size_t* counter = estimator->get_seed_pointer();
+  if (counter == NULL)
+    Rcpp::stop(named + ": its estimator has no seed counter.");
+  const size_t saved = *counter;
+  *counter = original.drawn_seed;
+  SMC* smc = dynamic_cast<SMC*>(estimator);
+  const SMCOutput* original_run = dynamic_cast<const SMCOutput*>(&original);
+  const size_t saved_chunk_size = (smc != NULL) ? smc->get_chunk_size() : 0;
+  if ((smc != NULL) && (original_run != NULL) && (original_run->drawn_chunk_size > 0))
+    smc->set_chunk_size(original_run->drawn_chunk_size);
+  const bool two_parts = (original_run != NULL) && original_run->drawn_run_seed_known;
+  LikelihoodEstimatorOutput* output = NULL;
+  try
+  {
+    output = estimator->initialise(parameters);
+    output->simulate(parameters);
+    if (two_parts)
+      *counter = original_run->drawn_run_seed;
+    output->evaluate(parameters);
+  }
+  catch (...)
+  {
+    *counter = saved;
+    if (smc != NULL)
+      smc->set_chunk_size(saved_chunk_size);
+    delete output;
+    throw;
+  }
+  output->write_to_file_flag = false;
+  *counter = saved;
+  if (smc != NULL)
+    smc->set_chunk_size(saved_chunk_size);
   return output;
 }
 
@@ -92,7 +204,7 @@ void replay_factor(Particle &target, const Particle &source, size_t factor, cons
     Rcpp::stop(who + ": the model's factors are needed as a list.");
   LikelihoodEstimator* outer = factors->get_likelihood_estimator(factor);
   LikelihoodEstimator* inner = estimator_of(outer);
-  LikelihoodEstimatorOutput* replayed = replay_estimate(inner, target.parameters, *original, who, factor);
+  LikelihoodEstimatorOutput* replayed = replay_estimate(inner, target.parameters, *original, who, factor, &source.parameters);
   LikelihoodEstimatorOutput* current = to->get_output(factor);
   AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(current);
   if (outer != inner)

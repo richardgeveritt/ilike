@@ -1,5 +1,6 @@
 #include <cmath>
 #include "ratio_estimating_mh_mcmc.h"
+#include "zero_target.h"
 #include "distributions.h"
 #include "particle_tuning.h"
 #include "mcmc_adaptor.h"
@@ -102,12 +103,14 @@ bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
   }
   double numerator = proposed_particle.evaluate_likelihoods(this->index.get());
   double denominator = particle.get_cached_likelihoods(this->index.get());
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
     return false;
   double log_ratio = numerator - denominator +
     this->proposal->evaluate_kernel(particle, proposed_particle) -
     this->proposal->evaluate_kernel(proposed_particle, particle) +
     this->ratio.log_term(rng, particle.parameters, proposed_particle.parameters);
+  if (leaves_zero_target(numerator, denominator))
+    log_ratio = arma::datum::inf; // (C364; the ratio's own random numbers drawn as before)
   if (log_ratio >= 0.0)
     acceptance_probability = 1.0;
   else if (!std::isnan(log_ratio))

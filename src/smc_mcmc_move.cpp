@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "smc_mcmc_move.h"
 #include "estimate_replay.h"
+#include "importance_sampler.h"
 #include "symmetric_scan_mcmc.h"
 #include "single_point_move_output.h"
 #include "adaptive_iterations_mcmc_termination.h"
@@ -752,9 +753,25 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
   reference[G - 1][variable] = *last;
   if (!estimated.empty() && (chain == NULL))
     Rcpp::stop("A conditional run with estimated factors needs the chain's particle.");
-  if (!estimated.empty() && (this->waste_free_chains > 0))
-    Rcpp::stop("conditional_smc(" + variable + ", …, waste_free = M): with a factor reading " + variable + " that is an estimate, "
-               "waste-free chains are not available yet; leave waste_free out.");
+  // (C3) an estimate whose target the sequence changes (sequence =
+  // parameter(epsilon, …), epsilon read by its data term) is weighted again
+  // at each value with the same random numbers (case b): an importance
+  // sampler that follows the caller's target keeps its points and does
+  // this; an inner SMC sampler following it would draw at each value instead
+  for (size_t f : estimated)
+  {
+    const VectorFactors* factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+    const SMC* inner = (factors != NULL) ? dynamic_cast<const SMC*>(estimator_of(factors->get_likelihood_estimator(f))) : NULL;
+    if ((inner != NULL) && inner->follows_caller() && (dynamic_cast<const ImportanceSampler*>(inner) == NULL))
+      Rcpp::stop("conditional_smc(" + variable + ", …, sequence = parameter(…)): factor " + std::to_string(f + 1) + ", which reads " + variable +
+                 " and the sequence's parameter, is an estimate that draws again at each value of the parameter (an inner SMC "
+                 "sampler or filter following it); only estimates by importance sampling, weighted again at each value with the "
+                 "same points, are available with a parameter sequence.");
+  }
+  // ((C4) waste-free chains with estimates: the reference chain's states are
+  // particles with their own estimates; the 1.5% excess first seen came from
+  // the factors sharing the run's generator and seed counter, now separate
+  // (SMC::separate_factor_random_numbers, C363))
   std::vector<Particle> estimates(estimated.empty() ? 0 : G);
   if ((G == 1) && estimated.empty())
     return reference;
@@ -775,9 +792,14 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
   // their seeds (the same random numbers), not new ones
   if (!estimated.empty())
   {
-    this->sequencer.set_last_value(schedule[G - 1]);
+    // (C3) drawn again and compared at the schedule's last point, the
+    // chain's own target (an estimate weighted again along a parameter
+    // sequence reads the sequence's current value), then weighted at the
+    // last generation's point
+    this->sequencer.set_last_value(schedule.back());
     for (size_t f : estimated)
       replay_factor(particle, *chain, f, "conditional_smc(" + variable + ", …)");
+    this->sequencer.set_last_value(schedule[G - 1]);
     particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
     particle.evaluate_likelihoods(this->index.get());
     estimates[G - 1] = particle;
@@ -1167,7 +1189,7 @@ void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
                        factors_for_group = own_factors.get();
                      }
                      else if (copies)
-                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->rng, this->seed));
+                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->factor_rng_pointer(), this->factor_seed_pointer()));
                      for (size_t k = first_chunk; k < end_chunk; ++k)
                      {
                        size_t first = k*B;
@@ -1511,8 +1533,6 @@ std::string SMCMCMCMove::rich_waste_free_obstacle() const
     return "a move adapts (a waste-free chain's kernel is fixed during the step)";
   if (this->move_only_after_resampling)
     return "the particles move only after resampling";
-  if (!this->reference.empty() && (this->factors != NULL) && this->factors->has_estimated_factor(this->index.get()))
-    return "a factor is an estimate (a conditional run of waste-free SMC^2 is not tested yet)";
   return "";
 }
 
@@ -1583,7 +1603,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                        factors_for_group = own_factors.get();
                      }
                      else if (copies)
-                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->rng, this->seed));
+                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->factor_rng_pointer(), this->factor_seed_pointer()));
                      auto use_group_factors = [&](Particle &particle) {
                        if (group_copy && (particle.factor_variables != NULL) && !particle.factor_variables->repoint_to(factors_for_group))
                          Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
@@ -1689,6 +1709,11 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
     if (plan.reference_chain->empty() || (plan.reference_chain->size() > P))
       Rcpp::stop("A conditional run with waste-free chains: the reference chain does not fit the chains of the run.");
     plan.ancestors[0] = this->reference_rows[generation - 1];
+    // (C366) the other chains multinomially (each independently); another
+    // scheme would need its conditional version around the reference's row
+    if (this->is_resampling_scheme_given() && (this->get_resampling_scheme() != ResamplingScheme::multinomial))
+      Rcpp::stop("A conditional run with waste-free chains draws the other chains' ancestors multinomially: resampling_scheme = " +
+                 resampling_scheme_name(this->get_resampling_scheme()) + " is not available with it.");
     for (size_t m = 1; m < M; ++m)
     {
       double v = current_particles->resampling_variables[m];
@@ -1698,7 +1723,7 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
       plan.ancestors[m] = a;
     }
   }
-  else
+  else if (this->get_resampling_scheme() == ResamplingScheme::stratified)
   {
     size_t j = 0;
     for (size_t m = 0; m < M; ++m)
@@ -1708,6 +1733,11 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
         j = j + 1;
       plan.ancestors[m] = j;
     }
+  }
+  else
+  {
+    // (C366) M chains' ancestors by the run's other scheme, from the same uniforms
+    plan.ancestors = resample_ancestors(this->get_resampling_scheme(), weights/arma::accu(weights), current_particles->resampling_variables, M);
   }
   current_particles->ancestor_variables.assign(N, 0);
   for (size_t m = 0; m < M; ++m)
@@ -2251,6 +2281,7 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
     return;
   }
   // set sequencer to have values from conditioned_on_parameters
+  current_state->begin_run_draw(this->get_seed_pointer()); // (C2)
   if (!this->sequencer_limit_is_fixed)
     this->sequencer.set_next_with_parameter(conditioned_on_parameters);
   else
@@ -2293,6 +2324,15 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
         current_state->set_time_and_reset_start();
       }
       current_state->terminate();
+      // (C2) a finished run of a fixed sequence keeps its estimate when
+      // evaluated again (the adaptive part is the run: it would go on
+      // drawing); and the seeds the run's part after simulate used
+      if (this->sequencer_limit_is_fixed)
+      {
+        current_state->estimate_complete = true;
+        if (current_state->drawn_run_seed_known)
+          current_state->drawn_run_seeds_used = *this->get_seed_pointer() - current_state->drawn_run_seed;
+      }
       break;
     }
     

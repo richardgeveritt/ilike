@@ -140,7 +140,7 @@ test_that("annealed moves: refused with an estimated factor", {
                "  move m = annealed(norm_rw(theta, 1), bridges = 2, kernel = g)", "  termination = iterations(5)", "}"), f)
   expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 1,
                            initial_values = list(list(theta = 0.9, z = 0))),
-               "annealed moves with estimated factors are not available. For a state-space model", fixed = TRUE)
+               "annealed moves with an estimate reading the moved variables are not available", fixed = TRUE)
 })
 
 test_that("annealed moves: the posterior of the Gaussian latent model, and acceptance rising with the bridges", {
@@ -176,4 +176,33 @@ test_that("annealed moves with a Langevin proposal (the Metropolis-Hastings form
   a = o$Value[o$ParameterName == "theta"][-(1:500)]
   expect_equal(mean(a), model$mean, tolerance = 0.03)
   expect_equal(sd(a), model$sd, tolerance = 0.1)
+})
+
+# (dev/algorithms/conditional-smc.md C4, case A) a factor that is an estimate
+# and does not read theta (an importance sampler over z, z ~ N(u, 1), y = 0.9
+# ~ abc_uniform(z, 0.5)): along the path it is a fixed factor of (u, v), the
+# path's first point takes the chain's estimate and the new state the last
+# point's (drawn again from their seeds), and the kernel's moves are
+# pseudo-marginal. The path's factors draw from a generator and seed counter
+# of their own: sharing the run's made the moves' draws depend on the
+# estimates (u's variance 0.42 against 0.52 with theta held still).
+test_that("annealed moves with an estimate not reading theta have the exact posterior", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "annealed_output"), recursive = TRUE), add = TRUE)
+  y = 0.9; eps = 0.5
+  g = seq(-6, 8, length.out = 701)
+  pj = outer(g, g, function(t, u) dnorm(t)*dnorm(u, t, 1)*(pnorm(y + eps - u) - pnorm(y - eps - u))); pj = pj/sum(pj)
+  pt = rowSums(pj); pu = colSums(pj)
+  writeLines(c("ilike 1.0", "data { y = 0.9 }", "model {", "  theta ~ norm(0, 1)", "  u ~ norm(theta, 1)",
+               "  integrate z with is(points = 3)", "  z ~ norm(u, 1)", "  y ~ abc_uniform(z, 0.5)", "}",
+               "algorithm mcmc {", "  move g = metropolis(norm_rw(u, 1))", "  move a = annealed(norm_rw(theta, 1), bridges = 2, kernel = g)",
+               "  termination = iterations(30000)", "}"), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 3,
+              initial_values = list(list(theta = 0.5, u = matrix(0.9, 1, 1))))
+  o = ilike::load_mcmc_output("annealed_output")
+  o = o[o$Iteration > 1000, ]
+  theta = o$Value[o$ParameterName == "theta"]; u = o$Value[o$ParameterName == "u"]
+  expect_equal(c(mean(theta), var(theta), mean(u), var(u)),
+               c(sum(pt*g), sum(pt*g^2) - sum(pt*g)^2, sum(pu*g), sum(pu*g^2) - sum(pu*g)^2), tolerance = 0.06)
 })

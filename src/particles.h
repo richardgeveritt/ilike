@@ -1,6 +1,7 @@
 #ifndef PARTICLES_H
 #define PARTICLES_H
 
+#include "resampling_scheme.h"
 #include <RcppArmadillo.h>
 #include <memory>
 #include <iostream>
@@ -86,7 +87,7 @@ public:
   void update_weights(const arma::colvec &latest_unnormalised_log_incremental_weights);
   double calculate_log_normalising_constant();
   void normalise_weights();
-  void resample();
+  void resample(ResamplingScheme scheme = ResamplingScheme::stratified);
   
   arma::rowvec get_output_lengths() const;
   

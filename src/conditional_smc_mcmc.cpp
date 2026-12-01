@@ -72,6 +72,8 @@ void ConditionalSMCMCMC::make_copy(const ConditionalSMCMCMC &another)
   this->particles = another.particles;
   this->backward = another.backward;
   this->ancestor_sampling = another.ancestor_sampling;
+  this->resampling_scheme = another.resampling_scheme;
+  this->resampling_scheme_given = another.resampling_scheme_given;
   if (another.filter != NULL)
     this->filter.reset(static_cast<ParticleFilter*>(another.filter->smc_duplicate()));
   else
@@ -118,6 +120,15 @@ struct ReferenceGuard
   SMC* filter;
   ~ReferenceGuard() { filter->clear_reference(); }
 };
+// (C366) a scheme given to the move, on the factor's own SMC for its
+// conditional run only
+struct SchemeGuard
+{
+  SMC* filter;
+  ResamplingScheme scheme;
+  bool given;
+  ~SchemeGuard() { filter->set_resampling_scheme(scheme, given); }
+};
 }
 
 Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
@@ -144,6 +155,8 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
       Rcpp::stop(who + ": path = backward and path = ancestor_sampling need the density of the transition model "
                  "(evaluate_log_transition_model, or a built-in transition); path = ancestral does not.");
     this->filter->set_ancestor_sampling(this->ancestor_sampling);
+    if (this->resampling_scheme_given)
+      this->filter->set_resampling_scheme(this->resampling_scheme);
   }
   // ((B3) the path: one variable per state variable of the inner file)
   this->filter->set_reference(ssm->states_of(particle.parameters));
@@ -240,6 +253,9 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   std::unique_ptr<SMCOutput> run;
   {
     ReferenceGuard guard{filter};
+    SchemeGuard scheme_guard{filter, filter->get_resampling_scheme(), filter->is_resampling_scheme_given()};
+    if (this->resampling_scheme_given)
+      filter->set_resampling_scheme(this->resampling_scheme);
     run.reset(filter->run(conditioned));
   }
   run->write_to_file_flag = false;

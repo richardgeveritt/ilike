@@ -58,7 +58,13 @@ MetropolisHastingsMCMC* ConditionalImportanceMCMC::metropolis_hastings_mcmc_dupl
 Particle ConditionalImportanceMCMC::move(RandomNumberGenerator &rng,
                                          const Particle &particle) const
 {
-  this->candidates.refuse_estimates(particle);
+  // (dev/algorithms/conditional-smc.md C4) factors reading u that are
+  // estimates: each candidate carries its own (by = block)
+  const std::vector<size_t> estimated = this->candidates.estimated_factors(particle);
+  if (!estimated.empty() && this->by_element)
+    Rcpp::stop("conditional_is(" + this->candidates.get_variable() + ", …, by = element): factor " + std::to_string(estimated[0] + 1) +
+               ", which reads " + this->candidates.get_variable() + ", is an estimate, which reads all of " + this->candidates.get_variable() +
+               " (not one element at a time); use by = block.");
   const std::string &u = this->candidates.get_variable();
   const arma::mat &current = static_cast<const Parameters&>(particle.parameters)[u];
   // point 1 the current u; points 2..N from u's statements given theta
@@ -79,6 +85,17 @@ Particle ConditionalImportanceMCMC::move(RandomNumberGenerator &rng,
     }
     if (changed)
       this->candidates.install(moved, points, chosen);
+  }
+  else if (!estimated.empty())
+  {
+    std::vector<Particle> trials;
+    const arma::rowvec log_weights = this->candidates.block_log_weights_with_estimates(particle, points, estimated, trials);
+    const size_t k = LatentCandidates::draw_from(rng, log_weights);
+    if (k != 0)
+    {
+      changed = true;
+      moved = std::move(trials[k]);
+    }
   }
   else
   {

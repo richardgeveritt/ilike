@@ -1013,6 +1013,9 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
             mcmc = new ConditionalSMCMCMC(1, kernel, candidates, particles, sampler);
           else
             mcmc = new ConditionalSMCMCMC(termination_method, kernel, candidates, particles, sampler);
+          if (settings.contains("resampling_scheme"))
+            static_cast<ConditionalSMCMCMC*>(mcmc)->set_resampling_scheme(
+                resampling_scheme_from_name(settings["resampling_scheme"].as_string(), "conditional_smc(" + variable + ", …)"));
           move_factors.push_back(set_move_factor_indices(
               mcmc, info, "mh", full_index,
               check_factor_index, simulate_mh_proposal_index + 1, appended));
@@ -1029,6 +1032,9 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
           mcmc = new ConditionalSMCMCMC(1, kernel, variable, factor, particles, backward, ancestor_sampling);
         else
           mcmc = new ConditionalSMCMCMC(termination_method, kernel, variable, factor, particles, backward, ancestor_sampling);
+        if (settings.contains("resampling_scheme"))
+          static_cast<ConditionalSMCMCMC*>(mcmc)->set_resampling_scheme(
+              resampling_scheme_from_name(settings["resampling_scheme"].as_string(), "conditional_smc(" + variable + ", …)"));
         move_factors.push_back(set_move_factor_indices(
             mcmc, info, "mh", full_index,
             check_factor_index, simulate_mh_proposal_index + 1, appended));
@@ -1485,6 +1491,23 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
 size_t ilike_rdtsc() { return rdtsc(); }
 
 
+
+// (C366) resampling_scheme = multinomial | stratified | systematic | residual
+// in the algorithm's section (a method entry beside adaptive_resampling, so
+// it reaches the inner runs of pf, ssm and smc factors too); stratified when
+// not given
+void apply_resampling_scheme(SMC *smc, const RecipeValue &model, const std::string &who) {
+  if ((smc == NULL) || !model.contains("method"))
+    return;
+  RecipeValue method_info = model["method"];
+  for (size_t i = 0; i < method_info.size(); ++i) {
+    RecipeValue current_method = method_info[i];
+    if (current_method.contains("resampling_scheme")) {
+      smc->set_resampling_scheme(resampling_scheme_from_name(current_method["resampling_scheme"].as_string(), who));
+      return;
+    }
+  }
+}
 
 SMCCriterion *get_resampling_method(const RecipeValue &model,
                                     const RecipeValue &model_parameters,

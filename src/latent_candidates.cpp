@@ -8,7 +8,6 @@
 #include "likelihood_estimator.h"
 #include "utils.h"
 #include "estimate_replay.h"
-#include "importance_sampler.h"
 
 namespace ilike
 {
@@ -191,14 +190,52 @@ arma::rowvec LatentCandidates::block_log_weights(const Particle &particle, const
     return log_weights;
   const double base_full = particle.get_cached_likelihoods(this->latent_index.get());
   const double base_own = arma::accu(this->own_at(particle.parameters, candidates[0]));
+  if (!std::isfinite(base_full - base_own))
+    log_weights(0) = -arma::datum::inf;
   Particle trial = particle;
   for (size_t i = 1; i < M; ++i)
   {
     trial.parameters.overwrite_variable(this->variable, candidates[i]);
     const double full = trial.evaluate_likelihoods(this->latent_index.get());
     const double own = arma::accu(this->own_at(particle.parameters, candidates[i]));
-    const double w = (full - base_full) - (own - base_own);
+    // ((C4) a current point of zero target, e.g. an estimate of zero: its
+    // weight is zero and the candidates are weighted by their own values)
+    const double w = std::isfinite(base_full - base_own) ? (full - base_full) - (own - base_own) : full - own;
     log_weights(i) = (std::isnan(w) || !std::isfinite(own - base_own)) ? -arma::datum::inf : w;
+  }
+  return log_weights;
+}
+
+arma::rowvec LatentCandidates::block_log_weights_with_estimates(const Particle &particle, const std::vector<arma::mat> &candidates,
+                                                                const std::vector<size_t> &estimated, std::vector<Particle> &trials) const
+{
+  const size_t M = candidates.size();
+  arma::rowvec log_weights(M, arma::fill::zeros);
+  trials.assign(M, Particle());
+  if (M < 2)
+    return log_weights;
+  const double base_full = particle.get_cached_likelihoods(this->latent_index.get());
+  const double base_own = arma::accu(this->own_at(particle.parameters, candidates[0]));
+  if (!std::isfinite(base_full - base_own))
+    log_weights(0) = -arma::datum::inf;
+  for (size_t i = 1; i < M; ++i)
+  {
+    Particle trial = particle;
+    trial.parameters.overwrite_variable(this->variable, candidates[i]);
+    VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(trial.factor_variables.get());
+    if (factor_variables == NULL)
+      Rcpp::stop(this->who + ": the model's factors are needed as a list of outputs.");
+    // (the candidate's own estimates: new outputs at its value, drawing)
+    for (size_t f : estimated)
+      factor_variables->replace_with_new_output(f, trial.parameters);
+    const double full = trial.evaluate_likelihoods(this->latent_index.get());
+    const double own = arma::accu(this->own_at(particle.parameters, candidates[i]));
+    // ((C4) a current point of zero target, e.g. an estimate of zero: its
+    // weight is zero and the candidates are weighted by their own values)
+    const double w = std::isfinite(base_full - base_own) ? (full - base_full) - (own - base_own) : full - own;
+    log_weights(i) = (std::isnan(w) || !std::isfinite(own - base_own)) ? -arma::datum::inf : w;
+    remake_stores(trial);
+    trials[i] = std::move(trial);
   }
   return log_weights;
 }
@@ -239,18 +276,7 @@ std::vector<size_t> LatentCandidates::estimated_factors(const Particle &particle
     LikelihoodEstimator* outer = factors->get_likelihood_estimator(f);
     if ((outer == NULL) || !outer->is_estimate())
       continue;
-    LikelihoodEstimator* estimator = estimator_of(outer);
-    const std::string named = this->who + ": factor " + std::to_string(f + 1) + ", which reads " + this->variable + ", ";
-    if (estimator->may_be_negative())
-      Rcpp::stop(named + "is an estimate that may be negative; the move needs non-negative estimates.");
-    // (C2: the kinds checked so far. Each kind's output must keep its
-    // estimate when evaluated again in the sampler (SMCOutput::
-    // estimate_complete, for an importance sampler's finished run); particle
-    // filters, inner SMC samplers and synthetic likelihoods are not checked
-    // yet)
-    if (dynamic_cast<const ImportanceSampler*>(estimator) == NULL)
-      Rcpp::stop(named + "is an estimate of a kind the move does not take yet: it takes estimates by importance sampling "
-                 "(integrate … with is(…)); particle filters, inner SMC samplers and synthetic likelihoods are planned.");
+    check_estimate_kind(outer, this->who + ": factor " + std::to_string(f + 1) + ", which reads " + this->variable + ", ");
     estimated.push_back(f);
   }
   return estimated;

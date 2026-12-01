@@ -1076,6 +1076,16 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   number_of_points, parallel, grain_size, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators, &nested);
+              // (C3) a factor a conditional sampler weights again along a
+              // parameter sequence: its points kept whole (drawn one by one),
+              // in the chain as in the sampler, so that a replay from its seed
+              // gives the same points on either side
+              if (model.contains("ilike_rich_factors") && !model["ilike_rich_factors"].is_null())
+              {
+                const std::vector<double> rich = model["ilike_rich_factors"];
+                if (std::find(rich.begin(), rich.end(), double(i + 1)) != rich.end())
+                  inner_is->set_force_rich_generations(true);
+              }
               // (dev/algorithms/conditional-smc.md CS4) keep = true: the
               // points kept whole, for sample_path(u)
               if (bool(is_params[3]))

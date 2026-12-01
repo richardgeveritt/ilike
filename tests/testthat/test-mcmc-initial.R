@@ -42,3 +42,26 @@ test_that("chains started from the prior sample the posterior", {
   expect_equal(mean(v), 1, tolerance = 0.1)
   expect_equal(var(v), 0.5, tolerance = 0.1)
 })
+
+# (C364) A chain started at a point of zero target (outside the prior's
+# support, or with an estimate of zero) accepts any proposal of positive
+# target, as exact Metropolis-Hastings does (the ratio is +inf); it used to
+# reject every proposal there and stay at its start. Metropolis and
+# Metropolis-Hastings here; early rejection in test-early-rejection.R.
+test_that("chains started at a point of zero target move to positive target", {
+  f = tempfile(fileext = ".ilike")
+  results = basename(tempfile("zero_start"))
+  on.exit(unlink(c(f, results), recursive = TRUE), add = TRUE)
+  for (move in c("metropolis", "metropolis_hastings"))
+  {
+    writeLines(c("ilike 1.0", "data { y = 0.3 }", "model {", "  theta ~ unif(0, 1)", "  y ~ norm(theta, 1)", "}",
+                 "algorithm mcmc {", paste0("  move m = ", move, "(norm_rw(theta, 0.5))"), "  termination = iterations(300)", "}"), f)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = results, seed = 1, initial_values = list(list(theta = 2)))
+    theta = ilike::load_mcmc_output(results)
+    theta = theta$Value[theta$ParameterName == "theta"]
+    unlink(results, recursive = TRUE)
+    moved = which(theta != 2)[1]
+    expect_false(is.na(moved))
+    expect_true(all(theta[moved:length(theta)] > 0 & theta[moved:length(theta)] < 1))
+  }
+})

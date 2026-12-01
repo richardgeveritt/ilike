@@ -87,12 +87,15 @@ test_that("conditional SMC draws from the smoothing distribution; backward sampl
   expect_lt(max(abs(tapply(xx$Value, xx$Dimension, mean) - exact$mean)), 0.03)
   expect_lt(max(abs(tapply(xx$Value, xx$Dimension, var)/exact$var - 1)), 0.05)
   # three particles: ancestral lines collapse onto the reference path, so x_0
-  # rarely changes; backward sampling chooses each time afresh
+  # rarely changes; backward sampling chooses each time afresh. (C366) with
+  # multinomial resampling the collapse is worst (lag-1 0.90); the default,
+  # stratified, spreads the copies and helps (0.66); backward 0.36-0.38
   lag1 = function(xx) { v = xx$Value[xx$Dimension == 1]; cor(v[-1], v[-length(v)]) }
-  ancestral = run("conditional_smc(x, particles = 3, path = ancestral)")
+  ancestral = run("conditional_smc(x, particles = 3, path = ancestral, resampling_scheme = multinomial)")
   backward = run("conditional_smc(x, particles = 3, path = backward)")
   expect_lt(lag1(backward), 0.5)
   expect_gt(lag1(ancestral), 0.8)
+  expect_lt(lag1(run("conditional_smc(x, particles = 3, path = ancestral)")), lag1(ancestral) - 0.1)
   expect_lt(max(abs(tapply(backward$Value, backward$Dimension, mean) - exact$mean)), 0.05)
   expect_lt(max(abs(tapply(ancestral$Value, ancestral$Dimension, mean) - exact$mean)), 0.1)
 })
@@ -526,7 +529,7 @@ csmc_estimated_model = function(moves, iterations = 200, points = 3)
   f
 }
 
-test_that("conditional_smc on a variable in the model with an estimated factor: a short run, and the refusals", {
+test_that("conditional_smc on a variable in the model with an estimated factor: a short run", {
   on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
   initial = list(list(theta = 0.5, u = matrix(0.9, 1, 1)))
   suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_estimated_model(
@@ -535,10 +538,6 @@ test_that("conditional_smc on a variable in the model with an estimated factor: 
   o = ilike::load_mcmc_output("csmc_output")
   expect_true(all(o$Value[o$ParameterName == "theta"] == 0.5))
   expect_gt(length(unique(o$Value[o$ParameterName == "u"])), 50)
-  unlink("csmc_output", recursive = TRUE)
-  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_estimated_model(
-    c(g = "metropolis(norm_rw(u, 0.05))", c = "conditional_smc(u, particles = 4, bridges = 2, kernel = g, waste_free = 2)"), iterations = 5))),
-    results_name = "csmc_output", seed = 1, initial_values = initial)), "waste-free chains are not available yet", fixed = TRUE)
 })
 
 test_that("conditional_smc on a variable in the model with an estimated factor has the exact posterior", {
@@ -561,6 +560,10 @@ test_that("conditional_smc on a variable in the model with an estimated factor h
   u = o$Value[o$ParameterName == "u"]
   expect_equal(c(mean(u), var(u)), c(m, sum(p*g^2) - m^2), tolerance = 0.03)
   expect_lt(acf(u, plot = FALSE)$acf[2], 0.8)
+  # (C4) with waste-free chains (the reference chain's states keep their estimates)
+  o = run(c(g = "metropolis(norm_rw(u, 0.3))", c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2)"), 40000)
+  u = o$Value[o$ParameterName == "u"]
+  expect_equal(c(mean(u), var(u)), c(m, sum(p*g^2) - m^2), tolerance = 0.03)
   # with a random walk on theta: the joint posterior
   pj = outer(g, g, function(t, u) dnorm(t)*dnorm(u, t, 1)*lik(u)); pj = pj/sum(pj)
   pt = rowSums(pj); pu = colSums(pj)
@@ -568,6 +571,71 @@ test_that("conditional_smc on a variable in the model with an estimated factor h
   theta = o$Value[o$ParameterName == "theta"]; u = o$Value[o$ParameterName == "u"]
   expect_equal(c(mean(theta), var(theta), mean(u), var(u)),
                c(sum(pt*g), sum(pt*g^2) - sum(pt*g)^2, sum(pu*g), sum(pu*g^2) - sum(pu*g)^2), tolerance = 0.06)
+})
+
+# (C3, case b) sequence = parameter(epsilon, […]) with the estimated factor
+# reading epsilon (y ~ abc_uniform(z, epsilon) inside integrate z with is):
+# each point's importance sampler keeps its points and weights them again at
+# each tolerance (the same random numbers); its points are kept whole in the
+# chain as in the sampler, so that a replay from its seed draws them alike.
+# (A fresh estimate at the chosen point instead gave u's variance 9% low.)
+test_that("conditional_smc with a parameter sequence and an estimated factor reading its parameter has the exact posterior", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  y = 0.9; eps = 0.5
+  g = seq(-6, 8, length.out = 2001)
+  p = dnorm(g, 0.5, 1)*(pnorm(y + eps - g) - pnorm(y - eps - g)); p = p/sum(p)
+  f = csmc_estimated_model(c(g = "metropolis(norm_rw(u, 0.05))",
+                             c = "conditional_smc(u, particles = 5, sequence = parameter(epsilon, [Inf, 2, 1, 0.5]), kernel = g)"), 15000)
+  writeLines(sub("abc_uniform(z, 0.5)", "abc_uniform(z, epsilon)", readLines(f), fixed = TRUE), f)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 3,
+                               initial_values = list(list(theta = 0.5, u = matrix(0.9, 1, 1), epsilon = 0.5))))
+  o = ilike::load_mcmc_output("csmc_output")
+  u = o$Value[(o$ParameterName == "u") & (o$Iteration > 1000)]
+  expect_equal(c(mean(u), var(u)), c(sum(p*g), sum(p*g^2) - sum(p*g)^2), tolerance = 0.06)
+})
+
+# (C2, the other kinds) the estimated factor a particle filter, an inner SMC
+# sampler, or a synthetic likelihood. Each run's estimate is kept with its
+# point (a finished run keeps its value when evaluated again; a synthetic
+# likelihood reads only its stored simulations); the kernel's steps are tiny,
+# so the conditional sampler does the mixing.
+test_that("conditional_smc on a variable in the model with a particle filter, inner SMC or synthetic likelihood factor", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  moments = function(f, initial, name) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 4, initial_values = list(initial)))
+    o = ilike::load_mcmc_output("csmc_output")
+    x = o$Value[(o$ParameterName == name) & (o$Iteration > 1000)]
+    c(mean(x), var(x))
+  }
+  moves = function(v, step) c(paste0("  move g = metropolis(", if (v == "a") "unif" else "norm", "_rw(", v, ", ", step, "))"),
+                              paste0("  move c = conditional_smc(", v, ", particles = 5, bridges = 3, kernel = g)"), "  termination = iterations(15000)")
+  # pf(inner, particles = 5) reading a ~ U(0, 1): p(a | y) from the Kalman filter's likelihood on a grid
+  kf = function(a) { m = 0; P = 1; ll = 0
+    for (t in seq_along(csmc_y)) { if (t > 1) { m = a*m; P = a^2*P + 0.5 }; S = P + 1; ll = ll + dnorm(csmc_y[t], m, sqrt(S), log = TRUE)
+      K = P/S; m = m + K*(csmc_y[t] - m); P = (1 - K)*P }
+    ll }
+  g = seq(0.0005, 0.9995, length.out = 1000); p = exp(sapply(g, kf)); p = p/sum(p)
+  f = csmc_model("metropolis(unif_rw(a, 0.02))", factor = "  factor latent = pf(inner, particles = 5)")
+  lines = readLines(f); lines = c(lines[1:(grep("^algorithm mcmc", lines))], moves("a", 0.02), "}"); writeLines(lines, f)
+  expect_equal(moments(f, list(a = 0.5), "a"), c(sum(p*g), sum(p*g^2) - sum(p*g)^2), tolerance = 0.06)
+  # integrate u with smc(…) reading w ~ N(0, 1), u ~ N(w, 1), y = 1.5 ~ N(u, 1): w | y ~ N(0.5, 2/3)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data { y = 1.5 }", "model {", "  w ~ norm(0, 1)",
+               "  integrate u with smc(particles = 5, move = metropolis(norm_rw(u, 1)), sequence = annealing(power, [0, 0.5, 1]), termination = iterations(1))",
+               "  u ~ norm(w, 1)", "  y ~ norm(u, 1)", "}", "algorithm mcmc {", moves("w", 0.05), "}"), f)
+  expect_equal(moments(f, list(w = 0.5), "w"), c(0.5, 2/3), tolerance = 0.06)
+  # sbi(sl(5), …) with x ~ N(u, 1) simulated, x = 1, u ~ N(theta, 1), theta fixed at 0.5: the synthetic
+  # likelihood's expectation is E[N(1; u, W/4 + 1/5)] over W ~ chi-squared(4)
+  esl = function(u) integrate(function(w) dnorm(1, u, sqrt(w/4 + 0.2))*dchisq(w, 4), 0, Inf)$value
+  g = seq(-5, 6, length.out = 2001); p = dnorm(g, 0.5, 1)*sapply(g, esl); p = p/sum(p)
+  writeLines(c("ilike 1.0", "data { x = 1.0 }", "model {", "  theta ~ norm(0, 1)", "  u ~ norm(theta, 1)",
+               "  factor sim = sbi(sl(5), simulate = cpp::simulate_x, data = x)", "}", "algorithm mcmc {", moves("u", 0.05), "}",
+               "cpp {", "Data simulate_x(RandomNumberGenerator &rng, const Parameters &parameters) {", "  arma::colvec x(1);",
+               "  x(0) = rnorm(rng, parameters[\"u\"][0], 1.0);", "  return Data(\"x\", x);", "}", "}"), f)
+  expect_equal(moments(f, list(theta = 0.5, u = 0.5), "u"), c(sum(p*g), sum(p*g^2) - sum(p*g)^2), tolerance = 0.06)
 })
 
 # (dev/algorithms/conditional-smc.md A2) the conditional sampler as the kernel
@@ -786,4 +854,59 @@ test_that("conditional_smc([x, v]) on a state drawn by several transition statem
     expect_lt(max(abs(tapply(s$Value, s$Dimension, mean) - sapply(ms, `[`, k))), 0.03)
     expect_lt(max(abs(tapply(s$Value, s$Dimension, var)/sapply(Ps, function(p) p[k, k]) - 1)), 0.06)
   }
+})
+
+# (C366, dev/algorithms/conditional-smc.md D1) conditional resampling by any
+# scheme (Chopin & Singh 2015): the scheme's uniform at the edge of the
+# reference's interval drawn given that the reference keeps a copy, then a copy
+# cycled to the front (residual: their Algorithm 2). Stratified is the default
+# (multinomial with path = ancestor_sampling, which needs it).
+test_that("conditional_smc's resampling_scheme: refusals", {
+  expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 5, path = ancestor_sampling, resampling_scheme = systematic)"))),
+               "path = ancestor_sampling needs resampling_scheme = multinomial", fixed = TRUE)
+  expect_error(suppressMessages(ilike::compile(csmc_model_variable(c(g = "metropolis(norm_rw(u, 1))",
+    c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2, resampling_scheme = residual)")))),
+    "with waste_free the other chains' ancestors are drawn multinomially", fixed = TRUE)
+  expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 5, resampling_scheme = random)"))),
+               "resampling_scheme = multinomial, stratified (the default), systematic or residual", fixed = TRUE)
+})
+
+# Observation variance 0.2 and three particles (uneven weights): ancestral
+# paths, the most sensitive to the conditional scheme. Without the tilt of the
+# uniform the variances at times 0-3 came out 8-13% too large (the largest
+# 11-13%).
+test_that("conditional_smc with systematic and residual resampling draws from the smoothing distribution", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  exact = csmc_smoother(0.7, R = 0.2)
+  inner = sub("R(0,0) = 1.0", "R(0,0) = 0.2", readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike")), fixed = TRUE)
+  for (scheme in c("systematic", "residual")) {
+    unlink("csmc_output", recursive = TRUE)
+    f = csmc_model(paste0("conditional_smc(x, particles = 3, path = ancestral, resampling_scheme = ", scheme, ")"), iterations = 100000, inner = inner)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                                 initial_values = list(list(a = 0.7, x = matrix(0, 5, 1)))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o = o[(o$ParameterName == "x") & (o$Iteration > 1000), ]
+    # (over 36 seeds the residual runs' x_0 means varied with sd 0.0077, and
+    # the variances stayed within 6%; without the tilt they were 11-13% off)
+    expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - exact$mean)), 0.03)
+    expect_lt(max(abs(tapply(o$Value, o$Dimension, var)/exact$var - 1)), 0.08)
+  }
+})
+
+# (C367, dev/algorithms/conditional-smc.md D2) a kept run's generations are
+# appended to the nested file through a buffer written in blocks (each append
+# used to open, extend and close its dataset: most of a PMMH run with a path).
+# 600 iterations of 100 particles fill the buffer about twice, so this run
+# writes in the middle and at the end: every generation of every iteration is
+# there, in order (checked against flushing at each append when it was made).
+test_that("a kept run's nested output is complete when written in blocks", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  f = csmc_model("metropolis(norm_rw(a, 0.3))", iterations = 600, factor = "  factor latent = pf(inner, particles = 100, path = x)")
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1,
+                               initial_values = list(list(a = 0.7, x = matrix(0, 5, 1)))))
+  chain = ilike::load_mcmc_output("csmc_output")
+  nested = ilike::load_smc_output("csmc_output", as.mcmc = TRUE, nesting_level = 1, factor = 2)
+  expect_equal(nrow(nested), length(unique(chain$Iteration))*100*5)
+  expect_true(all(table(nested$ExternalIndex) == 500))
 })

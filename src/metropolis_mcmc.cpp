@@ -3,6 +3,7 @@
 #include "distributions.h"
 #include "utils.h"
 #include "metropolis_mcmc.h"
+#include "zero_target.h"
 #include "particle_tuning.h"
 #include "transform.h"
 #include "mcmc_adaptor.h"
@@ -155,14 +156,14 @@ Particle MetropolisMCMC::move(RandomNumberGenerator &rng,
   // index or another move's factor index; see B6 in dev/plan.md.)
   double denominator = particle.get_cached_likelihoods(this->index.get());
   
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     if (particle.tuning != NULL)
       observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), 0.0);
     return particle;
   }
   
-  double log_ratio = this->log_ratio(numerator, denominator, particle, proposed_particle);
+  double log_ratio = (leaves_zero_target(numerator, denominator) ? arma::datum::inf : this->log_ratio(numerator, denominator, particle, proposed_particle));
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), acceptance_from_log_ratio(log_ratio));
   if (log_u < log_ratio)
@@ -206,13 +207,13 @@ void MetropolisMCMC::move_in_place(RandomNumberGenerator &rng,
   }
   double numerator = proposed_particle.evaluate_likelihoods(this->index.get());
   double denominator = particle.get_cached_likelihoods(this->index.get());
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     if (particle.tuning != NULL)
       observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), 0.0);
     return;
   }
-  double log_ratio = this->log_ratio(numerator, denominator, particle, proposed_particle);
+  double log_ratio = (leaves_zero_target(numerator, denominator) ? arma::datum::inf : this->log_ratio(numerator, denominator, particle, proposed_particle));
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), acceptance_from_log_ratio(log_ratio));
   if (log_u < log_ratio)
@@ -235,12 +236,12 @@ Particle MetropolisMCMC::subsample_move(RandomNumberGenerator &rng,
   double numerator = proposed_particle.subsample_evaluate_likelihoods(this->index.get());
   double denominator = particle.subsample_target_evaluated;
   
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     return particle;
   }
   
-  if (log_u < this->log_ratio(numerator, denominator, particle, proposed_particle))
+  if (log_u < (leaves_zero_target(numerator, denominator) ? arma::datum::inf : this->log_ratio(numerator, denominator, particle, proposed_particle)))
   {
     proposed_particle.set_acceptance(this->proposal.get(),true);
     return proposed_particle;
@@ -344,13 +345,13 @@ void MetropolisMCMC::move_in_place(RandomNumberGenerator &rng,
   }
   double numerator = scratch.evaluate_likelihoods(this->index.get());
   double denominator = particle.get_cached_likelihoods(this->index.get());
-  if ( (numerator==-arma::datum::inf) || (denominator==-arma::datum::inf) )
+  if (numerator==-arma::datum::inf)
   {
     if (particle.tuning != NULL)
       observe_tuned_proposal(particle, scratch, this->proposal.get(), 0.0);
     return;
   }
-  double log_ratio = this->log_ratio(numerator, denominator, particle, scratch);
+  double log_ratio = (leaves_zero_target(numerator, denominator) ? arma::datum::inf : this->log_ratio(numerator, denominator, particle, scratch));
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_from_log_ratio(log_ratio));
   if (log_u < log_ratio)
@@ -393,9 +394,9 @@ void MetropolisMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
   double denominator = particle.get_cached_likelihoods(this->index.get());
   bool accepted = false;
   double acceptance_probability = 0.0;
-  if ( (numerator!=-arma::datum::inf) && (denominator!=-arma::datum::inf) )
+  if (numerator!=-arma::datum::inf)
   {
-    double log_ratio = this->log_ratio(numerator, denominator, particle, scratch);
+    double log_ratio = (leaves_zero_target(numerator, denominator) ? arma::datum::inf : this->log_ratio(numerator, denominator, particle, scratch));
     if (log_ratio >= 0.0)
       acceptance_probability = 1.0;
     else if (!std::isnan(log_ratio))

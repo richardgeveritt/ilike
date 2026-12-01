@@ -3,6 +3,7 @@
 
 #include "particle.h"
 #include "index.h"
+#include "zero_target.h"
 
 namespace ilike
 {
@@ -23,7 +24,13 @@ inline bool early_rejection_accepts(double log_u,
                                     const Index* index)
 {
   if (denominator == -arma::datum::inf)
-    return false;
+  {
+    // (C364) from a current point of zero target: accepted iff the proposal's
+    // target is positive, which needs the whole numerator (no threshold)
+    bool below = false;
+    double numerator = proposed.evaluate_likelihoods_with_threshold(index, -arma::datum::inf, below);
+    return (!below) && leaves_zero_target(numerator, denominator);
+  }
   bool below = false;
   double numerator = proposed.evaluate_likelihoods_with_threshold(index, log_u + denominator - extra, below);
   if (below || (numerator == -arma::datum::inf))

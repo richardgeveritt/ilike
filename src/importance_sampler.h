@@ -262,6 +262,9 @@ namespace ilike
     // bisection over targets can try values in any order
     void weight_at_caller_target(SMCOutput *current_state, const Parameters &caller_parameters);
     bool follows_caller_target = false;
+  public:
+    bool follows_caller() const { return this->follows_caller_target; } // (C3)
+  protected:
 
     // stored here
     // owned (dev/plan.md 3.5, CH3)

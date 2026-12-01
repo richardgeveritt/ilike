@@ -80,3 +80,19 @@ test_that("a particle filter with a bounded measurement density stops early and 
   expect_equal(mean(a_pf), mean(a_kf), tolerance = 0.05)
   expect_equal(sd(a_pf), sd(a_kf), tolerance = 0.15)
 })
+
+# (C364) early rejection from a current estimate of zero (theta = 4: the
+# simulations' mean is far outside the tolerance): any proposal whose estimate
+# is positive is accepted (the ratio is +inf), so the chain moves to the ABC
+# posterior's region; it used to stay at its start.
+test_that("ABC-MCMC with early stopping moves from a start whose estimate is zero", {
+  f = tempfile(fileext = ".ilike")
+  results = basename(tempfile("zero_start"))
+  on.exit(unlink(c(f, results), recursive = TRUE), add = TRUE)
+  writeLines(early_rejection_abc(20, 3, 300), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = results, seed = 1, initial_values = list(list(theta = 4)))
+  theta = ilike::load_mcmc_output(results)
+  theta = theta$Value[theta$ParameterName == "theta"]
+  expect_gt(sum(theta != 4), 0)
+  expect_lt(abs(tail(theta, 1) - 0.9), 2)
+})
