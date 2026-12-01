@@ -33,6 +33,8 @@ public:
   ProposalKernel* proposal_kernel_duplicate() const;
   
   void set_proposal_parameters(Parameters* proposal_parameters_in);
+  // (C368) the wrapped proposal's: a copy's repoint_proposal_parameters reads it
+  Parameters* get_proposal_parameters() const;
   
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   

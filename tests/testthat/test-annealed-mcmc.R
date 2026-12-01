@@ -125,9 +125,13 @@ test_that("annealed moves in SMC with a kernel tuned by esjd", {
   expect_equal(sum(w*final$Value)/sum(w), (sum(y)/2)/prec, tolerance = 0.05)
 })
 
-# (A2) an estimated factor among those that read theta is refused until the
-# state-space form (AIS with conditional SMC, U8)
-test_that("annealed moves: refused with an estimated factor", {
+# (C368, dev/algorithms/conditional-smc.md C4 case B) an estimated factor
+# among those that read theta: at each bridge its estimate is drawn again from
+# its own seed at the new value (common random numbers), so each ratio is
+# Zhat(theta_{k+1}, u, s)/Zhat(theta_k, u, s) with the same s. Here an ABC
+# factor whose simulations read theta, through a transformed custom proposal
+# (whose parameters a copy now repoints): a short run
+test_that("annealed moves with an estimated factor reading theta run", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(c(f, "annealed_output"), recursive = TRUE), add = TRUE)
   writeLines(c("ilike 1.0", "data { y = [1.3, 0.2, 0.9, 1.7, 0.4] }", "model {", "  theta ~ norm(0, 3)", "  z ~ norm(0, 1)",
@@ -137,10 +141,43 @@ test_that("annealed moves: refused with an estimated factor", {
                "{ arma::colvec y(5); for (arma::uword i = 0; i < 5; ++i) y[i] = rnorm(rng, parameters[\"theta\"][0], 1.0); return Data(\"y\", y); }",
                "Data summaries(const Data &data) { arma::colvec s(1); s[0] = arma::mean(arma::vectorise(data[\"y\"])); return Data(\"y\", s); }",
                "}", "algorithm mcmc {", "  move g = metropolis(norm_rw(z, 1))",
-               "  move m = annealed(norm_rw(theta, 1), bridges = 2, kernel = g)", "  termination = iterations(5)", "}"), f)
-  expect_error(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 1,
-                           initial_values = list(list(theta = 0.9, z = 0))),
-               "annealed moves with an estimate reading the moved variables are not available", fixed = TRUE)
+               "  move m = annealed(norm_rw(theta, 1), bridges = 2, kernel = g)", "  termination = iterations(300)", "}"), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 1,
+              initial_values = list(list(theta = 0.9, z = 0)))
+  o = ilike::load_mcmc_output("annealed_output")
+  theta = o$Value[o$ParameterName == "theta"]
+  expect_gt(mean(diff(theta) != 0), 0.2)
+  expect_true(all(is.finite(theta)))
+})
+
+# (C368, case B) exactness: u ~ N(theta, 1), integrate z with is(points = 3),
+# z ~ N(u + theta, 1) (the estimate and its points read theta), y = 0.9 ~
+# abc_uniform(z, 0.5), against a grid. Keeping the estimate's stored value
+# along the path (the behaviour this replaces) gave theta's mean 0.274 and
+# variance 0.390 (exact 0.296, 0.343: z = -4.1 and -4.9 at 100,000 iterations).
+test_that("annealed moves with an estimate reading theta have the exact posterior", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "annealed_output"), recursive = TRUE), add = TRUE)
+  y = 0.9; eps = 0.5
+  g = seq(-6, 6, length.out = 601)
+  pj = outer(g, g, function(t, u) dnorm(t)*dnorm(u, t, 1)*(pnorm(y + eps - u - t) - pnorm(y - eps - u - t))); pj = pj/sum(pj)
+  pt = rowSums(pj); pu = colSums(pj)
+  writeLines(c("ilike 1.0", "data { y = 0.9 }", "model {", "  theta ~ norm(0, 1)", "  u ~ norm(theta, 1)",
+               "  integrate z with is(points = 3)", "  z ~ norm(u + theta, 1)", "  y ~ abc_uniform(z, 0.5)", "}",
+               "algorithm mcmc {", "  move g = metropolis(norm_rw(u, 1))", "  move a = annealed(norm_rw(theta, 1), bridges = 2, kernel = g)",
+               "  termination = iterations(60000)", "}"), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "annealed_output", seed = 1,
+              initial_values = list(list(theta = 0.2, u = matrix(0.5, 1, 1))))
+  o = ilike::load_mcmc_output("annealed_output")
+  o = o[o$Iteration > 1000, ]
+  theta = o$Value[o$ParameterName == "theta"]; u = o$Value[o$ParameterName == "u"]
+  # (the means' standard errors are about 0.01 here; the control's error is in
+  # the variance, 14%)
+  expect_lt(abs(mean(theta) - sum(pt*g)), 0.03)
+  expect_lt(abs(var(theta)/(sum(pt*g^2) - sum(pt*g)^2) - 1), 0.07)
+  expect_lt(abs(mean(u) - sum(pu*g)), 0.03)
+  expect_lt(abs(var(u)/(sum(pu*g^2) - sum(pu*g)^2) - 1), 0.07)
 })
 
 test_that("annealed moves: the posterior of the Gaussian latent model, and acceptance rising with the bridges", {

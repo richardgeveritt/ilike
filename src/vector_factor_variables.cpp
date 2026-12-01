@@ -126,8 +126,13 @@ FactorVariables* VectorFactorVariables::copy_with_new_outputs(const Parameters &
       outputs.push_back(NULL);
     }
   }
-  return new VectorFactorVariables(this->vector_factors,
-                                   std::move(outputs));
+  VectorFactorVariables* copy = new VectorFactorVariables(this->vector_factors,
+                                                          std::move(outputs));
+  // (C368) the redraw mode goes with the particle's copies
+  copy->redraw_factors = this->redraw_factors;
+  copy->redraw_variables = this->redraw_variables;
+  copy->redraw_who = this->redraw_who;
+  return copy;
 }
 
 FactorVariables* VectorFactorVariables::duplicate() const
@@ -167,6 +172,7 @@ void VectorFactorVariables::evaluate_smcfixed_part_of_likelihoods(const Index* i
     {
       if (this->likelihood_estimator_outputs[*i]!=NULL)
       {
+        this->redraw_if_moved(*i); // (C368)
         this->likelihood_estimator_outputs[*i]->evaluate_smcfixed_part(this->particle->parameters);
       }
     }
@@ -193,7 +199,7 @@ double VectorFactorVariables::evaluate_smcadaptive_part_given_smcfixed_likelihoo
        i!=index->end();
        ++i)
   {
-    
+    this->redraw_if_moved(*i); // (C368)
     this->likelihood_estimator_outputs[*i]->evaluate_smcadaptive_part_given_smcfixed(this->particle->parameters);
     result = result + this->likelihood_estimator_outputs[*i]->log_likelihood;
     
@@ -669,6 +675,29 @@ bool VectorFactorVariables::recycle_with_new_outputs(const FactorVariables* sour
       return false;
     }
   }
+  // (C368) the redraw mode and each output's record, as a copy would have them
+  // (a fresh output records where it is first evaluated)
+  this->redraw_factors = source->redraw_factors;
+  this->redraw_variables = source->redraw_variables;
+  this->redraw_who = source->redraw_who;
+  for (size_t i=0; i<this->likelihood_estimator_outputs.size(); ++i)
+  {
+    LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[i].get();
+    if (output == NULL)
+      continue;
+    const bool new_output = std::find(new_outputs_index->begin(), new_outputs_index->end(), i) != new_outputs_index->end();
+    const LikelihoodEstimatorOutput* previous = source->likelihood_estimator_outputs[i].get();
+    if (new_output || (previous == NULL))
+    {
+      output->redraw_at.clear();
+      output->redraw_at_known = false;
+    }
+    else
+    {
+      output->redraw_at = previous->redraw_at;
+      output->redraw_at_known = previous->redraw_at_known;
+    }
+  }
   return true;
 }
 
@@ -728,6 +757,8 @@ double VectorFactorVariables::smcadaptive_from_summary(const Index* index,
   // the same order
   double result = 0.0;
   size_t offset = 0;
+  if (!this->redraw_factors.empty())
+    Rcpp::stop(this->redraw_who + ": an estimate drawn again at each value cannot be weighted from a summary (an adaptive target); give the path a fixed schedule.");
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
     const LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
@@ -748,6 +779,8 @@ bool VectorFactorVariables::restore_from_summary(const Index* index,
   // (W5, route F) the variables at which a factor kept through the points is
   // evaluated: the point's, with the restore's schedule (a shallow copy of
   // the particle's parameters, the schedule's matrices replacing its own)
+  if (!this->redraw_factors.empty())
+    Rcpp::stop(this->redraw_who + ": an estimate drawn again at each value cannot be restored from a summary; give the path a fixed schedule.");
   Parameters with_schedule;
   bool have_variables = (variables != NULL);
   size_t offset = 0;

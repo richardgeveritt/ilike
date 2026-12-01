@@ -911,8 +911,22 @@ void SMC::finish_initial_particles(Particles &particles)
   {
     if (particles.is_flat() || (particles.size() == 0))
       Rcpp::stop("A run with estimates carried into its first point needs its particles kept individually.");
-    for (size_t f : this->initial_estimated_factors)
-      replay_factor(particles[0]->back(), *this->initial_estimates_source, f, "annealed");
+    // (C368) at the schedule's first point, where the point is (the sequencer
+    // is already at the next; an estimate reading a path's moved variables
+    // draws there)
+    double next = this->sequencer.last_value();
+    this->sequencer.set_last_value(this->sequencer.first_point());
+    try
+    {
+      for (size_t f : this->initial_estimated_factors)
+        replay_factor(particles[0]->back(), *this->initial_estimates_source, f, "annealed");
+    }
+    catch (...)
+    {
+      this->sequencer.set_last_value(next);
+      throw;
+    }
+    this->sequencer.set_last_value(next);
   }
   if (this->initial_from_first_target)
   {

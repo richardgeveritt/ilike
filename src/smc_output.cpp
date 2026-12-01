@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <sstream>
 #include "smc_output.h"
+
 #include "factor_variables.h"
 #include "utils.h"
 #include "smc.h"

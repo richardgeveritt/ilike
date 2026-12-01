@@ -3905,7 +3905,11 @@ private:
         return "arma::mat(1, 1, arma::fill::value((double)(" + this->scalar_code(node, context) + ")))";
       this->error(node, name + " is a deterministic node: use it with its indices.");
     }
-    return this->hoisted("parameters[" + quoted(name) + "]", "const arma::mat &", context);
+    // (C368) read through the const operator: a simulator's own copy of its
+    // given parameters (Parameters parameters = ilike_given) keeps their fixed
+    // marks, and the non-const operator refuses a fixed variable even to read
+    // it (an annealed path's moved variables are fixed schedule values)
+    return this->hoisted("static_cast<const Parameters&>(parameters)[" + quoted(name) + "]", "const arma::mat &", context);
   }
 
   // a lookup by name (data["X"], parameters["beta"], ilike_G.find("beta")),
@@ -11188,6 +11192,22 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (m->entry.is_list() && m->entry.contains("conditional_smc") && m->entry["conditional_smc"].contains("sequence_factors"))
         for (double n : static_cast<std::vector<double>>(m->entry["conditional_smc"]["sequence_factors"]))
           rich_factors.insert(n);
+      // (C368, case B) and those an annealed move's path draws again at each
+      // bridge: the factors reading the variables the move changes (an
+      // estimate among them is replayed between the chain and the path)
+      if (!m->annealed.is_null() && !m->moved.empty())
+        for (size_t n = 1; n <= this->factor_entries.size(); ++n)
+        {
+          auto found = this->generated_factor_reads.find(n);
+          if (found == this->generated_factor_reads.end())
+            continue;
+          for (const std::string &v : m->moved)
+            if (found->second.count(v))
+            {
+              rich_factors.insert(double(n));
+              break;
+            }
+        }
       if (m->entry.is_list() && m->entry.contains("conditional_smc") && m->entry["conditional_smc"].contains("log_own"))
       {
         const RecipeValue &settings = m->entry["conditional_smc"];

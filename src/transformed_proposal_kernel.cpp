@@ -151,6 +151,11 @@ void TransformedProposalKernel::set_proposal_parameters(Parameters* proposal_par
   this->proposal->set_proposal_parameters(proposal_parameters_in);
 }
 
+Parameters* TransformedProposalKernel::get_proposal_parameters() const
+{
+  return this->proposal->get_proposal_parameters();
+}
+
 GradientEstimatorOutput* TransformedProposalKernel::simulate_gradient_estimator_output() const
 {
   return NULL;
