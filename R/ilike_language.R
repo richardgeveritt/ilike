@@ -28,6 +28,9 @@ internal_roles <- list(
   mfds_transform = c("Parameters", "const Parameters &parameters"),
   plate_structure = c("Data", "const Data &data"),
   plate_term = c("double", "const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term"),
+  # a grouped plate (C391): an item's label and statistics, a group's value
+  plate_item = c("void", "const Parameters &parameters, const Data &data, const arma::mat &items, size_t item, double *label, double *statistics"),
+  plate_group = c("double", "const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term, const double *statistics"),
   plate_gradients = c("void", "const std::vector<std::string> &variables, std::vector<arma::mat> &gradients, const Parameters &parameters, const Data &data"),
   plate_value_gradients = c("double", "const std::vector<std::string> &variables, std::vector<arma::mat> &gradients, const Parameters &parameters, const Data &data"),
   # the simulators of unnormalised distributions (dev/plan.md 3.20, S3)

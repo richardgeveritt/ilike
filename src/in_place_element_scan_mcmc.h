@@ -100,6 +100,9 @@ public:
   void smc_adapt(SMCOutput* current_state);
   void ensemble_adapt(EnsembleKalmanOutput* current_state);
   void set_smc_constant(double constant_in) { this->smc_constant = constant_in; }
+  // (T1 stage d) states 1..L of a target symmetric in the labels: one free
+  // label stands for all (Neal's Algorithm 3)
+  void set_free_labels(bool free_in) { this->free_labels = free_in; }
   void append_adaptation_state(std::vector<std::string> *names,
                                std::vector<double> *values,
                                bool final,
@@ -130,6 +133,7 @@ protected:
   std::vector<double> scales;
   ElementStep step_kind;
   std::vector<double> states;
+  bool free_labels = false;
   std::unique_ptr<Index> index;
   // a Gibbs draw (over states, or from a normal full conditional)
   bool is_gibbs() const

@@ -124,6 +124,44 @@ protected:
   std::vector<uint32_t> pending;
   std::vector<char> marked;
 
+  // (C391) a grouped plate: each item's term (its group; -1 outside every
+  // group) and statistics, each term's members in item order, and the number
+  // of items outside (the value is then -Inf). A changed group's statistics
+  // are summed again from its members, in item order, as a full evaluation
+  // sums them, so that both give the same value.
+  std::vector<int64_t> item_term;
+  std::vector<double> item_statistics;
+  std::vector<std::vector<uint32_t>> members;
+  size_t outside = 0;
+  // (T1 stage d) the number of groups with a member, J, kept as items move
+  size_t occupied = 0;
+  std::vector<uint32_t> pending_items;
+  std::vector<char> item_marked;
+  // in-place changes not yet committed: (item, its old term), its old statistics
+  std::vector<std::pair<uint32_t, int64_t>> undo_items;
+  std::vector<double> undo_item_statistics;
+  // (T1 stage b) points entering: an absent item's term is ABSENT; each
+  // item's presence, and the count the output was evaluated at
+  static const int64_t ABSENT = -2;
+  std::vector<char> item_present;
+  size_t entered_count = 0;
+  // the items of the points entering or leaving since the output's count,
+  // their presence set (none if the count is the same)
+  std::vector<uint32_t> entering_changes(const Parameters &parameters);
+  // (prepare_in_place) the count brought to the parameters' own
+  void entering_update(const Parameters &parameters);
+  double labellings_term() const;
+  std::vector<double> statistics_sum; // (work space)
+  double grouped_evaluate(const Parameters &parameters);
+  double grouped_full(const Parameters &parameters);
+  void grouped_apply(const Parameters &parameters, const std::vector<uint32_t> &changed_items,
+                     const std::vector<uint32_t> &changed_terms, bool record);
+  void grouped_undo();
+  void grouped_check(const Parameters &parameters);
+  double group_value(const Parameters &parameters, uint32_t t);
+  double grouped_value() const;
+  void move_item(uint32_t i, int64_t from, int64_t to);
+
   void make_copy(const PlateLikelihoodEstimatorOutput &another);
 };
 

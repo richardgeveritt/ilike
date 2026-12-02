@@ -89,6 +89,12 @@ public:
                         const Particle &particle,
                         const Index* new_outputs_index) const;
 
+  // (T1 stage b) a conditional run of SMCGeneric: the move that continues the
+  // reference path, from its point at the last generation (particle) to its
+  // point at this one; only proposals that add a coordinate drawn from the
+  // particle have it (RestrictedGibbsProposalKernel)
+  virtual Particle move_to(const Particle &particle, const Parameters &point) const;
+
   // As move(rng, particle, new_outputs_index), but the proposal is built in
   // scratch, reusing its objects where possible (dev/plan.md, Stage 3 (a)).
   // Same random numbers and the same result as move.

@@ -20,6 +20,7 @@ namespace ilike
   class Index;
   class ImportanceSampler;
   class SMCMCMCMove;
+  class SMCGeneric;
 
   class Sequencer
   {
@@ -98,6 +99,7 @@ namespace ilike
 
     friend ImportanceSampler;
     friend SMCMCMCMove; // (dev/plan.md 3.21 (c4): the schedule, for early stopping)
+    friend SMCGeneric;  // (T1 stage c: several schedule variables per step, run_given)
 
     void setup(SMCWorker *the_worker_in,
                const std::vector<std::vector<double>> &schedules_in,

@@ -449,6 +449,47 @@ test_that("ssm(inner, path = x): diag(v) of a vector parameter and a covariance 
   expect_equal(csmc_gradient(f, list(a = 0.3, S = S, x = X), "S", 2L), as.numeric(G), tolerance = 1e-10)
 })
 
+# (C388) matrix arithmetic in Gaussian matrices, lowered element by element
+# (a scalar times a matrix, sums of matrices, negation), and a deterministic
+# node read whole: exact gradients against analytic ones
+test_that("ssm(inner, path = x): matrix arithmetic and a deterministic node read whole in a covariance", {
+  skip_on_cran()
+  dir = tempfile("expr"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  f = file.path(dir, "outer.ilike"); inner = file.path(dir, "inner.ilike")
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5); X = cbind(x, c(-0.3, 0.2, 0.1, -0.4, 0))
+  R1 = X[-1, 1] - 0.3*X[-5, 1]; R2 = X[-1, 2] - 0.5*X[-5, 2]
+  # the gradient of a diagonal covariance diag(c1, c2) with derivatives d1, d2
+  diagonal = function(c1, c2, d1, d2) sum((R1^2/(2*c1^2) - 1/(2*c1))*d1 + (R2^2/(2*c2^2) - 1/(2*c2))*d2)
+  at = list(a = 0.3, s1 = 0.6, s2 = 0.8, x = X)
+  writeLines(csmc_exact_outer(c("a", "s1", "s2")), f)
+  writeLines(csmc_two_state("s1^2 * diag(2)"), inner)
+  expect_equal(csmc_gradient(f, at, "s1", 4L), diagonal(0.36, 0.36, 1.2, 1.2), tolerance = 1e-10)
+  writeLines(csmc_two_state("0.1*[[1, 0], [0, 1]] - (-diag([s1, s2^2]))"), inner)
+  expect_equal(csmc_gradient(f, at, "s1", 4L), diagonal(0.7, 0.74, 1, 0), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "s2", 4L), diagonal(0.7, 0.74, 0, 1.6), tolerance = 1e-10)
+  # Q[i, j] = s2^(i + j) + 0.5 i j, read whole
+  model = csmc_two_state("Q")
+  writeLines(append(model, "  for (i in 1:2) for (j in 1:2) Q[i, j] <- s2^(i + j) + 0.5*i*j", after = 4), inner)
+  Q = matrix(c(0.8^2 + 0.5, 0.8^3 + 1, 0.8^3 + 1, 0.8^4 + 2), 2, 2); Qi = solve(Q); G = matrix(0, 2, 2)
+  for (t in 1:4) { rr = c(R1[t], R2[t]); G = G + (Qi %*% rr %*% t(rr) %*% Qi - Qi)/2 }
+  expect_equal(csmc_gradient(f, at, "s2", 4L), sum(G*matrix(c(1.6, 1.92, 1.92, 2.048), 2, 2)), tolerance = 1e-10)
+})
+
+test_that("Gaussian matrices: the refusals of matrix arithmetic", {
+  dir = tempfile("expr"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  inner = file.path(dir, "inner.ilike")
+  refused = function(covariance, message) {
+    writeLines(csmc_two_state(covariance), inner)
+    expect_error(suppressMessages(ilike::compile(inner)), message, fixed = TRUE)
+  }
+  refused("diag([s1, s2]) * diag([s1, s2])", "a product of two matrices is not available here")
+  refused("diag([s1, s2]) + diag([s1, s2, s1])", "are matrices of different sizes (2 x 2 and 3 x 3)")
+  refused("diag(2)^s1", "is available on scalars only")
+  refused("diag(2) / diag([s1, s1])", "a matrix can be divided only by a scalar")
+})
+
 # (C376) an expression and the template it replaces give the same chains;
 # a matrix that reads the time index (no reads cache) gives the Kalman
 # filter's likelihood computed by hand
@@ -1335,4 +1376,462 @@ test_that("a kept run's nested output is complete when written in blocks", {
   nested = ilike::load_smc_output("csmc_output", as.mcmc = TRUE, nesting_level = 1, factor = 2)
   expect_equal(nrow(nested), length(unique(chain$Iteration))*100*5)
   expect_true(all(table(nested$ExternalIndex) == 500))
+})
+
+# (Route B, C389) the state-space model written as model statements over a
+# vector x, with no inner file: conditional_smc(x, …) finds the first-order
+# structure (x[1] ~ …; x[t] ~ … reading x[t - 1]; measurements y[t] ~ …
+# reading x[t]) and runs on the inner model built from the statements
+csmc_statements = function(moves, iterations, lines = c("  a ~ unif(0, 1)", "  x[1] ~ norm(0, 1)",
+                           "  for (t in 2:5) x[t] ~ norm(a * x[t - 1], sqrt(0.5))", "  for (t in 1:5) y[t] ~ norm(x[t], 1)")) {
+  f = tempfile("statements", fileext = ".ilike")
+  writeLines(c("ilike 1.0", paste0("data { y = [", paste(csmc_y, collapse = ", "), "] }"), "model {", lines, "}",
+               "algorithm mcmc {", paste0("  move m", seq_along(moves), " = ", moves), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+
+test_that("conditional_smc(x, …) on model statements: the complete-data density, exact gradients, a short run, the refusals", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5)
+  # parameters in the first state, the transition (with the time) and the measurement
+  f = csmc_statements("conditional_smc(x, particles = 20)", 200, c("  a ~ norm(0.5, 1)", "  mu ~ norm(0, 1)", "  b ~ norm(1, 1)", "  l ~ norm(0, 1)",
+    "  x[1] ~ norm(mu, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 1], exp(l) + 0.1 * t)", "  for (t in 1:5) y[t] ~ norm(b * x[t], 1)"))
+  at = list(a = 0.3, mu = 0.2, b = 0.8, l = -0.4, x = matrix(x, 5, 1))
+  s = exp(-0.4) + 0.1*(2:5); r = x[-1] - 0.3*x[-5]; e = csmc_y - 0.8*x
+  recipe = suppressMessages(ilike::compile(f))
+  expect_equal(length(recipe$factor), 2) # (the prior of the parameters, and ssm(…, path = x))
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(recipe, parameters = at))),
+               sum(dnorm(c(0.3, 0.2, 0.8, -0.4), c(0.5, 0, 1, 0), 1, log = TRUE)) + dnorm(x[1], 0.2, 1, log = TRUE) +
+               sum(dnorm(x[-1], 0.3*x[-5], s, log = TRUE)) + sum(dnorm(csmc_y, 0.8*x, 1, log = TRUE)), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "a", 2L), sum(r*x[-5]/s^2), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "mu", 2L), x[1] - 0.2, tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "b", 2L), sum(e*x), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "l", 2L), sum((r^2/s^3 - 1/s)*exp(-0.4)), tolerance = 1e-10)
+  # a short run, started without the path (drawn by a filter)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(recipe, results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.3, mu = 0.2, b = 0.8, l = -0.4))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 3)])), 20)
+  # refusals
+  standard = c("  a ~ unif(0, 1)", "  x[1] ~ norm(0, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 1], 1)")
+  refused = function(lines, message)
+    expect_error(suppressMessages(ilike::compile(csmc_statements("conditional_smc(x, particles = 20)", 10, lines))), message, fixed = TRUE)
+  refused(c("  a ~ unif(0, 1)", "  x[1] ~ norm(0, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 2], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"),
+          "x may be read only as x[t - 1] in x[t]'s statement and as x[t] in a measurement at t")
+  refused(c(standard, "  for (t in 2:5) y[t] ~ norm(x[t], 1)"), "a measurement reading x is for (t in 1:5) y[t] ~ …")
+  refused(c(standard, "  for (t in 1:5) m[t] <- x[t]", "  for (t in 1:5) y[t] ~ norm(m[t], 1)"), "the deterministic node m reads x")
+  refused(c(standard, "  b ~ norm(x[2], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"), "b ~ … reads x but b is not data")
+  refused(c("  a ~ unif(0, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 1], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"),
+          "x needs both x[1] ~ … (the first state) and for (t in 2:T) x[t] ~ …")
+})
+
+test_that("conditional_smc(x, …) on model statements: the smoothing law, and particle Gibbs's posterior of a", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  run = function(moves, iterations, a) {
+    unlink("csmc_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_statements(moves, iterations))), results_name = "csmc_output", seed = 1,
+                                 initial_values = list(list(a = a))))
+    ilike::load_mcmc_output("csmc_output")
+  }
+  exact = csmc_smoother(0.7)
+  o = run("conditional_smc(x, particles = 20, path = backward)", 20000, 0.7)
+  x = o[o$ParameterName == "x", ]
+  expect_equal(as.numeric(tapply(x$Value, x$Dimension, mean)), exact$mean, tolerance = 0.1)
+  expect_equal(as.numeric(tapply(x$Value, x$Dimension, var)), exact$var, tolerance = 0.1)
+  # a moved too: the exact posterior of a (a ~ U(0, 1)) from the Kalman filter's likelihood
+  kalman = function(a) { m = 0; P = 1; l = 0
+    for (t in 1:5) { if (t > 1) { m = a*m; P = a^2*P + 0.5 }; S = P + 1; l = l + dnorm(csmc_y[t], m, sqrt(S), log = TRUE)
+                     K = P/S; m = m + K*(csmc_y[t] - m); P = (1 - K)*P }
+    l }
+  g = seq(0.0005, 0.9995, by = 0.001); w = exp(sapply(g, kalman)); w = w/sum(w)
+  o = run(c("metropolis(norm_rw(a, 0.3))", "conditional_smc(x, particles = 20, path = backward)"), 40000, 0.5)
+  a = o$Value[o$ParameterName == "a"]
+  expect_equal(mean(a), sum(g*w), tolerance = 0.03)
+  expect_equal(sd(a), sqrt(sum(g^2*w) - sum(g*w)^2), tolerance = 0.05)
+})
+
+# (T1 stage a, C390) integrate u with conjugate: the mixture's weights
+# (Dirichlet-categorical) and means (normal, known sd) in closed form, leaving
+# a target over the allocations alone
+conjugate_y = c(0.3, 1.9, -0.4, 2.2, 0.1)
+conjugate_lines = c("  p ~ dirichlet([1, 1, 1])", "  for (i in 1:5) z[i] ~ categorical(p)", "  for (k in 1:3) mu[k] ~ norm(0, 2)",
+                    "  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)", "  integrate p with conjugate", "  integrate mu with conjugate")
+conjugate_file = function(lines, moves, iterations = 10, algorithm = "mcmc", settings = character(0)) {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", paste0("data { y = [", paste(conjugate_y, collapse = ", "), "] }"), "model {", lines, "}",
+               paste0("algorithm ", algorithm, " {"), paste0("  ", moves), paste0("  termination = iterations(", iterations, ")"),
+               settings, "}"), f)
+  f
+}
+# the collapsed density by hand: the Dirichlet-multinomial probability of the
+# allocations, and each component's data jointly normal, N(0, 0.5^2 I + 2^2 11')
+conjugate_density = function(z) {
+  n = tabulate(z, 3)
+  l = lgamma(3) - lgamma(3 + 5) + sum(lgamma(1 + n))
+  for (k in which(n > 0)) {
+    yy = conjugate_y[z == k]; S = 0.25*diag(length(yy)) + 4
+    l = l - 0.5*length(yy)*log(2*pi) - 0.5*determinant(S)$modulus[1] - 0.5*sum(yy*solve(S, yy))
+  }
+  l
+}
+
+test_that("integrate u with conjugate: the collapsed density, a short gibbs run, the refusals", {
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  f = conjugate_file(conjugate_lines, "for (i in 1:5) move g = gibbs(z[i])", iterations = 200)
+  r = suppressMessages(ilike::compile(f))
+  # the prior, p's factor (the Dirichlet-multinomial term) and mu's (y has none of its own), the
+  # last two grouped plates (C391)
+  expect_equal(length(r$factor), 3)
+  expect_true(all(c("item", "group") %in% names(r$factor[[2]]$plate)) && all(c("item", "group") %in% names(r$factor[[3]]$plate)))
+  for (z in list(c(1, 2, 1, 2, 1), c(1, 1, 1, 1, 1), c(3, 2, 1, 2, 3)))
+    expect_equal(ilike::evaluate_log(r, parameters = list(z = matrix(z, 5, 1))), conjugate_density(z), tolerance = 1e-10)
+  unlink("conjugate_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(r, results_name = "conjugate_output", seed = 1, initial_values = list(list(z = matrix(1, 5, 1)))))
+  o = ilike::load_mcmc_output("conjugate_output")
+  expect_identical(unique(o$ParameterName), "z") # p and mu are not parameters
+  # concentrations that are parameters (the prior keeps its gradient: the closed form is a factor of its own)
+  f = conjugate_file(c("  for (k in 1:3) al[k] ~ gamma(2, 1)", "  p ~ dirichlet(al)", "  for (i in 1:5) z[i] ~ categorical(p)",
+                       "  integrate p with conjugate"), c("move m = metropolis(norm_rw(al, 0.3))", "  for (i in 1:5) move g = gibbs(z[i])"))
+  r = suppressMessages(ilike::compile(f))
+  z = c(1, 3, 3, 2, 3); al = c(0.7, 1.2, 2.5); n = tabulate(z, 3)
+  expect_equal(ilike::evaluate_log(r, parameters = list(al = matrix(al, 3, 1), z = matrix(z, 5, 1))),
+               sum(dgamma(al, 2, 1, log = TRUE)) + lgamma(sum(al)) - lgamma(sum(al) + 5) + sum(lgamma(al + n) - lgamma(al)), tolerance = 1e-10)
+  expect_true("evaluate_gradient_log_prior" %in% names(r$factor[[1]]))
+  refused = function(lines, message, moves = "move g = gibbs(z[1])")
+    expect_error(ilike::compile(conjugate_file(lines, moves)), message, fixed = TRUE)
+  refused(conjugate_lines, "move g changes p, which is integrated out in closed form", "move g = gibbs(p)")
+  refused(c(conjugate_lines, "  w ~ norm(p[1], 1)"), "every term reading p is an allocation z[i] ~ categorical(p)")
+  refused(c(conjugate_lines[1:3], "  for (i in 1:5) y[i] ~ norm(mu[z[i]], mu[1])", "  integrate mu with conjugate"),
+          "every term reading mu is a datum y[i] ~ norm(mu[c], sd)")
+  refused(c(conjugate_lines[1:3], "  for (i in 1:5) y[i] ~ norm(mu[z[i]] + 1, 0.5)", "  integrate mu with conjugate"),
+          "every term reading mu is a datum y[i] ~ norm(mu[c], sd)")
+  refused(c("  q ~ gamma(1, 1)", "  for (i in 1:5) y[i] ~ norm(q, 1)", "  integrate q with conjugate"),
+          "an argument other than the standard deviation reads q", "move g = metropolis(norm_rw(r, 1))")
+  refused(c("  q ~ lnorm(0, 1)", "  for (i in 1:5) y[i] ~ norm(q, 1)", "  integrate q with conjugate"),
+          "q ~ lnorm(…) has no closed form here", "move g = metropolis(norm_rw(r, 1))")
+  refused(c(conjugate_lines, "  integrate mu with conjugate"), "mu is integrated out twice.")
+  refused(c(conjugate_lines[1:3], "  integrate p with conjugate(points = 4)"), "integrate p with conjugate takes no settings.")
+})
+
+test_that("integrate u with conjugate: gibbs on the allocations, and SMC's evidence, against enumeration", {
+  skip_on_cran()
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  all = as.matrix(expand.grid(rep(list(1:3), 5))); h = apply(all, 1, conjugate_density)
+  w = exp(h - max(h)); w = w/sum(w)
+  r = suppressMessages(ilike::compile(conjugate_file(conjugate_lines, "for (i in 1:5) move g = gibbs(z[i])", iterations = 20000)))
+  unlink("conjugate_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(r, results_name = "conjugate_output", seed = 1, initial_values = list(list(z = matrix(1, 5, 1)))))
+  o = ilike::load_mcmc_output("conjugate_output")
+  Z = matrix(o$Value[o$ParameterName == "z"], ncol = 5, byrow = TRUE)
+  # the probability that two points share a component
+  for (pair in list(c(1, 3), c(2, 4), c(1, 2), c(3, 5)))
+    expect_equal(mean(Z[, pair[1]] == Z[, pair[2]]), sum(w*(all[, pair[1]] == all[, pair[2]])), tolerance = 0.03, label = paste(pair, collapse = ","))
+  f = conjugate_file(conjugate_lines, "for (i in 1:5) move g = gibbs(z[i])", iterations = 3, algorithm = "smc",
+                     settings = "  sequence = annealing(power, [0, 0.1, 0.4, 1])")
+  unlink("conjugate_output", recursive = TRUE)
+  z = suppressMessages(ilike::SMC_with_MCMC(suppressMessages(ilike::compile(f)), results_name = "conjugate_output", number_of_particles = 2000, seed = 1))
+  expect_lt(abs(z - (max(h) + log(sum(exp(h - max(h)))))), 0.1)
+})
+
+test_that("integrate u with conjugate: the grouped plates' chain is the same with plates off, and passes check_factor_index", {
+  on.exit({ options(ilike.plate_factors = NULL); unlink("conjugate_output", recursive = TRUE) }, add = TRUE)
+  # moves on the concentrations and a standard deviation (copy-based: the groups
+  # carried over) and gibbs on the allocations (in place: the items moved)
+  f = conjugate_file(c("  for (k in 1:3) al[k] ~ gamma(2, 1)", "  p ~ dirichlet(al)", "  for (i in 1:5) z[i] ~ categorical(p)",
+                       "  for (k in 1:3) mu[k] ~ norm(0, 2)", "  s ~ unif(0.2, 2)", "  for (i in 1:5) y[i] ~ norm(mu[z[i]], s)",
+                       "  integrate p with conjugate", "  integrate mu with conjugate"),
+                     c("move m = metropolis(norm_rw(al, 0.3))", "  move t = metropolis(norm_rw(s, 0.2))", "  for (i in 1:5) move g = gibbs(z[i])"),
+                     iterations = 300)
+  run = function(...) {
+    unlink("conjugate_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "conjugate_output", seed = 3,
+                                 initial_values = list(list(al = matrix(1, 3, 1), s = 1, z = matrix(1, 5, 1))), ...))
+    ilike::load_mcmc_output("conjugate_output")$Value
+  }
+  a = run(check_factor_index = TRUE)
+  options(ilike.plate_factors = FALSE)
+  expect_identical(run(), a)
+})
+
+# (T1 stage b) particle Gibbs split-merge on the allocations of a collapsed
+# mixture: K = 5 labels for n = 5 points, so that every partition is possible
+sm_lines = c("  p ~ dirichlet([1, 1, 1, 1, 1])", "  for (i in 1:5) z[i] ~ categorical(p)", "  for (k in 1:5) mu[k] ~ norm(0, 2)",
+             "  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)", "  integrate p with conjugate", "  integrate mu with conjugate")
+sm_density = function(z) {
+  n = tabulate(z, 5)
+  l = lgamma(5) - lgamma(5 + 5) + sum(lgamma(1 + n))
+  for (k in which(n > 0)) {
+    yy = conjugate_y[z == k]; S = 0.25*diag(length(yy)) + 4
+    l = l - 0.5*length(yy)*log(2*pi) - 0.5*determinant(S)$modulus[1] - 0.5*sum(yy*solve(S, yy))
+  }
+  l
+}
+sm_run = function(moves, iterations, seed = 1) {
+  unlink("conjugate_output", recursive = TRUE)
+  r = suppressMessages(ilike::compile(conjugate_file(sm_lines, moves, iterations = iterations)))
+  suppressMessages(ilike::MCMC(r, results_name = "conjugate_output", seed = seed, initial_values = list(list(z = matrix(1, 5, 1)))))
+  o = ilike::load_mcmc_output("conjugate_output")
+  matrix(o$Value[o$ParameterName == "z"], ncol = 5, byrow = TRUE)
+}
+
+test_that("split_merge: a short run, and the refusals", {
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  Z = sm_run(c("move s = conditional_smc(z, particles = 3, sequence = split_merge())", "  for (i in 1:5) move g = gibbs(z[i])"), 200)
+  expect_equal(dim(Z), c(200, 5))
+  expect_true(all(Z %in% 1:5))
+  expect_gt(length(unique(apply(Z, 1, function(z) length(unique(z))))), 1) # (the number of clusters changes)
+  refused = function(lines, message, moves = "move s = conditional_smc(z, particles = 3, sequence = split_merge())")
+    expect_error(ilike::compile(conjugate_file(lines, moves)), message, fixed = TRUE)
+  refused(c("  p ~ dirichlet([1, 1, 2, 1, 1])", sm_lines[-1]), "the concentrations of p differ")
+  refused(c("  for (k in 1:5) al[k] ~ gamma(2, 1)", "  p ~ dirichlet(al)", sm_lines[-1]), "the concentrations of p are numbers")
+  refused(c(sm_lines[1:2], "  for (k in 1:5) mu[k] ~ norm(k, 2)", sm_lines[4:6]), "the distribution of mu[k] reads k")
+  refused(c(sm_lines[1:2], "  for (k in 1:4) mu[k] ~ norm(0, 2)", sm_lines[4:6]), "mu has one element per label")
+  refused(c(sm_lines, "  w ~ norm(z[1], 1)"), "reads z and is not a closed form")
+  refused(sm_lines, "anchor is not a setting of split_merge()", "move s = conditional_smc(z, particles = 3, sequence = split_merge(anchor = 3))")
+  refused(sm_lines, "anchors = A is a whole number of at least 2", "move s = conditional_smc(z, particles = 3, sequence = split_merge(anchors = 1))")
+  refused(sm_lines, "anchors = 6, but z has 5 points", "move s = conditional_smc(z, particles = 3, sequence = split_merge(anchors = 6))")
+  refused(sm_lines, "anneal is true or false", "move s = conditional_smc(z, particles = 3, sequence = split_merge(anneal = 1))")
+  # (T1 stage c) every point an anchor (the run is a Gibbs step over all the
+  # partitions of the five points; annealing then does nothing, s̄ being the
+  # anchors alone), and annealing with two anchors
+  Z = sm_run("move s = conditional_smc(z, particles = 20, sequence = split_merge(anchors = 5, anneal = true))", 200)
+  expect_gt(length(unique(apply(Z, 1, function(z) length(unique(z))))), 2)
+  Z = sm_run("move s = conditional_smc(z, particles = 3, sequence = split_merge(anneal = true))", 200)
+  expect_gt(length(unique(apply(Z, 1, function(z) length(unique(z))))), 1)
+  refused(sm_lines, "kernel is not a setting of split", "move s = conditional_smc(z, particles = 3, sequence = split_merge(), kernel = g)")
+  refused(sm_lines, "particles = N is a whole number of at least 2", "move s = conditional_smc(z, particles = 1, sequence = split_merge())")
+})
+
+test_that("split_merge alone and with gibbs, annealed and with three anchors, has the exact posterior over partitions (and labels)", {
+  skip_on_cran()
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  all = as.matrix(expand.grid(rep(list(1:5), 5))); h = apply(all, 1, sm_density)
+  w = exp(h - max(h)); w = w/sum(w)
+  clusters = apply(all, 1, function(z) length(unique(z)))
+  check = function(Z, label) {
+    # (absolute differences: the probabilities, of pairs sharing a cluster and
+    # of the number of clusters)
+    for (pair in list(c(1, 3), c(2, 4), c(1, 2), c(3, 5)))
+      expect_lt(abs(mean(Z[, pair[1]] == Z[, pair[2]]) - sum(w*(all[, pair[1]] == all[, pair[2]]))), 0.025,
+                label = paste(label, paste(pair, collapse = ",")))
+    k = apply(Z, 1, function(z) length(unique(z)))
+    for (j in 1:3)
+      expect_lt(abs(mean(k == j) - sum(w[clusters == j])), 0.025, label = paste(label, "clusters", j))
+    # (labels drawn uniformly among the free ones: each label equally likely)
+    expect_lt(abs(mean(Z[, 1] == 1) - 0.2), 0.025, label = paste(label, "label"))
+  }
+  check(sm_run("move s = conditional_smc(z, particles = 2, sequence = split_merge())", 20000), "N = 2")
+  check(sm_run("move s = conditional_smc(z, particles = 10, sequence = split_merge(), resampling_scheme = multinomial)", 20000), "N = 10")
+  check(sm_run(c("move s = conditional_smc(z, particles = 5, sequence = split_merge())", "  for (i in 1:5) move g = gibbs(z[i])"), 10000),
+        "with gibbs")
+  # (T1 stage c) the paper's annealed sequence, three anchors, and both
+  check(sm_run("move s = conditional_smc(z, particles = 2, sequence = split_merge(anneal = true))", 20000), "anneal")
+  check(sm_run("move s = conditional_smc(z, particles = 10, sequence = split_merge(anchors = 3))", 20000), "three anchors")
+  check(sm_run(c("move s = conditional_smc(z, particles = 5, sequence = split_merge(anchors = 3, anneal = true))", "  for (i in 1:5) move g = gibbs(z[i])"), 10000),
+        "three anchors, anneal, with gibbs")
+})
+
+# (T1 stage d) partition priors on the labels 1..n: z ~ dirichlet_process(alpha,
+# n), z ~ pitman_yor(alpha, discount, n); density the EPPF times a uniform
+# choice of the blocks' labels, (n - J)!/n!
+dp_lines = function(prior) c(prior, "  for (k in 1:5) mu[k] ~ norm(0, 2)", "  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)", "  integrate mu with conjugate")
+dp_density = function(z, a, d) {
+  n = length(z); nb = tabulate(z, n); nb = nb[nb > 0]; J = length(nb)
+  l = lgamma(a + 1) - lgamma(a + n) + sum(lgamma(nb - d) - lgamma(1 - d)) - (lgamma(n + 1) - lgamma(n - J + 1))
+  if (J > 1) l = l + sum(log(a + (1:(J - 1))*d))
+  for (k in unique(z)) {
+    yy = conjugate_y[z == k]; S = 0.25*diag(length(yy)) + 4
+    l = l - 0.5*length(yy)*log(2*pi) - 0.5*determinant(S)$modulus[1] - 0.5*sum(yy*solve(S, yy))
+  }
+  l
+}
+dp_run = function(prior, moves, iterations, extra = list(), seed = 1) {
+  unlink("conjugate_output", recursive = TRUE)
+  r = suppressMessages(ilike::compile(conjugate_file(dp_lines(prior), moves, iterations = iterations)))
+  suppressMessages(ilike::MCMC(r, results_name = "conjugate_output", seed = seed, initial_values = list(c(list(z = matrix(1, 5, 1)), extra))))
+  ilike::load_mcmc_output("conjugate_output")
+}
+dp_z = function(o) matrix(o$Value[o$ParameterName == "z"], ncol = 5, byrow = TRUE)
+
+test_that("dirichlet_process and pitman_yor: densities, the grouped plate against plates off, short runs, the refusals", {
+  on.exit({ options(ilike.plate_factors = NULL); unlink("conjugate_output", recursive = TRUE) }, add = TRUE)
+  r = suppressMessages(ilike::compile(conjugate_file(dp_lines("  z ~ dirichlet_process(1.3, 5)"), "for (i in 1:5) move g = gibbs(z[i])")))
+  for (z in list(c(1, 1, 1, 1, 1), c(2, 5, 2, 1, 3)))
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(z = matrix(z, 5, 1)))), dp_density(z, 1.3, 0), tolerance = 1e-10)
+  r = suppressMessages(ilike::compile(conjugate_file(dp_lines("  z ~ pitman_yor(0.7, 0.4, 5)"), "for (i in 1:5) move g = gibbs(z[i])")))
+  expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(z = matrix(c(4, 4, 1, 1, 4), 5, 1)))), dp_density(c(4, 4, 1, 1, 4), 0.7, 0.4),
+               tolerance = 1e-10)
+  # alpha a parameter moved by MH (its groups and terms read it), gibbs on z
+  # (one free label for all, in place): passes check_factor_index, and the
+  # chain is the same with plates off
+  prior = c("  alpha ~ gamma(2, 1)", "  z ~ pitman_yor(alpha, 0.3, 5)")
+  moves = c("move a = metropolis(norm_rw(alpha, 0.8))", "  for (i in 1:5) move g = gibbs(z[i])")
+  a = dp_run(prior, moves, 300, list(alpha = 1))$Value
+  expect_identical(suppressMessages({
+    unlink("conjugate_output", recursive = TRUE)
+    r = ilike::compile(conjugate_file(dp_lines(prior), moves, iterations = 300))
+    ilike::MCMC(r, results_name = "conjugate_output", seed = 1, initial_values = list(list(z = matrix(1, 5, 1), alpha = 1)), check_factor_index = TRUE)
+    ilike::load_mcmc_output("conjugate_output")$Value }), a)
+  options(ilike.plate_factors = FALSE)
+  expect_identical(dp_run(prior, moves, 300, list(alpha = 1))$Value, a)
+  options(ilike.plate_factors = NULL)
+  Z = dp_z(dp_run("  z ~ dirichlet_process(1.3, 5)", "move s = conditional_smc(z, particles = 3, sequence = split_merge(anchors = 3, anneal = true))", 200))
+  expect_gt(length(unique(apply(Z, 1, function(z) length(unique(z))))), 1)
+  refused = function(prior, message, more = character(0))
+    expect_error(ilike::compile(conjugate_file(c(dp_lines(prior), more), "for (i in 1:5) move g = gibbs(z[i])")), message, fixed = TRUE)
+  refused(c("  m ~ unif(1, 6)", "  z ~ dirichlet_process(1, m)"), "the number of points is a whole number known when compiling")
+  refused("  z ~ pitman_yor(1, 1, 5)", "the discount is in [0, 1)")
+  refused("  z ~ dirichlet_process(0, 5)", "the concentration is above minus the discount")
+  refused("  z ~ dirichlet_process(1)", "dirichlet_process(alpha, n) takes the concentration and the number of points")
+  refused("  z ~ dirichlet_process(1, 5)", "z has one statement, its partition prior", "  z[1] ~ categorical([0.5, 0.5])")
+})
+
+test_that("dirichlet_process and pitman_yor: gibbs (free labels) and split_merge against enumeration, alpha with a prior, SMC evidence", {
+  skip_on_cran()
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  all = as.matrix(expand.grid(rep(list(1:5), 5)))
+  clusters = apply(all, 1, function(z) length(unique(z)))
+  check = function(Z, w, label) {
+    for (pair in list(c(1, 3), c(2, 4), c(1, 2), c(3, 5)))
+      expect_lt(abs(mean(Z[, pair[1]] == Z[, pair[2]]) - sum(w*(all[, pair[1]] == all[, pair[2]]))), 0.025,
+                label = paste(label, paste(pair, collapse = ",")))
+    k = apply(Z, 1, function(z) length(unique(z)))
+    for (j in 1:4)
+      expect_lt(abs(mean(k == j) - sum(w[clusters == j])), 0.025, label = paste(label, "clusters", j))
+    expect_lt(abs(mean(Z[, 1] == 1) - 0.2), 0.025, label = paste(label, "label"))
+  }
+  exact = function(a, d) { h = apply(all, 1, dp_density, a = a, d = d); w = exp(h - max(h)); list(w = w/sum(w), log_evidence = max(h) + log(sum(exp(h - max(h))))) }
+  dp = exact(1.3, 0); py = exact(0.7, 0.4)
+  check(dp_z(dp_run("  z ~ dirichlet_process(1.3, 5)", "for (i in 1:5) move g = gibbs(z[i])", 20000)), dp$w, "DP gibbs")
+  check(dp_z(dp_run("  z ~ pitman_yor(0.7, 0.4, 5)", "for (i in 1:5) move g = gibbs(z[i])", 20000)), py$w, "PY gibbs")
+  # (split_merge alone with two particles mixes slowly here: exact in long runs, but 20,000 iterations are too few for 0.025)
+  check(dp_z(dp_run("  z ~ dirichlet_process(1.3, 5)", "move s = conditional_smc(z, particles = 10, sequence = split_merge())", 20000)), dp$w, "DP split_merge")
+  check(dp_z(dp_run("  z ~ pitman_yor(0.7, 0.4, 5)", "move s = conditional_smc(z, particles = 10, sequence = split_merge(anchors = 3, anneal = true))", 20000)),
+        py$w, "PY split_merge")
+  # alpha ~ gamma(2, 1): z's marginal and alpha's mean by quadrature over alpha
+  grid = seq(0.0005, 30, length.out = 3000)
+  M = sapply(grid, function(a) apply(all, 1, dp_density, a = a, d = 0) + dgamma(a, 2, 1, log = TRUE))
+  W = exp(M - max(M)); w = rowSums(W)/sum(W)
+  o = dp_run(c("  alpha ~ gamma(2, 1)", "  z ~ dirichlet_process(alpha, 5)"),
+             c("move a = metropolis(norm_rw(alpha, 0.8))", "  move s = conditional_smc(z, particles = 5, sequence = split_merge(anneal = true))",
+               "  for (i in 1:5) move g = gibbs(z[i])"), 20000, list(alpha = 1))
+  check(dp_z(o), w, "alpha with a prior")
+  expect_equal(mean(o$Value[o$ParameterName == "alpha"]), sum(sweep(W, 2, grid, "*"))/sum(W), tolerance = 0.05)
+  # SMC from the prior (the Chinese restaurant draw), annealing the data
+  f = conjugate_file(dp_lines("  z ~ dirichlet_process(1.3, 5)"), "for (i in 1:5) move g = gibbs(z[i])", iterations = 3, algorithm = "smc",
+                     settings = "  sequence = annealing(power, [0, 0.1, 0.4, 1])")
+  unlink("conjugate_output", recursive = TRUE)
+  z = suppressMessages(ilike::SMC_with_MCMC(suppressMessages(ilike::compile(f)), results_name = "conjugate_output", number_of_particles = 2000, seed = 1))
+  expect_lt(abs(z - dp$log_evidence), 0.1)
+})
+
+# (T1 stage e) the other conjugate families: count, binary and positive data
+family_data = list(cnt = c(3, 0, 5, 1, 2), e = c(1, 2, 0.5, 1.5, 1), m = c(5, 4, 6, 3, 5), b = c(1, 0, 1, 1, 0),
+                   x = c(0.3, 1.9, -0.4, 2.2, 0.1), t = c(0.5, 1.2, 0.1, 2.0, 0.7), s = c(1, 1, 2, 0.5, 1))
+family_prior = c("  p ~ dirichlet([1, 1, 1])", "  for (i in 1:5) z[i] ~ categorical(p)", "  integrate p with conjugate")
+family_file = function(lines, moves = "for (i in 1:5) move g = gibbs(z[i])", iterations = 10, prior = family_prior) {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data {", paste0("  ", names(family_data), " = [", sapply(family_data, paste, collapse = ", "), "]"), "}",
+               "model {", prior, lines, "}", "algorithm mcmc {", paste0("  ", moves), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+family_run = function(lines, moves, iterations, init, prior = family_prior, check = FALSE) {
+  unlink("conjugate_output", recursive = TRUE)
+  r = suppressMessages(ilike::compile(family_file(lines, moves, iterations, prior)))
+  suppressMessages(ilike::MCMC(r, results_name = "conjugate_output", seed = 1, initial_values = list(init), check_factor_index = check))
+  ilike::load_mcmc_output("conjugate_output")
+}
+# the collapsed density by hand: the Dirichlet-multinomial probability of z,
+# and each component's likelihood integrated numerically over its parameter
+family_density = function(z, lik, prior, lower, upper) {
+  n = tabulate(z, 3)
+  l = lgamma(3) - lgamma(8) + sum(lgamma(1 + n))
+  for (k in unique(z)) {
+    i = which(z == k)
+    g = function(th) sapply(th, function(u) lik(u, i) + log(prior(u)))
+    top = optimize(g, c(max(lower, 1e-8), min(upper, 50)), maximum = TRUE)$objective
+    l = l + top + log(integrate(function(th) exp(g(th) - top), lower, upper, rel.tol = 1e-12, subdivisions = 2000)$value)
+  }
+  l
+}
+family_nig = c("  for (k in 1:3) v[k] ~ invgamma(3, 2)", "  for (j in 1:3) mu[j] ~ norm(0, sqrt(v[j]/0.5))", "  for (i in 1:5) x[i] ~ norm(mu[z[i]], s[i]*sqrt(v[z[i]]))")
+
+test_that("beta, gamma, invgamma and normal-inverse-gamma closed forms: densities, the list and pair forms, plates off, the refusals", {
+  on.exit({ options(ilike.plate_factors = NULL); unlink("conjugate_output", recursive = TRUE) }, add = TRUE)
+  D = family_data
+  dinvg = function(v, a, b) exp(a*log(b) - lgamma(a) - (a + 1)*log(v) - b/v)
+  same = function(lines, z, lik, prior, lower, upper) {
+    r = suppressMessages(ilike::compile(family_file(lines)))
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(z = matrix(z, 5, 1)))), family_density(z, lik, prior, lower, upper), tolerance = 1e-10)
+  }
+  same(c("  for (k in 1:3) th[k] ~ beta(2, 3)", "  for (i in 1:5) cnt[i] ~ binom(m[i], th[z[i]])", "  for (i in 1:5) b[i] ~ bern(th[z[i]])", "  integrate th with conjugate"),
+       c(2, 3, 2, 1, 3), function(u, i) sum(dbinom(D$cnt[i], D$m[i], u, log = TRUE)) + sum(dbinom(D$b[i], 1, u, log = TRUE)), function(u) dbeta(u, 2, 3), 0, 1)
+  same(c("  for (k in 1:3) lam[k] ~ gamma(2, 1)", "  for (i in 1:5) cnt[i] ~ pois(e[i]*lam[z[i]])", "  for (i in 1:5) t[i] ~ exp(2*lam[z[i]])",
+         "  for (i in 1:5) e[i] ~ gamma(1.5, lam[z[i]]/2)", "  for (i in 1:5) x[i] ~ norm(1, 0.5/sqrt(lam[z[i]]))", "  for (i in 1:5) m[i] ~ lnorm(1, 2/sqrt(lam[z[i]]))",
+         "  integrate lam with conjugate"),
+       c(1, 1, 1, 1, 1), function(u, i) sum(dpois(D$cnt[i], D$e[i]*u, log = TRUE)) + sum(dexp(D$t[i], 2*u, log = TRUE)) + sum(dgamma(D$e[i], 1.5, u/2, log = TRUE)) +
+         sum(dnorm(D$x[i], 1, 0.5/sqrt(u), log = TRUE)) + sum(dlnorm(D$m[i], 1, 2/sqrt(u), log = TRUE)), function(u) dgamma(u, 2, 1), 0, Inf)
+  same(c("  for (k in 1:3) v[k] ~ invgamma(3, 2)", "  for (i in 1:5) cnt[i] ~ pois(e[i]/v[z[i]])", "  for (i in 1:5) t[i] ~ exp(1/v[z[i]])",
+         "  for (i in 1:5) e[i] ~ gamma(2, 3/v[z[i]])", "  for (i in 1:5) x[i] ~ norm(0, sqrt(v[z[i]]))", "  for (i in 1:5) m[i] ~ lnorm(0, 2*sqrt(v[z[i]]))",
+         "  integrate v with conjugate"),
+       c(1, 2, 3, 3, 1), function(v, i) sum(dpois(D$cnt[i], D$e[i]/v, log = TRUE)) + sum(dexp(D$t[i], 1/v, log = TRUE)) + sum(dgamma(D$e[i], 2, 3/v, log = TRUE)) +
+         sum(dnorm(D$x[i], 0, sqrt(v), log = TRUE)) + sum(dlnorm(D$m[i], 0, 2*sqrt(v), log = TRUE)), function(v) dinvg(v, 3, 2), 0, Inf)
+  # normal-inverse-gamma: mu integrated given v by hand, v numerically; the
+  # list form and the two statements (either order) give the same density
+  nig = function(v, i) { y = D$x[i]; S = v*(diag(D$s[i]^2, length(i)) + 2*matrix(1, length(i), length(i)))
+    -0.5*length(i)*log(2*pi) - 0.5*determinant(S)$modulus[1] - 0.5*sum(y*solve(S, y)) }
+  for (form in list("  integrate [mu, v] with conjugate", c("  integrate mu with conjugate", "  integrate v with conjugate"),
+                    c("  integrate v with conjugate", "  integrate mu with conjugate")))
+    same(c(family_nig, form), c(2, 3, 2, 1, 3), nig, function(v) dinvg(v, 3, 2), 0, Inf)
+  # a hyperparameter moved by MH, gibbs on z: check_factor_index, and the same chain with plates off
+  lines = c("  bb ~ gamma(2, 1)", sub("invgamma(3, 2)", "invgamma(3, bb)", family_nig, fixed = TRUE), "  integrate [mu, v] with conjugate")
+  moves = c("move a = metropolis(norm_rw(bb, 0.5))", "for (i in 1:5) move g = gibbs(z[i])")
+  a = family_run(lines, moves, 300, list(z = matrix(1, 5, 1), bb = 1), check = TRUE)$Value
+  options(ilike.plate_factors = FALSE)
+  expect_identical(family_run(lines, moves, 300, list(z = matrix(1, 5, 1), bb = 1))$Value, a)
+  options(ilike.plate_factors = NULL)
+  refused = function(lines, message) expect_error(ilike::compile(family_file(lines)), message, fixed = TRUE)
+  refused(c("  for (k in 1:3) th[k] ~ beta(2, 3)", "  for (i in 1:5) cnt[i] ~ binom(m[i], th[z[i]]^2)", "  integrate th with conjugate"), "not of the form needed")
+  refused(c("  for (k in 1:3) lam[k] ~ gamma(2, 1)", "  for (i in 1:5) cnt[i] ~ pois(e[i]*lam[z[i]])", "  for (i in 1:5) t[i] ~ exp(1/lam[z[i]])",
+            "  integrate lam with conjugate"), "not of the form needed")
+  refused(c("  for (k in 1:3) lam[k] ~ gamma(2, 1)", "  for (i in 1:5) x[i] ~ norm(lam[z[i]], 1)", "  integrate lam with conjugate"),
+          "an argument other than the standard deviation reads lam")
+  indep = c("  for (k in 1:3) v[k] ~ invgamma(3, 2)", "  for (k in 1:3) mu[k] ~ norm(0, 2)", "  for (i in 1:5) x[i] ~ norm(mu[z[i]], sqrt(v[z[i]]))")
+  refused(c(indep, "  integrate mu with conjugate", "  integrate v with conjugate"), "independent priors have no closed form")
+  refused(c(indep, "  integrate [mu, v] with conjugate"), "is not one of such a pair")
+  refused(c(family_nig[1:2], "  for (i in 1:5) x[i] ~ norm(mu[z[i]], sqrt(v[i]))", "  integrate [mu, v] with conjugate"), "the same element of both")
+  refused(c(family_nig, "  integrate [mu, v] with is(points = 10)"), "in closed form only")
+})
+
+test_that("normal-inverse-gamma and gamma-Poisson mixtures: gibbs and split_merge against enumeration", {
+  skip_on_cran()
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  check = function(Z, all, w, label) {
+    for (pair in list(c(1, 3), c(2, 4), c(1, 2), c(3, 5), c(4, 5)))
+      expect_lt(abs(mean(Z[, pair[1]] == Z[, pair[2]]) - sum(w*(all[, pair[1]] == all[, pair[2]]))), 0.025,
+                label = paste(label, paste(pair, collapse = ",")))
+    k = apply(Z, 1, function(z) length(unique(z))); ka = apply(all, 1, function(z) length(unique(z)))
+    for (j in 1:3)
+      expect_lt(abs(mean(k == j) - sum(w[ka == j])), 0.025, label = paste(label, "clusters", j))
+  }
+  weights = function(lines, all, prior) {
+    r = suppressMessages(ilike::compile(family_file(lines, prior = prior)))
+    h = apply(all, 1, function(z) suppressMessages(ilike::evaluate_log(r, parameters = list(z = matrix(z, 5, 1)))))
+    w = exp(h - max(h)); w/sum(w)
+  }
+  start = list(z = matrix(1, 5, 1))
+  # the normal-inverse-gamma mixture (symmetric Dirichlet, K = 3)
+  nig = c(family_nig, "  integrate [mu, v] with conjugate")
+  all = as.matrix(expand.grid(rep(list(1:3), 5)))
+  w = weights(nig, all, family_prior)
+  check(dp_z(family_run(nig, "for (i in 1:5) move g = gibbs(z[i])", 20000, start)), all, w, "NIG gibbs")
+  check(dp_z(family_run(nig, "move s = conditional_smc(z, particles = 5, sequence = split_merge())", 20000, start)), all, w, "NIG split_merge")
+  # a gamma-Poisson mixture under a Dirichlet process (labels 1..5)
+  pois = c("  for (k in 1:5) lam[k] ~ gamma(2, 1)", "  for (i in 1:5) cnt[i] ~ pois(e[i]*lam[z[i]])", "  integrate lam with conjugate")
+  dpp = "  z ~ dirichlet_process(1.3, 5)"
+  all = as.matrix(expand.grid(rep(list(1:5), 5)))
+  w = weights(pois, all, dpp)
+  check(dp_z(family_run(pois, c("move s = conditional_smc(z, particles = 5, sequence = split_merge(anneal = true))", "for (i in 1:5) move g = gibbs(z[i])"),
+                        20000, start, prior = dpp)), all, w, "DP gamma-Poisson")
 })

@@ -35,6 +35,35 @@ public:
              bool parallel_in,
              size_t grain_size_in,
              const std::string &results_name_in);
+  // (T1 stage b, dev/algorithms/conditional-smc.md) Del Moral, Doucet &
+  // Jasra's sampler on given factors: targets the factors in index_in (of
+  // factors_in, both owned) at successive values of schedule_variable_in,
+  // each step resampling (relative ESS below resampling_desired_ess_in),
+  // moving each particle by proposal_kernel_in and weighting by
+  // γ_t(x_t) L(x_{t−1} | x_t) / (γ_{t−1}(x_{t−1}) K(x_t | x_{t−1})), the
+  // proposal's density as it gives it (owned kernels). Run by run_given.
+  SMCGeneric(RandomNumberGenerator* rng_in,
+             size_t* seed_in,
+             Data* data_in,
+             size_t number_of_particles_in,
+             double resampling_desired_ess_in,
+             Factors* factors_in,
+             Index* index_in,
+             const std::string &schedule_variable_in,
+             ProposalKernel* proposal_kernel_in,
+             ProposalKernel* L_kernel_in);
+  // (T1 stage b) a run from given points (taken as draws from the first
+  // target, all weighted equally) through the schedule's values; with a
+  // reference (one point per value) the run is conditional: particle 0
+  // continues the reference (the proposal's move_to), and its ancestor is
+  // particle 0 (SMC::resample's conditional resampling). Returns a particle
+  // of the last generation drawn by the final weights.
+  // (T1 stage c) each step's schedule is a set of variables (the schedule
+  // variable and any others the factors read, e.g. a power), each a number;
+  // every step names the same variables.
+  Particle run_given(RandomNumberGenerator &rng, const std::vector<Parameters> &points,
+                     const std::vector<Parameters> &schedule, const std::vector<Parameters> &reference);
+
   SMCGeneric(const SMCGeneric &another);
   virtual ~SMCGeneric();
   
@@ -105,7 +134,9 @@ protected:
   
   // stored here
   std::unique_ptr<Index> index;
-
+  // (T1 stage b) built from factors (run by run_given), and the schedule's variable
+  bool on_factors = false;
+  std::string schedule_variable;
 };
 
 }

@@ -14,6 +14,8 @@
 #include "vector_factors.h"
 #include "custom_distribution_proposal_kernel.h"
 #include "vector_index.h"
+#include "latent_candidates.h"
+#include "particles.h"
 
 namespace ilike
 {
@@ -119,6 +121,102 @@ SMCGeneric::SMCGeneric(RandomNumberGenerator* rng_in,
   this->L_kernel.reset(L_kernel_in);
 }
 
+SMCGeneric::SMCGeneric(RandomNumberGenerator* rng_in,
+                       size_t* seed_in,
+                       Data* data_in,
+                       size_t number_of_particles_in,
+                       double resampling_desired_ess_in,
+                       Factors* factors_in,
+                       Index* index_in,
+                       const std::string &schedule_variable_in,
+                       ProposalKernel* proposal_kernel_in,
+                       ProposalKernel* L_kernel_in)
+:SMC(rng_in, seed_in, data_in, Parameters(), number_of_particles_in, 2, 2, proposal_kernel_in->get_proposals(), resampling_desired_ess_in,
+     false, false, true, false, "")
+{
+  this->factors.reset(factors_in);
+  this->index.reset(index_in);
+  this->on_factors = true;
+  this->schedule_variable = schedule_variable_in;
+  this->the_worker.reset(new SequentialSMCWorker(this));
+  this->sequencer = Sequencer(this->the_worker.get(),
+                              std::vector<double>{0.0, 1.0},
+                              schedule_variable_in,
+                              25,
+                              new PositiveSMCCriterion());
+  this->proposal_kernel.reset(proposal_kernel_in);
+  this->L_kernel.reset(L_kernel_in);
+}
+
+namespace
+{
+struct ClearGenericReference
+{
+  SMC* smc;
+  ~ClearGenericReference() { smc->clear_reference(); }
+};
+}
+
+Particle SMCGeneric::run_given(RandomNumberGenerator &rng, const std::vector<Parameters> &points,
+                               const std::vector<Parameters> &schedule, const std::vector<Parameters> &reference)
+{
+  // (set before the particles are made at the first step: they share the
+  // schedule's matrices, so later values reach them)
+  auto set_step = [this](const Parameters &step) {
+    for (auto v = step.vector_begin(); v != step.vector_end(); ++v)
+      this->sequencer.set_schedule_value(v->first, (*v->second.first)(0));
+  };
+  if (!this->on_factors)
+    Rcpp::stop("SMCGeneric::run_given: the sampler was not built on factors.");
+  if (schedule.empty() || (!reference.empty() && (reference.size() != schedule.size())))
+    Rcpp::stop("SMCGeneric::run_given: a schedule, and a reference of the same length, are needed.");
+  set_step(schedule[0]);
+  this->set_initial_particles(points, false);
+  this->setup(Parameters());
+  this->initialised = true;
+  if (!reference.empty())
+    this->set_reference(reference);
+  ClearGenericReference guard{this};
+  std::unique_ptr<SMCOutput> output(new SMCOutput(this, this->lag, this->lag_proposed, ""));
+  output->write_to_file_flag = false;
+  // the first generation: the given points, at the first target, equally weighted
+  this->simulate_proposal(output.get());
+  {
+    Particles &first = output->back();
+    for (size_t i = 0; i < first.size(); ++i)
+      first[i]->back().evaluate_likelihoods(this->index.get());
+    output->update_weights(arma::colvec(this->number_of_particles, arma::fill::zeros));
+  }
+  arma::colvec weights(this->number_of_particles);
+  for (size_t t = 1; t < schedule.size(); ++t)
+  {
+    Rcpp::checkUserInterrupt();
+    set_step(schedule[t]);
+    output->normalise_and_resample_weights();
+    Particles* current = &output->back();
+    Particles* next = output->add_particles(current);
+    for (size_t i = 0; i < this->number_of_particles; ++i)
+    {
+      const Particle &old = (*current)[current->ancestor_variables[i]]->back();
+      Particle moved = ((i == 0) && !reference.empty()) ? this->proposal_kernel->move_to(old, reference[t])
+                                                        : this->proposal_kernel->move(rng, old);
+      weights(i) = moved.target_evaluated + this->L_kernel->evaluate_kernel(old, moved)
+                   - old.target_evaluated - this->proposal_kernel->evaluate_kernel(moved, old);
+      if (std::isnan(weights(i)))
+        weights(i) = -arma::datum::inf;
+      next->push_back(new SinglePointMoveOutput(std::move(moved)));
+    }
+    next->simulate_resampling_variables(rng); // (for an unconditioned scheme's next resampling)
+    output->update_weights(weights);
+    output->log_likelihood = output->log_likelihood + output->calculate_latest_log_normalising_constant_ratio();
+    output->increment_smc_iteration();
+  }
+  Particles &last = output->back();
+  last.normalise_weights();
+  const size_t k = LatentCandidates::draw_from(rng, arma::rowvec(last.normalised_log_weights.t()));
+  return last[k]->back();
+}
+
 //Copy constructor for the SMCGeneric class.
 SMCGeneric::SMCGeneric(const SMCGeneric &another)
 :SMC(another)
@@ -181,6 +279,8 @@ void SMCGeneric::make_copy(const SMCGeneric &another)
     this->index.reset(another.index->duplicate());
   else
     this->index.reset();
+  this->on_factors = another.on_factors;
+  this->schedule_variable = another.schedule_variable;
 }
 
 SMCOutput* SMCGeneric::specific_run()

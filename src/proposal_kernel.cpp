@@ -109,6 +109,11 @@ Particle ProposalKernel::move(RandomNumberGenerator &rng,
   return this->proposed_from(particle, this->simulate(rng,particle), new_outputs_index);
 }
 
+Particle ProposalKernel::move_to(const Particle &particle, const Parameters &point) const
+{
+  Rcpp::stop("This proposal cannot continue a conditional run's reference path.");
+}
+
 // the proposed particle for parameters simulated by the kernel (on its own,
 // possibly transformed, space): the steps of move() after the simulation
 Particle ProposalKernel::proposed_from(const Particle &particle,

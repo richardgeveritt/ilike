@@ -2,6 +2,13 @@
 #include "slice_mcmc.h"
 #include "conditional_importance_mcmc.h"
 #include "conditional_smc_mcmc.h"
+#include "split_merge_mcmc.h"
+#include "smc_generic.h"
+#include "restricted_gibbs_proposal_kernel.h"
+#include "plate_likelihood_estimator.h"
+#include "likelihood_estimator.h"
+#include "vector_factors.h"
+#include "vector_index.h"
 #include "sample_path_mcmc.h"
 #include "averaged_path_step.h"
 #include "ratio_estimating_mcmc.h"
@@ -997,6 +1004,74 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
         simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
       } else if (((*i) == 1) && model.contains("mh_proposal") &&
                  model["mh_proposal"][simulate_mh_proposal_index].is_list() &&
+                 model["mh_proposal"][simulate_mh_proposal_index].contains("split_merge")) {
+        // (T1 stage b, dev/algorithms/conditional-smc.md) particle Gibbs
+        // split–merge: an SMCGeneric sampler on the sampler's own copies of
+        // the closed forms reading z, its points entering one at a time
+        RecipeValue info = model["mh_proposal"][simulate_mh_proposal_index];
+        RecipeValue settings = info["split_merge"];
+        const std::string variable = settings["variable"].as_string();
+        const std::string who = "conditional_smc(" + variable + ", …, sequence = split_merge())";
+        const size_t particles = size_t(settings["particles"].as_double());
+        const size_t labels = size_t(settings["labels"].as_double());
+        const size_t prior_factor = size_t(settings["prior_factor"].as_double());
+        // (T1 stage c) the number of anchors, and the paper's annealed sequence
+        const size_t anchors = settings.contains("anchors") ? size_t(settings["anchors"].as_double()) : 2;
+        const bool anneal = settings.contains("anneal") && settings["anneal"].as_bool();
+        std::vector<double> numbers = settings["factors"];
+        static RandomNumberGenerator placeholder_rng;
+        static size_t placeholder_seed = 0;
+        std::vector<LikelihoodEstimator*> estimators;
+        std::vector<size_t> positions;
+        for (double f : numbers) {
+          const size_t n = size_t(f);
+          if (!model.contains("factor") || (n == 0) || (n > model["factor"].size()) || !model["factor"][n - 1].is_list() ||
+              !model["factor"][n - 1].contains("plate") || !model["factor"][n - 1]["plate"].contains("item")) {
+            for (LikelihoodEstimator* e : estimators) delete e;
+            stop(who + ": factor " + std::to_string(n) + " is not a closed form over groups (are plates turned off? "
+                 "options(ilike.plate_factors = FALSE) leaves the closed forms whole, which the move cannot take in point by point).");
+          }
+          PlateLikelihoodEstimator* plate = static_cast<PlateLikelihoodEstimator*>(
+              make_model_statement_estimator(model["factor"][n - 1], model, &placeholder_rng, &placeholder_seed, data, false));
+          plate->set_entering(variable, SplitMergeMCMC::order_variable(variable), SplitMergeMCMC::count_variable(variable));
+          if (n == prior_factor)
+            plate->set_count_labellings(true);
+          positions.push_back(estimators.size());
+          estimators.push_back(plate);
+          if (anneal) {
+            // (T1 stage c) the target γ_t γ_{min(t, A)}^{ζ_t − 1}: a second
+            // copy with only the anchors present once they have entered, at
+            // the power the schedule gives
+            PlateLikelihoodEstimator* anchors_only = static_cast<PlateLikelihoodEstimator*>(
+                make_model_statement_estimator(model["factor"][n - 1], model, &placeholder_rng, &placeholder_seed, data, false));
+            anchors_only->set_entering(variable, SplitMergeMCMC::order_variable(variable), SplitMergeMCMC::anchor_count_variable(variable));
+            if (n == prior_factor)
+              anchors_only->set_count_labellings(true);
+            positions.push_back(estimators.size());
+            estimators.push_back(new AnnealedLikelihoodEstimator(&placeholder_rng, &placeholder_seed, data, anchors_only,
+                                                                 annealing_power, SplitMergeMCMC::power_variable(variable), false));
+          }
+        }
+        VectorFactors* factors = new VectorFactors(estimators);
+        RestrictedGibbsProposalKernel* proposal = new RestrictedGibbsProposalKernel(
+            variable, SplitMergeMCMC::order_variable(variable), SplitMergeMCMC::count_variable(variable),
+            SplitMergeMCMC::labels_variable(variable), anchors, new VectorIndex(positions));
+        SMCGeneric* sampler = new SMCGeneric(&placeholder_rng, &placeholder_seed, data, particles, 0.5, factors,
+                                             new VectorIndex(positions), SplitMergeMCMC::count_variable(variable),
+                                             proposal, new InvolutionProposalKernel());
+        InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
+        if (several)
+          mcmc = new SplitMergeMCMC(1, kernel, variable, labels, anchors, anneal, sampler);
+        else
+          mcmc = new SplitMergeMCMC(termination_method, kernel, variable, labels, anchors, anneal, sampler);
+        if (settings.contains("resampling_scheme"))
+          static_cast<SplitMergeMCMC*>(mcmc)->set_resampling_scheme(resampling_scheme_from_name(settings["resampling_scheme"].as_string(), who));
+        move_factors.push_back(set_move_factor_indices(
+            mcmc, info, "mh", full_index,
+            check_factor_index, simulate_mh_proposal_index + 1, appended));
+        simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
+      } else if (((*i) == 1) && model.contains("mh_proposal") &&
+                 model["mh_proposal"][simulate_mh_proposal_index].is_list() &&
                  model["mh_proposal"][simulate_mh_proposal_index].contains("conditional_smc")) {
         // (dev/algorithms/conditional-smc.md CS2) conditional SMC on a
         // state-space model's latent path: particle Gibbs's x-step
@@ -1386,6 +1461,8 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
               InPlaceElementScanMCMC *scan = new InPlaceElementScanMCMC(scan_termination, element_moves, variable,
                                                                         element_rows, element_columns, scales, step, states);
               scan->set_smc_constant(element_smc_constant);
+              if (elements.contains("free_labels") && elements["free_labels"].as_bool())
+                scan->set_free_labels(true);
               mcmc = scan;
               move_factors.push_back(set_move_factor_indices(mcmc, current_proposal_info, "m", full_index,
                                                              check_factor_index, simulate_m_proposal_index + 1, appended));

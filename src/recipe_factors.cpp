@@ -110,6 +110,10 @@ LikelihoodEstimator *make_model_statement_estimator(
       plate["structure"].function_pointer<PlateStructurePtr>(),
       plate["term"].function_pointer<PlateTermPtr>(), variables,
       plate["name"].as_string(), check, smcfixed);
+  // (C391) a grouped plate: a closed form over groups
+  if (plate.contains("item"))
+    estimator->set_grouped(plate["item"].function_pointer<PlateItemPtr>(),
+                           plate["group"].function_pointer<PlateGroupPtr>());
   // its gradient, generated from its terms (I4e)
   if (plate.contains("gradient"))
     estimator->set_gradient(plate["gradient"].function_pointer<PlateGradientPtr>());

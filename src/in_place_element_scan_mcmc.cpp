@@ -87,6 +87,7 @@ void InPlaceElementScanMCMC::make_copy(const InPlaceElementScanMCMC &another)
   this->scales = another.scales;
   this->step_kind = another.step_kind;
   this->states = another.states;
+  this->free_labels = another.free_labels;
   this->smc_constant = another.smc_constant;
   this->index.reset((another.index != NULL) ? another.index->duplicate() : NULL);
 }
@@ -340,6 +341,22 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
           tuned_row = &r;
   }
 
+  // (T1 stage d) the free-label rule: how many elements hold each label 1..L
+  std::vector<size_t> label_counts;
+  const size_t L = this->states.size();
+  if (this->free_labels)
+  {
+    label_counts.assign(L + 1, 0);
+    for (arma::uword k = 0; k < x.n_elem; ++k)
+    {
+      const double v = x(k);
+      if ((v < 1.0) || (v > double(L)) || (v != std::floor(v)))
+        Rcpp::stop("gibbs(" + this->variable + "[…]): " + this->variable + " holds " + std::to_string(v) + ", which is not one of the labels 1, …, " +
+                   std::to_string(L) + ".");
+      ++label_counts[size_t(v)];
+    }
+  }
+
   for (size_t e_order = 0; e_order < this->rows.size(); ++e_order)
   {
     // (U5a) move_in_place_reversed: the elements in reverse order
@@ -356,6 +373,97 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
 
     // the proposal, and the factors' new outputs, in the order of the moves
     // through proposed particles (so the same random numbers)
+    if (this->free_labels)
+    {
+      // (T1 stage d, Neal's Algorithm 3) the target is symmetric in the
+      // labels, so the labels no other element holds give it the same value:
+      // the labels the others hold are evaluated, and one free label (the
+      // element's own if it is free, else the smallest) stands for all F free
+      // ones with weight F times its value; if it is drawn, the label is drawn
+      // uniformly among the free ones. The same full conditional, at the cost
+      // of the labels in use.
+      const size_t own = size_t(old_value);
+      --label_counts[own];
+      std::vector<double> candidates;
+      double representative = 0.0;
+      size_t free_count = 0;
+      for (size_t k = 1; k <= L; ++k)
+        if (label_counts[k] > 0)
+          candidates.push_back(double(k));
+        else
+        {
+          ++free_count;
+          if (representative == 0.0)
+            representative = double(k);
+        }
+      if (label_counts[own] == 0)
+        representative = old_value;
+      if (free_count > 0)
+        candidates.push_back(representative);
+      std::vector<double> values(candidates.size()), log_weights(candidates.size());
+      double largest = -arma::datum::inf;
+      for (size_t k = 0; k < candidates.size(); ++k)
+      {
+        x(row, column) = candidates[k];
+        set_new_outputs(move_index, true);
+        values[k] = particle.get_cached_likelihoods(move_index);
+        log_weights[k] = values[k];
+        if ((free_count > 0) && (k + 1 == candidates.size()))
+          log_weights[k] = log_weights[k] + std::log(double(free_count));
+        largest = std::max(largest, log_weights[k]);
+        restore();
+      }
+      x(row, column) = old_value;
+      double u = runif(rng);
+      if (largest == -arma::datum::inf)
+      {
+        ++label_counts[own];
+        continue;
+      }
+      double total = 0.0;
+      for (double w : log_weights)
+        total = total + std::exp(w - largest);
+      size_t chosen = candidates.size() - 1;
+      double cumulative = 0.0;
+      for (size_t k = 0; k < candidates.size(); ++k)
+      {
+        cumulative = cumulative + std::exp(log_weights[k] - largest)/total;
+        if (u < cumulative)
+        {
+          chosen = k;
+          break;
+        }
+      }
+      double label = candidates[chosen];
+      if ((free_count > 1) && (chosen + 1 == candidates.size()))
+      {
+        // a free label, uniformly: the j-th in increasing order
+        size_t j = std::min(size_t(std::floor(runif(rng)*double(free_count))), free_count - 1);
+        for (size_t k = 1; k <= L; ++k)
+          if (label_counts[k] == 0)
+          {
+            if (j == 0)
+            {
+              label = double(k);
+              break;
+            }
+            --j;
+          }
+      }
+      ++label_counts[size_t(label)];
+      x(row, column) = label;
+      set_new_outputs(new_outputs_index, true);
+      for (LikelihoodEstimatorOutput* plate : changed_plates)
+        plate->commit_in_place();
+      replaced.clear();
+      // (every free label has the representative's value)
+      particle.target_evaluated = values[chosen];
+      this->refresh_cut_factors(particle);
+      this->check_carried_over_factors(particle, move_index);
+      if (label != old_value)
+        any_accepted = true;
+      continue;
+    }
     if (!this->states.empty())
     {
       // gibbs: the full conditional over the states

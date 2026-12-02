@@ -1,9 +1,13 @@
 #include <unordered_set>
 #include "plate_likelihood_estimator.h"
+#include <algorithm>
 #include "plate_likelihood_estimator_output.h"
 
 namespace ilike
 {
+
+// (out-of-class definition: the constant is used by reference)
+const uint64_t PlateLikelihoodEstimator::NO_ELEMENT;
 
 PlateLikelihoodEstimator::PlateLikelihoodEstimator()
   :ExactLikelihoodEstimator()
@@ -86,6 +90,115 @@ void PlateLikelihoodEstimator::make_copy(const PlateLikelihoodEstimator &another
   this->element_readers = another.element_readers;
   this->variables_read = another.variables_read;
   this->read_index = another.read_index;
+  this->grouped = another.grouped;
+  this->item_function = another.item_function;
+  this->group_function = another.group_function;
+  this->items = another.items;
+  this->number_of_statistics = another.number_of_statistics;
+  this->item_whole_readers = another.item_whole_readers;
+  this->item_element_readers = another.item_element_readers;
+  this->label_term = another.label_term;
+  this->entering = another.entering;
+  this->entering_element_variable = another.entering_element_variable;
+  this->entering_order_variable = another.entering_order_variable;
+  this->entering_count_variable = another.entering_count_variable;
+  this->entering_v = another.entering_v;
+  this->item_element = another.item_element;
+  this->count_labellings = another.count_labellings;
+  this->label_terms = another.label_terms;
+  this->count_term = another.count_term;
+}
+
+void PlateLikelihoodEstimator::set_entering(const std::string &element_variable_in, const std::string &order_variable_in,
+                                            const std::string &count_variable_in)
+{
+  if (!this->grouped)
+    Rcpp::stop("The factor " + this->name + ": points enter only a closed form over groups.");
+  this->entering = true;
+  this->entering_element_variable = element_variable_in;
+  this->entering_order_variable = order_variable_in;
+  this->entering_count_variable = count_variable_in;
+  if (this->structure_built)
+    this->build_item_elements();
+}
+
+// each item's element of the entering variable (an item reading two of its
+// elements, or all of it, cannot enter with one point)
+void PlateLikelihoodEstimator::build_item_elements()
+{
+  const size_t n_items = this->items.n_rows;
+  this->item_element.assign(n_items, NO_ELEMENT);
+  size_t v = this->variables.size();
+  for (size_t k = 0; k < this->variables.size(); ++k)
+    if (this->variables[k] == this->entering_element_variable)
+      v = k;
+  if (v == this->variables.size())
+    return; // (no item reads it: every item is always present)
+  this->entering_v = v;
+  if (!this->item_whole_readers[v].empty())
+    Rcpp::stop("The factor " + this->name + ": an item reads all of " + this->entering_element_variable +
+               ", so its points cannot enter one at a time.");
+  for (const auto &element : this->item_element_readers[v])
+    for (uint32_t i : element.second)
+    {
+      if ((this->item_element[i] != NO_ELEMENT) && (this->item_element[i] != element.first))
+        Rcpp::stop("The factor " + this->name + ": an item reads two elements of " + this->entering_element_variable +
+                   ", so its points cannot enter one at a time.");
+      this->item_element[i] = element.first;
+    }
+}
+
+size_t PlateLikelihoodEstimator::entering_count(const Parameters &parameters) const
+{
+  const arma::mat* count = parameters.find_vector(this->entering_count_variable);
+  if ((count == NULL) || (count->n_elem != 1) || ((*count)(0) < 0.0))
+    Rcpp::stop("The factor " + this->name + ": the number of points entered, " + this->entering_count_variable + ", has no value.");
+  return size_t((*count)(0));
+}
+
+std::vector<uint64_t> PlateLikelihoodEstimator::entering_keys(const Parameters &parameters) const
+{
+  const arma::mat* order = parameters.find_vector(this->entering_order_variable);
+  const arma::mat* element = parameters.find_vector(this->entering_element_variable);
+  if ((order == NULL) || (element == NULL))
+    Rcpp::stop("The factor " + this->name + ": the order of the points entering, " + this->entering_order_variable + ", has no value.");
+  std::vector<uint64_t> keys(order->n_elem);
+  const size_t rows = std::max(element->n_rows, arma::uword(1));
+  for (size_t p = 0; p < order->n_elem; ++p)
+  {
+    const size_t position = size_t((*order)(p)) - 1;
+    keys[p] = (uint64_t(position % rows) << 32) | uint64_t(position / rows);
+  }
+  return keys;
+}
+
+void PlateLikelihoodEstimator::set_grouped(PlateItemPtr item_in, PlateGroupPtr group_in)
+{
+  if (this->tempered)
+    Rcpp::stop("The factor " + this->name + " is a closed form over groups, which data tempering cannot take in point by point.");
+  this->grouped = true;
+  this->item_function = item_in;
+  this->group_function = group_in;
+  if (this->structure_built)
+    this->build_structure();
+}
+
+void PlateLikelihoodEstimator::item(const Parameters &parameters, size_t i, double &label, double *statistics) const
+{
+  this->item_function(parameters, this->plate_data(), this->items, i, &label, statistics);
+}
+
+double PlateLikelihoodEstimator::group(const Parameters &parameters, size_t t, const double *statistics) const
+{
+  return this->group_function(parameters, this->plate_data(), this->terms, t, statistics);
+}
+
+int64_t PlateLikelihoodEstimator::term_of_label(double label) const
+{
+  if (std::isnan(label))
+    return -1;
+  auto found = this->label_term.find(label);
+  return (found == this->label_term.end()) ? int64_t(-1) : int64_t(found->second);
 }
 
 LikelihoodEstimatorOutput* PlateLikelihoodEstimator::initialise()
@@ -119,6 +232,8 @@ double PlateLikelihoodEstimator::term(const Parameters &parameters, size_t t) co
 
 void PlateLikelihoodEstimator::set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in, size_t seed_in)
 {
+  if (this->grouped)
+    Rcpp::stop("The factor " + this->name + " is a closed form over groups, which data tempering cannot take in point by point.");
   this->tempered = true;
   this->tempering_variable = variable_in;
   this->tempering_anneal = anneal_in;
@@ -206,29 +321,58 @@ void PlateLikelihoodEstimator::build_structure()
   if (n_terms > size_t(UINT32_MAX))
     Rcpp::stop("The factor " + this->name + " has too many terms.");
 
-  this->whole_readers.assign(n_variables, std::vector<uint32_t>());
-  this->element_readers.assign(n_variables, std::unordered_map<uint64_t, std::vector<uint32_t>>());
   std::vector<bool> read(n_variables, false);
-  for (arma::uword r = 0; r < reads.n_rows; ++r)
-  {
-    double t = reads(r, 0), v = reads(r, 1), row = reads(r, 2), col = reads(r, 3);
-    if ((t < 0) || (size_t(t) >= n_terms) || (v < 0) || (size_t(v) >= n_variables))
-      Rcpp::stop("The factor " + this->name + ": internal error in its list of dependencies.");
-    size_t variable = size_t(v);
-    uint32_t term_number = uint32_t(t);
-    read[variable] = true;
-    if ((row < 0) || (col < 0))
+  // the readers of each variable as a whole and of each of its elements,
+  // from rows (reader, variable, row, column) grouped by reader
+  auto readers_from = [&](const arma::mat &list, size_t n_readers,
+                          std::vector<std::vector<uint32_t>> &whole,
+                          std::vector<std::unordered_map<uint64_t, std::vector<uint32_t>>> &elements) {
+    whole.assign(n_variables, std::vector<uint32_t>());
+    elements.assign(n_variables, std::unordered_map<uint64_t, std::vector<uint32_t>>());
+    for (arma::uword r = 0; r < list.n_rows; ++r)
     {
-      std::vector<uint32_t> &readers = this->whole_readers[variable];
-      if (readers.empty() || readers.back() != term_number)
-        readers.push_back(term_number);
+      double t = list(r, 0), v = list(r, 1), row = list(r, 2), col = list(r, 3);
+      if ((t < 0) || (size_t(t) >= n_readers) || (v < 0) || (size_t(v) >= n_variables))
+        Rcpp::stop("The factor " + this->name + ": internal error in its list of dependencies.");
+      size_t variable = size_t(v);
+      uint32_t number = uint32_t(t);
+      read[variable] = true;
+      std::vector<uint32_t> &readers = ((row < 0) || (col < 0)) ? whole[variable]
+                                       : elements[variable][(uint64_t(row) << 32) | uint64_t(col)];
+      if (readers.empty() || readers.back() != number)
+        readers.push_back(number);
     }
-    else
+  };
+  readers_from(reads, n_terms, this->whole_readers, this->element_readers);
+  this->label_term.clear();
+  if (this->grouped)
+  {
+    // (C391) the items and what they read; the term of each label (column 1)
+    this->items = structure_data["items"];
+    arma::mat item_reads = structure_data["item_reads"];
+    this->number_of_statistics = size_t(arma::mat(structure_data["statistics"])(0));
+    if (this->items.n_rows > size_t(UINT32_MAX))
+      Rcpp::stop("The factor " + this->name + " has too many items.");
+    readers_from(item_reads, this->items.n_rows, this->item_whole_readers, this->item_element_readers);
+    for (size_t t = 0; t < n_terms; ++t)
     {
-      uint64_t key = (uint64_t(row) << 32) | uint64_t(col);
-      std::vector<uint32_t> &readers = this->element_readers[variable][key];
-      if (readers.empty() || readers.back() != term_number)
-        readers.push_back(term_number);
+      double label = this->terms(t, 1);
+      if (std::isnan(label))
+        continue;
+      if (!this->label_term.insert(std::make_pair(label, uint32_t(t))).second)
+        Rcpp::stop("The factor " + this->name + ": two groups have the label " + std::to_string(label) + ".");
+    }
+    this->label_terms.clear();
+    for (const auto &entry : this->label_term)
+      this->label_terms.push_back(entry.second);
+    std::sort(this->label_terms.begin(), this->label_terms.end());
+    this->count_term = -1;
+    if (const arma::mat* found = static_cast<const Parameters&>(structure_data).find_vector("count_term"))
+    {
+      const double row = (*found)(0);
+      if ((row < 0.0) || (row >= double(n_terms)) || !std::isnan(this->terms(size_t(row), 1)))
+        Rcpp::stop("The factor " + this->name + ": its term in the number of groups is not a term without a label.");
+      this->count_term = int64_t(row);
     }
   }
   this->variables_read.clear();
@@ -241,6 +385,8 @@ void PlateLikelihoodEstimator::build_structure()
     }
   this->structure_built = true;
   this->structure_version = this->structure_version + 1;
+  if (this->entering)
+    this->build_item_elements();
 }
 
 
@@ -252,6 +398,8 @@ int PlateLikelihoodEstimator::terms_read_one_element(const std::string &variable
   auto found = this->read_index.find(variable);
   if (found == this->read_index.end())
     return 1;
+  if (this->grouped)
+    return 0; // (C391: a group's value depends on all its members)
   const size_t v = found->second;
   if ((v < this->whole_readers.size()) && !this->whole_readers[v].empty())
     return 0;

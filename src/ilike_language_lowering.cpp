@@ -13,6 +13,8 @@
 
 #include <cctype>
 #include <cmath>
+#include <array>
+#include <deque>
 #include <map>
 #include <set>
 #include <sstream>
@@ -316,8 +318,53 @@ private:
     std::vector<ModelLoop> loops;
     RecipeValue node;          // for messages
     bool observed = false;     // the target is data
+    // (T1 stage a, C390) integrate u with conjugate: the variable u whose
+    // closed form holds this term (the statement stays, for the sizes and
+    // supports of its variables, but gives no density of its own)
+    std::string conjugate;
   };
   std::vector<ModelStatement> model_statements;
+  // (T1 stage a, C390) integrate u with conjugate: the variable, the statement
+  // (for messages), and its family (dirichlet or norm), found when the model
+  // statements are finished
+  struct ConjugateIntegration
+  {
+    std::string variable;
+    RecipeValue node;
+    std::string family;
+    // (T1 stage d) family pitman_yor: not an integration but z ~
+    // dirichlet_process / pitman_yor's own density as a grouped plate (z
+    // stays a parameter)
+    bool partition() const { return family == "pitman_yor"; }
+    // (T1 stage e) a normal–inverse-gamma pair: the variance's integration
+    // has family "nig" and the mean as its partner; the mean's has family
+    // "nig_mean" (no closed form of its own: its slot is removed)
+    std::string partner;
+    // integrate [mu, v] with conjugate: the other variables of the list
+    std::vector<std::string> listed_with;
+    bool nig_mean() const { return family == "nig_mean"; }
+  };
+  std::vector<ConjugateIntegration> conjugate_integrations;
+  // (T1 stage d) the items of a partition prior: z[i] for i in 1..n, as a
+  // statement in a loop (stable addresses)
+  std::deque<ModelStatement> partition_items;
+  std::set<std::string> conjugate_emptied; // (the data variables whose terms all went into a closed form)
+  // (Route B, dev/algorithms/conditional-smc.md) a state-space model written
+  // as model statements over a vector x — x[1] ~ μ; for (t in 2:T) x[t] ~
+  // f(· | x[t − 1]); measurements for (t in 1:T) y[t] ~ g(· | x[t]) — for
+  // conditional_smc(x, …): its statements, rewritten for the inner model
+  // (x read as the state; each with a loop over the one time the filter is at)
+  struct PathModel
+  {
+    std::string x;
+    size_t T = 0;
+    ModelStatement initial, transition;
+    std::vector<ModelStatement> measurements;
+    std::set<std::string> reads; // (the parameters its statements read, x aside)
+    double particles = 0.0;      // (conditional_smc's: the filter drawing a first path)
+  };
+  std::vector<PathModel> path_models;
+  std::set<std::string> path_emptied; // (the factors, data variables or model_prior, left with no statement)
   // (C260) a state-space model's state variables (transition x = …), and
   // whether the file has time = ssm(…)
   std::set<std::string> state_names;
@@ -1444,6 +1491,44 @@ private:
         continue;
       }
       const RecipeValue &target = statement["target"];
+      if ((keyword == "integrate") && (kind_of(target) == "vector"))
+      {
+        // (T1 stage e) integrate [mu, v] with conjugate: variables integrated
+        // together (a normal mean and its inverse-gamma variance)
+        const RecipeValue &value = statement["value"];
+        const RecipeValue &elements = target["elements"];
+        if ((op != "with") || !(((kind_of(value) == "name") && (value["name"].as_string() == "conjugate")) ||
+                                ((kind_of(value) == "call") && (value["function"].as_string() == "conjugate") && (value["arguments"].size() == 0))) ||
+            !value["namespace"].as_string().empty())
+          this->error(statement, "integrate [u, v, …] with conjugate: a list of variables is integrated together in closed form only.");
+        std::vector<std::string> names;
+        for (size_t k = 0; k < elements.size(); ++k)
+        {
+          if ((kind_of(elements[k]) != "name") || !elements[k]["namespace"].as_string().empty())
+            this->error(statement, "integrate [u, v, …] with conjugate: the list holds the names of the variables.");
+          names.push_back(elements[k]["name"].as_string());
+        }
+        if (names.size() < 2)
+          this->error(statement, "integrate [u, v, …] with conjugate: the list names two or more variables (integrate u with conjugate for one).");
+        for (const std::string &name : names)
+        {
+          for (const ConjugateIntegration &c : this->conjugate_integrations)
+            if (c.variable == name)
+              this->error(statement, name + " is integrated out twice.");
+          if (std::count(names.begin(), names.end(), name) > 1)
+            this->error(statement, name + " is integrated out twice.");
+        }
+        for (const std::string &name : names)
+        {
+          this->add_factor(statement, name, RecipeValue::list());
+          ConjugateIntegration c{name, statement, ""};
+          for (const std::string &other : names)
+            if (other != name)
+              c.listed_with.push_back(other);
+          this->conjugate_integrations.push_back(c);
+        }
+        continue;
+      }
       if (kind_of(target) == "index")
         this->error(statement, "an indexed target is a model statement (y[i] ~ …) inside a loop.");
       std::string name = target["name"].as_string();
@@ -1455,12 +1540,26 @@ private:
         // factor of the data that depend on u, estimated by an importance
         // sampler over u for each value of the other parameters; the factor
         // is named after u and sits here (finish_model_statements fills it)
+        // (T1 stage a, C390) integrate u with conjugate: u's closed form
+        if ((op == "with") && ((kind_of(value) == "name") || (kind_of(value) == "call")) && value["namespace"].as_string().empty() &&
+            (((kind_of(value) == "name") && (value["name"].as_string() == "conjugate")) ||
+             ((kind_of(value) == "call") && (value["function"].as_string() == "conjugate"))))
+        {
+          if ((kind_of(value) == "call") && (value["arguments"].size() > 0))
+            this->error(value, "integrate " + name + " with conjugate takes no settings.");
+          for (const ConjugateIntegration &c : this->conjugate_integrations)
+            if (c.variable == name)
+              this->error(statement, name + " is integrated out twice.");
+          this->add_factor(statement, name, RecipeValue::list());
+          this->conjugate_integrations.push_back({name, statement, ""});
+          continue;
+        }
         static const std::set<std::string> methods = {"is", "abc", "smc", "rare_event_abc"};
         if (op != "with" || kind_of(value) != "call" || !value["namespace"].as_string().empty() ||
             !methods.count(value["function"].as_string()))
           this->error(statement, "integrate " + name + " with is(points = N) (or abc(…)), or with smc(particles = N, "
                       "move = …, sequence = …) (or rare_event_abc(…)): a variable integrated out by importance "
-                      "sampling or by SMC.");
+                      "sampling or by SMC; or integrate " + name + " with conjugate: in closed form.");
         if (!this->integrations.empty())
           this->error(statement, "only one variable can be integrated out, for now (it may be a vector or matrix).");
         this->add_factor(statement, name, RecipeValue::list());
@@ -4380,6 +4479,18 @@ private:
       check(1, "a vector of concentrations");
       return "ilike_model_ddirichlet(" + vx + ", arma::colvec(arma::vectorise(" + this->matrix_code(arguments[0], context) + ")))";
     }
+    // (T1 stage d) partition priors on the labels 1..n of a vector of n
+    if (f == "dirichlet_process")
+    {
+      check(2, "the concentration and the number of points (z ~ dirichlet_process(alpha, n))");
+      return "ilike_model_dpitman_yor(" + vx + ", " + this->scalar_code(arguments[0], context) + ", 0.0)";
+    }
+    if (f == "pitman_yor")
+    {
+      check(3, "the concentration, the discount and the number of points (z ~ pitman_yor(alpha, discount, n))");
+      return "ilike_model_dpitman_yor(" + vx + ", " + this->scalar_code(arguments[0], context) + ", " +
+             this->scalar_code(arguments[1], context) + ")";
+    }
     if (f == "mvt")
     {
       check(3, "the degrees of freedom, a location vector and a scale matrix");
@@ -4449,6 +4560,7 @@ private:
   static bool whole_target(const std::string &f)
   {
     return (f == "mvnorm") || (f == "multinom") || (f == "dirichlet") || (f == "mvt") ||
+           (f == "dirichlet_process") || (f == "pitman_yor") ||
            (f == "wishart") || (f == "invwishart") || (f == "lkj") || (f == "abc_uniform") || (f == "abc_gaussian");
   }
 
@@ -4472,6 +4584,8 @@ private:
   // "factor name += expression" term
   bool likelihood_term(const ModelStatement &st) const
   {
+    if (!st.conjugate.empty())
+      return false; // ((C390) its density is in a closed form)
     return (st.op == "~" && st.observed) || st.op == "+=";
   }
 
@@ -4595,6 +4709,11 @@ private:
       return "ilike_model_rmultinom(rng, " + this->scalar_code(arguments[0], context) + ", " + vector_argument(1) + ")";
     if (f == "dirichlet")
       return "ilike_model_rdirichlet(rng, " + vector_argument(0) + ")";
+    if (f == "dirichlet_process")
+      return "ilike_model_rpitman_yor(rng, " + this->scalar_code(arguments[0], context) + ", 0.0, " + this->scalar_code(arguments[1], context) + ")";
+    if (f == "pitman_yor")
+      return "ilike_model_rpitman_yor(rng, " + this->scalar_code(arguments[0], context) + ", " + this->scalar_code(arguments[1], context) + ", " +
+             this->scalar_code(arguments[2], context) + ")";
     if (f == "mvt")
       return "ilike_model_rmvt(rng, " + this->scalar_code(arguments[0], context) + ", " + vector_argument(1) + ", " +
              this->matrix_code(arguments[2], context) + ")";
@@ -5935,6 +6054,13 @@ private:
       }
     if (this->model_statements.empty() && this->gaussian_expressions.empty() && this->gaussian_mean_expressions.empty())
       return;
+    // (Route B) the path models' statements leave for their inner models
+    this->find_path_models();
+    // (C390) the statements whose densities closed forms hold
+    this->find_conjugate_integrations();
+    this->check_conjugate_overlap();
+    // (T1 stage d) partition priors, as grouped plates of their own
+    this->find_partition_priors();
     // (C260) in a state-space model, "y ~ dist(…x…)" with y not data and x a
     // state would be a prior on a parameter y that depends on the state: a
     // filter has no use for it (it gave a filter that ignored the
@@ -6306,6 +6432,67 @@ inline arma::mat ilike_model_rdirichlet(RandomNumberGenerator &rng, const arma::
   arma::colvec x(alpha.n_elem);
   for (arma::uword k = 0; k < alpha.n_elem; ++k) x[k] = rgamma(rng, alpha[k], 1.0);
   return x/arma::accu(x);
+}
+// (T1 stage d) the Pitman–Yor partition prior on n labels 1..n (the
+// Dirichlet process: discount 0): the EPPF
+//   ∏_{j=1}^{J−1} (α + j d) / (α + 1)_{n−1} × ∏_b (1 − d)_{n_b − 1}
+// times a uniform choice of the J blocks' labels, (n − J)!/n!
+inline double ilike_model_dpitman_yor(const arma::colvec &z, double alpha, double d)
+{
+  const arma::uword n = z.n_elem;
+  if (!(d >= 0.0) || !(d < 1.0) || !(alpha > -d)) return -std::numeric_limits<double>::infinity();
+  std::vector<double> counts(n + 1, 0.0);
+  for (arma::uword i = 0; i < n; ++i)
+  {
+    if ((z[i] < 1.0) || (z[i] > double(n)) || (z[i] != std::floor(z[i]))) return -std::numeric_limits<double>::infinity();
+    counts[(arma::uword)z[i]] += 1.0;
+  }
+  double J = 0.0, value = std::lgamma(alpha + 1.0) - std::lgamma(alpha + double(n));
+  for (arma::uword k = 1; k <= n; ++k)
+    if (counts[k] > 0.0)
+    {
+      J = J + 1.0;
+      value = value + std::lgamma(counts[k] - d) - std::lgamma(1.0 - d);
+    }
+  for (double j = 1.0; j < J; j = j + 1.0)
+    value = value + std::log(alpha + j*d);
+  return value - (std::lgamma(double(n) + 1.0) - std::lgamma(double(n) - J + 1.0));
+}
+inline arma::mat ilike_model_rpitman_yor(RandomNumberGenerator &rng, double alpha, double d, double size)
+{
+  const arma::uword n = (arma::uword)size;
+  if (!(d >= 0.0) || !(d < 1.0) || !(alpha > -d) || (size != std::floor(size)) || (size < 1.0))
+    Rcpp::stop("pitman_yor / dirichlet_process: a discount in [0, 1), a concentration above minus the discount, and a whole number of points are needed.");
+  // the Chinese restaurant draw: point i joins block b with weight n_b − d,
+  // or a new block with weight α + J d
+  std::vector<double> sizes;
+  std::vector<arma::uword> block(n);
+  for (arma::uword i = 0; i < n; ++i)
+  {
+    // (the weights sum to i + α; the first point always starts a block)
+    double u = runif(rng)*(double(i) + alpha), cumulative = 0.0;
+    arma::uword b = sizes.size();
+    for (arma::uword k = 0; k < sizes.size(); ++k)
+    {
+      cumulative = cumulative + sizes[k] - d;
+      if (u < cumulative) { b = k; break; }
+    }
+    if (b == sizes.size()) sizes.push_back(0.0);
+    sizes[b] += 1.0;
+    block[i] = b;
+  }
+  // the blocks' labels: a uniform injection into 1..n
+  std::vector<double> labels(n);
+  for (arma::uword k = 0; k < n; ++k) labels[k] = double(k + 1);
+  for (arma::uword k = 0; k < sizes.size(); ++k)
+  {
+    arma::uword j = k + (arma::uword)std::floor(runif(rng)*double(n - k));
+    if (j >= n) j = n - 1;
+    std::swap(labels[k], labels[j]);
+  }
+  arma::colvec z(n);
+  for (arma::uword i = 0; i < n; ++i) z[i] = labels[block[i]];
+  return z;
 }
 inline double ilike_model_dmvt(const arma::colvec &x, double nu, const arma::colvec &m, const arma::mat &S)
 {
@@ -6825,7 +7012,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         CodeContext fresh;
         fresh.prior = true;
         std::string log_term = "log_density += " + this->density_code(st, x, log_context) + ";\n";
-        log_body += "{\n" + hoist.declarations + this->loops_code(st, fresh, log_term, "") + "}\n";
+        if (st.conjugate.empty()) // ((C390) a term of a closed form gives none of its own)
+          log_body += "{\n" + hoist.declarations + this->loops_code(st, fresh, log_term, "") + "}\n";
 
         if (!allocated.count(st.variable))
         {
@@ -6847,6 +7035,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         fresh2.prior = true;
         simulate_body += this->loops_code(st, fresh2, assign, "");
       }
+      // ((C390) the variables integrated out are drawn, for their allocations, and
+      // then left out of the parameters)
+      for (const ConjugateIntegration &c : this->conjugate_integrations)
+        if (part_variables.count(c.variable) && !c.partition())
+          simulate_body += "parameters.erase_variable(" + quoted(c.variable) + ");\n";
       log_body += "return log_density;\n";
       if (inner && reads_outer)
       {
@@ -6881,9 +7074,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         factor.push_back(this->placeholder("ilike_model_simulate_prior", "simulate_prior"), "simulate_prior");
       }
 
+      // ((C390) a statement whose density is in a closed form is not a term here)
       std::vector<const ModelStatement*> statements;
       for (size_t k : order)
-        statements.push_back(&this->model_statements[k]);
+        if (this->model_statements[k].conjugate.empty())
+          statements.push_back(&this->model_statements[k]);
       if (inner)
       {
         // (no plate: the inner algorithm cancels this factor in its weights;
@@ -6941,6 +7136,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       this->factor_entries[plate.position].push_back(entry, "plate");
     }
 
+    // (C390) the closed forms' factors
+    this->build_conjugate_integrations();
+    // (Route B) the inner models of the path models
+    this->build_path_models();
+
     if (!this->integrations.empty())
       this->integrate_out(inner_prior_factor, inner_prior_reads, outer_prior.empty());
     // (dev/plan.md 3.22 U4) the inner models of distributions written as blocks
@@ -6960,6 +7160,1577 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // the usual ABC likelihood estimate. The inner factors leave the outer list
   // (which is renumbered), and the factor named u, at the integrate
   // statement's place, holds the importance sampler.
+  // --- (T1 stage a, C390) integrate u with conjugate: u in closed form -------
+
+  // finds each integrated variable's family and marks the statements whose
+  // density its closed form holds: u's own, and every term reading u (a
+  // categorical allocation of a Dirichlet u; a normal datum whose mean is an
+  // element of a normal u, with a known standard deviation)
+  // --- (T1 stage e) the terms of the conjugate families -------------------
+
+  // an expression's text without its positions (to compare two expressions)
+  static std::string expression_key(const RecipeValue &e)
+  {
+    if (e.is_list())
+    {
+      std::string out = "(";
+      std::vector<std::string> names = e.names();
+      for (size_t k = 0; k < e.size(); ++k)
+      {
+        const std::string key = (k < names.size()) ? names[k] : std::string();
+        if ((key == "line") || (key == "column"))
+          continue;
+        out += key + ":" + expression_key(e[k]) + ",";
+      }
+      return out + ")";
+    }
+    if (e.is_string())
+      return "'" + e.as_string() + "'";
+    if (e.is_numeric() && (e.size() == 1))
+      return number_text(e.as_double());
+    return e.kind_name();
+  }
+
+  // the occurrences of u in e: u itself (index empty) or elements u[c]; false
+  // if they differ (two elements, or u and an element)
+  bool element_of(const RecipeValue &e, const std::string &u, bool &found, RecipeValue &index, std::string &key) const
+  {
+    if (!e.is_list())
+      return true;
+    const std::string kind = kind_of(e);
+    if (((kind == "name") && is_name_node(e, u)) ||
+        ((kind == "index") && is_name_node(e["target"], u)))
+    {
+      RecipeValue here = (kind == "index") ? e["indices"] : RecipeValue();
+      const std::string here_key = (kind == "index") ? expression_key(e["indices"]) : std::string("whole");
+      if (found && (here_key != key))
+        return false;
+      found = true;
+      index = here;
+      key = here_key;
+      return true;
+    }
+    for (size_t k = 0; k < e.size(); ++k)
+      if (!this->element_of(e[k], u, found, index, key))
+        return false;
+    return true;
+  }
+
+  // e with u (or its elements) set to 1
+  static RecipeValue with_one(const RecipeValue &e, const std::string &u)
+  {
+    if (!e.is_list())
+      return e;
+    const std::string kind = kind_of(e);
+    if (((kind == "name") && is_name_node(e, u)) || ((kind == "index") && is_name_node(e["target"], u)))
+    {
+      RecipeValue number = RecipeValue::list();
+      number.push_back(RecipeValue("number"), "expression");
+      number.push_back(RecipeValue(1.0), "value");
+      if (e.contains("line")) number.push_back(e["line"], "line");
+      if (e.contains("column")) number.push_back(e["column"], "column");
+      return number;
+    }
+    RecipeValue copy = RecipeValue::list();
+    std::vector<std::string> names = e.names();
+    for (size_t k = 0; k < e.size(); ++k)
+      copy.push_back(with_one(e[k], u), (k < names.size()) ? names[k] : std::string());
+    return copy;
+  }
+
+  // A datum's term in u's family (beta, gamma, invgamma): the argument
+  // through which u enters is c·u^p, p fixed by the family and the datum's
+  // distribution (as gibbs's conjugate_problem), with u read directly (u
+  // itself, or one element u[c]); the other arguments, the target's indices
+  // and c do not read u. The problem (empty if none); the element's indices
+  // (a list, or null for u itself); c.
+  struct ConjugateTerm
+  {
+    std::string problem;
+    std::string function;
+    size_t which = 0;
+    RecipeValue index;     // u[c]'s indices (null: u itself)
+    RecipeValue coefficient;
+  };
+  ConjugateTerm conjugate_term(const ModelStatement &st, const std::string &u, const std::string &family)
+  {
+    ConjugateTerm term;
+    term.function = st.value["function"].as_string();
+    const std::string &f = term.function;
+    const RecipeValue &arguments = st.value["arguments"];
+    double wanted = 1.0;
+    std::string forms;
+    if (family == "beta")
+    {
+      forms = "y ~ bern(" + u + "[c]) or y ~ binom(m, " + u + "[c])";
+      if ((f == "bern") && (arguments.size() == 1)) term.which = 0;
+      else if ((f == "binom") && (arguments.size() == 2)) term.which = 1;
+      else { term.problem = "its distribution is not one of " + forms; return term; }
+    }
+    else
+    {
+      const bool gamma = (family == "gamma");
+      forms = gamma ? "y ~ pois(c*" + u + "[k]), exp(c*" + u + "[k]), gamma(s, c*" + u + "[k]) (a rate), or norm(m, c/sqrt(" + u + "[k])), lnorm(m, c/sqrt(" + u + "[k])) (a precision)"
+                    : "y ~ pois(c/" + u + "[k]), exp(c/" + u + "[k]), gamma(s, c/" + u + "[k]) (a scale), or norm(m, c*sqrt(" + u + "[k])), lnorm(m, c*sqrt(" + u + "[k])) (a variance)";
+      if (((f == "pois") || (f == "exp")) && (arguments.size() == 1)) { term.which = 0; wanted = gamma ? 1.0 : -1.0; }
+      else if ((f == "gamma") && (arguments.size() == 2)) { term.which = 1; wanted = gamma ? 1.0 : -1.0; }
+      else if (((f == "norm") || (f == "lnorm")) && (arguments.size() == 2)) { term.which = 1; wanted = gamma ? -0.5 : 0.5; }
+      else { term.problem = "its distribution is not one of " + forms; return term; }
+    }
+    if ((st.op != "~") || !st.observed)
+    {
+      term.problem = "it is not a datum (" + forms + ", y data)";
+      return term;
+    }
+    for (size_t k = 0; k < arguments.size(); ++k)
+      if ((k != term.which) && this->reads_name(arguments[k], u))
+      {
+        term.problem = "an argument other than the " + std::string(family == "beta" ? "probability" : (term.which == 1 && (f == "norm" || f == "lnorm") ? "standard deviation" : "rate")) +
+                       " reads " + u;
+        return term;
+      }
+    if (this->reads_name(st.indices, u))
+    {
+      term.problem = "an index of the datum reads " + u;
+      return term;
+    }
+    const RecipeValue &argument = arguments[term.which];
+    double power;
+    std::string why;
+    if (!this->power_of(argument, u, power, why) || (power != wanted))
+    {
+      term.problem = "the argument through which " + u + " enters is not of the form needed (" + forms + ")" + (why.empty() ? "" : ": " + why);
+      return term;
+    }
+    bool found = false;
+    std::string key;
+    if (!this->element_of(argument, u, found, term.index, key) || !found)
+    {
+      term.problem = "it reads more than one element of " + u + ", or reads " + u + " through a deterministic node (write " + u + "[c] in the term)";
+      return term;
+    }
+    if (!term.index.is_null() && ((term.index.size() != 1) || this->reads_name(term.index, u)))
+    {
+      term.problem = "the element of " + u + " it reads has one index, which does not read " + u;
+      return term;
+    }
+    term.coefficient = with_one(argument, u);
+    if (this->reads_name(term.coefficient, u))
+    {
+      term.problem = "it reads " + u + " through a deterministic node (write " + u + "[c] in the term)";
+      return term;
+    }
+    if ((family == "beta") && !((kind_of(term.coefficient) == "number") && (term.coefficient["value"].as_double() == 1.0)))
+    {
+      term.problem = "the probability is " + u + "[c] itself (" + forms + ")";
+      return term;
+    }
+    return term;
+  }
+
+  // the first distribution statement of u (its function), or ""
+  std::string own_function(const std::string &u) const
+  {
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.variable == u) && (st.op == "~") && !st.observed)
+        return st.value["function"].as_string();
+    return "";
+  }
+
+  // (T1 stage e) the normal–inverse-gamma pairs among the integrations: a
+  // mean u (norm) whose statements' standard deviations read a variance v
+  // (invgamma), both integrated, by two statements or one list
+  void find_conjugate_pairs()
+  {
+    for (ConjugateIntegration &m : this->conjugate_integrations)
+    {
+      if (this->own_function(m.variable) != "norm")
+        continue;
+      for (ConjugateIntegration &v : this->conjugate_integrations)
+      {
+        if ((&v == &m) || (this->own_function(v.variable) != "invgamma"))
+          continue;
+        bool reads = false;
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.variable == m.variable) && (st.op == "~") && !st.observed && (st.value["arguments"].size() == 2) &&
+              this->reads_name(st.value["arguments"][1], v.variable))
+            reads = true;
+        if (!reads)
+          continue;
+        if (!m.partner.empty() || !v.partner.empty())
+          this->error(m.node, "integrate " + m.variable + " with conjugate: " + m.variable + " and " + v.variable +
+                      " belong to more than one normal–inverse-gamma pair.");
+        m.family = "nig_mean";
+        m.partner = v.variable;
+        v.family = "nig";
+        v.partner = m.variable;
+      }
+    }
+    for (const ConjugateIntegration &c : this->conjugate_integrations)
+      if (!c.listed_with.empty() && ((c.listed_with.size() != 1) || (c.partner != c.listed_with[0])))
+        this->error(c.node, "integrate [" + c.variable + ", …] with conjugate: the variables integrated together are a normal "
+                    "mean and its inverse-gamma variance, mu[k] ~ norm(m, c0*sqrt(v[k])) and v[k] ~ invgamma(a, b) (a "
+                    "normal–inverse-gamma pair); " + c.variable + " is not one of such a pair with the others listed.");
+  }
+
+  void find_conjugate_integrations()
+  {
+    this->find_conjugate_pairs();
+    for (ConjugateIntegration &c : this->conjugate_integrations)
+    {
+      if (c.nig_mean())
+        continue; // (with its variance)
+      const std::string &u = c.variable;
+      const std::string who = "integrate " + u + " with conjugate";
+      std::vector<size_t> own, others;
+      for (size_t k = 0; k < this->model_statements.size(); ++k)
+      {
+        const ModelStatement &st = this->model_statements[k];
+        if (st.variable == u)
+        {
+          if ((st.op != "~") || st.observed)
+            this->error(st.node, who + ": " + u + " is given by distribution statements (" + u + " ~ …).");
+          own.push_back(k);
+        }
+        else if (this->statement_parameters(st).count(u))
+          others.push_back(k);
+      }
+      if (own.empty())
+        this->error(c.node, who + ": " + u + " has no distribution in the model statements (" + u + " ~ …).");
+      if (others.empty())
+        this->error(c.node, who + ": nothing reads " + u + ", so there is nothing to integrate.");
+      const std::string f = this->model_statements[own[0]].value["function"].as_string();
+      for (size_t k : own)
+        if (this->model_statements[k].value["function"].as_string() != f)
+          this->error(this->model_statements[k].node, who + ": " + u + "'s statements have one distribution.");
+      auto reads = [&](const RecipeValue &e, const std::string &name) {
+        std::set<std::string> found;
+        this->read_parameters(e, found);
+        return found.count(name) > 0;
+      };
+      if (f == "dirichlet")
+      {
+        const ModelStatement &st = this->model_statements[own[0]];
+        if ((own.size() != 1) || !st.loops.empty() || (st.indices.size() != 0))
+          this->error(st.node, who + ": " + u + " ~ dirichlet(alpha), one statement for the whole vector.");
+        const RecipeValue &alpha = st.value["arguments"][0];
+        if (reads(alpha, u))
+          this->error(st.node, who + ": the concentrations of " + u + " read " + u + ".");
+        for (size_t k : others)
+        {
+          const ModelStatement &other = this->model_statements[k];
+          const RecipeValue &arguments = other.value["arguments"];
+          if ((other.op != "~") || other.observed || (other.value["function"].as_string() != "categorical") ||
+              (arguments.size() != 1) || !is_name_node(arguments[0], u))
+            this->error(other.node, who + ": every term reading " + u + " is an allocation z[i] ~ categorical(" + u +
+                        ") of a parameter (a Dirichlet–categorical pair, in closed form); this one is not.");
+          if (reads(alpha, other.variable))
+            this->error(st.node, who + ": the concentrations of " + u + " read the allocations " + other.variable + ".");
+        }
+      }
+      else if (f == "norm")
+      {
+        for (size_t k : own)
+        {
+          const ModelStatement &st = this->model_statements[k];
+          if (!((st.indices.size() == 0) || ((st.indices.size() == 1) && (st.loops.size() == 1) &&
+                                             is_name_node(st.indices[0], st.loops[0].index))))
+            this->error(st.node, who + ": " + u + "'s elements are written " + u + "[k] ~ norm(m, s) in a loop over k (or " + u +
+                        " ~ norm(m, s) for one).");
+          if (reads(st.value, u))
+            this->error(st.node, who + ": the mean and standard deviation of " + u + " read " + u + ".");
+        }
+        for (size_t k : others)
+        {
+          const ModelStatement &other = this->model_statements[k];
+          const RecipeValue &arguments = other.value["arguments"];
+          bool ok = (other.op == "~") && other.observed && (other.value["function"].as_string() == "norm") && (arguments.size() == 2) &&
+                    !reads(arguments[1], u) && !reads(other.indices, u);
+          if (ok)
+          {
+            const RecipeValue &mean = arguments[0];
+            ok = is_name_node(mean, u) ||
+                 ((kind_of(mean) == "index") && is_name_node(mean["target"], u) && (mean["indices"].size() == 1) &&
+                  !reads(mean["indices"], u));
+          }
+          if (!ok)
+            this->error(other.node, who + ": every term reading " + u + " is a datum y[i] ~ norm(" + u + "[c], sd) whose mean is an "
+                        "element of " + u + " (c may read the allocations) and whose standard deviation does not read " + u +
+                        " (normal means, in closed form); this one is not.");
+        }
+      }
+      else if ((f == "beta") || (f == "gamma") || (f == "invgamma"))
+      {
+        // (T1 stage e) u[k] ~ beta / gamma / invgamma in a loop over k (or a
+        // scalar u), every term reading u a datum of the family
+        if (c.family == "nig")
+        {
+          // the variance of a normal–inverse-gamma pair: v[k] ~ invgamma(a,
+          // b); mu[k] ~ norm(m, c0*sqrt(v[k])), the same element; data y ~
+          // norm(mu[c], c_i*sqrt(v[c])), the same index for both
+          const std::string &mu = c.partner;
+          std::vector<const ModelStatement*> means;
+          for (const ModelStatement &st : this->model_statements)
+            if ((st.variable == mu) && !st.observed)
+              means.push_back(&st);
+          const ModelStatement &vs = this->model_statements[own[0]];
+          if ((own.size() != 1) || (means.size() != 1))
+            this->error(vs.node, who + ": the normal–inverse-gamma pair " + mu + ", " + u + " has one statement each, " + u +
+                        "[k] ~ invgamma(a, b) and " + mu + "[k] ~ norm(m, c0*sqrt(" + u + "[k])), in loops over k (or one each for scalars).");
+          const ModelStatement &ms = *means[0];
+          auto element_form = [&](const ModelStatement &st, const std::string &name) {
+            if (!((st.indices.size() == 0 && st.loops.empty()) ||
+                  ((st.indices.size() == 1) && (st.loops.size() == 1) && is_name_node(st.indices[0], st.loops[0].index))))
+              this->error(st.node, who + ": " + name + "'s elements are written " + name + "[k] ~ … in a loop over k (or " + name + " ~ … for one).");
+          };
+          element_form(vs, u);
+          element_form(ms, mu);
+          if ((vs.loops.size() != ms.loops.size()) ||
+              ((vs.loops.size() == 1) && ((expression_key(vs.loops[0].from) != expression_key(ms.loops[0].from)) ||
+                                          (expression_key(vs.loops[0].to) != expression_key(ms.loops[0].to)))))
+            this->error(ms.node, who + ": " + mu + " and " + u + " have the same elements (loops over the same range).");
+          if (reads(vs.value, u) || reads(vs.value, mu))
+            this->error(vs.node, who + ": the arguments of " + u + "'s distribution read " + mu + " or " + u + ".");
+          const RecipeValue &margs = ms.value["arguments"];
+          if (ms.op != "~" || margs.size() != 2 || reads(margs[0], mu) || reads(margs[0], u) || reads(margs[1], mu))
+            this->error(ms.node, who + ": " + mu + "'s mean reads neither " + mu + " nor " + u + ", and its standard deviation does not read " + mu + ".");
+          {
+            double power;
+            std::string why;
+            bool found = false;
+            RecipeValue index;
+            std::string key;
+            const bool ok = this->power_of(margs[1], u, power, why) && (power == 0.5) && this->element_of(margs[1], u, found, index, key) && found &&
+                            !reads(with_one(margs[1], u), u) &&
+                            (ms.loops.empty() ? index.is_null()
+                                              : (!index.is_null() && (index.size() == 1) && is_name_node(index[0], ms.loops[0].index)));
+            if (!ok)
+              this->error(ms.node, who + ": the standard deviation of " + mu + (ms.loops.empty() ? "" : "[" + ms.loops[0].index + "]") + " is c0*sqrt(" + u +
+                          (ms.loops.empty() ? "" : "[" + ms.loops[0].index + "]") + "), c0 not reading " + u + " (the normal–inverse-gamma form; " +
+                          "independent priors on a mean and a variance have no closed form)." + (why.empty() ? "" : " Here: " + why + "."));
+          }
+          for (size_t k : others)
+          {
+            const ModelStatement &other = this->model_statements[k];
+            if (&other == &ms)
+              continue;
+            const RecipeValue &arguments = other.value["arguments"];
+            bool ok = (other.op == "~") && other.observed && (other.value["function"].as_string() == "norm") && (arguments.size() == 2) &&
+                      !reads(arguments[0], u) && !reads(arguments[1], mu) && !reads(other.indices, u) && !reads(other.indices, mu);
+            RecipeValue mean_index, sd_index;
+            if (ok)
+            {
+              bool found = false;
+              std::string key;
+              ok = this->element_of(arguments[0], mu, found, mean_index, key) && found &&
+                   (is_name_node(arguments[0], mu) || ((kind_of(arguments[0]) == "index") && is_name_node(arguments[0]["target"], mu)));
+            }
+            if (ok)
+            {
+              double power;
+              std::string why, key;
+              bool found = false;
+              ok = this->power_of(arguments[1], u, power, why) && (power == 0.5) && this->element_of(arguments[1], u, found, sd_index, key) && found &&
+                   !reads(with_one(arguments[1], u), u) && (expression_key(mean_index) == expression_key(sd_index)) &&
+                   (mean_index.is_null() || ((mean_index.size() == 1) && !reads(mean_index, mu) && !reads(mean_index, u)));
+            }
+            if (!ok)
+              this->error(other.node, who + ": every term reading " + mu + " or " + u + " is a datum y[i] ~ norm(" + mu + "[c], s*sqrt(" + u +
+                          "[c])), the same element of both (c may read the allocations), s not reading " + u + " (a normal–inverse-gamma "
+                          "pair, in closed form); this one is not.");
+          }
+          for (const ModelStatement &st : this->model_statements)
+            if ((st.op != "<-") && (&st != &ms) && (st.variable != u) && this->statement_parameters(st).count(mu) &&
+                (std::find_if(others.begin(), others.end(), [&](size_t k) { return &this->model_statements[k] == &st; }) == others.end()))
+              this->error(st.node, who + ": this term reads " + mu + " but not " + u + "; every term reading the mean of a normal–inverse-gamma "
+                          "pair is a datum y ~ norm(" + mu + "[c], s*sqrt(" + u + "[c])).");
+          for (size_t k = 0; k < this->model_statements.size(); ++k)
+            if (this->model_statements[k].variable == mu)
+              this->model_statements[k].conjugate = u;
+        }
+        else
+        {
+          for (size_t k : own)
+          {
+            const ModelStatement &st = this->model_statements[k];
+            if (!((st.indices.size() == 0) || ((st.indices.size() == 1) && (st.loops.size() == 1) &&
+                                               is_name_node(st.indices[0], st.loops[0].index))))
+              this->error(st.node, who + ": " + u + "'s elements are written " + u + "[k] ~ " + f + "(a, b) in a loop over k (or " + u +
+                          " ~ " + f + "(a, b) for one).");
+            if (reads(st.value, u))
+              this->error(st.node, who + ": the arguments of " + u + "'s distribution read " + u + ".");
+          }
+          for (size_t k : others)
+          {
+            const ModelStatement &other = this->model_statements[k];
+            ConjugateTerm term = this->conjugate_term(other, u, f);
+            if (term.problem.empty() && !term.index.is_null() && (own.size() == 1) && this->model_statements[own[0]].loops.empty())
+              term.problem = u + " is a scalar, so a term reads " + u + " itself";
+            if (!term.problem.empty())
+              this->error(other.node, who + ": every term reading " + u + " is a datum of " + u + "'s conjugate family; here " + term.problem + ".");
+          }
+        }
+      }
+      else
+        this->error(this->model_statements[own[0]].node, who + ": " + u + " ~ " + f + "(…) has no closed form here: the families are "
+                    "dirichlet (with categorical allocations), norm (the means of normal data with known standard deviations), "
+                    "beta (bern and binom data), gamma and invgamma (a rate, scale, precision or variance), and a normal mean "
+                    "with its inverse-gamma variance integrated together.");
+      if (c.family != "nig")
+        c.family = f;
+      for (size_t k : own)
+        this->model_statements[k].conjugate = u;
+      for (size_t k : others)
+        this->model_statements[k].conjugate = u;
+      // the data variables left with no term of their own
+      for (size_t k : others)
+      {
+        const ModelStatement &other = this->model_statements[k];
+        if (!other.observed)
+          continue;
+        bool left = false;
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.variable == other.variable) && st.conjugate.empty())
+            left = true;
+        if (!left)
+          this->conjugate_emptied.insert(other.variable);
+      }
+    }
+  }
+
+  // (T1 stage e) no term in two closed forms: a term reading two variables
+  // integrated separately (other than a normal–inverse-gamma pair) has no
+  // closed form (each would be integrated with the other still in the term)
+  void check_conjugate_overlap()
+  {
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if (st.conjugate.empty() || (st.op == "<-"))
+        continue;
+      std::set<std::string> found = this->statement_parameters(st);
+      if (!st.observed)
+        found.insert(st.variable);
+      const ConjugateIntegration* own = NULL;
+      for (const ConjugateIntegration &c : this->conjugate_integrations)
+        if (c.variable == st.conjugate)
+          own = &c;
+      for (const ConjugateIntegration &c : this->conjugate_integrations)
+        if (!c.partition() && found.count(c.variable) && (c.variable != st.conjugate) && ((own == NULL) || (c.variable != own->partner)))
+          this->error(st.node, "integrate " + st.conjugate + " with conjugate: this term reads " + st.conjugate + " and " + c.variable +
+                      ", integrated separately, which have no closed form together (a normal mean and a variance are integrated together "
+                      "only as a normal–inverse-gamma pair, mu[k] ~ norm(m, c0*sqrt(v[k])); independent priors have no closed form).");
+    }
+  }
+
+  // (T1 stage d) z ~ dirichlet_process(alpha, n) or pitman_yor(alpha, discount,
+  // n): z's density as a factor of its own, a grouped plate (items z[1..n],
+  // groups the labels 1..n, a constant and a term in the number of labels
+  // used), so that a change of one label recomputes two groups
+  void find_partition_priors()
+  {
+    for (size_t k = 0; k < this->model_statements.size(); ++k)
+    {
+      ModelStatement &st = this->model_statements[k];
+      if (st.op != "~")
+        continue;
+      const std::string f = st.value["function"].as_string();
+      if ((f != "dirichlet_process") && (f != "pitman_yor"))
+        continue;
+      const std::string &z = st.variable;
+      const std::string who = z + " ~ " + f + "(…)";
+      if (st.observed)
+        this->error(st.node, who + ": a partition prior on data (an observed partition) is not available yet.");
+      if (!st.loops.empty() || (st.indices.size() != 0))
+        this->error(st.node, who + ": one statement for the whole vector of labels (" + z + " ~ " + f + "(…, n)), not in a loop.");
+      const RecipeValue &arguments = st.value["arguments"];
+      const size_t expected = (f == "pitman_yor") ? 3 : 2;
+      if (arguments.size() != expected)
+        this->error(st.node, (f == "pitman_yor") ? who + ": pitman_yor(alpha, discount, n) takes the concentration, the discount and the number of points."
+                                                 : who + ": dirichlet_process(alpha, n) takes the concentration and the number of points.");
+      double n = 0.0;
+      if (!this->compile_time_number(arguments[expected - 1], n) || (n < 1.0) || (n != std::floor(n)))
+        this->error(st.node, who + ": the number of points is a whole number known when compiling (a number, or a constant).");
+      for (size_t a = 0; a + 1 < expected; ++a)
+      {
+        std::set<std::string> found;
+        this->read_parameters(arguments[a], found);
+        if (found.count(z))
+          this->error(st.node, who + ": the concentration and discount do not read " + z + ".");
+        double value;
+        if (this->compile_time_number(arguments[a], value))
+        {
+          if ((a == 1) && !((value >= 0.0) && (value < 1.0)))
+            this->error(arguments[a], who + ": the discount is in [0, 1).");
+        }
+      }
+      if ((f == "pitman_yor") || (f == "dirichlet_process"))
+      {
+        double alpha, d = 0.0;
+        if (this->compile_time_number(arguments[0], alpha) && ((f == "dirichlet_process") || this->compile_time_number(arguments[1], d)) &&
+            !(alpha > -d))
+          this->error(arguments[0], who + ": the concentration is above minus the discount (above 0 for the Dirichlet process).");
+      }
+      for (const ModelStatement &other : this->model_statements)
+        if ((&other != &st) && (other.variable == z))
+          this->error(other.node, who + ": " + z + " has one statement, its partition prior.");
+      // the items: z[ilike_partition_i] for ilike_partition_i in 1..n
+      ModelStatement item = st;
+      RecipeValue index = RecipeValue::list();
+      index.push_back(RecipeValue("name"), "expression");
+      index.push_back(RecipeValue("ilike_partition_i"), "name");
+      index.push_back(RecipeValue(""), "namespace");
+      index = positioned(index, st.node);
+      item.indices = RecipeValue::list();
+      item.indices.push_back(index);
+      ModelLoop loop;
+      loop.index = "ilike_partition_i";
+      loop.from = number_element(1.0, st.node);
+      loop.to = number_element(n, st.node);
+      item.loops.push_back(loop);
+      item.conjugate = z;
+      {
+        // (an element's target: the item's distribution is read only for
+        // that, and for what it reads, its arguments)
+        RecipeValue call = RecipeValue::list();
+        call.push_back(RecipeValue("call"), "expression");
+        call.push_back(RecipeValue("categorical"), "function");
+        call.push_back(RecipeValue(""), "namespace");
+        call.push_back(st.value["arguments"], "arguments");
+        item.value = positioned(call, st.node);
+      }
+      this->partition_items.push_back(item);
+      st.conjugate = z;
+      this->factor_entries.push_back(RecipeValue::list());
+      this->factor_numbers[z] = this->factor_entries.size();
+      this->conjugate_integrations.push_back({z, st.node, "pitman_yor"});
+    }
+  }
+
+  // --- (C390, C391) the closed forms' factors -----------------------------
+  //
+  // Each closed form is Σ_groups g_k(S_k) + c: the items (the data reading a
+  // normal u, the allocations of a Dirichlet u) each give a label and additive
+  // statistics, S_k is the sum over the items labelled k, and g_k reads S_k
+  // and group k's hyperparameters. The factor is generated as a function of
+  // the whole (used when plates are off) and as a grouped plate (C391), whose
+  // outputs keep each group's members and recompute only the groups a change
+  // touches.
+
+  struct ClosedForm
+  {
+    std::vector<const ModelStatement*> groups, items; // u's statements, and the terms reading u
+    size_t statistics = 0;
+    // the code of an item (in its loops: sets ilike_label and ilike_s[…]) and
+    // of a group (in its loops, with ilike_k its label: returns g_k from ilike_S[…])
+    std::vector<std::string> item_code, group_code;
+    std::vector<std::string> group_label; // a group's label, in its loops
+    std::vector<std::string> item_reads, group_reads; // what each reads (ilike_model_read calls), in its loops
+    std::string constant_code;  // c, from ilike_n (the number of items); empty: none
+    std::string constant_reads;
+    std::string size_code;      // (Dirichlet) K, in the structure's context
+    // (T1 stage d) a term in the number J of labels used, from ilike_J and
+    // ilike_K (the number of labels); empty: none
+    std::string count_code;
+    std::string count_reads;
+    // (T1 stage e) the statements whose hyperparameters a group also reads
+    // (a normal–inverse-gamma pair's mean)
+    std::vector<const ModelStatement*> hyper;
+  };
+
+  // the item and group code of u's closed form
+  ClosedForm closed_form(const ConjugateIntegration &c)
+  {
+    const std::string &u = c.variable;
+    ClosedForm form;
+    for (const ModelStatement &st : this->model_statements)
+      if (st.conjugate == u)
+        (st.variable == u ? form.groups : form.items).push_back(&st);
+    auto context_of = [](const ModelStatement &st, bool prior) {
+      CodeContext context;
+      context.prior = prior;
+      for (const ModelLoop &loop : st.loops)
+        context.indices.insert(loop.index);
+      return context;
+    };
+    if (c.partition())
+    {
+      // (T1 stage d) items: z[i] (label z[i], statistic 1); groups: the labels
+      // 1..n, g(n_b) = log Γ(n_b − d) − log Γ(1 − d) (0 when empty); the
+      // constant log Γ(α + 1) − log Γ(α + n); the term in J:
+      // Σ_{j<J} log(α + j d) − log n!/(n − J)! (the uniform choice of labels)
+      form.items.clear();
+      for (const ModelStatement &item : this->partition_items)
+        if (item.variable == u)
+          form.items.push_back(&item);
+      const ModelStatement &own = *form.groups[0];
+      const RecipeValue &arguments = own.value["arguments"];
+      const bool py = (own.value["function"].as_string() == "pitman_yor");
+      CodeContext context;
+      context.prior = true;
+      const std::string alpha = this->scalar_code(arguments[0], context);
+      const std::string discount = py ? this->scalar_code(arguments[1], context) : std::string("0.0");
+      const std::string reads = this->reads_code(arguments[0], context, false) + (py ? this->reads_code(arguments[1], context, false) : std::string());
+      form.statistics = 1;
+      {
+        const ModelStatement &item = *form.items[0];
+        CodeContext item_context = context_of(item, true);
+        form.item_code.push_back("ilike_label = " + this->target_code(item, item_context, false) + ";\nilike_s[0] = 1.0;\n");
+        form.item_reads.push_back(this->read_code(u, this->index_code(item.indices[0], item_context), "0"));
+      }
+      form.size_code = "(double)(" + this->scalar_code(arguments[arguments.size() - 1], context) + ")";
+      form.group_label.push_back("(double)ilike_k");
+      form.group_code.push_back("if (ilike_S[0] == 0.0) return 0.0; // (a label no point uses)\n"
+                                "const double ilike_d = " + discount + ";\n"
+                                "if (!((ilike_d >= 0.0) && (ilike_d < 1.0))) throw ilike_model_outside(\"a discount outside [0, 1)\");\n"
+                                "return std::lgamma(ilike_S[0] - ilike_d) - std::lgamma(1.0 - ilike_d);\n");
+      form.group_reads.push_back(py ? this->reads_code(arguments[1], context, false) : std::string());
+      form.constant_code = "const double ilike_a = " + alpha + ", ilike_d = " + discount + ";\n"
+                           "if (!(ilike_a > -ilike_d)) throw ilike_model_outside(\"a concentration not above minus the discount\");\n"
+                           "return std::lgamma(ilike_a + 1.0) - std::lgamma(ilike_a + ilike_n);\n";
+      form.constant_reads = reads;
+      form.count_code = "const double ilike_a = " + alpha + ", ilike_d = " + discount + ";\n"
+                        "double ilike_v = 0.0;\n"
+                        "for (double ilike_j = 1.0; ilike_j < ilike_J; ilike_j = ilike_j + 1.0) ilike_v += std::log(ilike_a + ilike_j*ilike_d);\n"
+                        "return ilike_v - (std::lgamma(ilike_K + 1.0) - std::lgamma(ilike_K - ilike_J + 1.0));\n";
+      form.count_reads = reads;
+      return form;
+    }
+    if ((c.family == "beta") || (c.family == "gamma") || (c.family == "invgamma"))
+    {
+      // (T1 stage e) beta: statistics successes, failures, log C(m, y), 1;
+      // g = log B(a + S, b + F) − log B(a, b) + C. gamma and invgamma: each
+      // datum's density is exp(C) w^A e^{−B w} in the rate or precision w
+      // (u, or 1/v); statistics A, B, C, 1; g = a log b − log Γ(a) +
+      // log Γ(a + A) − (a + A) log(b + B) + C
+      const bool beta = (c.family == "beta");
+      form.statistics = 4;
+      for (const ModelStatement* st : form.items)
+      {
+        CodeContext context = context_of(*st, false);
+        ConjugateTerm term = this->conjugate_term(*st, u, c.family);
+        const RecipeValue &arguments = st->value["arguments"];
+        const std::string label = term.index.is_null() ? std::string("1.0") : this->scalar_code(term.index[0], context);
+        std::string body = "ilike_label = " + label + ";\nconst double ilike_y = " + this->target_code(*st, context, false) + ";\n";
+        const std::string &f = term.function;
+        if (beta)
+        {
+          if (f == "bern")
+            body += "if (!((ilike_y == 0.0) || (ilike_y == 1.0))) throw ilike_model_outside(\"a Bernoulli datum other than 0 or 1\");\n"
+                    "ilike_s[0] = ilike_y; ilike_s[1] = 1.0 - ilike_y; ilike_s[2] = 0.0; ilike_s[3] = 1.0;\n";
+          else
+            body += "const double ilike_m = " + this->scalar_code(arguments[0], context) + ";\n"
+                    "if (!((ilike_y >= 0.0) && (ilike_y <= ilike_m) && (ilike_y == std::floor(ilike_y)) && (ilike_m == std::floor(ilike_m)))) "
+                    "throw ilike_model_outside(\"a binomial datum outside 0, ..., m\");\n"
+                    "ilike_s[0] = ilike_y; ilike_s[1] = ilike_m - ilike_y;\n"
+                    "ilike_s[2] = std::lgamma(ilike_m + 1.0) - std::lgamma(ilike_y + 1.0) - std::lgamma(ilike_m - ilike_y + 1.0); ilike_s[3] = 1.0;\n";
+        }
+        else
+        {
+          body += "const double ilike_c = " + this->scalar_code(term.coefficient, context) + ";\n"
+                  "if (!(ilike_c > 0.0)) throw ilike_model_outside(\"a coefficient of the rate or scale that is not positive\");\n";
+          if (f == "pois")
+            body += "if (!((ilike_y >= 0.0) && (ilike_y == std::floor(ilike_y)))) throw ilike_model_outside(\"a Poisson datum that is not a count\");\n"
+                    "ilike_s[0] = ilike_y; ilike_s[1] = ilike_c; ilike_s[2] = ilike_y*std::log(ilike_c) - std::lgamma(ilike_y + 1.0);\n";
+          else if (f == "exp")
+            body += "if (!(ilike_y >= 0.0)) throw ilike_model_outside(\"a negative exponential datum\");\n"
+                    "ilike_s[0] = 1.0; ilike_s[1] = ilike_c*ilike_y; ilike_s[2] = std::log(ilike_c);\n";
+          else if (f == "gamma")
+            body += "const double ilike_shape = " + this->scalar_code(arguments[0], context) + ";\n"
+                    "if (!((ilike_y > 0.0) && (ilike_shape > 0.0))) throw ilike_model_outside(\"a gamma datum or shape that is not positive\");\n"
+                    "ilike_s[0] = ilike_shape; ilike_s[1] = ilike_c*ilike_y;\n"
+                    "ilike_s[2] = ilike_shape*std::log(ilike_c) + (ilike_shape - 1.0)*std::log(ilike_y) - std::lgamma(ilike_shape);\n";
+          else
+          {
+            const bool lnorm = (f == "lnorm");
+            if (lnorm)
+              body += "if (!(ilike_y > 0.0)) throw ilike_model_outside(\"a lognormal datum that is not positive\");\n";
+            body += "const double ilike_x = " + std::string(lnorm ? "std::log(ilike_y)" : "ilike_y") + " - (" + this->scalar_code(arguments[0], context) + ");\n"
+                    "ilike_s[0] = 0.5; ilike_s[1] = ilike_x*ilike_x/(2.0*ilike_c*ilike_c);\n"
+                    "ilike_s[2] = -0.5*std::log(2.0*M_PI) - std::log(ilike_c)" + std::string(lnorm ? " - std::log(ilike_y)" : "") + ";\n";
+          }
+          body += "ilike_s[3] = 1.0;\n";
+        }
+        form.item_code.push_back(body);
+        std::string reads = beta ? std::string() : this->reads_code(term.coefficient, context, false);
+        for (size_t k = 0; k < arguments.size(); ++k)
+          if (k != term.which)
+            reads += this->reads_code(arguments[k], context, false);
+        if (!term.index.is_null())
+          reads += this->reads_code(term.index[0], context, false);
+        for (size_t k = 0; k < st->indices.size(); ++k)
+          reads += this->reads_code(st->indices[k], context, false);
+        form.item_reads.push_back(reads);
+      }
+      for (const ModelStatement* st : form.groups)
+      {
+        CodeContext context = context_of(*st, true);
+        const RecipeValue &arguments = st->value["arguments"];
+        form.group_label.push_back((st->indices.size() == 0) ? std::string("1.0") : this->scalar_code(st->indices[0], context));
+        std::string body = "if (ilike_S[3] == 0.0) return 0.0; // (an empty group)\n"
+                           "const double ilike_a = " + this->scalar_code(arguments[0], context) + ", ilike_b = " + this->scalar_code(arguments[1], context) + ";\n"
+                           "if (!((ilike_a > 0.0) && (ilike_b > 0.0))) throw ilike_model_outside(\"a hyperparameter that is not positive\");\n";
+        if (beta)
+          body += "return std::lgamma(ilike_a + ilike_S[0]) + std::lgamma(ilike_b + ilike_S[1]) - std::lgamma(ilike_a + ilike_b + ilike_S[0] + ilike_S[1])\n"
+                  "       - (std::lgamma(ilike_a) + std::lgamma(ilike_b) - std::lgamma(ilike_a + ilike_b)) + ilike_S[2];\n";
+        else
+          body += "return ilike_a*std::log(ilike_b) - std::lgamma(ilike_a) + std::lgamma(ilike_a + ilike_S[0]) - (ilike_a + ilike_S[0])*std::log(ilike_b + ilike_S[1]) + ilike_S[2];\n";
+        form.group_code.push_back(body);
+        form.group_reads.push_back(this->reads_code(arguments[0], context, false) + this->reads_code(arguments[1], context, false));
+      }
+      return form;
+    }
+    if (c.family == "nig")
+    {
+      // (T1 stage e) a normal–inverse-gamma pair (mean c.partner, variance
+      // u): items the data, statistics as norm's (w = 1/s², w y, w y²,
+      // log w − log 2π, 1); one group per element of u, reading the mean's
+      // hyperparameters m and c0 (κ0 = 1/c0²): with T = κ0 + Σw, M = (κ0 m +
+      // Σw y)/T, Q = κ0 m² + Σw y² − T M²,
+      // g = ½Σ(log w − log 2π) + ½ log(κ0/T) + a log b − log Γ(a) +
+      //     log Γ(a + n/2) − (a + n/2) log(b + Q/2)
+      const std::string &mu = c.partner;
+      std::vector<const ModelStatement*> items;
+      for (const ModelStatement* st : form.items)
+        if (st->variable == mu)
+          form.hyper.push_back(st);
+        else
+          items.push_back(st);
+      form.items = items;
+      form.statistics = 5;
+      for (const ModelStatement* st : form.items)
+      {
+        CodeContext context = context_of(*st, false);
+        const RecipeValue &mean = st->value["arguments"][0];
+        const RecipeValue s = with_one(st->value["arguments"][1], u);
+        std::string label = is_name_node(mean, mu) ? std::string("1.0") : this->scalar_code(mean["indices"][0], context);
+        form.item_code.push_back("ilike_label = " + label + ";\n"
+                                 "const double ilike_y = " + this->target_code(*st, context, false) + ";\n"
+                                 "const double ilike_c = " + this->scalar_code(s, context) + ";\n"
+                                 "if (!(ilike_c > 0.0)) throw ilike_model_outside(\"a coefficient of the standard deviation that is not positive\");\n"
+                                 "const double ilike_w = 1.0/(ilike_c*ilike_c);\n"
+                                 "ilike_s[0] = ilike_w; ilike_s[1] = ilike_w*ilike_y; ilike_s[2] = ilike_w*ilike_y*ilike_y;\n"
+                                 "ilike_s[3] = std::log(ilike_w) - std::log(2.0*M_PI); ilike_s[4] = 1.0;\n");
+        std::string reads = this->reads_code(s, context, false);
+        if (!is_name_node(mean, mu))
+          reads += this->reads_code(mean["indices"][0], context, false);
+        for (size_t k = 0; k < st->indices.size(); ++k)
+          reads += this->reads_code(st->indices[k], context, false);
+        form.item_reads.push_back(reads);
+      }
+      const ModelStatement &ms = *form.hyper[0];
+      for (const ModelStatement* st : form.groups)
+      {
+        CodeContext context = context_of(*st, true);
+        CodeContext mean_context = context_of(ms, true);
+        std::string alias;
+        if ((st->loops.size() == 1) && (ms.loops[0].index != st->loops[0].index))
+          alias = "const int " + ms.loops[0].index + " = " + st->loops[0].index + "; (void)" + ms.loops[0].index + ";\n";
+        const RecipeValue &arguments = st->value["arguments"];
+        const RecipeValue c0 = with_one(ms.value["arguments"][1], u);
+        form.group_label.push_back((st->indices.size() == 0) ? std::string("1.0") : this->scalar_code(st->indices[0], context));
+        form.group_code.push_back("if (ilike_S[4] == 0.0) return 0.0; // (an empty group)\n" + alias +
+                                  "const double ilike_a = " + this->scalar_code(arguments[0], context) + ", ilike_b = " + this->scalar_code(arguments[1], context) + ";\n"
+                                  "if (!((ilike_a > 0.0) && (ilike_b > 0.0))) throw ilike_model_outside(\"a hyperparameter that is not positive\");\n"
+                                  "const double ilike_m = " + this->scalar_code(ms.value["arguments"][0], mean_context) + ";\n"
+                                  "const double ilike_c0 = " + this->scalar_code(c0, mean_context) + ";\n"
+                                  "if (!(ilike_c0 > 0.0)) throw ilike_model_outside(\"a coefficient of the standard deviation that is not positive\");\n"
+                                  "const double ilike_k0 = 1.0/(ilike_c0*ilike_c0), ilike_T = ilike_k0 + ilike_S[0];\n"
+                                  "const double ilike_M = (ilike_k0*ilike_m + ilike_S[1])/ilike_T;\n"
+                                  "const double ilike_Q = ilike_k0*ilike_m*ilike_m + ilike_S[2] - ilike_T*ilike_M*ilike_M;\n"
+                                  "const double ilike_h = 0.5*ilike_S[4];\n"
+                                  "return 0.5*ilike_S[3] + 0.5*(std::log(ilike_k0) - std::log(ilike_T)) + ilike_a*std::log(ilike_b) - std::lgamma(ilike_a)\n"
+                                  "       + std::lgamma(ilike_a + ilike_h) - (ilike_a + ilike_h)*std::log(ilike_b + 0.5*ilike_Q);\n");
+        form.group_reads.push_back(alias + this->reads_code(arguments[0], context, false) + this->reads_code(arguments[1], context, false) +
+                                   this->reads_code(ms.value["arguments"][0], mean_context, false) + this->reads_code(c0, mean_context, false));
+      }
+      return form;
+    }
+    if (c.family == "norm")
+    {
+      // items: a datum's precision τ, τ y, τ y², log τ − log 2π, and 1
+      form.statistics = 5;
+      for (const ModelStatement* st : form.items)
+      {
+        CodeContext context = context_of(*st, false);
+        const RecipeValue &mean = st->value["arguments"][0];
+        const RecipeValue &sd = st->value["arguments"][1];
+        std::string label = is_name_node(mean, u) ? std::string("1.0") : this->scalar_code(mean["indices"][0], context);
+        form.item_code.push_back("ilike_label = " + label + ";\n"
+                                 "const double ilike_y = " + this->target_code(*st, context, false) + ";\n"
+                                 "const double ilike_sd = " + this->scalar_code(sd, context) + ";\n"
+                                 "if (!(ilike_sd > 0.0)) throw ilike_model_outside(\"a standard deviation that is not positive\");\n"
+                                 "const double ilike_tau = 1.0/(ilike_sd*ilike_sd);\n"
+                                 "ilike_s[0] = ilike_tau; ilike_s[1] = ilike_tau*ilike_y; ilike_s[2] = ilike_tau*ilike_y*ilike_y;\n"
+                                 "ilike_s[3] = std::log(ilike_tau) - std::log(2.0*M_PI); ilike_s[4] = 1.0;\n");
+        std::string reads = this->reads_code(sd, context, false);
+        if (!is_name_node(mean, u))
+          reads += this->reads_code(mean["indices"][0], context, false);
+        for (size_t k = 0; k < st->indices.size(); ++k)
+          reads += this->reads_code(st->indices[k], context, false);
+        form.item_reads.push_back(reads);
+      }
+      // groups: the evidence of the data with mean u[k] ~ N(m, s²)
+      for (const ModelStatement* st : form.groups)
+      {
+        CodeContext context = context_of(*st, true);
+        form.group_label.push_back((st->indices.size() == 0) ? std::string("1.0") : this->scalar_code(st->indices[0], context));
+        form.group_code.push_back("if (ilike_S[4] == 0.0) return 0.0; // (an empty group)\n"
+                                  "const double ilike_m = " + this->scalar_code(st->value["arguments"][0], context) + ";\n"
+                                  "const double ilike_sd0 = " + this->scalar_code(st->value["arguments"][1], context) + ";\n"
+                                  "if (!(ilike_sd0 > 0.0)) throw ilike_model_outside(\"a standard deviation that is not positive\");\n"
+                                  "const double ilike_tau0 = 1.0/(ilike_sd0*ilike_sd0), ilike_T = ilike_tau0 + ilike_S[0];\n"
+                                  "const double ilike_M = (ilike_tau0*ilike_m + ilike_S[1])/ilike_T;\n"
+                                  "return 0.5*ilike_S[3] + 0.5*(std::log(ilike_tau0) - std::log(ilike_T)) - "
+                                  "0.5*(ilike_tau0*ilike_m*ilike_m + ilike_S[2] - ilike_T*ilike_M*ilike_M);\n");
+        form.group_reads.push_back(this->reads_code(st->value["arguments"][0], context, false) +
+                                   this->reads_code(st->value["arguments"][1], context, false));
+      }
+      return form;
+    }
+    // Dirichlet: items are the allocations (label: the allocation, statistic: 1);
+    // groups are the components 1, ..., K, with g_k = log Γ(α_k + n_k) − log Γ(α_k),
+    // and c = log Γ(Σα) − log Γ(Σα + n)
+    form.statistics = 1;
+    for (const ModelStatement* st : form.items)
+    {
+      CodeContext context = context_of(*st, true);
+      form.item_code.push_back("ilike_label = " + this->target_code(*st, context, false) + ";\nilike_s[0] = 1.0;\n");
+      std::string reads = (st->indices.size() == 0)
+                          ? this->read_code(st->variable, "0", "0")
+                          : this->read_code(st->variable, this->index_code(st->indices[0], context),
+                                            (st->indices.size() == 2) ? this->index_code(st->indices[1], context) : std::string("0"));
+      for (size_t k = 0; k < st->indices.size(); ++k)
+        reads += this->reads_code(st->indices[k], context, false);
+      form.item_reads.push_back(reads);
+    }
+    const ModelStatement &own = *form.groups[0];
+    const RecipeValue &alpha = own.value["arguments"][0];
+    // (the allocations' prior: in the prior's context, with no data)
+    CodeContext context;
+    context.prior = true;
+    std::string alpha_code = "arma::colvec(arma::vectorise(arma::mat(" + this->matrix_code(alpha, context) + ")))";
+    // K: the concentrations' length, from numbers, data or constants, or the
+    // loop of a parameter vector alpha[k] ~ … (whose bound reads no parameter)
+    const bool parameter_vector = (kind_of(alpha) == "name") && alpha["namespace"].as_string().empty() &&
+                                  !this->data_names.count(alpha["name"].as_string()) && !this->constant_names.count(alpha["name"].as_string());
+    if (!parameter_vector)
+      form.size_code = "(double)" + alpha_code + ".n_elem";
+    else
+    {
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.op == "~") && !st.observed && (st.variable == alpha["name"].as_string()) && (st.indices.size() == 1) &&
+            (st.loops.size() == 1) && is_name_node(st.indices[0], st.loops[0].index) && this->parameters_read(st.loops[0].to, CodeContext()).empty())
+          form.size_code = "(double)(" + this->scalar_code(st.loops[0].to, context) + ")";
+      if (form.size_code.empty())
+        this->error(own.node, "integrate " + u + " with conjugate: the number of components must be known before the parameters "
+                    "are: concentrations that are numbers, data or constants, or a vector " + alpha["name"].as_string() + "[k] ~ … in a loop "
+                    "for (k in 1:K) with K a number, data or a constant.");
+    }
+    form.group_label.push_back("(double)ilike_k");
+    form.group_code.push_back("const arma::colvec ilike_alpha = " + alpha_code + ";\n"
+                              "if ((ilike_k < 1) || (ilike_k > (int)ilike_alpha.n_elem)) throw ilike_model_outside(\"a component with no concentration\");\n"
+                              "const double ilike_a = ilike_alpha(ilike_k - 1);\n"
+                              "if (!(ilike_a > 0.0)) throw ilike_model_outside(\"a concentration that is not positive\");\n"
+                              "return std::lgamma(ilike_a + ilike_S[0]) - std::lgamma(ilike_a);\n");
+    form.group_reads.push_back(parameter_vector ? this->read_code(alpha["name"].as_string(), "ilike_k - 1", "0") : this->reads_code(alpha, context, false));
+    form.constant_code = "const arma::colvec ilike_alpha = " + alpha_code + ";\n"
+                         "if (!(ilike_alpha.min() > 0.0)) throw ilike_model_outside(\"a concentration that is not positive\");\n"
+                         "return std::lgamma(arma::accu(ilike_alpha)) - std::lgamma(arma::accu(ilike_alpha) + ilike_n);\n";
+    form.constant_reads = parameter_vector ? this->read_code(alpha["name"].as_string(), "-1", "-1") : this->reads_code(alpha, context, false);
+    return form;
+  }
+
+  // u's closed form as a factor in u's slot: the function of the whole, and
+  // the grouped plate
+  void build_closed_form(const ConjugateIntegration &c)
+  {
+    const std::string &u = c.variable;
+    const std::string suffix = "conjugate_" + u;
+    ClosedForm form = this->closed_form(c);
+    const size_t S = form.statistics;
+    const bool dirichlet = !form.size_code.empty();
+    const std::string outside = "  catch (const ilike_model_outside &)\n  {\n    return -std::numeric_limits<double>::infinity();\n  }\n";
+    auto loops_of = [&](const ModelStatement &st, bool prior, const std::string &body) {
+      CodeContext fresh;
+      fresh.prior = prior;
+      return this->loops_code(st, fresh, body, "");
+    };
+    auto group_loops = [&](const ModelStatement &st, const std::string &body) {
+      if (!dirichlet)
+        return loops_of(st, true, body);
+      return "for (int ilike_k = 1; ilike_k <= (int)(" + form.size_code + "); ++ilike_k)\n{\n" + indented_code(body) + "}\n";
+    };
+
+    // the function of the whole: the items' statistics by label, then the groups
+    std::string whole = "std::map<double, std::vector<double>> ilike_by_label;\ndouble ilike_n = 0.0;\n";
+    for (size_t s = 0; s < form.items.size(); ++s)
+      whole += loops_of(*form.items[s], !dirichlet ? false : true,
+                        "{\n  double ilike_label = 0.0;\n  double ilike_s[" + std::to_string(S) + "];\n" + indented_code(form.item_code[s]) +
+                        "  std::vector<double> &ilike_t = ilike_by_label.emplace(ilike_label, std::vector<double>(" + std::to_string(S) + ", 0.0)).first->second;\n"
+                        "  for (size_t ilike_j = 0; ilike_j < " + std::to_string(S) + "; ++ilike_j) ilike_t[ilike_j] += ilike_s[ilike_j];\n"
+                        "  ilike_n += 1.0;\n}\n");
+    whole += "double ilike_value = 0.0;\nsize_t ilike_used = 0;\n"
+             "const std::vector<double> ilike_none(" + std::to_string(S) + ", 0.0);\n";
+    for (size_t s = 0; s < form.groups.size(); ++s)
+      whole += group_loops(*form.groups[s],
+                           "{\n  auto ilike_f = ilike_by_label.find(" + form.group_label[s] + ");\n"
+                           "  const double* ilike_S = (ilike_f == ilike_by_label.end()) ? ilike_none.data() : ilike_f->second.data();\n"
+                           "  if (ilike_f != ilike_by_label.end()) ++ilike_used;\n"
+                           "  ilike_value += [&]() -> double {\n" + indented_code(indented_code(form.group_code[s])) + "  }();\n}\n");
+    whole += "if (ilike_used != ilike_by_label.size())\n  throw ilike_model_outside(\"a label with no group\");\n";
+    if (!form.constant_code.empty())
+      whole += "ilike_value += [&]() -> double {\n" + indented_code(form.constant_code) + "}();\n";
+    if (!form.count_code.empty())
+      whole += "ilike_value += [&]() -> double {\n  const double ilike_J = (double)ilike_used, ilike_K = " + form.size_code + ";\n" +
+               indented_code(form.count_code) + "}();\n";
+    whole += "return ilike_value;\n";
+    const std::string function = "ilike_" + suffix;
+    // (a Dirichlet's closed form is the allocations' prior: a prior factor,
+    // which is not annealed and cancels with the prior's simulation, as the
+    // prior's own terms do; its functions have no data)
+    this->deferred_function_code += "// " + u + " integrated out in closed form (C390)\ndouble " + function +
+                                    (dirichlet ? "(const Parameters &parameters)" : "(const Parameters &parameters, const Data &data)") +
+                                    "\n{\n  try\n  {\n" + indented_code(indented_code(whole)) + "  }\n" + outside + "}\n\n";
+
+    // the grouped plate (C391): its structure (the groups, then a term for c;
+    // the items), an item's label and statistics, a group's value
+    size_t group_width = 2, item_width = 1;
+    for (const ModelStatement* st : form.groups) group_width = std::max(group_width, st->loops.size() + 2);
+    for (const ModelStatement* st : form.items) item_width = std::max(item_width, st->loops.size() + 1);
+    if (dirichlet) group_width = std::max(group_width, size_t(3));
+    std::string structure = "Data ilike_model_plate_" + suffix + "(const Data &data)\n{\n"
+                            "  std::vector<double> terms, reads, items, item_reads;\n  double term = 0.0, item = 0.0, count_term = -1.0;\n"
+                            "  Parameters parameters; // (no index read here depends on the parameters)\n";
+    {
+      std::string section = "std::vector<double> &reads = item_reads; // (what the items read)\ndouble &term = item;\n";
+      for (size_t s = 0; s < form.items.size(); ++s)
+      {
+        const ModelStatement &st = *form.items[s];
+        std::string body = "items.push_back(" + std::to_string(s) + ");\n";
+        for (const ModelLoop &loop : st.loops) body += "items.push_back((double)" + loop.index + ");\n";
+        for (size_t k = st.loops.size() + 1; k < item_width; ++k) body += "items.push_back(0.0);\n";
+        body += form.item_reads[s] + "term += 1.0;\n";
+        section += loops_of(st, dirichlet, body);
+      }
+      structure += indented_code("{\n" + indented_code(section) + "}\n");
+    }
+    for (size_t s = 0; s < form.groups.size(); ++s)
+    {
+      const ModelStatement &st = *form.groups[s];
+      std::string body = "terms.push_back(" + std::to_string(s) + ");\nterms.push_back(" + form.group_label[s] + ");\n";
+      size_t used = 2;
+      if (dirichlet) { body += "terms.push_back((double)ilike_k);\n"; ++used; }
+      else
+        for (const ModelLoop &loop : st.loops) { body += "terms.push_back((double)" + loop.index + ");\n"; ++used; }
+      for (size_t k = used; k < group_width; ++k) body += "terms.push_back(0.0);\n";
+      body += form.group_reads[s] + "term += 1.0;\n";
+      structure += indented_code(group_loops(st, body));
+    }
+    const std::string constant_case = std::to_string(form.groups.size());
+    if (!form.constant_code.empty())
+    {
+      std::string body = "terms.push_back(" + constant_case + ");\nterms.push_back(std::numeric_limits<double>::quiet_NaN());\n"
+                         "terms.push_back(item); // (the number of items)\n";
+      for (size_t k = 3; k < group_width; ++k) body += "terms.push_back(0.0);\n";
+      body += form.constant_reads + "term += 1.0;\n";
+      structure += indented_code("{\n" + indented_code(body) + "}\n");
+    }
+    const std::string count_case = std::to_string(form.groups.size() + 1);
+    if (!form.count_code.empty())
+    {
+      std::string body = "count_term = (double)(terms.size()/" + std::to_string(group_width) + ");\n"
+                         "terms.push_back(" + count_case + ");\nterms.push_back(std::numeric_limits<double>::quiet_NaN());\n";
+      for (size_t k = 2; k < group_width; ++k) body += "terms.push_back(0.0);\n";
+      body += form.count_reads + "term += 1.0;\n";
+      structure += indented_code("{\n" + indented_code(body) + "}\n");
+    }
+    structure += "  Data result;\n  result[\"terms\"] = ilike_model_table(terms, " + std::to_string(group_width) + ");\n"
+                 "  result[\"reads\"] = ilike_model_table(reads, 4);\n"
+                 "  result[\"items\"] = ilike_model_table(items, " + std::to_string(item_width) + ");\n"
+                 "  result[\"item_reads\"] = ilike_model_table(item_reads, 4);\n"
+                 "  result[\"statistics\"] = arma::mat(1, 1, arma::fill::value(" + std::to_string(S) + ".0));\n" +
+                 (form.count_code.empty() ? std::string() : std::string("  result[\"count_term\"] = arma::mat(1, 1, arma::fill::value(count_term));\n")) +
+                 "  (void)count_term;\n  return result;\n}\n\n";
+    std::string item = "void ilike_model_item_" + suffix + "(const Parameters &parameters, const Data &data, const arma::mat &items, size_t item, "
+                       "double *ilike_out_label, double *ilike_s)\n{\n  double ilike_label = 0.0;\n  try\n  {\n    switch ((int)items(item, 0))\n    {\n";
+    for (size_t s = 0; s < form.items.size(); ++s)
+    {
+      const ModelStatement &st = *form.items[s];
+      item += "    case " + std::to_string(s) + ":\n    {\n";
+      for (size_t k = 0; k < st.loops.size(); ++k)
+        item += "      int " + st.loops[k].index + " = (int)items(item, " + std::to_string(k + 1) + "); (void)" + st.loops[k].index + ";\n";
+      item += indented_code(indented_code(indented_code(form.item_code[s]))) + "      break;\n    }\n";
+    }
+    item += "    }\n  }\n  catch (const ilike_model_outside &)\n  {\n    ilike_label = std::numeric_limits<double>::quiet_NaN(); // (outside: the factor is -Inf)\n  }\n"
+            "  *ilike_out_label = ilike_label;\n}\n\n";
+    std::string group = "double ilike_model_group_" + suffix + "(const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term, "
+                        "const double *ilike_S)\n{\n  try\n  {\n    switch ((int)terms(term, 0))\n    {\n";
+    for (size_t s = 0; s < form.groups.size(); ++s)
+    {
+      const ModelStatement &st = *form.groups[s];
+      group += "    case " + std::to_string(s) + ":\n    {\n";
+      if (dirichlet)
+        group += "      int ilike_k = (int)terms(term, 2);\n";
+      else
+        for (size_t k = 0; k < st.loops.size(); ++k)
+          group += "      int " + st.loops[k].index + " = (int)terms(term, " + std::to_string(k + 2) + "); (void)" + st.loops[k].index + ";\n";
+      group += indented_code(indented_code(indented_code(form.group_code[s]))) + "    }\n";
+    }
+    if (!form.constant_code.empty())
+      group += "    case " + constant_case + ":\n    {\n      const double ilike_n = terms(term, 2);\n" +
+               indented_code(indented_code(indented_code(form.constant_code))) + "    }\n";
+    if (!form.count_code.empty())
+      group += "    case " + count_case + ":\n    {\n      const double ilike_J = ilike_S[0], ilike_K = ilike_S[1];\n" +
+               indented_code(indented_code(indented_code(form.count_code))) + "    }\n";
+    group += "    }\n  }\n" + outside + "  return 0.0;\n}\n\n";
+    // (a grouped plate's terms are its groups: the term function is not used)
+    std::string term = "double ilike_model_term_" + suffix + "(const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term)\n{\n"
+                       "  Rcpp::stop(\"internal error: the term function of a grouped plate was called.\");\n  return 0.0;\n}\n\n";
+    this->deferred_function_code += structure + item + group + term;
+
+    RecipeValue factor = RecipeValue::list();
+    if (dirichlet)
+      factor.push_back(this->placeholder(function, "evaluate_log_prior"), "evaluate_log_prior");
+    else
+      factor.push_back(this->placeholder(function, "evaluate_log_likelihood"), "evaluate_log_likelihood");
+    {
+      RecipeValue plate = this->plate_entry(suffix, u);
+      plate.push_back(this->placeholder("ilike_model_item_" + suffix, "plate_item"), "item");
+      plate.push_back(this->placeholder("ilike_model_group_" + suffix, "plate_group"), "group");
+      RecipeValue variables = RecipeValue::list();
+      for (const std::string &name : this->plate_variable_names)
+        variables.push_back(RecipeValue(name));
+      plate.push_back(variables, "variables");
+      factor.push_back(plate, "plate");
+    }
+    size_t position = this->factor_numbers.at(u) - 1;
+    this->factor_entries[position] = factor;
+    std::set<std::string> reads;
+    for (const ModelStatement* st : form.items)
+    {
+      std::set<std::string> found = this->statement_parameters(*st);
+      reads.insert(found.begin(), found.end());
+      if (!st->observed)
+        reads.insert(st->variable);
+    }
+    for (const ModelStatement* st : form.groups)
+    {
+      std::set<std::string> found = this->statement_parameters(*st);
+      reads.insert(found.begin(), found.end());
+    }
+    for (const ModelStatement* st : form.hyper)
+    {
+      std::set<std::string> found = this->statement_parameters(*st);
+      reads.insert(found.begin(), found.end());
+    }
+    if (!c.partition())
+      reads.erase(u);
+    if (!c.partner.empty())
+      reads.erase(c.partner);
+    this->generated_factor_reads[position + 1] = reads;
+  }
+
+  // the closed forms' factors, and the data variables left with no term of their own
+  void build_conjugate_integrations()
+  {
+    std::set<size_t> removed;
+    for (const ConjugateIntegration &c : this->conjugate_integrations)
+      if (c.nig_mean())
+        removed.insert(this->factor_numbers.at(c.variable) - 1); // (in its variance's closed form)
+      else
+        this->build_closed_form(c);
+    for (const std::string &name : this->conjugate_emptied)
+      if (this->model_factor_position.count(name))
+        removed.insert(this->model_factor_position.at(name));
+    this->remove_factor_positions(removed);
+  }
+
+  // --- Route B (dev/algorithms/conditional-smc.md): a state-space model
+  // written as model statements, for conditional_smc(x, …) ---------------------
+
+  // the calls conditional_smc(x, …) anywhere in the algorithm sections: x ->
+  // the call
+  void find_conditional_smc(const RecipeValue &node, std::map<std::string, RecipeValue> &found) const
+  {
+    if (!node.is_list())
+      return;
+    if ((kind_of(node) == "call") && (node["function"].as_string() == "conditional_smc") &&
+        (node["namespace"].as_string().empty() || (node["namespace"].as_string() == "ilike")))
+    {
+      const RecipeValue &arguments = node["arguments"];
+      std::vector<std::string> keys = arguments.names();
+      for (size_t k = 0; k < arguments.size(); ++k)
+      {
+        const std::string key = (k < keys.size()) ? keys[k] : std::string();
+        if (!key.empty() && (key != "variable"))
+          continue;
+        if ((kind_of(arguments[k]) == "name") && arguments[k]["namespace"].as_string().empty())
+          found.insert(std::make_pair(arguments[k]["name"].as_string(), node));
+        break;
+      }
+    }
+    for (size_t k = 0; k < node.size(); ++k)
+      this->find_conditional_smc(node[k], found);
+  }
+
+  static bool is_name_node(const RecipeValue &e, const std::string &name)
+  {
+    return (kind_of(e) == "name") && e["namespace"].as_string().empty() && (e["name"].as_string() == name);
+  }
+
+  // t - 1
+  static bool is_previous(const RecipeValue &e, const std::string &t)
+  {
+    return (kind_of(e) == "binary") && (e["operator"].as_string() == "-") && is_name_node(e["left"], t) &&
+           (kind_of(e["right"]) == "number") && (e["right"]["value"].as_double() == 1.0);
+  }
+
+  // a statement's parameters read (its value, indices and loop bounds)
+  std::set<std::string> statement_parameters(const ModelStatement &st) const
+  {
+    std::set<std::string> found;
+    this->read_parameters(st.value, found);
+    for (size_t i = 0; i < st.indices.size(); ++i)
+      this->read_parameters(st.indices[i], found);
+    for (const ModelLoop &loop : st.loops)
+    {
+      this->read_parameters(loop.from, found);
+      this->read_parameters(loop.to, found);
+    }
+    for (const ModelLoop &loop : st.loops)
+      found.erase(loop.index);
+    return found;
+  }
+
+  // a literal data variable with fewer rows than the model has times: passed
+  // whole to the filter's measurements (series_data.h), so read as written
+  bool whole_in_filter(const std::string &name, size_t T) const
+  {
+    for (const auto &item : this->literal_data)
+      if (item.first == name)
+        return item.second.as_matrix().n_rows < T;
+    return false;
+  }
+
+  // the expression of a statement of the path model, for the inner model:
+  // mode 0 (x[1]'s statement) reads no x; mode 1 (x[t]'s) reads x only as
+  // x[t - 1], read as x (the previous state); mode 2 (a measurement at t)
+  // reads x only as x[t], read as x (the state), and a data series as
+  // y[t, …], read as y[1, …] (the filter passes the row of the time)
+  RecipeValue path_rewrite(const RecipeValue &e, const std::string &x, const std::string &t, int mode, size_t T,
+                           const std::string &who)
+  {
+    if (!e.is_list())
+      return e;
+    const std::string kind = kind_of(e);
+    auto check_node = [&](const std::string &name, const RecipeValue &at) {
+      const ModelStatement &node = this->deterministic_statement(name);
+      std::set<std::string> found;
+      this->read_parameters(node.value, found);
+      if (found.count(x))
+        this->error(at, who + ": the deterministic node " + name + " reads " + x + ", which is not available yet: write " + x +
+                    "'s elements in the statement itself.");
+      if (mode == 2)
+      {
+        std::set<std::string> data, seen;
+        this->data_read_by(node.value, data, seen);
+        if (!data.empty())
+          this->error(at, who + ": the deterministic node " + name + " reads data (" + *data.begin() + "), which a measurement "
+                      "cannot pass to it: write the data in the statement itself.");
+      }
+    };
+    if ((kind == "name") && e["namespace"].as_string().empty())
+    {
+      const std::string name = e["name"].as_string();
+      if (name == x)
+        this->error(e, who + ": " + x + " is read whole; it may be read only as " + x + "[t - 1] in " + x + "[t]'s statement and as " +
+                    x + "[t] in a measurement at t.");
+      if (this->is_deterministic(name))
+        check_node(name, e);
+      if ((mode == 2) && this->data_names.count(name) && !this->whole_in_filter(name, T))
+        this->error(e, who + ": the data " + name + " are read whole; in a measurement at " + t + ", data are read at " + t +
+                    " (" + name + "[" + t + "]), or are values with fewer rows than the " + std::to_string(T) + " times.");
+      return e;
+    }
+    if ((kind == "index") && (kind_of(e["target"]) == "name"))
+    {
+      const std::string name = e["target"]["name"].as_string();
+      const RecipeValue &indices = e["indices"];
+      if (name == x)
+      {
+        const bool ok = (indices.size() == 1) && (((mode == 1) && is_previous(indices[0], t)) || ((mode == 2) && is_name_node(indices[0], t)));
+        if (!ok)
+          this->error(e, who + ": " + x + " may be read only as " + x + "[" + t + " - 1] in " + x + "[" + t + "]'s statement and as " +
+                      x + "[" + t + "] in a measurement at " + t + " (a model whose terms read other times of " + x +
+                      " is not a first-order state-space model).");
+        return positioned(e["target"], e);
+      }
+      if (this->is_deterministic(name))
+        check_node(name, e);
+      if ((mode == 2) && this->data_names.count(name) && !this->whole_in_filter(name, T))
+      {
+        if ((indices.size() == 0) || !is_name_node(indices[0], t))
+          this->error(e, who + ": in a measurement at " + t + ", the data " + name + " are read at " + t + " (" + name + "[" + t +
+                      "] or " + name + "[" + t + ", …]): the filter passes the row of the time.");
+        RecipeValue rewritten = RecipeValue::list();
+        rewritten.push_back(number_element(1.0, indices[0]), "");
+        for (size_t k = 1; k < indices.size(); ++k)
+          rewritten.push_back(this->path_rewrite(indices[k], x, t, mode, T, who), "");
+        RecipeValue copy = e;
+        copy.set("indices", rewritten);
+        return copy;
+      }
+    }
+    RecipeValue copy = RecipeValue::list();
+    std::vector<std::string> names = e.names();
+    for (size_t k = 0; k < e.size(); ++k)
+      copy.push_back(this->path_rewrite(e[k], x, t, mode, T, who), (k < names.size()) ? names[k] : std::string());
+    return copy;
+  }
+
+  // a statement of the inner model: its loop over the time the filter is at
+  // (index ilike_path_index, from 0: t = index + 1), so that the model
+  // statements' generators (term_code, generate_gradient, …) apply as they are
+  ModelStatement path_statement(const ModelStatement &st, const std::string &t, const RecipeValue &value, const RecipeValue &indices)
+  {
+    ModelStatement out = st;
+    out.value = value;
+    out.indices = indices;
+    out.loops.clear();
+    if (!t.empty())
+    {
+      RecipeValue index = RecipeValue::list();
+      index.push_back(RecipeValue("name"), "expression");
+      index.push_back(RecipeValue("ilike_path_index"), "name");
+      index.push_back(RecipeValue(""), "namespace");
+      RecipeValue at = binary_element("+", positioned(index, st.node), number_element(1.0, st.node), st.node);
+      ModelLoop loop;
+      loop.index = t;
+      loop.from = at;
+      loop.to = at;
+      out.loops.push_back(loop);
+      // (inner loops of a measurement, y[t, k] for k in 1:K, as written)
+      for (size_t k = 1; k < st.loops.size(); ++k)
+        out.loops.push_back(st.loops[k]);
+    }
+    return out;
+  }
+
+  // Route B: finds the path models (before the factors are made): x's
+  // statements and the measurements reading x leave the model statements
+  // for the inner model; the factors they leave empty are recorded
+  void find_path_models()
+  {
+    std::map<std::string, RecipeValue> calls;
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      const RecipeValue &sections = this->trees[t]["sections"];
+      for (size_t s = 0; s < sections.size(); ++s)
+        if (sections[s]["section"].as_string() == "algorithm")
+          this->find_conditional_smc(sections[s], calls);
+    }
+    for (const auto &call : calls)
+    {
+      const std::string &x = call.first;
+      // (only on a path: a statement x[t] ~ … in a loop over t. Not the
+      // conditional sampler on a variable in the model (bridges, kernel,
+      // sequence: CS2b-4), nor a variable integrated out (CS2b-2); with no
+      // statement of x, the inner-file route, or a refusal by the move)
+      {
+        Arguments arguments = this->split_arguments(call.second);
+        if (arguments.has("bridges") || arguments.has("kernel") || arguments.has("sequence") || this->integrated_variables.count(x))
+          continue;
+      }
+      bool path_shaped = false;
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.variable == x) && (st.op == "~") && !st.observed && (st.loops.size() == 1) && (st.indices.size() == 1) &&
+            is_name_node(st.indices[0], st.loops[0].index))
+          path_shaped = true;
+      if (!path_shaped)
+        continue;
+      const std::string who = "conditional_smc(" + x + ", …) on model statements";
+      PathModel m;
+      m.x = x;
+      {
+        Arguments arguments = this->split_arguments(call.second);
+        arma::mat value;
+        if (arguments.has("particles") && this->numeric(arguments.named["particles"], value) && (value.n_elem == 1))
+          m.particles = value(0);
+      }
+      // x's two statements
+      const ModelStatement *initial = nullptr, *transition = nullptr;
+      for (const ModelStatement &st : this->model_statements)
+      {
+        if (st.variable != x)
+          continue;
+        if (st.op != "~")
+          this->error(st.node, who + ": " + x + " is the path, so it is given by x[1] ~ … and for (t in 2:T) x[t] ~ … only.");
+        double number = 0.0;
+        if (st.loops.empty() && (st.indices.size() == 1) && this->known_bound(st.indices[0], number) && (number == 1.0) && !initial)
+          initial = &st;
+        else if ((st.loops.size() == 1) && (st.indices.size() == 1) && is_name_node(st.indices[0], st.loops[0].index) && !transition)
+          transition = &st;
+        else
+          this->error(st.node, who + ": " + x + "'s statements are x[1] ~ … (the first state) and for (t in 2:T) x[t] ~ … "
+                      "(the transition, reading x[t - 1]); this statement is neither (or a second one).");
+      }
+      if (!initial || !transition)
+        this->error((initial ? initial : transition)->node, who + ": " + x + " needs both x[1] ~ … (the first state) and "
+                    "for (t in 2:T) x[t] ~ … (the transition, reading x[t - 1]).");
+      const std::string t = transition->loops[0].index;
+      double from = 0.0, to = 0.0;
+      if (!this->known_bound(transition->loops[0].from, from) || (from != 2.0) || !this->known_bound(transition->loops[0].to, to) ||
+          (to < 2.0) || (to != std::floor(to)))
+        this->error(transition->node, who + ": the transition's loop runs from 2 to the number of times T, a number or a constant "
+                    "known when compiling (for (" + t + " in 2:T) " + x + "[" + t + "] ~ …).");
+      m.T = (size_t)to;
+      if (whole_target(initial->value["function"].as_string()) || whole_target(transition->value["function"].as_string()))
+        this->error(transition->node, who + ": each state " + x + "[t] is one number for now (a distribution of a vector, as "
+                    "mvnorm, is not available yet).");
+      const std::string x_who = who + " (" + x + "'s statements)";
+      m.initial = this->path_statement(*initial, "", this->path_rewrite(initial->value, x, "", 0, m.T, x_who), RecipeValue::list());
+      m.transition = this->path_statement(*transition, t, this->path_rewrite(transition->value, x, t, 1, m.T, x_who), RecipeValue::list());
+      m.initial.observed = false;
+      // (the transition's target, the new state, is read from the proposed
+      // parameters: as an observed variable with the data held there)
+      m.transition.observed = true;
+      // the measurements: every other statement reading x
+      std::vector<size_t> taken;
+      for (size_t k = 0; k < this->model_statements.size(); ++k)
+      {
+        const ModelStatement &st = this->model_statements[k];
+        if (st.variable == x)
+        {
+          taken.push_back(k);
+          continue;
+        }
+        if (!this->statement_parameters(st).count(x))
+          continue;
+        if (st.op == "<-")
+          this->error(st.node, who + ": the deterministic node " + st.variable + " reads " + x + ", which is not available yet: "
+                      "write " + x + "'s elements in the measurement itself.");
+        if (st.op == "+=")
+          this->error(st.node, who + ": a term factor " + st.variable + " += … reading " + x + " is not available yet: write the "
+                      "measurement as y[t] ~ ….");
+        if (!st.observed)
+          this->error(st.node, who + ": " + st.variable + " ~ … reads " + x + " but " + st.variable + " is not data, so it is not a "
+                      "measurement (only data may depend on the path).");
+        double mfrom = 0.0, mto = 0.0;
+        if (st.loops.empty() || (st.indices.size() == 0) || !is_name_node(st.indices[0], st.loops[0].index) ||
+            !this->known_bound(st.loops[0].from, mfrom) || (mfrom != 1.0) || !this->known_bound(st.loops[0].to, mto) ||
+            (mto != (double)m.T))
+          this->error(st.node, who + ": a measurement reading " + x + " is for (t in 1:" + std::to_string(m.T) + ") " + st.variable +
+                      "[t] ~ … (or " + st.variable + "[t, …]), at every time of " + x + ".");
+        const std::string mt = st.loops[0].index;
+        const std::string m_who = who + " (the measurement of " + st.variable + ")";
+        RecipeValue indices = RecipeValue::list();
+        indices.push_back(number_element(1.0, st.indices[0]), "");
+        for (size_t i = 1; i < st.indices.size(); ++i)
+          indices.push_back(this->path_rewrite(st.indices[i], x, mt, 2, m.T, m_who), "");
+        // (data with fewer rows than the times are passed whole: read as written)
+        if (this->whole_in_filter(st.variable, m.T))
+          this->error(st.node, m_who + ": " + st.variable + " has fewer rows than the " + std::to_string(m.T) + " times.");
+        m.measurements.push_back(this->path_statement(st, mt, this->path_rewrite(st.value, x, mt, 2, m.T, m_who), indices));
+        taken.push_back(k);
+      }
+      for (size_t k : taken)
+      {
+        std::set<std::string> found = this->statement_parameters(this->model_statements[k]);
+        m.reads.insert(found.begin(), found.end());
+      }
+      m.reads.erase(x);
+      // the statements leave the model; the factors left without one
+      std::set<std::string> touched;
+      for (size_t k : taken)
+        touched.insert(this->model_statements[k].observed ? this->model_statements[k].variable : std::string("model_prior"));
+      std::vector<ModelStatement> kept;
+      for (size_t k = 0; k < this->model_statements.size(); ++k)
+        if (std::find(taken.begin(), taken.end(), k) == taken.end())
+          kept.push_back(this->model_statements[k]);
+      this->model_statements = kept;
+      for (const std::string &factor : touched)
+      {
+        bool left = false;
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.op != "<-") && ((factor == "model_prior") ? ((st.op == "~") && !st.observed) : (st.variable == factor)))
+            left = true;
+        if (!left)
+          this->path_emptied.insert(factor);
+      }
+      this->path_models.push_back(m);
+    }
+  }
+
+  // Route B: the inner model of each path model, in this file's library, and
+  // its factor ssm(…, path = x) in place of the statements
+  void build_path_models()
+  {
+    for (const PathModel &m : this->path_models)
+    {
+      const std::string &x = m.x;
+      const std::string suffix = "path_" + x;
+      auto indent = [](const std::string &body) {
+        std::string out, line;
+        std::stringstream lines(body);
+        while (std::getline(lines, line)) out += "  " + line + "\n";
+        return out;
+      };
+      const std::string outside = "  catch (const ilike_model_outside &)\n  {\n    return -std::numeric_limits<double>::infinity();\n  }\n";
+      RecipeValue inner_factors = RecipeValue::list();
+
+      // the first state: its log density, its draw given the parameters, its gradient
+      {
+        CodeContext context;
+        context.prior = true;
+        std::string log = "ilike_model_log_prior_" + suffix;
+        this->deferred_function_code += "// " + x + "[1]'s statement, the first state of the path (Route B)\ndouble " + log +
+                                        "(const Parameters &parameters)\n{\n  try\n  {\n    return " +
+                                        this->density_code(m.initial, this->target_code(m.initial, context, false), context) +
+                                        ";\n  }\n" + outside + "}\n\n";
+        std::string simulate = "ilike_model_simulate_prior_" + suffix;
+        this->deferred_function_code += "Parameters " + simulate + "(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n"
+                                        "  const Parameters &parameters = ilike_given;\n  Parameters ilike_own;\n  ilike_own[" + quoted(x) +
+                                        "] = arma::mat(1, 1, arma::fill::value((double)(" + this->random_code(m.initial, context) +
+                                        ")));\n  return ilike_own;\n}\n\n";
+        RecipeValue factor = RecipeValue::list();
+        factor.push_back(this->placeholder(log, "evaluate_log_prior"), "evaluate_log_prior");
+        factor.push_back(this->placeholder(simulate, "simulate_prior_given"), "simulate_prior_given");
+        std::string gradient = this->generate_gradient("prior_" + suffix, {&m.initial}, true);
+        if (!gradient.empty())
+          factor.push_back(this->placeholder(gradient, "evaluate_gradient_log_prior"), "evaluate_gradient_log_prior");
+        inner_factors.push_back(factor);
+      }
+
+      // the transition: x[t]'s statement, the new state read from the
+      // proposed parameters and the previous one (x) from the parameters
+      RecipeValue transition = RecipeValue::list();
+      {
+        CodeContext context;
+        context.prior = true;
+        context.data = "proposed_parameters";
+        std::string simulate = "ilike_model_simulate_transition_" + suffix;
+        CodeContext loop_context = context;
+        std::string draw = "ilike_own[" + quoted(x) + "] = arma::mat(1, 1, arma::fill::value((double)(" +
+                           this->random_code(m.transition, [&]() { CodeContext c = context; c.indices.insert(m.transition.loops[0].index); return c; }()) +
+                           ")));\n";
+        this->deferred_function_code += "// " + x + "[t]'s statement, the transition of the path (Route B)\nParameters " + simulate +
+                                        "(RandomNumberGenerator &rng, const Parameters &parameters)\n{\n  Parameters ilike_own;\n" +
+                                        indent(this->loops_code(m.transition, loop_context, draw, "")) + "  return ilike_own;\n}\n\n";
+        std::string log = "ilike_model_log_transition_" + suffix;
+        CodeContext term_context = context;
+        term_context.indices.insert(m.transition.loops[0].index);
+        CodeContext log_loop = context;
+        this->deferred_function_code += "double " + log + "(const Parameters &proposed_parameters, const Parameters &parameters)\n{\n"
+                                        "  try\n  {\n    double log_density = 0.0;\n" +
+                                        indent(indent(this->loops_code(m.transition, log_loop, "log_density += " +
+                                                                       this->term_code(m.transition, term_context) + ";\n", ""))) +
+                                        "    return log_density;\n  }\n" + outside + "}\n\n";
+        transition.push_back(this->placeholder(simulate, "simulate_transition_model"), "simulate_transition_model");
+        transition.push_back(this->placeholder(log, "evaluate_log_transition_model"), "evaluate_log_transition_model");
+        try
+        {
+          CodeContext gradient_loop = context;
+          std::string body = this->loops_code(m.transition, gradient_loop, this->term_gradient_code(m.transition, term_context), "");
+          std::string gradient = "ilike_model_gradient_transition_" + suffix;
+          this->deferred_function_code += "arma::mat " + gradient + "(const std::string &variable, const Parameters &proposed_parameters, "
+                                          "const Parameters &parameters)\n{\n  std::vector<std::string> variables(1, variable);\n"
+                                          "  std::vector<arma::mat> gradients;\n  ilike_model_gradients ilike_G(variables, gradients, parameters);\n"
+                                          "  try\n  {\n" + indent(indent(body)) + "  }\n  catch (const ilike_model_outside &)\n  {\n"
+                                          "    for (arma::mat &g : gradients) g.fill(arma::datum::nan);\n  }\n  return gradients[0];\n}\n\n";
+          transition.push_back(this->placeholder(gradient, "evaluate_gradient_log_transition_model"), "evaluate_gradient_log_transition_model");
+        }
+        catch (std::exception &)
+        {
+          // (no gradient: the complete-data factor's is then by differences)
+        }
+        transition.push_back(RecipeValue(x), "transition_variable");
+      }
+
+      // the measurements at time t
+      if (!m.measurements.empty())
+      {
+        std::string log = "ilike_model_log_likelihood_" + suffix;
+        std::string body = "double log_density = 0.0;\n";
+        std::vector<const ModelStatement*> statements;
+        for (const ModelStatement &st : m.measurements)
+        {
+          CodeContext term_context;
+          for (const ModelLoop &loop : st.loops)
+            term_context.indices.insert(loop.index);
+          CodeContext fresh;
+          body += this->loops_code(st, fresh, "log_density += " + this->term_code(st, term_context) + ";\n", "");
+          statements.push_back(&st);
+        }
+        body += "return log_density;\n";
+        this->deferred_function_code += "// the measurements of the path " + x + " at one time (Route B)\ndouble " + log +
+                                        "(const Parameters &parameters, const Data &data)\n{\n  try\n  {\n" + indent(indent(body)) +
+                                        "  }\n" + outside + "}\n\n";
+        RecipeValue factor = RecipeValue::list();
+        factor.push_back(this->placeholder(log, "evaluate_log_likelihood"), "evaluate_log_likelihood");
+        std::string gradient = this->generate_gradient("likelihood_" + suffix, statements, false);
+        if (!gradient.empty())
+          factor.push_back(this->placeholder(gradient, "evaluate_gradient_log_likelihood"), "evaluate_gradient_log_likelihood");
+        inner_factors.push_back(factor);
+      }
+
+      // the times: index ilike_path_index from 0 to T - 1 (t = index + 1)
+      RecipeValue time_arguments = RecipeValue::list();
+      auto name_argument = [&](const std::string &name) {
+        RecipeValue node = RecipeValue::list();
+        node.push_back(RecipeValue("name"), "expression");
+        node.push_back(RecipeValue(name), "name");
+        node.push_back(RecipeValue(""), "namespace");
+        return positioned(node, m.transition.node);
+      };
+      time_arguments.push_back(name_argument("ilike_path_index"), "");
+      time_arguments.push_back(number_element(0.0, m.transition.node), "");
+      time_arguments.push_back(number_element((double)(m.T - 1), m.transition.node), "");
+      time_arguments.push_back(name_argument("ilike_path_time"), "");
+      time_arguments.push_back(number_element(0.0, m.transition.node), "");
+      time_arguments.push_back(name_argument("ilike_path_dt"), "");
+      time_arguments.push_back(number_element(1.0, m.transition.node), "");
+      time_arguments.push_back(number_element(1.0, m.transition.node), "");
+      RecipeValue time_call = RecipeValue::list();
+      time_call.push_back(RecipeValue("call"), "expression");
+      time_call.push_back(RecipeValue("ssm"), "function");
+      time_call.push_back(RecipeValue(""), "namespace");
+      time_call.push_back(time_arguments, "arguments");
+      RecipeValue method = RecipeValue::list();
+      method.push_back(this->builtin_node(positioned(time_call, m.transition.node), false), "ssm");
+      RecipeValue methods = RecipeValue::list();
+      methods.push_back(method);
+      RecipeValue transitions = RecipeValue::list();
+      transitions.push_back(transition);
+
+      RecipeValue inner = RecipeValue::list();
+      inner.push_back(inner_factors, "factor");
+      inner.push_back(transitions, "transition_model");
+      inner.push_back(methods, "method");
+      RecipeValue parameters = RecipeValue::list();
+      parameters.push_back(RecipeValue(x), "path");
+      if (m.particles > 0.0)
+        parameters.push_back(RecipeValue(m.particles), "particles");
+      RecipeValue node = RecipeValue::list();
+      node.push_back(RecipeValue("ssm"), "type");
+      node.push_back(RecipeValue(x), "model_file");
+      node.push_back(inner, "model");
+      node.push_back(parameters, "parameters");
+      RecipeValue factor = RecipeValue::list();
+      factor.push_back(node, "algorithmic_likelihood");
+      this->factor_entries.push_back(factor);
+      this->factor_numbers[x] = this->factor_entries.size();
+      std::set<std::string> reads = m.reads;
+      reads.erase("ilike_path_index");
+      this->generated_factor_reads[this->factor_entries.size()] = reads;
+    }
+    // the factors the path models left with no statement
+    std::set<size_t> removed;
+    for (const std::string &name : this->path_emptied)
+      if (this->model_factor_position.count(name))
+        removed.insert(this->model_factor_position.at(name));
+    this->remove_factor_positions(removed);
+  }
+
   void integrate_out(const RecipeValue &inner_prior_factor, const std::set<std::string> &inner_prior_reads, bool no_outer_prior)
   {
     const Integration &integration = this->integrations[0];
@@ -7221,54 +8992,13 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           !this->is_deterministic(target["name"].as_string()))
         return this->push_whole_matrix(entry, target, what, role, state, is_diag);
     }
-    // the elements, column-major ((C380) a null element is a zero)
+    // the elements, column-major ((C380) a null element is a zero; (C388)
+    // matrix arithmetic lowered element by element)
     std::vector<RecipeValue> elements;
     arma::uword rows = 1, columns = 1;
-    if ((kind_of(expression) == "call") && expression["namespace"].as_string().empty() &&
-        (expression["function"].as_string() == "diag"))
-    {
-      // (C380) diag([e1, e2, …]): the diagonal matrix of a column of expressions
-      const RecipeValue &arguments = expression["arguments"];
-      if ((arguments.size() != 1) || (kind_of(arguments[0]) != "vector"))
-        this->error(expression, what + ": diag(v) with v a column of expressions [e1, e2, …], or a vector parameter by name.");
-      const RecipeValue &items = arguments[0]["elements"];
-      rows = columns = items.size();
-      for (arma::uword c = 0; c < columns; ++c)
-        for (arma::uword r = 0; r < rows; ++r)
-          elements.push_back((r == c) ? items[(size_t)r] : RecipeValue());
-      if (elements.empty())
-        this->error(expression, what + " has no elements.");
-    }
-    else if (kind_of(expression) == "vector")
-    {
-      const RecipeValue &items = expression["elements"];
-      bool all_rows = (items.size() > 0);
-      for (size_t i = 0; i < items.size(); ++i)
-        if (kind_of(items[i]) != "vector" || items[i]["elements"].size() != items[0]["elements"].size())
-          all_rows = false;
-      if (all_rows)
-      {
-        rows = items.size();
-        columns = items[0]["elements"].size();
-        for (arma::uword c = 0; c < columns; ++c)
-          for (arma::uword r = 0; r < rows; ++r)
-            elements.push_back(items[(size_t)r]["elements"][(size_t)c]);
-      }
-      else
-      {
-        rows = items.size();
-        for (size_t i = 0; i < items.size(); ++i)
-        {
-          if (kind_of(items[i]) == "vector")
-            this->error(expression, what + " is a column [e1, e2] or rows of equal length [[e11, e12], [e21, e22]] of expressions.");
-          elements.push_back(items[i]);
-        }
-      }
-      if (elements.empty())
-        this->error(expression, what + " has no elements.");
-    }
-    else
-      elements.push_back(expression);
+    this->matrix_elements(expression, what, rows, columns, elements);
+    if (elements.empty())
+      this->error(expression, what + " has no elements.");
     std::set<std::string> found;
     this->read_parameters(expression, found);
     for (const std::string &name : found)
@@ -7303,6 +9033,266 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     else
       entry.push_back(this->placeholder(w + "_vjp", "gaussian_matrix_vjp"), role + "_vjp");
     return found;
+  }
+
+  // (C388) small nodes for the element-by-element lowering below, at the
+  // position of `at` (for messages)
+  static RecipeValue positioned(RecipeValue node, const RecipeValue &at)
+  {
+    if (at.is_list() && at.contains("line")) node.push_back(at["line"], "line");
+    if (at.is_list() && at.contains("column")) node.push_back(at["column"], "column");
+    return node;
+  }
+  static RecipeValue number_element(double x, const RecipeValue &at)
+  {
+    RecipeValue node = RecipeValue::list();
+    node.push_back(RecipeValue("number"), "expression");
+    node.push_back(RecipeValue(x), "value");
+    return positioned(node, at);
+  }
+  static RecipeValue binary_element(const std::string &op, const RecipeValue &left, const RecipeValue &right, const RecipeValue &at)
+  {
+    RecipeValue node = RecipeValue::list();
+    node.push_back(RecipeValue("binary"), "expression");
+    node.push_back(RecipeValue(op), "operator");
+    node.push_back(left, "left");
+    node.push_back(right, "right");
+    return positioned(node, at);
+  }
+  static RecipeValue negated_element(const RecipeValue &operand, const RecipeValue &at)
+  {
+    RecipeValue node = RecipeValue::list();
+    node.push_back(RecipeValue("unary"), "expression");
+    node.push_back(RecipeValue("-"), "operator");
+    node.push_back(operand, "operand");
+    return positioned(node, at);
+  }
+
+  // (C388) a loop bound known when compiling: numbers, or a scalar constant
+  bool known_bound(const RecipeValue &bound, double &value) const
+  {
+    arma::mat folded;
+    if (this->numeric(bound, folded) && (folded.n_elem == 1))
+    {
+      value = folded(0);
+      return true;
+    }
+    return (kind_of(bound) == "name") && bound["namespace"].as_string().empty() &&
+           this->constant_number(bound["name"].as_string(), value);
+  }
+
+  // (C388) a deterministic node read whole (S, with S[i] <- … or
+  // S[i, j] <- … in loops from 1 to bounds known when compiling): its
+  // elements S[1, 1], S[2, 1], … column-major, each read as the node is
+  // with its indices (so its value and gradient are the node's own)
+  void node_elements(const RecipeValue &name_node, const std::string &what, arma::uword &rows, arma::uword &columns,
+                     std::vector<RecipeValue> &elements)
+  {
+    const std::string name = name_node["name"].as_string();
+    const ModelStatement &st = this->deterministic_statement(name);
+    if (this->is_cpp_node(name))
+      this->error(name_node, what + ": the C++ node " + name + " cannot be read here (its gradient is not available).");
+    const size_t n = st.indices.size();
+    if (n == 0)
+    {
+      rows = columns = 1;
+      elements.push_back(name_node);
+      return;
+    }
+    if (n > 2)
+      this->error(name_node, what + ": the deterministic node " + name + " has more than two indices.");
+    std::vector<arma::uword> size(2, 1);
+    for (size_t k = 0; k < n; ++k)
+    {
+      const std::string index = (kind_of(st.indices[k]) == "name") ? st.indices[k]["name"].as_string() : std::string();
+      const ModelLoop *loop = nullptr;
+      for (const ModelLoop &l : st.loops)
+        if (l.index == index)
+          loop = &l;
+      double from = 0.0, to = 0.0;
+      if ((loop == nullptr) || !this->known_bound(loop->from, from) || !this->known_bound(loop->to, to) ||
+          (from != 1.0) || (to < 1.0) || (to != std::floor(to)))
+        this->error(name_node, what + " reads the deterministic node " + name + " whole, so its loops must run from 1 to "
+                    "numbers or constants known when compiling (e.g. for (i in 1:2) " + name + "[i] <- …).");
+      size[k] = (arma::uword)to;
+    }
+    rows = size[0];
+    columns = size[1];
+    for (arma::uword c = 0; c < columns; ++c)
+      for (arma::uword r = 0; r < rows; ++r)
+      {
+        RecipeValue indices = RecipeValue::list();
+        indices.push_back(number_element((double)(r + 1), name_node), "");
+        if (n == 2)
+          indices.push_back(number_element((double)(c + 1), name_node), "");
+        RecipeValue indexed = RecipeValue::list();
+        indexed.push_back(RecipeValue("index"), "expression");
+        indexed.push_back(name_node, "target");
+        indexed.push_back(indices, "indices");
+        elements.push_back(positioned(indexed, name_node));
+      }
+  }
+
+  // (C376, C380, C388) the elements (column-major; a null element is a zero)
+  // of a matrix written in the language: numbers; a column [e1, e2] or rows
+  // [[e11, e12], [e21, e22]] of scalar expressions; diag([e1, e2]) or diag(n);
+  // a deterministic node read whole; and, element by element, a scalar times
+  // or divided into a matrix, the sum or difference of two matrices of the
+  // same size (or of a matrix and a scalar, added to every element, as in
+  // R), a matrix negated. Anything else is a scalar expression (1 x 1).
+  void matrix_elements(const RecipeValue &expression, const std::string &what, arma::uword &rows, arma::uword &columns,
+                       std::vector<RecipeValue> &elements)
+  {
+    const std::string kind = kind_of(expression);
+    elements.clear();
+    // numbers (diag(3), [[1, 0], [0, 2]], …), folded
+    arma::mat value;
+    if ((kind != "number") && this->numeric(expression, value))
+    {
+      rows = value.n_rows;
+      columns = value.n_cols;
+      for (arma::uword k = 0; k < value.n_elem; ++k)
+        elements.push_back((value(k) == 0.0) ? RecipeValue() : number_element(value(k), expression));
+      return;
+    }
+    if ((kind == "call") && expression["namespace"].as_string().empty() && (expression["function"].as_string() == "diag"))
+    {
+      // (C380) diag([e1, e2, …]): the diagonal matrix of a column of
+      // expressions; (C388) diag(v) of a deterministic node v read whole
+      const RecipeValue &arguments = expression["arguments"];
+      std::vector<RecipeValue> items;
+      if ((arguments.size() == 1) && (kind_of(arguments[0]) == "vector"))
+      {
+        for (size_t i = 0; i < arguments[0]["elements"].size(); ++i)
+          items.push_back(arguments[0]["elements"][i]);
+      }
+      else if ((arguments.size() == 1) && (kind_of(arguments[0]) == "name") && arguments[0]["namespace"].as_string().empty() &&
+               this->is_deterministic(arguments[0]["name"].as_string()))
+      {
+        arma::uword r = 1, c = 1;
+        this->node_elements(arguments[0], what, r, c, items);
+        if ((r != 1) && (c != 1))
+          this->error(expression, what + ": diag(v) needs a vector; " + arguments[0]["name"].as_string() + " is a matrix.");
+      }
+      else
+        this->error(expression, what + ": diag(v) with v a column of expressions [e1, e2, …], a vector parameter by name "
+                    "(alone), a deterministic vector node, or diag(n).");
+      rows = columns = items.size();
+      for (arma::uword c = 0; c < columns; ++c)
+        for (arma::uword r = 0; r < rows; ++r)
+          elements.push_back((r == c) ? items[(size_t)r] : RecipeValue());
+      return;
+    }
+    if (kind == "vector")
+    {
+      const RecipeValue &items = expression["elements"];
+      bool all_rows = (items.size() > 0);
+      for (size_t i = 0; i < items.size(); ++i)
+        if (kind_of(items[i]) != "vector" || items[i]["elements"].size() != items[0]["elements"].size())
+          all_rows = false;
+      if (all_rows)
+      {
+        rows = items.size();
+        columns = items[0]["elements"].size();
+        for (arma::uword c = 0; c < columns; ++c)
+          for (arma::uword r = 0; r < rows; ++r)
+            elements.push_back(items[(size_t)r]["elements"][(size_t)c]);
+      }
+      else
+      {
+        rows = items.size();
+        columns = 1;
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+          if (kind_of(items[i]) == "vector")
+            this->error(expression, what + " is a column [e1, e2] or rows of equal length [[e11, e12], [e21, e22]] of expressions.");
+          elements.push_back(items[i]);
+        }
+      }
+      return;
+    }
+    if ((kind == "name") && expression["namespace"].as_string().empty())
+    {
+      const std::string name = expression["name"].as_string();
+      if (this->is_deterministic(name))
+      {
+        this->node_elements(expression, what, rows, columns, elements);
+        return;
+      }
+    }
+    if (kind == "unary")
+    {
+      std::vector<RecipeValue> inner;
+      this->matrix_elements(expression["operand"], what, rows, columns, inner);
+      if (inner.size() == 1)
+      {
+        elements.push_back(expression);
+        return;
+      }
+      for (const RecipeValue &e : inner)
+        elements.push_back(e.is_null() ? RecipeValue() : negated_element(e, expression));
+      return;
+    }
+    if (kind == "binary")
+    {
+      const std::string op = expression["operator"].as_string();
+      std::vector<RecipeValue> left, right;
+      arma::uword lr = 1, lc = 1, rr = 1, rc = 1;
+      this->matrix_elements(expression["left"], what, lr, lc, left);
+      this->matrix_elements(expression["right"], what, rr, rc, right);
+      const bool scalar_left = (left.size() == 1), scalar_right = (right.size() == 1);
+      if (scalar_left && scalar_right)
+      {
+        // a scalar expression: as written
+        rows = columns = 1;
+        elements.push_back(expression);
+        return;
+      }
+      if (op == "*")
+      {
+        if (!scalar_left && !scalar_right)
+          this->error(expression, what + ": a product of two matrices is not available here (the language has no matrix "
+                      "product yet); write the elements, or a scalar times a matrix.");
+      }
+      else if (op == "/")
+      {
+        if (!scalar_right)
+          this->error(expression, what + ": a matrix can be divided only by a scalar.");
+      }
+      else if ((op == "+") || (op == "-"))
+      {
+        if (!scalar_left && !scalar_right && ((lr != rr) || (lc != rc)))
+          this->error(expression, what + ": the two sides of \"" + op + "\" are matrices of different sizes (" +
+                      std::to_string(lr) + " x " + std::to_string(lc) + " and " + std::to_string(rr) + " x " +
+                      std::to_string(rc) + ").");
+      }
+      else
+        this->error(expression, what + ": \"" + op + "\" is available on scalars only (a matrix may be multiplied or divided "
+                    "by a scalar, added to or subtracted from another of its size, or negated).");
+      rows = scalar_left ? rr : lr;
+      columns = scalar_left ? rc : lc;
+      for (arma::uword k = 0; k < rows*columns; ++k)
+      {
+        const RecipeValue &a = scalar_left ? left[0] : left[(size_t)k];
+        const RecipeValue &b = scalar_right ? right[0] : right[(size_t)k];
+        if ((op == "/") && b.is_null())
+          this->error(expression, what + ": a division by zero.");
+        if ((op == "*") || (op == "/"))
+          elements.push_back((a.is_null() || b.is_null()) ? RecipeValue() : binary_element(op, a, b, expression));
+        else if (a.is_null() && b.is_null())
+          elements.push_back(RecipeValue());
+        else if (b.is_null())
+          elements.push_back(a);
+        else if (a.is_null())
+          elements.push_back((op == "+") ? b : negated_element(b, expression));
+        else
+          elements.push_back(binary_element(op, a, b, expression));
+      }
+      return;
+    }
+    // a scalar expression
+    rows = columns = 1;
+    elements.push_back(expression);
   }
 
   // (C380) a matrix or covariance given whole by name, or diag of a vector so
@@ -8844,11 +10834,30 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
               else if (kind_of(probabilities) == "name")
                 for (const ModelStatement &other : this->model_statements)
                   if ((other.op == "~") && !other.observed && (other.variable == probabilities["name"].as_string()) &&
-                      (other.value["function"].as_string() == "dirichlet") &&
-                      this->numeric(substitute(other.value["arguments"][0], constants), number))
-                    K = number.n_elem;
+                      (other.value["function"].as_string() == "dirichlet"))
+                  {
+                    const RecipeValue &alpha = other.value["arguments"][0];
+                    if (this->numeric(substitute(alpha, constants), number))
+                      K = number.n_elem;
+                    else if ((kind_of(alpha) == "name") && alpha["namespace"].as_string().empty())
+                      // (C390) concentrations that are a parameter vector,
+                      // alpha[k] ~ … in a loop over k = 1, ..., K with K a number
+                      for (const ModelStatement &a : this->model_statements)
+                        if ((a.op == "~") && !a.observed && (a.variable == alpha["name"].as_string()) && (a.indices.size() == 1) &&
+                            (a.loops.size() == 1) && is_name_node(a.indices[0], a.loops[0].index) &&
+                            this->numeric(substitute(a.loops[0].to, constants), number) && (number.n_elem == 1))
+                          K = std::max(K, (size_t)number(0));
+                  }
               for (size_t v = 1; v <= K; ++v)
                 states.push_back(double(v));
+            }
+            else if ((f == "dirichlet_process") || (f == "pitman_yor"))
+            {
+              // (T1 stage d) the labels 1, ..., n of a partition prior
+              const RecipeValue &size = st.value["arguments"][st.value["arguments"].size() - 1];
+              if (this->numeric(substitute(size, constants), number) && (number.n_elem == 1))
+                for (double v = 1.0; v <= number(0); v += 1.0)
+                  states.push_back(v);
             }
             break;
           }
@@ -8922,7 +10931,22 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     elements.push_back(RecipeValue(columns), "columns");
     elements.push_back(RecipeValue(scales), "scales");
     if (gibbs && (type == "gibbs"))
+    {
       elements.push_back(RecipeValue(states), "values");
+      // (T1 stage d) labels 1..K of a target symmetric in them: the labels no
+      // other point uses are interchangeable, so one stands for all (Neal's
+      // Algorithm 3); otherwise every state is evaluated
+      bool consecutive = !states.empty();
+      for (size_t k = 0; k < states.size(); ++k)
+        if (states[k] != double(k + 1))
+          consecutive = false;
+      if (consecutive)
+      {
+        LabelSymmetry symmetry = this->label_symmetry(variable);
+        if (symmetry.problem.empty() && (symmetry.labels == double(states.size())))
+          elements.push_back(RecipeValue(true), "free_labels");
+      }
+    }
     // adaptation of each element's step (dev/plan.md, "adaptation of element moves")
     if (arguments.has("adapt") || arguments.has("smc_adapt"))
     {
@@ -10512,6 +12536,246 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     return move;
   }
 
+  // (T1 stages b, d) whether the target is symmetric in x's labels, so that
+  // a move may act on the partition (split–merge) and labels no point uses
+  // are interchangeable (gibbs's free-label rule): x's statements are the
+  // categorical allocations of a Dirichlet closed form with equal numeric
+  // concentrations (K their number), or a partition prior x ~
+  // dirichlet_process / pitman_yor (K = n); every factor reading x is a
+  // closed form; normal components are one per label and their priors do not
+  // read the label. The problem (empty if none), where, K, the factors
+  // reading x (1-based) and the prior factor's number.
+  struct LabelSymmetry
+  {
+    std::string problem;
+    RecipeValue where;
+    double labels = 0.0;
+    std::vector<double> factors;
+    std::vector<size_t> index_numbers;
+    size_t prior_factor = 0;
+  };
+  LabelSymmetry label_symmetry(const std::string &x)
+  {
+    LabelSymmetry result;
+    auto fail = [&](const RecipeValue &where, const std::string &problem) {
+      if (result.problem.empty())
+      {
+        result.problem = problem;
+        result.where = where;
+      }
+    };
+    if (this->data_names.count(x) || this->constant_names.count(x))
+    {
+      fail(RecipeValue(), x + " is not a parameter of the model.");
+      return result;
+    }
+    std::string weights;
+    bool any = false, partition = false;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.variable == x) && !st.observed)
+      {
+        any = true;
+        const std::string f = st.value["function"].as_string();
+        if (((f == "dirichlet_process") || (f == "pitman_yor")) && (st.conjugate == x))
+        {
+          partition = true;
+          double n = 0.0;
+          if (this->compile_time_number(st.value["arguments"][st.value["arguments"].size() - 1], n))
+            result.labels = n;
+          result.prior_factor = this->factor_numbers.at(x);
+          continue;
+        }
+        bool ok = (st.op == "~") && (f == "categorical") && !st.conjugate.empty();
+        if (ok)
+          for (const ConjugateIntegration &c : this->conjugate_integrations)
+            if ((c.variable == st.conjugate) && (c.family != "dirichlet"))
+              ok = false;
+        if (!ok || (!weights.empty() && (weights != st.conjugate)))
+        {
+          fail(st.node, x + "'s statements are allocations " + x + "[i] ~ categorical(p) with p ~ dirichlet(alpha) "
+                        "integrated out (integrate p with conjugate), or a partition prior " + x + " ~ dirichlet_process(alpha, n) "
+                        "or pitman_yor(alpha, discount, n), so that the target depends on the labels only through the partition.");
+          return result;
+        }
+        weights = st.conjugate;
+      }
+    if (!any)
+    {
+      fail(RecipeValue(), x + " has no statements in the model.");
+      return result;
+    }
+    if (!partition)
+    {
+      // K and symmetry: the concentrations numbers, all equal
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.variable == weights) && (st.conjugate == weights))
+        {
+          arma::mat alpha;
+          if (!this->numeric(st.value["arguments"][0], alpha) || (alpha.n_elem < 2))
+          {
+            fail(st.node, "the concentrations of " + weights + " are numbers (equal ones: the move needs a target "
+                          "symmetric in the labels).");
+            return result;
+          }
+          for (arma::uword k = 1; k < alpha.n_elem; ++k)
+            if (alpha(k) != alpha(0))
+            {
+              fail(st.node, "the concentrations of " + weights + " differ, so the target is not symmetric in the labels, "
+                            "which the move (on the partition) needs.");
+              return result;
+            }
+          result.labels = double(alpha.n_elem);
+        }
+      result.prior_factor = this->factor_numbers.at(weights);
+    }
+    // the factors reading x: the closed forms only
+    std::set<size_t> closed;
+    for (const ConjugateIntegration &c : this->conjugate_integrations)
+      if (!c.nig_mean())
+        closed.insert(this->factor_numbers.at(c.variable));
+    for (size_t n = 1; n <= this->factor_entries.size(); ++n)
+    {
+      auto found = this->generated_factor_reads.find(n);
+      if ((found != this->generated_factor_reads.end()) && !found->second.count(x))
+        continue;
+      if (!closed.count(n))
+      {
+        fail(RecipeValue(), "factor " + std::to_string(n) + " reads " + x + " and is not a closed form (integrate … with "
+                            "conjugate); its terms would read labels whose components are not interchangeable (for split–merge: "
+                            "its terms for the points the sampler has not entered yet would read their old allocations).");
+        return result;
+      }
+      result.factors.push_back(double(n));
+      result.index_numbers.push_back(n);
+    }
+    // the components' priors (every closed form but the allocations' own):
+    // one per label, not reading the label (a normal–inverse-gamma mean's
+    // standard deviation reads its variance's element, set aside)
+    for (const ConjugateIntegration &c : this->conjugate_integrations)
+    {
+      if ((c.family == "dirichlet") || c.partition() || c.nig_mean() ||
+          !std::count(result.factors.begin(), result.factors.end(), double(this->factor_numbers.at(c.variable))))
+        continue;
+      for (const ModelStatement &st : this->model_statements)
+      {
+        if (((st.variable != c.variable) && (st.variable != c.partner)) || (st.conjugate != c.variable) || st.observed)
+          continue;
+        arma::mat upper;
+        if ((st.loops.size() != 1) || !this->numeric(st.loops[0].to, upper) || (upper.n_elem != 1) || (upper(0) != result.labels))
+        {
+          fail(st.node, st.variable + " has one element per label, " + st.variable + "[k] ~ … for k in 1:" +
+                        number_text(result.labels) + ".");
+          return result;
+        }
+        if (this->reads_name((st.variable == c.partner) ? with_one(st.value, c.variable) : st.value, st.loops[0].index))
+        {
+          fail(st.node, "the distribution of " + st.variable + "[" + st.loops[0].index + "] reads " + st.loops[0].index +
+                        ", so the target is not symmetric in the labels, which the move (on the partition) needs.");
+          return result;
+        }
+      }
+    }
+    return result;
+  }
+
+  // (T1 stage b, dev/algorithms/conditional-smc.md) move m = conditional_smc(z,
+  // particles = N, sequence = split_merge()): particle Gibbs split–merge
+  // (Bouchard-Côté, Doucet & Roth 2017) on allocations z of a Dirichlet
+  // closed form (integrate p with conjugate), every factor reading z a closed
+  // form over groups, the target symmetric in the labels (equal concentrations,
+  // and the components' priors not reading their label)
+  Move lower_split_merge(const RecipeValue &call, const std::string &name, Arguments &arguments,
+                         const RecipeValue &variable, const std::string &x)
+  {
+    const std::string who = "conditional_smc(" + x + ", …, sequence = split_merge())";
+    const RecipeValue &sequence = arguments.named["sequence"];
+    // (T1 stage c) split_merge(anchors = A, anneal = false | true)
+    double anchors = 2.0;
+    bool anneal = false;
+    {
+      Arguments inner = this->split_arguments(sequence);
+      if (!inner.positional.empty())
+        this->error(sequence, who + ": split_merge()'s settings are named: split_merge(anchors = 2, anneal = false).");
+      for (const auto &setting : inner.named)
+        if ((setting.first != "anchors") && (setting.first != "anneal"))
+          this->error(setting.second, who + ": " + setting.first + " is not a setting of split_merge(), whose settings are anchors (a whole number, "
+                                      "2 by default) and anneal (true or false, false by default).");
+      if (inner.has("anchors"))
+      {
+        arma::mat number;
+        if (!this->numeric(inner.named["anchors"], number) || (number.n_elem != 1) || (number(0) < 2.0) || (number(0) != std::floor(number(0))))
+          this->error(inner.named["anchors"], who + ": anchors = A is a whole number of at least 2.");
+        anchors = number(0);
+      }
+      if (inner.has("anneal"))
+      {
+        if (kind_of(inner.named["anneal"]) != "logical")
+          this->error(inner.named["anneal"], who + ": anneal is true or false.");
+        anneal = inner.named["anneal"]["value"].as_bool();
+      }
+    }
+    for (const char *key : {"bridges", "kernel", "sweeps", "waste_free", "path"})
+      if (arguments.has(key))
+        this->error(arguments.named[key], who + ": " + key + " is not a setting of split–merge, whose sampler proposes each point's "
+                                          "allocation by restricted Gibbs, entering the points one at a time.");
+    if (!arguments.has("particles"))
+      this->error(call, who + ": particles = N, the number of particles of the conditional sampler, is needed.");
+    double particles = 2.0;
+    {
+      arma::mat number;
+      if (!this->numeric(arguments.named["particles"], number) || (number.n_elem != 1) || (number(0) < 2.0) || (number(0) != std::floor(number(0))))
+        this->error(arguments.named["particles"], who + ": particles = N is a whole number of at least 2 (the reference and N - 1 others).");
+      particles = number(0);
+    }
+    if (this->data_names.count(x) || this->constant_names.count(x))
+      this->error(variable, who + ": " + x + " is not a parameter of the model.");
+    // (T1 stage d) the labels interchangeable: the same check as gibbs's
+    // free-label rule
+    LabelSymmetry symmetry = this->label_symmetry(x);
+    if (!symmetry.problem.empty())
+      this->error(symmetry.where.is_null() ? call : symmetry.where, who + ": " + symmetry.problem);
+    const double labels = symmetry.labels;
+    const std::vector<double> &factors = symmetry.factors;
+    const std::vector<size_t> &index_numbers = symmetry.index_numbers;
+    // (T1 stage c) no more anchors than points, when the number of points is known
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.variable == x) && !st.observed)
+      {
+        double points = 0.0;
+        arma::mat upper;
+        if (st.loops.size() == 1)
+        {
+          if (this->numeric(st.loops[0].to, upper) && (upper.n_elem == 1))
+            points = upper(0);
+        }
+        else if (st.conjugate == x)
+          points = labels; // (a partition prior on n points: n labels)
+        if ((points > 0.0) && (anchors > points))
+          this->error(sequence, who + ": anchors = " + number_text(anchors) + ", but " + x + " has " + number_text(points) + " points.");
+      }
+    RecipeValue settings = RecipeValue::list();
+    settings.push_back(RecipeValue(x), "variable");
+    settings.push_back(RecipeValue(particles), "particles");
+    settings.push_back(RecipeValue(labels), "labels");
+    settings.push_back(RecipeValue(factors), "factors");
+    settings.push_back(RecipeValue(double(symmetry.prior_factor)), "prior_factor");
+    settings.push_back(RecipeValue(anchors), "anchors");
+    settings.push_back(RecipeValue(anneal), "anneal");
+    if (arguments.has("resampling_scheme"))
+      settings.push_back(RecipeValue(this->resampling_scheme_argument(arguments.named["resampling_scheme"], who)), "resampling_scheme");
+    Move move;
+    move.name = name;
+    move.prefix = "mh";
+    move.code = 1;
+    RecipeValue entry = RecipeValue::list();
+    entry.push_back(settings, "split_merge");
+    entry.push_back(this->placeholder(this->generate_factor_index_numbers(index_numbers), "mh_factor_index"), "mh_factor_index");
+    move.entry = entry;
+    move.moved.clear();
+    move.moved.insert(x);
+    return move;
+  }
+
   // (C366) resampling_scheme = multinomial | stratified | systematic | residual
   std::string resampling_scheme_argument(const RecipeValue &value, const std::string &who)
   {
@@ -10534,6 +12798,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     const std::vector<std::string> names = this->path_names(variable, "conditional_smc(x, …): x is a name, or [x, v] for a path of several state variables.");
     std::string x = joined_names(names);
     const std::string who = "conditional_smc(" + listed_names(names) + ", …)";
+    // (T1 stage b) particle Gibbs split–merge on allocations x
+    if (arguments.has("sequence") && (kind_of(arguments.named["sequence"]) == "call") &&
+        (arguments.named["sequence"]["function"].as_string() == "split_merge"))
+    {
+      if (names.size() != 1)
+        this->error(variable, "conditional_smc(z, …, sequence = split_merge()): z is one vector of allocations.");
+      return this->lower_split_merge(call, name, arguments, variable, x);
+    }
     // (CS2b-4) x in the model: neither integrated out nor the path of a factor
     if ((names.size() == 1) && !this->integrated_variables.count(x))
     {
@@ -10888,6 +13160,16 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         if (this->integrated_variables.count(v))
           this->error(statement, "move " + name + " changes " + v + ", which is integrated out (integrate " + v +
                       " with …), so it is not a parameter here. Remove the integrate statement for inference on " + v + " too.");
+    }
+    // (C390) nor is a variable integrated out in closed form
+    if (!this->conjugate_integrations.empty())
+    {
+      std::set<std::string> moved;
+      this->moved_variables(call, moved);
+      for (const ConjugateIntegration &c : this->conjugate_integrations)
+        if (moved.count(c.variable) && !c.partition())
+          this->error(statement, "move " + name + " changes " + c.variable + ", which is integrated out in closed form (integrate " +
+                      c.variable + " with conjugate), so it is not a parameter here.");
     }
     if ((kind_of(call) == "call") && (call["function"].as_string() == "exchange") && call["namespace"].as_string().empty())
       return this->lower_exchange(statement, name, call);

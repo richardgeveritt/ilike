@@ -49,6 +49,23 @@ typedef double (*PlateValueGradientsPtr)(const std::vector<std::string> &variabl
                                          const Parameters &parameters,
                                          const Data &data);
 
+// (C391, dev/algorithms/conditional-smc.md T1 (a2)) a grouped plate: each
+// item (a datum, an allocation) gives a group label and a fixed number of
+// additive statistics (label NaN: outside every group, the factor is then
+// -Inf); each term is a group, whose value is computed from the sum of its
+// members' statistics (empty: all zeros), or a term no item reaches (label NaN)
+typedef void (*PlateItemPtr)(const Parameters &parameters,
+                             const Data &data,
+                             const arma::mat &items,
+                             size_t item,
+                             double *label,
+                             double *statistics);
+typedef double (*PlateGroupPtr)(const Parameters &parameters,
+                                const Data &data,
+                                const arma::mat &terms,
+                                size_t term,
+                                const double *statistics);
+
 class PlateLikelihoodEstimatorOutput;
 
 class PlateLikelihoodEstimator : public ExactLikelihoodEstimator
@@ -122,7 +139,26 @@ public:
     return this->maximum_function(parameters, *this->data);
   }
   void set_gradients(PlateGradientsPtr gradients_in) { this->gradients_function = gradients_in; }
+  // (C391) a grouped plate (the structure then also lists the items, what
+  // they read and the number of statistics)
+  void set_grouped(PlateItemPtr item_in, PlateGroupPtr group_in);
+  bool is_grouped() const { return this->grouped; }
+  size_t number_of_items() const { return this->items.n_rows; }
   void set_value_gradients(PlateValueGradientsPtr value_gradients_in) { this->value_gradients_function = value_gradients_in; }
+  // (T1 stage b, dev/algorithms/conditional-smc.md) points entering a grouped
+  // plate, for split–merge's conditional SMC: the parameter order_variable
+  // lists elements of element_variable (1-based, as a vector's positions),
+  // and the items reading an element at a position >= the value of
+  // count_variable are absent (in no group, not outside); the items reading
+  // no listed element are always present. (Set on the sampler's own copies of
+  // the factors only.)
+  void set_entering(const std::string &element_variable_in, const std::string &order_variable_in, const std::string &count_variable_in);
+  bool is_entering() const { return this->entering; }
+  // (T1 stage b) the factor's value plus log K!/(K − J)!, K the number of
+  // labelled groups and J those with a member: the number of labellings of a
+  // partition, so that a target on labelled allocations becomes the
+  // partition's (the split–merge sampler's targets)
+  void set_count_labellings(bool count_in) { this->count_labellings = count_in; }
 
 protected:
   AbcSummaryPtr summary_function = NULL;
@@ -168,6 +204,39 @@ protected:
   // the variables some term reads, and their numbers by name (C205)
   std::vector<size_t> variables_read;
   std::unordered_map<std::string, size_t> read_index;
+
+  // (C391) a grouped plate: the items, what each reads, the number of
+  // statistics, and the term of each label
+  bool grouped = false;
+  PlateItemPtr item_function = NULL;
+  PlateGroupPtr group_function = NULL;
+  arma::mat items;
+  size_t number_of_statistics = 0;
+  std::vector<std::vector<uint32_t>> item_whole_readers;
+  std::vector<std::unordered_map<uint64_t, std::vector<uint32_t>>> item_element_readers;
+  std::unordered_map<double, uint32_t> label_term;
+  // an item's label and statistics (label NaN when outside), and a group's value
+  void item(const Parameters &parameters, size_t i, double &label, double *statistics) const;
+  double group(const Parameters &parameters, size_t t, const double *statistics) const;
+  // the term of a label, or -1
+  int64_t term_of_label(double label) const;
+  // (T1 stage b) points entering (set_entering): the element each item reads
+  // (row << 32 | column; NO_ELEMENT for none), built with the structure
+  bool entering = false;
+  std::string entering_element_variable, entering_order_variable, entering_count_variable;
+  size_t entering_v = 0; // (the element variable's number among variables)
+  std::vector<uint64_t> item_element;
+  static const uint64_t NO_ELEMENT = ~uint64_t(0);
+  void build_item_elements();
+  // the count, and each listed element's key in order
+  size_t entering_count(const Parameters &parameters) const;
+  std::vector<uint64_t> entering_keys(const Parameters &parameters) const;
+  bool count_labellings = false;
+  std::vector<uint32_t> label_terms; // (the labelled groups)
+  // (T1 stage d) the term in the number of groups with a member: a term with
+  // no label whose value the group function gives from (J, K), K the number
+  // of labelled groups; -1 for none
+  int64_t count_term = -1;
 
   void make_copy(const PlateLikelihoodEstimator &another);
 };

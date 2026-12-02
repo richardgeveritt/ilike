@@ -607,7 +607,17 @@ private:
       declaration_like = true;
     }
 
-    if (declaration_like)
+    if (declaration_like && (word.text == "integrate") && word_indexed && (after->type == TokenType::Identifier) && (after->text == "with"))
+    {
+      // (T1 stage e) integrate [mu, v] with conjugate: several variables
+      // integrated together, the target a vector of names
+      keyword = word.text;
+      target = RecipeValue::list();
+      target.push_back(RecipeValue("vector"), "expression");
+      target.push_back(word_indices, "elements");
+      add_position(target, word);
+    }
+    else if (declaration_like)
     {
       keyword = word.text;
       if (word_indexed)
