@@ -143,7 +143,9 @@ MCMC(
 - thin:
 
   (optional) Store every thin-th iteration of each chain (default 1:
-  every iteration). There is no burn-in option: discard iterations when
+  every iteration). If thin is larger than the number of iterations the
+  run makes, nothing is stored, so no output is written (with a
+  warning). There is no burn-in option: discard iterations when
   analysing the output.
 
 - algorithm:
