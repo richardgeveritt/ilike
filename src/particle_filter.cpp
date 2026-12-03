@@ -1515,7 +1515,36 @@ double ParticleFilter::log_backward_density(const Particle &next, const Particle
   if (!this->has_backward_density())
     Rcpp::stop("Backward sampling needs the density of the transition model (evaluate_log_transition_model, or a built-in transition).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
-  return hmm->get_transition_kernel()->evaluate_kernel(next, current);
+  double result = hmm->get_transition_kernel()->evaluate_kernel(next, current);
+  // (C406) with measurements reading the previous state, the term linking
+  // the two times is f(x_t | x_{t-1}) g_t(y_t | x_t, x_{t-1}): backward and
+  // ancestor sampling weight a candidate previous state by both
+  if (hmm->has_lagged() && (result != -arma::datum::inf))
+    result = result + this->log_lagged_density(next, current);
+  return result;
+}
+
+// (C406) the measurements reading the previous state, at the state of next
+// with current as its previous state (at next's time: the caller sets it)
+double ParticleFilter::log_lagged_density(const Particle &next, const Particle &current) const
+{
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  const std::set<size_t> &lagged = hmm->get_lagged_factors();
+  VectorIndex index(std::vector<size_t>(lagged.begin(), lagged.end()));
+  Particle at(static_cast<const Parameters&>(next.parameters), this->factors.get(), NULL, NULL);
+  at.previous_self = &current;
+  return at.evaluate_likelihoods(&index);
+}
+
+void ParticleFilter::set_lagged(const std::vector<size_t> &factors, const std::vector<std::string> &states)
+{
+  HMMFactors* hmm = dynamic_cast<HMMFactors*>(this->factors.get());
+  if (hmm == NULL)
+    Rcpp::stop("internal: set_lagged on a filter without a state-space model's factors.");
+  for (size_t f : factors)
+    if (std::find(this->measurement_factors.begin(), this->measurement_factors.end(), f) == this->measurement_factors.end())
+      Rcpp::stop("internal: a measurement reading the previous state (factor " + std::to_string(f + 1) + ") is not a measurement.");
+  hmm->set_lagged(factors, states);
 }
 
 // time g of the run (index first_index + g): the measurement data and the
@@ -1555,6 +1584,8 @@ double ParticleFilter::complete_data_log_density(const Parameters &conditioned_o
     Parameters at = states[t];
     at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
     Particle current(at, this->factors.get(), NULL, NULL);
+    if (t > 0)
+      current.previous_self = &previous; // (C406: measurements reading the previous state)
     if (t == 0)
       result = result + current.evaluate_likelihoods(&priors);
     else
@@ -1638,11 +1669,16 @@ arma::mat ParticleFilter::complete_data_gradient(const std::string &variable, co
     return moved;
   };
   Parameters previous_at;
+  const bool lagged = hmm->has_lagged(); // (C406)
   for (size_t t = 0; t < states.size(); ++t)
   {
     this->set_generation_context(t);
     Parameters at = states[t];
     at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+    // (C406) the previous state, for measurements reading it
+    std::unique_ptr<Particle> previous_particle;
+    if (lagged && (t > 0))
+      previous_particle.reset(new Particle(previous_at, this->factors.get(), NULL, NULL));
     std::vector<size_t> factors = this->measurement_factors;
     if (t == 0)
       factors.insert(factors.begin(), this->prior_factors.begin(), this->prior_factors.end());
@@ -1652,12 +1688,19 @@ arma::mat ParticleFilter::complete_data_gradient(const std::string &variable, co
       if (hmm->get_likelihood_estimator(f)->gradient_available(variable))
       {
         Particle current(at, this->factors.get(), NULL, NULL);
+        current.previous_self = previous_particle.get();
         current.evaluate_likelihoods(&one);
         gradient = gradient + current.direct_get_gradient_of_log(variable, &one);
       }
       else
         difference([&](const arma::mat &value) {
           Particle moved(with_theta(t, value), this->factors.get(), NULL, NULL);
+          std::unique_ptr<Particle> moved_previous;
+          if (lagged && (t > 0))
+          {
+            moved_previous.reset(new Particle(with_theta(t - 1, value), this->factors.get(), NULL, NULL));
+            moved.previous_self = moved_previous.get();
+          }
           return moved.evaluate_likelihoods(&one);
         });
     }
@@ -1705,7 +1748,13 @@ void ParticleFilter::stored_run_terms(const Parameters &at, const SMCOutput &run
     Rcpp::stop("Averaging over the paths of a state-space model needs the density of its transition model.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   VectorIndex priors(this->prior_factors);
-  VectorIndex measurements(this->measurement_factors);
+  // (C406) the measurements reading the previous state belong to the terms
+  // linking two times, not to the state's
+  std::vector<size_t> own;
+  for (size_t f : this->measurement_factors)
+    if (!hmm->is_lagged(f))
+      own.push_back(f);
+  VectorIndex measurements(own);
   state.assign(T, arma::colvec());
   transition.assign((T > 0) ? T - 1 : 0, arma::mat());
   std::vector<Particle> previous, current;
@@ -1733,10 +1782,18 @@ void ParticleFilter::stored_run_terms(const Parameters &at, const SMCOutput &run
       f.set_size(previous.size(), M);
       for (size_t i = 0; i < previous.size(); ++i)
         for (size_t j = 0; j < M; ++j)
-          f(i, j) = hmm->get_transition_kernel()->evaluate_kernel(current[j], previous[i]);
+          f(i, j) = this->log_backward_density(current[j], previous[i]);
     }
     std::swap(previous, current);
   }
+}
+
+void ParticleFilter::set_series(const std::vector<std::string> &series)
+{
+  HMMFactors* hmm = dynamic_cast<HMMFactors*>(this->factors.get());
+  if (hmm == NULL)
+    Rcpp::stop("internal: set_series on a filter without a state-space model's factors.");
+  hmm->set_series(series);
 }
 
 }

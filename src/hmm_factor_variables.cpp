@@ -107,7 +107,10 @@ void HMMFactorVariables::evaluate_smcfixed_part_of_likelihoods(const Index* inde
        i!=index->end();
        ++i)
   {
-    this->likelihood_estimator_outputs[*i]->evaluate_smcfixed_part(this->particle->parameters);
+    Parameters scratch;
+    const Parameters *at = this->parameters_for(*i, scratch);
+    if (at != NULL)
+      this->likelihood_estimator_outputs[*i]->evaluate_smcfixed_part(*at);
   }
   
 }
@@ -123,7 +126,10 @@ void HMMFactorVariables::subsample_evaluate_smcfixed_part_of_likelihoods(const I
        i!=index->end();
        ++i)
   {
-    this->likelihood_estimator_outputs[*i]->subsample_evaluate_smcfixed_part(this->particle->parameters);
+    Parameters scratch;
+    const Parameters *at = this->parameters_for(*i, scratch);
+    if (at != NULL)
+      this->likelihood_estimator_outputs[*i]->subsample_evaluate_smcfixed_part(*at);
   }
 }
 
@@ -147,7 +153,11 @@ double HMMFactorVariables::evaluate_smcadaptive_part_given_smcfixed_likelihoods(
        i!=index->end();
        ++i)
   {
-    this->likelihood_estimator_outputs[*i]->evaluate_smcadaptive_part_given_smcfixed(this->particle->parameters);
+    Parameters scratch;
+    const Parameters *at = this->parameters_for(*i, scratch);
+    if (at == NULL)
+      continue;
+    this->likelihood_estimator_outputs[*i]->evaluate_smcadaptive_part_given_smcfixed(*at);
     result = result + this->likelihood_estimator_outputs[*i]->log_likelihood;
   }
   
@@ -172,7 +182,11 @@ double HMMFactorVariables::subsample_evaluate_smcadaptive_part_given_smcfixed_li
        i!=index->end();
        ++i)
   {
-    this->likelihood_estimator_outputs[*i]->subsample_evaluate_smcadaptive_part_given_smcfixed(this->particle->parameters);
+    Parameters scratch;
+    const Parameters *at = this->parameters_for(*i, scratch);
+    if (at == NULL)
+      continue;
+    this->likelihood_estimator_outputs[*i]->subsample_evaluate_smcadaptive_part_given_smcfixed(*at);
     result = result + this->likelihood_estimator_outputs[*i]->subsample_log_likelihood;
   }
   
@@ -202,7 +216,10 @@ double HMMFactorVariables::evaluate_likelihoods(const Index* index) const
        i!=index->end();
        ++i)
   {
-    result = result + this->likelihood_estimator_outputs[*i]->evaluate(this->particle->parameters);
+    Parameters scratch;
+    const Parameters *at = this->parameters_for(*i, scratch);
+    if (at != NULL)
+      result = result + this->likelihood_estimator_outputs[*i]->evaluate(*at);
   }
   
   return result;
@@ -221,7 +238,10 @@ double HMMFactorVariables::subsample_evaluate_likelihoods(const Index* index) co
        i!=index->end();
        ++i)
   {
-    result = result + this->likelihood_estimator_outputs[*i]->subsample_evaluate(this->particle->parameters);
+    Parameters scratch;
+    const Parameters *at = this->parameters_for(*i, scratch);
+    if (at != NULL)
+      result = result + this->likelihood_estimator_outputs[*i]->subsample_evaluate(*at);
   }
   
   return result;
@@ -237,8 +257,26 @@ arma::mat HMMFactorVariables::direct_get_gradient_of_log(const Index* index,
   arma::mat result(value.n_rows, value.n_cols, arma::fill::zeros);
   for (auto i = index->begin(); i != index->end(); ++i)
     if (this->likelihood_estimator_outputs[*i] != NULL)
-      result = result + this->likelihood_estimator_outputs[*i]->get_gradient_of_log(variable, this->particle->parameters);
+    {
+      Parameters scratch;
+      const Parameters *at = this->parameters_for(*i, scratch);
+      if (at != NULL)
+        result = result + this->likelihood_estimator_outputs[*i]->get_gradient_of_log(variable, *at);
+    }
   return result;
+}
+
+// (C406) the parameters factor i is evaluated at: the particle's; for a
+// measurement reading the previous state, with the ancestor's state added
+// (NULL at the first time, where such a measurement has no term)
+const Parameters* HMMFactorVariables::parameters_for(size_t i, Parameters &scratch) const
+{
+  if (!this->hmm_factors->is_lagged(i))
+    return &this->particle->parameters;
+  if (this->particle->previous_self == NULL)
+    return NULL;
+  scratch = this->hmm_factors->with_previous(this->particle->parameters, this->particle->previous_self->parameters);
+  return &scratch;
 }
 
 arma::mat HMMFactorVariables::direct_subsample_get_gradient_of_log(const Index* index,

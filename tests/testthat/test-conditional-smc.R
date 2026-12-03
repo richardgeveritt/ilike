@@ -221,10 +221,14 @@ test_that("particle Gibbs gives the posterior of the transition coefficient", {
   m = sum(p*grid); s = sqrt(sum(p*grid^2) - m^2)
   dir = tempfile("pg"); dir.create(dir)
   inner = readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"))
+  # (C402) the Gaussian matrices written as expressions, so the complete-data
+  # density has an exact gradient (C++ functions that are not templates have
+  # none, and the gradient would be refused)
+  inner = sub("matrix = cpp::transition_matrix, covariance = cpp::transition_covariance", "matrix = a, covariance = 0.5", inner, fixed = TRUE)
+  inner = sub("matrix = cpp::data_matrix, covariance = cpp::data_covariance", "matrix = 1, covariance = 1", inner, fixed = TRUE)
   writeLines(sub("ssm(i, 0, 4,", paste0("ssm(i, 0, ", T - 1, ","), inner, fixed = TRUE), file.path(dir, "inner.ilike"))
   f = file.path(dir, "outer.ilike")
-  # (E, C369) and with a gradient move on a: the complete-data density's
-  # gradient by finite differences shapes the proposal only
+  # (E, C369) and with a gradient move on a
   for (move in c("metropolis(norm_rw(a, 0.15))", "metropolis_hastings(langevin(a, 0.01, 1))"))
   {
     writeLines(c("ilike 1.0", 'import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"),
@@ -241,24 +245,43 @@ test_that("particle Gibbs gives the posterior of the transition coefficient", {
   }
 })
 
-# (E, C369) the gradient of the complete-data density in a parameter, by
-# central differences: against the exact one,
-# sum_t (x_t - a x_{t-1}) x_{t-1} / 0.5; gradients in the path, and
-# unadjusted moves (which need exact gradients), refused
-test_that("ssm(inner, path = x): the gradient in a parameter; gradients in the path and unadjusted moves refused", {
-  f = csmc_model("metropolis(norm_rw(a, 0.15))")
+# (E, C369; C402) the gradient of the complete-data density in a parameter:
+# with the Gaussian matrices as expressions, exact, against
+# sum_t (x_t - a x_{t-1}) x_{t-1} / 0.5; with them as C++ functions that are
+# not templates, refused (never differenced by default: the owner,
+# 2026-12-03), also when a move asks for it; gradients in the path refused
+test_that("ssm(inner, path = x): the gradient in a parameter; refused without exact blocks, and in the path", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
   x = c(0.1, 0.4, -0.2, 0.3, 0.5)
-  g = suppressMessages(ilike:::evaluate_gradient_log(f, list(a = 0.3, x = matrix(x, 5, 1)), "a", index = 2L))
-  expect_equal(as.numeric(g), sum((x[-1] - 0.3*x[-5])*x[-5])/0.5, tolerance = 1e-6)
+  inner = readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"))
+  inner = sub("matrix = cpp::transition_matrix, covariance = cpp::transition_covariance", "matrix = a, covariance = 0.5", inner, fixed = TRUE)
+  inner = sub("matrix = cpp::data_matrix, covariance = cpp::data_covariance", "matrix = 1, covariance = 1", inner, fixed = TRUE)
+  f = csmc_model("metropolis(norm_rw(a, 0.15))", inner = inner)
+  # (csmc_gradient is defined further down; nothing is differenced by default now)
+  expect_equal(as.numeric(suppressMessages(ilike:::evaluate_gradient_log(f, list(a = 0.3, x = matrix(x, 5, 1)), "a", index = 2L))),
+               sum((x[-1] - 0.3*x[-5])*x[-5])/0.5, tolerance = 1e-10)
   expect_error(suppressMessages(ilike:::evaluate_gradient_log(f, list(a = 0.3, x = matrix(x, 5, 1)), "x", index = 2L)),
                "gradients in the path x are not available")
-  # (C375) the inner model's transition and data model are C++ functions
-  # (not templates): those blocks are differenced, so an unadjusted move is
-  # refused when it runs (the inner model is compiled then)
-  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
-  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model("unadjusted(langevin(a, 0.01, 1))", iterations = 5))),
+  g = csmc_model("metropolis(norm_rw(a, 0.15))")
+  expect_error(suppressMessages(ilike:::evaluate_gradient_log(g, list(a = 0.3, x = matrix(x, 5, 1)), "a", index = 2L)),
+               "the gradient of ssm(…, path = x) in a is not available: in its inner model, a measurement (factor 2 of the inner model) and the transition have no exact gradient", fixed = TRUE)
+  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model("metropolis_hastings(langevin(a, 0.01, 1))", iterations = 5))),
                                             results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.3, x = matrix(x, 5, 1))))),
-               "unadjusted moves need exact gradients, but the gradient of ssm(…, path = x) in a is computed in part by finite differences", fixed = TRUE)
+               "the gradient of ssm(…, path = x) in a is not available", fixed = TRUE)
+  # (C403) finite differences chosen on the factor: the blocks without an exact
+  # gradient are differenced (a note says so); an unadjusted move refuses that
+  unlink("csmc_output", recursive = TRUE)
+  h = csmc_model("metropolis(norm_rw(a, 0.15))", factor = "  factor latent = ssm(inner, path = x, gradient = autodiff(finite_difference))")
+  expect_message(g <- ilike:::evaluate_gradient_log(h, list(a = 0.3, x = matrix(x, 5, 1)), "a", index = 2L), "finite differences")
+  expect_equal(as.numeric(g), sum((x[-1] - 0.3*x[-5])*x[-5])/0.5, tolerance = 1e-6)
+  expect_error(suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_model("unadjusted(langevin(a, 0.01, 1))", iterations = 5,
+                 factor = "  factor latent = ssm(inner, path = x, gradient = autodiff(finite_difference))"))),
+                 results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.3, x = matrix(x, 5, 1))))),
+               "unadjusted moves need exact gradients", fixed = TRUE)
+  expect_error(suppressMessages(ilike::compile(csmc_model("metropolis(norm_rw(a, 0.15))", factor = "  factor latent = ssm(inner, path = x, gradient = autodiff)"))),
+               "gradient = autodiff(finite_difference) differences the parts", fixed = TRUE)
+  expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 5, gradient = autodiff(finite_difference))"))),
+               "set it on the factor (ssm(inner, path = x, gradient = autodiff(finite_difference)))", fixed = TRUE)
 })
 
 # (C375, dev/algorithms/conditional-smc.md E (b)) exact gradients block by
@@ -474,6 +497,16 @@ test_that("ssm(inner, path = x): matrix arithmetic and a deterministic node read
   Q = matrix(c(0.8^2 + 0.5, 0.8^3 + 1, 0.8^3 + 1, 0.8^4 + 2), 2, 2); Qi = solve(Q); G = matrix(0, 2, 2)
   for (t in 1:4) { rr = c(R1[t], R2[t]); G = G + (Qi %*% rr %*% t(rr) %*% Qi - Qi)/2 }
   expect_equal(csmc_gradient(f, at, "s2", 4L), sum(G*matrix(c(1.6, 1.92, 1.92, 2.048), 2, 2)), tolerance = 1e-10)
+  # (C407) a product of matrices, %*%: Q = L %*% L' written out, L = [[s1, 0], [0.5, s2]]
+  writeLines(csmc_two_state("[[s1, 0], [0.5, s2]] %*% [[s1, 0.5], [0, s2]]"), inner)
+  Q = matrix(c(0.36, 0.3, 0.3, 0.25 + 0.64), 2, 2); Qi = solve(Q); G = matrix(0, 2, 2)
+  for (t in 1:4) { rr = c(R1[t], R2[t]); G = G + (Qi %*% rr %*% t(rr) %*% Qi - Qi)/2 }
+  expect_equal(csmc_gradient(f, at, "s1", 4L), sum(G*matrix(c(1.2, 0.5, 0.5, 0), 2, 2)), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "s2", 4L), sum(G*matrix(c(0, 0, 0, 1.6), 2, 2)), tolerance = 1e-10)
+  # (M5a) the same Q written with t(): its elements' indices swapped
+  writeLines(csmc_two_state("[[s1, 0], [0.5, s2]] %*% t([[s1, 0], [0.5, s2]])"), inner)
+  expect_equal(csmc_gradient(f, at, "s1", 4L), sum(G*matrix(c(1.2, 0.5, 0.5, 0), 2, 2)), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "s2", 4L), sum(G*matrix(c(0, 0, 0, 1.6), 2, 2)), tolerance = 1e-10)
 })
 
 test_that("Gaussian matrices: the refusals of matrix arithmetic", {
@@ -484,10 +517,16 @@ test_that("Gaussian matrices: the refusals of matrix arithmetic", {
     writeLines(csmc_two_state(covariance), inner)
     expect_error(suppressMessages(ilike::compile(inner)), message, fixed = TRUE)
   }
-  refused("diag([s1, s2]) * diag([s1, s2])", "a product of two matrices is not available here")
+  refused("diag([s1, s2]) * diag([s1, s2])", "between two matrices is not available (the matrix product is written %*%)")
   refused("diag([s1, s2]) + diag([s1, s2, s1])", "are matrices of different sizes (2 x 2 and 3 x 3)")
   refused("diag(2)^s1", "is available on scalars only")
+  refused("diag(2) %*% diag(3)", "the two sides of %*% do not conform (2 x 2 and 3 x 3)")
   refused("diag(2) / diag([s1, s1])", "a matrix can be divided only by a scalar")
+  # (M5b, M5c) solve() only of numbers here, and no matrix node
+  refused("solve(diag([s1, s2]))", "solve(…) here only of numbers (folded when compiling)")
+  model = csmc_two_state("Q")
+  writeLines(append(model, "  Q <- t([[s1, 0], [0.5, s2]]) %*% [[s1, 0], [0.5, s2]]", after = 4), inner)
+  expect_error(suppressMessages(ilike::compile(inner)), "the matrix node Q cannot be read here", fixed = TRUE)
 })
 
 # (C376) an expression and the template it replaces give the same chains;
@@ -1417,12 +1456,611 @@ test_that("conditional_smc(x, …) on model statements: the complete-data densit
   refused = function(lines, message)
     expect_error(suppressMessages(ilike::compile(csmc_statements("conditional_smc(x, particles = 20)", 10, lines))), message, fixed = TRUE)
   refused(c("  a ~ unif(0, 1)", "  x[1] ~ norm(0, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 2], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"),
-          "x may be read only as x[t - 1] in x[t]'s statement and as x[t] in a measurement at t")
-  refused(c(standard, "  for (t in 2:5) y[t] ~ norm(x[t], 1)"), "a measurement reading x is for (t in 1:5) y[t] ~ …")
-  refused(c(standard, "  for (t in 1:5) m[t] <- x[t]", "  for (t in 1:5) y[t] ~ norm(m[t], 1)"), "the deterministic node m reads x")
+          "x may be read only as x[t - 1] in a transition")
+  # (C401: measurements at some times and nodes reading x are accepted; the
+  # refusals that remain)
+  refused(c(standard, "  for (t in 2:6) y[t] ~ norm(x[t], 1)"), "the times 2:6 are not within 1:5")
+  refused(c(standard, "  for (t in 1:5) y[t] ~ norm(x[t] + x[1], 1)"), "x is read at different times")
+  refused(c(standard, "  for (t in 1:5) m[t] <- x[1]", "  for (t in 1:5) y[t] ~ norm(m[t], 1)"), "x is read at different times")
   refused(c(standard, "  b ~ norm(x[2], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"), "b ~ … reads x but b is not data")
   refused(c("  a ~ unif(0, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 1], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"),
           "x needs both x[1] ~ … (the first state) and for (t in 2:T) x[t] ~ …")
+})
+
+# (C401, step 3) Route B's wider shapes: deterministic nodes reading x
+# written into the statements, T from length(y), measurements at some times
+# (a:b) and at mapped times (z[j] at tau[j]); a C++ node's block has no
+# gradient, refused rather than differenced (the owner, 2026-12-03)
+route_b_file = function(lines, data, moves = "conditional_smc(x, particles = 20)", iterations = 200, extra = character(0)) {
+  f = tempfile("routeb", fileext = ".ilike")
+  writeLines(c("ilike 1.0", paste0("data { ", data, " }"), "model {", lines, "}", "algorithm mcmc {",
+               paste0("  move m", seq_along(moves), " = ", moves), paste0("  termination = iterations(", iterations, ")"), "}", extra), f)
+  f
+}
+route_b_y = paste0("y = [", paste(csmc_y, collapse = ", "), "]")
+route_b_z = c(0.3, -0.1, 0.9)
+route_b_tau = c(1, 1, 5)
+route_b_mapped = paste0(route_b_y, "; z = [", paste(route_b_z, collapse = ", "), "]; tau = [", paste(route_b_tau, collapse = ", "), "]")
+route_b_lines = function(a = "  a ~ norm(0.5, 1)") c(a, "  b ~ norm(1, 1)", "  x[1] ~ norm(0, 1)", "  for (t in 2:5) mu[t] <- a * x[t - 1]",
+  "  for (t in 2:length(y)) x[t] ~ norm(mu[t], sqrt(0.5))", "  for (t in 2:4) m[t] <- b * x[t]", "  for (t in 2:4) y[t] ~ norm(m[t], 1)",
+  "  for (j in 1:3) z[j] ~ norm(b * x[tau[j]], 0.5)")
+
+test_that("conditional_smc(x, …) on model statements: nodes reading x, T from the data, measurements at some times, a C++ node", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5)
+  at = list(a = 0.3, b = 0.8, x = matrix(x, 5, 1))
+  f = route_b_file(route_b_lines(), route_b_mapped)
+  recipe = suppressMessages(ilike::compile(f))
+  expect_equal(length(recipe$factor), 2)
+  e = csmc_y[2:4] - 0.8*x[2:4]; d = route_b_z - 0.8*x[route_b_tau]; r = x[-1] - 0.3*x[-5]
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(recipe, parameters = at))),
+               dnorm(0.3, 0.5, 1, log = TRUE) + dnorm(0.8, 1, 1, log = TRUE) + dnorm(x[1], 0, 1, log = TRUE) +
+               sum(dnorm(r, 0, sqrt(0.5), log = TRUE)) + sum(dnorm(e, 0, 1, log = TRUE)) + sum(dnorm(d, 0, 0.5, log = TRUE)), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "a", 2L), sum(r*x[-5])/0.5, tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "b", 2L), sum(e*x[2:4]) + sum(d*x[route_b_tau])/0.25, tolerance = 1e-10)
+  suppressMessages(ilike::MCMC(recipe, results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.3, b = 0.8))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 5)])), 20)
+  # a C++ node: its block has no gradient, and the gradient is refused (not differenced)
+  cpp = c("cpp {", "arma::mat scale_of(const arma::mat &b) { return arma::mat(1, 1, arma::fill::value(1.0 + 0.0 * b(0))); }", "}")
+  g = route_b_file(c(route_b_lines()[1:5], "  k <- cpp::scale_of(b)", "  for (t in 1:5) y[t] ~ norm(b * x[t], k)"), route_b_y, extra = cpp)
+  expect_error(suppressMessages(ilike:::evaluate_gradient_log(g, at, "b", index = 2L)),
+               "the gradient of ssm(…, path = x) in b is not available: in its inner model, a measurement", fixed = TRUE)
+  # (C403) finite differences chosen on the move: that block differenced
+  e2 = csmc_y - 0.8*x
+  h = route_b_file(c(route_b_lines()[1:5], "  k <- cpp::scale_of(b)", "  for (t in 1:5) y[t] ~ norm(b * x[t], k)"), route_b_y,
+                   moves = "conditional_smc(x, particles = 20, gradient = autodiff(finite_difference))", extra = cpp)
+  expect_message(gb <- ilike:::evaluate_gradient_log(h, at, "b", index = 2L), "finite differences")
+  expect_equal(as.numeric(gb), sum(e2*x), tolerance = 1e-6)
+  refused = function(lines, data, message, extra = character(0))
+    expect_error(suppressMessages(ilike::compile(route_b_file(lines, data, extra = extra))), message, fixed = TRUE)
+  refused(c(route_b_lines()[1:5], "  k <- cpp::scale_of(x)", "  for (t in 1:5) y[t] ~ norm(b * x[t], k)"), route_b_y,
+          "the C++ node k reads x, which it can read only whole", extra = cpp)
+  refused(route_b_lines(), sub("tau = [1, 1, 5]", "tau = [1, 1, 6]", route_b_mapped, fixed = TRUE), "tau[3] = 6 is not a time")
+  refused(c(route_b_lines()[1:7], "  for (j in 1:3) z[j] ~ norm(b * x[tau[j]] + x[j], 0.5)"), route_b_mapped, "x is read at different times")
+  refused(c(route_b_lines()[1:4], "  for (t in 2:length(q)) x[t] ~ norm(mu[t], 1)"), route_b_y, "length(q): q is not data given as values")
+})
+
+test_that("conditional_smc(x, …) on model statements with measurements at some times: the smoothing law", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  # the exact smoother (Kalman filter and Rauch-Tung-Striebel) with a = 0.7, b = 1:
+  # y at times 2-4 (sd 1), z at times 1, 1, 5 (sd 0.5)
+  a = 0.7; obs = list(c(1, 0.3, 0.5), c(1, -0.1, 0.5), c(2, csmc_y[2], 1), c(3, csmc_y[3], 1), c(4, csmc_y[4], 1), c(5, 0.9, 0.5))
+  mf = Pf = mp = Pp = numeric(5)
+  for (t in 1:5) {
+    if (t == 1) { m = 0; P = 1 } else { m = a*mf[t - 1]; P = a^2*Pf[t - 1] + 0.5 }
+    mp[t] = m; Pp[t] = P
+    for (o in obs) if (o[1] == t) { K = P/(P + o[3]^2); m = m + K*(o[2] - m); P = (1 - K)*P }
+    mf[t] = m; Pf[t] = P
+  }
+  ms = mf; Ps = Pf
+  for (t in 4:1) { G = Pf[t]*a/Pp[t + 1]; ms[t] = mf[t] + G*(ms[t + 1] - mp[t + 1]); Ps[t] = Pf[t] + G^2*(Ps[t + 1] - Pp[t + 1]) }
+  f = route_b_file(c(route_b_lines("  a ~ unif(0, 1)")[-2], "  b ~ unif(0, 2)"), route_b_mapped, "conditional_smc(x, particles = 20, path = backward)", 20000)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.7, b = 1))))
+  o = ilike::load_mcmc_output("csmc_output")
+  o = o[o$ParameterName == "x", ]
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - ms)), 0.03)
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, var)/Ps - 1)), 0.08)
+})
+
+# (C404, step 3 item 5a) several path variables in step, written as model
+# statements: x's transition reads v's new value and v's previous one;
+# measurements on both (w at mapped times); conditional_smc([x, v], …)
+two_chain_data = paste0("y = [", paste(csmc_y, collapse = ", "), "]; w = [0.2, -0.4, 0.6]; tau = [2, 3, 4]")
+two_chain_lines = function(a = "  a ~ norm(0.5, 1)") c(a, "  x[1] ~ norm(v[1], 1)",
+  "  for (t in 2:5) x[t] ~ norm(a * x[t - 1] + v[t] - 0.5 * v[t - 1], sqrt(0.7))", "  v[1] ~ norm(0, 1)",
+  "  for (t in 2:5) v[t] ~ norm(0.8 * v[t - 1], sqrt(0.5))", "  for (t in 1:5) y[t] ~ norm(x[t], 1)", "  for (j in 1:3) w[j] ~ norm(v[tau[j]], 0.7)")
+
+test_that("conditional_smc([x, v], …) on model statements: two chains in step, the density, a gradient, a short run, the refusals", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  x = c(0.1, 0.4, -0.2, 0.3, 0.5); v = c(-0.3, 0.2, 0.1, -0.4, 0.3); w = c(0.2, -0.4, 0.6)
+  at = list(a = 0.3, x = matrix(x, 5, 1), v = matrix(v, 5, 1))
+  f = route_b_file(two_chain_lines(), two_chain_data, "conditional_smc([x, v], particles = 20)")
+  recipe = suppressMessages(ilike::compile(f))
+  expect_equal(length(recipe$factor), 2)
+  mx = 0.3*x[-5] + v[-1] - 0.5*v[-5]
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(recipe, parameters = at))),
+               dnorm(0.3, 0.5, 1, log = TRUE) + dnorm(x[1], v[1], 1, log = TRUE) + sum(dnorm(x[-1], mx, sqrt(0.7), log = TRUE)) +
+               dnorm(v[1], 0, 1, log = TRUE) + sum(dnorm(v[-1], 0.8*v[-5], sqrt(0.5), log = TRUE)) + sum(dnorm(csmc_y, x, 1, log = TRUE)) +
+               sum(dnorm(w, v[2:4], 0.7, log = TRUE)), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "a", 2L), sum((x[-1] - mx)*x[-5])/0.7, tolerance = 1e-10)
+  suppressMessages(ilike::MCMC(recipe, results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.3))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "v") & (o$Dimension == 3)])), 20)
+  refused = function(lines, message)
+    expect_error(suppressMessages(ilike::compile(route_b_file(lines, two_chain_data, "conditional_smc([x, v], particles = 20)"))), message, fixed = TRUE)
+  l = two_chain_lines()
+  refused(c(l[1:3], "  v[1] ~ norm(x[1], 1)", l[5:7]), "the first states of x, v read each other at the same time")
+  refused(c(l[1:4], "  for (t in 2:5) v[t] ~ norm(0.8 * v[t - 1] + x[t], sqrt(0.5))", l[6:7]), "the transitions of x, v read each other at the same time")
+  refused(c(l[1:2], "  for (t in 2:5) x[t] ~ norm(a * x[t - 1] + v[t - 2], 1)", l[4:7]), "v may be read only as v[t - 1] in a transition")
+  refused(c(l[1:4], "  v[2] ~ norm(0, 1)", l[6:7]), "v has no statement for (t in 2:T) v[t] ~ …, so it is not a path in step with the others")
+})
+
+test_that("conditional_smc([x, v], …) on model statements: the smoothing law of both chains", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  # the exact smoother of the state (x, v) at a = 0.7: x_t = a x_{t-1} + 0.3 v_{t-1} + u_t + e_t, v_t = 0.8 v_{t-1} + u_t
+  a = 0.7; w = c(0.2, -0.4, 0.6)
+  A = matrix(c(a, 0, 0.3, 0.8), 2); Q = matrix(c(1.2, 0.5, 0.5, 0.5), 2); P0 = matrix(c(2, 1, 1, 1), 2)
+  mf = Pf = mp = Pp = list()
+  for (t in 1:5) {
+    if (t == 1) { m = c(0, 0); P = P0 } else { m = A %*% mf[[t - 1]]; P = A %*% Pf[[t - 1]] %*% t(A) + Q }
+    mp[[t]] = m; Pp[[t]] = P
+    H = matrix(c(1, 0), 1); R = matrix(1); z = csmc_y[t]
+    if (t %in% 2:4) { H = rbind(H, c(0, 1)); R = diag(c(1, 0.49)); z = c(z, w[t - 1]) }
+    K = P %*% t(H) %*% solve(H %*% P %*% t(H) + R); mf[[t]] = m + K %*% (z - H %*% m); Pf[[t]] = P - K %*% H %*% P
+  }
+  ms = mf; Ps = Pf
+  for (t in 4:1) { G = Pf[[t]] %*% t(A) %*% solve(Pp[[t + 1]]); ms[[t]] = mf[[t]] + G %*% (ms[[t + 1]] - mp[[t + 1]])
+                   Ps[[t]] = Pf[[t]] + G %*% (Ps[[t + 1]] - Pp[[t + 1]]) %*% t(G) }
+  f = route_b_file(two_chain_lines("  a ~ unif(0, 1)"), two_chain_data, "conditional_smc([x, v], particles = 20, path = backward)", 20000)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.7))))
+  o = ilike::load_mcmc_output("csmc_output")
+  for (k in 1:2) {
+    d = o[o$ParameterName == c("x", "v")[k], ]
+    expect_lt(max(abs(tapply(d$Value, d$Dimension, mean) - sapply(ms, function(m) m[k]))), 0.03)
+    expect_lt(max(abs(tapply(d$Value, d$Dimension, var)/sapply(Ps, function(P) P[k, k]) - 1)), 0.08)
+  }
+})
+
+# (C405, step 3 item 5b) a vector state written as rows x[t, ] (mvnorm),
+# or as their elements x[t, d] in a loop over d; the state is the row (a
+# column in the inner model). With a number state in step ([x, v]), and a
+# model whose only parameter is the path
+vector_state_data = paste0(route_b_y, "; w = [0.2, -0.4, 0.6]; tau = [2, 3, 4]; Z = [[0.1, 0.2], [0.3, -0.1], [-0.2, 0.5], [0.4, 0.3], [0, -0.3]]")
+vector_state_elements = function(a = "  a ~ norm(0.5, 1)") c(a, "  for (d in 1:2) x[1, d] ~ norm(0, 1)",
+  "  for (t in 2:5) for (d in 1:2) x[t, d] ~ norm(a * x[t - 1, d], sqrt(0.5))",
+  "  for (t in 1:5) y[t] ~ norm(x[t, 1] + x[t, 2], 1)", "  for (j in 1:3) w[j] ~ norm(x[tau[j], 2], 0.7)")
+
+test_that("conditional_smc(x, …) on model statements: a vector state x[t, ] (rows or elements), densities, gradients, short runs, refusals", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  x = matrix(c(0.1, 0.4, -0.2, 0.3, 0.5, -0.3, 0.2, 0.1, -0.4, 0.3), 5, 2); v = c(0.2, -0.1, 0.3, 0, -0.2); w = c(0.2, -0.4, 0.6)
+  Z = matrix(c(0.1, 0.3, -0.2, 0.4, 0, 0.2, -0.1, 0.5, 0.3, -0.3), 5, 2)
+  lmv = function(u, m, S) { d = u - m; as.numeric(-0.5*length(d)*log(2*pi) - 0.5*log(det(S)) - 0.5*t(d) %*% solve(S, d)) }
+  P0 = matrix(c(1, 0.3, 0.3, 1), 2); Q = matrix(c(0.5, 0.1, 0.1, 0.4), 2)
+  # rows: mvnorm's first state and random walk; a measurement of an element, one of the row
+  rows = c("  b ~ norm(1, 1)", "  x[1, ] ~ mvnorm([0, 0], [[1, 0.3], [0.3, 1]])", "  for (t in 2:5) x[t, ] ~ mvnorm(x[t - 1, ], [[0.5, 0.1], [0.1, 0.4]])",
+           "  for (t in 1:5) y[t] ~ norm(b * x[t, 1] + x[t, 2], 1)", "  for (t in 1:5) Z[t, ] ~ mvnorm(x[t, ], [[0.6, 0], [0, 0.6]])")
+  f = route_b_file(rows, vector_state_data)
+  recipe = suppressMessages(ilike::compile(f))
+  expect_equal(length(recipe$factor), 2)
+  at = list(b = 0.8, x = x)
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(recipe, parameters = at))),
+               dnorm(0.8, 1, 1, log = TRUE) + lmv(x[1, ], c(0, 0), P0) + sum(sapply(2:5, function(t) lmv(x[t, ], x[t - 1, ], Q))) +
+               sum(dnorm(csmc_y, 0.8*x[, 1] + x[, 2], 1, log = TRUE)) + sum(sapply(1:5, function(t) lmv(Z[t, ], x[t, ], diag(0.6, 2)))), tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "b", 2L), sum((csmc_y - 0.8*x[, 1] - x[, 2])*x[, 1]), tolerance = 1e-10)
+  suppressMessages(ilike::MCMC(recipe, results_name = "csmc_output", seed = 1, initial_values = list(list(b = 0.8))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_equal(sort(unique(o$Dimension[o$ParameterName == "x"])), 1:10)
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 8)])), 20)
+  # elements in a loop over d (a mapped measurement of element 2)
+  g = route_b_file(vector_state_elements(), vector_state_data)
+  at = list(a = 0.3, x = x)
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(suppressMessages(ilike::compile(g)), parameters = at))),
+               dnorm(0.3, 0.5, 1, log = TRUE) + sum(dnorm(x[1, ], 0, 1, log = TRUE)) + sum(dnorm(x[-1, ], 0.3*x[-5, ], sqrt(0.5), log = TRUE)) +
+               sum(dnorm(csmc_y, x[, 1] + x[, 2], 1, log = TRUE)) + sum(dnorm(w, x[2:4, 2], 0.7, log = TRUE)), tolerance = 1e-10)
+  expect_equal(csmc_gradient(g, at, "a", 2L), sum((x[-1, ] - 0.3*x[-5, ])*x[-5, ])/0.5, tolerance = 1e-10)
+  # a row first state with element transitions, the path the only parameter
+  meas = "  for (t in 1:5) y[t] ~ norm(x[t, 1] + x[t, 2], 1)"
+  h = route_b_file(c("  x[1, ] ~ mvnorm([0, 0], [[1, 0.3], [0.3, 1]])", "  for (t in 2:5) for (d in 1:2) x[t, d] ~ norm(0.6 * x[t - 1, d], 1)", meas), route_b_y)
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(suppressMessages(ilike::compile(h)), parameters = list(x = x)))),
+               lmv(x[1, ], c(0, 0), P0) + sum(dnorm(x[-1, ], 0.6*x[-5, ], 1, log = TRUE)) + sum(dnorm(csmc_y, x[, 1] + x[, 2], 1, log = TRUE)), tolerance = 1e-10)
+  # [x, v]: x's transition reads v's new value and previous one, v's reads x's previous element 1
+  xv = c("  a ~ norm(0.5, 1)", "  v[1] ~ norm(0, 1)", "  for (t in 2:5) v[t] ~ norm(0.5 * v[t - 1] + 0.2 * x[t - 1, 1], 1)",
+         "  for (d in 1:2) x[1, d] ~ norm(v[1], 1)", "  for (t in 2:5) for (d in 1:2) x[t, d] ~ norm(a * x[t - 1, d] + v[t] - v[t - 1], sqrt(0.5))", meas)
+  k = route_b_file(xv, route_b_y, "conditional_smc([x, v], particles = 20)")
+  at = list(a = 0.3, x = x, v = matrix(v, 5, 1))
+  mx = 0.3*x[-5, ] + (v[-1] - v[-5])
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(suppressMessages(ilike::compile(k)), parameters = at))),
+               dnorm(0.3, 0.5, 1, log = TRUE) + dnorm(v[1], 0, 1, log = TRUE) + sum(dnorm(v[-1], 0.5*v[-5] + 0.2*x[-5, 1], 1, log = TRUE)) +
+               sum(dnorm(x[1, ], v[1], 1, log = TRUE)) + sum(dnorm(x[-1, ], mx, sqrt(0.5), log = TRUE)) + sum(dnorm(csmc_y, x[, 1] + x[, 2], 1, log = TRUE)),
+               tolerance = 1e-10)
+  expect_equal(csmc_gradient(k, at, "a", 2L), sum((x[-1, ] - mx)*x[-5, ])/0.5, tolerance = 1e-10)
+  refused = function(lines, message, moves = "conditional_smc(x, particles = 20)")
+    expect_error(suppressMessages(ilike::compile(route_b_file(lines, route_b_y, moves))), message, fixed = TRUE)
+  mv = "mvnorm([0, 0], [[1, 0], [0, 1]])"
+  refused(c(paste0("  x[1, ] ~ ", mv), "  for (t in 2:5) x[t, ] ~ mvnorm(x[t - 1], [[1, 0], [0, 1]])", meas),
+          "x's state is a row x[t, ] (a vector), so it is read as x[t, ] or x[t, d], with two indices")
+  refused(c("  x[1] ~ norm(0, 1)", "  for (t in 2:5) x[t, ] ~ mvnorm(x[t - 1, ], [[1, 0], [0, 1]])", meas), "x's first state and transition differ in shape")
+  refused(c("  x[1, ] ~ norm(0, 1)", "  for (t in 2:5) x[t, ] ~ mvnorm(x[t - 1, ], [[1, 0], [0, 1]])", meas), "a row x[…, ] has a distribution of a vector")
+  refused(c("  for (d in 2:3) x[1, d] ~ norm(0, 1)", "  for (t in 2:5) for (d in 1:2) x[t, d] ~ norm(x[t - 1, d], 1)", meas),
+          "the loop over x's elements runs from 1 to the state's length")
+  # (C414: a row's new value may be read; here x reads v[t] and v reads x[t, 1], a cycle)
+  refused(c(xv[1:2], "  for (t in 2:5) v[t] ~ norm(0.5 * v[t - 1] + 0.2 * x[t, 1], 1)", xv[4:6]),
+          "the transitions of x, v read each other at the same time, so they cannot be drawn one after the other",
+          "conditional_smc([x, v], particles = 20)")
+})
+
+# (C414) another chain's transition reading a row state's new value, by
+# element x[t, d] or whole x[t, ]: v[t] ~ norm(0.5 v[t - 1] + x[t, 1] - 0.3 x[t, 2])
+# with x[t, ] ~ mvnorm(A x[t - 1, ], Q); the joint state (x, v) is linear Gaussian
+row_new_data = "y = [0.5, 1.0, 0.2, -0.3, 0.8]; w = [0.3, -0.4, 1.1, 0.6, -0.2]"
+row_new_lines = function(vline) c("  a ~ unif(0, 1)", "  x[1, ] ~ mvnorm([0, 0], [[1, 0], [0, 1]])",
+  "  for (t in 2:5) x[t, ] ~ mvnorm([[a, 0.2], [-0.1, a]] %*% x[t - 1, ], [[0.5, 0.2], [0.2, 0.5]])", "  v[1] ~ norm(0, 1)", vline,
+  "  for (t in 1:5) y[t] ~ norm(v[t], 1)", "  for (t in 1:5) w[t] ~ norm(x[t, 1] + x[t, 2], 1)")
+row_new_elements = "  for (t in 2:5) v[t] ~ norm(0.5 * v[t - 1] + x[t, 1] - 0.3 * x[t, 2], sqrt(0.4))"
+row_new_whole = "  for (t in 2:5) v[t] ~ norm(0.5 * v[t - 1] + [1, -0.3] %*% x[t, ], sqrt(0.4))"
+
+test_that("conditional_smc([x, v], …) on model statements: v's transition reading x's new row, densities, gradient, a short run", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  y = c(0.5, 1.0, 0.2, -0.3, 0.8); w = c(0.3, -0.4, 1.1, 0.6, -0.2)
+  a = 0.6; A = matrix(c(a, -0.1, 0.2, a), 2); Q = matrix(c(0.5, 0.2, 0.2, 0.5), 2); cc = c(1, -0.3)
+  X = matrix(c(0.1, 0.4, -0.2, 0.3, 0.5, -0.3, 0.2, 0.1, -0.4, 0.3), 5, 2); V = c(0.2, -0.1, 0.3, 0, -0.2)
+  lmv = function(u, m, S) { d = u - m; as.numeric(-0.5*length(d)*log(2*pi) - 0.5*log(det(S)) - 0.5*t(d) %*% solve(S, d)) }
+  hand = dunif(a, 0, 1, log = TRUE) + lmv(X[1, ], c(0, 0), diag(2)) + sum(sapply(2:5, function(t) lmv(X[t, ], A %*% X[t - 1, ], Q))) +
+    dnorm(V[1], 0, 1, log = TRUE) + sum(dnorm(V[-1], 0.5*V[-5] + X[-1, ] %*% cc, sqrt(0.4), log = TRUE)) +
+    sum(dnorm(y, V, 1, log = TRUE)) + sum(dnorm(w, X[, 1] + X[, 2], 1, log = TRUE))
+  at = list(a = a, x = X, v = matrix(V, 5, 1))
+  for (vline in c(row_new_elements, row_new_whole)) {
+    f = route_b_file(row_new_lines(vline), row_new_data, "conditional_smc([x, v], particles = 20, path = backward)")
+    expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = at))), hand, tolerance = 1e-12)
+  }
+  # the gradient in a (x's transition; v's reads x's new value, not a)
+  dA = matrix(c(1, 0, 0, 1), 2)
+  expect_equal(csmc_gradient(f, at, "a", 2L), sum(sapply(2:5, function(t) t(dA %*% X[t - 1, ]) %*% solve(Q, X[t, ] - A %*% X[t - 1, ]))), tolerance = 1e-10)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = a))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "v") & (o$Dimension == 3)])), 20)
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 8)])), 20)
+})
+
+test_that("conditional_smc([x, v], …) on model statements: the smoothing law when v reads x's new row", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  y = c(0.5, 1.0, 0.2, -0.3, 0.8); w = c(0.3, -0.4, 1.1, 0.6, -0.2)
+  a = 0.6; A = matrix(c(a, -0.1, 0.2, a), 2); Q = matrix(c(0.5, 0.2, 0.2, 0.5), 2); cc = c(1, -0.3)
+  # the exact smoother on s = (x1, x2, v): v_t = 0.5 v_{t-1} + c'(A x_{t-1} + noise) + its own noise
+  F = rbind(cbind(A, 0), c(cc %*% A, 0.5)); W = rbind(cbind(Q, Q %*% cc), c(cc %*% Q, c(cc %*% Q %*% cc) + 0.4))
+  H = rbind(c(0, 0, 1), c(1, 1, 0)); Y = cbind(y, w)
+  mf = Pf = mp = Pp = list()
+  for (t in 1:5) {
+    if (t == 1) { m = c(0, 0, 0); P = diag(3) } else { m = F %*% mf[[t - 1]]; P = F %*% Pf[[t - 1]] %*% t(F) + W }
+    mp[[t]] = m; Pp[[t]] = P; K = P %*% t(H) %*% solve(H %*% P %*% t(H) + diag(2))
+    mf[[t]] = m + K %*% (Y[t, ] - H %*% m); Pf[[t]] = P - K %*% H %*% P
+  }
+  ms = mf; Ps = Pf
+  for (t in 4:1) { G = Pf[[t]] %*% t(F) %*% solve(Pp[[t + 1]]); ms[[t]] = mf[[t]] + G %*% (ms[[t + 1]] - mp[[t + 1]])
+                   Ps[[t]] = Pf[[t]] + G %*% (Ps[[t + 1]] - Pp[[t + 1]]) %*% t(G) }
+  f = route_b_file(row_new_lines(row_new_elements), row_new_data, "conditional_smc([x, v], particles = 20, path = backward)", 20000)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = a))))
+  o = ilike::load_mcmc_output("csmc_output")
+  x = o[o$ParameterName == "x", ]; v = o[o$ParameterName == "v", ]
+  means = cbind(matrix(tapply(x$Value, x$Dimension, mean), 5), tapply(v$Value, v$Dimension, mean))
+  variances = cbind(matrix(tapply(x$Value, x$Dimension, var), 5), tapply(v$Value, v$Dimension, var))
+  expect_lt(max(abs(means - t(sapply(ms, c)))), 0.03)
+  expect_lt(max(abs(variances/t(sapply(Ps, diag)) - 1)), 0.08)
+})
+
+test_that("conditional_smc(x, …) on model statements: the smoothing law of a vector state", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  # the exact smoother of (x[t, 1], x[t, 2]) at a = 0.7: A = a I, Q = 0.5 I, P0 = I; y_t = x1 + x2 (sd 1), w at times 2-4 on x2 (sd 0.7)
+  a = 0.7; w = c(0.2, -0.4, 0.6); A = diag(a, 2)
+  mf = Pf = mp = Pp = list()
+  for (t in 1:5) {
+    if (t == 1) { m = c(0, 0); P = diag(2) } else { m = A %*% mf[[t - 1]]; P = A %*% Pf[[t - 1]] %*% t(A) + diag(0.5, 2) }
+    mp[[t]] = m; Pp[[t]] = P
+    H = matrix(c(1, 1), 1); R = matrix(1); z = csmc_y[t]
+    if (t %in% 2:4) { H = rbind(H, c(0, 1)); R = diag(c(1, 0.49)); z = c(z, w[t - 1]) }
+    K = P %*% t(H) %*% solve(H %*% P %*% t(H) + R); mf[[t]] = m + K %*% (z - H %*% m); Pf[[t]] = P - K %*% H %*% P
+  }
+  ms = mf; Ps = Pf
+  for (t in 4:1) { G = Pf[[t]] %*% t(A) %*% solve(Pp[[t + 1]]); ms[[t]] = mf[[t]] + G %*% (ms[[t + 1]] - mp[[t + 1]])
+                   Ps[[t]] = Pf[[t]] + G %*% (Ps[[t + 1]] - Pp[[t + 1]]) %*% t(G) }
+  f = route_b_file(vector_state_elements("  a ~ unif(0, 1)"), vector_state_data, "conditional_smc(x, particles = 20, path = backward)", 20000)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = 0.7))))
+  o = ilike::load_mcmc_output("csmc_output")
+  o = o[o$ParameterName == "x", ]
+  # (the path's T x 2 matrix in column order: dimensions 1-5 are x[, 1], 6-10 x[, 2])
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - c(sapply(ms, `[`, 1), sapply(ms, `[`, 2)))), 0.03)
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, var)/c(sapply(Ps, function(P) P[1, 1]), sapply(Ps, function(P) P[2, 2])) - 1)), 0.08)
+})
+
+# (C406, step 3 item 4) a measurement reading the previous state,
+# y[t] ~ g(· | x[t], x[t - 1]) at the times 2..T: the filter evaluates it with
+# the particle's ancestor; backward and ancestor sampling weight a candidate
+# previous state by the transition times these measurements
+lagged_lines = c("  a ~ unif(0, 1)", "  b ~ norm(0, 1)", "  x[1] ~ norm(0, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 1], sqrt(0.5))",
+                 "  for (t in 1:1) y[t] ~ norm(x[t], 1)", "  for (t in 2:5) y[t] ~ norm(x[t] + b * x[t - 1], 1)")
+
+test_that("conditional_smc(x, …) on model statements: a measurement reading x[t - 1], densities, gradients, a short run, refusals", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  y = csmc_y; x = c(0.1, 0.4, -0.2, 0.3, 0.5); a = 0.7; b = 0.5
+  at = list(a = a, b = b, x = matrix(x, 5, 1))
+  f = route_b_file(lagged_lines, route_b_y)
+  recipe = suppressMessages(ilike::compile(f))
+  hand = dunif(a, 0, 1, log = TRUE) + dnorm(b, 0, 1, log = TRUE) + dnorm(x[1], 0, 1, log = TRUE) + sum(dnorm(x[-1], a*x[-5], sqrt(0.5), log = TRUE)) +
+    dnorm(y[1], x[1], 1, log = TRUE) + sum(dnorm(y[-1], x[-1] + b*x[-5], 1, log = TRUE))
+  expect_equal(as.numeric(ilike::evaluate_log(recipe, parameters = at)), hand, tolerance = 1e-12)
+  # (factor 2, the path's: the transition's term in a, the lagged measurement's in b)
+  expect_equal(csmc_gradient(f, at, "a", 2L), sum((x[-1] - a*x[-5])*x[-5])/0.5, tolerance = 1e-10)
+  expect_equal(csmc_gradient(f, at, "b", 2L), sum((y[-1] - x[-1] - b*x[-5])*x[-5]), tolerance = 1e-10)
+  # through a node, and with a row state read by its elements
+  nodes = c(lagged_lines[1:5], "  for (t in 2:5) m[t] <- x[t] + b * x[t - 1]", "  for (t in 2:5) y[t] ~ norm(m[t], 1)")
+  expect_equal(as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(route_b_file(nodes, route_b_y))), parameters = at)), hand, tolerance = 1e-12)
+  xr = matrix(c(0.1, 0.4, -0.2, 0.3, 0.5, -0.3, 0.2, 0.1, -0.4, 0.3), 5, 2)
+  rows = c("  x[1, ] ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  for (t in 2:5) x[t, ] ~ mvnorm(x[t - 1, ], [[1, 0], [0, 1]])",
+           "  for (t in 1:1) y[t] ~ norm(x[t, 1], 1)", "  for (t in 2:5) y[t] ~ norm(x[t, 1] + 0.5 * x[t - 1, 2], 1)")
+  hand_rows = sum(dnorm(xr[1, ], 0, 1, log = TRUE)) + sum(dnorm(xr[-1, ], xr[-5, ], 1, log = TRUE)) + dnorm(y[1], xr[1, 1], 1, log = TRUE) +
+    sum(dnorm(y[-1], xr[-1, 1] + 0.5*xr[-5, 2], 1, log = TRUE))
+  expect_equal(as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(route_b_file(rows, route_b_y))), parameters = list(x = xr))),
+               hand_rows, tolerance = 1e-12)
+  # a short run, started without the path (drawn by a filter weighting with the lagged measurement)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(route_b_file(lagged_lines, route_b_y, "conditional_smc(x, particles = 20, path = ancestor_sampling)"))),
+                               results_name = "csmc_output", seed = 1, initial_values = list(list(a = a, b = b))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 3)])), 20)
+  # refusals
+  refused = function(lines, message)
+    expect_error(suppressMessages(ilike::compile(route_b_file(lines, route_b_y))), message, fixed = TRUE)
+  refused(c(lagged_lines[1:4], "  for (t in 1:5) y[t] ~ norm(x[t] + b * x[t - 1], 1)"), "there is none at the first time: start its loop at 2")
+  refused(c(lagged_lines[1:5], "  for (t in 2:5) y[t] ~ norm(x[t] + b * x[t - 2], 1)"), "x is read at different times")
+})
+
+# (C409) averaged(…, latent = x) alone turns the statements into
+# ssm(…, path = x) too (MHAAR on the path, no conditional_smc move needed);
+# with the lagged measurement of C406, whose pairwise term the averaged step
+# takes from stored_run_terms
+
+test_that("averaged(…, latent = x) on model statements: the path model without a conditional_smc move", {
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  y = csmc_y; x = c(0.1, 0.4, -0.2, 0.3, 0.5); a = 0.7; b = 0.5
+  lines = c("  b ~ unif(-2, 2)", "  x[1] ~ norm(0, 1)", "  for (t in 2:5) x[t] ~ norm(0.7 * x[t - 1], sqrt(0.5))",
+            "  for (t in 1:1) y[t] ~ norm(x[t], 1)", "  for (t in 2:5) y[t] ~ norm(x[t] + b * x[t - 1], 1)")
+  f = route_b_file(lines, route_b_y, "averaged(unif_rw(b, 0.5), latent = x, points = 10)")
+  recipe = suppressMessages(ilike::compile(f))
+  hand = dunif(b, -2, 2, log = TRUE) + dnorm(x[1], 0, 1, log = TRUE) + sum(dnorm(x[-1], a*x[-5], sqrt(0.5), log = TRUE)) +
+    dnorm(y[1], x[1], 1, log = TRUE) + sum(dnorm(y[-1], x[-1] + b*x[-5], 1, log = TRUE))
+  expect_equal(as.numeric(ilike::evaluate_log(recipe, parameters = list(b = b, x = matrix(x, 5, 1)))), hand, tolerance = 1e-12)
+  # a short run started without the path (drawn by a filter with the move's ten points)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(recipe, results_name = "csmc_output", seed = 1, initial_values = list(list(b = 0))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 3)])), 20)
+  expect_gt(length(unique(o$Value[o$ParameterName == "b"])), 20)
+  # MHAAR-S (paths = N) too
+  expect_silent(suppressMessages(ilike::compile(route_b_file(lines, route_b_y, "averaged(unif_rw(b, 0.5), latent = x, points = 10, paths = 5)"))))
+  skip_on_cran()
+  # the exact posterior of b: the Kalman filter on (x[t], x[t - 1]), on a grid
+  kf = function(b) { A = matrix(c(a, 1, 0, 0), 2); Q = diag(c(0.5, 0)); m = c(0, 0); P = diag(c(1, 0)); l = 0
+    for (t in 1:5) { if (t > 1) { m = A %*% m; P = A %*% P %*% t(A) + Q }
+      H = if (t == 1) matrix(c(1, 0), 1) else matrix(c(1, b), 1); S = c(H %*% P %*% t(H) + 1)
+      l = l + dnorm(y[t], c(H %*% m), sqrt(S), log = TRUE); K = P %*% t(H)/S; m = m + K %*% (y[t] - H %*% m); P = P - K %*% H %*% P }
+    l }
+  g = seq(-1.999, 1.999, by = 0.002); w = exp(sapply(g, kf)); w = w/sum(w); m = sum(g*w); s = sqrt(sum(g^2*w) - m^2)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(route_b_file(lines, route_b_y, "averaged(unif_rw(b, 0.5), latent = x, points = 10)", 40000))),
+                               results_name = "csmc_output", seed = 1, initial_values = list(list(b = 0))))
+  o = ilike::load_mcmc_output("csmc_output"); bb = o$Value[o$ParameterName == "b"]
+  expect_lt(abs(mean(bb) - m), 0.05)
+  expect_equal(sd(bb), s, tolerance = 0.05)
+})
+
+test_that("conditional_smc(x, …) on model statements: the smoothing law with a measurement reading x[t - 1]", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  # the exact smoother on the augmented state (x[t], x[t - 1]) at a = 0.7, b = 0.5
+  a = 0.7; b = 0.5; A = matrix(c(a, 1, 0, 0), 2); Q = diag(c(0.5, 0))
+  mf = Pf = mp = Pp = list()
+  for (t in 1:5) {
+    if (t == 1) { m = c(0, 0); P = diag(c(1, 0)) } else { m = A %*% mf[[t - 1]]; P = A %*% Pf[[t - 1]] %*% t(A) + Q }
+    mp[[t]] = m; Pp[[t]] = P
+    H = if (t == 1) matrix(c(1, 0), 1) else matrix(c(1, b), 1)
+    K = P %*% t(H) / c(H %*% P %*% t(H) + 1); mf[[t]] = m + K %*% (csmc_y[t] - H %*% m); Pf[[t]] = P - K %*% H %*% P
+  }
+  ms = mf; Ps = Pf
+  for (t in 4:1) { G = Pf[[t]] %*% t(A) %*% solve(Pp[[t + 1]]); ms[[t]] = mf[[t]] + G %*% (ms[[t + 1]] - mp[[t + 1]])
+                   Ps[[t]] = Pf[[t]] + G %*% (Ps[[t + 1]] - Pp[[t + 1]]) %*% t(G) }
+  for (path in c("backward", "ancestor_sampling")) {
+    unlink("csmc_output", recursive = TRUE)
+    f = route_b_file(lagged_lines, route_b_y, paste0("conditional_smc(x, particles = 20, path = ", path, ")"), 20000)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = a, b = b))))
+    o = ilike::load_mcmc_output("csmc_output")
+    o = o[o$ParameterName == "x", ]
+    expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - sapply(ms, `[`, 1))), 0.03)
+    expect_lt(max(abs(tapply(o$Value, o$Dimension, var)/sapply(Ps, function(P) P[1, 1]) - 1)), 0.08)
+  }
+})
+
+# (C407) the matrix product %*% (R's): in mvnorm and mvt means with vector
+# arithmetic around it, as a number (an inner product), in Route B's
+# transition; gradients passed back through it exactly
+matmul_X = matrix(c(1, 0.5, -0.3, 2, 0.1, 1.2), 3, 2)
+matmul_y = c(0.4, -0.2, 1.1)
+matmul_S = matrix(c(1, 0.3, 0, 0.3, 1, 0.2, 0, 0.2, 1), 3)
+matmul_text = function(M) paste0("[", paste(apply(M, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+matmul_data = paste0("X = ", matmul_text(matmul_X), "; y = [", paste(matmul_y, collapse = ", "), "]; S = ", matmul_text(matmul_S))
+matmul_dmv = function(v, m, S) -0.5*length(v)*log(2*pi) - 0.5*log(det(S)) - 0.5*sum((v - m)*solve(S, v - m))
+matmul_differences = function(f, at, v) { th = at[[v]]; g = th*0; h = 1e-5
+  for (k in seq_along(th)) { up = at; up[[v]][k] = th[k] + h; dn = at; dn[[v]][k] = th[k] - h
+    g[k] = (as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = up, index = 2L)) -
+            as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = dn, index = 2L)))/(2*h) }
+  as.numeric(g) }
+matmul_route_b = c("  a ~ unif(0, 1)", "  x[1, ] ~ mvnorm([0, 0], [[1, 0], [0, 1]])",
+                   "  for (t in 2:5) x[t, ] ~ mvnorm([[a, 0.2], [-0.1, a]] %*% x[t - 1, ], [[0.5, 0.2], [0.2, 0.5]])",
+                   "  for (t in 1:5) y[t] ~ norm(x[t, 1] + x[t, 2], 1)")
+
+test_that("the matrix product %*%: densities against R's, exact gradients, Route B, refusals", {
+  X = matmul_X; y = matmul_y; S = matmul_S; b = c(0.3, -0.5)
+  compiled = function(lines, data = matmul_data, moves = "metropolis(norm_rw(b, 0.1))")
+    suppressMessages(ilike::compile(route_b_file(lines, data, moves, 10)))
+  # a mean X %*% b
+  f = route_b_file(c("  b ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  y ~ mvnorm(X %*% b, S)"), matmul_data, "metropolis(norm_rw(b, 0.1))", 10)
+  at = list(b = matrix(b, 2, 1))
+  expect_equal(as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = at)),
+               matmul_dmv(y, X %*% b, S) + sum(dnorm(b, 0, 1, log = TRUE)), tolerance = 1e-12)
+  expect_equal(csmc_gradient(f, at, "b", 2L), as.numeric(t(X) %*% solve(S, y - X %*% b)), tolerance = 1e-10)
+  # an inner product used as a number
+  f = route_b_file(c("  b ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  s ~ unif(0, 5)", "  for (i in 1:3) y[i] ~ norm(X[i, ] %*% b + 0.1, s)"),
+                   matmul_data, "metropolis(norm_rw(b, 0.1))", 10)
+  at = list(b = matrix(b, 2, 1), s = 0.7); mu = X %*% b + 0.1
+  expect_equal(as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = at)),
+               sum(dnorm(b, 0, 1, log = TRUE)) + dunif(0.7, 0, 5, log = TRUE) + sum(dnorm(y, mu, 0.7, log = TRUE)), tolerance = 1e-12)
+  expect_equal(csmc_gradient(f, at, "b", 2L), as.numeric(t(X) %*% ((y - mu)/0.49)), tolerance = 1e-10)
+  # vector arithmetic around it (precedence as R's: a * X %*% b is a * (X %*% b)), and a matrix parameter A
+  f = route_b_file(c("  b ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  m ~ mvnorm([0, 0, 0], S)", "  a ~ norm(0, 1)",
+                     "  y ~ mvnorm(m + a * X %*% b - 0.5 * (-X %*% b), S)"), matmul_data, "metropolis(norm_rw(b, 0.1))", 10)
+  at = list(b = matrix(b, 2, 1), m = matrix(c(0.1, 0.2, -0.1), 3, 1), a = 0.6)
+  expect_equal(as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = at, index = 2L)),
+               matmul_dmv(y, at$m + 1.1 * X %*% b, S), tolerance = 1e-12)
+  for (v in c("b", "m", "a"))
+    expect_equal(csmc_gradient(f, at, v, 2L), matmul_differences(f, at, v), tolerance = 1e-6)
+  f = route_b_file(c("  for (i in 1:3) for (j in 1:2) A[i, j] ~ norm(0, 1)", "  b ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  y ~ mvnorm(A %*% b, S)"),
+                   matmul_data, "metropolis(norm_rw(b, 0.1))", 10)
+  expect_equal(csmc_gradient(f, list(A = X, b = matrix(b, 2, 1)), "A", 2L), as.numeric(solve(S, y - X %*% b) %*% t(b)), tolerance = 1e-10)
+  # a row mu[k, ] as a mean has its gradient (it had none before)
+  f = route_b_file(c("  for (k in 1:2) mu[k, ] ~ mvnorm([0, 0, 0], S)", "  y ~ mvnorm(mu[2, ], S)"), matmul_data, "metropolis(norm_rw(mu, 0.1))", 10)
+  at = list(mu = matrix(c(0.1, 0.2, -0.3, 0.4, 0.5, 0.0), 2, 3))
+  expect_equal(csmc_gradient(f, at, "mu", 2L), as.numeric(rbind(0, t(solve(S, y - at$mu[2, ])))), tolerance = 1e-10)
+  # numbers folded when compiling
+  expect_equal(as.numeric(ilike::evaluate_log(compiled(c("  b ~ norm(0, 1)", "  y ~ mvnorm([[1, 2], [3, 4], [5, 6]] %*% [1, 1] + b, S)")),
+                                              parameters = list(b = 0.2))), dnorm(0.2, log = TRUE) + matmul_dmv(y, c(3.2, 7.2, 11.2), S), tolerance = 1e-12)
+  # Route B: x[t, ] ~ mvnorm(A %*% x[t - 1, ], Q), A reading a; and a short run
+  x = matrix(c(0.1, 0.4, -0.2, 0.3, 0.5, -0.3, 0.2, 0.1, -0.4, 0.3), 5, 2); a = 0.7
+  A = matrix(c(a, -0.1, 0.2, a), 2); Q = matrix(c(0.5, 0.2, 0.2, 0.5), 2)
+  f = route_b_file(matmul_route_b, route_b_y)
+  expect_equal(as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = list(a = a, x = x))),
+               dunif(a, 0, 1, log = TRUE) + matmul_dmv(x[1, ], c(0, 0), diag(2)) + sum(sapply(2:5, function(t) matmul_dmv(x[t, ], A %*% x[t - 1, ], Q))) +
+                 sum(dnorm(csmc_y, x[, 1] + x[, 2], 1, log = TRUE)), tolerance = 1e-12)
+  expect_equal(csmc_gradient(f, list(a = a, x = x), "a", 2L),
+               sum(sapply(2:5, function(t) sum(solve(Q, x[t, ] - A %*% x[t - 1, ]) * x[t - 1, ]))), tolerance = 1e-10)
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = a))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 7)])), 20)
+  # refusals: sizes that do not conform (when compiling, and when running), "*" between two matrices
+  expect_error(compiled(c("  b ~ norm(0, 1)", "  y ~ mvnorm([[1, 2], [3, 4]] %*% [1, 2, 3], S)")), "the two sides of %*% do not conform (2 x 2 and 3 x 1)",
+               fixed = TRUE)
+  r = compiled(c("  b ~ mvnorm([0, 0, 0], S)", "  y ~ mvnorm(X %*% b, S)"))
+  expect_error(ilike::evaluate_log(r, parameters = list(b = matrix(1:3, 3, 1))), "the two sides of %*% do not conform (3 x 2 and 3 x 1)", fixed = TRUE)
+  r = compiled(c("  b ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  y ~ mvnorm(X * b, S)"))
+  expect_error(ilike::evaluate_log(r, parameters = list(b = matrix(b, 2, 1))), "have different sizes (3 x 2 and 2 x 1)", fixed = TRUE)
+})
+
+# (C408) the vector distributions' gradients: a covariance or scale written as
+# an expression of parameters reached nothing (mvnorm) or was refused (mvt);
+# a row target x[e, ] had its gradient reshaped into the whole variable
+test_that("mvnorm, mvt and dirichlet gradients: covariance expressions and row targets, against differences", {
+  differences = function(f, at, v, index) { th = at[[v]]; g = th*0; h = 1e-5; r = suppressMessages(ilike::compile(f))
+    for (k in seq_along(th)) { up = at; up[[v]][k] = th[k] + h; dn = at; dn[[v]][k] = th[k] - h
+      g[k] = (as.numeric(ilike::evaluate_log(r, parameters = up, index = index)) - as.numeric(ilike::evaluate_log(r, parameters = dn, index = index)))/(2*h) }
+    as.numeric(g) }
+  file = function(lines, data = "y = [0.4, -0.2]", move = "metropolis(norm_rw(s, 0.1))") route_b_file(lines, data, move, 10)
+  f = file(c("  s ~ unif(0, 5)", "  y ~ mvnorm([0.1, 0.2], s^2 * [[1, 0.3], [0.3, 1]])"))
+  expect_equal(csmc_gradient(f, list(s = 0.8), "s", 2L), differences(f, list(s = 0.8), "s", 2L), tolerance = 1e-6)
+  f = file(c("  s ~ unif(0, 5)", "  y ~ mvt(4, [0.1, 0.2], [[s, 0.3], [0.3, s]])"))
+  expect_equal(csmc_gradient(f, list(s = 0.8), "s", 2L), differences(f, list(s = 0.8), "s", 2L), tolerance = 1e-6)
+  mu = list(mu = matrix(c(0.1, 0.2, -0.3, 0.4, 0.5, 0), 3, 2))
+  for (d in c("mvnorm([0, 0], [[1, 0.3], [0.3, 1]])", "mvt(5, [0, 0], [[1, 0.3], [0.3, 1]])")) {
+    f = file(c(paste0("  for (k in 1:3) mu[k, ] ~ ", d), "  y ~ mvnorm(mu[2, ], [[1, 0], [0, 1]])"), move = "metropolis(norm_rw(mu, 0.1))")
+    expect_equal(csmc_gradient(f, mu, "mu", 1L), differences(f, mu, "mu", 1L), tolerance = 1e-6)
+  }
+  # (a simplex row: against (a - 1)/theta, differences leave the simplex)
+  th = matrix(c(0.2, 0.5, 0.3, 0.3, 0.5, 0.2), 2, 3, byrow = TRUE)
+  f = file(c("  for (k in 1:2) th[k, ] ~ dirichlet([2, 3, 4])", "  for (i in 1:3) z[i] ~ categorical(th[1, ])"), "z = [1, 2, 2]", "metropolis(norm_rw(th, 0.01))")
+  expect_equal(csmc_gradient(f, list(th = th), "th", 1L), as.numeric(sweep(1/th, 2, c(1, 2, 3), `*`)), tolerance = 1e-10)
+})
+
+test_that("the matrix product %*%: the smoothing law of x[t, ] ~ mvnorm(A %*% x[t - 1, ], Q)", {
+  skip_on_cran()
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  a = 0.7; A = matrix(c(a, -0.1, 0.2, a), 2); Q = matrix(c(0.5, 0.2, 0.2, 0.5), 2); H = matrix(c(1, 1), 1)
+  mf = Pf = mp = Pp = list()
+  for (t in 1:5) {
+    if (t == 1) { m = c(0, 0); P = diag(2) } else { m = A %*% mf[[t - 1]]; P = A %*% Pf[[t - 1]] %*% t(A) + Q }
+    mp[[t]] = m; Pp[[t]] = P
+    K = P %*% t(H) / c(H %*% P %*% t(H) + 1); mf[[t]] = m + K %*% (csmc_y[t] - H %*% m); Pf[[t]] = P - K %*% H %*% P
+  }
+  ms = mf; Ps = Pf
+  for (t in 4:1) { G = Pf[[t]] %*% t(A) %*% solve(Pp[[t + 1]]); ms[[t]] = mf[[t]] + G %*% (ms[[t + 1]] - mp[[t + 1]])
+                   Ps[[t]] = Pf[[t]] + G %*% (Ps[[t + 1]] - Pp[[t + 1]]) %*% t(G) }
+  f = route_b_file(matmul_route_b, route_b_y, "conditional_smc(x, particles = 20, path = backward)", 20000)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = a))))
+  o = ilike::load_mcmc_output("csmc_output")
+  o = o[o$ParameterName == "x", ]
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - c(sapply(ms, `[`, 1), sapply(ms, `[`, 2)))), 0.03)
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, var)/c(sapply(Ps, function(P) P[1, 1]), sapply(Ps, function(P) P[2, 2])) - 1)), 0.08)
+})
+
+# (M5, dev/interface.md 3.14b) t(), solve() and matrix-valued deterministic
+# nodes: a whole node M <- e and a row node m[i, ] <- e, read whole, by row and
+# by element; exact gradients through them; a singular A outside the support
+m5_L = matrix(c(1.2, 0.3, -0.2, 0, 0.9, 0.4, 0.1, 0, 1.1), 3)
+m5_data = paste0(matmul_data, "; z = [0.3, -0.4, 0.8]; Y = ", matmul_text(matrix(c(0.5, -0.1, 0.9, 0.2, 0.4, -0.6), 3, 2)))
+m5_differences = function(f, at, v, index) { r = suppressMessages(ilike::compile(f)); th = at[[v]]; g = th*0; h = 1e-5
+  for (k in seq_along(th)) { up = at; up[[v]][k] = th[k] + h; dn = at; dn[[v]][k] = th[k] - h
+    g[k] = (as.numeric(ilike::evaluate_log(r, parameters = up, index = index)) - as.numeric(ilike::evaluate_log(r, parameters = dn, index = index)))/(2*h) }
+  as.numeric(g) }
+
+test_that("t(), solve() and matrix nodes: densities against R's, exact gradients, a singular matrix", {
+  X = matmul_X; y = matmul_y; z = c(0.3, -0.4, 0.8); L = m5_L; b = c(0.3, -0.5, 0.2); cc = c(0.4, -0.7)
+  # S3 <- t(L) %*% L and P <- solve(S3) (whole nodes, one reading the other); solve(L, b) as a mean;
+  # S3[i, 2] (an element of a whole node) and t(X[i, ]) %*% cc (a number)
+  f = route_b_file(c("  for (i in 1:3) for (j in 1:3) L[i, j] ~ norm(0, 1)", "  b ~ mvnorm([0, 0, 0], S)", "  cc ~ mvnorm([0, 0], [[1, 0], [0, 1]])",
+                     "  S3 <- t(L) %*% L", "  P <- solve(S3)", "  y ~ mvnorm(solve(L, b), P)", "  for (i in 1:3) z[i] ~ norm(S3[i, 2] + t(X[i, ]) %*% cc, 1)"),
+                   m5_data, "metropolis(norm_rw(b, 0.1))", 10)
+  at = list(L = L, b = matrix(b, 3, 1), cc = matrix(cc, 2, 1)); S3 = t(L) %*% L
+  r = suppressMessages(ilike::compile(f))
+  expect_equal(as.numeric(ilike::evaluate_log(r, parameters = at, index = 2L)), matmul_dmv(y, solve(L, b), solve(S3)), tolerance = 1e-12)
+  expect_equal(as.numeric(ilike::evaluate_log(r, parameters = at, index = 3L)), sum(dnorm(z, S3[, 2] + X %*% cc, 1, log = TRUE)), tolerance = 1e-12)
+  for (v in c("L", "b")) expect_equal(csmc_gradient(f, at, v, 2L), m5_differences(f, at, v, 2L), tolerance = 1e-6)
+  for (v in c("L", "cc")) expect_equal(csmc_gradient(f, at, v, 3L), m5_differences(f, at, v, 3L), tolerance = 1e-6)
+  # a singular L: the log density is -Inf there
+  L0 = L; L0[, 3] = L0[, 1] + L0[, 2]
+  expect_identical(as.numeric(ilike::evaluate_log(r, parameters = list(L = L0, b = matrix(b, 3, 1), cc = matrix(cc, 2, 1)), index = 2L)), -Inf)
+  # a row node m[i, ] <- B %*% x[i, ], read as a row and by element; moves on single elements:
+  # check_factor_index, and the same chain with plates off
+  B = matrix(c(0.8, -0.2, 0.3, 1.1), 2); x = matrix(c(0.1, 0.4, -0.2, 0.3, 0.5, -0.3), 3, 2); Y = matrix(c(0.5, -0.1, 0.9, 0.2, 0.4, -0.6), 3, 2)
+  f = route_b_file(c("  for (i in 1:2) for (j in 1:2) B[i, j] ~ norm(0, 1)", "  for (i in 1:3) for (j in 1:2) x[i, j] ~ norm(0, 1)",
+                     "  for (i in 1:3) m[i, ] <- B %*% x[i, ]", "  for (i in 1:3) Y[i, ] ~ mvnorm(m[i, ], [[1, 0.3], [0.3, 1]])",
+                     "  for (i in 1:3) z[i] ~ norm(m[i, 1], 1)"), m5_data, "metropolis(norm_rw(B, 0.2))", 200,
+                   extra = character(0))
+  # ((C416) B[2, j] alone: B is read whole inside %*%, so its reads must list every element)
+  lines = readLines(f); lines = append(lines, c("  for (i in 1:3) move e = metropolis(norm_rw(x[i, 1], 0.5))", "  for (j in 1:2) move g = metropolis(norm_rw(B[2, j], 0.3))"),
+                                       after = grep("move m1", lines)); writeLines(lines, f)
+  at = list(B = B, x = x); M = x %*% t(B); S2 = matrix(c(1, 0.3, 0.3, 1), 2)
+  r = suppressMessages(ilike::compile(f))
+  expect_equal(as.numeric(ilike::evaluate_log(r, parameters = at, index = 2L)), sum(sapply(1:3, function(i) matmul_dmv(Y[i, ], M[i, ], S2))), tolerance = 1e-12)
+  expect_equal(as.numeric(ilike::evaluate_log(r, parameters = at, index = 3L)), sum(dnorm(z, M[, 1], 1, log = TRUE)), tolerance = 1e-12)
+  for (v in c("B", "x")) for (k in 2:3) expect_equal(csmc_gradient(f, at, v, k), m5_differences(f, at, v, k), tolerance = 1e-6)
+  on.exit({ options(ilike.plate_factors = TRUE); unlink("m5_output", recursive = TRUE) }, add = TRUE)
+  chain = function(plates) { options(ilike.plate_factors = plates); unlink("m5_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "m5_output", seed = 1, initial_values = list(at), check_factor_index = TRUE))
+    ilike::load_mcmc_output("m5_output")$Value }
+  expect_identical(chain(TRUE), chain(FALSE))
+})
+
+test_that("matrix nodes in Route B: a row node in the transition reading a whole node, an element of a row node in the measurement", {
+  x = matrix(c(0.1, 0.4, -0.2, 0.3, 0.5, -0.3, 0.2, 0.1, -0.4, 0.3), 5, 2); a = 0.7
+  A = matrix(c(a, -0.1, 0.2, a), 2); Q = matrix(c(0.5, 0.2, 0.2, 0.5), 2)
+  f = route_b_file(c("  a ~ unif(0, 1)", "  A <- t([[a, -0.1], [0.2, a]])", "  for (t in 2:5) m[t, ] <- A %*% x[t - 1, ]",
+                     "  for (t in 1:5) h[t, ] <- [[1, 1], [0, 1]] %*% x[t, ]", "  x[1, ] ~ mvnorm([0, 0], [[1, 0], [0, 1]])",
+                     "  for (t in 2:5) x[t, ] ~ mvnorm(m[t, ], [[0.5, 0.2], [0.2, 0.5]])", "  for (t in 1:5) y[t] ~ norm(h[t, 1], 1)"), route_b_y)
+  expect_equal(as.numeric(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = list(a = a, x = x))),
+               dunif(a, 0, 1, log = TRUE) + matmul_dmv(x[1, ], c(0, 0), diag(2)) + sum(sapply(2:5, function(t) matmul_dmv(x[t, ], A %*% x[t - 1, ], Q))) +
+                 sum(dnorm(csmc_y, x[, 1] + x[, 2], 1, log = TRUE)), tolerance = 1e-12)
+  expect_equal(csmc_gradient(f, list(a = a, x = x), "a", 2L),
+               sum(sapply(2:5, function(t) sum(solve(Q, x[t, ] - A %*% x[t - 1, ]) * x[t - 1, ]))), tolerance = 1e-10)
+  on.exit(unlink("csmc_output", recursive = TRUE), add = TRUE)
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "csmc_output", seed = 1, initial_values = list(list(a = a))))
+  o = ilike::load_mcmc_output("csmc_output")
+  expect_gt(length(unique(o$Value[(o$ParameterName == "x") & (o$Dimension == 7)])), 20)
+})
+
+test_that("t(), solve() and matrix nodes: the refusals", {
+  refused = function(lines, message, moves = "metropolis(norm_rw(b, 0.1))")
+    expect_error(suppressMessages(ilike::compile(route_b_file(c("  b ~ mvnorm([0, 0], [[1, 0], [0, 1]])", lines), m5_data, moves, 10))), message, fixed = TRUE)
+  refused("  y ~ mvnorm(solve([[1, 2], [2, 4]], [1, 1, 1]) + b[1], S)", "solve: b has 3 row(s), A 2.")
+  refused("  y ~ mvnorm(solve([[1, 2], [2, 4]]) %*% b, S)", "solve: A is singular.")
+  refused("  y ~ mvnorm(t(X, X) %*% b, S)", "t(A) takes one argument.")
+  refused(c("  for (i in 1:3) m[i, ] <- X[i, ] %*% b", "  for (i in 1:3) y[i] ~ norm(m[i], 1)"), "m is a row node (m[i, ] <- …): read it as m[i, ] (the row) or m[i, d] (an element).")
+  refused(c("  for (i in 1:3) m[i, ] <- X[i, ] %*% b", "  y ~ mvnorm(m, S)"), "m is a deterministic node: use it with its indices.")
+  refused(c("  m[1, ] <- X[1, ] %*% b", "  y[1] ~ norm(m[1, 1], 1)"), "a row node is for (i in …) m[i, ] <- …, its row index the loop's index.")
+  refused("  for (i in 1:3) y[i] ~ norm(X[i, ] %*% b, 1)", "b is in a matrix product (%*%), through which gibbs is not available", "gibbs(b)")
 })
 
 test_that("conditional_smc(x, …) on model statements: the smoothing law, and particle Gibbs's posterior of a", {
@@ -1756,6 +2394,259 @@ family_density = function(z, lik, prior, lower, upper) {
   l
 }
 family_nig = c("  for (k in 1:3) v[k] ~ invgamma(3, 2)", "  for (j in 1:3) mu[j] ~ norm(0, sqrt(v[j]/0.5))", "  for (i in 1:5) x[i] ~ norm(mu[z[i]], s[i]*sqrt(v[z[i]]))")
+
+# (step 2a, dev/algorithms/conditional-smc.md) the closed forms' gradients in
+# every continuous parameter they read (hyperparameters, a Dirichlet's
+# concentration vector, a partition prior's alpha and discount, the data
+# model's sd, shape, location and rate coefficient), against central finite
+# differences of evaluate_log, with plates on and off. Two models cover every
+# family: a finite mixture with eight closed forms, and Pitman–Yor with the
+# normal–inverse-gamma pair.
+gradient_data = list(x = c(0.3, 1.9, -0.4, 2.2, 0.1), cnt = c(3, 0, 5, 1, 2), e = c(1, 2, 0.5, 1.5, 1), m = c(5, 4, 6, 3, 5),
+                     t = c(0.5, 1.2, 0.1, 2.0, 0.7), x2 = c(-1.1, 0.4, 0.9, -0.2, 1.6), t2 = c(1.3, 0.6, 2.4, 0.9, 1.1),
+                     t3 = c(0.2, 0.8, 1.5, 0.4, 0.3), s = c(1, 1, 2, 0.5, 1))
+gradient_check = function(lines, parameters, z) {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data {", paste0("  ", names(gradient_data), " = [", sapply(gradient_data, paste, collapse = ", "), "]"), "}",
+               "model {", lines, "}", "algorithm mcmc {", "  for (i in 1:5) move g = gibbs(z[i])", "  termination = iterations(1)", "}"), f)
+  r = suppressMessages(ilike::compile(f))
+  P = c(list(z = z), parameters)
+  for (plates in list(NULL, FALSE)) {
+    options(ilike.plate_factors = plates)
+    for (v in names(parameters)) {
+      g = as.numeric(ilike:::evaluate_gradient_log(r, P, v))
+      fd = sapply(seq_along(parameters[[v]]), function(k) {
+        h = 1e-5*max(1, abs(parameters[[v]][k])); up = P; down = P
+        up[[v]][k] = up[[v]][k] + h; down[[v]][k] = down[[v]][k] - h
+        (suppressMessages(ilike::evaluate_log(r, parameters = up)) - suppressMessages(ilike::evaluate_log(r, parameters = down)))/(2*h)
+      })
+      expect_equal(g, fd, tolerance = 1e-6, label = paste(v, if (is.null(plates)) "(plates on)" else "(plates off)"))
+    }
+  }
+  options(ilike.plate_factors = NULL)
+}
+test_that("the closed forms' gradients in every continuous parameter they read, against finite differences", {
+  on.exit(options(ilike.plate_factors = NULL), add = TRUE)
+  gradient_check(c("  for (k in 1:3) al[k] ~ gamma(2, 1)", "  p ~ dirichlet(al)", "  for (i in 1:5) z[i] ~ categorical(p)", "  integrate p with conjugate",
+                   "  m0 ~ norm(0, 1)", "  tt ~ gamma(2, 1)", "  sg ~ gamma(2, 2)", "  for (k in 1:3) mu[k] ~ norm(m0, tt)",
+                   "  for (i in 1:5) x[i] ~ norm(mu[z[i]], sg)", "  integrate mu with conjugate",
+                   "  a ~ gamma(2, 1)", "  b ~ gamma(2, 1)", "  g ~ gamma(2, 2)", "  for (k in 1:3) lam[k] ~ gamma(a, b)",
+                   "  for (i in 1:5) cnt[i] ~ pois(e[i]*g*lam[z[i]])", "  integrate lam with conjugate",
+                   "  for (k in 1:3) th[k] ~ beta(a, b)", "  for (i in 1:5) m[i] ~ binom(6, th[z[i]])", "  integrate th with conjugate",
+                   "  sh ~ gamma(2, 1)", "  for (k in 1:3) ra[k] ~ gamma(2, b)", "  for (i in 1:5) t[i] ~ gamma(sh, ra[z[i]])", "  integrate ra with conjugate",
+                   "  for (k in 1:3) rb[k] ~ gamma(a, 1)", "  for (i in 1:5) t3[i] ~ exp(g*rb[z[i]])", "  integrate rb with conjugate",
+                   "  loc ~ norm(0, 1)", "  for (k in 1:3) v[k] ~ invgamma(a, b)", "  for (i in 1:5) x2[i] ~ norm(loc, s[i]*sqrt(v[z[i]]))", "  integrate v with conjugate",
+                   "  for (k in 1:3) w[k] ~ invgamma(3, b)", "  for (i in 1:5) t2[i] ~ lnorm(loc, sqrt(w[z[i]]))", "  integrate w with conjugate"),
+                 list(al = c(1.2, 0.7, 2.1), m0 = 0.3, tt = 1.4, sg = 0.8, a = 1.5, b = 0.8, g = 1.1, sh = 1.7, loc = 0.4), c(1, 2, 1, 3, 2))
+  gradient_check(c("  alpha ~ gamma(2, 1)", "  d ~ unif(0, 0.9)", "  z ~ pitman_yor(alpha, d, 5)",
+                   "  aa ~ gamma(3, 1)", "  bb ~ gamma(2, 1)", "  m0 ~ norm(0, 1)", "  kap ~ gamma(2, 2)", "  for (k in 1:5) v[k] ~ invgamma(aa, bb)",
+                   "  for (j in 1:5) mu[j] ~ norm(m0, sqrt(v[j]/kap))", "  for (i in 1:5) x[i] ~ norm(mu[z[i]], s[i]*sqrt(v[z[i]]))", "  integrate [mu, v] with conjugate"),
+                 list(alpha = 1.3, d = 0.3, aa = 3.2, bb = 1.4, m0 = 0.2, kap = 0.7), c(1, 2, 1, 3, 2))
+})
+
+# (step 2a) gradient moves on what the closed forms read, in a chain with gibbs
+# on the allocations (C391's model): Langevin on the concentrations and the sd.
+# Fast: the chain passes check_factor_index and is the same with plates off.
+# skip_on_cran: its posterior means against the random-walk chain's.
+mala_lines = c("  for (k in 1:3) al[k] ~ gamma(2, 1)", "  p ~ dirichlet(al)", "  for (i in 1:5) z[i] ~ categorical(p)",
+               "  for (k in 1:3) mu[k] ~ norm(0, 2)", "  s ~ unif(0.2, 2)", "  for (i in 1:5) y[i] ~ norm(mu[z[i]], s)",
+               "  integrate p with conjugate", "  integrate mu with conjugate")
+mala_run = function(moves, iterations, ...) {
+  unlink("conjugate_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(conjugate_file(mala_lines, c(moves, "  for (i in 1:5) move g = gibbs(z[i])"), iterations = iterations))),
+                               results_name = "conjugate_output", seed = 2, initial_values = list(list(al = matrix(1, 3, 1), s = 1, z = matrix(1, 5, 1))), ...))
+  ilike::load_mcmc_output("conjugate_output")
+}
+mala_moves = c("move a = metropolis_hastings(langevin(al, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0.3))", "  move t = metropolis_hastings(langevin(s, 1, 0.2))")
+test_that("gradient moves on a closed form's hyperparameters and sd: check_factor_index, and the same chain with plates off", {
+  on.exit({ options(ilike.plate_factors = NULL); unlink("conjugate_output", recursive = TRUE) }, add = TRUE)
+  a = mala_run(mala_moves, 300, check_factor_index = TRUE)$Value
+  options(ilike.plate_factors = FALSE)
+  expect_identical(mala_run(mala_moves, 300)$Value, a)
+})
+# (C410) an item's own check (here the sd) marks it outside without an
+# exception: a chain whose moves often propose a negative sd (Langevin with a
+# long step, a wide random walk) keeps the plate's carried value right and is
+# the same with plates off
+test_that("a closed form's items outside their range (a negative sd): check_factor_index, and the same chain with plates off", {
+  on.exit({ options(ilike.plate_factors = NULL); unlink("conjugate_output", recursive = TRUE) }, add = TRUE)
+  moves = c("move t = metropolis_hastings(langevin(s, 1, 1.5))", "  move w = metropolis(norm_rw(s, 2))")
+  a = mala_run(moves, 200, check_factor_index = TRUE)$Value
+  expect_gt(length(unique(a)), 10)
+  options(ilike.plate_factors = FALSE)
+  expect_identical(mala_run(moves, 200)$Value, a)
+})
+test_that("gradient moves on a closed form's hyperparameters and sd give the random-walk chain's posterior", {
+  skip_on_cran()
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  means = function(o) sapply(c("al", "s"), function(v) mean(o$Value[(o$ParameterName == v) & (o$Iteration > 2000)]))
+  expect_equal(means(mala_run(mala_moves, 20000)), means(mala_run(c("move a = metropolis(norm_rw(al, 0.5))", "  move t = metropolis(norm_rw(s, 0.2))"), 20000)),
+               tolerance = 0.05)
+})
+
+# (step 1c, examples.md; the book's section "Split–merge on two clusters") two
+# clusters of 100 points in ten dimensions, every point started in one
+# cluster: a lone point pays the new cluster's cost in each dimension, more
+# than it gains, so single-site gibbs stays; the annealed split–merge move
+# splits the cluster at once. The ten dimensions' means are integrated out
+# one variable each (no closed form for a mean with two indices yet).
+test_that("two clusters in ten dimensions: gibbs stays in one cluster, annealed split_merge splits it", {
+  on.exit(unlink("two_clusters_output", recursive = TRUE), add = TRUE)
+  set.seed(2)
+  Y = round(matrix(rnorm(2000), 200, 10) + rep(c(-1.5, 1.5), each = 100)/sqrt(10), 3)
+  f = tempfile(fileext = ".ilike")
+  # (step 2b) the means as one variable with two indices, mu[k, d]
+  writeLines(c("ilike 1.0", "data {", paste0("  y = [", paste0("[", apply(Y, 1, paste, collapse = ", "), "]", collapse = ", "), "]"), "}", "model {",
+               "  z ~ dirichlet_process(1, 200)", "  for (k in 1:200) for (d in 1:10) mu[k, d] ~ norm(0, 10)",
+               "  for (i in 1:200) for (d in 1:10) y[i, d] ~ norm(mu[z[i], d], 1)", "  integrate mu with conjugate", "}",
+               "algorithm gibbs {", "  for (i in 1:200) move g = gibbs(z[i])", "  termination = iterations(200)", "}",
+               "algorithm annealed {", "  move s = conditional_smc(z, particles = 10, sequence = split_merge(anneal = true))",
+               "  termination = iterations(5)", "}"), f)
+  r = suppressMessages(ilike::compile(f))
+  clusters = function(algorithm) {
+    unlink("two_clusters_output", recursive = TRUE)
+    suppressMessages(ilike::MCMC(r, algorithm = algorithm, results_name = "two_clusters_output", seed = 1,
+                                 initial_values = list(list(z = matrix(1, 200, 1)))))
+    o = ilike::load_mcmc_output("two_clusters_output")
+    apply(matrix(o$Value[o$ParameterName == "z"], ncol = 200, byrow = TRUE), 1, function(z) length(unique(z)))
+  }
+  expect_true(all(clusters("gibbs") == 1))
+  expect_true(any(clusters("annealed") == 2))
+})
+
+# (step 2b, dev/algorithms/conditional-smc.md) more closed forms: components
+# with two indices u[k, d] (every scalar family, each d a block of
+# statistics), Dirichlet–categorical rows theta[k, ] (categorical and
+# multinomial data) and multivariate normal rows mu[k, ] with a known
+# covariance; rows x[e, ] in the language.
+rows_data = list(X = matrix(c(0.3, 1.9, -0.4, 2.2, 0.1, -1.1, 0.4, 0.9, -0.2, 1.6, 0.5, 1.2, 0.1, 2.0, 0.7), 5, 3),
+                 C = matrix(c(3, 0, 5, 1, 2, 1, 2, 0, 4, 1, 0, 0, 2, 3, 1), 5, 3),
+                 M = matrix(c(1, 0, 2, 1, 0, 2, 3, 2, 0, 1, 1, 0, 1, 1, 3), 5, 3),
+                 Y = matrix(c(0.3, 1.9, -0.4, 2.2, 0.1, -1.1, 0.4, 0.9, -0.2, 1.6), 5, 2),
+                 y = c(1, 3, 2, 3, 3), N = c(4, 3, 5, 2, 4), s = c(1, 1, 2, 0.5, 1))
+rows_text = function(v) if (is.matrix(v)) paste0("[", paste0("[", apply(v, 1, paste, collapse = ", "), "]", collapse = ", "), "]") else paste0("[", paste(v, collapse = ", "), "]")
+rows_file = function(lines, moves = "for (i in 1:5) move g = gibbs(z[i])", iterations = 10, prior = family_prior, data = rows_data) {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data {", paste0("  ", names(data), " = ", sapply(data, rows_text)), "}",
+               "model {", prior, lines, "}", "algorithm mcmc {", paste0("  ", moves), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+rows_one_index = function(d) c(
+  sprintf("  for (k in 1:3) mu%d[k] ~ norm(m0, 2)", d), sprintf("  for (i in 1:5) X%d[i] ~ norm(mu%d[z[i]], sg*s[i])", d, d), sprintf("  integrate mu%d with conjugate", d),
+  sprintf("  for (k in 1:3) v%d[k] ~ invgamma(aa, 1.4)", d), sprintf("  for (j in 1:3) nu%d[j] ~ norm(m0, sqrt(v%d[j]/0.7))", d, d),
+  sprintf("  for (i in 1:5) X%d[i] ~ norm(nu%d[z[i]], s[i]*sqrt(v%d[z[i]]))", d, d, d), sprintf("  integrate [nu%d, v%d] with conjugate", d, d),
+  sprintf("  for (k in 1:3) lam%d[k] ~ gamma(a, b)", d), sprintf("  for (i in 1:5) C%d[i] ~ pois(s[i]*lam%d[z[i]])", d, d), sprintf("  integrate lam%d with conjugate", d),
+  sprintf("  for (k in 1:3) th%d[k] ~ beta(a, b)", d), sprintf("  for (i in 1:5) C%d[i] ~ binom(6, th%d[z[i]])", d, d), sprintf("  integrate th%d with conjugate", d))
+rows_hyper = c("  m0 ~ norm(0, 1)", "  sg ~ gamma(2, 2)", "  aa ~ gamma(3, 1)", "  a ~ gamma(2, 1)", "  b ~ gamma(2, 1)")
+rows_two_index = c(
+  "  for (k in 1:3) for (d in 1:3) mu[k, d] ~ norm(m0, 2)", "  for (i in 1:5) for (d in 1:3) X[i, d] ~ norm(mu[z[i], d], sg*s[i])", "  integrate mu with conjugate",
+  "  for (k in 1:3) for (d in 1:3) v[k, d] ~ invgamma(aa, 1.4)", "  for (j in 1:3) for (e in 1:3) nu[j, e] ~ norm(m0, sqrt(v[j, e]/0.7))",
+  "  for (i in 1:5) for (d in 1:3) X[i, d] ~ norm(nu[z[i], d], s[i]*sqrt(v[z[i], d]))", "  integrate [nu, v] with conjugate",
+  "  for (k in 1:3) for (d in 1:3) lam[k, d] ~ gamma(a, b)", "  for (i in 1:5) for (d in 1:3) C[i, d] ~ pois(s[i]*lam[z[i], d])", "  integrate lam with conjugate",
+  "  for (k in 1:3) for (d in 1:3) th[k, d] ~ beta(a, b)", "  for (i in 1:5) for (d in 1:3) C[i, d] ~ binom(6, th[z[i], d])", "  integrate th with conjugate")
+rows_vectors = c(
+  "  for (c in 1:3) be[c] ~ gamma(2, 1)", "  for (k in 1:3) q[k, ] ~ dirichlet(be)", "  for (i in 1:5) y[i] ~ categorical(q[z[i], ])", "  integrate q with conjugate",
+  "  for (k in 1:3) r[k, ] ~ dirichlet([1, 2, 1.5])", "  for (i in 1:5) M[i, ] ~ multinom(N[i], r[z[i], ])", "  integrate r with conjugate",
+  "  for (d in 1:2) m[d] ~ norm(0, 1)", "  for (a1 in 1:2) for (a2 in 1:2) Sg[a1, a2] ~ norm(0, 10)",
+  "  for (k in 1:3) w[k, ] ~ mvnorm(m, [[4, 1], [1, 3]])", "  for (i in 1:5) Y[i, ] ~ mvnorm(w[z[i], ], Sg)", "  integrate w with conjugate")
+test_that("two-index, Dirichlet-categorical and multivariate normal closed forms: densities against hand values, plates off, gradients", {
+  on.exit(options(ilike.plate_factors = NULL), add = TRUE)
+  ev = function(r, P) suppressMessages(ilike::evaluate_log(r, parameters = P))
+  two = suppressMessages(ilike::compile(rows_file(c(rows_hyper, rows_two_index, rows_vectors))))
+  columns = c(setNames(lapply(1:3, function(d) rows_data$X[, d]), paste0("X", 1:3)), setNames(lapply(1:3, function(d) rows_data$C[, d]), paste0("C", 1:3)))
+  one = suppressMessages(ilike::compile(rows_file(c(rows_hyper, unlist(lapply(1:3, rows_one_index))), data = c(rows_data, columns))))
+  z = c(1, 2, 1, 3, 2)
+  P = list(z = z, m0 = 0.3, sg = 0.8, aa = 3.2, a = 1.5, b = 0.8, be = c(1.2, 0.7, 2.1), m = c(0.2, -0.3), Sg = matrix(c(0.8, 0.2, 0.2, 1.3), 2))
+  # the vector closed forms by hand: Dirichlet-multinomial and the normal marginal of each group's rows
+  gk = function(n, b) lgamma(sum(b)) - sum(lgamma(b)) + sum(lgamma(b + n)) - lgamma(sum(b) + sum(n))
+  dmvn = function(x, m, S) -0.5*length(x)*log(2*pi) - 0.5*determinant(S)$modulus[1] - 0.5*sum((x - m)*solve(S, x - m))
+  D = rows_data
+  hand = sum(dgamma(P$be, 2, 1, log = TRUE)) + sum(dnorm(P$m, 0, 1, log = TRUE)) + sum(dnorm(P$Sg, 0, 10, log = TRUE)) +
+    sum(lgamma(D$N + 1) - rowSums(lgamma(D$M + 1)))
+  for (k in unique(z)) {
+    i = which(z == k); n = length(i)
+    hand = hand + gk(tabulate(D$y[i], 3), P$be) + gk(colSums(D$M[i, , drop = FALSE]), c(1, 2, 1.5)) +
+      dmvn(as.vector(t(D$Y[i, , drop = FALSE])), rep(P$m, n), kronecker(matrix(1, n, n), matrix(c(4, 1, 1, 3), 2)) + kronecker(diag(n), P$Sg))
+  }
+  value = ev(two, P)
+  expect_equal(value, ev(one, P[names(P) %in% c("z", "m0", "sg", "aa", "a", "b")]) + hand, tolerance = 1e-12)
+  options(ilike.plate_factors = FALSE)
+  expect_equal(ev(two, P), value, tolerance = 1e-12)
+  # the gradients against central differences (a covariance's diagonal only:
+  # an off-diagonal element moved alone leaves it not symmetric)
+  for (plates in list(NULL, FALSE)) {
+    options(ilike.plate_factors = plates)
+    for (v in c("m0", "sg", "aa", "a", "b", "be", "m", "Sg")) {
+      g = as.numeric(ilike:::evaluate_gradient_log(two, P, v))
+      at = if (v == "Sg") c(1, 4) else seq_along(P[[v]])
+      fd = sapply(at, function(k) {
+        h = 1e-5*max(1, abs(P[[v]][k])); up = P; down = P
+        up[[v]][k] = up[[v]][k] + h; down[[v]][k] = down[[v]][k] - h
+        (ev(two, up) - ev(two, down))/(2*h)
+      })
+      expect_equal(g[at], fd, tolerance = 1e-6, label = paste(v, if (is.null(plates)) "(plates on)" else "(plates off)"))
+    }
+  }
+})
+test_that("rows x[e, ] in model statements: densities, a chain, and the refusals", {
+  on.exit({ options(ilike.plate_factors = NULL); unlink("conjugate_output", recursive = TRUE) }, add = TRUE)
+  ev = function(r, P) suppressMessages(ilike::evaluate_log(r, parameters = P))
+  dmvn = function(x, m, S) -0.5*length(x)*log(2*pi) - 0.5*determinant(S)$modulus[1] - 0.5*sum((x - m)*solve(S, x - m))
+  ddir = function(p, a) lgamma(sum(a)) - sum(lgamma(a)) + sum((a - 1)*log(p))
+  g = c(1, 2, 1, 2, 2); D = rows_data
+  lines = c("  for (k in 1:2) q[k, ] ~ dirichlet([1, 2, 3])", "  for (i in 1:5) y[i] ~ categorical(q[g[i], ])",
+            "  for (k in 1:2) w[k, ] ~ mvnorm([0, 0], [[4, 0], [0, 4]])", "  for (i in 1:5) Y[i, ] ~ mvnorm(w[g[i], ], [[1, 0.3], [0.3, 2]])")
+  data = c(rows_data, list(g = g))
+  r = suppressMessages(ilike::compile(rows_file(lines, "move m = metropolis(norm_rw(w, 0.3))", 100, prior = character(0), data = data)))
+  q = rbind(c(0.2, 0.3, 0.5), c(0.6, 0.1, 0.3)); w = rbind(c(0.5, -0.2), c(1.1, 0.7)); S = matrix(c(1, 0.3, 0.3, 2), 2)
+  hand = ddir(q[1, ], 1:3) + ddir(q[2, ], 1:3) + sum(log(q[cbind(g, D$y)])) + dmvn(w[1, ], c(0, 0), diag(4, 2)) + dmvn(w[2, ], c(0, 0), diag(4, 2)) +
+    sum(sapply(1:5, function(i) dmvn(D$Y[i, ], w[g[i], ], S)))
+  expect_equal(ev(r, list(q = q, w = w)), hand, tolerance = 1e-12)
+  options(ilike.plate_factors = FALSE)
+  expect_equal(ev(r, list(q = q, w = w)), hand, tolerance = 1e-12)
+  options(ilike.plate_factors = NULL)
+  # a chain started from the prior (rows drawn into their matrices), checked against plates off
+  unlink("conjugate_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(r, results_name = "conjugate_output", seed = 1, check_factor_index = TRUE))
+  o = ilike::load_mcmc_output("conjugate_output")
+  qs = matrix(o$Value[(o$ParameterName == "q") & (o$Iteration == max(o$Iteration))], 2)
+  expect_equal(rowSums(qs), c(1, 1), tolerance = 1e-12)
+  refused = function(lines, moves, pattern, prior = character(0))
+    expect_error(suppressMessages(ilike::compile(rows_file(lines, moves, 2, prior = prior, data = data))), pattern)
+  refused(lines[1:2], "move m = gibbs(q)", "written by rows")
+  refused(lines[1:2], "move m = nuts(q)", "a simplex per row")
+  refused("  for (k in 1:2) w[k, ] ~ norm(0, 1)", "move m = metropolis(norm_rw(w, 0.1))", "an empty index")
+  refused(c("  for (k in 1:2) for (d in 1:2) w[k, d] ~ norm(0, 1)", "  for (i in 1:5) Y[i, 1] ~ norm(w[g[i], ], 1)"), "move m = metropolis(norm_rw(w, 0.1))", "an empty index")
+  # closed forms: one covariance for the data; terms of the family; the same range for the second index
+  refused(c("  for (k in 1:3) w[k, ] ~ mvnorm([0, 0], [[4, 0], [0, 4]])", "  for (i in 1:5) Y[i, ] ~ mvnorm(w[z[i], ], [[1, 0], [0, s[i]]])", "  integrate w with conjugate"),
+          "move g = gibbs(z[1])", "one covariance", prior = family_prior)
+  refused(c("  for (k in 1:3) q[k, ] ~ dirichlet([1, 1, 1])", "  for (i in 1:5) y[i] ~ pois(q[z[i], 1])", "  integrate q with conjugate"),
+          "move g = gibbs(z[1])", "categorical", prior = family_prior)
+  refused(c("  for (k in 1:3) for (d in 1:3) mu[k, d] ~ norm(0, 2)", "  for (i in 1:5) for (d in 1:2) X[i, d] ~ norm(mu[z[i], d], 1)", "  integrate mu with conjugate"),
+          "move g = gibbs(z[1])", "same range", prior = family_prior)
+})
+test_that("two-index, Dirichlet-categorical and multivariate normal mixtures: gibbs and split_merge against enumeration", {
+  skip_on_cran()
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  lines = c("  for (k in 1:3) q[k, ] ~ dirichlet([1, 1, 1])", "  for (i in 1:5) y[i] ~ categorical(q[z[i], ])", "  integrate q with conjugate",
+            "  for (k in 1:3) w[k, ] ~ mvnorm([0, 0], [[4, 1], [1, 3]])", "  for (i in 1:5) Y[i, ] ~ mvnorm(w[z[i], ], [[0.5, 0], [0, 0.5]])", "  integrate w with conjugate",
+            "  for (k in 1:3) for (d in 1:3) mu[k, d] ~ norm(0, 2)", "  for (i in 1:5) for (d in 1:3) X[i, d] ~ norm(mu[z[i], d], 1)", "  integrate mu with conjugate")
+  all = as.matrix(expand.grid(rep(list(1:3), 5)))
+  r = suppressMessages(ilike::compile(rows_file(lines)))
+  h = apply(all, 1, function(z) suppressMessages(ilike::evaluate_log(r, parameters = list(z = matrix(z, 5, 1)))))
+  w = exp(h - max(h)); w = w/sum(w)
+  run = function(moves) {
+    unlink("conjugate_output", recursive = TRUE)
+    rr = suppressMessages(ilike::compile(rows_file(lines, moves, 20000)))
+    suppressMessages(ilike::MCMC(rr, results_name = "conjugate_output", seed = 1, initial_values = list(list(z = matrix(1, 5, 1)))))
+    dp_z(ilike::load_mcmc_output("conjugate_output"))
+  }
+  for (moves in list("for (i in 1:5) move g = gibbs(z[i])", "move s = conditional_smc(z, particles = 5, sequence = split_merge())")) {
+    Z = run(moves)
+    for (pair in list(c(1, 3), c(2, 4), c(1, 2), c(3, 5), c(4, 5)))
+      expect_lt(abs(mean(Z[, pair[1]] == Z[, pair[2]]) - sum(w*(all[, pair[1]] == all[, pair[2]]))), 0.025, label = paste(moves, paste(pair, collapse = ",")))
+  }
+})
 
 test_that("beta, gamma, invgamma and normal-inverse-gamma closed forms: densities, the list and pair forms, plates off, the refusals", {
   on.exit({ options(ilike.plate_factors = NULL); unlink("conjugate_output", recursive = TRUE) }, add = TRUE)

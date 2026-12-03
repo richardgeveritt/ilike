@@ -719,6 +719,15 @@ void SMCOutput::count_divergences(size_t &divergent, size_t &iterations) const
       p->count_divergences(divergent, iterations);
 }
 
+// (C415) MCMC with thin larger than the number of iterations it made keeps
+// no point: there is then nothing to write
+bool SMCOutput::stored_nothing() const
+{
+  if (this->all_particles.empty() || (this->all_particles.back().size() == 0))
+    return false;
+  return arma::accu(this->all_particles.back().get_output_lengths()) == 0.0;
+}
+
 void SMCOutput::terminate()
 {
   // (U9 R5) the signed runs' weighted mean sign, while the final particles are here

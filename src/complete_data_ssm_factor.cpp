@@ -92,6 +92,7 @@ void CompleteDataSSMFactor::make_copy(const CompleteDataSSMFactor &another)
   this->path_variables = another.path_variables;
   this->state_checked = another.state_checked;
   this->start_particles = another.start_particles;
+  this->block_differences = another.block_differences;
 }
 
 void CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const
@@ -184,9 +185,10 @@ double CompleteDataSSMFactor::likelihood_evaluate(const Parameters &input) const
 // (dev/algorithms/conditional-smc.md E; C369, then C375 for (b)) the gradient
 // of log p(x, y | theta) in a parameter theta, block by block (the state's
 // prior, the measurements, the transition): exact where each block can give
-// it, by central differences of the others alone. A gradient that is partly
-// differenced only shapes proposals: Metropolis-Hastings, HMC and NUTS using
-// it stay exact, and a note says so; an unadjusted move refuses it.
+// it. (C402) A block without one makes the gradient refused, unless
+// differences were chosen explicitly (block_differences): then that block
+// alone is differenced, which only shapes proposals (Metropolis-Hastings, HMC
+// and NUTS stay exact, a note says so; an unadjusted move refuses it).
 // Gradients in the path itself (HMC on x) are refused: the path moves by
 // conditional SMC.
 arma::mat CompleteDataSSMFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
@@ -202,6 +204,12 @@ arma::mat CompleteDataSSMFactor::likelihood_evaluate_gradient(const std::string 
     std::string list;
     for (size_t k = 0; k < differenced.size(); ++k)
       list += (k == 0 ? "" : (k + 1 == differenced.size() ? " and " : ", ")) + differenced[k];
+    if (!this->block_differences)
+      Rcpp::stop("the gradient of ssm(…, path = " + this->label() + ") in " + variable + " is not available: in its inner model, " +
+                 list + " " + (differenced.size() > 1 ? "have" : "has") + " no exact gradient. Give " +
+                 (differenced.size() > 1 ? "them" : "it") + " one (in an inner file: for a transition, density(…, gradient = …) "
+                 "or gradient = autodiff; Gaussian matrices written as expressions, or as C++ templates on the number type; "
+                 "in model statements: a statement not reading a C++ node), or use moves without gradients on " + variable + ".");
     if (exact_gradient_required())
       Rcpp::stop("unadjusted moves need exact gradients, but the gradient of ssm(…, path = " + this->label() + ") in " + variable +
                  " is computed in part by finite differences (" + list + "); give those blocks gradients (for the transition, "

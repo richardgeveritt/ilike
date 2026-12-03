@@ -50,6 +50,8 @@ public:
   double subsample_evaluate_smcadaptive_part_given_smcfixed_likelihoods(const Index* index);
   double subsample_evaluate_likelihoods(const Index* index) const;
 
+  // (C406) the parameters factor i is evaluated at (NULL: no term)
+  const Parameters* parameters_for(size_t i, Parameters &scratch) const;
   arma::mat direct_get_gradient_of_log(const Index* index,
                                        const std::string &variable) const;
   

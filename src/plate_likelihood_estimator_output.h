@@ -5,6 +5,7 @@
 using namespace Rcpp;
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include "exact_likelihood_estimator_output.h"
 
@@ -12,6 +13,52 @@ namespace ilike
 {
 
 class PlateLikelihoodEstimator;
+
+// (dev/efficiency.md, step 1b) an array of items, each of `width` elements,
+// held in chunks of 256 items that copies share: copying the array copies
+// one pointer per chunk, and writing to an item clones its chunk first when
+// another copy holds it. A grouped plate's per-item state is held so, since
+// a sampler copying particles (split–merge's conditional SMC, resampling)
+// would otherwise copy it whole at each step while changing one item.
+// Chunks are shared read-only between threads (a write clones a shared one;
+// reference counts are atomic).
+template<class T>
+class SharedItems
+{
+public:
+  // n items of width elements each, all set to value (unshared chunks of the
+  // right size are reused)
+  void assign(size_t n, size_t width_in, const T &value)
+  {
+    const size_t number = (n + MASK) >> SHIFT;
+    if ((width_in != this->width) || (number != this->chunks.size()))
+      this->chunks.assign(number, std::shared_ptr<std::vector<T>>());
+    this->width = width_in;
+    this->items = n;
+    for (auto &chunk : this->chunks)
+    {
+      if (chunk && (chunk.use_count() == 1))
+        std::fill(chunk->begin(), chunk->end(), value);
+      else
+        chunk = std::make_shared<std::vector<T>>((MASK + 1)*this->width, value);
+    }
+  }
+  size_t size() const { return this->items; }
+  // item i's elements, to read
+  const T* get(size_t i) const { return this->chunks[i >> SHIFT]->data() + (i & MASK)*this->width; }
+  // item i's elements, to write (its chunk this copy's alone)
+  T* set(size_t i)
+  {
+    std::shared_ptr<std::vector<T>> &chunk = this->chunks[i >> SHIFT];
+    if (chunk.use_count() > 1)
+      chunk = std::make_shared<std::vector<T>>(*chunk);
+    return chunk->data() + (i & MASK)*this->width;
+  }
+private:
+  static const size_t SHIFT = 8, MASK = 255;
+  std::vector<std::shared_ptr<std::vector<T>>> chunks;
+  size_t items = 0, width = 1;
+};
 
 // The output of a plate factor (dev/plan.md 3.6 Layer 1, I4b): the value of
 // each term at this particle's parameters. When a move makes the output of a
@@ -125,25 +172,46 @@ protected:
   std::vector<char> marked;
 
   // (C391) a grouped plate: each item's term (its group; -1 outside every
-  // group) and statistics, each term's members in item order, and the number
-  // of items outside (the value is then -Inf). A changed group's statistics
-  // are summed again from its members, in item order, as a full evaluation
-  // sums them, so that both give the same value.
-  std::vector<int64_t> item_term;
-  std::vector<double> item_statistics;
-  std::vector<std::vector<uint32_t>> members;
+  // group) and statistics, and the number of items outside (the value is
+  // then -Inf). (step 1b: shared between copies, SharedItems)
+  SharedItems<int64_t> item_term;
+  SharedItems<double> item_statistics;
+  // (step 1b, B1) each term's number of members and the sums of their
+  // statistics, kept as items move: an item leaving subtracts its statistics,
+  // one joining adds them (a group emptied has sums exactly 0, a group with
+  // one member exactly its statistics). A full evaluation sums them in item
+  // order; in place they agree with it to rounding, and resum() makes them
+  // exact again once the changes committed since the last summation exceed
+  // the number of items (amortised O(1) per change, the rounding bounded).
+  // resum() needs no parameters: it leaves the groups' values, each computed
+  // from sums with at most that many changes' rounding, until they change.
+  std::vector<uint32_t> group_count;
+  std::vector<double> group_sums;
+  size_t changes_since_sum = 0;
+  void resum();
+  void resum_if_due();
   size_t outside = 0;
   // (T1 stage d) the number of groups with a member, J, kept as items move
   size_t occupied = 0;
   std::vector<uint32_t> pending_items;
   std::vector<char> item_marked;
-  // in-place changes not yet committed: (item, its old term), its old statistics
+  // (C413) scratch for change_in_place and grouped_apply, reused so that a
+  // gibbs try allocates nothing (not copied: contents meaningless between calls)
+  std::vector<uint32_t> scratch_items, scratch_terms, scratch_dirty;
+  std::vector<double> scratch_statistics, scratch_old;
+  // in-place changes not yet committed: (item, its old term), its old
+  // statistics; (B1) each group changed, its old count and sums; the old
+  // counts of items outside, of groups occupied, of changes
   std::vector<std::pair<uint32_t, int64_t>> undo_items;
   std::vector<double> undo_item_statistics;
+  std::vector<std::pair<uint32_t, uint32_t>> undo_groups;
+  std::vector<double> undo_group_sums;
+  size_t undo_outside = 0, undo_occupied = 0, undo_changes = 0;
+  void clear_grouped_undo();
   // (T1 stage b) points entering: an absent item's term is ABSENT; each
   // item's presence, and the count the output was evaluated at
   static const int64_t ABSENT = -2;
-  std::vector<char> item_present;
+  SharedItems<char> item_present;
   size_t entered_count = 0;
   // the items of the points entering or leaving since the output's count,
   // their presence set (none if the count is the same)
@@ -151,7 +219,6 @@ protected:
   // (prepare_in_place) the count brought to the parameters' own
   void entering_update(const Parameters &parameters);
   double labellings_term() const;
-  std::vector<double> statistics_sum; // (work space)
   double grouped_evaluate(const Parameters &parameters);
   double grouped_full(const Parameters &parameters);
   void grouped_apply(const Parameters &parameters, const std::vector<uint32_t> &changed_items,
@@ -160,7 +227,10 @@ protected:
   void grouped_check(const Parameters &parameters);
   double group_value(const Parameters &parameters, uint32_t t);
   double grouped_value() const;
-  void move_item(uint32_t i, int64_t from, int64_t to);
+  // item i from term from to term to, its statistics old before and
+  // statistics after (record: the groups' old state kept for undo, once each)
+  void move_item(uint32_t i, int64_t from, int64_t to, const double* old_statistics,
+                 const double* statistics, bool record);
 
   void make_copy(const PlateLikelihoodEstimatorOutput &another);
 };

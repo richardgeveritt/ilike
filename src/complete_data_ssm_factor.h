@@ -56,6 +56,11 @@ public:
   // particles (ssm(…, particles = N), or the inner file's filter's) at the
   // chain's parameters, by the final weights and the ancestors
   void set_start_particles(size_t particles_in) { this->start_particles = particles_in; }
+  // (C401, C402) a block with no exact gradient is never differenced by
+  // default (the owner, 2026-12-03: no finite differences as an automatic
+  // default); its gradient is refused. true only when the user chooses
+  // differences explicitly (the option's syntax is not decided yet)
+  void set_block_differences(bool allowed) { this->block_differences = allowed; }
   bool has_missing(const Parameters &parameters) const;
   void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const;
 
@@ -78,6 +83,7 @@ protected:
   std::vector<std::string> path_variables;
   mutable bool state_checked = false; // (the inner states are called as the path variables: checked at the first evaluation)
   size_t start_particles = 0; // (B2: 0 when no number is known)
+  bool block_differences = false; // (C402: only when chosen explicitly)
   void check_state(const Parameters &conditioned) const;
 public:
   void check_state_once(const Parameters &conditioned) const { if (!this->state_checked) this->check_state(conditioned); }

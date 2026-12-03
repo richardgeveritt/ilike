@@ -19,7 +19,9 @@ test_that("averaged moves: the refusals", {
   on.exit(unlink(c(f, "averaged_output"), recursive = TRUE), add = TRUE)
   move = "averaged(norm_rw(theta, 0.3), latent = z, points = 3)"
   writeLines(averaged_model(move, T = 10, latent = c("  z[1] ~ norm(theta, 1)", "  for (t in 2:10) z[t] ~ norm(z[t - 1], 1)"))$lines, f)
-  expect_error(ilike::compile(f), "reads z itself", fixed = TRUE)
+  # (C409) a chain z[t] ~ … z[t - 1] is no longer refused: the statements
+  # become the path model and the move MHAAR on the path
+  expect_no_error(suppressMessages(ilike::compile(f)))
   writeLines(averaged_model("averaged(norm_rw(theta, 0.3), latent = z, points = 1)", T = 10)$lines, f)
   expect_error(ilike::compile(f), "a whole number of at least 2", fixed = TRUE)
   writeLines(averaged_model("averaged(norm_rw(z, 0.3), latent = z, points = 3)", T = 10)$lines, f)

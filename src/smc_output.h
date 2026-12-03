@@ -147,6 +147,8 @@ public:
   // The divergent iterations after warm-up, and all iterations after warm-up,
   // over the chains of the last generation (nuts; C212).
   void count_divergences(size_t &divergent, size_t &iterations) const;
+  // (C415) whether the chains stored no point (thin above the iterations run)
+  bool stored_nothing() const;
   
   std::deque<double> times;
   

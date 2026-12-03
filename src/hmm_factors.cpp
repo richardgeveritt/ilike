@@ -66,6 +66,10 @@ void HMMFactors::make_copy(const HMMFactors &another)
     this->transition_kernel.reset();
   
   this->smcfixed_flag = another.smcfixed_flag;
+  this->series = another.series;
+  this->series_given = another.series_given;
+  this->lagged_factors = another.lagged_factors;
+  this->lagged_states = another.lagged_states;
 
   this->likelihood_estimators.resize(0);
   this->likelihood_estimators.reserve(another.likelihood_estimators.size());
@@ -94,11 +98,11 @@ void HMMFactors::set_data(const Index* index, size_t last_index)
   
   if (this->likelihood_estimator_temp_data.size()==0)
   {
-    this->likelihood_estimator_temp_data.push_back(std::make_shared<Data>(rows_of_series(*all_data, indices, last_index)));
+    this->likelihood_estimator_temp_data.push_back(std::make_shared<Data>(rows_of_series(*all_data, indices, last_index, this->series_given ? &this->series : NULL)));
   }
   else
   {
-    this->likelihood_estimator_temp_data[0] = std::make_shared<Data>(rows_of_series(*all_data, indices, last_index));
+    this->likelihood_estimator_temp_data[0] = std::make_shared<Data>(rows_of_series(*all_data, indices, last_index, this->series_given ? &this->series : NULL));
   }
   
   for (auto i=this->likelihood_estimators.begin();
@@ -236,6 +240,17 @@ void HMMFactors::set_outputs_written(bool written)
   for (auto &estimator : this->likelihood_estimators)
     if (estimator != NULL)
       estimator->set_outputs_written(written);
+}
+
+// (C406) the parameters a measurement reading the previous state is
+// evaluated at: the particle's, with the previous state's variables as
+// ilike_previous_<v>
+Parameters HMMFactors::with_previous(const Parameters &current, const Parameters &previous) const
+{
+  Parameters at = current;
+  for (const std::string &v : this->lagged_states)
+    at.overwrite_variable("ilike_previous_" + v, previous[v]);
+  return at;
 }
 
 }

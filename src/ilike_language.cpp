@@ -347,6 +347,13 @@ private:
       this->advance(); this->advance();
       return token;
     }
+    // (C407) R's matrix product
+    if (c == '%' && this->ahead(1) == '*' && this->ahead(2) == '%')
+    {
+      token.text = "%*%";
+      this->advance(); this->advance(); this->advance();
+      return token;
+    }
     static const std::string singles = "()[]{},;=~+-*/^<>:$";
     if (singles.find(c) == std::string::npos)
       this->error(token.line, token.column, std::string("unexpected character '") + c + "'.");
@@ -835,7 +842,8 @@ private:
     return node;
   }
 
-  // expressions, by precedence: + -, * /, : (ranges), unary -, ^, postfix
+  // expressions, by precedence: + -, * /, %*% (C407: R's matrix product, as
+  // in R between * / and :), : (ranges), unary -, ^, postfix
   RecipeValue expression() { return this->additive(); }
 
   RecipeValue binary(const std::string &op, const RecipeValue &left, const RecipeValue &right, const Token &token)
@@ -863,8 +871,20 @@ private:
 
   RecipeValue multiplicative()
   {
-    RecipeValue left = this->range();
+    RecipeValue left = this->special();
     while (this->is_symbol(this->lexer.peek(), "*") || this->is_symbol(this->lexer.peek(), "/"))
+    {
+      Token op = this->lexer.next();
+      this->skip_newlines_inside();
+      left = this->binary(op.text, left, this->special(), op);
+    }
+    return left;
+  }
+
+  RecipeValue special()
+  {
+    RecipeValue left = this->range();
+    while (this->is_symbol(this->lexer.peek(), "%*%"))
     {
       Token op = this->lexer.next();
       this->skip_newlines_inside();
@@ -1007,6 +1027,16 @@ private:
     while (true)
     {
       const Token &token = this->lexer.peek();
+      // (step 2b) x[e, ]: a row of a matrix, the second index empty
+      if ((close == "]") && (output.size() == 1) && this->is_symbol(token, "]"))
+      {
+        Token end = this->lexer.next();
+        RecipeValue empty = RecipeValue::list();
+        empty.push_back(RecipeValue("empty"), "expression");
+        add_position(empty, end);
+        output.push_back(empty);
+        break;
+      }
       if (token.type == TokenType::Identifier && this->is_symbol(this->lexer.peek(1), "=") && ((close == ")") || named))
       {
         Token name = this->lexer.next();

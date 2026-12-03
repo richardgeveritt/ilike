@@ -34,4 +34,12 @@ test_that("MCMC with thin stores every thin-th iteration of the same chain", {
   # thinning does not change the random numbers: iterations 10, 20, ... of the full chain
   expect_equal(thinned$Value, all$Value[seq(10, nrow(all), by = 10)])
   expect_error(ilike::MCMC(recipe, initial_values = list(list(theta = 1)), thin = 0), "positive whole number")
+  # (C415) a thin equal to the number of iterations stores the last one; a larger one stores
+  # nothing, so nothing is written, with a warning saying why
+  on.exit(unlink(c("thin_all", "thin_more"), recursive = TRUE), add = TRUE)
+  ilike::MCMC(recipe, results_name = "thin_all", seed = 3, initial_values = list(list(theta = 1)), thin = nrow(all))
+  expect_equal(ilike::load_mcmc_output("thin_all")$Value, all$Value[nrow(all)])
+  expect_warning(ilike::MCMC(recipe, results_name = "thin_more", seed = 3, initial_values = list(list(theta = 1)), thin = nrow(all) + 1),
+                 paste0("no iteration was stored, so no output was written: thin = ", nrow(all) + 1, " is larger than the number of iterations"), fixed = TRUE)
+  expect_length(list.files("thin_more", recursive = TRUE), 0)
 })

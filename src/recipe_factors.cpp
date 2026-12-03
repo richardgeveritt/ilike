@@ -1085,6 +1085,21 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // (B2) the filter that draws a first path for a chain started without one
               if (ssm_parameters.contains("particles") && !ssm_parameters["particles"].is_null())
                 ssm_factor->set_start_particles(size_t(ssm_parameters["particles"].as_double()));
+              // (C401) Route B: the data read by the time's row, and no
+              // finite differences for a block without a generated gradient
+              if (ssm_parameters.contains("series"))
+                inner_pf->set_series((ssm_parameters["series"].is_null() || ssm_parameters["series"].is_list()) ? std::vector<std::string>() : ssm_parameters["series"].as_strings());
+              // (C406) measurements reading the previous state: their
+              // factors of the inner model (1-based) and the state variables
+              if (ssm_parameters.contains("lagged") && !ssm_parameters["lagged"].is_null())
+              {
+                std::vector<size_t> lagged;
+                for (double f : ssm_parameters["lagged"].as_doubles())
+                  lagged.push_back(size_t(f) - 1);
+                inner_pf->set_lagged(lagged, ssm_parameters["lagged_states"].as_strings());
+              }
+              if (ssm_parameters.contains("block_differences"))
+                ssm_factor->set_block_differences(ssm_parameters["block_differences"].as_bool());
               new_likelihood_estimator = new ExactLikelihoodEstimator(
                   rng_in, seed_in, data_in, ssm_factor, factor_is_fixed_in_smc);
             } else if (iequals(llhd_type, "is")) {

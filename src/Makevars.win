@@ -8,8 +8,9 @@ PKG_CPPFLAGS += -I../inst/include/
 PKG_CPPFLAGS += -DBOOST_DISABLE_ASSERTS
 PKG_CPPFLAGS += -DHIGHFIVE_USE_EIGEN=0
 PKG_CPPFLAGS += -DHIGHFIVE_USE_BOOST=0
-PKG_CPPFLAGS += $(shell pkg-config --cflags hdf5 2>/dev/null || echo -I/mingw64/include)
-PKG_LIBS += $(shell pkg-config --libs hdf5 2>/dev/null || echo "-L/mingw64/lib -lhdf5")
+# HDF5 from Rtools' toolchain (static: --static adds the libraries it needs)
+PKG_CPPFLAGS += $(shell pkg-config --cflags hdf5 2>/dev/null)
+PKG_LIBS += $(shell pkg-config --static --libs hdf5 2>/dev/null || echo "-lhdf5 -lsz -laec -lz")
 # override needed because R passes these as command-line args to make
 override CXXFLAGS += -Wno-pedantic
 override CXX14FLAGS += -Wno-pedantic

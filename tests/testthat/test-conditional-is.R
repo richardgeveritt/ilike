@@ -25,7 +25,7 @@ test_that("conditional_is: the refusals", {
   # (B4b) u's distribution reading u (an AR(1) latent): by = block only
   ar = function(move) { x = cis_model(move, T = 3); x[grepl("u\\[t\\] ~ norm\\(theta", x)] = "  u[1] ~ norm(theta, 1)\n  for (t in 2:3) u[t] ~ norm(0.6 * u[t - 1], 1)"; x }
   refused(ar("conditional_is(u, points = 5, by = element)"), "the distribution of u reads u itself")
-  refused(ar("averaged(norm_rw(theta, 0.5), latent = u, points = 5)"), "the distribution of u reads u itself")
+  # (C409) averaged(…, latent = u) on this chain takes the path route instead: test-averaged-mcmc.R
   # by = element with a data term reading two elements of u
   writeLines(cis_model("conditional_is(u, points = 5, by = element)", T = 3, iterations = 5,
                        data = "  for (t in 1:2) y[t] ~ norm(u[t] + u[t + 1], 1)"), f)

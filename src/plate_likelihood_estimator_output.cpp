@@ -88,42 +88,122 @@ void PlateLikelihoodEstimatorOutput::make_copy(const PlateLikelihoodEstimatorOut
   this->marked.assign(another.marked.size(), 0);
   this->item_term = another.item_term;
   this->item_statistics = another.item_statistics;
-  this->members = another.members;
+  this->group_count = another.group_count;
+  this->group_sums = another.group_sums;
+  this->changes_since_sum = another.changes_since_sum;
   this->outside = another.outside;
   this->occupied = another.occupied;
   this->pending_items = another.pending_items;
-  this->item_marked.assign(another.item_marked.size(), 0);
+  // (sized when first used, by carry_over_from: not copied, step 1b)
+  this->item_marked.clear();
   this->undo_items = another.undo_items;
   this->undo_item_statistics = another.undo_item_statistics;
+  this->undo_groups = another.undo_groups;
+  this->undo_group_sums = another.undo_group_sums;
+  this->undo_outside = another.undo_outside;
+  this->undo_occupied = another.undo_occupied;
+  this->undo_changes = another.undo_changes;
   this->item_present = another.item_present;
   this->entered_count = another.entered_count;
 }
 
 // --- (C391) grouped plates ----------------------------------------------------
 
-void PlateLikelihoodEstimatorOutput::move_item(uint32_t i, int64_t from, int64_t to)
+void PlateLikelihoodEstimatorOutput::move_item(uint32_t i, int64_t from, int64_t to, const double* old_statistics,
+                                               const double* statistics, bool record)
 {
-  if (from == to)
+  const size_t S = this->plate->number_of_statistics;
+  if ((from == to) && ((from < 0) || std::equal(statistics, statistics + S, old_statistics)))
     return;
+  // the group's count and sums before this change, once per group (grouped_apply
+  // marks a group after its first item moves)
+  auto keep = [&](int64_t t) {
+    if (record && !this->marked[size_t(t)])
+    {
+      this->undo_groups.push_back(std::make_pair(uint32_t(t), this->group_count[size_t(t)]));
+      const double* sums = &this->group_sums[size_t(t)*S];
+      this->undo_group_sums.insert(this->undo_group_sums.end(), sums, sums + S);
+    }
+  };
+  ++this->changes_since_sum;
+  if (from == to)
+  {
+    // the same group, the item's statistics changed
+    keep(from);
+    double* sums = &this->group_sums[size_t(from)*S];
+    if (this->group_count[size_t(from)] == 1)
+      std::copy(statistics, statistics + S, sums);
+    else
+      for (size_t k = 0; k < S; ++k)
+        sums[k] = (sums[k] - old_statistics[k]) + statistics[k];
+    return;
+  }
   if (from == -1)
     --this->outside;
   else if (from >= 0)
   {
-    std::vector<uint32_t> &list = this->members[size_t(from)];
-    list.erase(std::lower_bound(list.begin(), list.end(), i));
-    if (list.empty())
+    keep(from);
+    double* sums = &this->group_sums[size_t(from)*S];
+    if (--this->group_count[size_t(from)] == 0)
+    {
+      std::fill(sums, sums + S, 0.0);
       --this->occupied;
+    }
+    else
+      for (size_t k = 0; k < S; ++k)
+        sums[k] -= old_statistics[k];
   }
   if (to == -1)
     ++this->outside;
   else if (to >= 0)
   {
-    std::vector<uint32_t> &list = this->members[size_t(to)];
-    if (list.empty())
+    keep(to);
+    double* sums = &this->group_sums[size_t(to)*S];
+    if (this->group_count[size_t(to)]++ == 0)
+    {
+      std::copy(statistics, statistics + S, sums);
       ++this->occupied;
-    list.insert(std::lower_bound(list.begin(), list.end(), i), i);
+    }
+    else
+      for (size_t k = 0; k < S; ++k)
+        sums[k] += statistics[k];
   }
-  this->item_term[i] = to;
+  *this->item_term.set(i) = to;
+}
+
+// the groups' counts and sums afresh from the items, in item order (as a full
+// evaluation sums them)
+void PlateLikelihoodEstimatorOutput::resum()
+{
+  const size_t S = this->plate->number_of_statistics, n_items = this->item_term.size();
+  std::fill(this->group_count.begin(), this->group_count.end(), 0);
+  std::fill(this->group_sums.begin(), this->group_sums.end(), 0.0);
+  for (size_t i = 0; i < n_items; ++i)
+  {
+    const int64_t t = *this->item_term.get(i);
+    if (t < 0)
+      continue;
+    ++this->group_count[size_t(t)];
+    double* sums = &this->group_sums[size_t(t)*S];
+    const double* statistics = this->item_statistics.get(i);
+    for (size_t k = 0; k < S; ++k)
+      sums[k] += statistics[k];
+  }
+  this->changes_since_sum = 0;
+}
+
+void PlateLikelihoodEstimatorOutput::resum_if_due()
+{
+  if (this->changes_since_sum > this->item_term.size())
+    this->resum();
+}
+
+void PlateLikelihoodEstimatorOutput::clear_grouped_undo()
+{
+  this->undo_items.clear();
+  this->undo_item_statistics.clear();
+  this->undo_groups.clear();
+  this->undo_group_sums.clear();
 }
 
 double PlateLikelihoodEstimatorOutput::group_value(const Parameters &parameters, uint32_t t)
@@ -134,15 +214,7 @@ double PlateLikelihoodEstimatorOutput::group_value(const Parameters &parameters,
     const double counts[2] = {double(this->occupied), double(this->plate->label_terms.size())};
     return this->plate->group(parameters, t, counts);
   }
-  const size_t S = this->plate->number_of_statistics;
-  this->statistics_sum.assign(S, 0.0);
-  for (uint32_t i : this->members[t])
-  {
-    const double* statistics = &this->item_statistics[size_t(i)*S];
-    for (size_t k = 0; k < S; ++k)
-      this->statistics_sum[k] += statistics[k];
-  }
-  return this->plate->group(parameters, t, this->statistics_sum.data());
+  return this->plate->group(parameters, t, &this->group_sums[size_t(t)*this->plate->number_of_statistics]);
 }
 
 double PlateLikelihoodEstimatorOutput::grouped_value() const
@@ -179,7 +251,7 @@ std::vector<uint32_t> PlateLikelihoodEstimatorOutput::entering_changes(const Par
       continue;
     for (uint32_t i : found->second)
     {
-      this->item_present[i] = present;
+      *this->item_present.set(i) = present;
       changed.push_back(i);
     }
   }
@@ -201,16 +273,18 @@ double PlateLikelihoodEstimatorOutput::grouped_full(const Parameters &parameters
 {
   PlateLikelihoodEstimator* p = this->plate;
   const size_t n = p->number_of_terms(), n_items = p->number_of_items(), S = p->number_of_statistics;
-  this->item_term.assign(n_items, -1);
-  this->item_statistics.assign(n_items*S, 0.0);
-  this->members.assign(n, std::vector<uint32_t>());
+  this->item_term.assign(n_items, 1, -1);
+  this->item_statistics.assign(n_items, S, 0.0);
+  this->group_count.assign(n, 0);
+  this->group_sums.assign(n*S, 0.0);
+  this->changes_since_sum = 0;
   this->outside = 0;
   this->occupied = 0;
   // (T1 stage b) points entering: an item is present if it reads no listed
   // element or one at a position below the count
   if (p->entering)
   {
-    this->item_present.assign(n_items, 1);
+    this->item_present.assign(n_items, 1, 1);
     this->entered_count = p->entering_count(parameters);
     const std::vector<uint64_t> keys = p->entering_keys(parameters);
     for (size_t k = this->entered_count; k < keys.size(); ++k)
@@ -218,22 +292,25 @@ double PlateLikelihoodEstimatorOutput::grouped_full(const Parameters &parameters
       auto found = p->item_element_readers[p->entering_v].find(keys[k]);
       if (found != p->item_element_readers[p->entering_v].end())
         for (uint32_t i : found->second)
-          this->item_present[i] = 0;
+          *this->item_present.set(i) = 0;
     }
   }
   for (size_t i = 0; i < n_items; ++i)
   {
     double label;
-    p->item(parameters, i, label, &this->item_statistics[i*S]);
-    int64_t t = (p->entering && !this->item_present[i]) ? ABSENT : p->term_of_label(label);
-    this->item_term[i] = t;
+    p->item(parameters, i, label, this->item_statistics.set(i));
+    int64_t t = (p->entering && !*this->item_present.get(i)) ? ABSENT : p->term_of_label(label);
+    *this->item_term.set(i) = t;
     if (t == -1)
       ++this->outside;
     else if (t >= 0)
     {
-      if (this->members[size_t(t)].empty())
+      if (this->group_count[size_t(t)]++ == 0)
         ++this->occupied;
-      this->members[size_t(t)].push_back(uint32_t(i));
+      double* sums = &this->group_sums[size_t(t)*S];
+      const double* statistics = this->item_statistics.get(i);
+      for (size_t k = 0; k < S; ++k)
+        sums[k] += statistics[k];
     }
   }
   this->size_tree(n);
@@ -250,7 +327,9 @@ void PlateLikelihoodEstimatorOutput::grouped_apply(const Parameters &parameters,
   const size_t n = p->number_of_terms(), S = p->number_of_statistics;
   if (this->marked.size() != n)
     this->marked.assign(n, 0);
-  std::vector<uint32_t> dirty;
+  // (C413) the output's scratch, reused: no allocation once sized
+  std::vector<uint32_t> &dirty = this->scratch_dirty;
+  dirty.clear();
   auto mark = [&](int64_t t) {
     if ((t >= 0) && !this->marked[size_t(t)])
     {
@@ -258,22 +337,31 @@ void PlateLikelihoodEstimatorOutput::grouped_apply(const Parameters &parameters,
       dirty.push_back(uint32_t(t));
     }
   };
-  std::vector<double> statistics(S);
+  std::vector<double> &statistics = this->scratch_statistics, &old = this->scratch_old;
+  statistics.resize(S);
+  old.resize(S);
   const size_t occupied_before = this->occupied;
+  if (record)
+  {
+    this->undo_outside = this->outside;
+    this->undo_occupied = this->occupied;
+    this->undo_changes = this->changes_since_sum;
+  }
   for (uint32_t i : changed_items)
   {
     double label;
     p->item(parameters, i, label, statistics.data());
-    const int64_t from = this->item_term[i];
-    const int64_t to = (p->entering && !this->item_present[i]) ? ABSENT : p->term_of_label(label);
-    double* kept = &this->item_statistics[size_t(i)*S];
+    const int64_t from = *this->item_term.get(i);
+    const int64_t to = (p->entering && !*this->item_present.get(i)) ? ABSENT : p->term_of_label(label);
+    double* kept = this->item_statistics.set(i);
     if (record)
     {
       this->undo_items.push_back(std::make_pair(i, from));
       this->undo_item_statistics.insert(this->undo_item_statistics.end(), kept, kept + S);
     }
+    std::copy(kept, kept + S, old.begin());
     std::copy(statistics.begin(), statistics.end(), kept);
-    this->move_item(i, from, to);
+    this->move_item(i, from, to, old.data(), statistics.data(), record);
     mark(from);
     mark(to);
   }
@@ -294,24 +382,39 @@ void PlateLikelihoodEstimatorOutput::grouped_apply(const Parameters &parameters,
   else
     for (uint32_t t : dirty)
       this->update_tree(t);
+  // (no change to undo: the sums may be made exact again)
+  if (!record)
+    this->resum_if_due();
 }
 
 void PlateLikelihoodEstimatorOutput::grouped_undo()
 {
   const size_t S = this->plate->number_of_statistics;
+  // (B1) everything as it was, exactly: the items' groups and statistics, the
+  // groups' counts and sums, the counts and the terms' values
   for (size_t k = this->undo_items.size(); k-- > 0;)
   {
     const uint32_t i = this->undo_items[k].first;
-    this->move_item(i, this->item_term[i], this->undo_items[k].second);
+    if (*this->item_term.get(i) != this->undo_items[k].second)
+      *this->item_term.set(i) = this->undo_items[k].second;
     std::copy(this->undo_item_statistics.begin() + k*S, this->undo_item_statistics.begin() + (k + 1)*S,
-              this->item_statistics.begin() + size_t(i)*S);
+              this->item_statistics.set(i));
   }
+  for (size_t k = this->undo_groups.size(); k-- > 0;)
+  {
+    const uint32_t t = this->undo_groups[k].first;
+    this->group_count[t] = this->undo_groups[k].second;
+    std::copy(this->undo_group_sums.begin() + k*S, this->undo_group_sums.begin() + (k + 1)*S,
+              this->group_sums.begin() + size_t(t)*S);
+  }
+  this->outside = this->undo_outside;
+  this->occupied = this->undo_occupied;
+  this->changes_since_sum = this->undo_changes;
   for (auto i = this->undo.rbegin(); i != this->undo.rend(); ++i)
     this->tree[this->leaves + i->first] = i->second;
   for (const auto &changed : this->undo)
     this->update_tree(changed.first);
-  this->undo_items.clear();
-  this->undo_item_statistics.clear();
+  this->clear_grouped_undo();
 }
 
 // check_factor_index: every item's group and every group's value as computed afresh
@@ -321,13 +424,15 @@ void PlateLikelihoodEstimatorOutput::grouped_check(const Parameters &parameters)
   PlateLikelihoodEstimatorOutput fresh(*this);
   fresh.grouped_full(parameters);
   for (size_t i = 0; i < this->item_term.size(); ++i)
-    if (fresh.item_term[i] != this->item_term[i])
+    if (*fresh.item_term.get(i) != *this->item_term.get(i))
       Rcpp::stop("check_factor_index: item " + std::to_string(i + 1) + " of the factor " + p->name +
                  " changed its group although none of the parameters it was listed as reading changed (its list of dependencies is wrong).");
+  // (B1) the groups' sums, kept as items move, agree with a full evaluation's
+  // to rounding: a wrong list of dependencies changes a value by far more
   for (size_t t = 0; t < p->number_of_terms(); ++t)
   {
     double a = fresh.tree[fresh.leaves + t], b = this->tree[this->leaves + t];
-    if ((a != b) && !(std::isnan(a) && std::isnan(b)))
+    if ((a != b) && !(std::isnan(a) && std::isnan(b)) && !(std::abs(a - b) <= 1e-9*(1.0 + std::abs(a))))
       Rcpp::stop("check_factor_index: group " + std::to_string(t + 1) + " of the factor " + p->name +
                  " changed although none of the parameters it was listed as reading changed (its list of dependencies is wrong).");
   }
@@ -337,8 +442,7 @@ double PlateLikelihoodEstimatorOutput::grouped_evaluate(const Parameters &parame
 {
   PlateLikelihoodEstimator* p = this->plate;
   this->undo.clear();
-  this->undo_items.clear();
-  this->undo_item_statistics.clear();
+  this->clear_grouped_undo();
   this->undo_pending = false;
   double value;
   if (this->partial && this->terms_valid && (this->terms_version == p->structure_version) &&
@@ -713,17 +817,19 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
   if (p->grouped)
   {
     // (C391) the items and the groups reading the element
-    this->undo_items.clear();
-    this->undo_item_statistics.clear();
-    std::vector<uint32_t> changed_items, changed_terms;
+    this->clear_grouped_undo();
+    // (C413) the output's scratch, reused: no allocation once sized
+    std::vector<uint32_t> &changed_items = this->scratch_items, &changed_terms = this->scratch_terms;
+    changed_items.clear();
+    changed_terms.clear();
     const uint64_t key = (uint64_t(row) << 32) | uint64_t(column);
     auto found_item = p->item_element_readers[v].find(key);
     if (found_item != p->item_element_readers[v].end())
-      changed_items = found_item->second;
+      changed_items.assign(found_item->second.begin(), found_item->second.end());
     changed_items.insert(changed_items.end(), p->item_whole_readers[v].begin(), p->item_whole_readers[v].end());
     auto found_term = p->element_readers[v].find(key);
     if (found_term != p->element_readers[v].end())
-      changed_terms = found_term->second;
+      changed_terms.assign(found_term->second.begin(), found_term->second.end());
     changed_terms.insert(changed_terms.end(), p->whole_readers[v].begin(), p->whole_readers[v].end());
     if (!p->item_whole_readers[v].empty() && (found_item != p->item_element_readers[v].end()))
     {
@@ -818,8 +924,9 @@ void PlateLikelihoodEstimatorOutput::prepare_in_place(const Parameters &paramete
 
 void PlateLikelihoodEstimatorOutput::commit_in_place()
 {
-  this->undo_items.clear();
-  this->undo_item_statistics.clear();
+  this->clear_grouped_undo();
+  if (this->plate->grouped)
+    this->resum_if_due();
   this->undo.clear();
   this->undo_pending = false;
 }
@@ -905,8 +1012,12 @@ void PlateLikelihoodEstimatorOutput::carry_over_from(const LikelihoodEstimatorOu
       if (p->grouped)
         mark_items(p->item_whole_readers[v]);
     }
-    // most terms (or items) change: evaluate them all
-    return (2*this->pending.size() > n) || (p->grouped && (2*this->pending_items.size() > n_items));
+    // most terms change: evaluate them all. (C411) For a grouped plate only
+    // most items: its terms are the groups, recomputed from the kept sums
+    // whatever their number (O(K)), while a full evaluation reads every item
+    // (O(n)); a change of what only the groups read (a Dirichlet's
+    // concentrations, a prior's hyperparameters) changes every term and no item
+    return p->grouped ? (2*this->pending_items.size() > n_items) : (2*this->pending.size() > n);
   };
   bool all = false;
   if (changed != NULL)
@@ -946,7 +1057,9 @@ void PlateLikelihoodEstimatorOutput::carry_over_from(const LikelihoodEstimatorOu
   {
     this->item_term = source->item_term;
     this->item_statistics = source->item_statistics;
-    this->members = source->members;
+    this->group_count = source->group_count;
+    this->group_sums = source->group_sums;
+    this->changes_since_sum = source->changes_since_sum;
     this->outside = source->outside;
     this->occupied = source->occupied;
     this->item_present = source->item_present;

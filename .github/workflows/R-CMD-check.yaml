@@ -62,29 +62,20 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install -y libhdf5-dev
 
-      - name: Install system deps (Windows)
+      # Windows: HDF5 comes with Rtools (its toolchain has the static library
+      # and a pkg-config file, as CRAN's Windows builds use), so nothing is
+      # installed; src/Makevars.win asks pkg-config for the flags. This step
+      # only reports what pkg-config finds, for the log.
+      - name: Report HDF5 in Rtools (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        continue-on-error: true
         run: |
-          # Locate Rtools: try env var first, then search C:\ for rtools* directories
-          $rtools = ($env:RTOOLS44_HOME -replace '\\$', '')
-          if (-not $rtools -or -not (Test-Path "$rtools\usr\bin\pacman.exe")) {
-            $rtools = Get-ChildItem C:\ -Directory -Filter "rtools*" -ErrorAction SilentlyContinue |
-              Where-Object { Test-Path "$($_.FullName)\usr\bin\pacman.exe" } |
-              Select-Object -First 1 -ExpandProperty FullName
-          }
-          if (-not $rtools) { throw "Could not locate Rtools installation" }
-          Write-Host "Rtools found at: $rtools"
-          & "$rtools\usr\bin\pacman.exe" --noconfirm -Sy mingw-w64-x86_64-hdf5
-          # Verify install
-          Write-Host "HDF5 headers:"
-          Get-ChildItem "$rtools\mingw64\include" -Filter "hdf5.h" -ErrorAction SilentlyContinue
-          Write-Host "HDF5 libs:"
-          Get-ChildItem "$rtools\mingw64\lib" -Filter "*hdf5*" -ErrorAction SilentlyContinue
-          Write-Host "HDF5 DLLs:"
-          Get-ChildItem "$rtools\mingw64\bin" -Filter "*hdf5*" -ErrorAction SilentlyContinue
-          # Add mingw64/bin to PATH so HDF5 DLLs are found at runtime
-          "$rtools\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $rtools = ($env:RTOOLS45_HOME -replace '\\$', '')
+          if (-not $rtools) { $rtools = ($env:RTOOLS44_HOME -replace '\\$', '') }
+          Write-Host "Rtools: $rtools"
+          $env:PATH = "$rtools\x86_64-w64-mingw32.static.posix\bin;$rtools\usr\bin;$env:PATH"
+          & "$rtools\usr\bin\pkg-config.exe" --cflags --static --libs hdf5
 
       - name: Get ilike compile-cache path
         id: cache-path

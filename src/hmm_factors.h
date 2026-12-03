@@ -1,6 +1,7 @@
 #ifndef HMMFACTORS_H
 #define HMMFACTORS_H
 
+#include <set>
 #include <RcppArmadillo.h>
 #include <memory>
 using namespace Rcpp;
@@ -35,6 +36,22 @@ public:
   Factors* duplicate() const;
   
   void set_data(const Index* index, size_t last_index);
+
+  // (C401) the data read by the time's row, when the model names them
+  // (Route B); otherwise the rule by the number of rows (rows_of_series)
+  void set_series(const std::vector<std::string> &series_in) { this->series = std::set<std::string>(series_in.begin(), series_in.end()); this->series_given = true; }
+
+  // (C406, dev/algorithms/conditional-smc.md (3) item 4) measurements reading
+  // the previous state, g_t(y_t | x_t, x_{t-1}): these factors are evaluated
+  // with the state variables of the particle's ancestor added under the
+  // names ilike_previous_<v>; with no previous state (the first time) their
+  // term is zero
+  void set_lagged(const std::vector<size_t> &factors_in, const std::vector<std::string> &states_in)
+  { this->lagged_factors = std::set<size_t>(factors_in.begin(), factors_in.end()); this->lagged_states = states_in; }
+  bool is_lagged(size_t factor) const { return this->lagged_factors.count(factor) > 0; }
+  bool has_lagged() const { return !this->lagged_factors.empty(); }
+  const std::set<size_t>& get_lagged_factors() const { return this->lagged_factors; }
+  Parameters with_previous(const Parameters &current, const Parameters &previous) const;
   
   FactorVariables* simulate_factor_variables(const Parameters &simulated_parameters) const;
   FactorVariables* subsample_simulate_factor_variables(const Parameters &simulated_parameters) const;
@@ -82,6 +99,11 @@ protected:
   // stored here
   // data temporarily used in a likelihood estimator
   std::vector< std::shared_ptr<Data> > likelihood_estimator_temp_data;
+
+  std::set<std::string> series;
+  bool series_given = false;
+  std::set<size_t> lagged_factors;        // (C406)
+  std::vector<std::string> lagged_states; // (C406)
   
   void make_copy(const HMMFactors &another);
   

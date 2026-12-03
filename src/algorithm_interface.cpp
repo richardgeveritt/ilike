@@ -204,6 +204,23 @@ static void warn_if_parallel_refused(const SMC *alg) {
 // (the Hamiltonian error passed 1000), typically where the target curves
 // sharply: the chain may not explore that region, so the estimates may be
 // biased even though each transition is valid.
+// (C415) MCMC(…, thin) larger than the number of iterations the run made
+// stores nothing: write nothing, and say why (a termination need not know its
+// number of iterations in advance, so this is found after the run)
+static void write_mcmc_output(SMCOutput *output, const RecipeValue &model, const std::string &results_name)
+{
+  if (strcmp(results_name.c_str(), "") == 0)
+    return;
+  if (output->stored_nothing())
+  {
+    const std::string thin = model.contains("mcmc_thin") ? std::to_string((model["mcmc_thin"]).as_size_t()) : std::string("1");
+    Rcpp::warning("MCMC: no iteration was stored, so no output was written: thin = " + thin + " is larger than the number of "
+                  "iterations the run made (every thin-th iteration is stored). Use a smaller thin, or run for longer.");
+    return;
+  }
+  output->write(results_name.c_str());
+}
+
 static void warn_if_divergent(const SMCOutput *output) {
   size_t divergent = 0, iterations = 0;
   output->count_divergences(divergent, iterations);
@@ -415,8 +432,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   warn_if_parallel_refused(alg);
   warn_if_divergent(output);
 
-  if (strcmp(results_name_in.c_str(), "") != 0)
-    output->write(results_name_in.c_str());
+  write_mcmc_output(output, model, results_name_in);
 
   delete full_index; // MCMC moves keep their own copies of it
 }
@@ -523,8 +539,7 @@ void do_mcmc_with_fixed_params(
   warn_if_parallel_refused(alg);
   warn_if_divergent(output);
 
-  if (strcmp(results_name_in.c_str(), "") != 0)
-    output->write(results_name_in.c_str());
+  write_mcmc_output(output, model, results_name_in);
 
   delete full_index; // MCMC moves keep their own copies of it
 }

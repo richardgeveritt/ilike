@@ -67,7 +67,7 @@ MCMC(
 
 \item{check_factor_index}{(optional) If TRUE, after every accepted MCMC move that has a factor index, re-evaluate the exact factors that were left out of the move (neither in its factor index nor its cut factor index) and stop if any changed value, i.e. did not cancel in the acceptance ratio. Slower; for checking a model file. Default FALSE.}
 
-\item{thin}{(optional) Store every thin-th iteration of each chain (default 1: every iteration). There is no burn-in option: discard iterations when analysing the output.}
+\item{thin}{(optional) Store every thin-th iteration of each chain (default 1: every iteration). If thin is larger than the number of iterations the run makes, nothing is stored, so no output is written (with a warning). There is no burn-in option: discard iterations when analysing the output.}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
 }

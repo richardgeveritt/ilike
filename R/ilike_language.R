@@ -238,6 +238,8 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
                  # (log densities written as templates on the number type,
                  # for gradient = autodiff: dev/plan.md 3.10 stage 2)
                  if (grepl("ParametersT", lowered$user_code, fixed = TRUE)) '#include <ilike_autodiff.h>' else character(0),
+                 # (the closed forms' families, C390 and step 2a)
+                 if (grepl("ilike::conjugate_", lowered$generated_code, fixed = TRUE)) '#include <ilike_conjugate.h>' else character(0),
                  'using namespace ilike;',
                  '',
                  lowered$user_code,

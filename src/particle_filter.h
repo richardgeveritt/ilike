@@ -134,6 +134,10 @@ public:
   bool has_backward_density() const;
   void set_generation_context(size_t g);
   double log_backward_density(const Particle &next, const Particle &current) const;
+  // (C406) the measurements reading the previous state (factors of the
+  // inner model, 0-based) and the state variables they read as ilike_previous_<v>
+  void set_lagged(const std::vector<size_t> &factors, const std::vector<std::string> &states);
+  double log_lagged_density(const Particle &next, const Particle &current) const;
   double complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states);
   // (C375, dev/algorithms/conditional-smc.md E (b)) its gradient in a
   // parameter, block by block: the state's prior at the first time, each
@@ -147,6 +151,9 @@ public:
   std::vector<std::string> complete_data_differenced_blocks(const std::string &variable, const Parameters &conditioned_on_parameters);
   void set_prior_factors(const std::vector<size_t> &prior_factors_in) { this->prior_factors = prior_factors_in; }
   size_t number_of_times() const { return this->last_index - this->first_index + 1; }
+
+  // (C401) the data its measurements read by the time's row (Route B names them)
+  void set_series(const std::vector<std::string> &series);
   // (U8, MHAAR-RB for SSM) the terms of the complete-data density at the
   // parameters `at` on a stored run's points: state[t](i) = the measurement
   // factors' log density at point i of time t (with the prior factors' at the
