@@ -71,6 +71,7 @@ void MCMC::operator=(const MCMC &another)
 void MCMC::make_copy(const MCMC &another)
 {
   this->thin = another.thin;
+  this->burn_in = another.burn_in;
   this->store_iterations = another.store_iterations;
   if (another.termination!=NULL)
     this->termination.reset(another.termination->duplicate());
@@ -201,6 +202,7 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
                             Particle &scratch) const
 {
   mcmc_output->set_thin(this->thin);
+  mcmc_output->set_burn_in(this->burn_in);
   bool adapting = this->adapts();
   if (adapting)
     mcmc_output->start_recording_adaptation();

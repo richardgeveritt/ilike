@@ -888,13 +888,18 @@ void SMCOutput::write_to_file(const std::string &dir_name,
     this->estimator->h5_file_path = directory_name + "/output.h5";
     this->estimator->h5_file = h5_open_or_create(this->estimator->h5_file_path);
     
-    // Store variable names/sizes as root attributes (constant across all iterations)
+    // Store variable names/sizes as root attributes (constant across all
+    // iterations): every variable, or those chosen with store (IF4, C421)
     auto root = this->estimator->h5_file->getGroup("/");
-    h5_set_str_attr(root, "variable_names", this->estimator->vector_variables);
-    std::vector<size_t> vsizes(this->estimator->vector_variable_sizes.begin(),
-                               this->estimator->vector_variable_sizes.end());
+    std::vector<std::string> written;
+    std::vector<size_t> vsizes;
+    this->estimator->written_variables(written, vsizes);
+    h5_set_str_attr(root, "variable_names", written);
     h5_set_sizet_attr(root, "variable_sizes", vsizes);
   }
+  std::vector<std::string> written_names;
+  std::vector<size_t> written_sizes;
+  this->estimator->written_variables(written_names, written_sizes);
   
   HighFive::File &hf = *this->estimator->h5_file;
   
@@ -954,7 +959,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
       {
         size_t total_rows = size_t(arma::accu(ol));
         size_t ncols = 0;
-        for (auto s : this->estimator->vector_variable_sizes)
+        for (auto s : written_sizes)
           ncols += s;
         if (total_rows > 0 && ncols > 0)
         {
@@ -963,7 +968,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
           size_t column_offset = 0;
           if (this->all_particles[deque_index].is_flat())
           {
-            this->all_particles[deque_index].flat_points.fill_transposed(this->estimator->vector_variables,
+            this->all_particles[deque_index].flat_points.fill_transposed(written_names,
                                                                          combined_transposed,
                                                                          0);
             column_offset = total_rows;
@@ -973,7 +978,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
             size_t remaining = total_rows - column_offset;
             if (size_t(p->length()) > remaining)
               Rcpp::stop("SMCOutput::write_to_file: a particle's points do not match the expected output size.");
-            column_offset += p->fill_vector_points_transposed(this->estimator->vector_variables,
+            column_offset += p->fill_vector_points_transposed(written_names,
                                                               combined_transposed,
                                                               column_offset);
           }

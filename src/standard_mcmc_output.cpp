@@ -97,6 +97,7 @@ void StandardMCMCOutput::make_copy(const StandardMCMCOutput &another)
   this->storage_decided = another.storage_decided;
   this->rich_storage = another.rich_storage;
   this->thin = another.thin;
+  this->burn_in = another.burn_in;
   this->number_of_iterations_seen = another.number_of_iterations_seen;
   this->records_adaptation = another.records_adaptation;
   this->adaptation_columns = another.adaptation_columns;
@@ -116,7 +117,12 @@ void StandardMCMCOutput::push_back(const Particle &particle_in)
 void StandardMCMCOutput::record(const Particle &particle_in)
 {
   this->number_of_iterations_seen = this->number_of_iterations_seen + 1;
-  if ((this->thin > 1) && ((this->number_of_iterations_seen % this->thin) != 0))
+  // (IF3, C420) the burn-in is not stored; then every thin-th iteration after it
+  if (this->number_of_iterations_seen <= this->burn_in)
+  {
+      return;
+  }
+  if ((this->thin > 1) && (((this->number_of_iterations_seen - this->burn_in) % this->thin) != 0))
   {
       return;
   }
@@ -145,8 +151,8 @@ void StandardMCMCOutput::record(const Particle &particle_in)
       this->store.set_number_of_extra_columns(number_of_values);
       this->compact_scratch.assign(number_of_values, 0.0);
       size_t known = (this->termination!=NULL) ? this->termination->get_known_number_of_iterations() : 0;
-      if (known > 0)
-        this->store.reserve_after_first(known/this->thin + 1);
+      if (known > this->burn_in)
+        this->store.reserve_after_first((known - this->burn_in)/this->thin + 1);
     }
     // (dev/plan.md 3.22 U9 R2) signed pseudo-marginal: each stored point's sign
     this->signs_recorded = (particle_in.factor_variables!=NULL) && particle_in.factor_variables->may_be_negative();
@@ -176,6 +182,11 @@ void StandardMCMCOutput::record(const Particle &particle_in)
 void StandardMCMCOutput::set_current(Particle &&particle_in)
 {
   this->current = std::move(particle_in);
+}
+
+void StandardMCMCOutput::set_burn_in(size_t burn_in_in)
+{
+  this->burn_in = burn_in_in;
 }
 
 void StandardMCMCOutput::set_thin(size_t thin_in)

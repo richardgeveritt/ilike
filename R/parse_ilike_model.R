@@ -1546,6 +1546,18 @@ determine_block_type = function(split_block_name,blocks,line_counter,block_type,
                 method_number))
   }
 
+  # (IF5 (a), 2026-12-03) blocks that no algorithm reads: potential functions
+  # and user-written proposal and EnK transforms are parsed here but nothing in
+  # the engine uses them, so a file with them ran as if they were absent;
+  # refused instead
+  unused_types = c(potential_function_types, enk_transform_types,
+                   grep("_(transform|inverse_transform|transform_jacobian_matrix)$",
+                        c(mh_proposal_types, unadjusted_proposal_types, imh_proposal_types, m_proposal_types), value = TRUE))
+  if (block_name %in% unused_types)
+    stop(paste("Block ", block_name, ", line number ", line_counter, ": potential functions and user-written proposal or EnK ",
+               "transforms are not used by any algorithm (they would be ignored), so they are refused. Built-in transforms are ",
+               "available in the ilike language (transform = auto, log(x), logit(x), ...).", sep = ""), call. = FALSE)
+
   # distinguish between factor, data, etc
   if (block_name %in% factor_function_types)
   {

@@ -119,3 +119,34 @@ test_that("filters on an inner model: data other than the series are passed whol
             c("  move m = metropolis(norm_rw(a, 0.3))", "  move c = conditional_smc(x, particles = 5, path = backward)"))
   expect_true(all(is.finite(o$Value)))
 })
+
+# (IF2, C419) an imported file runs with its own constants: its defaults,
+# overridden from the outer run by the import's name; a constant of the same
+# name in the outer file does not reach it. A setting taken from the inner
+# file's algorithm section (particles = n) reads the inner file's constants.
+test_that("an imported file has its own constants, given from the outer run by the import's name", {
+  dir = tempfile("imported")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  inner = readLines(system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"))
+  with_constant = sub("^algorithm filter \\{ particles = 500 \\}", "constants { int n = 200 }\nalgorithm filter { particles = n }", inner)
+  outer = function(name, inner_lines, constants = NULL) {
+    writeLines(inner_lines, file.path(dir, paste0(name, "_inner.ilike")))
+    f = file.path(dir, paste0(name, ".ilike"))
+    writeLines(c("ilike 1.0", paste0('import "', name, '_inner.ilike" as inner'), constants, "data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }",
+                 "model {", "  a ~ unif(0, 1)", "  factor filt = pf(inner)", "}"), f)
+    suppressMessages(ilike::compile(f))
+  }
+  ev = function(recipe, ...) ilike::evaluate_log(recipe, parameters = list(a = 0.5), seed = 1, ...)
+  fixed = ev(outer("fixed", inner))                     # particles = 500 written in the inner file
+  r = outer("constant", with_constant, "constants { real n = 0.5 }")  # (the outer n does not clash)
+  expect_identical(ev(r, model_parameter_list = list(inner = list(n = 500))), fixed)
+  expect_false(identical(ev(r), fixed))                 # the inner default, 200 particles
+  expect_identical(ev(r), ev(outer("plain", with_constant)))
+  expect_error(ev(r, model_parameter_list = list(inner = list(m = 4))), "the imported file inner has no constant m \\(its constants: n\\)")
+  expect_error(ev(r, model_parameter_list = list(inner = list(n = 2.5))), "The constant n of the imported file inner is declared int")
+  expect_error(ev(r, model_parameter_list = list(inner = 3)), "The constants of the imported file inner are given as a list")
+  no_default = outer("no_default", sub("int n = 200", "int n", with_constant))
+  expect_error(ev(no_default), "The imported file inner has constants with no default that are not given: n")
+  expect_identical(ev(no_default, model_parameter_list = list(inner = list(n = 500))), fixed)
+})

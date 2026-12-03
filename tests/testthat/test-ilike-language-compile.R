@@ -111,3 +111,57 @@ test_that("run-time settings in an algorithm section are used unless given in th
   expect_false(identical(from_file, ilike::PF(recipe, number_of_particles = 50, seed = 1, algorithm = "filter")))
   expect_error(ilike::PF(recipe, seed = 1, algorithm = "bad"), "The setting particels in the algorithm section is not a setting")
 })
+
+# (IF1, C418) the parameters section and typed data and constants: checked
+# declarations. Constraints are checked against the support of the
+# distribution, not used to change it; declarations are optional per variable.
+lang_file = function(lines)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", lines), f)
+  f
+}
+
+test_that("declarations are checked against the model when compiling", {
+  lik = c("data { y = [0.5, 1.2] }", "model {", "  for (i in 1:2) y[i] ~ norm(0, s)")
+  refused = function(parameters, prior, message, data = NULL)
+    expect_error(ilike::compile(lang_file(c(if (is.null(data)) lik[1] else data, parameters, lik[2], prior, lik[3], "}"))), message)
+  refused("parameters { real<lower = 0> s }", "  s ~ norm(1, 1)",
+          "s is declared on \\[0, Inf\\], but its distribution norm\\(…\\) gives values on \\[-Inf, Inf\\]")
+  refused("parameters { real<lower = 0, upper = 2> s }", "  s ~ unif(0.1, 3)", "gives values on \\[0.1, 3\\]")
+  refused("parameters { real<lower = 0> s; real q }", "  s ~ gamma(2, 1)", "q is declared but has no distribution")
+  refused("parameters { s ~ gamma(2, 1) }", "  s ~ gamma(2, 1)", "the parameters section holds declarations only")
+  refused("parameters { simplex[3] p }", "  s ~ gamma(2, 1)", "unknown type \"simplex\" for a parameter")
+  refused("parameters { vector[2, 3] b }", "  s ~ gamma(2, 1)", "vector takes 1 size")
+  refused("parameters { real<low = 0> s }", "  s ~ gamma(2, 1)", "the constraints of a parameter are lower = a and upper = b")
+  refused("parameters { real y }", "  s ~ gamma(2, 1)", "y is data or a constant")
+  refused("parameters { vector[q] b }", c("  s ~ gamma(2, 1)", "  for (k in 1:2) b[k] ~ norm(0, 1)"), "a size is a whole number or the name of a constant")
+  refused(NULL, "  s ~ gamma(2, 1)", "y is declared vector\\[3\\], but its data have 2 values", data = "data { vector[3] y = [0.5, 1.2] }")
+  refused(NULL, "  s ~ gamma(2, 1)", "n is declared int, but its data are not whole numbers", data = "data { int n = 2.5; y = [0.5, 1.2] }")
+  refused(NULL, "  s ~ gamma(2, 1)", "X is declared matrix\\[2, 2\\], but its data are 3 x 2",
+          data = "data { matrix[2, 2] X = [[1, 2], [3, 4], [5, 6]]; y = [0.5, 1.2] }")
+  # (IF5 (a)) the old format's blocks that no algorithm reads are refused
+  old = tempfile(fileext = ".ilike")
+  writeLines(c("/***potential_function,ilike::norm(theta,0,1)***/"), old)
+  expect_error(ilike::compile(old), "Block potential_function, line number 1: potential functions and user-written proposal or EnK transforms are not used")
+})
+
+test_that("declared sizes, ranges and constant types are checked when running", {
+  # b is declared vector[2], but the model gives it three elements: a point
+  # drawn from the prior, and initial values, are checked against the declaration
+  f = lang_file(c("constants { real c = 1; int n = 2; string nm = \"a\"; vector v = [1, 2]; matrix M = [[1, 0], [0, 1]] }",
+                  "data { y = [0.5, 1.2] }", "parameters { vector<lower = -10, upper = 10>[2] b }", "model {",
+                  "  for (k in 1:3) b[k] ~ unif(-5, 5)", "  for (i in 1:2) y[i] ~ norm(b[i], 1)", "}",
+                  "algorithm mcmc {", "  move m = metropolis(norm_rw(b, 0.1))", "  termination = iterations(5)", "}"))
+  recipe = ilike::compile(f)
+  expect_error(ilike::MCMC(recipe, results_name = ""), "b is declared vector\\[2\\], but the model gives it 3 values")
+  expect_error(ilike::MCMC(recipe, results_name = "", initial_values = list(list(b = c(1, 2, 3)))),
+               "initial_values \\(chain 1\\): b is declared vector\\[2\\], but has 3 values")
+  expect_error(ilike::MCMC(recipe, results_name = "", initial_values = list(list(b = c(1, 20)))),
+               "initial_values \\(chain 1\\): b is declared on \\[-10, 10\\], but has a value outside it")
+  run = function(constants) ilike::MCMC(recipe, results_name = "", initial_values = list(list(b = c(1, 2))), model_parameter_list = constants)
+  expect_error(run(list(c = c(1, 2))), "The constant c is declared real, but its value is 2 numbers")
+  expect_error(run(list(n = 1.5)), "The constant n is declared int, but its value is 1.5")
+  expect_error(run(list(nm = 3)), "The constant nm is declared string, but its value is 3")
+  expect_error(run(list(v = diag(2))), "The constant v is declared vector, but its value is a 2 x 2 matrix")
+})

@@ -173,6 +173,7 @@ void SMC::make_copy(const SMC &another)
 {
   this->factors_separated = false;
   this->write_factor_output = another.write_factor_output;
+  this->stored_variables = another.stored_variables;
   this->crank_nicolson_sd = another.crank_nicolson_sd;
   this->outputs_written = another.outputs_written;
   this->compact_stored_output = another.compact_stored_output;
@@ -336,10 +337,39 @@ void SMC::setup_variables()
   this->any_variables = dummy_parameters.get_nonfixed_any_variables();
   
   this->vector_variable_sizes = dummy_parameters.get_variable_n_elems(this->vector_variables);
+  if (!this->stored_variables.empty())
+  {
+    // (IF4) a chosen variable the run does not have is refused before running
+    std::vector<std::string> names;
+    std::vector<size_t> sizes;
+    this->written_variables(names, sizes);
+  }
   
   if (this->factors!=NULL)
     this->factors->setup(dummy_parameters);
   
+}
+
+// (IF4, C421) the chosen variables, each checked against the run's
+void SMC::written_variables(std::vector<std::string> &names, std::vector<size_t> &sizes) const
+{
+  names.clear();
+  sizes.clear();
+  for (const std::string &chosen : this->stored_variables)
+    if (std::find(this->vector_variables.begin(), this->vector_variables.end(), chosen) == this->vector_variables.end())
+    {
+      std::string all;
+      for (const std::string &v : this->vector_variables)
+        all += (all.empty() ? "" : ", ") + v;
+      Rcpp::stop("store: " + chosen + " is not a variable of the run (its variables: " + all + ").");
+    }
+  for (size_t v = 0; v < this->vector_variables.size(); ++v)
+    if (this->stored_variables.empty() ||
+        (std::find(this->stored_variables.begin(), this->stored_variables.end(), this->vector_variables[v]) != this->stored_variables.end()))
+    {
+      names.push_back(this->vector_variables[v]);
+      sizes.push_back(this->vector_variable_sizes[v]);
+    }
 }
 
 void SMC::setup_variables(const Parameters &parameters)
@@ -369,6 +399,13 @@ void SMC::setup_variables(const Parameters &parameters)
   this->any_variables = dummy_parameters.get_nonfixed_any_variables();
   
   this->vector_variable_sizes = dummy_parameters.get_variable_n_elems(this->vector_variables);
+  if (!this->stored_variables.empty())
+  {
+    // (IF4) a chosen variable the run does not have is refused before running
+    std::vector<std::string> names;
+    std::vector<size_t> sizes;
+    this->written_variables(names, sizes);
+  }
   
   if (this->factors!=NULL)
     this->factors->setup(dummy_parameters);

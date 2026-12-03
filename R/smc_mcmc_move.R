@@ -4,6 +4,7 @@
 #' @param results_name (optional) The name of the directory to which results will be written (default is to not write output to file).
 #' @param results_path (optional) The path in which the results folder will be created (current working directory is the default).
 #' @param write_factor_output (optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.
+#' @param store (optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).
 #' @param number_of_particles The number of particles.
 #' @param parallel (optional) If TRUE, the MCMC moves of each chunk of grain_size particles run in parallel threads (the number set by RcppParallel::setThreadOptions). The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), and an MCMC termination with a fixed number of iterations; factors may be estimates from particle, Kalman or ensemble Kalman filters (as in SMC2), each group of chunks then using its own copy of the filter; otherwise the moves are sequential, with a warning. The simulation of the first generation and the choice of each next target run in parallel too when the moves can; resampling and writing output are sequential.
 #' @param smc_iterations_to_store (optional) The number of iterations of SMC output stored in memory as the algorithm is running (cannot be fewer than 2).
@@ -29,6 +30,7 @@ SMC_with_MCMC = function(recipe,
                          results_name = "",
                          results_path = getwd(),
                          write_factor_output = TRUE,
+                         store = NULL,
                          number_of_particles,
                          parallel = FALSE,
                          smc_iterations_to_store = 2,
@@ -75,6 +77,8 @@ SMC_with_MCMC = function(recipe,
 
   # Read in C++ (apply_output_options).
   recipe$write_factor_output = write_factor_output
+  # (IF4, C421) the variables written (all when NULL)
+  recipe = set_stored_variables(recipe, store)
   recipe$waste_free_chains = waste_free_chains
   # (dev/plan.md 3.21 (c2')) move only at the steps with resampling (as in SMC^2)
   recipe$move_only_after_resampling = isTRUE(move_only_after_resampling)

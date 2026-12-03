@@ -4,6 +4,7 @@
 #' @param results_name (optional) The name of the directory to which results will be written (default is to not write output to file).
 #' @param results_path (optional) The path in which the results folder will be created (current working directory is the default).
 #' @param write_factor_output (optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.
+#' @param store (optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).
 #' @param number_of_importance_points The number of importance points.
 #' @param parallel (optional) If TRUE, the chunks of grain_size points are simulated and weighted in parallel threads (the number set by RcppParallel::setThreadOptions). The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), a fixed target, and factors that do not estimate their likelihood with an inner algorithm; otherwise the run is sequential, with a warning.
 #' @param model_parameter_list (optional) A list containing parameters for the model.
@@ -24,6 +25,7 @@ IS = function(recipe,
                              results_name = "",
                              results_path = getwd(),
                              write_factor_output = TRUE,
+                             store = NULL,
                              number_of_importance_points,
                              parallel = FALSE,
                              model_parameter_list = list(),
@@ -64,6 +66,8 @@ IS = function(recipe,
 
   # Read in C++ (apply_output_options).
   recipe$write_factor_output = write_factor_output
+  # (IF4, C421) the variables written (all when NULL)
+  recipe = set_stored_variables(recipe, store)
 
   if (!results_name == "")
     results_directory = make_results_directory(results_name,results_path)

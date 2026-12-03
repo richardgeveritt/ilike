@@ -1817,7 +1817,8 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
   size_t K = (N + B - 1)/B;
   size_t iterations = this->mcmc->known_number_of_iterations();
   size_t thin = std::max<size_t>(this->mcmc->get_thin(), 1);
-  size_t m = iterations/thin;
+  size_t burn_in = this->mcmc->get_burn_in();
+  size_t m = (iterations > burn_in) ? (iterations - burn_in)/thin : 0; // (IF3, C420)
   bool from_flat = current_particles->is_flat();
   // the factor values a rich generation's particles held after the target
   // was chosen: those of the last trial target (SMC::finish_weighting_from_summaries)
@@ -1879,7 +1880,7 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
           if (this->progress_counts_iterations)
             ProgressReporter::instance().update(double(i)*double(iterations) + double(iteration));
         }
-        if ((thin > 1) && ((iteration % thin) != 0))
+        if ((iteration <= burn_in) || ((thin > 1) && (((iteration - burn_in) % thin) != 0)))
           continue;
         // as StandardMCMCOutput::record
         std::call_once(chain_setup, [&]()

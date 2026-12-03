@@ -114,6 +114,9 @@ public:
   // Store every thin-th iteration of a run (MCMC(..., thin); default 1).
   void set_thin(size_t thin_in);
   size_t get_thin() const { return this->thin; }
+  // (IF3, C420) iterations 1..burn_in of a run are not stored (MCMC(..., burn_in); default 0)
+  void set_burn_in(size_t burn_in_in) { this->burn_in = burn_in_in; }
+  size_t get_burn_in() const { return this->burn_in; }
   // (dev/plan.md 3.21 (c5)) whether a run stores its iterations: an SMC's
   // moves need only each chain's final state (kept apart), so the SMC turns
   // this off (not for MCMC runs, whose chains are their output, nor for
@@ -190,6 +193,7 @@ protected:
 
   // Every thin-th iteration of a run is stored.
   size_t thin = 1;
+  size_t burn_in = 0;
   bool store_iterations = true;
   
   friend StochasticScanMCMC;

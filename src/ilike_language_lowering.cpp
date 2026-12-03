@@ -173,6 +173,8 @@ public:
             }
             else if (kind == "import")
               continue; // (read first)
+            else if (kind == "parameters")
+              this->parameters_section(section);
           }
           else if (kind == "algorithm")
             this->algorithm_section(section);
@@ -182,6 +184,7 @@ public:
       {
         this->finish_model_statements();
         this->finish_mfds();
+        this->check_declarations();
       }
     }
     this->finish_data();
@@ -246,6 +249,16 @@ public:
     output.push_back(this->algorithms, "algorithms");
     output.push_back(this->constants, "constants");
     output.push_back(RecipeValue(this->declared_constants), "declared_constants");
+    {
+      // (IF1 (d), (e)) for the checks at run time: the declared parameters
+      // (sizes as numbers, or names of constants given at run time) and the
+      // constants' types
+      RecipeValue types = RecipeValue::list();
+      for (const auto &item : this->constant_types)
+        types.push_back(RecipeValue(item.second), item.first);
+      output.push_back(types, "constant_types");
+      output.push_back(this->declarations_value(), "declarations");
+    }
     output.push_back(RecipeValue(this->user_code), "user_code");
     std::string all_generated = this->generated_code;
     if (!this->model_code.empty())
@@ -275,6 +288,19 @@ private:
   RecipeValue algorithms;
   RecipeValue constants;
   std::vector<std::string> declared_constants;
+  // (IF1) the declarations of the parameters section: name, type, sizes,
+  // constraints (checked against the model statements, and at run time)
+  struct Declaration
+  {
+    std::string name, type;
+    RecipeValue sizes, constraints, node;
+  };
+  std::vector<Declaration> declarations;
+  std::map<std::string, std::string> constant_types; // (IF1 (e)) a constant's declared type
+  std::map<std::string, Declaration> data_declarations; // (IF1 (d)) data declared with a type
+  bool user_written_factors = false; // (a prior or factor written as a function: its variables are not known)
+  std::vector<RecipeValue> declared_targets; // (the model section's top-level x ~ … statements)
+  std::set<std::string> integrated_names;
   std::string user_code;
   std::string generated_code;
   std::map<std::string, size_t> factor_numbers;   // name -> 1, 2, ...
@@ -1238,8 +1264,235 @@ private:
       this->define(statement, name);
       this->declared_constants.push_back(name);
       this->constant_names.insert(name);
+      this->constant_types[name] = (keyword == "integer") ? std::string("int") : (keyword.empty() ? std::string("constant") : keyword);
       if (statement["operator"].as_string() == "=")
         this->constants.push_back(this->value_of(statement["value"]), name);
+    }
+  }
+
+  // (IF1, owner 2026-12-03) the parameters section holds declarations only,
+  // "type name", with optional sizes and constraints: real<lower = 0> sigma,
+  // vector[2] beta, matrix[n, k] B, int k, any tree. Anything else was ignored
+  // without a word; it is now refused.
+  void parameters_section(const RecipeValue &section)
+  {
+    static const std::set<std::string> types = {"real", "int", "integer", "vector", "matrix", "any"};
+    const RecipeValue &statements = section["statements"];
+    for (size_t i = 0; i < statements.size(); ++i)
+    {
+      const RecipeValue &statement = statements[i];
+      this->refuse_loop(statement, "parameters");
+      const std::string keyword = statement.contains("keyword") ? statement["keyword"].as_string() : std::string();
+      if (!keyword.empty() && statement["operator"].as_string().empty() && !types.count(keyword))
+        this->error(statement, "unknown type \"" + keyword + "\" for a parameter (types: real, int, vector, matrix, any).");
+      if (keyword.empty() || !statement["operator"].as_string().empty())
+        this->error(statement, "the parameters section holds declarations only, \"type name\" (types: real, int, vector, matrix, any; "
+                    "e.g. real<lower = 0> sigma, vector[2] beta): statements such as distributions belong in the model section.");
+      if (kind_of(statement["target"]) != "name")
+        this->error(statement, "a parameter is declared as \"type name\", its sizes after the type (vector[2] beta, matrix[n, k] B).");
+      Declaration d;
+      d.name = statement["target"]["name"].as_string();
+      d.type = (keyword == "integer") ? std::string("int") : keyword;
+      d.sizes = statement["type_arguments"];
+      d.constraints = statement["constraints"];
+      d.node = statement;
+      for (const Declaration &other : this->declarations)
+        if (other.name == d.name)
+          this->error(statement, d.name + " is declared twice.");
+      if (this->data_names.count(d.name) || this->constant_names.count(d.name))
+        this->error(statement, d.name + " is data or a constant, so it cannot be declared a parameter.");
+      std::vector<std::string> keys = d.constraints.is_list() ? d.constraints.names() : std::vector<std::string>();
+      for (const std::string &k : keys)
+        if ((k != "lower") && (k != "upper"))
+          this->error(statement, "the constraints of a parameter are lower = a and upper = b.");
+      if ((d.type == "any") && !keys.empty())
+        this->error(statement, "an any variable has no constraints.");
+      size_t expected = (d.type == "vector") ? 1 : ((d.type == "matrix") ? 2 : 0);
+      if (d.sizes.is_list() && (d.sizes.size() > 0) && (d.sizes.size() != expected))
+        this->error(statement, d.type + (expected == 0 ? std::string(" takes no sizes") : (" takes " + std::to_string(expected) + " size(s)")) + ".");
+      this->declarations.push_back(d);
+    }
+  }
+
+  // (IF1 (d)) a declared size: a whole number known when compiling (value), or
+  // the name of a constant given at run time (constant, value -1)
+  bool declared_size(const RecipeValue &size, double &value, std::string &constant)
+  {
+    constant.clear();
+    if (this->compile_time_number(size, value))
+      return (value >= 0.0) && (value == std::floor(value));
+    value = -1.0;
+    if ((kind_of(size) == "name") && (!size.contains("namespace") || size["namespace"].as_string().empty()) &&
+        this->constant_names.count(size["name"].as_string()))
+    {
+      constant = size["name"].as_string();
+      return true;
+    }
+    return false;
+  }
+
+  // a declaration's sizes, checked: rows and cols (-1 where not stated or not
+  // known when compiling; a vector's length is in rows)
+  void declared_extent(const Declaration &d, double &rows, double &cols, bool &known)
+  {
+    rows = -1.0;
+    cols = -1.0;
+    known = true;
+    if (!d.sizes.is_list())
+      return;
+    for (size_t k = 0; k < d.sizes.size(); ++k)
+    {
+      double value;
+      std::string constant;
+      if (!this->declared_size(d.sizes[k], value, constant))
+        this->error(d.node, d.name + ": a size is a whole number or the name of a constant (vector[n] beta).");
+      if (value < 0.0)
+        known = false;
+      (k == 0 ? rows : cols) = value;
+    }
+  }
+
+  RecipeValue declarations_value()
+  {
+    const double inf = std::numeric_limits<double>::infinity();
+    RecipeValue all = RecipeValue::list();
+    for (const Declaration &d : this->declarations)
+    {
+      RecipeValue item = RecipeValue::list();
+      item.push_back(RecipeValue(d.type), "type");
+      RecipeValue sizes = RecipeValue::list();
+      if (d.sizes.is_list())
+        for (size_t k = 0; k < d.sizes.size(); ++k)
+        {
+          double value;
+          std::string constant;
+          this->declared_size(d.sizes[k], value, constant);
+          sizes.push_back(constant.empty() ? RecipeValue(value) : RecipeValue(constant));
+        }
+      item.push_back(sizes, "sizes");
+      double lower = -inf, upper = inf;
+      if (d.constraints.is_list() && d.constraints.contains("lower"))
+        this->compile_time_number(d.constraints["lower"], lower);
+      if (d.constraints.is_list() && d.constraints.contains("upper"))
+        this->compile_time_number(d.constraints["upper"], upper);
+      item.push_back(RecipeValue(lower), "lower");
+      item.push_back(RecipeValue(upper), "upper");
+      all.push_back(item, d.name);
+    }
+    return all;
+  }
+
+  // (IF1 (d)) the check of a drawn point against the declarations, in the
+  // generated prior (the sizes known when compiling)
+  std::string declared_checks_code(const std::set<std::string> &variables)
+  {
+    std::string code;
+    for (const Declaration &d : this->declarations)
+    {
+      if ((d.type == "any") || !variables.count(d.name))
+        continue;
+      double rows, cols;
+      bool known;
+      this->declared_extent(d, rows, cols, known);
+      if (!known)
+        continue;
+      const double inf = std::numeric_limits<double>::infinity();
+      double lower = -inf, upper = inf;
+      if (d.constraints.is_list() && d.constraints.contains("lower"))
+        this->compile_time_number(d.constraints["lower"], lower);
+      if (d.constraints.is_list() && d.constraints.contains("upper"))
+        this->compile_time_number(d.constraints["upper"], upper);
+      auto num = [](double x) { return std::isinf(x) ? std::string(x > 0 ? "ilike_model_inf" : "-ilike_model_inf") : number_text(x); };
+      code += "ilike_model_check_declared(parameters, " + quoted(d.name) + ", " + quoted(d.type) + ", " + num(rows) + ", " + num(cols) + ", " +
+              num(lower) + ", " + num(upper) + ");\n";
+    }
+    return code;
+  }
+
+  // (IF1) the support of a distribution, where known when compiling
+  bool support_of(const RecipeValue &call, double &lower, double &upper)
+  {
+    const double inf = std::numeric_limits<double>::infinity();
+    if (kind_of(call) != "call")
+      return false;
+    const std::string f = call["function"].as_string();
+    const RecipeValue &arguments = call["arguments"];
+    static const std::set<std::string> real_line = {"norm", "t", "cauchy", "logis", "laplace", "mvnorm", "mvt"};
+    static const std::set<std::string> positive = {"gamma", "lnorm", "exp", "invgamma", "halfnorm", "halfcauchy", "halft", "chisq", "weibull",
+                                                   "pois", "negbinom", "geom", "binom"};
+    if (real_line.count(f)) { lower = -inf; upper = inf; return true; }
+    if (positive.count(f)) { lower = 0.0; upper = inf; return true; }
+    if ((f == "beta") || (f == "bern") || (f == "dirichlet")) { lower = 0.0; upper = 1.0; return true; }
+    if (f == "categorical") { lower = 1.0; upper = inf; return true; }
+    if ((f == "unif") && (arguments.size() == 2))
+      return this->compile_time_number(arguments[0], lower) && this->compile_time_number(arguments[1], upper);
+    if ((f == "tnorm") && (arguments.size() == 4))
+      return this->compile_time_number(arguments[2], lower) && this->compile_time_number(arguments[3], upper);
+    return false;
+  }
+
+  static std::string bound_text(double x)
+  {
+    if (std::isinf(x)) return (x > 0) ? "Inf" : "-Inf";
+    std::ostringstream text;
+    text << x;
+    return text.str();
+  }
+
+  // (IF1-Q1 (a), IF1-Q2 (a)) the declarations against the model statements:
+  // a declared parameter is a variable of the model (unless a prior or factor
+  // written as a function may hold it); its constraints contain the support of
+  // its distribution. Declarations are optional, per variable.
+  void check_declarations()
+  {
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const Declaration &d : this->declarations)
+    {
+      if (d.type == "any")
+        continue;
+      {
+        double rows, cols;
+        bool known;
+        this->declared_extent(d, rows, cols, known); // (the sizes are checked here)
+      }
+      bool in_model = this->integrated_names.count(d.name) > 0;
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.variable == d.name) && !st.observed)
+          in_model = true;
+      auto target_name = [](const RecipeValue &t) {
+        return (kind_of(t) == "index") ? t["target"]["name"].as_string() : ((kind_of(t) == "name") ? t["name"].as_string() : std::string()); };
+      for (const RecipeValue &st : this->declared_targets)
+        if (target_name(st["target"]) == d.name)
+          in_model = true;
+      if (!in_model && !this->user_written_factors)
+        this->error(d.node, d.name + " is declared but has no distribution in the model section.");
+      double lower = -inf, upper = inf;
+      if (d.constraints.is_list() && d.constraints.contains("lower") && !this->compile_time_number(d.constraints["lower"], lower))
+        this->error(d.node, d.name + ": the lower bound must be a number or a constant known when compiling.");
+      if (d.constraints.is_list() && d.constraints.contains("upper") && !this->compile_time_number(d.constraints["upper"], upper))
+        this->error(d.node, d.name + ": the upper bound must be a number or a constant known when compiling.");
+      if (!(lower < upper))
+        this->error(d.node, d.name + ": the lower bound is not below the upper bound.");
+      if (std::isinf(lower) && std::isinf(upper))
+        continue;
+      std::vector<std::pair<RecipeValue, RecipeValue>> distributions; // (statement, call)
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.variable == d.name) && !st.observed && (st.op == "~"))
+          distributions.push_back(std::make_pair(st.node, st.value));
+      for (const RecipeValue &st : this->declared_targets)
+        if ((target_name(st["target"]) == d.name) && !this->data_names.count(d.name))
+          distributions.push_back(std::make_pair(st, st["value"]));
+      for (const auto &item : distributions)
+      {
+        double a = 0.0, b = 0.0;
+        if (!this->support_of(item.second, a, b))
+          continue;
+        if ((a < lower) || (b > upper))
+          this->error(item.first, d.name + " is declared on [" + bound_text(lower) + ", " + bound_text(upper) + "], but its distribution " +
+                      item.second["function"].as_string() + "(…) gives values on [" + bound_text(a) + ", " + bound_text(b) +
+                      "]: give it a distribution on the declared range (e.g. halfnorm, gamma, or tnorm(m, s, a, b)), or change the "
+                      "declaration (a declaration checks the model; it does not change it).");
+      }
     }
   }
 
@@ -1250,6 +1503,23 @@ private:
     {
       const RecipeValue &statement = statements[i];
       this->refuse_loop(statement, "data");
+      {
+        // (IF1 (d)) a datum declared with a type, checked against literal data
+        const std::string keyword = statement.contains("keyword") ? statement["keyword"].as_string() : std::string();
+        if (((keyword == "real") || (keyword == "int") || (keyword == "integer") || (keyword == "vector") || (keyword == "matrix")) &&
+            (kind_of(statement["target"]) == "name"))
+        {
+          Declaration d;
+          d.name = statement["target"]["name"].as_string();
+          d.type = (keyword == "integer") ? std::string("int") : keyword;
+          d.sizes = statement["type_arguments"];
+          d.node = statement;
+          size_t expected = (d.type == "vector") ? 1 : ((d.type == "matrix") ? 2 : 0);
+          if (d.sizes.is_list() && (d.sizes.size() > 0) && (d.sizes.size() != expected))
+            this->error(statement, d.type + (expected == 0 ? std::string(" takes no sizes") : (" takes " + std::to_string(expected) + " size(s)")) + ".");
+          this->data_declarations[d.name] = d;
+        }
+      }
       if (statement["operator"].as_string().empty())
       {
         // a declaration: the name is a data variable (for calls to other languages)
@@ -1289,6 +1559,30 @@ private:
 
   void finish_data()
   {
+    // (IF1 (d)) literal data against their declared kinds and sizes
+    for (const auto &item : this->literal_data)
+    {
+      auto found = this->data_declarations.find(item.first);
+      if (found == this->data_declarations.end())
+        continue;
+      const Declaration &d = found->second;
+      arma::mat value = item.second.as_matrix();
+      double rows, cols;
+      bool known;
+      this->declared_extent(d, rows, cols, known);
+      std::string size = std::to_string(value.n_rows) + " x " + std::to_string(value.n_cols);
+      if (((d.type == "real") || (d.type == "int")) && (value.n_elem != 1))
+        this->error(d.node, d.name + " is declared " + d.type + ", but its data have " + size + " values.");
+      if ((d.type == "int") && arma::any(arma::vectorise(value) != arma::floor(arma::vectorise(value))))
+        this->error(d.node, d.name + " is declared int, but its data are not whole numbers.");
+      if ((d.type == "vector") && (value.n_rows != 1) && (value.n_cols != 1))
+        this->error(d.node, d.name + " is declared a vector, but its data are a " + size + " matrix.");
+      if ((d.type == "vector") && (rows >= 0.0) && (double(value.n_elem) != rows))
+        this->error(d.node, d.name + " is declared vector[" + bound_text(rows) + "], but its data have " + std::to_string(value.n_elem) + " values.");
+      if ((d.type == "matrix") && (((rows >= 0.0) && (double(value.n_rows) != rows)) || ((cols >= 0.0) && (double(value.n_cols) != cols))))
+        this->error(d.node, d.name + " is declared matrix[" + (rows >= 0.0 ? bound_text(rows) : std::string("")) + ", " +
+                    (cols >= 0.0 ? bound_text(cols) : std::string("")) + "], but its data are " + size + ".");
+    }
     if (this->literal_data.empty())
       return;
     if (this->data_function)
@@ -1550,6 +1844,17 @@ private:
       const RecipeValue &statement = statements[i];
       std::string keyword = statement["keyword"].as_string();
       std::string op = statement.contains("operator") ? statement["operator"].as_string() : "";
+      // (IF1) what the declarations are checked against
+      if ((keyword == "prior" || keyword == "factor") && (op == "="))
+        this->user_written_factors = true;
+      if (op == "~" && keyword.empty())
+        this->declared_targets.push_back(statement);
+      if ((keyword == "integrate") && (kind_of(statement["target"]) == "name"))
+        this->integrated_names.insert(statement["target"]["name"].as_string());
+      if ((keyword == "integrate") && (kind_of(statement["target"]) == "vector"))
+        for (size_t k = 0; k < statement["target"]["elements"].size(); ++k)
+          if (kind_of(statement["target"]["elements"][k]) == "name")
+            this->integrated_names.insert(statement["target"]["elements"][k]["name"].as_string());
       if (keyword == "for" || op == "<-" || op == "+=" || (op == "~" && keyword.empty() && this->generate))
       {
         // a model statement compiled to generated C++ (I4a)
@@ -6823,6 +7128,36 @@ inline double ilike_model_scalar(const arma::mat &m, const char *what)
                std::to_string(m.n_cols) + " column(s).");
   return m(0);
 }
+// (IF1 (d)) a drawn variable against its declaration in the parameters
+// section: its kind, sizes (-1: not stated) and range
+const double ilike_model_inf = std::numeric_limits<double>::infinity();
+inline void ilike_model_check_declared(const Parameters &parameters, const char *name, const char *type, double rows, double cols,
+                                       double lower, double upper)
+{
+  const arma::mat &x = parameters[std::string(name)];
+  const std::string t(type), n(name);
+  const std::string size = std::to_string(x.n_rows) + " x " + std::to_string(x.n_cols);
+  if (((t == "real") || (t == "int")) && (x.n_elem != 1))
+    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared " + t + ", but the model gives it " + size + " values.");
+  if ((t == "vector") && ((x.n_rows != 1) && (x.n_cols != 1)))
+    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared a vector, but the model gives it a " + size + " matrix.");
+  if ((t == "vector") && (rows >= 0.0) && (double(x.n_elem) != rows))
+    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared vector[" + std::to_string(long(rows)) + "], but the model gives it " +
+               std::to_string(x.n_elem) + " values.");
+  if ((t == "matrix") && (((rows >= 0.0) && (double(x.n_rows) != rows)) || ((cols >= 0.0) && (double(x.n_cols) != cols))))
+    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared matrix[" + (rows >= 0.0 ? std::to_string(long(rows)) : std::string("")) +
+               ", " + (cols >= 0.0 ? std::to_string(long(cols)) : std::string("")) + "], but the model gives it " + size + " values.");
+  for (arma::uword i = 0; i < x.n_elem; ++i)
+  {
+    if (std::isnan(x(i)))
+      continue; // (a padded entry)
+    if ((t == "int") && (x(i) != std::floor(x(i))))
+      Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared int, but the model gives it the value " + std::to_string(x(i)) + ".");
+    if ((x(i) < lower) || (x(i) > upper))
+      Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared on [" + std::to_string(lower) + ", " + std::to_string(upper) +
+                 "], but the model gives it the value " + std::to_string(x(i)) + ".");
+  }
+}
 // (C407) +, -, * and / in a vector or matrix expression: element by element,
 // a number (1 x 1) applying to every element, as in R; a product of two
 // matrices is written %*%
@@ -7818,6 +8153,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         if (part_variables.count(c.variable) && !c.partition())
           simulate_body += "parameters.erase_variable(" + quoted(c.variable) + ");\n";
       log_body += "return log_density;\n";
+      simulate_body += this->declared_checks_code(part_variables);
       if (inner && reads_outer)
       {
         simulate_body += "Parameters ilike_own;\n";
@@ -16355,6 +16691,36 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         is_proposals.push_back(this->is_proposal(value));
       else if (target == "transition_proposal")
         transition_proposals.push_back(this->transition_proposal(value));
+      else if (target == "likelihood")
+      {
+        // (IF5 (c), C422) likelihood = [obs1, obs2]: the factors whose
+        // likelihood the ensemble Kalman update uses (EnKF and IENKI; the
+        // engine's enk_likelihood_index, which the old format's block gave)
+        std::vector<size_t> indices;
+        for (double n : this->factor_numbers_of(value).as_doubles())
+          indices.push_back(size_t(n));
+        if (indices.empty())
+          this->error(value, "likelihood = [obs1, obs2]: the factors whose likelihood the ensemble Kalman update uses.");
+        method("enk_likelihood_index", this->placeholder(this->generate_factor_index_numbers(indices), "enk_likelihood_index"));
+      }
+      else if (target == "store")
+      {
+        // (IF4, C421) store = [theta, beta]: the variables written, by name
+        std::vector<std::string> names;
+        auto add = [&](const RecipeValue &e) {
+          if ((kind_of(e) != "name") || !e["namespace"].as_string().empty())
+            this->error(e, "store is a variable or a list of variables, e.g. store = [theta, beta].");
+          names.push_back(e["name"].as_string());
+        };
+        if (kind_of(value) == "vector")
+          for (size_t k = 0; k < value["elements"].size(); ++k)
+            add(value["elements"][k]);
+        else
+          add(value);
+        if (settings.contains(target))
+          this->error(statement, "\"store\" is set more than once.");
+        settings.push_back(RecipeValue(names), target);
+      }
       else
       {
         // a run-time setting (particles = 1000, …), read by the R function

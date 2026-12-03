@@ -36,6 +36,12 @@ public:
 
 
   void set_write_factor_output(bool write_factor_output_in) { this->write_factor_output = write_factor_output_in; }
+  // (IF4, C421) the variables written to the results (store = c(...); empty:
+  // all). Only the writing of a top-level run reads it: paths, nested output
+  // and moves use every variable.
+  void set_stored_variables(const std::vector<std::string> &stored_variables_in) { this->stored_variables = stored_variables_in; }
+  // the variables written and their sizes (all, or the chosen ones, in the run's order)
+  void written_variables(std::vector<std::string> &names, std::vector<size_t> &sizes) const;
   // (dev/plan.md 3.21 (c5)) whether this SMC's output will be written; its
   // factors' estimators are told whether theirs will (written, and factor
   // outputs written)
@@ -499,6 +505,7 @@ protected:
   // iterationK/factorJ_* files). Set from the recipe (R argument
   // write_factor_output, default TRUE).
   bool write_factor_output = true;
+  std::vector<std::string> stored_variables;
   bool outputs_written = true;
 
   // Set for an SMC run used inside a factor (e.g. an algorithmic likelihood):

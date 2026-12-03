@@ -164,6 +164,9 @@ ImportanceSampler *get_importance_sampler(
 static void apply_output_options(const RecipeValue &model, SMC *alg, const std::string &results_name) {
   if (model.contains("write_factor_output"))
     alg->set_write_factor_output((model["write_factor_output"]).as_bool());
+  // (IF4, C421) the variables to write (store = c(...))
+  if (model.contains("store_variables"))
+    alg->set_stored_variables((model["store_variables"]).as_strings());
   // testing switch: never keep a generation in flat form (dev/plan.md 2.6a)
   if (model.contains("force_rich_generations"))
     alg->set_force_rich_generations((model["force_rich_generations"]).as_bool());
@@ -204,7 +207,7 @@ static void warn_if_parallel_refused(const SMC *alg) {
 // (the Hamiltonian error passed 1000), typically where the target curves
 // sharply: the chain may not explore that region, so the estimates may be
 // biased even though each transition is valid.
-// (C415) MCMC(…, thin) larger than the number of iterations the run made
+// (C415, C420) MCMC(…, thin, burn_in) beyond the number of iterations the run made
 // stores nothing: write nothing, and say why (a termination need not know its
 // number of iterations in advance, so this is found after the run)
 static void write_mcmc_output(SMCOutput *output, const RecipeValue &model, const std::string &results_name)
@@ -213,9 +216,15 @@ static void write_mcmc_output(SMCOutput *output, const RecipeValue &model, const
     return;
   if (output->stored_nothing())
   {
-    const std::string thin = model.contains("mcmc_thin") ? std::to_string((model["mcmc_thin"]).as_size_t()) : std::string("1");
-    Rcpp::warning("MCMC: no iteration was stored, so no output was written: thin = " + thin + " is larger than the number of "
-                  "iterations the run made (every thin-th iteration is stored). Use a smaller thin, or run for longer.");
+    const size_t thin = model.contains("mcmc_thin") ? (model["mcmc_thin"]).as_size_t() : 1;
+    const size_t burn_in = model.contains("mcmc_burn_in") ? (model["mcmc_burn_in"]).as_size_t() : 0;
+    if (burn_in == 0)
+      Rcpp::warning("MCMC: no iteration was stored, so no output was written: thin = " + std::to_string(thin) + " is larger than the number of "
+                    "iterations the run made (every thin-th iteration is stored). Use a smaller thin, or run for longer.");
+    else // (IF3, C420)
+      Rcpp::warning("MCMC: no iteration was stored, so no output was written: burn_in + thin = " + std::to_string(burn_in) + " + " +
+                    std::to_string(thin) + " is more than the number of iterations the run made (the first burn_in iterations are "
+                    "not stored, then every thin-th). Use a smaller burn_in or thin, or run for longer.");
     return;
   }
   output->write(results_name.c_str());

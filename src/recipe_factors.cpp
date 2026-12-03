@@ -890,6 +890,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             std::string llhd_type =
                 find_builtin(llhd_details["type"], BuiltinRole::AlgorithmicLikelihood).name;
             RecipeValue llhd_model = llhd_details["model"];
+            // (IF2, C419) an imported file has its own constants (its defaults,
+            // overridden from the outer run by the import's name), prepared by
+            // the R binding; the call's arguments (particles = n, ...) are the
+            // outer file's, read with the outer constants
+            const RecipeValue &inner_constants =
+                llhd_details.contains("constants") ? llhd_details["constants"] : model_parameters;
 
             LikelihoodEstimator *new_likelihood_estimator;
             if (iequals(llhd_type, "kf")) {
@@ -900,7 +906,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               double steady_state = kf_params[1];
 
               KalmanFilter *inner_kf = get_kalman_filter(
-                  data_in, llhd_model, model_parameters,
+                  data_in, llhd_model, inner_constants,
                   algorithm_parameters, iterations_to_store, false, "");
               // (C276) the steady-state option: not with SMC^2, whose outputs
               // take their steps in turn (the frozen state is the filter's)
@@ -938,7 +944,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               EnsembleShifter *shifter = make_builtin_enk_shifter(shifter_name);
 
               EnsembleKalmanFilter *inner_enkf = get_ensemble_kalman_filter(
-                  rng_in, data_in, llhd_model, model_parameters,
+                  rng_in, data_in, llhd_model, inner_constants,
                   algorithm_parameters, number_of_ensemble_members, shifter,
                   iterations_to_store, false, parallel, grain_size, "", seed_in,
                   data_created_in_get_measurement_covariance_estimators);
@@ -992,7 +998,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 Rcpp::stop("A particle filter with parallel = TRUE needs a model written in C++ (or with ilike:: built-in functions): its model has functions written in R, Python or Julia, or R expressions, which cannot be called from parallel threads.");
 
               ParticleFilter *inner_pf = get_particle_filter(
-                  rng_in, data_in, llhd_model, model_parameters,
+                  rng_in, data_in, llhd_model, inner_constants,
                   algorithm_parameters, number_of_particles,
                   iterations_to_store, false, parallel, grain_size, "", seed_in,
                   data_created_in_get_likelihood_estimators,
@@ -1076,7 +1082,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 stop("ssm(inner, path = x): the variable holding the path is missing.");
               const std::string path = ssm_parameters["path"].as_string();
               ParticleFilter *inner_pf = get_particle_filter(
-                  rng_in, data_in, llhd_model, model_parameters,
+                  rng_in, data_in, llhd_model, inner_constants,
                   algorithm_parameters, 1, 1, false, false, 1, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators);
@@ -1121,7 +1127,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               bool parallel = is_params[1];
               size_t grain_size = is_params[2];
               ImportanceSampler *inner_is = get_importance_sampler(
-                  rng_in, data_in, llhd_model, model_parameters, algorithm_parameters,
+                  rng_in, data_in, llhd_model, inner_constants, algorithm_parameters,
                   number_of_points, parallel, grain_size, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators, &nested);
@@ -1182,7 +1188,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                      "parameter(epsilon, [Inf, 2, 1, 0.5])), unless an outer SMC sequence changes this factor.");
               }
               new_likelihood_estimator = get_smc_mcmc_move(
-                  rng_in, data_in, llhd_model, model_parameters, algorithm_parameters,
+                  rng_in, data_in, llhd_model, inner_constants, algorithm_parameters,
                   number_of_particles, methods["mcmc_termination"], methods["mcmc_weights"],
                   methods["smc_sequence"], methods["adaptive_target"], methods["smc_termination"],
                   2, false, parallel, grain_size, "", seed_in,

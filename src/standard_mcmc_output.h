@@ -42,6 +42,8 @@ public:
   void set_current(Particle &&particle_in);
 
   void set_thin(size_t thin_in);
+  // (IF3, C420) iterations 1..burn_in are run but not stored; thinning counts after them
+  void set_burn_in(size_t burn_in_in);
   // (dev/plan.md 3.21 (c6), step 2) make a finished chain's output ready for
   // a new chain run by mcmc_in, handing over its kept final particle (whose
   // objects the new chain's proposals reuse); false when it cannot be reused
@@ -180,6 +182,7 @@ protected:
 
   // Store every thin-th iteration only (the current state is always kept).
   size_t thin;
+  size_t burn_in = 0;
   size_t number_of_iterations_seen;
 
   std::vector<double> compact_scratch;

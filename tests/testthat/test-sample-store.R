@@ -42,4 +42,67 @@ test_that("MCMC with thin stores every thin-th iteration of the same chain", {
   expect_warning(ilike::MCMC(recipe, results_name = "thin_more", seed = 3, initial_values = list(list(theta = 1)), thin = nrow(all) + 1),
                  paste0("no iteration was stored, so no output was written: thin = ", nrow(all) + 1, " is larger than the number of iterations"), fixed = TRUE)
   expect_length(list.files("thin_more", recursive = TRUE), 0)
+  # (IF3, C420) burn_in: the first iterations are run but not stored, and thinning
+  # counts after them (iterations 95 + 10, 95 + 20, ... of the same chain); the
+  # loader records the settings
+  on.exit(unlink(c("burn_in", "burn_in_more", "chains_all", "chains_burn_in"), recursive = TRUE), add = TRUE)
+  ilike::MCMC(recipe, results_name = "burn_in", seed = 3, initial_values = list(list(theta = 1)), thin = 10, burn_in = 95)
+  burnt = ilike::load_mcmc_output("burn_in")
+  expect_equal(burnt$Value, all$Value[seq(105, nrow(all), by = 10)])
+  expect_identical(c(attr(burnt, "burn_in"), attr(burnt, "thin")), c(95L, 10L))
+  expect_identical(c(attr(all, "burn_in"), attr(all, "thin")), c(0L, 1L))
+  expect_identical(attr(ilike::load_mcmc_output("burn_in", ggmcmc = TRUE), "nBurnin"), 95L)
+  expect_error(ilike::MCMC(recipe, initial_values = list(list(theta = 1)), burn_in = -1), "burn_in must be a whole number")
+  expect_warning(ilike::MCMC(recipe, results_name = "burn_in_more", seed = 3, initial_values = list(list(theta = 1)), burn_in = nrow(all)),
+                 paste0("burn_in + thin = ", nrow(all), " + 1 is more than the number of iterations"), fixed = TRUE)
+  expect_length(list.files("burn_in_more", recursive = TRUE), 0)
+  # several chains (run side by side, each storing its own rows)
+  starts = list(list(theta = 1), list(theta = -1))
+  ilike::MCMC(recipe, results_name = "chains_all", seed = 3, initial_values = starts)
+  ilike::MCMC(recipe, results_name = "chains_burn_in", seed = 3, initial_values = starts, burn_in = 1000, thin = 3)
+  full = ilike::load_mcmc_output("chains_all"); part = ilike::load_mcmc_output("chains_burn_in")
+  for (chain in 1:2)
+  {
+    values = full$Value[full$Chain == chain]
+    expect_equal(part$Value[part$Chain == chain], values[seq(1003, length(values), by = 3)])
+  }
+})
+
+# (IF4, C421) store = c(...) (or store = [..] in an algorithm section): only
+# the chosen variables are written, in the run's order; weights and
+# likelihoods are always written. The random numbers are unchanged, so the
+# values are those of a run that stores everything.
+test_that("store chooses the variables written by MCMC, IS and SMC", {
+  out = c("st_all", "st_some", "st_file", "st_is_all", "st_is_some", "st_smc_all", "st_smc_some")
+  on.exit(unlink(out, recursive = TRUE), add = TRUE)
+  f = tempfile(fileext = ".ilike")
+  moves = c("  move a = metropolis(norm_rw(s, 0.3))", "  move c = metropolis(norm_rw(m, 0.3))",
+            "  move d = metropolis(mvnorm_rw(b, [[0.1, 0], [0, 0.1]]))", "  termination = iterations(100)")
+  writeLines(c("ilike 1.0", "data { y = [0.5, 1.2] }", "model {", "  s ~ gamma(2, 1)", "  m ~ norm(0, 1)",
+               "  b ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  for (i in 1:2) y[i] ~ norm(m + b[i], s)", "}",
+               "algorithm mcmc {", moves, "}", "algorithm mcmc_file {", moves, "  store = [b, s]", "}"), f)
+  recipe = ilike::compile(f)
+  start = list(list(s = 1, m = 0, b = c(0, 0)))
+  ilike::MCMC(recipe, results_name = "st_all", seed = 1, initial_values = start, algorithm = "mcmc")
+  ilike::MCMC(recipe, results_name = "st_some", seed = 1, initial_values = start, algorithm = "mcmc", store = c("b", "s"))
+  ilike::MCMC(recipe, results_name = "st_file", seed = 1, initial_values = start, algorithm = "mcmc_file")
+  all = ilike::load_mcmc_output("st_all"); some = ilike::load_mcmc_output("st_some")
+  expect_identical(unique(some$ParameterName), c("s", "b"))
+  expect_identical(some$Value, all$Value[all$ParameterName %in% c("b", "s")])
+  expect_identical(ilike::load_mcmc_output("st_file")$Value, some$Value)
+  expect_identical(names(ilike::load_mcmc_output("st_some", wide = TRUE)), c("ExternalIndex", "Time", "Iteration", "Chain", "s_1", "b_1", "b_2"))
+  expect_error(ilike::MCMC(recipe, results_name = "", initial_values = start, algorithm = "mcmc", store = c("b", "q")),
+               "store: q is not a variable of the run \\(its variables: s, m, b\\)")
+  ilike::IS(recipe, results_name = "st_is_all", seed = 1, number_of_importance_points = 50, algorithm = "mcmc")
+  ilike::IS(recipe, results_name = "st_is_some", seed = 1, number_of_importance_points = 50, algorithm = "mcmc", store = "m")
+  x = ilike::load_smc_output("st_is_all"); y = ilike::load_smc_output("st_is_some")
+  expect_identical(y$Value, x$Value[x$ParameterName == "m"])
+  expect_identical(unique(y$LogWeight), unique(x$LogWeight))
+  ilike::SMC_with_MCMC(recipe, results_name = "st_smc_all", seed = 1, number_of_particles = 50, algorithm = "mcmc")
+  ilike::SMC_with_MCMC(recipe, results_name = "st_smc_some", seed = 1, number_of_particles = 50, algorithm = "mcmc", store = "s")
+  x = ilike::load_smc_output("st_smc_all"); y = ilike::load_smc_output("st_smc_some")
+  expect_identical(y$Value, x$Value[x$ParameterName == "s"])
+  # a variable padded to an indicator's largest value needs the indicator too
+  expect_error(ilike:::set_stored_variables(list(padded_variables = "x", padded_indicators = "k"), "x"), "so k must be stored too")
+  expect_error(ilike::MCMC(recipe, results_name = "", initial_values = start, algorithm = "mcmc", store = 3), "store is a vector of the names")
 })

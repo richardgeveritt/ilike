@@ -929,6 +929,10 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
   size_t mcmc_thin = 1;
   if (model.contains("mcmc_thin"))
     mcmc_thin = (model["mcmc_thin"]).as_size_t();
+  // (IF3, C420) MCMC(..., burn_in): iterations not stored (recipe element mcmc_burn_in)
+  size_t mcmc_burn_in = 0;
+  if (model.contains("mcmc_burn_in"))
+    mcmc_burn_in = (model["mcmc_burn_in"]).as_size_t();
 
   if (model.contains("order_of_mcmc")) {
     std::vector<double> order_of_mcmc = model["order_of_mcmc"];
@@ -1594,6 +1598,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
       MCMC *scan = new SymmetricScanMCMC(termination_method, moves);
       scan->set_index_if_null(full_index);
       scan->set_thin(mcmc_thin);
+      scan->set_burn_in(mcmc_burn_in);
       return scan;
     }
 
@@ -1606,23 +1611,27 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
       if (moves.size() == 1) {
         mcmc->set_index_if_null(full_index);
         mcmc->set_thin(mcmc_thin);
+        mcmc->set_burn_in(mcmc_burn_in);
         return mcmc;
       } else {
         MCMC *new_mcmc =
             new StochasticScanMCMC(termination_method, moves, mcmc_weights);
         new_mcmc->set_index_if_null(full_index);
         new_mcmc->set_thin(mcmc_thin);
+        new_mcmc->set_burn_in(mcmc_burn_in);
         return new_mcmc;
       }
     } else {
       if (moves.size() == 1) {
         mcmc->set_index_if_null(full_index);
         mcmc->set_thin(mcmc_thin);
+        mcmc->set_burn_in(mcmc_burn_in);
         return mcmc;
       } else {
         MCMC *new_mcmc = new DeterministicScanMCMC(termination_method, moves);
         new_mcmc->set_index_if_null(full_index);
         new_mcmc->set_thin(mcmc_thin);
+        new_mcmc->set_burn_in(mcmc_burn_in);
         return new_mcmc;
       }
     }

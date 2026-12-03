@@ -642,8 +642,18 @@ load_mcmc_output = function(results_directory,
 
   output = load_smc_output(results_directory = results_directory,ggmcmc = ggmcmc,ggsmc = FALSE, ilike.output = ilike.output,as.mcmc=TRUE,wide=wide)
   output = mask_padded_entries(output, results_directory, wide = wide, ggmcmc = ggmcmc)
+  # (IF3, C420) the run's burn-in and thinning, recorded by MCMC: attributes
+  # burn_in and thin (and ggmcmc's nBurnin and nThin); Iteration counts the
+  # stored iterations
+  settings = read_mcmc_settings(results_directory)
+  attr(output, "burn_in") = settings$burn_in
+  attr(output, "thin") = settings$thin
   if (ggmcmc==TRUE)
+  {
     names(output)[names(output) == 'Value'] = "value"
+    attr(output, "nBurnin") = settings$burn_in
+    attr(output, "nThin") = settings$thin
+  }
   return(output)
 }
 
@@ -659,6 +669,59 @@ padded_output_file <- function(results_directory)
     if (file.exists(path))
       return(path)
   ""
+}
+
+# (IF4, C421) MCMC(…, store), IS(…, store), SMC_with_MCMC(…, store): the
+# variables written. A variable padded to an indicator's largest value (C314)
+# needs the indicator stored too, so that the loader can mark the entries
+# beyond it as missing.
+set_stored_variables <- function(recipe, store)
+{
+  if (is.null(store))
+    return(recipe)
+  if (is.list(store))
+    store = unlist(store)
+  if (!is.character(store) || length(store) == 0 || any(is.na(store)) || any(store == ""))
+    stop("store is a vector of the names of variables to write (store = c(\"theta\", \"beta\")).", call. = FALSE)
+  for (j in seq_along(recipe$padded_variables))
+    if ((recipe$padded_variables[j] %in% store) && !(recipe$padded_indicators[j] %in% store))
+      stop(paste("store: ", recipe$padded_variables[j], " is stored padded to the largest value of ", recipe$padded_indicators[j],
+                 ", so ", recipe$padded_indicators[j], " must be stored too (the entries beyond its value are marked missing ",
+                 "when loading).", sep = ""), call. = FALSE)
+  recipe$store_variables = unique(store)
+  recipe
+}
+
+# (IF3, C420) MCMC's burn-in and thinning, recorded in the output file for
+# load_mcmc_output (absent in older results: 0 and 1)
+write_mcmc_settings <- function(results_directory, burn_in, thin)
+{
+  if (results_directory == "")
+    return(invisible(NULL))
+  path = padded_output_file(results_directory)
+  if (path == "")
+    return(invisible(NULL))
+  h5f = hdf5r::H5File$new(path, mode = "r+")
+  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
+  hdf5r::h5attr(h5f, "mcmc_burn_in") = as.integer(burn_in)
+  hdf5r::h5attr(h5f, "mcmc_thin") = as.integer(thin)
+  invisible(NULL)
+}
+
+read_mcmc_settings <- function(results_directory)
+{
+  settings = list(burn_in = 0L, thin = 1L)
+  path = padded_output_file(results_directory)
+  if (path == "")
+    return(settings)
+  h5f = hdf5r::H5File$new(path, mode = "r")
+  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
+  names = hdf5r::h5attr_names(h5f)
+  if ("mcmc_burn_in" %in% names)
+    settings$burn_in = h5f$attr_open("mcmc_burn_in")$read()
+  if ("mcmc_thin" %in% names)
+    settings$thin = h5f$attr_open("mcmc_thin")$read()
+  settings
 }
 
 write_padded_variables <- function(recipe, results_directory)

@@ -264,6 +264,9 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   recipe$constants = lowered$constants
   recipe$declared_constants = lowered$declared_constants
   recipe$compiled_constants = compiled_constants
+  # (IF1 (d), (e)) the declared parameters and the constants' types, checked at run time
+  recipe$declarations = lowered$declarations
+  recipe$constant_types = lowered$constant_types
   recipe$language = "ilike"
   recipe$uses_r_functions = isTRUE(lowered$uses_foreign)
   resolve_integrations(recipe)
@@ -339,7 +342,8 @@ resolve_integrations <- function(recipe)
 # settings put into the recipe as the engine reads them), and the run-time
 # constants with the file's defaults filled in. Old-format recipes pass
 # through (they hold their algorithm settings directly).
-prepare_recipe <- function(recipe, algorithm, model_parameter_list, transform_allowed = FALSE)
+prepare_recipe <- function(recipe, algorithm, model_parameter_list, transform_allowed = FALSE, imports_complete = TRUE,
+                           enk_likelihood_allowed = FALSE)
 {
   if (!identical(recipe$language, "ilike"))
   {
@@ -387,6 +391,17 @@ prepare_recipe <- function(recipe, algorithm, model_parameter_list, transform_al
 
   # constants: the file's defaults, overridden by those given at run time
   constants = recipe$constants
+  # (IF2) values given for an imported file, by the import's name
+  aliases = import_names(recipe)
+  import_given = list()
+  for (alias in intersect(names(model_parameter_list), aliases))
+  {
+    if (!is.list(model_parameter_list[[alias]]))
+      stop(paste("The constants of the imported file ", alias, " are given as a list: ", alias,
+                 " = list(name = value, ...).", sep = ""), call. = FALSE)
+    import_given[[alias]] = model_parameter_list[[alias]]
+    model_parameter_list[[alias]] = NULL
+  }
   if (length(model_parameter_list) > 0)
   {
     given = names(model_parameter_list)
@@ -417,12 +432,165 @@ prepare_recipe <- function(recipe, algorithm, model_parameter_list, transform_al
   }
   if (is.null(constants))
     constants = list()
+  check_constant_types(constants, recipe$constant_types)
+  if (length(aliases) > 0)
+    prepared = import_constants(prepared, import_given, imports_complete)
   # transform = auto (or a list) in an algorithm section: for IENKI (and MFDS,
   # which says why it cannot use one); MCMC and SMC moves take their own (C209)
+  # (IF5 (c), C422) likelihood = [obs1, ...] in an algorithm section: for EnKF and IENKI
+  if (!enk_likelihood_allowed && !is.null(algorithm) &&
+      any(sapply(recipe$algorithms[[algorithm]]$method, function(m) "enk_likelihood_index" %in% names(m))))
+    stop("likelihood = [...] in an algorithm section (the factors the ensemble Kalman update uses) is for EnKF and IENKI.",
+         call. = FALSE)
   if (!transform_allowed && !is.null(prepared$algorithm_transform))
     stop("transform = ... in an algorithm section is for IENKI; for MCMC and SMC, give it to each move ",
          "(e.g. move m = metropolis(norm_rw(sigma, 0.5), transform = auto)).", call. = FALSE)
   list(recipe = prepared, model_parameter_list = constants, settings = settings)
+}
+
+# (IF2, C419) the names of the files a recipe imports (as pf(inner), kf(inner), ...)
+import_names <- function(x)
+{
+  if (!is.list(x))
+    return(character(0))
+  if (!is.null(names(x)) && ("import_name" %in% names(x)))
+    return(x[["import_name"]])
+  unique(unlist(lapply(x, import_names)))
+}
+
+# (IF2, C419) each imported file runs with its own constants: its defaults,
+# overridden by those given for it from the outer run by the import's name
+# (model_parameter_list = list(inner = list(c = 2)); a list within it gives the
+# constants of a file the imported file imports). Nothing else passes between
+# the files, so a name in both no longer clashes. complete: refuse a constant
+# the imported file declares with no default that is not given (FALSE while
+# compiling a file that is itself imported: its importer may give it)
+import_constants <- function(x, given, complete = TRUE)
+{
+  if (!is.list(x))
+    return(x)
+  if (!is.null(names(x)) && ("import_name" %in% names(x)) && is.list(x[["model"]]))
+  {
+    alias = x[["import_name"]]
+    inner = x[["model"]]
+    constants = x[["constants"]]
+    if (is.null(constants))
+      constants = list()
+    mine = given[[alias]]
+    nested = list()
+    declared = inner[["declared_constants"]]
+    for (key in names(mine))
+    {
+      value = mine[[key]]
+      if (key %in% import_names(inner))
+      {
+        nested[[key]] = value
+        next
+      }
+      if (!(key %in% declared))
+        stop(paste("model_parameter_list: ", alias, " = list(", key, " = ...): the imported file ", alias, " has no constant ", key,
+                   " (its constants: ", if (length(declared) == 0) "none" else paste(declared, collapse = ", "), ").", sep = ""),
+             call. = FALSE)
+      fixed = inner[["compiled_constants"]][[key]]
+      if (!is.null(fixed) && !same_constant_value(fixed, value))
+        stop(paste("The constant ", key, " of the imported file ", alias, " was fixed when that file was compiled (it is used in ",
+                   "model statements, moves on elements or calls to other languages), so it cannot be given another value.", sep = ""),
+             call. = FALSE)
+      constants[[key]] = value
+    }
+    check_constant_types(constants, inner[["constant_types"]], alias)
+    missing = setdiff(declared, names(constants))
+    if (complete && length(missing) > 0)
+      stop(paste("The imported file ", alias, " has constants with no default that are not given: ", paste(missing, collapse = ", "),
+                 ". Give them from the run as model_parameter_list = list(", alias, " = list(", missing[1], " = ...)).", sep = ""),
+           call. = FALSE)
+    x["constants"] = list(constants)
+    # the settings taken from the imported file's algorithm section
+    # (particles = n) read its constants (the call's own arguments read the
+    # importer's, in the engine); a constant still missing is reported there
+    for (a in x[["inner_settings"]])
+    {
+      value = x[["parameters"]][[a]]
+      if (is.character(value) && length(value) == 1 && !is.null(constants[[value]]))
+        x[["parameters"]][[a]] = constants[[value]]
+    }
+    x[["model"]] = import_constants(inner, nested, complete)
+    return(x)
+  }
+  for (k in seq_along(x))
+    if (is.list(x[[k]]))
+      x[k] = list(import_constants(x[[k]], given, complete))
+  x
+}
+
+# (IF1 (e)) the constants (the file's defaults and those given at run time)
+# against the types declared in the constants section
+check_constant_types <- function(constants, types, import = NULL)
+{
+  for (name in intersect(names(types), names(constants)))
+  {
+    value = constants[[name]]
+    type = types[[name]]
+    ok = switch(type,
+                real = is.numeric(value) && length(value) == 1,
+                int = is.numeric(value) && length(value) == 1 && !is.na(value) && value == round(value),
+                logical = is.logical(value) && length(value) == 1,
+                string = is.character(value) && length(value) == 1,
+                vector = is.numeric(value) && (is.null(dim(value)) || (length(dim(value)) == 2 && min(dim(value)) == 1)),
+                matrix = is.numeric(value) && (is.null(dim(value)) || length(dim(value)) == 2),
+                TRUE)
+    if (!ok)
+      stop(paste("The constant ", name, if (!is.null(import)) paste(" of the imported file", import), " is declared ", type, ", but its value is ",
+                 if (is.character(value)) "a string" else if (is.logical(value)) "logical" else if (!is.numeric(value)) class(value)[1]
+                 else if (length(value) == 1) value else if (is.null(dim(value))) paste(length(value), "numbers")
+                 else paste("a", paste(dim(value), collapse = " x "), "matrix"),
+                 ".", sep = ""), call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+# (IF1 (d)) initial values against the declarations of the parameters section
+# (kind, sizes, range), the sizes named by constants taken from the run's
+# constants. Variables not declared, or not given, are not checked.
+check_initial_values <- function(initial_values, declarations, constants)
+{
+  if (length(declarations) == 0)
+    return(invisible(NULL))
+  for (chain in seq_along(initial_values))
+  {
+    point = initial_values[[chain]]
+    for (name in intersect(names(declarations), names(point)))
+    {
+      d = declarations[[name]]
+      if (identical(d$type, "any"))
+        next
+      value = point[[name]]
+      where = paste("initial_values (chain ", chain, "): ", name, sep = "")
+      sizes = lapply(d$sizes, function(s) if (is.character(s)) constants[[s]] else s)
+      dims = if (is.null(dim(value))) c(length(value), 1) else dim(value)
+      if (!is.numeric(value))
+        stop(paste(where, " is not numeric.", sep = ""), call. = FALSE)
+      if (d$type %in% c("real", "int") && length(value) != 1)
+        stop(paste(where, " is declared ", d$type, ", but has ", length(value), " values.", sep = ""), call. = FALSE)
+      if (identical(d$type, "int") && any(value != round(value), na.rm = TRUE))
+        stop(paste(where, " is declared int, but is not a whole number.", sep = ""), call. = FALSE)
+      if (identical(d$type, "vector"))
+      {
+        if (min(dims) != 1)
+          stop(paste(where, " is declared a vector, but is a ", paste(dims, collapse = " x "), " matrix.", sep = ""), call. = FALSE)
+        if (length(sizes) >= 1 && is.numeric(sizes[[1]]) && length(value) != sizes[[1]])
+          stop(paste(where, " is declared vector[", sizes[[1]], "], but has ", length(value), " values.", sep = ""), call. = FALSE)
+      }
+      if (identical(d$type, "matrix"))
+        for (k in seq_along(sizes))
+          if (is.numeric(sizes[[k]]) && dims[k] != sizes[[k]])
+            stop(paste(where, " is declared matrix[", paste(sapply(sizes, function(s) if (is.null(s)) "" else s), collapse = ", "),
+                       "], but is ", paste(dims, collapse = " x "), ".", sep = ""), call. = FALSE)
+      if (any(value < d$lower | value > d$upper, na.rm = TRUE))
+        stop(paste(where, " is declared on [", d$lower, ", ", d$upper, "], but has a value outside it.", sep = ""), call. = FALSE)
+    }
+  }
+  invisible(NULL)
 }
 
 # Whether a constant's value given when running is the value it was compiled with
@@ -513,9 +681,14 @@ resolve_algorithmic_likelihood <- function(node)
   if (identical(inner$language, "ilike"))
   {
     algorithm = if (is.null(placeholder$algorithm) || placeholder$algorithm == "") NULL else placeholder$algorithm
-    prepared = prepare_recipe(inner, algorithm, list())
+    prepared = prepare_recipe(inner, algorithm, list(), imports_complete = FALSE)
     inner = prepared$recipe
     settings = prepared$settings
+    # (IF2, C419) the imported file's own constants: its defaults here,
+    # overridden when running by those given for it under the import's name
+    # (import_constants)
+    node$import_name = placeholder$ilike_module
+    node$constants = prepared$model_parameter_list
   }
   node$model = inner
 
@@ -535,7 +708,11 @@ resolve_algorithmic_likelihood <- function(node)
     for (a in setdiff(argument_names, given))
       for (key in names(settings))
         if (a %in% setting_aliases(key) || key == a)
+        {
           parameters[[a]] = settings[[key]]
+          # (IF2) a setting from the inner file names the inner file's constants
+          node$inner_settings = c(node$inner_settings, a)
+        }
     node$parameters = parameters
   }
   node
