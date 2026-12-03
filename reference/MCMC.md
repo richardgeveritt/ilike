@@ -10,6 +10,7 @@ MCMC(
   results_name = "",
   results_path = getwd(),
   write_factor_output = TRUE,
+  store = NULL,
   number_of_chains = 1,
   initial_values = list(),
   parallel = FALSE,
@@ -25,6 +26,7 @@ MCMC(
   grain_size = 1,
   check_factor_index = FALSE,
   thin = 1,
+  burn_in = 0,
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL
 )
@@ -53,6 +55,13 @@ MCMC(
   iterationK/factorJ\_\* files used to load nested output, e.g. the
   states of a particle filter inside particle marginal MH). FALSE writes
   only the points, weights and evidence.
+
+- store:
+
+  (optional) The names of the variables to write to the results, e.g.
+  c("theta", "beta") (default NULL: every variable). Weights and
+  likelihoods are always written. Also settable in an algorithm section
+  (store = \[theta, beta\]).
 
 - number_of_chains:
 
@@ -142,11 +151,17 @@ MCMC(
 
 - thin:
 
-  (optional) Store every thin-th iteration of each chain (default 1:
-  every iteration). If thin is larger than the number of iterations the
-  run makes, nothing is stored, so no output is written (with a
-  warning). There is no burn-in option: discard iterations when
-  analysing the output.
+  (optional) Store every thin-th iteration of each chain after the
+  burn-in (default 1: every iteration). If burn_in + thin is more than
+  the number of iterations the run makes, nothing is stored, so no
+  output is written (with a warning).
+
+- burn_in:
+
+  (optional) The number of iterations at the start of each chain that
+  are run but not stored (default 0). The iterations stored are
+  burn_in + thin, burn_in + 2 thin, ...; load_mcmc_output numbers them
+  1, 2, ... and records burn_in and thin as attributes.
 
 - algorithm:
 

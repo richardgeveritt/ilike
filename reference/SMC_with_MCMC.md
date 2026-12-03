@@ -10,6 +10,7 @@ SMC_with_MCMC(
   results_name = "",
   results_path = getwd(),
   write_factor_output = TRUE,
+  store = NULL,
   number_of_particles,
   parallel = FALSE,
   smc_iterations_to_store = 2,
@@ -55,6 +56,13 @@ SMC_with_MCMC(
   iterationK/factorJ\_\* files used to load nested output, e.g. the
   states of a particle filter inside particle marginal MH). FALSE writes
   only the points, weights and evidence.
+
+- store:
+
+  (optional) The names of the variables to write to the results, e.g.
+  c("theta", "beta") (default NULL: every variable). Weights and
+  likelihoods are always written. Also settable in an algorithm section
+  (store = \[theta, beta\]).
 
 - number_of_particles:
 

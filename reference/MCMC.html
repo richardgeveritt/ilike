@@ -47,6 +47,7 @@
 <span>  results_name <span class="op">=</span> <span class="st">""</span>,</span>
 <span>  results_path <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/getwd.html" class="external-link">getwd</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  write_factor_output <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  number_of_chains <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  initial_values <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  parallel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
@@ -62,6 +63,7 @@
 <span>  grain_size <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  check_factor_index <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  thin <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>  burn_in <span class="op">=</span> <span class="fl">0</span>,</span>
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"ilike.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
@@ -85,6 +87,10 @@
 
 <dt id="arg-write-factor-output">write_factor_output<a class="anchor" aria-label="anchor" href="#arg-write-factor-output"></a></dt>
 <dd><p>(optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.</p></dd>
+
+
+<dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
+<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).</p></dd>
 
 
 <dt id="arg-number-of-chains">number_of_chains<a class="anchor" aria-label="anchor" href="#arg-number-of-chains"></a></dt>
@@ -148,7 +154,11 @@
 
 
 <dt id="arg-thin">thin<a class="anchor" aria-label="anchor" href="#arg-thin"></a></dt>
-<dd><p>(optional) Store every thin-th iteration of each chain (default 1: every iteration). If thin is larger than the number of iterations the run makes, nothing is stored, so no output is written (with a warning). There is no burn-in option: discard iterations when analysing the output.</p></dd>
+<dd><p>(optional) Store every thin-th iteration of each chain after the burn-in (default 1: every iteration). If burn_in + thin is more than the number of iterations the run makes, nothing is stored, so no output is written (with a warning).</p></dd>
+
+
+<dt id="arg-burn-in">burn_in<a class="anchor" aria-label="anchor" href="#arg-burn-in"></a></dt>
+<dd><p>(optional) The number of iterations at the start of each chain that are run but not stored (default 0). The iterations stored are burn_in + thin, burn_in + 2 thin, ...; load_mcmc_output numbers them 1, 2, ... and records burn_in and thin as attributes.</p></dd>
 
 
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
