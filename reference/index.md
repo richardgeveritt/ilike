@@ -26,6 +26,9 @@
 - [`SMC_with_MCMC()`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)
   : SMC with an MCMC move
 
+- [`active_subspace()`](https://richardgeveritt.github.io/ilike/reference/active_subspace.md)
+  : Estimate an active subspace.
+
 - [`check_gradient()`](https://richardgeveritt.github.io/ilike/reference/check_gradient.md)
   : Check gradients against finite differences.
 
