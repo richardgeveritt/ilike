@@ -114,6 +114,29 @@ Particle ProposalKernel::move_to(const Particle &particle, const Parameters &poi
   Rcpp::stop("This proposal cannot continue a conditional run's reference path.");
 }
 
+// simulated parameters on the proposal's scale, on the model's scale. (R2a)
+// A transform whose inverse needs the whole point (a subspace's two blocks):
+// the particle's point on the proposal's scale (a copy: it is cached), with
+// the simulated variables written over it
+Parameters ProposalKernel::on_model_scale(const Particle &particle, const Parameters &simulated) const
+{
+  if (!this->transform->needs_whole_point())
+    return this->transform->inverse_transform(simulated);
+  Parameters whole = particle.get_transformed_parameters(this).deep_copy();
+  whole.deep_overwrite_with_variables_in_argument(simulated);
+  Parameters on_model = this->transform->inverse_transform(whole);
+  // only the variables the move changed (theta for a block's coordinates)
+  Parameters changed;
+  for (auto v = simulated.vector_begin(); v != simulated.vector_end(); ++v)
+  {
+    std::string model_variable = v->first;
+    this->transform->model_variable_of(v->first, model_variable);
+    if (const arma::mat* value = on_model.find_vector(model_variable))
+      changed.overwrite_variable(model_variable, *value);
+  }
+  return changed;
+}
+
 // the proposed particle for parameters simulated by the kernel (on its own,
 // possibly transformed, space): the steps of move() after the simulation
 Particle ProposalKernel::proposed_from(const Particle &particle,
@@ -129,7 +152,7 @@ Particle ProposalKernel::proposed_from(const Particle &particle,
   }
   else
   {
-    proposed_particle.parameters.deep_overwrite_with_variables_in_argument(this->transform->inverse_transform(simulated));
+    proposed_particle.parameters.deep_overwrite_with_variables_in_argument(this->on_model_scale(particle, simulated));
   }
   
   // Outputs are created here, with memory managed by Particle hereafter.
@@ -183,7 +206,7 @@ void ProposalKernel::move_into(RandomNumberGenerator &rng,
   else
   {
     Parameters proposed_parameters_in_transformed_space = this->simulate(rng,particle);
-    target.write_all(this->transform->inverse_transform(proposed_parameters_in_transformed_space));
+    target.write_all(this->on_model_scale(particle, proposed_parameters_in_transformed_space));
   }
   target.finish();
   this->finish_into(particle, new_outputs_index, scratch);
@@ -199,7 +222,7 @@ void ProposalKernel::into_from(const Particle &particle,
   if (this->transform==NULL)
     target.write_all(simulated);
   else
-    target.write_all(this->transform->inverse_transform(simulated));
+    target.write_all(this->on_model_scale(particle, simulated));
   target.finish();
   this->finish_into(particle, new_outputs_index, scratch);
 }
@@ -286,7 +309,7 @@ Particle ProposalKernel::subsample_move(RandomNumberGenerator &rng,
   else
   {
     Parameters proposed_parameters_in_transformed_space = this->subsample_simulate(rng,particle);
-    proposed_particle.parameters.deep_overwrite_with_variables_in_argument(this->transform->inverse_transform(proposed_parameters_in_transformed_space));
+    proposed_particle.parameters.deep_overwrite_with_variables_in_argument(this->on_model_scale(particle, proposed_parameters_in_transformed_space));
   }
   
   // Outputs are created here, with memory managed by Particle hereafter.

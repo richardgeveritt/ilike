@@ -43,6 +43,10 @@ test_that("a fixed esjd value is the kernel with that setting", {
     ilike::SMC_with_MCMC(ilike::compile(f), results_name = "esjd_fixed", number_of_particles = 200, seed = 2) }
   expect_identical(run("metropolis(norm_rw(theta, 0.5))"),
                    run("metropolis(norm_rw(theta, 1), smc_adapt = esjd(scale = [0.5, 0.5]))"))
+  # (C439) langevin: the multiplier in its density's precision too (it used the
+  # base scale there, so the move was not exact with esjd)
+  expect_identical(run("metropolis_hastings(langevin(theta, 1, 0.25))"),
+                   run("metropolis_hastings(langevin(theta, 1, 1), smc_adapt = esjd(scale = [0.5, 0.5]))"))
   expect_error(ilike::load_smc_tuning("esjd_fixed_none"), "no tuning values")
 })
 

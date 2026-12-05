@@ -151,7 +151,7 @@ test_that("every built-in is in the table", {
   expect_equal(tab$argument[tab$builtin == "pf"], c("model", "particles", "iterations_to_store", "parallel", "grain_size",
                                                      "exchange_below", "exchange_multiply", "exchange_max", "correlated",
                                                      "crank_nicolson_sd", "path")) # (exchange: C259; correlated: C307; path: C327)
-  expect_equal(length(unique(tab$builtin)), 67) # (dimension_jump: C313) (hmc, nuts, esjd, normal_block, tnorm, tnorm_rw, dual_averaging, pretune, dirichlet_block, normal_invgamma_block, data, is, smc, pcn, adaptive_iterations, slice and pcn_mala added, C208, C210, C211, C216, C217, C219, C223, C228, C241, C249, C250, C252)
+  expect_equal(length(unique(tab$builtin)), 68) # (low_rank: C437) (dimension_jump: C313) (hmc, nuts, esjd, normal_block, tnorm, tnorm_rw, dual_averaging, pretune, dirichlet_block, normal_invgamma_block, data, is, smc, pcn, adaptive_iterations, slice and pcn_mala added, C208, C210, C211, C216, C217, C219, C223, C228, C241, C249, C250, C252)
 })
 
 test_that("EnKI reads enk_sequence blocks, which allow only ilike::annealing", {

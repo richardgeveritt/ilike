@@ -114,4 +114,30 @@ test_that("HMC is refused where it cannot be used", {
   expect_error(run("metropolis_hastings(hmc(theta, step = 0.1, steps = 2, mass = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]))"),
                "The proposal's mass (covariance) for theta is 3 x 3, but theta has 2 element(s).", fixed = TRUE)
   expect_error(run("metropolis(hmc(theta, step = 0.1, steps = 2))"), "cannot be used as a Metropolis proposal", fixed = TRUE)
+  # (C430) jitter and max_steps
+  expect_error(run("metropolis_hastings(hmc(theta, step = 0.1, steps = 2, max_steps = 5))"), "max_steps caps the number of leapfrog steps that length gives", fixed = TRUE)
+  expect_error(run("metropolis_hastings(hmc(theta, step = 0.1, steps = 2, jitter = 1))"), "jitter is in [0, 1)", fixed = TRUE)
+})
+
+# (C430, owner 2026-12-04: the HMC baseline of the active-subspace papers)
+# hmc(…, jitter = j): each trajectory's step drawn uniformly from
+# [step (1 - j), step (1 + j)] (Stan's stepsize_jitter); max_steps caps the L
+# that length gives
+test_that("hmc's max_steps caps the steps from length, and jitter = 0 changes nothing", {
+  model = hmc_smooth()
+  capped = hmc_run(model, "metropolis_hastings(hmc(theta, step = 0.1, length = 10, max_steps = 3))", "hmc_capped", iterations = 200)
+  three = hmc_run(model, "metropolis_hastings(hmc(theta, step = 0.1, steps = 3))", "hmc_three", iterations = 200)
+  expect_identical(capped$theta, three$theta)
+  zero = hmc_run(model, "metropolis_hastings(hmc(theta, step = 0.1, steps = 3, jitter = 0))", "hmc_zero", iterations = 200)
+  expect_identical(zero$theta, three$theta)
+  jittered = hmc_run(model, "metropolis_hastings(hmc(theta, step = 0.1, steps = 3, jitter = 0.2))", "hmc_jittered", iterations = 200)
+  expect_false(identical(jittered$theta, three$theta))
+})
+
+test_that("hmc with a jittered step targets the posterior", {
+  skip_on_cran()
+  model = hmc_smooth()
+  jittered = hmc_run(model, paste0("metropolis_hastings(hmc(theta, step = 0.5, length = 1.5, max_steps = 100, jitter = 0.2, mass = ",
+                                   model$covariance, "))"), "hmc_jitter_posterior")
+  expect_posterior(model, jittered$theta)
 })

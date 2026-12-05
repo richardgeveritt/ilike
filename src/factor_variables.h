@@ -123,6 +123,19 @@ public:
   virtual void write_to_file(const std::string &directory_name,
                              const std::string &index) const=0;
 
+  // (dev/algorithms/active-subspaces.md AS6) as write_to_file, for the last
+  // stored state of a chain whose current state is that state: factor
+  // outputs that follow the caller's annealing with their points kept are
+  // taken from the current state, which the caller has since weighted at
+  // its next target (the stored copy holds the weights of the target the
+  // chain moved under). Default: write_to_file.
+  virtual void write_to_file_with_current(const std::string &directory_name,
+                                          const std::string &index,
+                                          const FactorVariables* current) const
+  {
+    this->write_to_file(directory_name, index);
+  }
+
   // Compact records of the factor outputs (see LikelihoodEstimatorOutput::
   // has_compact_value): true if every factor output has one; then
   // compact_values gives one number per factor and write_compact_values

@@ -1,3 +1,8 @@
+#include "subspace_basis.h"
+#include "subspace_transform_component.h"
+#include "subspace_prior_smc_adaptor.h"
+#include "transform.h"
+#include <algorithm>
 #include "recipe_internal.h"
 #include "slice_mcmc.h"
 #include "conditional_importance_mcmc.h"
@@ -737,8 +742,55 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
 // mirror's centre to their weighted mean; a principal-components proposal's
 // directions to its eigenvectors); with c, the scale to c^2/d (c^2 for
 // componentwise and principal-components proposals).
+// (R2a) the subspaces of the SMC whose moves are being built
+static thread_local const std::map<std::string, std::shared_ptr<SubspaceBasis>> *building_subspaces = NULL;
+
+void set_building_subspaces(const std::map<std::string, std::shared_ptr<SubspaceBasis>> *subspaces) {
+  building_subspaces = subspaces;
+}
+
+namespace ilike {
+std::shared_ptr<SubspaceBasis> find_building_subspace_if_any(const std::string &name) {
+  if (building_subspaces == NULL)
+    return std::shared_ptr<SubspaceBasis>();
+  return find_building_subspace(name);
+}
+std::shared_ptr<SubspaceBasis> find_building_subspace(const std::string &name) {
+  if (building_subspaces == NULL)
+    stop("subspace " + name + ": low_rank(" + name + ") reads a subspace of the SMC algorithm (subspace " + name + " = active_subspace(…)).");
+  auto found = building_subspaces->find(name);
+  if (found == building_subspaces->end())
+    stop("no subspace " + name + " in this algorithm (subspace " + name + " = active_subspace(…)).");
+  return found->second;
+}
+}
+
+// (R2a) a move on a block of a subspace: its scale is the subspace's
+// coordinates (theta replaced by s_active, s_inactive in the shared basis);
+// pcn on a block takes theta's prior of the block given the other
+static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposal_info) {
+  if (!proposal_info.contains("subspace"))
+    return;
+  const RecipeValue &on = proposal_info["subspace"];
+  const std::string name = on["name"].as_string();
+  const std::string block = on["block"].as_string();
+  if (building_subspaces == NULL)
+    stop("subspace " + name + ": moves on a subspace are for the moves of an SMC algorithm (SMC_with_MCMC).");
+  auto found = building_subspaces->find(name);
+  if (found == building_subspaces->end())
+    stop("subspace " + name + " was not found among the algorithm's subspaces.");
+  proposal->set_transform(new Transform(new SubspaceTransformComponent(found->second)));
+  if (on.contains("prior_moments") && on["prior_moments"].as_bool())
+  {
+    if (proposal_info.contains("smc_adaptor"))
+      stop("subspace " + name + ": pcn and prior on a subspace take their moments from theta's prior; smc_adapt is not available with them.");
+    proposal->set_smc_adaptor(new SubspacePriorSMCAdaptor(found->second, block));
+  }
+}
+
 void attach_smc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_info,
                         const RecipeValue &model_parameters) {
+  attach_subspace(proposal, proposal_info);
   if (!proposal_info.contains("smc_adaptor"))
     return;
   const RecipeValue &node = proposal_info["smc_adaptor"];
@@ -1602,6 +1654,8 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
       return scan;
     }
 
+    if (model.contains("kernel_only_moves") && mcmc_weights_method.contains("func"))
+      stop("Moves used only as kernels need sweep = deterministic(…), not weights.");
     if (mcmc_weights_method.contains("func")) {
       std::vector<double> mcmc_weights;
 
@@ -1628,7 +1682,17 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
         mcmc->set_burn_in(mcmc_burn_in);
         return mcmc;
       } else {
-        MCMC *new_mcmc = new DeterministicScanMCMC(termination_method, moves);
+        DeterministicScanMCMC *new_mcmc = new DeterministicScanMCMC(termination_method, moves);
+        // (kernel-only moves) moves named only in kernels, left out of the
+        // sweep: kept in the list (the paths find them by position), not run
+        if (model.contains("kernel_only_moves")) {
+          std::vector<double> skipped = model["kernel_only_moves"];
+          std::vector<size_t> run;
+          for (size_t k = 0; k < moves.size(); ++k)
+            if (std::find(skipped.begin(), skipped.end(), double(k)) == skipped.end())
+              run.push_back(k);
+          new_mcmc->set_order(run);
+        }
         new_mcmc->set_index_if_null(full_index);
         new_mcmc->set_thin(mcmc_thin);
         new_mcmc->set_burn_in(mcmc_burn_in);

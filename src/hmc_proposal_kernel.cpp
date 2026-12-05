@@ -58,6 +58,7 @@ void HMCProposalKernel::make_copy(const HMCProposalKernel &another)
   this->steps = another.steps;
   this->max_depth = another.max_depth;
   this->stan_variant = another.stan_variant;
+  this->jitter = another.jitter;
   if (another.index != NULL)
     this->index.reset(another.index->duplicate());
   else
@@ -78,6 +79,12 @@ arma::colvec HMCProposalKernel::gradient_at(const Particle &particle, const Para
   point.deep_overwrite_with_variables_in_argument(block);
   Parameters at = (this->transform != NULL) ? this->transform->inverse_transform(point) : point;
   std::vector<std::string> names = split_stacked_name(this->variable);
+  // (R2a) variables made on the proposal's scale (a subspace's coordinates):
+  // the gradient of the model variable they come from, mapped by
+  // stacked_gradient
+  if (this->transform != NULL)
+    for (std::string &name : names)
+      this->transform->model_variable_of(name, name);
   std::vector<arma::mat> gradients = particle.factor_variables->direct_get_gradients_of_log_at(this->index.get(), names, at);
   return this->stacked_gradient(gradients, point, x.n_elem);
 }
@@ -130,6 +137,9 @@ Parameters HMCProposalKernel::trajectory(RandomNumberGenerator &rng,
     eps = tuning[0];
     number_of_steps = size_t(std::max(1.0, std::round(tuning[1])));
   }
+  // (jitter) the step of this trajectory, the number of steps fixed (as Stan's)
+  if (this->jitter > 0.0)
+    eps = eps * (1.0 + this->jitter * (2.0 * runif(rng) - 1.0));
   arma::colvec r = this->draw_momentum(rng, n);
   auto apply_c = [&](const arma::colvec &v) -> arma::colvec { return this->velocity(v); };
   auto kinetic = [&](const arma::colvec &v) -> double { return this->kinetic(v); };
@@ -229,6 +239,10 @@ double HMCProposalKernel::log_density_and_gradient_at(const Particle &particle,
   block.set_stacked(this->variable, x, base);
   point = std::make_shared<Particle>(this->proposed_from(particle, block, new_outputs_index));
   std::vector<std::string> names = split_stacked_name(this->variable);
+  // (R2a) a subspace's coordinates: the gradient of theta, mapped by stacked_gradient
+  if (this->transform != NULL)
+    for (std::string &name : names)
+      this->transform->model_variable_of(name, name);
   std::vector<arma::mat> gradients;
   double log_density = point->factor_variables->evaluate_likelihoods_with_gradients(index, names, gradients);
   point->target_evaluated = log_density;

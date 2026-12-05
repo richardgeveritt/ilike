@@ -56,6 +56,10 @@ public:
                                const std::string &prefix) const;
 
   bool adapts() const;
+  // (dev/algorithms/active-subspaces.md, kernel-only moves) the moves the scan
+  // runs, by position; the others stay in the list for the paths that use
+  // them as kernels (link_cycle) and run only there
+  void set_order(const std::vector<size_t> &order_in);
   // (U5a) the moves in reverse order, each reversed; reversible parts when every move's are
   void move_in_place_reversed(RandomNumberGenerator &rng, Particle &particle) const;
   bool reversible_parts(std::string &why) const;

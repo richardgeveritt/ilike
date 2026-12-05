@@ -44,6 +44,12 @@ public:
                                arma::mat &gradient) const;
   // whether this is a built-in elementwise transform
   bool is_elementwise() const;
+  // (R2a) changes when the map does (a subspace's basis)
+  size_t version() const;
+  bool needs_whole_point() const;
+  // (R2a) a variable made on the proposal's scale: the model variable it
+  // comes from
+  bool model_variable_of(const std::string &variable, std::string &model_variable) const;
   
 protected: // Things that can be accessed in this class and subclasses.
   
@@ -51,10 +57,10 @@ protected: // Things that can be accessed in this class and subclasses.
   std::vector<std::unique_ptr<TransformComponent>> components;
   
   // points to one of the components
-  TransformComponent* root;
+  TransformComponent* root = nullptr;
   
   // points to one of the components
-  TransformComponent* leaf;
+  TransformComponent* leaf = nullptr;
   
 };
 }

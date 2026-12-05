@@ -213,6 +213,10 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   ParticleFilter* particle_filter = dynamic_cast<ParticleFilter*>(filter);
   if (filter == NULL)
     Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an SMC algorithm to condition on.");
+  // (dev/algorithms/active-subspaces.md AS6) as for sample_path
+  if (filter->follows_caller())
+    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " follows the outer annealing (anneal = inside), and a "
+               "conditional run of it is not available.");
   filter->check_conditional_run(who);
   const std::string kind = (particle_filter != NULL) ? "pf(…, path = " + LatentCandidates::listed(this->variable) + ")"
                                                      : "integrate " + this->variable + " with smc(…)";

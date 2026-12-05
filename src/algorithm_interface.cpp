@@ -1,3 +1,5 @@
+#include "subspace_basis.h"
+#include "importance_sampler.h"
 #include <algorithm>
 #include "vector_factor_variables.h"
 #include "recipe_internal.h"
@@ -72,6 +74,27 @@ static void refuse_unknown_normaliser(const RecipeValue &model, const std::strin
   stop(algorithm + ": the parameter(s) " + list + " of an unnormalised distribution's normalising constant vary between "
        "particles, and the constant is not known, so the weights would be wrong. Fix them (as data or constants), "
        "or use MCMC with moves that do not change them; doubly intractable methods are planned (dev/plan.md 3.20).");
+}
+
+// (dev/algorithms/active-subspaces.md AS4) anneal = inside: the inner
+// sampler's own factors are raised to the outer power. If one of them is
+// itself an estimate (of 1/Z, a particle filter, a synthetic likelihood, …),
+// the power would fall on that estimate, and a power of an unbiased estimate
+// is not an unbiased estimate of the power: the intermediate targets would
+// not be the tempered ones (only the last, at power 1, would be exact).
+// Refused (an option for later: dev/future.md).
+static void refuse_estimates_annealed_inside(const std::vector<LikelihoodEstimator *> &likelihood_estimators,
+                                             const NestedSequence *nested, const std::string &method)
+{
+  if ((nested == NULL) || (nested->types.size() != 1) || !iequals(nested->types[0], "annealing"))
+    return;
+  for (LikelihoodEstimator *estimator : likelihood_estimators)
+    if ((estimator != NULL) && estimator->value_is_estimated())
+      stop("integrate … with " + method + "(…, anneal = inside): a term of the integrated variable is itself an estimate "
+           "(for example of a normalising constant, 1/Z, or a particle filter or synthetic likelihood). With the power inside, "
+           "that estimate would be raised to the power, and a power of an unbiased estimate is not an unbiased estimate of the "
+           "power, so the intermediate targets would not be the tempered posteriors (only the final one would be exact). "
+           "Use anneal = outside, the power on the whole estimate, which is exact in the same sense.");
 }
 
 ImportanceSampler *get_importance_sampler(
@@ -151,6 +174,7 @@ ImportanceSampler *get_importance_sampler(
   }
 
 
+  refuse_estimates_annealed_inside(likelihood_estimators, nested, "is");
   ImportanceSampler *sampler = new ImportanceSampler(
       rng, seed, the_data, algorithm_parameters, number_of_importance_points,
       "", likelihood_estimators, proposal_in, without_cancelled_index, proposal_is_evaluated_in, !nested,
@@ -577,14 +601,18 @@ SMCMCMCMove *get_smc_mcmc_move(
 
   RecipeValue sequencer_info;
   if (follows) {
-    if ((nested->types.size() != 1) || !iequals(nested->types[0], "parameter"))
+    // (AS4) or the outer annealing (anneal = inside): the inner likelihood at
+    // the outer power, the SMC^2 of the active subspace paper
+    const bool annealing = (nested->types.size() == 1) && iequals(nested->types[0], "annealing");
+    if ((nested->types.size() != 1) || !(iequals(nested->types[0], "parameter") || annealing))
       stop("integrate ... with smc(...): the outer SMC's sequence must be one parameter sequence (e.g. "
-           "parameter(epsilon, ...)) for the inner SMC to follow it.");
+           "parameter(epsilon, ...)), or an annealing with anneal = inside, for the inner SMC to follow it.");
     // the outer variable, with a placeholder schedule (each output's targets
     // are set as it follows the outer ones: SMCMCMCMove::follow_from_start)
-    sequencer_info = RecipeValue::list({std::vector<std::string>{"parameter"},
+    sequencer_info = RecipeValue::list({std::vector<std::string>{annealing ? "annealing" : "parameter"},
                                         std::vector<std::string>{nested->variables[0]},
-                                        std::vector<std::vector<double>>{std::vector<double>{arma::datum::inf}},
+                                        std::vector<std::vector<double>>{annealing ? std::vector<double>{0.0, 1.0}
+                                                                                   : std::vector<double>{arma::datum::inf}},
                                         size_t(100)});
   } else if (smc_sequencer_method.contains("ilike_path_schedule")) {
     // (dev/plan.md 3.22 U4) the inner SMC of an annealed path (SMCPath): one
@@ -616,6 +644,38 @@ SMCMCMCMove *get_smc_mcmc_move(
     for (auto &k : factors_affected_by_smc_sequence_temp) k = k - 1;
     factors_affected_by_smc_sequence = factors_affected_by_smc_sequence_temp;
   }
+
+  // (dev/algorithms/active-subspaces.md R2a) the algorithm's subspaces: made
+  // before its factors and moves, which read them (AS7: the correction factor
+  // of a points variable)
+  std::map<std::string, std::shared_ptr<SubspaceBasis>> subspaces;
+  if (model.contains("subspaces") && !model["subspaces"].is_null()) {
+    if (follows || (nested != NULL))
+      stop("subspace s = active_subspace(…) goes in the algorithm section of an SMC on the model, not inside integrate.");
+    const RecipeValue &list = model["subspaces"];
+    for (size_t k = 0; k < list.size(); ++k) {
+      const RecipeValue &entry = list[k];
+      std::vector<double> k_spec = entry["k"];
+      bool gaussian = entry.contains("prior_mean");
+      arma::colvec prior_mean;
+      arma::mat prior_covariance;
+      if (gaussian) {
+        std::vector<double> mean = entry["prior_mean"];
+        std::vector<double> covariance = entry["prior_covariance"];
+        prior_mean = arma::colvec(mean);
+        prior_covariance = arma::reshape(arma::colvec(covariance), mean.size(), mean.size());
+      }
+      const std::string name = entry["name"].as_string();
+      subspaces[name] = std::make_shared<SubspaceBasis>(name, entry["variable"].as_string(), k_spec,
+                                                        entry["estimate"].as_string() == "adaptive",
+                                                        size_t(entry["draws"].as_double()), prior_mean, prior_covariance, gaussian);
+      // (AS7) a subspace of a points variable
+      if (entry.contains("points"))
+        subspaces[name]->set_points(size_t(entry["points"].as_double()));
+    }
+  }
+  struct ClearBuildingSubspaces { ~ClearBuildingSubspaces() { set_building_subspaces(NULL); } } clear_building_subspaces;
+  set_building_subspaces(subspaces.empty() ? NULL : &subspaces);
 
   VectorIndex *without_cancelled_index = NULL;
   VectorIndex *without_priors_index = NULL;
@@ -660,6 +720,9 @@ SMCMCMCMove *get_smc_mcmc_move(
   // SMC algorithm (not smcfixed)
 
 
+  // (AS4) anneal = inside with an estimate among the inner factors: refused
+  refuse_estimates_annealed_inside(likelihood_estimators, nested, "smc");
+
   // (dev/plan.md 3.22 U3b) the data tempering variable, for moves that need
   // the number of replicates in the target (exchange)
   RecipeValue moves_model = model;
@@ -669,6 +732,7 @@ SMCMCMCMove *get_smc_mcmc_move(
   MCMC *the_mcmc =
       make_mcmc(with_appended_factors(moves_model, plan), parameters, the_data, mcmc_termination_method,
                 mcmc_weights_method, full_index);
+  set_building_subspaces(NULL);
 
   SMCCriterion *resampling_criterion =
       get_resampling_method(model, parameters, number_of_particles);
@@ -756,6 +820,37 @@ SMCMCMCMove *get_smc_mcmc_move(
         grain_size_in, "");
   }
   apply_resampling_scheme(alg, model, "SMC");
+  // (R2a) the subspaces, estimated from the likelihood's gradients
+  if (!subspaces.empty()) {
+    std::string annealing_variable;
+    for (size_t k = 0; k < sequencer_types.size(); ++k)
+      if (iequals(sequencer_types[k], "annealing"))
+        annealing_variable = sequencer_variables[k];
+    if (without_priors_index == NULL)
+      stop("subspace: the model's likelihood factors are not known.");
+    alg->set_subspaces(subspaces, without_priors_index->duplicate(), annealing_variable);
+    // (AS7) transformation = reproject(T, s): the points' integrated factor
+    if (model.contains("transformations") && !model["transformations"].is_null()) {
+      const RecipeValue &list = model["transformations"];
+      for (size_t k = 0; k < list.size(); ++k) {
+        const RecipeValue &entry = list[k];
+        if (entry["type"].as_string() != "reproject")
+          stop("transformation: only reproject(T, s) is available.");
+        const std::string T = entry["variable"].as_string();
+        auto found = subspaces.find(entry["subspace"].as_string());
+        if (found == subspaces.end())
+          stop("transformation = reproject(" + T + ", " + entry["subspace"].as_string() + "): no such subspace in the algorithm.");
+        ImportanceSampler* sampler = NULL;
+        for (LikelihoodEstimator* estimator : likelihood_estimators)
+          if (ImportanceSampler* candidate = dynamic_cast<ImportanceSampler*>(estimator))
+            if (candidate->has_points_variable() && (candidate->get_points_variable() == T))
+              sampler = candidate;
+        if (sampler == NULL)
+          stop("transformation = reproject(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
+        alg->add_reprojection(found->second, sampler, annealing_variable);
+      }
+    }
+  }
   delete full_index; // MCMC moves keep their own copies of it
   if (follows)
     alg->set_follows_caller_target(nested->variables[0]);
@@ -1694,6 +1789,31 @@ VectorIndex* user_factor_index(const IntegerVector &index_in,
   return new VectorIndex(indices_in);
 }
 
+// The gradient of the log target restricted to the factors in index (the sum
+// of their gradients) with respect to one variable, at the particle's point.
+// Several variables ("a;b;c") give the stacked gradient, as proposals ask for
+// it (each factor asked once for all of them, C204).
+static arma::mat gradient_of_log_at(Particle &particle, const std::string &variable, Index *index,
+                                    const std::string &caller)
+{
+  particle.evaluate_smcfixed_part_of_likelihoods(index);
+  particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
+  VectorFactorVariables *factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
+  if (factor_variables == NULL)
+    Rcpp::stop(caller + ": not available for this model.");
+  if (is_stacked_name(variable))
+    return particle.direct_get_gradient_of_log(variable, index);
+  arma::mat gradient;
+  gradient.zeros(arma::size(static_cast<const Parameters&>(particle.parameters)[variable]));
+  for (auto i = index->begin(); i != index->end(); ++i)
+  {
+    LikelihoodEstimatorOutput *output = factor_variables->get_output(*i);
+    if (output != NULL)
+      gradient = gradient + output->get_gradient_of_log(variable, particle.parameters);
+  }
+  return gradient;
+}
+
 // The gradient of the log target (the sum of the factors' gradients) with
 // respect to one variable at a point: for checking gradients, e.g. those
 // generated from model statements (dev/plan.md I4e), against finite differences.
@@ -1732,32 +1852,130 @@ arma::mat do_evaluate_gradient_log(const Rcpp::List &model_R,
                                                       : user_factor_index(index_in, likelihood_estimators.size()));
   factors->setup(parameters);
   Particle particle(parameters, factors.get(), NULL, NULL);
-  particle.evaluate_smcfixed_part_of_likelihoods(index.get());
-  particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(index.get());
-  VectorFactorVariables *factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
-  if (factor_variables == NULL)
-    Rcpp::stop("evaluate_gradient_log: not available for this model.");
-  arma::mat gradient;
-  if (is_stacked_name(variable))
-  {
-    // several variables ("a;b;c"): the stacked gradient, as proposals ask for
-    // it (each factor asked once for all of them, C204)
-    gradient = particle.direct_get_gradient_of_log(variable, index.get());
-  }
-  else
-  {
-    gradient.zeros(arma::size(static_cast<const Parameters&>(parameters)[variable]));
-    for (auto i = index->begin(); i != index->end(); ++i)
-    {
-      LikelihoodEstimatorOutput *output = factor_variables->get_output(*i);
-      if (output != NULL)
-        gradient = gradient + output->get_gradient_of_log(variable, particle.parameters);
-    }
-  }
+  arma::mat gradient = gradient_of_log_at(particle, variable, index.get(), "evaluate_gradient_log");
   delete without_cancelled_index;
   delete without_priors_index;
   delete full_index;
   return gradient;
+}
+
+// The gradients of the log likelihood (all factors except the priors, or the
+// factors in index) with respect to one variable at many points, for
+// estimating an active subspace (dev/algorithms/active-subspaces.md, AS1).
+// The factors are built once. points: one row per point, the variable's
+// elements in R's (column-major) order, the other variables from
+// parameters_in; with no rows, draws points are simulated from the prior
+// (all variables) with the given seed. Returns the points and the gradients,
+// one row each.
+// [[Rcpp::export]]
+Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
+                                           const Rcpp::List &model_parameters_R,
+                                           const Rcpp::List &parameters_in,
+                                           const arma::mat &points,
+                                           const std::string &variable,
+                                           const IntegerVector &index_in,
+                                           size_t draws,
+                                           size_t seed)
+{
+  if (is_stacked_name(variable))
+    Rcpp::stop("active_subspace: give one variable (a vector), not several.");
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
+  Parameters algorithm_parameters;
+  Parameters base = list_to_parameters(parameters_in);
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Data the_data = get_data(model);
+  std::vector<Data> data_created_in_get_likelihood_estimators;
+  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::vector<std::string> sequencer_types, sequencer_variables;
+  std::vector<std::vector<double>> sequencer_schedules;
+  std::vector<int> factors_affected_by_smc_sequence;
+  VectorIndex *without_cancelled_index = NULL, *without_priors_index = NULL, *full_index = NULL;
+  CancellationPlan plan;
+  std::vector<LikelihoodEstimator *> likelihood_estimators = get_likelihood_estimators(
+      &rng, &seed, &the_data, model, model_parameters, algorithm_parameters, KernelDeclaration(),
+      sequencer_types, sequencer_variables, sequencer_schedules, NULL,
+      without_cancelled_index, without_priors_index, full_index, plan,
+      factors_affected_by_smc_sequence,
+      data_created_in_get_likelihood_estimators,
+      data_created_in_get_measurement_covariance_estimators);
+  std::unique_ptr<VectorIndex> without_cancelled_owner(without_cancelled_index), without_priors_owner(without_priors_index),
+    full_owner(full_index);
+  std::unique_ptr<Factors> factors(new VectorFactors(likelihood_estimators));
+  std::unique_ptr<Index> index((index_in.size() == 0) ? without_priors_index->duplicate()
+                                                      : user_factor_index(index_in, likelihood_estimators.size()));
+  if (index->size() == 0)
+    Rcpp::stop("active_subspace: the model has no likelihood factors (only priors).");
+
+  // the points: given, or drawn from the prior
+  std::vector<Parameters> at;
+  if (points.n_rows > 0)
+  {
+    // the variable's shape: from parameters, or else from a draw from the
+    // prior (so that points of the wrong length are refused, not read out of bounds)
+    if (base.find_vector(variable) == NULL)
+    {
+      std::unique_ptr<IndependentProposalKernel> prior(get_prior_as_simulate_only_proposal(model, model_parameters));
+      Parameters draw = prior->independent_simulate(rng);
+      if (const arma::mat *drawn = draw.find_vector(variable))
+      {
+        if (drawn->n_elem != points.n_cols)
+          Rcpp::stop("active_subspace: points have " + std::to_string(points.n_cols) + " columns, but " + variable +
+                     " has " + std::to_string(drawn->n_elem) + " elements.");
+        base[variable] = *drawn;
+      }
+      rng.seed(seed);
+    }
+    at.reserve(points.n_rows);
+    for (size_t m = 0; m < points.n_rows; ++m)
+    {
+      // (a deep copy: copies of Parameters share their matrices)
+      Parameters point = base.deep_copy();
+      arma::mat value = points.row(m).t();
+      if (const arma::mat *shape_pointer = base.find_vector(variable))
+      {
+        const arma::mat &shape = *shape_pointer;
+        if (shape.n_elem != value.n_elem)
+          Rcpp::stop("active_subspace: points have " + std::to_string(value.n_elem) + " columns, but " + variable +
+                     " has " + std::to_string(shape.n_elem) + " elements.");
+        value.reshape(shape.n_rows, shape.n_cols);
+      }
+      point[variable] = value;
+      at.push_back(point);
+    }
+  }
+  else
+  {
+    if (draws == 0)
+      Rcpp::stop("active_subspace: draws must be at least 1.");
+    std::unique_ptr<IndependentProposalKernel> prior(get_prior_as_simulate_only_proposal(model, model_parameters));
+    rng.seed(seed);
+    at.reserve(draws);
+    for (size_t m = 0; m < draws; ++m)
+    {
+      Parameters point = prior->independent_simulate(rng);
+      point.merge_with_fixed(base);
+      if (point.find_vector(variable) == NULL)
+        Rcpp::stop("active_subspace: " + variable + " is not a variable of the prior.");
+      at.push_back(point);
+    }
+  }
+
+  factors->setup(at[0]);
+  size_t d = static_cast<const Parameters&>(at[0])[variable].n_elem;
+  arma::mat points_out(at.size(), d), gradients(at.size(), d);
+  for (size_t m = 0; m < at.size(); ++m)
+  {
+    Particle particle(at[m], factors.get(), NULL, NULL);
+    const arma::mat &value = static_cast<const Parameters&>(particle.parameters)[variable];
+    if (value.n_elem != d)
+      Rcpp::stop("active_subspace: " + variable + " has a different size at different points.");
+    arma::mat gradient = gradient_of_log_at(particle, variable, index.get(), "active_subspace");
+    points_out.row(m) = arma::vectorise(value).t();
+    gradients.row(m) = arma::vectorise(gradient).t();
+  }
+  return Rcpp::List::create(Rcpp::Named("points") = points_out, Rcpp::Named("gradients") = gradients);
 }
 
 // [[Rcpp::export]]

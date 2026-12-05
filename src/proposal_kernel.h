@@ -246,6 +246,8 @@ protected:
   
   // the steps of move and move_into after the simulation, for parameters
   // simulated by the kernel on its own space
+  // (R2a) simulated parameters, from the proposal's scale to the model's
+  Parameters on_model_scale(const Particle &particle, const Parameters &simulated) const;
   Particle proposed_from(const Particle &particle,
                          const Parameters &simulated,
                          const Index* new_outputs_index) const;

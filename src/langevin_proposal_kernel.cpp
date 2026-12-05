@@ -161,7 +161,11 @@ double LangevinProposalKernel::specific_evaluate_kernel(const Particle &proposed
     double dim = double(mean.n_rows);
     output = output + dmvnorm_using_precomp(proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
                                             mean + scale*i->second.get_covariance()*arma::vectorise(gradient_estimator_output->get_gradient_of_log(i->first,this->index.get(),old_particle))/2.0,
-                                            (1.0/i->second.get_double_scale())*i->second.get_inv(),
+                                            // (the precision of the step actually taken: with the
+                                            // particle's own multiplier, as the mean and the log
+                                            // determinant; it used the base scale, so with esjd the
+                                            // density was wrong and the move not exact)
+                                            (1.0/scale)*i->second.get_inv(),
                                             dim*log(scale)+i->second.get_logdet());
   }
   return output;
@@ -186,7 +190,11 @@ double LangevinProposalKernel::specific_subsample_evaluate_kernel(const Particle
     double dim = double(mean.n_rows);
     output = output + dmvnorm_using_precomp(proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
                                             mean + scale*i->second.get_covariance()*arma::vectorise(gradient_estimator_output->get_gradient_of_log(i->first,this->index.get(),old_particle))/2.0,
-                                            (1.0/i->second.get_double_scale())*i->second.get_inv(),
+                                            // (the precision of the step actually taken: with the
+                                            // particle's own multiplier, as the mean and the log
+                                            // determinant; it used the base scale, so with esjd the
+                                            // density was wrong and the move not exact)
+                                            (1.0/scale)*i->second.get_inv(),
                                             dim*log(scale)+i->second.get_logdet());
   }
   return output;

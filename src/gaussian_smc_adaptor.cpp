@@ -1,4 +1,5 @@
 #include "gaussian_smc_adaptor.h"
+#include "transform.h"
 #include "proposal_kernel.h"
 #include "smc_output.h"
 #include "particles.h"
@@ -70,6 +71,15 @@ void GaussianSMCAdaptor::adapt_from(const arma::mat &points,
   // a 1 x 1 covariance c on a block of several elements is c I (C205)
   if ((info->get_covariance().n_rows==1) && (d>1))
     info->set_covariance(info->get_covariance()(0,0)*arma::eye(d, d));
+  // (R2a) a block of a subspace changes size with k: the identity of the new
+  // size, replaced below by the estimate
+  if ((info->get_covariance().n_rows != d) && (this->proposal->get_transform() != NULL) &&
+      this->proposal->get_transform()->needs_whole_point())
+  {
+    info->set_covariance(arma::eye(d, d));
+    if (this->proposal->proposal_uses_gaussian_mean())
+      info->get_mean() = arma::colvec(d, arma::fill::zeros);
+  }
   check_proposal_size(this->variable, d, info->get_covariance().n_rows, "covariance");
 
   // the moved variable (the first d columns) given all the other parameters:

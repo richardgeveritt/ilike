@@ -18,13 +18,29 @@ PCNProposalKernel::PCNProposalKernel(const std::string &variable_in, const arma:
 {
   if (!(rho_in >= 0.0) || !(rho_in < 1.0))
     Rcpp::stop("ilike::pcn: rho must be in [0, 1).");
+  this->set_gaussian(mean_in, covariance_in);
+}
+
+void PCNProposalKernel::set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in,
+                                     const std::string &conditioning_variable_in, const arma::mat &gain_in)
+{
   if ((covariance_in.n_rows != mean_in.n_elem) || (covariance_in.n_cols != mean_in.n_elem))
     Rcpp::stop("ilike::pcn: the covariance must be a square matrix with as many rows as the mean has elements.");
   if (!arma::chol(this->lower_chol, covariance_in, "lower"))
     Rcpp::stop("ilike::pcn: the covariance is not positive definite.");
-  arma::mat step_cov = (1.0 - rho_in*rho_in)*covariance_in;
+  this->mean = mean_in;
+  arma::mat step_cov = (1.0 - this->rho*this->rho)*covariance_in;
   this->inverse_step_cov = arma::inv_sympd(step_cov);
   this->log_det_step_cov = arma::log_det_sympd(step_cov);
+  this->conditioning_variable = conditioning_variable_in;
+  this->gain = gain_in;
+}
+
+arma::colvec PCNProposalKernel::mean_at(const Parameters &current) const
+{
+  if (this->conditioning_variable.empty() || (this->gain.n_elem == 0))
+    return this->mean;
+  return this->mean + this->gain*current.get_colvec(this->conditioning_variable);
 }
 
 PCNProposalKernel::PCNProposalKernel(const PCNProposalKernel &another)
@@ -55,6 +71,8 @@ void PCNProposalKernel::make_copy(const PCNProposalKernel &another)
 {
   this->variable = another.variable;
   this->mean = another.mean;
+  this->conditioning_variable = another.conditioning_variable;
+  this->gain = another.gain;
   this->rho = another.rho;
   this->lower_chol = another.lower_chol;
   this->inverse_step_cov = another.inverse_step_cov;
@@ -65,12 +83,15 @@ double PCNProposalKernel::specific_evaluate_kernel(const Particle &proposed_part
                                                                          const Particle &old_particle) const
 {
   // log q(proposed | old) = log N(proposed; m + rho (old - m), (1 - rho^2) cov)
+  const Parameters &old_transformed = old_particle.get_transformed_parameters(this);
   arma::colvec x = proposed_particle.get_transformed_parameters(this).get_colvec(this->variable);
-  arma::colvec u = old_particle.get_transformed_parameters(this).get_colvec(this->variable);
-  if ((x.n_elem != this->mean.n_elem) || (u.n_elem != this->mean.n_elem))
+  arma::colvec u = old_transformed.get_colvec(this->variable);
+  // (the other block is the same in both: the mean given it)
+  arma::colvec m = this->mean_at(old_transformed);
+  if ((x.n_elem != m.n_elem) || (u.n_elem != m.n_elem))
     Rcpp::stop("ilike::pcn: the variable has " + std::to_string(x.n_elem) + " element(s), the mean " +
-               std::to_string(this->mean.n_elem) + ".");
-  return dmvnorm_using_precomp(x, this->mean + this->rho*(u - this->mean), this->inverse_step_cov, this->log_det_step_cov);
+               std::to_string(m.n_elem) + ".");
+  return dmvnorm_using_precomp(x, m + this->rho*(u - m), this->inverse_step_cov, this->log_det_step_cov);
 }
 
 double PCNProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
@@ -94,7 +115,7 @@ Parameters PCNProposalKernel::simulate(RandomNumberGenerator &rng,
                                                              const Particle &particle) const
 {
   const Parameters &current = particle.get_transformed_parameters(this);
-  arma::colvec x = pcn_step(rng, current, this->variable, this->mean, this->lower_chol, this->rho);
+  arma::colvec x = pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho);
   Parameters output;
   output.set_stacked(this->variable, x, current);
   return output;
@@ -106,7 +127,7 @@ void PCNProposalKernel::simulate_into(RandomNumberGenerator &rng,
                                       ProposalTarget &target) const
 {
   const Parameters &current = particle.get_transformed_parameters(this);
-  target.write(this->variable, pcn_step(rng, current, this->variable, this->mean, this->lower_chol, this->rho), current);
+  target.write(this->variable, pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho), current);
 }
 
 Parameters PCNProposalKernel::subsample_simulate(RandomNumberGenerator &rng,

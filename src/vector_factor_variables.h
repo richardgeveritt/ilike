@@ -83,6 +83,11 @@ public:
   void write_to_file(const std::string &directory_name,
                      const std::string &index) const;
 
+  // (AS6) see FactorVariables::write_to_file_with_current
+  void write_to_file_with_current(const std::string &directory_name,
+                                  const std::string &index,
+                                  const FactorVariables* current) const;
+
   void redo_carry_over(const FactorVariables* source,
                        const Parameters &new_parameters,
                        const Index* index);

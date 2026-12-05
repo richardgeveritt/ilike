@@ -141,6 +141,14 @@ public:
     // names are data and constants; then the model; then the algorithms)
     for (int pass = 0; pass < 3; ++pass)
     {
+      // (AS2a) reparameterise statements rewritten, now that the constants
+      // and data are known and before the model is lowered
+      if (pass == 1)
+      {
+        this->rewrite_reparameterisations();
+        // (R2c) integrate u with is(…, as = P): P's statements
+        this->rewrite_points_variables();
+      }
       for (size_t t = 0; t < this->trees.size(); ++t)
       {
         this->file = this->trees[t]["file"].as_string();
@@ -176,7 +184,9 @@ public:
             else if (kind == "parameters")
               this->parameters_section(section);
           }
-          else if (kind == "algorithm")
+          else if ((kind == "algorithm") && this->active_subspace_request.is_null())
+            // (AS2a: the first lowering of = active_subspace(…) is the model in
+            // theta, for the estimate; its moves name the new variables)
             this->algorithm_section(section);
         }
       }
@@ -244,8 +254,13 @@ public:
       }
     }
 
+    // (AS2a) the reparameterisation, for theta in the results
+    if (!this->reparameterisation_info.is_null())
+      this->recipe.push_back(this->reparameterisation_info, "reparameterisation");
     RecipeValue output = RecipeValue::list();
     output.push_back(this->recipe, "recipe");
+    if (!this->active_subspace_request.is_null())
+      output.push_back(this->active_subspace_request, "active_subspace_request");
     output.push_back(this->algorithms, "algorithms");
     output.push_back(this->constants, "constants");
     output.push_back(RecipeValue(this->declared_constants), "declared_constants");
@@ -602,6 +617,17 @@ private:
         return;
     }
     static const std::vector<std::string> fields = {"name", "function", "index", "alias", "keyword"};
+    // (R2a) s.active and s.inactive: a block of an algorithm's subspace (the
+    // lowering checks that s is one)
+    auto subspace_block = [](const std::string &text) {
+      size_t dot = text.find('.');
+      if ((dot == std::string::npos) || (dot == 0) || (text.find('.', dot + 1) != std::string::npos))
+        return false;
+      const std::string block = text.substr(dot + 1);
+      return (block == "active") || (block == "inactive");
+    };
+    if ((kind_of(node) == "name") && node["namespace"].as_string().empty() && subspace_block(node["name"].as_string()))
+      return;
     for (const std::string &field : fields)
       if (node.contains(field) && node[field].is_string() && node[field].as_string().find('.') != std::string::npos)
         this->error(node, "\"" + node[field].as_string() + "\": names cannot contain \".\" (except in calls to R, e.g. r::read.csv).");
@@ -1788,7 +1814,113 @@ private:
     return this->placeholder(g, "evaluate_gradient_log_" + suffix);
   }
 
+  // (dev/algorithms/active-subspaces.md AS2d) a likelihood written in C++ in
+  // a reparameterised model reads theta, which is a node there (A a + B i),
+  // visible only to statements: its log density and gradient are called
+  // through generated wrappers that add theta to the parameters, the
+  // gradient by the chain rule (d/da = Aᵀ d/dtheta, d/di = Bᵀ d/dtheta)
+  std::string reparameterised_theta_function()
+  {
+    const std::string name = "ilike_reparameterised_theta";
+    if (this->reparameterised_theta_made)
+      return name;
+    const RecipeValue &info = this->reparameterisation_info;
+    arma::mat A = info["A"].as_matrix(), B = info["B"].as_matrix();
+    auto matrix_code = [](const std::string &symbol, const arma::mat &m) {
+      std::string code = "static arma::mat " + symbol + "_make()\n{\n  arma::mat value(" + std::to_string(m.n_rows) + ", " +
+                         std::to_string(m.n_cols) + ");\n";
+      for (arma::uword k = 0; k < m.n_elem; ++k)
+        code += "  value(" + std::to_string(k) + ") = " + r_number(m(k)) + ";\n";
+      return code + "  return value;\n}\nstatic const arma::mat " + symbol + " = " + symbol + "_make();\n\n";
+    };
+    const std::string a = info["active"].as_string(), i = info["inactive"].as_string();
+    this->deferred_function_code += matrix_code("ilike_reparameterised_A", A) + matrix_code("ilike_reparameterised_B", B) +
+      "arma::mat " + name + "(const Parameters &parameters)\n{\n"
+      "  return ilike_reparameterised_A * arma::vectorise(parameters[\"" + a + "\"]) + ilike_reparameterised_B * arma::vectorise(parameters[\"" + i + "\"]);\n}\n\n";
+    this->reparameterised_theta_made = true;
+    return name;
+  }
+  bool reparameterised_theta_made = false;
+
+  RecipeValue reparameterised_factor(const RecipeValue &value, const RecipeValue &factor, const std::string &name)
+  {
+    const RecipeValue &info = this->reparameterisation_info;
+    const std::string theta = info["variable"].as_string(), a = info["active"].as_string(), i = info["inactive"].as_string();
+    const std::string why = "factor " + name + " in a model with reparameterise " + theta + ": ";
+    // (AS5) it reads theta, so a and i: integrate a or i takes it in
+    this->reparameterised_factor_names.push_back(name);
+    RecipeValue out = RecipeValue::list();
+    std::vector<std::string> keys = factor.names();
+    for (size_t k = 0; k < factor.size(); ++k)
+    {
+      const std::string key = keys[k];
+      const RecipeValue &entry = factor[k];
+      if ((key != "evaluate_log_likelihood") && (key != "evaluate_gradient_log_likelihood"))
+      {
+        if (key == "evaluate_second_gradient_log_likelihood")
+          this->error(value, why + "a second gradient is not available through the reparameterisation yet.");
+        out.push_back(entry, key);
+        continue;
+      }
+      if (!entry.is_list() || !entry.contains("ilike_function") || !entry.contains("role"))
+        this->error(value, why + "its functions are called with " + theta + " added, which is available for C++ functions "
+                           "(cpp::f), not for functions in other languages.");
+      const std::string f = entry["ilike_function"].as_string();
+      const std::string signature = find_cpp_function_signature(this->user_code, f);
+      if (signature.empty() || (signature.find("ParametersT") != std::string::npos))
+        this->error(value, why + (key == "evaluate_log_likelihood" ? "its log density" : "its gradient") +
+                           " is called with " + theta + " added, which is available for a C++ function cpp::f (not a template on "
+                           "the number type, nor gradient = autodiff): write the gradient as a C++ function, cpp::g.");
+      const bool with_data = (signature.find("Data") != std::string::npos);
+      const std::string thetaf = this->reparameterised_theta_function();
+      const std::string wrapper = "ilike_reparameterised_" + f;
+      if (!this->reparameterised_wrappers.count(wrapper))
+      {
+        std::string code;
+        if (key == "evaluate_log_likelihood")
+          code = "double " + wrapper + "(const Parameters &parameters, const Data &data)\n{\n"
+                 "  Parameters with_theta = parameters;\n"
+                 "  with_theta[\"" + theta + "\"] = " + thetaf + "(parameters);\n"
+                 "  return " + f + "(with_theta" + (with_data ? ", data" : "") + ");\n}\n\n";
+        else
+          code = "arma::mat " + wrapper + "(const std::string &variable, const Parameters &parameters, const Data &data)\n{\n"
+                 "  if (is_stacked_name(variable))\n  {\n"
+                 "    std::vector<arma::mat> parts;\n"
+                 "    arma::uword rows = 0;\n"
+                 "    for (const std::string &v : split_stacked_name(variable))\n"
+                 "    {\n      parts.push_back(arma::vectorise(" + wrapper + "(v, parameters, data)));\n      rows += parts.back().n_elem;\n    }\n"
+                 "    arma::mat stacked(rows, 1);\n    arma::uword at = 0;\n"
+                 "    for (const arma::mat &part : parts)\n    {\n      stacked.rows(at, at + part.n_elem - 1) = part;\n      at += part.n_elem;\n    }\n"
+                 "    return stacked;\n  }\n"
+                 "  Parameters with_theta = parameters;\n"
+                 "  with_theta[\"" + theta + "\"] = " + thetaf + "(parameters);\n"
+                 "  if (variable == \"" + a + "\")\n"
+                 "    return ilike_reparameterised_A.t() * arma::vectorise(" + f + "(std::string(\"" + theta + "\"), with_theta" + (with_data ? ", data" : "") + "));\n"
+                 "  if (variable == \"" + i + "\")\n"
+                 "    return ilike_reparameterised_B.t() * arma::vectorise(" + f + "(std::string(\"" + theta + "\"), with_theta" + (with_data ? ", data" : "") + "));\n"
+                 "  return " + f + "(variable, with_theta" + (with_data ? ", data" : "") + ");\n}\n\n";
+        this->deferred_function_code += code;
+        this->reparameterised_wrappers.insert(wrapper);
+      }
+      out.push_back(this->placeholder(wrapper, entry["role"].as_string()), key);
+    }
+    return out;
+  }
+  std::set<std::string> reparameterised_wrappers;
+  std::vector<std::string> reparameterised_factor_names;   // (AS5) the likelihoods written as functions that read theta
+  std::vector<std::string> function_likelihood_names;      // (AS5) every likelihood written as a function
+
   RecipeValue density_functions(const RecipeValue &value, bool prior, const std::string &name)
+  {
+    if (!prior)
+      this->function_likelihood_names.push_back(name);
+    // (AS2d) a likelihood in a reparameterised model: its functions see theta
+    if (!prior && !this->reparameterisation_info.is_null())
+      return this->reparameterised_factor(value, this->density_functions_as_written(value, prior, name), name);
+    return this->density_functions_as_written(value, prior, name);
+  }
+
+  RecipeValue density_functions_as_written(const RecipeValue &value, bool prior, const std::string &name)
   {
     RecipeValue factor = RecipeValue::list();
     std::string suffix = prior ? "prior" : "likelihood";
@@ -1834,6 +1966,511 @@ private:
     if (factor.size() == 0)
       this->error(value, "density(…) needs at least one function.");
     return factor;
+  }
+
+  // --- reparameterise theta = A %*% a + B %*% i, or = active_subspace(…) ----
+  // (dev/algorithms/active-subspaces.md AS2a) A rewrite of the parsed model
+  // statements before they are lowered: theta's Gaussian prior is replaced by
+  // the priors of the active variables a and inactive variables i,
+  //   a ~ N(Aᵀμ, AᵀΣA),  i | a ~ N(Bᵀμ + K(a − Aᵀμ), BᵀΣB − K AᵀΣB),  K = BᵀΣA (AᵀΣA)⁻¹,
+  // and theta becomes the deterministic node A a + B i. Since [A, B] is
+  // orthonormal, p(a, i) = p(Aa + Bi) (no Jacobian), and the likelihood, read
+  // at theta, is unchanged. Everything after (moves, integrate i,
+  // conditional_smc(a), gradients through %*%) is the existing machinery.
+  // With = active_subspace(…), A and B are found by compile() from the model
+  // as written: a first lowering without the statement (the model in theta)
+  // records the request; compile() estimates the subspace and lowers again
+  // with A and B given (ilike_active_subspace_A, _B).
+  RecipeValue reparameterisation_info;     // (for the results: theta from a and i)
+  RecipeValue active_subspace_request;     // (the first lowering of = active_subspace(…))
+
+  // a matrix known when compiling: numbers, helpers, a constant or literal
+  // data by its name, or arithmetic on scalar constants
+  bool compile_time_matrix(const RecipeValue &expression, arma::mat &value) const
+  {
+    if (this->numeric(expression, value))
+      return true;
+    if ((kind_of(expression) == "name") && expression["namespace"].as_string().empty())
+    {
+      const std::string name = expression["name"].as_string();
+      for (const auto &item : this->literal_data)
+        if (item.first == name)
+        {
+          value = item.second.as_matrix();
+          return true;
+        }
+      if (this->constant_names.count(name))
+      {
+        const RecipeValue *given = NULL;
+        if (this->constant_values.is_list() && this->constant_values.contains(name))
+          given = &this->constant_values[name];
+        else if (this->constants.contains(name))
+          given = &this->constants[name];
+        if ((given != NULL) && given->is_numeric())
+        {
+          value = given->as_matrix();
+          return true;
+        }
+      }
+      return false;
+    }
+    std::map<std::string, double> scalars;
+    for (const std::string &constant : this->constant_names)
+    {
+      double number;
+      if (this->constant_number(constant, number))
+        scalars[constant] = number;
+    }
+    return this->numeric(substitute(expression, scalars), value);
+  }
+
+  static std::string matrix_text(const arma::mat &m)
+  {
+    std::string text = "[";
+    for (arma::uword r = 0; r < m.n_rows; ++r)
+    {
+      if (r > 0) text += ", ";
+      text += "[";
+      for (arma::uword c = 0; c < m.n_cols; ++c)
+        text += (c > 0 ? ", " : "") + r_number(m(r, c));
+      text += "]";
+    }
+    return text + "]";
+  }
+
+  static std::string vector_text(const arma::mat &v)
+  {
+    std::string text = "[";
+    for (arma::uword k = 0; k < v.n_elem; ++k)
+      text += (k > 0 ? ", " : "") + r_number(v(k));
+    return text + "]";
+  }
+
+  // theta's prior: theta ~ mvnorm(m, S), or for (j in 1:d) theta[j] ~ norm(m, s)
+  // with m and s numbers or c[j] for a vector c known when compiling; its
+  // mean and covariance, and where it is
+  // (R2a) in quiet mode a prior that is not a Gaussian known when compiling
+  // makes gaussian_prior_of return false instead of stopping
+  bool gaussian_prior_quiet = false;
+  struct GaussianPriorNotFound {};
+  void gaussian_prior_fail(const RecipeValue &node, const std::string &message) const
+  {
+    if (this->gaussian_prior_quiet)
+      throw GaussianPriorNotFound();
+    this->error(node, message);
+  }
+  bool gaussian_prior_of(const RecipeValue &statement, const std::string &theta, arma::colvec &mu, arma::mat &sigma)
+  {
+    try
+    {
+      return this->gaussian_prior_of_or_fail(statement, theta, mu, sigma);
+    }
+    catch (const GaussianPriorNotFound &)
+    {
+      return false;
+    }
+  }
+  bool gaussian_prior_of_or_fail(const RecipeValue &statement, const std::string &theta, arma::colvec &mu, arma::mat &sigma)
+  {
+    const std::string keyword = statement["keyword"].as_string();
+    const std::string why = "reparameterise " + theta + ": " + theta + "'s prior is a Gaussian with arguments known when compiling: " +
+                            theta + " ~ mvnorm(m, S), or for (j in 1:d) " + theta + "[j] ~ norm(m, s) (m, s numbers or c[j] for a vector c).";
+    if (keyword.empty() && statement.contains("operator") && (statement["operator"].as_string() == "~") &&
+        (kind_of(statement["target"]) == "name") && (statement["target"]["name"].as_string() == theta))
+    {
+      const RecipeValue &value = statement["value"];
+      if ((kind_of(value) != "call") || (value["function"].as_string() != "mvnorm") || (value["arguments"].size() != 2))
+        this->gaussian_prior_fail(statement, why);
+      arma::mat m, s;
+      if (!this->compile_time_matrix(value["arguments"][0], m) || !this->compile_time_matrix(value["arguments"][1], s))
+        this->gaussian_prior_fail(statement, why);
+      if ((s.n_rows != s.n_cols) || (m.n_elem != s.n_rows))
+        this->gaussian_prior_fail(statement, "reparameterise " + theta + ": the mean and covariance of " + theta + "'s prior do not conform.");
+      mu = arma::vectorise(m);
+      sigma = s;
+      return true;
+    }
+    if ((keyword == "for") && (statement["body"].size() == 1))
+    {
+      const RecipeValue &inner = statement["body"][0];
+      if (!inner["keyword"].as_string().empty() || !inner.contains("operator") || (inner["operator"].as_string() != "~") ||
+          (kind_of(inner["target"]) != "index") || (kind_of(inner["target"]["target"]) != "name") ||
+          (inner["target"]["target"]["name"].as_string() != theta))
+        return false;
+      const std::string j = statement["index"].as_string();
+      const RecipeValue &indices = inner["target"]["indices"];
+      if ((indices.size() != 1) || (kind_of(indices[0]) != "name") || (indices[0]["name"].as_string() != j))
+        this->gaussian_prior_fail(inner, why);
+      arma::mat range;
+      if (!this->compile_time_matrix(statement["range"], range) || (range.n_elem == 0))
+        this->gaussian_prior_fail(statement, why);
+      const size_t d = range.n_elem;
+      for (size_t k = 0; k < d; ++k)
+        if (range(k) != double(k + 1))
+          this->gaussian_prior_fail(statement, "reparameterise " + theta + ": the loop of " + theta + "'s prior runs over 1:d.");
+      const RecipeValue &value = inner["value"];
+      if ((kind_of(value) != "call") || (value["function"].as_string() != "norm") || (value["arguments"].size() != 2))
+        this->gaussian_prior_fail(inner, why);
+      auto argument = [&](const RecipeValue &e, arma::colvec &out) {
+        arma::mat number;
+        if (this->compile_time_matrix(e, number) && (number.n_elem == 1))
+        {
+          out = arma::colvec(d, arma::fill::value(number(0)));
+          return;
+        }
+        if ((kind_of(e) == "index") && (kind_of(e["target"]) == "name") && (e["indices"].size() == 1) &&
+            (kind_of(e["indices"][0]) == "name") && (e["indices"][0]["name"].as_string() == j) &&
+            this->compile_time_matrix(e["target"], number) && (number.n_elem == d))
+        {
+          out = arma::vectorise(number);
+          return;
+        }
+        this->gaussian_prior_fail(e, why);
+      };
+      arma::colvec sd;
+      argument(value["arguments"][0], mu);
+      argument(value["arguments"][1], sd);
+      if (!(sd.min() > 0.0))
+        this->gaussian_prior_fail(inner, "reparameterise " + theta + ": the standard deviations of " + theta + "'s prior are positive.");
+      sigma = arma::diagmat(arma::square(sd));
+      return true;
+    }
+    return false;
+  }
+
+  // does a statement (or a loop's body) target name?
+  static bool targets(const RecipeValue &statement, const std::string &name)
+  {
+    if (statement["keyword"].as_string() == "for")
+    {
+      for (size_t k = 0; k < statement["body"].size(); ++k)
+        if (targets(statement["body"][k], name))
+          return true;
+      return false;
+    }
+    if (!statement.contains("target"))
+      return false;
+    RecipeValue target = statement["target"];
+    while (kind_of(target) == "index")
+      target = target["target"];
+    return (kind_of(target) == "name") && (target["name"].as_string() == name);
+  }
+
+  RecipeValue reparameterised_statements(const RecipeValue &statements)
+  {
+    size_t where = statements.size();
+    for (size_t k = 0; k < statements.size(); ++k)
+      if (statements[k]["keyword"].as_string() == "reparameterise")
+      {
+        if (where < statements.size())
+          this->error(statements[k], "only one reparameterise statement, for now.");
+        where = k;
+      }
+    if (where == statements.size())
+      return statements;
+    const RecipeValue &statement = statements[where];
+    if ((kind_of(statement["target"]) != "name") || !statement.contains("operator") || (statement["operator"].as_string() != "="))
+      this->error(statement, "reparameterise theta = active_subspace(active = a, inactive = i, …), or reparameterise theta = A %*% a + B %*% i.");
+    const std::string theta = statement["target"]["name"].as_string();
+    const RecipeValue &value = statement["value"];
+    std::string a, i;
+    arma::mat A, B;
+    bool requested = false;
+    if ((kind_of(value) == "call") && (value["function"].as_string() == "active_subspace") && value["namespace"].as_string().empty())
+    {
+      Arguments arguments = this->split_arguments(value);
+      this->allow_only(value, arguments, {"active", "inactive", "k", "draws", "seed"}, 0);
+      for (const char *name : {"active", "inactive"})
+        if (!arguments.has(name) || (kind_of(arguments.named[name]) != "name"))
+          this->error(value, std::string("active_subspace(…): ") + name + " = the name of the new " + name + " variables.");
+      a = arguments.named["active"]["name"].as_string();
+      i = arguments.named["inactive"]["name"].as_string();
+      const bool given = this->constant_values.is_list() && this->constant_values.contains("ilike_active_subspace_A") &&
+                         this->constant_values.contains("ilike_active_subspace_B");
+      if (given)
+      {
+        A = this->constant_values["ilike_active_subspace_A"].as_matrix();
+        B = this->constant_values["ilike_active_subspace_B"].as_matrix();
+      }
+      else
+      {
+        // the first lowering: the model in theta, and the request
+        RecipeValue request = RecipeValue::list();
+        request.push_back(RecipeValue(theta), "variable");
+        request.push_back(RecipeValue(a), "active");
+        request.push_back(RecipeValue(i), "inactive");
+        double k = 0.9, draws = 1000.0, seed = 1.0; // (a fixed seed by default: compiling twice gives the same recipe)
+        auto setting = [&](const char *name, double &out, bool whole) {
+          if (!arguments.has(name))
+            return;
+          arma::mat number;
+          if (!this->compile_time_matrix(arguments.named[name], number) || (number.n_elem != 1) || !(number(0) > 0.0) ||
+              (whole && (number(0) != std::floor(number(0)))))
+            this->error(arguments.named[name], std::string("active_subspace(…): ") + name +
+                        (whole ? " is a whole number." : " is a whole number (the dimension) or a number in (0, 1) (a fraction of the trace)."));
+          out = number(0);
+        };
+        setting("k", k, false);
+        setting("draws", draws, true);
+        setting("seed", seed, true);
+        if ((k >= 1.0) && (k != std::floor(k)))
+          this->error(arguments.named["k"], "active_subspace(…): k is a whole number (the dimension) or a number in (0, 1) (a fraction of the trace).");
+        request.push_back(RecipeValue(k), "k");
+        request.push_back(RecipeValue(draws), "draws");
+        request.push_back(RecipeValue(seed), "seed");
+        this->active_subspace_request = request;
+        requested = true;
+      }
+    }
+    else
+    {
+      // A %*% a + B %*% i, A and B known when compiling
+      const std::string form = "reparameterise " + theta + " = A %*% a + B %*% i (A and B matrices known when compiling, a and i new names), "
+                               "or = active_subspace(active = a, inactive = i, …).";
+      if ((kind_of(value) != "binary") || (value["operator"].as_string() != "+"))
+        this->error(value, form);
+      std::vector<std::string> constant_matrices;
+      auto product = [&](const RecipeValue &e, arma::mat &matrix, std::string &variable) {
+        if ((kind_of(e) != "binary") || (e["operator"].as_string() != "%*%") || (kind_of(e["right"]) != "name") ||
+            !this->compile_time_matrix(e["left"], matrix))
+          this->error(e, form);
+        variable = e["right"]["name"].as_string();
+        if (kind_of(e["left"]) == "name")
+          constant_matrices.push_back(e["left"]["name"].as_string());
+      };
+      product(value["left"], A, a);
+      product(value["right"], B, i);
+      // (they are fixed now: a run given other values refuses them, C195)
+      for (const std::string &name : constant_matrices)
+        if (this->constant_names.count(name))
+          this->model_constants_used.insert(name);
+    }
+
+    for (const std::string &name : {a, i})
+    {
+      if ((name == theta) || (a == i))
+        this->error(statement, "reparameterise " + theta + ": the active and inactive variables have new names, different from " + theta + " and from each other.");
+      if (this->constant_names.count(name) || this->data_names.count(name))
+        this->error(statement, "reparameterise " + theta + ": " + name + " is a constant or data; the active and inactive variables have new names.");
+      // (integrate i with …, sample paths and the like name i without defining it)
+      for (size_t k = 0; k < statements.size(); ++k)
+        if ((statements[k]["keyword"].as_string() != "integrate") && targets(statements[k], name))
+          this->error(statements[k], "reparameterise " + theta + ": " + name + " is the name of a new variable, so the model does not define it.");
+    }
+
+    // theta's prior
+    size_t prior_at = statements.size();
+    arma::colvec mu;
+    arma::mat sigma;
+    for (size_t k = 0; k < statements.size(); ++k)
+    {
+      if ((k == where) || !targets(statements[k], theta))
+        continue;
+      if ((prior_at < statements.size()) || !this->gaussian_prior_of(statements[k], theta, mu, sigma))
+        this->error(statements[k], "reparameterise " + theta + ": " + theta + " has one statement, its Gaussian prior (" + theta +
+                    " ~ mvnorm(m, S), or for (j in 1:d) " + theta + "[j] ~ norm(m, s)).");
+      prior_at = k;
+    }
+    if (prior_at == statements.size())
+      this->error(statement, "reparameterise " + theta + ": " + theta + " has no prior in the model statements (" + theta + " ~ mvnorm(m, S), or "
+                  "for (j in 1:d) " + theta + "[j] ~ norm(m, s)).");
+
+    if (requested)
+    {
+      // the model in theta, as written (the statement left out, and those
+      // integrating a or i out, which do not exist yet)
+      RecipeValue out = RecipeValue::list();
+      for (size_t k = 0; k < statements.size(); ++k)
+        if ((k != where) && !((statements[k]["keyword"].as_string() == "integrate") &&
+                              (targets(statements[k], a) || targets(statements[k], i))))
+          out.push_back(statements[k]);
+      return out;
+    }
+
+    const size_t d = mu.n_elem;
+    if ((A.n_rows != d) || (B.n_rows != d) || (A.n_cols + B.n_cols != d) || (A.n_cols == 0))
+      this->error(statement, "reparameterise " + theta + ": A and B have " + std::to_string(d) + " rows (the length of " + theta +
+                  ") and " + std::to_string(d) + " columns between them, with at least one column in A (now " + std::to_string(A.n_rows) +
+                  " x " + std::to_string(A.n_cols) + " and " + std::to_string(B.n_rows) + " x " + std::to_string(B.n_cols) + ").");
+    if (B.n_cols == 0)
+      this->error(statement, "reparameterise " + theta + ": B has no columns, so there are no inactive variables (leave the model in " + theta + ").");
+    arma::mat basis = arma::join_rows(A, B);
+    if (arma::abs(basis.t() * basis - arma::eye(d, d)).max() > 1e-8)
+      this->error(statement, "reparameterise " + theta + ": the columns of A and B together are not orthonormal.");
+
+    // the priors of a and i | a
+    arma::colvec mu_a = A.t() * mu;
+    arma::mat s_a = A.t() * sigma * A;
+    s_a = 0.5 * (s_a + s_a.t());
+    arma::mat cross = B.t() * sigma * A;               // Cov(i, a)
+    arma::mat gain = cross * arma::inv_sympd(s_a);     // K
+    arma::colvec mean_i = B.t() * mu - gain * mu_a;    // c_i
+    arma::mat s_i = B.t() * sigma * B - gain * cross.t();
+    s_i = 0.5 * (s_i + s_i.t());
+    const bool independent = (arma::abs(cross).max() <= 1e-12 * std::max(1.0, arma::abs(sigma).max()));
+    std::string text = "ilike 1.0\nmodel {\n";
+    text += "  " + a + " ~ mvnorm(" + vector_text(mu_a) + ", " + matrix_text(s_a) + ")\n";
+    if (independent)
+      text += "  " + i + " ~ mvnorm(" + vector_text(B.t() * mu) + ", " + matrix_text(s_i) + ")\n";
+    else
+    {
+      const std::string mean = i + "_mean_given_" + a;
+      text += "  " + mean + " <- " + vector_text(mean_i) + " + " + matrix_text(gain) + " %*% " + a + "\n";
+      text += "  " + i + " ~ mvnorm(" + mean + ", " + matrix_text(s_i) + ")\n";
+    }
+    text += "  " + theta + " <- " + matrix_text(A) + " %*% " + a + " + " + matrix_text(B) + " %*% " + i + "\n}\n";
+    RecipeValue tree = parse_ilike_language(text, this->file + " (reparameterise " + theta + ")");
+    const RecipeValue &generated = tree["sections"][0]["statements"];
+
+    RecipeValue out = RecipeValue::list();
+    for (size_t k = 0; k < statements.size(); ++k)
+    {
+      if (k == where)
+        continue;
+      if (k == prior_at)
+      {
+        for (size_t g = 0; g < generated.size(); ++g)
+          out.push_back(generated[g]);
+        continue;
+      }
+      out.push_back(statements[k]);
+    }
+    RecipeValue info = RecipeValue::list();
+    info.push_back(RecipeValue(theta), "variable");
+    info.push_back(RecipeValue(a), "active");
+    info.push_back(RecipeValue(i), "inactive");
+    info.push_back(RecipeValue(A), "A");
+    info.push_back(RecipeValue(B), "B");
+    this->reparameterisation_info = info;
+    return out;
+  }
+
+  // the rewrite above, in every model section, before the model is lowered
+  // (dev/algorithms/active-subspaces.md R2c, route P) integrate u with
+  // is(points = N, as = P): the N points become the model variable P, one row
+  // per point, each drawn from u's own statements: for each of u's prior
+  // statements a loop over P's rows is added (u ~ dist(…) becomes
+  // for (n in 1:N) P[n, ] ~ dist(…), or P[n, 1] for a scalar u; for (j in R)
+  // u[j] ~ dist(…) becomes for (n in 1:N) for (j in R) P[n, j] ~ dist(…)).
+  // The integrated factor then evaluates its points from P's rows (not drawn).
+  void rewrite_points_variables()
+  {
+    RecipeValue rewritten = RecipeValue::list();
+    std::vector<std::string> tree_names = this->trees.names();
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      this->file = this->trees[t]["file"].as_string();
+      RecipeValue tree = this->trees[t];
+      const RecipeValue &sections = tree["sections"];
+      std::vector<std::string> section_names = sections.names();
+      RecipeValue new_sections = RecipeValue::list();
+      bool changed = false;
+      for (size_t c = 0; c < sections.size(); ++c)
+      {
+        RecipeValue section = sections[c];
+        if (section["section"].as_string() == "model")
+        {
+          const RecipeValue &statements = section["statements"];
+          RecipeValue out = RecipeValue::list();
+          for (size_t k = 0; k < statements.size(); ++k)
+          {
+            out.push_back(statements[k]);
+            const RecipeValue &st = statements[k];
+            if ((st["keyword"].as_string() != "integrate") || (kind_of(st["value"]) != "call") ||
+                (st["value"]["function"].as_string() != "is"))
+              continue;
+            Arguments arguments = this->split_arguments(st["value"]);
+            if (!arguments.has("as"))
+              continue;
+            const std::string u = st["target"]["name"].as_string();
+            const std::string who = "integrate " + u + " with is(…, as = …)";
+            const RecipeValue &as = arguments.named["as"];
+            if ((kind_of(as) != "name") || !as["namespace"].as_string().empty())
+              this->error(as, who + ": as names the new variable that holds the points, one row per point (as = " + u + "_points).");
+            const std::string P = as["name"].as_string();
+            arma::mat n_points;
+            if (!arguments.has("points") || !this->compile_time_matrix(arguments.named["points"], n_points) || (n_points.n_elem != 1) ||
+                (n_points[0] < 1.0) || (n_points[0] != std::floor(n_points[0])))
+              this->error(st, who + ": points = N (a whole number) is needed, known when compiling.");
+            const std::string N = std::to_string(size_t(n_points[0]));
+            std::string text = "ilike 1.0\nmodel {\n";
+            size_t found = 0;
+            static const std::set<std::string> rows = {"mvnorm", "mvt", "dirichlet", "multinom"};
+            for (size_t j = 0; j < statements.size(); ++j)
+            {
+              const RecipeValue &s2 = statements[j];
+              if ((j == k) || !targets(s2, u))
+                continue;
+              const std::string keyword = s2["keyword"].as_string();
+              if (keyword.empty() && s2.contains("operator") && (s2["operator"].as_string() == "~") &&
+                  (kind_of(s2["target"]) == "name") && (kind_of(s2["value"]) == "call"))
+              {
+                const std::string f = s2["value"]["function"].as_string();
+                text += "  for (ilike_point in 1:" + N + ") " + P + (rows.count(f) ? "[ilike_point, ]" : "[ilike_point, 1]") +
+                        " ~ " + this->ilike_text(s2["value"]) + "\n";
+                ++found;
+                continue;
+              }
+              if ((keyword == "for") && (s2["body"].size() == 1))
+              {
+                const RecipeValue &inner = s2["body"][0];
+                if (inner["keyword"].as_string().empty() && inner.contains("operator") && (inner["operator"].as_string() == "~") &&
+                    (kind_of(inner["target"]) == "index") && (kind_of(inner["target"]["target"]) == "name") &&
+                    (inner["target"]["indices"].size() == 1) && (kind_of(inner["target"]["indices"][0]) == "name") &&
+                    (inner["target"]["indices"][0]["name"].as_string() == s2["index"].as_string()))
+                {
+                  const std::string jj = s2["index"].as_string();
+                  text += "  for (ilike_point in 1:" + N + ") for (" + jj + " in " + this->ilike_text(s2["range"]) + ") " + P +
+                          "[ilike_point, " + jj + "] ~ " + this->ilike_text(inner["value"]) + "\n";
+                  ++found;
+                  continue;
+                }
+              }
+              this->error(s2, who + ": " + u + "'s prior is written u ~ dist(…) or for (j in 1:d) u[j] ~ dist(…), so that each row of " + P +
+                              " can be drawn from it.");
+            }
+            if (found == 0)
+              this->error(st, who + ": " + u + " has no prior statements to draw the points from.");
+            text += "}\n";
+            RecipeValue generated = parse_ilike_language(text, this->file + " (integrate " + u + ", as = " + P + ")");
+            const RecipeValue &new_statements = generated["sections"][0]["statements"];
+            for (size_t g = 0; g < new_statements.size(); ++g)
+              out.push_back(new_statements[g]);
+            changed = true;
+          }
+          section.set("statements", out);
+        }
+        new_sections.push_back(section, (c < section_names.size()) ? section_names[c] : "");
+      }
+      if (changed)
+        tree.set("sections", new_sections);
+      rewritten.push_back(tree, (t < tree_names.size()) ? tree_names[t] : "");
+    }
+    this->trees = rewritten;
+  }
+
+  void rewrite_reparameterisations()
+  {
+    RecipeValue rewritten = RecipeValue::list();
+    std::vector<std::string> tree_names = this->trees.names();
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      this->file = this->trees[t]["file"].as_string();
+      RecipeValue tree = this->trees[t];
+      const RecipeValue &sections = tree["sections"];
+      std::vector<std::string> section_names = sections.names();
+      RecipeValue new_sections = RecipeValue::list();
+      for (size_t s = 0; s < sections.size(); ++s)
+      {
+        RecipeValue section = sections[s];
+        if (section["section"].as_string() == "model")
+          section.set("statements", this->reparameterised_statements(section["statements"]));
+        new_sections.push_back(section, (s < section_names.size()) ? section_names[s] : "");
+      }
+      tree.set("sections", new_sections);
+      rewritten.push_back(tree, (t < tree_names.size()) ? tree_names[t] : "");
+    }
+    this->trees = rewritten;
   }
 
   void model_section(const RecipeValue &section)
@@ -2106,6 +2743,14 @@ private:
     }
     if (kind == "unary")
       return "(" + expression["operator"].as_string() + this->ilike_text(expression["operand"]) + ")";
+    if (kind == "vector")
+    {
+      const RecipeValue &elements = expression["elements"];
+      std::string text = "[";
+      for (size_t k = 0; k < elements.size(); ++k)
+        text += (k ? ", " : "") + this->ilike_text(elements[k]);
+      return text + "]";
+    }
     if (kind == "binary")
       return "(" + this->ilike_text(expression["left"]) + " " + expression["operator"].as_string() + " " +
              this->ilike_text(expression["right"]) + ")";
@@ -11456,6 +12101,20 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     const std::string &u = integration.variable;
     if (inner_prior_factor.is_null())
       this->error(integration.node, "integrate " + u + ": " + u + " has no distribution in the model statements (" + u + " ~ …).");
+    // (found 2026-12-04, dev/bugs.md) a parameter of a field's normalising
+    // constant: the field's normaliser (an estimate, normaliser = sav(…), or
+    // unknown) is a factor of its own, outside the statements the inner
+    // model is made from, so it would stay in the outer model and read u,
+    // which the integration takes out (the run stopped with "variable not
+    // found"). Refused, with what to do instead.
+    for (const UnnormalisedStatement &field : this->unnormalised)
+      if (std::find(field.normaliser.begin(), field.normaliser.end(), u) != field.normaliser.end())
+        this->error(integration.node, "integrate " + u + ": " + u + " is a parameter of the normalising constant of the field " + field.variable +
+                    (field.estimated ? ", whose normaliser is estimated by a factor of its own (normaliser = …)"
+                                     : ", whose normaliser is not known") +
+                    ". That factor is not part of the model the inner algorithm integrates over (only the statements' data terms are), "
+                    "so integrating out " + u + " is not available: keep " + u + " in the model and move it (with exchange(…), or with "
+                    "moves using the estimate of the normaliser).");
     // the data factors that read u, in their order
     std::vector<std::string> inner_observed;
     for (const ModelStatement &st : this->model_statements)
@@ -11466,19 +12125,55 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (this->statements_read({&st}).count(u))
         inner_observed.push_back(st.variable);
     }
-    if (inner_observed.empty())
-      this->error(integration.node, "integrate " + u + ": no data depend on " + u + ", so there is nothing to integrate.");
-    std::sort(inner_observed.begin(), inner_observed.end(), [this](const std::string &a, const std::string &b) {
-      return this->model_factor_position.at(a) < this->model_factor_position.at(b);
-    });
+    // (AS5, owner 2026-12-04: "via theta") in a model with reparameterise
+    // theta = …, a likelihood written as a function reads theta = A a + B i,
+    // so it depends on a and i: integrating out either takes it in. Elsewhere
+    // ilike cannot tell what such a function reads, so it stays outside.
+    std::vector<size_t> inner_function_factors;
+    if (!this->reparameterisation_info.is_null() &&
+        ((u == this->reparameterisation_info["active"].as_string()) || (u == this->reparameterisation_info["inactive"].as_string())))
+      for (const std::string &name : this->reparameterised_factor_names)
+        inner_function_factors.push_back(this->factor_numbers.at(name) - 1);
+    // (AS7, C442) when u is the model's only parameter (beside the variable
+    // that holds its points, is(…, as = T)), a likelihood written as a
+    // function can read nothing else: it is taken in too
+    if (this->reparameterisation_info.is_null() && !this->function_likelihood_names.empty())
+    {
+      std::string points_variable;
+      if (kind_of(integration.method) == "call")
+      {
+        Arguments arguments = this->split_arguments(integration.method);
+        if (arguments.has("as") && (kind_of(arguments.named["as"]) == "name"))
+          points_variable = arguments.named["as"]["name"].as_string();
+      }
+      bool only_parameter = true;
+      for (const std::string &name : this->model_parameter_names())
+        if ((name != u) && (name != points_variable))
+          only_parameter = false;
+      if (only_parameter)
+        for (const std::string &name : this->function_likelihood_names)
+          inner_function_factors.push_back(this->factor_numbers.at(name) - 1);
+    }
+    if (inner_observed.empty() && inner_function_factors.empty())
+      this->error(integration.node, "integrate " + u + ": no data depend on " + u + ", so there is nothing to integrate" +
+                  (this->function_likelihood_names.empty() ? std::string(".") :
+                   std::string(" (a likelihood written as a function, such as factor " + this->function_likelihood_names[0] +
+                               ", is taken in only when integrating out the model's only parameter, or in a model with reparameterise "
+                               "theta = … when integrating out one of its new variables: the function reads theta; otherwise ilike "
+                               "cannot tell what it reads).")));
+    // the positions of the inner data factors, in the model's order
+    std::vector<size_t> inner_positions = inner_function_factors;
+    for (const std::string &name : inner_observed)
+      inner_positions.push_back(this->model_factor_position.at(name));
+    std::sort(inner_positions.begin(), inner_positions.end());
     RecipeValue inner_factors = RecipeValue::list();
     inner_factors.push_back(inner_prior_factor);
     std::set<size_t> removed;
-    // what the factor reads (so that a move on other parameters skips it)
+    // what the factor reads (so that a move on other parameters skips it); a
+    // function may read anything, so with one inside, no reads are recorded
     std::set<std::string> reads = inner_prior_reads;
-    for (const std::string &name : inner_observed)
+    for (size_t position : inner_positions)
     {
-      size_t position = this->model_factor_position.at(name);
       inner_factors.push_back(this->factor_entries[position]);
       removed.insert(position);
       auto found = this->generated_factor_reads.find(position + 1);
@@ -11486,6 +12181,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         reads.insert(found->second.begin(), found->second.end());
     }
     reads.erase(u);
+    // (R2c) with as = P the points are P's rows: the factor reads P
+    {
+      const RecipeValue &settings = integration.method["arguments"];
+      std::vector<std::string> keys = settings.names();
+      for (size_t k = 0; k < settings.size(); ++k)
+        if ((k < keys.size()) && (keys[k] == "as") && (kind_of(settings[k]) == "name"))
+          reads.insert(settings[k]["name"].as_string());
+    }
     // (a model whose only prior was u's: its outer prior factor is empty)
     if (no_outer_prior && this->model_factor_position.count("model_prior"))
       removed.insert(this->model_factor_position.at("model_prior"));
@@ -11518,6 +12221,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         statements.push_back(statement);
         continue;
       }
+      // (R2c) as = P: the name of the variable whose rows are the points
+      if (key == "as")
+      {
+        if (method != "is")
+          this->error(arguments[k], "integrate " + u + ": as = P (the points as a variable) goes with is(points = N, …).");
+        parameters.push_back(RecipeValue(arguments[k]["name"].as_string()), key);
+        continue;
+      }
       parameters.push_back(this->value_of(arguments[k]), key);
     }
     RecipeValue inner = RecipeValue::list();
@@ -11547,7 +12258,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // (dev/plan.md 3.21 (c4)) the data depending on u are ABC kernels only:
     // an inner SMC through decreasing tolerances may then stop early in an
     // outer MCMC move (its increments are bounded by the kernels' maxima)
-    bool kernels_only = true;
+    bool kernels_only = inner_function_factors.empty();
     for (const ModelStatement &st : this->model_statements)
       if (this->likelihood_term(st) &&
           (std::find(inner_observed.begin(), inner_observed.end(), st.variable) != inner_observed.end()))
@@ -11563,7 +12274,10 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     factor.push_back(node, "algorithmic_likelihood");
     size_t position = this->factor_numbers.at(u) - 1;
     this->factor_entries[position] = factor;
-    this->generated_factor_reads[position + 1] = reads;
+    if (inner_function_factors.empty())
+      this->generated_factor_reads[position + 1] = reads;
+    else
+      this->generated_factor_reads.erase(position + 1);
     this->remove_factor_positions(removed);
   }
 
@@ -14336,9 +15050,18 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   // (who: the move as the messages name it.) Shared by averaged(…),
   // conditional_is(…) (dev/algorithms/conditional-smc.md CS1) and
   // conditional_smc(u) on u in the model (CS2b-4).
-  std::string latent_simulator(const RecipeValue &where, const std::string &z, const std::string &who, bool self_reading = false)
+  std::string latent_simulator(const RecipeValue &where, const std::string &z, const std::string &who, bool self_reading = false,
+                               bool rows_allowed = false)
   {
     std::string name = "ilike_latent_simulate_" + z;
+    // (R2c) a variable written by rows: only for prior(u), which sums its own
+    // log density (each row's term in the row's first entry); other callers
+    // read it element by element
+    if (!rows_allowed)
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.variable == z) && !st.observed && (st.op == "~") && !whole_statement(st) && row_target(st))
+          this->error(st.node, z + " is written by rows (" + z + "[e, ] ~ …): drawing it in a move (its own prior per element) is not "
+                      "available yet for a variable written by rows.");
     bool any = false;
     for (const ModelStatement &st : this->model_statements)
     {
@@ -14391,8 +15114,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (!whole && (st.indices.size() == 1))
         entry = this->index_code(st.indices[0], loop_context);
       else if (!whole && row_target(st))
-        this->error(st.node, z + " is written by rows (" + z + "[e, ] ~ …): drawing it in a move (its own prior per element) is not "
-                    "available yet for a variable written by rows.");
+        entry = this->index_code(st.indices[0], loop_context) + ", 0"; // (R2c: the row's term, for prior(u)'s sum)
       else if (!whole && (st.indices.size() == 2))
         entry = this->index_code(st.indices[0], loop_context) + ", " + this->index_code(st.indices[1], loop_context);
       std::string term = "ilike_own_log(" + entry + ") += " + this->density_code(st, x, log_context) + ";\n";
@@ -14414,6 +15136,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   }
 
   std::set<std::string> latent_own_sums; // (B4c: the sums made, ilike_latent_log_own_sum_z)
+  std::set<std::string> prior_proposals; // (AS2b: the variables with prior(u)'s functions made)
 
   // the placeholder of z's own log density, element by element (B4a): made with its simulator
   RecipeValue latent_own_log(const std::string &z)
@@ -15964,6 +16687,178 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     return move;
   }
 
+  // (dev/algorithms/active-subspaces.md R2a) the subspaces declared in the
+  // algorithm section being lowered: subspace s = active_subspace(theta, …)
+  struct SubspaceDeclaration
+  {
+    std::string variable;
+    bool gaussian = false; // theta's prior is a Gaussian known when compiling
+    bool points = false;   // (AS7) the variable is the points T of an integrate
+  };
+  std::map<std::string, SubspaceDeclaration> section_subspaces;
+
+  // the proposal's variable when it moves a block of a subspace: a variable
+  // that exists only on the proposal's scale
+  static std::string subspace_variable(const std::string &subspace, const std::string &block)
+  {
+    return "ilike_subspace_" + subspace + "_" + block;
+  }
+
+  // subspace s = active_subspace(theta, k = 0.9 | k = 3 | k = [k_1, …, k_T],
+  // estimate = adaptive | prior, draws = n): its recipe entry
+  RecipeValue lower_subspace(const RecipeValue &statement, const std::string &name, const RecipeValue &value)
+  {
+    const std::string who = "subspace " + name;
+    if ((kind_of(value) != "call") || (value["function"].as_string() != "active_subspace") || !value["namespace"].as_string().empty())
+      this->error(statement, who + ": a subspace is active_subspace(theta, k = …, estimate = adaptive | prior).");
+    if (this->section_subspaces.count(name))
+      this->error(statement, who + " is defined more than once.");
+    Arguments arguments = this->split_arguments(value);
+    this->allow_only(value, arguments, {"k", "estimate", "draws"}, 1);
+    if ((arguments.positional.size() != 1) || (kind_of(arguments.positional[0]) != "name"))
+      this->error(value, who + ": active_subspace(theta, …) names the variable whose subspace it is.");
+    const std::string variable = arguments.positional[0]["name"].as_string();
+    RecipeValue entry = RecipeValue::list();
+    entry.push_back(RecipeValue(name), "name");
+    entry.push_back(RecipeValue(variable), "variable");
+    // k: the eigenvalue rule (a number in (0, 1)), a whole number, or a schedule
+    std::vector<double> k{0.9};
+    if (arguments.has("k"))
+    {
+      arma::mat value_k;
+      if (!this->compile_time_matrix(arguments.named["k"], value_k) || (value_k.n_elem == 0))
+        this->error(arguments.named["k"], who + ": k is a number in (0, 1) (the share of the eigenvalues), a whole number, or a schedule [k_1, …, k_T].");
+      k.assign(value_k.begin(), value_k.end());
+    }
+    for (double x : k)
+      if (!((x > 0.0) && (x < 1.0)) && !((x >= 1.0) && (x == std::floor(x))))
+        this->error(arguments.named["k"], who + ": k is a number in (0, 1) (the share of the eigenvalues), a whole number, or a schedule [k_1, …, k_T] of whole numbers.");
+    if ((k.size() > 1) && (std::find_if(k.begin(), k.end(), [](double x) { return x < 1.0; }) != k.end()))
+      this->error(arguments.named["k"], who + ": a schedule of k holds whole numbers.");
+    entry.push_back(RecipeValue(k), "k");
+    std::string estimate = "adaptive";
+    if (arguments.has("estimate"))
+    {
+      const RecipeValue &e = arguments.named["estimate"];
+      if ((kind_of(e) != "name") || ((e["name"].as_string() != "adaptive") && (e["name"].as_string() != "prior")))
+        this->error(e, who + ": estimate is adaptive (again after each reweighting) or prior (once, at the start).");
+      estimate = e["name"].as_string();
+    }
+    entry.push_back(RecipeValue(estimate), "estimate");
+    double draws = 0.0;
+    if (arguments.has("draws"))
+    {
+      arma::mat d;
+      if ((estimate != "prior") || !this->compile_time_matrix(arguments.named["draws"], d) || (d.n_elem != 1) || (d[0] < 1.0) || (d[0] != std::floor(d[0])))
+        this->error(arguments.named["draws"], who + ": draws = n (a whole number) goes with estimate = prior: the subspace from n draws "
+                                                   "from the prior instead of the initial particles.");
+      draws = d[0];
+    }
+    entry.push_back(RecipeValue(draws), "draws");
+    // theta's prior, if a Gaussian known when compiling (pCN and prior moves
+    // on a block take their mean and covariance from it)
+    SubspaceDeclaration declaration;
+    declaration.variable = variable;
+    // (AS7) the points T of integrate theta with is(points = N, as = T): a
+    // subspace of theta's space, each row of T a point; theta's prior
+    std::string prior_variable = variable;
+    for (const Integration &integration : this->integrations)
+    {
+      Arguments settings = this->split_arguments(integration.method);
+      if (settings.has("as") && (kind_of(settings.named["as"]) == "name") && (settings.named["as"]["name"].as_string() == variable))
+      {
+        arma::mat n_points;
+        if (settings.has("points") && this->compile_time_matrix(settings.named["points"], n_points) && (n_points.n_elem == 1))
+          entry.push_back(RecipeValue(n_points[0]), "points");
+        prior_variable = integration.variable;
+        declaration.points = true;
+      }
+    }
+    for (size_t t = 0; (t < this->trees.size()) && !declaration.gaussian; ++t)
+    {
+      const RecipeValue &sections = this->trees[t]["sections"];
+      for (size_t c = 0; (c < sections.size()) && !declaration.gaussian; ++c)
+      {
+        if (sections[c]["section"].as_string() != "model")
+          continue;
+        const RecipeValue &statements = sections[c]["statements"];
+        for (size_t j = 0; j < statements.size(); ++j)
+        {
+          arma::colvec mu;
+          arma::mat sigma;
+          this->gaussian_prior_quiet = true;
+          bool found = this->gaussian_prior_of(statements[j], prior_variable, mu, sigma);
+          this->gaussian_prior_quiet = false;
+          if (found)
+          {
+            entry.push_back(RecipeValue(std::vector<double>(mu.begin(), mu.end())), "prior_mean");
+            entry.push_back(RecipeValue(std::vector<double>(sigma.begin(), sigma.end())), "prior_covariance");
+            declaration.gaussian = true;
+            break;
+          }
+        }
+      }
+    }
+    this->section_subspaces[name] = declaration;
+    return entry;
+  }
+
+  // a built-in proposal's subspace = s.active | s.inactive: taken out of the
+  // call (false if there is none); the call is changed to move the block's
+  // variable on the proposal's scale
+  bool take_subspace_argument(RecipeValue &call, std::string &subspace, std::string &block, const std::string &who)
+  {
+    if (!call.contains("arguments"))
+      return false;
+    const RecipeValue &arguments = call["arguments"];
+    std::vector<std::string> keys = arguments.names();
+    RecipeValue kept = RecipeValue::list();
+    bool found = false;
+    for (size_t i = 0; i < arguments.size(); ++i)
+    {
+      std::string key = (i < keys.size()) ? keys[i] : "";
+      if (key == "subspace")
+      {
+        const RecipeValue &v = arguments[i];
+        std::string text = (kind_of(v) == "name") ? v["name"].as_string() : "";
+        size_t dot = text.find('.');
+        if (dot != std::string::npos)
+        {
+          subspace = text.substr(0, dot);
+          block = text.substr(dot + 1);
+        }
+        if ((dot == std::string::npos) || ((block != "active") && (block != "inactive")))
+          this->error(v, who + ": subspace = s.active or s.inactive, for a subspace s = active_subspace(…) of the algorithm.");
+        if (!this->section_subspaces.count(subspace))
+          this->error(v, who + ": no subspace " + subspace + " in this algorithm (subspace " + subspace + " = active_subspace(…)).");
+        found = true;
+        continue;
+      }
+      kept.push_back(arguments[i], key);
+    }
+    if (found)
+      call.set("arguments", kept);
+    return found;
+  }
+
+  // a call with its argument at position index replaced
+  static void replace_argument(RecipeValue &call, size_t index, const RecipeValue &value)
+  {
+    const RecipeValue &arguments = call["arguments"];
+    std::vector<std::string> keys = arguments.names();
+    RecipeValue out = RecipeValue::list();
+    for (size_t i = 0; i < arguments.size(); ++i)
+      out.push_back((i == index) ? value : arguments[i], (i < keys.size()) ? keys[i] : "");
+    call.set("arguments", out);
+  }
+
+  // a call parsed from text (generated proposals)
+  RecipeValue parsed_call(const std::string &text)
+  {
+    RecipeValue tree = parse_ilike_language("ilike 1.0\nmodel {\n  ilike_generated <- " + text + "\n}\n", this->file + " (generated)");
+    return tree["sections"][0]["statements"][0]["value"];
+  }
+
   Move lower_move(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     // (dev/algorithms/conditional-smc.md CS4) sample_path(u) draws a variable
@@ -16115,6 +17010,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
 
     RecipeValue entry = RecipeValue::list();
     std::string variable;
+    // (R2a) the proposal's own variable, which its adaptors tune, when it is
+    // not the moved model variable (a subspace's coordinates)
+    std::string tuned_variable;
     BuiltinRole role = (p == "m") ? BuiltinRole::MProposal : (p == "mh") ? BuiltinRole::MHProposal
                      : (p == "imh") ? BuiltinRole::IMHProposal : BuiltinRole::UnadjustedProposal;
     if ((kind_of(proposal) == "call") && (proposal["function"].as_string() == "choose") && proposal["namespace"].as_string().empty())
@@ -16195,6 +17093,84 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (!transform.is_null())
         entry.push_back(transform, "transform");
     }
+    else if ((kind_of(proposal) == "call") && (proposal["function"].as_string() == "prior") &&
+             proposal["namespace"].as_string().empty() && this->split_arguments(proposal).has("subspace"))
+    {
+      // (R2a) prior(theta, subspace = s.inactive): the block drawn from
+      // theta's prior given the other block: pCN with rho = 0
+      if (p != "mh")
+        this->error(proposal, "prior(theta, subspace = …) goes in metropolis_hastings(…): it draws the block given the other one.");
+      RecipeValue moved_call = proposal;
+      std::string subspace, block;
+      if (this->take_subspace_argument(moved_call, subspace, block, kind + ": prior"))
+      {
+        Arguments inner = this->split_arguments(moved_call);
+        this->allow_only(moved_call, inner, {}, 1);
+        if ((inner.positional.size() != 1) || (kind_of(inner.positional[0]) != "name") ||
+            (inner.positional[0]["name"].as_string() != this->section_subspaces[subspace].variable))
+          this->error(proposal, kind + ": prior(theta, subspace = " + subspace + "." + block + ") draws a block of " +
+                                this->section_subspaces[subspace].variable + ", the variable of subspace " + subspace + ".");
+        if (!this->section_subspaces[subspace].gaussian)
+          this->error(proposal, kind + ": prior(theta, subspace = …) needs theta's prior to be a Gaussian known when compiling (theta ~ mvnorm(m, S), "
+                                "or for (j in 1:d) theta[j] ~ norm(m, s)).");
+        if (arguments.has("transform") || arguments.has("log"))
+          this->error(proposal, kind + ": prior(theta, subspace = …) has no transform or log.");
+        RecipeValue node = this->builtin_node(this->parsed_call("pcn(" + subspace_variable(subspace, block) + ", 0, 1, 0)"), true, "", true);
+        variable = this->section_subspaces[subspace].variable;
+        tuned_variable = node["variables"].as_string();
+        entry.push_back(node, p + "_proposal");
+        RecipeValue on = RecipeValue::list();
+        on.push_back(RecipeValue(subspace), "name");
+        on.push_back(RecipeValue(block), "block");
+        on.push_back(RecipeValue(true), "prior_moments");
+        entry.push_back(on, "subspace");
+      }
+    }
+    else if ((kind_of(proposal) == "call") && (proposal["function"].as_string() == "prior") &&
+             proposal["namespace"].as_string().empty())
+    {
+      // prior(u) (dev/algorithms/active-subspaces.md AS2b): u drawn from its
+      // own statements given the other variables (the latent simulator of
+      // C324/C356), its own log density the proposal's. The ratio is then
+      // that of the other factors reading u: for the inactive variables of an
+      // active subspace, the likelihood ratio (AS-MwG's independence move).
+      if (p != "mh")
+        this->error(proposal, "prior(u) goes in metropolis_hastings(…): it is not symmetric, and it draws u given the other variables.");
+      Arguments prior_arguments = this->split_arguments(proposal);
+      this->allow_only(proposal, prior_arguments, {}, 1);
+      if ((prior_arguments.positional.size() != 1) || (kind_of(prior_arguments.positional[0]) != "name"))
+        this->error(proposal, "prior(u) names the variable it draws: prior(i).");
+      if (arguments.has("transform"))
+        this->error(arguments.named["transform"], kind + ": prior(u) draws u from its distribution, on its own scale.");
+      if (arguments.has("log"))
+        this->error(arguments.named["log"], kind + ": prior(u) has its log density already (u's statements).");
+      variable = prior_arguments.positional[0]["name"].as_string();
+      const std::string who = "prior(" + variable + ")";
+      std::string simulator = this->latent_simulator(proposal, variable, who, true, true);
+      const std::string simulate_name = "ilike_prior_proposal_simulate_" + variable;
+      const std::string log_name = "ilike_prior_proposal_log_" + variable;
+      if (!this->prior_proposals.count(variable))
+      {
+        this->deferred_function_code +=
+          // (the simulator writes u into its copy of the parameters, and copies
+          // share their matrices: given leaves u out, as LatentCandidates does,
+          // so that the draw does not overwrite the current state's u)
+          "Parameters " + simulate_name + "(RandomNumberGenerator &rng, const Parameters &parameters)\n{\n"
+          "  Parameters given;\n"
+          "  for (auto v = parameters.vector_begin(); v != parameters.vector_end(); ++v)\n"
+          "    if (v->first != \"" + variable + "\")\n"
+          "      given.overwrite_variable(v->first, *v->second.first);\n"
+          "  for (auto v = parameters.any_begin(); v != parameters.any_end(); ++v)\n"
+          "    if (v->first != \"" + variable + "\")\n"
+          "      given(v->first) = *v->second.first;\n"
+          "  return " + simulator + "(rng, given);\n}\n\n"
+          "double " + log_name + "(const Parameters &proposed_parameters, const Parameters &parameters)\n{\n"
+          "  return arma::accu(ilike_latent_log_own_" + variable + "(proposed_parameters));\n}\n\n";
+        this->prior_proposals.insert(variable);
+      }
+      entry.push_back(this->placeholder(simulate_name, "simulate_mh_proposal"), "simulate_mh_proposal");
+      entry.push_back(this->placeholder(log_name, "evaluate_log_mh_proposal"), "evaluate_log_mh_proposal");
+    }
     else if (kind_of(proposal) == "call" && proposal["function"].as_string() != "density" && !this->is_function_value(proposal))
     {
       std::string type = this->builtin_name(proposal);
@@ -16207,11 +17183,63 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       if (!role_exists(type, role))
         // the registry's message: what it is, and where it may be used
         find_builtin(type, role);
-      RecipeValue node = this->builtin_node(proposal, true, "", true);
-      variable = node["variables"].as_string();
+      // (R2a) subspace = s.active | s.inactive: the proposal moves the
+      // block's coordinates, a variable on its scale
+      RecipeValue moved_call = proposal;
+      std::string subspace, block;
+      bool on_subspace = this->take_subspace_argument(moved_call, subspace, block, kind + ": " + type);
+      if (on_subspace)
+      {
+        Arguments inner = this->split_arguments(moved_call);
+        if (inner.positional.empty() || (kind_of(inner.positional[0]) != "name") ||
+            (inner.positional[0]["name"].as_string() != this->section_subspaces[subspace].variable))
+          this->error(proposal, kind + ": " + type + "(…, subspace = " + subspace + "." + block + ") moves " +
+                                this->section_subspaces[subspace].variable + ", the variable of subspace " + subspace + ".");
+        if (arguments.has("transform"))
+          this->error(arguments.named["transform"], kind + ": a move on a subspace moves on the subspace's coordinates; transform is not available.");
+        if (p == "imh")
+          this->error(proposal, kind + ": an independent proposal does not move on a subspace.");
+        const std::string coordinates = subspace_variable(subspace, block);
+        if (type == "pcn")
+        {
+          // its mean and covariance: theta's prior given the other block
+          if (inner.positional.size() > 2 || inner.has("mean") || inner.has("cov"))
+            this->error(proposal, kind + ": pcn(theta, rho = r, subspace = …) takes its mean and covariance from theta's prior given the other block.");
+          if (!this->section_subspaces[subspace].gaussian)
+            this->error(proposal, kind + ": pcn on a subspace needs theta's prior to be a Gaussian known when compiling (theta ~ mvnorm(m, S), "
+                                  "or for (j in 1:d) theta[j] ~ norm(m, s)).");
+          std::string rho = "0.5";
+          if (inner.positional.size() == 2)
+            this->error(proposal, kind + ": pcn(theta, rho = r, subspace = …): give rho by name.");
+          RecipeValue rho_value = inner.has("rho") ? inner.named["rho"] : RecipeValue();
+          moved_call = this->parsed_call("pcn(" + coordinates + ", 0, 1, 0.5)");
+          if (!rho_value.is_null())
+            replace_argument(moved_call, 3, rho_value);
+        }
+        else
+        {
+          // the block's variable in place of theta
+          RecipeValue first = moved_call["arguments"][0];
+          first.set("name", RecipeValue(coordinates));
+          replace_argument(moved_call, 0, first);
+        }
+      }
+      RecipeValue node = this->builtin_node(moved_call, true, "", true);
+      variable = on_subspace ? this->section_subspaces[subspace].variable : node["variables"].as_string();
+      if (on_subspace)
+        tuned_variable = node["variables"].as_string();
       entry.push_back(node, p + "_proposal");
+      if (on_subspace)
+      {
+        RecipeValue on = RecipeValue::list();
+        on.push_back(RecipeValue(subspace), "name");
+        on.push_back(RecipeValue(block), "block");
+        on.push_back(RecipeValue(type == "pcn"), "prior_moments");
+        entry.push_back(on, "subspace");
+      }
       // the scale it moves on (C209): auto by default for hmc
-      if (p != "imh")
+      if (on_subspace) {}
+      else if (p != "imh")
       {
         RecipeValue transform = this->move_transform(arguments.has("transform") ? &arguments.named["transform"] : NULL,
                                                      variable, (type == "hmc") || (type == "nuts"));
@@ -16275,12 +17303,13 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     {
       if (p != "m" && p != "mh")
         this->error(arguments.named["adapt"], kind + ": adaptation is available for metropolis and metropolis_hastings moves.");
-      this->lower_adaptor(arguments.named["adapt"], p, variable, entry);
+      this->lower_adaptor(arguments.named["adapt"], p, tuned_variable.empty() ? variable : tuned_variable, entry);
     }
     if (arguments.has("smc_adapt"))
     {
       const RecipeValue &adaptor = arguments.named["smc_adapt"];
-      if (variable.empty())
+      const std::string adaptor_variable = tuned_variable.empty() ? variable : tuned_variable;
+      if (adaptor_variable.empty())
         this->error(adaptor, kind + ": smc_adapt needs a built-in proposal (it sets its covariance).");
       if (this->lowering_nuts)
       {
@@ -16300,11 +17329,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         // several, applied in order: smc_adapt = [gaussian(2.38), esjd(…)] (C211)
         RecipeValue list = RecipeValue::list();
         for (size_t k = 0; k < adaptor["elements"].size(); ++k)
-          list.push_back(this->builtin_node(adaptor["elements"][k], true, variable));
+          list.push_back(this->builtin_node(adaptor["elements"][k], true, adaptor_variable));
         entry.push_back(list, "smc_adaptor");
       }
       else
-        entry.push_back(this->builtin_node(adaptor, true, variable), "smc_adaptor");
+        entry.push_back(this->builtin_node(adaptor, true, adaptor_variable), "smc_adaptor");
     }
     move.entry = entry;
     return move;
@@ -16537,9 +17566,23 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     };
 
     const RecipeValue &statements = section["statements"];
+    // (dev/algorithms/active-subspaces.md R2a) the section's subspaces first:
+    // the moves read them, wherever they are declared
+    this->section_subspaces.clear();
+    RecipeValue subspaces = RecipeValue::list();
+    RecipeValue transformations = RecipeValue::list();
+    for (size_t i = 0; i < statements.size(); ++i)
+      if (statements[i].contains("keyword") && (statements[i]["keyword"].as_string() == "subspace"))
+      {
+        if (statements[i]["operator"].as_string() != "=")
+          this->error(statements[i], "subspace s = active_subspace(theta, …).");
+        subspaces.push_back(this->lower_subspace(statements[i], statements[i]["target"]["name"].as_string(), statements[i]["value"]));
+      }
     for (size_t i = 0; i < statements.size(); ++i)
     {
       const RecipeValue &statement = statements[i];
+      if (statement.contains("keyword") && (statement["keyword"].as_string() == "subspace"))
+        continue;
       if (statement.contains("keyword") && statement["keyword"].as_string() == "for")
       {
         // a scan of moves on elements (I4c)
@@ -16687,6 +17730,34 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                                 "(u);\n  return theta.merge(u);\n}\n\n";
         mfds_transform = this->placeholder(wrapper, "mfds_transform");
       }
+      else if (target == "transformation")
+      {
+        // (dev/algorithms/active-subspaces.md AS7) transformation =
+        // reproject(T, s): adaptive AS-SMC's change of basis, a TSMC
+        // transformation run at the start of each move stage and after the
+        // initial particles
+        if ((kind_of(value) != "call") || (value["function"].as_string() != "reproject") || !value["namespace"].as_string().empty())
+          this->error(value, "transformation = reproject(T, s): the reprojection of the points T of integrate theta with is(…, as = T) "
+                             "to the subspace s (the only transformation for now).");
+        Arguments args = this->split_arguments(value);
+        this->allow_only(value, args, {}, 2);
+        if ((args.positional.size() != 2) || (kind_of(args.positional[0]) != "name") || (kind_of(args.positional[1]) != "name"))
+          this->error(value, "transformation = reproject(T, s): T the points variable, s a subspace of the algorithm.");
+        const std::string T = args.positional[0]["name"].as_string();
+        const std::string sub = args.positional[1]["name"].as_string();
+        if (!this->section_subspaces.count(sub))
+          this->error(value, "transformation = reproject(" + T + ", " + sub + "): no subspace " + sub + " in this algorithm.");
+        if ((this->section_subspaces[sub].variable != T) || !this->section_subspaces[sub].points)
+          this->error(value, "transformation = reproject(" + T + ", " + sub + "): " + sub + " must be a subspace of " + T + ", the points of an "
+                             "integrate theta with is(…, as = " + T + ") (subspace " + sub + " = active_subspace(" + T + ", …)).");
+        if (!this->section_subspaces[sub].gaussian)
+          this->error(value, "transformation = reproject(" + T + ", " + sub + "): theta's prior must be a Gaussian known when compiling.");
+        RecipeValue item = RecipeValue::list();
+        item.push_back(RecipeValue("reproject"), "type");
+        item.push_back(RecipeValue(T), "variable");
+        item.push_back(RecipeValue(sub), "subspace");
+        transformations.push_back(item);
+      }
       else if (target == "proposal")
         is_proposals.push_back(this->is_proposal(value));
       else if (target == "transition_proposal")
@@ -16733,6 +17804,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
 
     // the order of the moves
     std::vector<const Move*> ordered;
+    std::set<std::string> kernel_only;
     if (has_sweep)
     {
       std::set<std::string> used;
@@ -16746,9 +17818,29 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         ordered.push_back(found);
         used.insert(n);
       }
+      // (kernel-only moves, dev/algorithms/active-subspaces.md) a move named
+      // in another's kernel may be left out of the sweep: it then runs only
+      // as that kernel (it stays in the list, after the sweep's moves, since
+      // the paths find their kernels by position)
       for (const Move &m : moves)
         if (!used.count(m.name))
-          this->error(section, "move " + m.name + " is not in the sweep.");
+        {
+          bool kernel = false;
+          for (const Move &other : moves)
+            if (std::find(other.kernel_names.begin(), other.kernel_names.end(), m.name) != other.kernel_names.end())
+              kernel = true;
+          if (!kernel)
+            this->error(section, "move " + m.name + " is not in the sweep (only a move named in another's kernel may be left out: "
+                                 "it then runs only as that kernel).");
+          if (m.entry.is_list() && (m.entry.contains("m_adaptor") || m.entry.contains("mh_adaptor") || m.entry.contains("adapt_m_proposal") ||
+                                    m.entry.contains("adapt_mh_proposal")))
+            this->error(section, "move " + m.name + " is left out of the sweep, so it runs only as a kernel, where moves do not adapt: "
+                                 "remove its adapt = …, or put it in the sweep.");
+          kernel_only.insert(m.name);
+        }
+      for (const Move &m : moves)
+        if (kernel_only.count(m.name))
+          ordered.push_back(&m);
     }
     else
       for (const Move &m : moves)
@@ -16915,6 +18007,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       by_kind[key].push_back(entry);
     }
     algorithm.push_back(order.empty() ? RecipeValue() : RecipeValue(order), "order_of_mcmc");
+    if (!kernel_only.empty())
+    {
+      std::vector<double> positions;
+      for (size_t k = 0; k < ordered.size(); ++k)
+        if (kernel_only.count(ordered[k]->name))
+          positions.push_back(double(k));
+      algorithm.push_back(RecipeValue(positions), "kernel_only_moves");
+    }
     if (jump_paths.size() > 0)
       algorithm.push_back(jump_paths, "jump_paths");
     if (conditional_own.size() > 0)
@@ -16933,6 +18033,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       algorithm.push_back(mfds_transform, "mfds_transform");
     if (!algorithm_transform.is_null() && (algorithm_transform.size() > 0))
       algorithm.push_back(algorithm_transform, "algorithm_transform");
+    if (subspaces.size() > 0)
+      algorithm.push_back(subspaces, "subspaces");
+    // (AS7) the transformations, and the prior corrections of their points
+    if (transformations.size() > 0)
+    {
+      algorithm.push_back(transformations, "transformations");
+      algorithm.push_back(transformations, "subspace_points");
+    }
     algorithm.push_back(settings, "settings");
     return algorithm;
   }

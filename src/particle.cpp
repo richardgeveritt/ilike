@@ -1260,17 +1260,25 @@ const Parameters& Particle::get_transformed_parameters(const ProposalKernel* pro
   if (proposal_in->get_transform()==NULL)
     return this->parameters;
 
+  // (R2a) a transform whose map changes (a subspace's basis): a point made
+  // with an earlier map is made again, and the gradients cached on its scale
+  // are forgotten
+  const size_t version = proposal_in->get_transform()->version();
   auto found = this->current_proposal_store.find(proposal_in->get_instance_index());
   if (found != this->current_proposal_store.end())
   {
     const Parameters &transformed_parameters = found->second.get_transformed_parameters();
-    if (!transformed_parameters.is_empty())
+    if (!transformed_parameters.is_empty() && (found->second.get_transform_version() == version))
       return transformed_parameters;
+    if (!transformed_parameters.is_empty() && (found->second.get_gradient_estimator_output() != NULL))
+      found->second.get_gradient_estimator_output()->forget_gradients();
     found->second.set_transformed_parameters(proposal_in->get_transform()->transform(this->parameters));
+    found->second.set_transform_version(version);
     return found->second.get_transformed_parameters();
   }
   ProposalStore &store = this->current_proposal_store[proposal_in->get_instance_index()];
   store.set_transformed_parameters(proposal_in->get_transform()->transform(this->parameters));
+  store.set_transform_version(version);
   return store.get_transformed_parameters();
 }
 
@@ -1279,6 +1287,10 @@ GradientEstimatorOutput* Particle::get_gradient_estimator_output(const ProposalK
   auto found = this->current_proposal_store.find(proposal_in->get_instance_index());
   if (found != this->current_proposal_store.end())
   {
+    // (R2a) gradients cached on the scale of an earlier map: forgotten
+    if ((proposal_in->get_transform() != NULL) &&
+        (found->second.get_transform_version() != proposal_in->get_transform()->version()))
+      this->get_transformed_parameters(proposal_in);
     return found->second.get_gradient_estimator_output();
   }
   else

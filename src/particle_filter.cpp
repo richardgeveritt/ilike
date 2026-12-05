@@ -1224,6 +1224,7 @@ double ParticleFilter::weight_current(SMCOutput *current_state, double power)
   else
     this->the_worker->pf_weight(this->index.get(), current_state->back(), *(current_state->end() - 2),
                                 this->transition_proposal_is_evaluated ? this->transition_proposal.get() : NULL);
+  current_state->latest_generation_weighted = true; // (C434)
   if (power != 1.0)
   {
     current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
@@ -1255,6 +1256,7 @@ void ParticleFilter::commit_observation(SMCOutput *current_state, const Paramete
   if ((current_state->followed_steps < this->observations()) && (current_state->committed_log_likelihood != -arma::datum::inf))
   {
     this->simulate_smc(current_state, conditioned_on_parameters); // (resample, then increment_time_index and move)
+    current_state->latest_generation_weighted = false; // (C434: propagated, not yet weighted)
     record_filter_generation(current_state);
   }
 }
@@ -1298,6 +1300,7 @@ void ParticleFilter::follow_from_start(SMCOutput *current_state, const Parameter
   size_t committed = std::min(this->followed_steps, k);
   current_state->followed_steps = 0;
   current_state->committed_log_likelihood = 0.0;
+  current_state->latest_generation_weighted = false; // (C434)
   record_filter_generation(current_state);
   while ((current_state->followed_steps < committed) && (current_state->committed_log_likelihood != -arma::datum::inf))
     this->commit_observation(current_state, conditioned_on_parameters);

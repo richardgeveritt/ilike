@@ -176,7 +176,9 @@ arma::mat population_points(const Particles &generation,
     size_t n = generation.flat_points.size();
     if (n == 0)
       return arma::mat();
-    layout(generation.flat_points.parameters_at(0), names, offsets);
+    // (on the proposal's scale: its variables may exist only there, R2a)
+    layout((transform == NULL) ? generation.flat_points.parameters_at(0) : transform->transform(generation.flat_points.parameters_at(0)),
+           names, offsets);
     if (transform == NULL)
       return generation.flat_points.matrix_of(names);
     arma::mat points;
@@ -192,7 +194,8 @@ arma::mat population_points(const Particles &generation,
   size_t n = generation.particles.size();
   if (n == 0)
     return arma::mat();
-  layout(generation.particles[0]->back().parameters, names, offsets);
+  layout((transform == NULL) ? generation.particles[0]->back().parameters : transform->transform(generation.particles[0]->back().parameters),
+         names, offsets);
   arma::mat points;
   for (size_t i = 0; i < n; ++i)
   {

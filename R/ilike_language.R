@@ -102,12 +102,17 @@ replace_placeholders <- function(x, types, foreign_getters = list())
 
 # compile() for files in the ilike language
 compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code = FALSE, model_parameter_list = list(),
-                                   external_packages = c(), julia_bin_dir = "", julia_required_libraries = c())
+                                   external_packages = c(), julia_bin_dir = "", julia_required_libraries = c(),
+                                   active_subspace_given = FALSE)
 {
   # (named values given for constants: what must be known when compiling,
   # such as the elements of moves on elements, uses them)
   given_constants = model_parameter_list[names(model_parameter_list) != ""]
   lowered = ilike_language_lower(texts, filenames, if (length(given_constants) > 0) given_constants else NULL)
+  # (AS2a) A and B of reparameterise theta = active_subspace(…), given to the
+  # second lowering only: not constants of the model
+  if (length(model_parameter_list) > 0 && !is.null(names(model_parameter_list)))
+    model_parameter_list = model_parameter_list[!startsWith(names(model_parameter_list), "ilike_active_subspace_")]
   # (notes from the lowering: gradients by finite differences, dev/plan.md 3.10)
   for (note in unlist(lowered$notes))
     message(note)
@@ -269,7 +274,25 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   recipe$constant_types = lowered$constant_types
   recipe$language = "ilike"
   recipe$uses_r_functions = isTRUE(lowered$uses_foreign)
-  resolve_integrations(recipe)
+  recipe = resolve_integrations(recipe)
+
+  # (AS2a) reparameterise theta = active_subspace(…): this recipe is the model
+  # in theta as written; the subspace is estimated from it (the likelihood's
+  # gradients at prior draws, C423), and the file is lowered and compiled
+  # again with A and B
+  request = lowered$active_subspace_request
+  if (!is.null(request) && !active_subspace_given)
+  {
+    estimate = active_subspace(recipe, request$variable, draws = request$draws, k = request$k, seed = request$seed,
+                               model_parameter_list = model_parameter_list)
+    given = c(model_parameter_list, list(ilike_active_subspace_A = estimate$A, ilike_active_subspace_B = estimate$B))
+    recipe = compile_ilike_language(filenames, texts, keep_temporary_recipe_code = keep_temporary_recipe_code,
+                                    model_parameter_list = given, external_packages = external_packages,
+                                    julia_bin_dir = julia_bin_dir, julia_required_libraries = julia_required_libraries,
+                                    active_subspace_given = TRUE)
+    recipe$active_subspace = estimate[c("values", "vectors", "k", "A", "B", "C")]
+  }
+  recipe
 }
 
 # integrate u with smc(…) (dev/plan.md 3.21, (c1)): the inner algorithm (its

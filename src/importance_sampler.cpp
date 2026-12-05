@@ -1,4 +1,5 @@
 #include "importance_sampler.h"
+#include "vector_factor_variables.h"
 #include "smc_worker.h"
 #include "sequential_smc_worker.h"
 #include "smc_output.h"
@@ -528,6 +529,8 @@ namespace ilike
   void ImportanceSampler::make_copy(const ImportanceSampler &another)
   {
     this->follows_caller_target = another.follows_caller_target;
+    this->points_variable = another.points_variable;
+    this->points_target = another.points_target;
     if (another.index != NULL)
       this->index.reset(another.index->duplicate());
     else
@@ -688,6 +691,12 @@ namespace ilike
 
   bool ImportanceSampler::supports_parallel_copies() const
   {
+    // (dev/algorithms/active-subspaces.md R2c) points from P: a copy draws
+    // nothing but the resampling variables (from the redirected seed counter),
+    // and its rich generation is repointed to this estimator
+    // (SMCOutput::repoint_estimator), whether or not it follows the caller
+    if (this->has_points_variable())
+      return (this->factors != NULL) && this->factors->supports_parallel_copies();
     // (not when following the caller's target, c5: its outputs keep their
     // points between the caller's steps, tied to this estimator)
     return !this->follows_caller_target && this->can_run_flat_conditioned() && (this->lag == 0) &&
@@ -803,6 +812,16 @@ namespace ilike
           values[i] = generation[i]->back().evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
       }
       log_likelihood = log_sum_exp(values) - std::log(double(n));
+      // (AS6) keep = true: the points' weights at the caller's current power,
+      // to be written (the proposal, the prior of the variable integrated
+      // out, cancels, so each weight is the point's value; the estimate is
+      // their log mean)
+      if (this->written_while_following)
+      {
+        generation.unnormalised_log_weights = values - std::log(double(n));
+        generation.calculate_log_normalising_constant();
+        generation.normalise_weights();
+      }
     }
     current_state->log_likelihood = log_likelihood;
     current_state->set_llhd(log_likelihood);
@@ -823,9 +842,117 @@ namespace ilike
     return output;
   }
 
+  // (R2c) the points from the rows of the caller's variable P (u = row n),
+  // weighted as if drawn from u's prior (which cancels): no random numbers but
+  // the resampling variables, from a stream of the run's seed
+  void ImportanceSampler::simulate_from_points(SMCOutput *current_state, const Parameters &conditioned_on_parameters)
+  {
+    const arma::mat* P = conditioned_on_parameters.find_vector(this->points_variable);
+    if (P == NULL)
+      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+    if (P->n_rows != this->number_of_particles)
+      Rcpp::stop("integrate " + this->points_target + " with is(points = " + std::to_string(this->number_of_particles) + ", as = " +
+                 this->points_variable + "): " + this->points_variable + " has " + std::to_string(P->n_rows) + " rows, one per point.");
+    std::vector<Parameters> points(P->n_rows);
+    for (arma::uword n = 0; n < P->n_rows; ++n)
+      points[n][this->points_target] = arma::mat(P->row(n).t());
+    arma::colvec log_probabilities(P->n_rows, arma::fill::zeros);
+    Particles* next_particles = current_state->add_particles();
+    next_particles->setup(points, log_probabilities, this->factors.get(), &this->proposals_to_transform_for,
+                          &this->proposals_to_find_gradient_for, conditioned_on_parameters, this->sequencer.schedule_parameters);
+    if ((this->rng != NULL) && (this->seed != NULL))
+    {
+      size_t z = *this->seed + 2*size_t(0x9E3779B97F4A7C15ULL);
+      z = (z ^ (z >> 30))*size_t(0xBF58476D1CE4E5B9ULL);
+      z = (z ^ (z >> 27))*size_t(0x94D049BB133111EBULL);
+      RandomNumberGenerator stream(*this->rng);
+      stream.seed(z ^ (z >> 31));
+      next_particles->simulate_resampling_variables(stream);
+    }
+    current_state->back().initialise_weights();
+  }
+
+  // (R2c) the estimate's gradient at the caller's parameters x (any point: an
+  // HMC trajectory asks the starting particle's outputs at other points, as
+  // the factors' gradients are functions of the parameters given, C208): each
+  // point is x with u = row n of x's P, its value (the weight) and gradient
+  // from a particle of the inner factors made there
+  void ImportanceSampler::point_values_and_gradients(const Parameters &x, arma::colvec &values, std::vector<arma::mat> &gradients)
+  {
+    const arma::mat* P = x.find_vector(this->points_variable);
+    if (P == NULL)
+      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+    const arma::uword n = P->n_rows;
+    values.set_size(n);
+    gradients.assign(n, arma::mat());
+    for (arma::uword i = 0; i < n; ++i)
+    {
+      Parameters at = x;
+      at.overwrite_variable(this->points_target, arma::mat(P->row(i).t()));
+      at.merge_with_fixed(this->sequencer.schedule_parameters);
+      Particle point(at, this->factors.get(), NULL, NULL);
+      point.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+      values[i] = point.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+      const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
+      if (factor_variables == NULL)
+        Rcpp::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
+      gradients[i] = factor_variables->direct_get_gradients_of_log_at(this->index.get(), std::vector<std::string>{this->points_target}, point.parameters)[0];
+    }
+  }
+
+  arma::mat ImportanceSampler::gradient_of_log_estimate(const Parameters &x, const std::string &variable)
+  {
+    const arma::mat* P = x.find_vector(this->points_variable);
+    if (P == NULL)
+      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+    const arma::uword n = P->n_rows;
+    arma::colvec values(n);
+    std::vector<arma::mat> gradients(n);
+    const std::string differentiated = (variable == this->points_variable) ? this->points_target : variable;
+    if (differentiated == this->points_target)
+      this->point_values_and_gradients(x, values, gradients);
+    else
+      for (arma::uword i = 0; i < n; ++i)
+      {
+        Parameters at = x;
+        at.overwrite_variable(this->points_target, arma::mat(P->row(i).t()));
+        at.merge_with_fixed(this->sequencer.schedule_parameters);
+        Particle point(at, this->factors.get(), NULL, NULL);
+        point.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+        values[i] = point.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+        const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
+        if (factor_variables == NULL)
+          Rcpp::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
+        gradients[i] = factor_variables->direct_get_gradients_of_log_at(this->index.get(), std::vector<std::string>{differentiated}, point.parameters)[0];
+      }
+    arma::colvec w = arma::exp(values - log_sum_exp(values));
+    if (variable == this->points_variable)
+    {
+      arma::mat gradient(n, P->n_cols, arma::fill::zeros);
+      for (arma::uword i = 0; i < n; ++i)
+        if (w[i] > 0.0)
+          gradient.row(i) = w[i]*arma::vectorise(gradients[i]).t();
+      return gradient;
+    }
+    arma::mat gradient;
+    for (arma::uword i = 0; i < n; ++i)
+    {
+      if (gradient.n_elem == 0)
+        gradient.zeros(arma::size(gradients[i]));
+      if (w[i] > 0.0)
+        gradient += w[i]*gradients[i];
+    }
+    return gradient;
+  }
+
   void ImportanceSampler::simulate_smc(SMCOutput *current_state,
                                        const Parameters &conditioned_on_parameters)
   {
+    if (!this->points_variable.empty())
+    {
+      this->simulate_from_points(current_state, conditioned_on_parameters);
+      return;
+    }
     if (this->can_run_flat_conditioned())
     {
       this->simulate_in_chunks(current_state, &conditioned_on_parameters, true);

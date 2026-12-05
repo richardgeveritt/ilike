@@ -47,6 +47,10 @@ public:
   // outputs written)
   void set_outputs_written(bool written);
   void set_compact_stored_output(bool compact_stored_output_in) { this->compact_stored_output = compact_stored_output_in; }
+  // (dev/algorithms/active-subspaces.md AS6, C433) a nested run that follows
+  // the caller's sequence and writes its output (see the member)
+  void set_written_while_following(bool written_in) { this->written_while_following = written_in; }
+  bool is_written_while_following() const { return this->written_while_following; }
   void set_chunk_size(size_t chunk_size_in) { this->chunk_size = chunk_size_in; }
   size_t get_chunk_size() const { return this->chunk_size; }
   void set_force_rich_generations(bool force_rich_generations_in) { this->force_rich_generations = force_rich_generations_in; }
@@ -513,6 +517,19 @@ protected:
   // and written concatenated over the outer points (dev/plan.md, nested
   // output design).
   bool compact_stored_output = false;
+
+  // A nested run that follows the caller's sequence and writes its output:
+  // AS-SMC and AS-SMC^2 with keep = true (AS6, C433), SMC^2's filter and
+  // rare-event ABC-SMC^2's inner SMC (C434). Such a run is never terminated
+  // (it is weighted again, or advanced, at the caller's next target), so it
+  // is never compacted; instead, each time the caller writes its factors,
+  // one generation is written in the compact nested layout (its latest; for a
+  // filter, its most recent weighted by an observation: SMCOutput::
+  // write_to_file), and the particles are kept.
+  // For a chain's last stored state the output is taken from the chain's
+  // current state, which the caller has weighted at its target
+  // (FactorVariables::write_to_file_with_current).
+  bool written_while_following = false;
 
   // Chunked generations (dev/plan.md 2.6a): the number of points simulated
   // and weighted together with one set of reused particle objects and one

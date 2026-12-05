@@ -84,6 +84,7 @@
 #include "likelihood_maker.h"
 #include "chunk_parallel.h"
 #include <memory>
+#include <map>
 #include <thread>
 #include "linear_gaussian_noise_function_proposal_kernel.h"
 #include "linear_gaussian_noise_proposal_kernel.h"
@@ -220,6 +221,10 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
 // the built-in transforms from the recipe (C209); NULL if none
 Transform *transform_from_recipe(const RecipeValue &list);
 void attach_smc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_info, const RecipeValue &model_parameters);
+// (dev/algorithms/active-subspaces.md R2a) the subspaces of the SMC whose
+// moves are being built (NULL: none); set around make_mcmc
+namespace ilike { class SubspaceBasis; }
+void set_building_subspaces(const std::map<std::string, std::shared_ptr<ilike::SubspaceBasis>> *subspaces);
 MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, Data *data, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, Index *full_index);
 void apply_resampling_scheme(SMC *smc, const RecipeValue &model, const std::string &who);
 SMCCriterion *get_resampling_method(const RecipeValue &model, const RecipeValue &model_parameters, size_t number_of_particles);

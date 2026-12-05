@@ -167,6 +167,23 @@ namespace ilike
       this->smcfixed_flag = !follows;
     }
 
+    // (dev/algorithms/active-subspaces.md R2c) integrate u with is(…, as = P):
+    // the points are the rows of the variable P in the caller's parameters
+    // (u = row n), not drawn; and the gradient of the estimate's log in the
+    // caller's variables (the points held): sum_n w_n grad log l(., u^n), or
+    // for P itself, row n = w_n grad_u log l(., u^n)
+    void set_points_variable(const std::string &points_variable_in, const std::string &points_target_in)
+    {
+      this->points_variable = points_variable_in;
+      this->points_target = points_target_in;
+    }
+    bool has_points_variable() const { return !this->points_variable.empty(); }
+    const std::string& get_points_variable() const { return this->points_variable; }
+    // (AS7) at the caller's parameters x, each point's value (its weight's log)
+    // and gradient in the integrated variable
+    void point_values_and_gradients(const Parameters &x, arma::colvec &values, std::vector<arma::mat> &gradients);
+    arma::mat gradient_of_log_estimate(const Parameters &x, const std::string &variable);
+
     MoveOutput *move(RandomNumberGenerator &rng,
                      const Particle &particle) const;
 
@@ -262,6 +279,9 @@ namespace ilike
     // bisection over targets can try values in any order
     void weight_at_caller_target(SMCOutput *current_state, const Parameters &caller_parameters);
     bool follows_caller_target = false;
+    std::string points_variable;
+    std::string points_target;
+    void simulate_from_points(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
   public:
     bool follows_caller() const { return this->follows_caller_target; } // (C3)
   protected:

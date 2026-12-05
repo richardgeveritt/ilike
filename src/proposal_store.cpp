@@ -50,6 +50,7 @@ void ProposalStore::operator=(const ProposalStore &another)
 ProposalStore::ProposalStore(ProposalStore &&another)
 {
   this->transformed_parameters = std::move(another.transformed_parameters);
+  this->transform_version = another.transform_version;
   this->gradient_estimator_output = std::move(another.gradient_estimator_output);
 }
 
@@ -59,12 +60,14 @@ void ProposalStore::operator=(ProposalStore &&another)
     return;
   this->gradient_estimator_output.reset();
   this->transformed_parameters = std::move(another.transformed_parameters);
+  this->transform_version = another.transform_version;
   this->gradient_estimator_output = std::move(another.gradient_estimator_output);
 }
 
 void ProposalStore::make_copy(const ProposalStore &another)
 {
   this->transformed_parameters = another.transformed_parameters;
+  this->transform_version = another.transform_version;
   
   if (another.gradient_estimator_output!=NULL)
   {

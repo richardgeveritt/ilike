@@ -280,6 +280,66 @@ test_that("rare-event ABC-SMC^2 targets the ABC posterior and evidence", {
   expect_lt(abs(z - exact_log_z), 0.1)
 })
 
+# (C434) rare-event ABC-SMC^2's inner SMCs in the nested output: one run per
+# stored outer state, its latest generation (one point per particle); at
+# target t the last iteration's particles of positive weight are within the
+# target's tolerance, the earlier iterations' within the previous one
+test_that("rare-event ABC-SMC^2 writes each stored state's inner SMC, at its tolerance, and it loads", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rare_event_smc2_nested"), recursive = TRUE), add = TRUE)
+  m = integrated_model(10, c("algorithm smc {", "  move a = metropolis(norm_rw(theta, 1.5))", "  termination = iterations(3)",
+                             "  sequence = parameter(epsilon, [Inf, 4, 2, 1])", "  particles = 30", "}"))
+  m[m == "  integrate u with is(points = 10)"] =
+    "  integrate u with rare_event_abc(particles = 8, move = metropolis(norm_rw(u, 0.5)), termination = iterations(2))"
+  m[m == "  ybar ~ abc_uniform(u, 0.5)"] = "  ybar ~ abc_uniform(u, epsilon)"
+  writeLines(m, f)
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = "rare_event_smc2_nested", seed = 1))
+  o = ilike::load_smc_output("rare_event_smc2_nested", wide = TRUE)
+  n = ilike::load_smc_output("rare_event_smc2_nested", nesting_level = 1, factor = 2, wide = TRUE)
+  eps = c(4, 2, 1)
+  for (t in sort(unique(o$Target)))
+  {
+    ot = o[o$Target == t, ]; nt = n[n$ExternalTarget == t, ]
+    expect_identical(as.vector(table(factor(nt$ExternalIndex, levels = seq_len(nrow(ot))))), rep(8L, nrow(ot)))
+    nt = nt[is.finite(ot$LogWeight[nt$ExternalIndex]), ]
+    w = exp(nt$LogWeight - ot$LogWeight[nt$ExternalIndex])
+    expect_equal(as.vector(tapply(w, nt$ExternalIndex, sum)), rep(1, length(unique(nt$ExternalIndex))), tolerance = 1e-10)
+    last = nt$ExternalIteration == max(ot$Iteration)
+    expect_lte(max(abs(nt$u_1[last & (w > 0)] - 0.9)), eps[t])
+    if (t > 1)
+      expect_lte(max(abs(nt$u_1[!last & (w > 0)] - 0.9)), eps[t - 1])
+  }
+})
+
+# (C435) ABC-SMC with integrate u with is(…, keep = true): each stored outer
+# state's simulations written, weighted at the target's tolerance (the last
+# move iteration) or the previous one (the earlier iterations)
+test_that("ABC-SMC with keep = true writes each stored state's simulations, weighted at its tolerance", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "abc_smc_keep"), recursive = TRUE), add = TRUE)
+  m = integrated_model(10, c("algorithm smc {", "  move a = metropolis(norm_rw(theta, 1.5))", "  termination = iterations(3)",
+                             "  sequence = parameter(epsilon, [Inf, 4, 2, 1])", "  particles = 30", "}"))
+  m[m == "  integrate u with is(points = 10)"] = "  integrate u with is(points = 10, keep = true)"
+  m[m == "  ybar ~ abc_uniform(u, 0.5)"] = "  ybar ~ abc_uniform(u, epsilon)"
+  writeLines(m, f)
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = "abc_smc_keep", seed = 1))
+  o = ilike::load_smc_output("abc_smc_keep", wide = TRUE)
+  n = ilike::load_smc_output("abc_smc_keep", nesting_level = 1, factor = 2, wide = TRUE)
+  eps = c(4, 2, 1)
+  for (t in sort(unique(o$Target)))
+  {
+    ot = o[o$Target == t, ]; nt = n[n$ExternalTarget == t, ]
+    expect_identical(as.vector(table(factor(nt$ExternalIndex, levels = seq_len(nrow(ot))))), rep(10L, nrow(ot)))
+    nt = nt[is.finite(ot$LogWeight[nt$ExternalIndex]), ]
+    w = exp(nt$LogWeight - ot$LogWeight[nt$ExternalIndex])
+    expect_equal(as.vector(tapply(w, nt$ExternalIndex, sum)), rep(1, length(unique(nt$ExternalIndex))), tolerance = 1e-10)
+    last = nt$ExternalIteration == max(ot$Iteration)
+    expect_identical(w[last] > 0, abs(nt$u_1[last] - 0.9) < eps[t])
+    if (t > 1)
+      expect_identical(w[!last] > 0, abs(nt$u_1[!last] - 0.9) < eps[t - 1])
+  }
+})
+
 test_that("integrate with smc refuses what it cannot do", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)

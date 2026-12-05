@@ -75,6 +75,12 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
     Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an inner algorithm to draw from "
                "(an annealed or tempered factor is not available).");
   const SMC* algorithm = dynamic_cast<const SMC*>(run->get_likelihood_estimator());
+  // (dev/algorithms/active-subspaces.md AS6) a run that follows the outer
+  // annealing (integrate … with is | smc(…, anneal = inside)): its kept points
+  // are written for the estimate from every inner point, not drawn from
+  if ((algorithm != NULL) && algorithm->follows_caller())
+    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " follows the outer annealing (anneal = inside), and drawing "
+               "from its run is not available; its points (keep = true) are written to the output, with their weights at each target.");
   if (this->backward && ((algorithm == NULL) || !algorithm->has_backward_density()))
     Rcpp::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
                "built-in transition); path = ancestral does not.");

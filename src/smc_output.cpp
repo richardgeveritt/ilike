@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <sstream>
 #include "smc_output.h"
+#include "particle_filter.h"
 
 #include "factor_variables.h"
 #include "utils.h"
@@ -147,6 +148,7 @@ void SMCOutput::make_copy(const SMCOutput &another)
   this->caught_up = another.caught_up;
   this->committed_log_likelihood = another.committed_log_likelihood;
   this->followed_steps = another.followed_steps;
+  this->latest_generation_weighted = another.latest_generation_weighted;
   this->all_particles = another.all_particles;
   relink_previous_selves(this->all_particles, another.all_particles);
   this->all_proposed = another.all_proposed;
@@ -659,6 +661,10 @@ size_t SMCOutput::number_of_smc_iterations() const
 arma::mat SMCOutput::get_gradient_of_log(const std::string &variable,
                                          const Parameters &x)
 {
+  // (R2c) integrate u with is(…, as = P): the gradient with the points held
+  ImportanceSampler* sampler = dynamic_cast<ImportanceSampler*>(this->estimator);
+  if ((sampler != NULL) && sampler->has_points_variable())
+    return sampler->gradient_of_log_estimate(x, variable);
   Rcpp::stop("SMCOutput::get_gradient_of_log - not yet implemented.");
 }
 
@@ -761,12 +767,25 @@ void SMCOutput::terminate()
 
 void SMCOutput::compact()
 {
+  this->fill_compact_generations(0);
+  // the rich particles are no longer needed
+  this->all_particles.clear();
+  this->compacted = true;
+}
+
+// the compact records of the stored generations first, …, last − 1 (to the
+// end by default); with renormalise, the normalised weights computed from the
+// unnormalised ones (C434: a following filter's trial sets only those)
+void SMCOutput::fill_compact_generations(size_t first, size_t last, bool renormalise)
+{
   this->compact_generations.clear();
   size_t number_stored = this->all_particles.size();
+  if (last > number_stored)
+    last = number_stored;
   size_t ncols = 0;
   for (auto v : this->estimator->vector_variable_sizes)
     ncols += v;
-  for (size_t g = 0; g < number_stored; ++g)
+  for (size_t g = first; g < last; ++g)
   {
     Particles &particles = this->all_particles[g];
     CompactGeneration generation;
@@ -784,6 +803,8 @@ void SMCOutput::compact()
                                                  generation.points_transposed, column);
     generation.unnormalised_log_weights = particles.unnormalised_log_weights;
     generation.normalised_log_weights = particles.normalised_log_weights;
+    if (renormalise && (particles.unnormalised_log_weights.n_elem > 0))
+      generation.normalised_log_weights = particles.unnormalised_log_weights - log_sum_exp(particles.unnormalised_log_weights);
     if (g > 0)
       generation.ancestors = this->all_particles[g-1].ancestor_variables;
     generation.incremental_log_likelihood = particles.log_normalising_constant_ratio;
@@ -794,9 +815,6 @@ void SMCOutput::compact()
     generation.schedule_parameters = oss.str();
     this->compact_generations.push_back(std::move(generation));
   }
-  // the rich particles are no longer needed
-  this->all_particles.clear();
-  this->compacted = true;
 }
 
 void SMCOutput::write_compact_nested(const std::string &dir_name)
@@ -863,6 +881,54 @@ void SMCOutput::write_to_file(const std::string &dir_name,
   {
     if (!this->compact_generations.empty())
       this->write_compact_nested(dir_name);
+    return;
+  }
+  // (dev/algorithms/active-subspaces.md AS6, C433; C434) a run that follows
+  // the caller's sequence, in the same compact layout; the particles stay, to
+  // be weighted again or advanced at the caller's next target. An importance
+  // sampler or SMC sampler writes its latest generation (its points weighted
+  // at the caller's target, or resampled and moved by moves that keep it). A
+  // particle filter writes its most recent generation weighted by an
+  // observation: its latest if the trial at the caller's target (or the last
+  // commit) weighted it, otherwise the one before (the latest is then the
+  // propagated, predictive one), with its normalised weights recomputed
+  if (this->estimator->written_while_following)
+  {
+    if (!this->all_particles.empty())
+    {
+      size_t g = this->all_particles.size() - 1;
+      bool filter = (dynamic_cast<const ParticleFilter*>(this->estimator) != NULL);
+      if (filter && !this->latest_generation_weighted && (g > 0))
+        g = g - 1;
+      this->fill_compact_generations(g, g + 1, filter);
+      // one record per run, all in the same group: the nested layout puts
+      // each outer state's run at the same place in every group it has, so
+      // runs at different generations (a chain's earlier states and its
+      // current one) must not go to different groups. The group's schedule
+      // string would hold only the first run's: left out
+      // and one point per particle: its latest state, the one its weight
+      // belongs to (an SMC sampler's particle stores the chain of its moves;
+      // the loader expects the same number of points in every run)
+      Particles &particles = this->all_particles[g];
+      size_t n = particles.size();
+      for (auto &generation : this->compact_generations)
+      {
+        generation.iteration = 0;
+        generation.schedule_parameters = "";
+        generation.ancestors.clear();
+        if (!particles.is_flat() && (n > 0) && (particles.particles.size() == n))
+        {
+          arma::rowvec first = particles.particles[0]->back().get_rowvec(this->estimator->vector_variables);
+          arma::mat points(first.n_elem, n);
+          for (size_t i = 0; i < n; ++i)
+            points.col(i) = particles.particles[i]->back().get_rowvec(this->estimator->vector_variables).t();
+          generation.points_transposed = points;
+          generation.output_lengths.assign(n, 1.0);
+        }
+      }
+      this->write_compact_nested(dir_name);
+      this->compact_generations.clear();
+    }
     return;
   }
   // (C367) appends held from compact runs written before this run's

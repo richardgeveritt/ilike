@@ -48,10 +48,28 @@ bool Transform::is_elementwise() const
          (dynamic_cast<const ElementwiseTransformComponent*>(this->root) != NULL);
 }
 
+bool Transform::needs_whole_point() const
+{
+  return (this->root != NULL) && this->root->needs_whole_point();
+}
+
+size_t Transform::version() const
+{
+  return (this->root != NULL) ? this->root->version() : 0;
+}
+
+bool Transform::model_variable_of(const std::string &variable, std::string &model_variable) const
+{
+  return (this->root != NULL) && this->root->model_variable_of(variable, model_variable);
+}
+
 bool Transform::gradient_to_transformed(const std::string &variable,
                                         const Parameters &transformed,
                                         arma::mat &gradient) const
 {
+  // (R2a) a linear component (a subspace's coordinates)
+  if ((this->components.size() == 1) && (this->root != NULL) && this->root->gradient_to_transformed(variable, gradient))
+    return true;
   if (!this->is_elementwise())
     return false;
   const ElementwiseTransformComponent* elementwise = dynamic_cast<const ElementwiseTransformComponent*>(this->root);

@@ -298,6 +298,24 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_evaluate_gradients_at_points
+Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, const arma::mat& points, const std::string& variable, const IntegerVector& index_in, size_t draws, size_t seed);
+RcppExport SEXP _ilike_do_evaluate_gradients_at_points(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP pointsSEXP, SEXP variableSEXP, SEXP index_inSEXP, SEXP drawsSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type points(pointsSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
+    Rcpp::traits::input_parameter< const IntegerVector& >::type index_in(index_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_evaluate_gradients_at_points(model_R, model_parameters_R, parameters_in, points, variable, index_in, draws, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
 // do_evaluate_log
 double do_evaluate_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& parameters_in, const IntegerVector& index_in, const std::string& results_name_in, size_t seed);
 RcppExport SEXP _ilike_do_evaluate_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP parameters_inSEXP, SEXP index_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
@@ -506,6 +524,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_particle_filter", (DL_FUNC) &_ilike_do_particle_filter, 10},
     {"_ilike_do_particle_filter_with_fixed_params", (DL_FUNC) &_ilike_do_particle_filter_with_fixed_params, 11},
     {"_ilike_do_evaluate_gradient_log", (DL_FUNC) &_ilike_do_evaluate_gradient_log, 6},
+    {"_ilike_do_evaluate_gradients_at_points", (DL_FUNC) &_ilike_do_evaluate_gradients_at_points, 8},
     {"_ilike_do_evaluate_log", (DL_FUNC) &_ilike_do_evaluate_log, 7},
     {"_ilike_do_evaluate_log_with_fixed_params", (DL_FUNC) &_ilike_do_evaluate_log_with_fixed_params, 8},
     {"_ilike_shared_point_weights_check", (DL_FUNC) &_ilike_shared_point_weights_check, 2},

@@ -177,6 +177,9 @@ protected:
   // annealed, nested algorithms, ...). Decided at the first stored
   // iteration (rich_storage).
   std::deque<Particle> output;
+  // (AS6) whether the chain's last iteration was stored (then the last stored
+  // state is the current state, as it was when stored)
+  bool last_iteration_stored = false;
   bool storage_decided;
   bool rich_storage;
 

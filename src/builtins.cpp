@@ -26,6 +26,7 @@
 #include "conjugate_block_proposal_kernel.h"
 #include "dual_averaging_adaptor.h"
 #include "pretune_adaptor.h"
+#include "low_rank_smc_adaptor.h"
 #include "truncated_normal_distribution_factor.h"
 #include "truncated_normal_independent_proposal_kernel.h"
 #include "truncated_normal_random_walk_proposal_kernel.h"
@@ -441,16 +442,28 @@ static std::vector<Builtin> make_registry()
     b.arguments = {the_variable(), required("step", T::Real, "the leapfrog step size epsilon").above(0.0),
                    optional("steps", T::Integer, "the number of leapfrog steps L").at_least(1.0),
                    optional("length", T::Real, "the trajectory length (L = max(1, round(length/step)))").above(0.0),
-                   optional("mass", T::Matrix, "the inverse mass matrix (a covariance; default: the identity)")};
+                   optional("mass", T::Matrix, "the inverse mass matrix (a covariance; default: the identity)"),
+                   // (owner, 2026-12-04: the HMC baseline of the active-subspace papers; Stan's stepsize_jitter)
+                   optional("jitter", T::Real, RecipeValue(0.0), "each trajectory's step drawn uniformly from [step (1 - jitter), step (1 + jitter)]").at_least(0.0),
+                   optional("max_steps", T::Integer, "with length: at most this many leapfrog steps (L = max(1, min(max_steps, round(length/step))))").at_least(1.0)};
     b.roles = {R::MHProposal, R::UnadjustedProposal};
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       if (a.given("steps") == a.given("length"))
         Rcpp::stop("ilike::hmc: give the number of leapfrog steps (steps = L) or the trajectory length (length = …), one of them.");
+      if (a.given("max_steps") && !a.given("length"))
+        Rcpp::stop("ilike::hmc: max_steps caps the number of leapfrog steps that length gives; with steps = L, give L itself.");
+      double jitter = a.real("jitter");
+      if (!(jitter < 1.0))
+        Rcpp::stop("ilike::hmc: jitter is in [0, 1) (the step is drawn from [step (1 - jitter), step (1 + jitter)]).");
       double step = a.real("step");
-      size_t steps = a.given("steps") ? size_t(a.integer("steps"))
-                                      : size_t(std::max(1.0, std::round(a.real("length")/step)));
+      double from_length = a.given("length") ? std::round(a.real("length")/step) : 0.0;
+      if (a.given("max_steps"))
+        from_length = std::min(from_length, double(a.integer("max_steps")));
+      size_t steps = a.given("steps") ? size_t(a.integer("steps")) : size_t(std::max(1.0, from_length));
       arma::mat mass = a.given("mass") ? a.matrix("mass") : arma::mat(1, 1, arma::fill::ones);
-      return new HMCProposalKernel(a.variable("variable"), mass, step, steps); };
+      HMCProposalKernel *kernel = new HMCProposalKernel(a.variable("variable"), mass, step, steps);
+      kernel->set_jitter(jitter);
+      return kernel; };
     table.push_back(b);
   }
   {
@@ -773,6 +786,25 @@ static std::vector<Builtin> make_registry()
     table.push_back(b);
   }
   {
+    // (dev/algorithms/active-subspaces.md R2b) the low-rank-plus-prior
+    // preconditioner, from a declared subspace
+    Builtin b;
+    b.name = "low_rank";
+    b.description = "sets the proposal's covariance (hmc: its mass) to A S_a A' + the prior's scale on the other directions, "
+                    "from a subspace of the algorithm, before each move";
+    b.arguments = {the_variable(),
+                   required("subspace", T::Variable, "the subspace (subspace s = active_subspace(theta, …))"),
+                   optional("sd", T::Real, "the prior's standard deviation on the other directions (default: from theta's Gaussian prior)").above(0.0)};
+    b.roles = {R::SMCAdaptor};
+    b.smc_adaptor = [](const BuiltinArguments &a, ProposalKernel *proposal) -> SMCAdaptor* {
+      std::string variable = a.variable("variable");
+      if (proposal->get_gaussian_proposal_info(variable) == NULL)
+        Rcpp::stop("smc_adaptor,ilike::low_rank: the proposal has no covariance to set for " + variable + " (langevin, hmc, mvnorm_rw).");
+      return new LowRankSMCAdaptor(find_building_subspace(a.variable("subspace")), variable, a.given("sd") ? a.real("sd") : -1.0);
+    };
+    table.push_back(b);
+  }
+  {
     Builtin b;
     b.name = "gaussian";
     b.description = "sets the proposal's covariance (and a mirror's centre, a principal-components "
@@ -1091,7 +1123,13 @@ static std::vector<Builtin> make_registry()
                    parallel(),
                    optional("grain_size", T::Integer, RecipeValue(100000.0), "points per parallel task").at_least(0.0),
                    // (dev/algorithms/conditional-smc.md CS4) GIMH's draws of u: sample_path(u)
-                   optional("keep", T::Logical, RecipeValue(false), "MCMC: keep the points, so that sample_path(u) can draw u from them")};
+                   optional("keep", T::Logical, RecipeValue(false), "MCMC: keep the points, so that sample_path(u) can draw u from them"),
+                   // (dev/algorithms/active-subspaces.md AS4) under an outer annealing SMC
+                   optional("anneal", T::String, RecipeValue(std::string("outside")),
+                            "under an annealing SMC: outside (the power on the estimate) or inside (the power on the inner likelihood: the inner sampler follows the annealing)"),
+                   // (dev/algorithms/active-subspaces.md R2c) the points as a variable
+                   optional("as", T::String, RecipeValue(std::string("")),
+                            "the variable that holds the points, one row per point (they are then not drawn by the sampler)")};
     table.push_back(b);
 
     // integrate u with smc(particles = N, move = …, sequence = …) (dev/plan.md
@@ -1103,7 +1141,10 @@ static std::vector<Builtin> make_registry()
                    required("particles", T::Integer, "the number of particles").at_least(1.0),
                    parallel(),
                    optional("grain_size", T::Integer, RecipeValue(64.0), "particles per parallel task").at_least(0.0),
-                   optional("keep", T::Logical, RecipeValue(false), "MCMC: keep the final generation, so that sample_path(u) can draw u from it")};
+                   optional("keep", T::Logical, RecipeValue(false), "MCMC: keep the final generation, so that sample_path(u) can draw u from it"),
+                   // (dev/algorithms/active-subspaces.md AS4) under an outer annealing SMC
+                   optional("anneal", T::String, RecipeValue(std::string("outside")),
+                            "under an annealing SMC: outside (the power on the estimate) or inside (the power on the inner likelihood: the inner SMC follows the annealing, as in SMC^2)")};
     table.push_back(b);
   }
 

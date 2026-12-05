@@ -177,6 +177,7 @@ void SMC::make_copy(const SMC &another)
   this->crank_nicolson_sd = another.crank_nicolson_sd;
   this->outputs_written = another.outputs_written;
   this->compact_stored_output = another.compact_stored_output;
+  this->written_while_following = another.written_while_following;
   this->chunk_size = another.chunk_size;
   this->force_rich_generations = another.force_rich_generations;
   this->parallel = another.parallel;

@@ -57,6 +57,10 @@ do_evaluate_gradient_log <- function(model_R, model_parameters_R, parameters_in,
     .Call(`_ilike_do_evaluate_gradient_log`, model_R, model_parameters_R, parameters_in, variable, index_in, seed)
 }
 
+do_evaluate_gradients_at_points <- function(model_R, model_parameters_R, parameters_in, points, variable, index_in, draws, seed) {
+    .Call(`_ilike_do_evaluate_gradients_at_points`, model_R, model_parameters_R, parameters_in, points, variable, index_in, draws, seed)
+}
+
 do_evaluate_log <- function(model_R, model_parameters_R, algorithm_parameter_list_R, parameters_in, index_in, results_name_in, seed) {
     .Call(`_ilike_do_evaluate_log`, model_R, model_parameters_R, algorithm_parameter_list_R, parameters_in, index_in, results_name_in, seed)
 }

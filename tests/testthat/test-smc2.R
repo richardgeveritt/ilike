@@ -50,6 +50,33 @@ smc2_files = function(n, outer_particles, inner_particles, anneal = "false", ext
   d
 }
 
+# (C434) the filters' nested output: one run per stored outer state (each
+# move iteration of each particle), the filter's most recent generation
+# weighted by an observation; at target k the last iteration's filter is
+# weighted by observation k (the observation the target takes in), the
+# earlier iterations' by observation k - 1 (the target their moves were made
+# under). With the bootstrap filter, resampled at every step, a generation
+# weighted by observation j has weights proportional to N(y_j; x, 1)
+test_that("SMC^2 writes each stored state's filter, weighted by the target's observation, and it loads", {
+  d = smc2_files(5, 30, 20)
+  on.exit(unlink(c(d, "smc2_nested"), recursive = TRUE), add = TRUE)
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(file.path(d, "smc2.ilike")), results_name = "smc2_nested", seed = 1))
+  set.seed(4); x = numeric(5); x[1] = rnorm(1)
+  for (t in 2:5) x[t] = 0.7*x[t-1] + rnorm(1, 0, sqrt(0.5))
+  y = round(x + rnorm(5), 3)
+  o = ilike::load_smc_output("smc2_nested", wide = TRUE)
+  n = ilike::load_smc_output("smc2_nested", nesting_level = 1, factor = 2, wide = TRUE)
+  normalised = function(v, g) v - ave(v, g, FUN = function(z) max(z) + log(sum(exp(z - max(z)))))
+  for (k in sort(unique(o$Target)))
+  {
+    ok = o[o$Target == k, ]; nk = n[n$ExternalTarget == k, ]
+    expect_identical(as.vector(table(factor(nk$ExternalIndex, levels = seq_len(nrow(ok))))), rep(20L, nrow(ok)))
+    inner = nk$LogWeight - ok$LogWeight[nk$ExternalIndex]
+    j = ifelse(nk$ExternalIteration == max(ok$Iteration), k, k - 1)
+    expect_equal(inner, normalised(dnorm(y[j], nk$x_1, 1, log = TRUE), nk$ExternalIndex), tolerance = 1e-10, ignore_attr = TRUE)
+  }
+})
+
 test_that("SMC^2 gives the evidence and the posterior of a state-space model", {
   skip_on_cran()
   d = smc2_files(20, 400, 100)

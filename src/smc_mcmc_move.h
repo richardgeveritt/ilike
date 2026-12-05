@@ -3,11 +3,17 @@
 
 #include "particle_tuning.h"
 #include "smc.h"
+#include "subspace_basis.h"
+#include "smc_transformation.h"
+#include <map>
+#include <memory>
 #include "ilike_header.h"
 #include "independent_proposal_kernel.h"
 
 namespace ilike
 {
+
+class ImportanceSampler;
 
 class AdaptiveIterationsMCMCTermination;
 
@@ -230,7 +236,35 @@ public:
   bool advances_at_caller_target() const { return this->follows_caller_target; }
   void advance_at_caller_target_smc(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
 
+  // (dev/algorithms/active-subspaces.md R2a) the algorithm's subspaces
+  // (subspace s = active_subspace(…)), estimated before each step's moves
+  // from the gradients of the factors of likelihood_index (owned), with the
+  // annealing variable (if any) set to 1 for them
+  void set_subspaces(const std::map<std::string, std::shared_ptr<SubspaceBasis>> &subspaces_in,
+                     Index* likelihood_index_in, const std::string &annealing_variable_in);
+
 protected:
+
+  std::map<std::string, std::shared_ptr<SubspaceBasis>> subspaces;
+  std::unique_ptr<Index> subspace_likelihood_index;
+  std::string subspace_annealing_variable;
+  void estimate_subspaces(SMCOutput* current_state);
+
+public:
+  // (AS7, stage 1) the TSMC transformations of the algorithm section, run at
+  // the start of each move stage (shared by copies of this SMC)
+  void add_transformation(std::shared_ptr<SMCTransformation> transformation_in)
+  {
+    this->transformations.push_back(transformation_in);
+    // (the transformations rebuild each particle: rich generations)
+    this->force_rich_generations = true;
+  }
+  // (AS7) transformation = reproject(T, s): the reprojection of the points T,
+  // whose integrated factor is sampler (one of this SMC's factors)
+  void add_reprojection(std::shared_ptr<SubspaceBasis> basis, ImportanceSampler* sampler, const std::string &annealing_variable);
+protected:
+  std::vector<std::shared_ptr<SMCTransformation>> transformations;
+  void apply_transformations(SMCOutput* current_state, bool initial = false);
 
   // (dev/plan.md 3.21 (c4)) early stopping of a run inside an MCMC move's
   // proposal (rare-event ABC-MCMC): with ABC kernels as the changing factors

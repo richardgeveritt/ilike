@@ -8,6 +8,7 @@
 #include "vector_factors.h"
 #include "likelihood_estimator.h"
 #include "exact_likelihood_estimator_output.h"
+#include "smc.h"
 #include "sample_store.h"
 
 namespace ilike
@@ -970,6 +971,32 @@ void VectorFactorVariables::write_to_file(const std::string &directory_name,
     std::string factor_directory_name = directory_name + "/factor" + std::to_string(i+1);
     this->likelihood_estimator_outputs[i]->write_to_file(factor_directory_name,
                                                          index);
+  }
+}
+
+// (dev/algorithms/active-subspaces.md AS6) the outputs of factors that follow
+// the caller's annealing with their points kept come from the current state
+// (weighted at the caller's latest target); every other output is this stored
+// state's own, as write_to_file
+void VectorFactorVariables::write_to_file_with_current(const std::string &directory_name,
+                                                       const std::string &index,
+                                                       const FactorVariables* current) const
+{
+  const VectorFactorVariables* now = dynamic_cast<const VectorFactorVariables*>(current);
+  for (size_t i=0;
+       i<this->likelihood_estimator_outputs.size();
+       ++i)
+  {
+    std::string factor_directory_name = directory_name + "/factor" + std::to_string(i+1);
+    LikelihoodEstimatorOutput* own = this->likelihood_estimator_outputs[i].get();
+    LikelihoodEstimatorOutput* written = own;
+    if ((now != NULL) && (i < now->likelihood_estimator_outputs.size()) && (now->likelihood_estimator_outputs[i] != NULL))
+    {
+      const SMC* algorithm = dynamic_cast<const SMC*>(now->likelihood_estimator_outputs[i]->get_likelihood_estimator());
+      if ((algorithm != NULL) && algorithm->is_written_while_following())
+        written = now->likelihood_estimator_outputs[i].get();
+    }
+    written->write_to_file(factor_directory_name, index);
   }
 }
 

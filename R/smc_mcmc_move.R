@@ -84,7 +84,11 @@ SMC_with_MCMC = function(recipe,
   recipe$move_only_after_resampling = isTRUE(move_only_after_resampling)
 
   if (!results_name == "")
+  {
     results_directory = make_results_directory(results_name,results_path)
+    # (AS2a) a reparameterised model's theta, added when loading
+    on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
+  }
   else
     results_directory = ""
 

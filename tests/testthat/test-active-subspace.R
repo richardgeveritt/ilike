@@ -1,0 +1,891 @@
+# Active subspaces (dev/algorithms/active-subspaces.md). AS1, C423:
+# active_subspace() — gradients of the log-likelihood at many points, the
+# weighted outer-product matrix C, its eigendecomposition and the choice of k.
+# The model is the plane / banana model of Ripoli & Everitt (d = 25, prior
+# N(0, 5000 I), 100 observations with mean ybar, so l(theta) is
+# N(ybar; g(theta), 0.1^2) with g = sum(theta) + b (theta_1^2 + theta_2^2 + theta_3^2)).
+
+as_banana_file = function()
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { int d = 25; real b = 0; real s = 70.71067811865476; vector one = rep(1, 25) }",
+               "data { ybar = 0.109 }",
+               "parameters { vector[d] theta }",
+               "model {",
+               "  for (j in 1:d) theta[j] ~ norm(0, s)",
+               "  g <- t(one) %*% theta",
+               "  ybar ~ norm(g[1] + b * (theta[1]^2 + theta[2]^2 + theta[3]^2), 0.1)",
+               "}"), f)
+  f
+}
+
+as_banana_gradient = function(theta, b)
+{
+  g = sum(theta) + b * sum(theta[1:3]^2)
+  (0.109 - g) / 0.01 * (1 + 2 * b * c(theta[1:3], rep(0, 22)))
+}
+
+test_that("active_subspace recovers the plane's direction and the banana's four directions", {
+  recipe = ilike::compile(as_banana_file())
+  plane = ilike::active_subspace(recipe, "theta", draws = 200, seed = 1)
+  expect_identical(plane$k, 1L)
+  expect_equal(as.vector(plane$A), rep(1 / 5, 25), tolerance = 1e-8)
+  expect_true(plane$values[2] / plane$values[1] < 1e-12)
+  expect_identical(dim(plane$B), c(25L, 24L))
+  expect_equal(crossprod(cbind(plane$A, plane$B)), diag(25), tolerance = 1e-8)
+  # the gradients are those of the likelihood only (the prior is left out)
+  expect_equal(plane$gradients[3, ], as_banana_gradient(plane$points[3, ], 0), tolerance = 1e-8)
+
+  # (b is used in model statements, so it is fixed when compiling)
+  banana_recipe = ilike::compile(as_banana_file(), model_parameter_list = list(b = 0.001))
+  banana = ilike::active_subspace(banana_recipe, "theta", draws = 200, seed = 1)
+  expect_equal(banana$gradients[5, ], as_banana_gradient(banana$points[5, ], 0.001), tolerance = 1e-8)
+  # C has rank four: the direction of 1 and the curvature in theta_1:3
+  expect_true(banana$values[4] / banana$values[1] > 1e-5)
+  expect_true(banana$values[5] / banana$values[4] < 1e-10)
+  expect_identical(banana$k, 1L)
+  expect_identical(ilike::active_subspace(banana_recipe, "theta", draws = 200, seed = 1, k = 0.9999)$k, 4L)
+})
+
+test_that("active_subspace uses given points and weights, and refuses bad arguments", {
+  recipe = ilike::compile(as_banana_file(), model_parameter_list = list(b = 0.001))
+  drawn = ilike::active_subspace(recipe, "theta", draws = 50, seed = 2, k = 3)
+  given = ilike::active_subspace(recipe, "theta", points = drawn$points, k = 3)
+  expect_equal(given$C, drawn$C, tolerance = 1e-12)
+  expect_equal(given$A, drawn$A, tolerance = 1e-8)
+  w = seq_len(50)
+  weighted = ilike::active_subspace(recipe, "theta", points = drawn$points, weights = w, k = 3)
+  expect_equal(weighted$C, crossprod(drawn$gradients, (w / sum(w)) * drawn$gradients), tolerance = 1e-10)
+  expect_error(ilike::active_subspace(recipe, "theta", draws = 10, k = 1.5), "k is a whole number")
+  expect_error(ilike::active_subspace(recipe, "theta", draws = 10, k = 26), "k = 26 is larger than the dimension of theta \\(25\\)")
+  expect_error(ilike::active_subspace(recipe, "theta", points = drawn$points, weights = 1:3), "weights are 50 non-negative numbers")
+  expect_error(ilike::active_subspace(recipe, "theta", points = drawn$points[, 1:3]), "points have 3 columns, but theta")
+})
+
+# AS2a, AS2b (C424): reparameterise theta = A %*% a + B %*% i (or =
+# active_subspace(…), A and B found when compiling), theta added to the
+# results when loading; prior(u), the move drawing u from its own statements.
+
+as_gauss3_file = function(reparameterise)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { matrix A; matrix B; vector mu = [0.5, -1, 2]; matrix S = [[2, 0.8, 0.3], [0.8, 1, -0.4], [0.3, -0.4, 1.5]]; vector h = [1, 2, -1] }",
+               "data { y = 1.3 }",
+               "model {",
+               "  theta ~ mvnorm(mu, S)",
+               if (reparameterise) "  reparameterise theta = A %*% a + B %*% i" else character(0),
+               "  g <- t(h) %*% theta",
+               "  y ~ norm(g[1], 0.3)",
+               "}",
+               if (reparameterise) c("algorithm mcmc {",
+                                     "  move mi = metropolis_hastings(prior(i))",
+                                     "  move ma = metropolis(norm_rw(a, 0.15))",
+                                     "  termination = iterations(30000)",
+                                     "}") else character(0)), f)
+  f
+}
+
+as_gauss3_basis = function()
+{
+  A = matrix(c(1, 2, -1) / sqrt(6), 3, 1)
+  list(A = A, B = qr.Q(qr(cbind(A, diag(3))))[, 2:3])
+}
+
+test_that("reparameterise keeps the target: p(a, i) l(Aa + Bi) = p(theta) l(theta), with a correlated Gaussian prior", {
+  basis = as_gauss3_basis()
+  original = ilike::compile(as_gauss3_file(FALSE), model_parameter_list = basis)
+  reparameterised = ilike::compile(as_gauss3_file(TRUE), model_parameter_list = basis)
+  expect_identical(reparameterised$reparameterisation$variable, "theta")
+  for (point in list(c(0.3, -0.2, 0.9), c(-1.1, 0.4, 2.5)))
+  {
+    a = drop(crossprod(basis$A, point)); i = drop(crossprod(basis$B, point))
+    expect_equal(ilike::evaluate_log(reparameterised, parameters = list(a = a, i = i)),
+                 ilike::evaluate_log(original, parameters = list(theta = point)), tolerance = 1e-10)
+  }
+})
+
+test_that("AS-MwG on a reparameterised correlated Gaussian has the exact posterior, and theta is in the results", {
+  skip_on_cran()
+  on.exit(unlink("as_gauss3", recursive = TRUE), add = TRUE)
+  recipe = ilike::compile(as_gauss3_file(TRUE), model_parameter_list = as_gauss3_basis())
+  ilike::MCMC(recipe, results_name = "as_gauss3", seed = 2, initial_values = list(list(a = 0, i = c(0, 0))))
+  o = ilike::load_mcmc_output("as_gauss3")
+  theta = matrix(o$Value[o$ParameterName == "theta"], ncol = 3, byrow = TRUE)
+  h = c(1, 2, -1); mu = c(0.5, -1, 2); S = matrix(c(2, 0.8, 0.3, 0.8, 1, -0.4, 0.3, -0.4, 1.5), 3)
+  V = solve(solve(S) + h %*% t(h) / 0.09); m = drop(V %*% (solve(S) %*% mu + h * 1.3 / 0.09))
+  expect_equal(colMeans(theta), m, tolerance = 0.05)
+  expect_equal(apply(theta, 2, sd), sqrt(diag(V)), tolerance = 0.05)
+})
+
+test_that("reparameterise theta = active_subspace(…) finds A and B when compiling, and AS-MwG accepts every inactive move on the plane", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "as_plane"), recursive = TRUE), add = TRUE)
+  writeLines(c("ilike 1.0",
+               "constants { real s = 70.71067811865476; vector one = rep(1, 25) }",
+               "data { ybar = 0.109 }",
+               "model {",
+               "  for (j in 1:25) theta[j] ~ norm(0, s)",
+               "  reparameterise theta = active_subspace(active = a, inactive = i, k = 1, draws = 200)",
+               "  g <- t(one) %*% theta",
+               "  ybar ~ norm(g[1], 0.1)",
+               "}",
+               "algorithm mcmc {",
+               "  move mi = metropolis_hastings(prior(i))",
+               "  move ma = metropolis(norm_rw(a, 0.06))",
+               "  termination = iterations(300)",
+               "}"), f)
+  recipe = ilike::compile(f)
+  expect_identical(recipe$active_subspace$k, 1L)
+  expect_equal(abs(as.vector(recipe$active_subspace$A)), rep(1 / 5, 25), tolerance = 1e-8)
+  expect_identical(dim(recipe$reparameterisation$B), c(25L, 24L))
+  ilike::MCMC(recipe, results_name = "as_plane", seed = 1, initial_values = list(list(a = 0.02, i = rep(0, 24))))
+  o = ilike::load_mcmc_output("as_plane")
+  expect_identical(as.vector(table(o$ParameterName)[c("a", "i", "theta")]), c(300L, 300L * 24L, 300L * 25L))
+  i1 = o$Value[o$ParameterName == "i" & o$Dimension == 1]
+  expect_true(all(diff(i1) != 0))  # the likelihood is flat in i: every draw from p(i) is accepted
+  theta = matrix(o$Value[o$ParameterName == "theta"], ncol = 25, byrow = TRUE)
+  a = o$Value[o$ParameterName == "a"]; i = matrix(o$Value[o$ParameterName == "i"], ncol = 24, byrow = TRUE)
+  expect_equal(theta, outer(a, as.vector(recipe$reparameterisation$A)) + i %*% t(recipe$reparameterisation$B), tolerance = 1e-10)
+  wide = ilike::load_mcmc_output("as_plane", wide = TRUE)
+  expect_equal(wide$theta_7, theta[, 7], tolerance = 1e-12)
+})
+
+test_that("prior(u) draws u from its statements given the rest: the exact posterior when u's prior reads another variable", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "as_prior_move"), recursive = TRUE), add = TRUE)
+  writeLines(c("ilike 1.0", "data { y = 1.0 }", "model {", "  a ~ norm(0, 1)", "  i ~ norm(0.8 * a, 0.6)", "  y ~ norm(a + i, 0.5)", "}",
+               "algorithm mcmc {", "  move mi = metropolis_hastings(prior(i))", "  move ma = metropolis(norm_rw(a, 0.8))",
+               "  termination = iterations(40000)", "}"), f)
+  ilike::MCMC(ilike::compile(f), results_name = "as_prior_move", seed = 3, initial_values = list(list(a = 0, i = 0)))
+  o = ilike::load_mcmc_output("as_prior_move")
+  # exact: (a, i) ~ N(0, [[1, 0.8], [0.8, 1]]) a priori, y = a + i + e: both have mean 0.4675, sd 0.3980
+  expect_equal(mean(o$Value[o$ParameterName == "i"]), 0.4675, tolerance = 0.05)
+  expect_equal(sd(o$Value[o$ParameterName == "i"]), 0.3980, tolerance = 0.05)
+  expect_equal(mean(o$Value[o$ParameterName == "a"]), 0.4675, tolerance = 0.05)
+})
+
+test_that("reparameterise and prior(u) refuse what they cannot do", {
+  lines = function(prior, statement, move = "metropolis_hastings(prior(i))", constants = "matrix A; matrix B")
+    c("ilike 1.0", paste("constants {", constants, "}"), "data { y = 1.3 }", "model {", prior, statement,
+      "  y ~ norm(theta[1] + theta[2], 1)", "}", "algorithm mcmc {", paste("  move m =", move), "  termination = iterations(5)", "}")
+  refused = function(text, message, constants = list(A = matrix(c(1, 1) / sqrt(2)), B = matrix(c(1, -1) / sqrt(2))))
+  {
+    f = tempfile(fileext = ".ilike")
+    writeLines(text, f)
+    expect_error(ilike::compile(f, model_parameter_list = constants), message)
+  }
+  ok = "  reparameterise theta = A %*% a + B %*% i"
+  refused(lines("  for (j in 1:2) theta[j] ~ unif(-1, 1)", ok), "theta's prior is a Gaussian with arguments known when compiling")
+  refused(lines("  for (j in 1:2) theta[j] ~ norm(0, 1)", ok), "the columns of A and B together are not orthonormal",
+          list(A = matrix(c(1, 1)), B = matrix(c(1, -1) / sqrt(2))))
+  refused(lines("  for (j in 1:2) theta[j] ~ norm(0, 1)", "  reparameterise theta = A %*% a + B %*% i\n  a ~ norm(0, 1)"),
+          "a is the name of a new variable, so the model does not define it")
+  refused(lines("  for (j in 1:2) theta[j] ~ norm(0, 1)", "  reparameterise theta = A + B"), "reparameterise theta = A %\\*% a \\+ B %\\*% i")
+  refused(lines("  for (j in 1:2) theta[j] ~ norm(0, 1)", ok, "metropolis(prior(i))"), "prior\\(u\\) goes in metropolis_hastings")
+})
+
+# (C425) kernel-only moves: a move named in another's kernel and left out of
+# sweep = deterministic(…) runs only as that kernel. With them, AS-MwPG is the
+# corrected sampler of Ripoli & Everitt: the draw of i from its prior, then
+# conditional SMC on a (its reference made backwards under the new i).
+
+as_mwpg_file = function(particles, sweep = "  sweep = deterministic(mi, ma)", kernel_move = "metropolis(norm_rw(a, 0.05))", iterations = 300)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { real s = 70.71067811865476; vector one = rep(1, 25) }",
+               "data { ybar = 0.109 }",
+               "model {",
+               "  for (j in 1:25) theta[j] ~ norm(0, s)",
+               "  reparameterise theta = active_subspace(active = a, inactive = i, k = 1, draws = 200)",
+               "  g <- t(one) %*% theta",
+               "  ybar ~ norm(g[1], 0.1)",
+               "}",
+               "algorithm mcmc {",
+               "  move mi = metropolis_hastings(prior(i))",
+               paste0("  move ma = conditional_smc(a, particles = ", particles,
+                      ", sequence = annealing([0, 0.0007716049, 0.01234568, 0.0625, 0.1975309, 0.4822531, 1]), kernel = g)"),
+               paste("  move g =", kernel_move),
+               sweep,
+               paste0("  termination = iterations(", iterations, ")"),
+               "}"), f)
+  f
+}
+
+test_that("a move left out of the sweep runs only as a kernel", {
+  # an annealed move carries x along its path with its kernel g, and is accepted
+  # or rejected whole: if g runs only as the kernel, x changes only when theta does
+  annealed_file = function(sweep)
+  {
+    f = tempfile(fileext = ".ilike")
+    writeLines(c("ilike 1.0", "data { y = 0.7 }", "model {", "  theta ~ norm(0, 1)", "  x ~ norm(theta, 1)", "  y ~ norm(x, 1)", "}",
+                 "algorithm mcmc {", "  move m = annealed(norm_rw(theta, 3), bridges = 2, kernel = g)", "  move g = metropolis(norm_rw(x, 0.5))",
+                 sweep, "  termination = iterations(300)", "}"), f)
+    f
+  }
+  changes = function(sweep, name)
+  {
+    on.exit(unlink(name, recursive = TRUE), add = TRUE)
+    recipe = ilike::compile(annealed_file(sweep))
+    ilike::MCMC(recipe, results_name = name, seed = 1, initial_values = list(list(theta = 0, x = 0)))
+    o = ilike::load_mcmc_output(name)
+    list(recipe = recipe, theta = diff(o$Value[o$ParameterName == "theta"]) != 0, x = diff(o$Value[o$ParameterName == "x"]) != 0)
+  }
+  only = changes("  sweep = deterministic(m)", "as_kernel_only")
+  expect_true("kernel_only_moves" %in% names(only$recipe$algorithms[[1]]))
+  expect_true(any(!only$theta))                  # some paths are rejected
+  expect_identical(only$x, only$theta)           # x moves with theta only
+  both = changes("", "as_kernel_too")
+  expect_true(any(both$x & !both$theta))         # g also runs on its own
+  expect_error(ilike::compile(as_mwpg_file(10, sweep = "  sweep = deterministic(ma, g)")), "move mi is not in the sweep")
+  expect_error(ilike::compile(as_mwpg_file(10, kernel_move = "metropolis(norm_rw(a, 0.05), adapt = scale())")),
+               "move g is left out of the sweep, so it runs only as a kernel")
+})
+
+test_that("AS-MwPG (corrected) has the exact posterior on the plane", {
+  skip_on_cran()
+  on.exit(unlink("as_mwpg", recursive = TRUE), add = TRUE)
+  ilike::MCMC(ilike::compile(as_mwpg_file(10, iterations = 3000)), results_name = "as_mwpg", seed = 1,
+              initial_values = list(list(a = 0.02, i = rep(0, 24))))
+  o = ilike::load_mcmc_output("as_mwpg")
+  a = o$Value[o$ParameterName == "a"]
+  # exact: a = sum(theta)/5 ~ N(0.0218, 0.02^2)
+  expect_equal(mean(a), 0.0218, tolerance = 0.1)
+  expect_equal(sd(a), 0.02, tolerance = 0.1)
+  theta1 = o$Value[o$ParameterName == "theta" & o$Dimension == 1]
+  expect_equal(sd(theta1), 69.28, tolerance = 0.1)
+})
+
+# AS3 (C426): AS-MH and AS-PMMH, the inactive variables integrated out by
+# importance sampling or by an annealed SMC (integrate i with is | smc);
+# with keep = true, every stored iteration's inner points and weights are in
+# the nested output (as a particle filter's are in PMMH), with theta at each
+# inner point: the estimator using every weighted inactive point.
+
+as_asmh_file = function(method, iterations)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { real s = 70.71067811865476; vector one = rep(1, 25) }",
+               "data { ybar = 0.109 }",
+               "model {",
+               "  for (j in 1:25) theta[j] ~ norm(0, s)",
+               "  reparameterise theta = active_subspace(active = a, inactive = i, k = 1, draws = 200)",
+               paste("  integrate i with", method),
+               "  g <- t(one) %*% theta",
+               "  ybar ~ norm(g[1], 0.1)",
+               "}",
+               "algorithm mcmc {",
+               "  move ma = metropolis(norm_rw(a, 0.06))",
+               paste0("  termination = iterations(", iterations, ")"),
+               "}"), f)
+  f
+}
+
+as_pmmh_method = paste0("smc(particles = 10, move = metropolis_hastings(prior(i)), sequence = annealing(power, ",
+                        "[0, 0.0007716049, 0.01234568, 0.0625, 0.1975309, 0.4822531, 1]), termination = iterations(1), keep = true)")
+
+# the estimate from every weighted inactive point of the final inner generation:
+# the mean over iterations of sum_n w_n g(theta_n)
+as_all_points = function(nested, g = identity)
+{
+  theta = nested[(nested$ParameterName == "theta") & (nested$Target == max(nested$Target)), ]
+  w = exp(theta$LogWeight)
+  n = length(unique(theta$ExternalIndex))
+  tapply(g(theta$Value) * w, theta$Dimension, sum) / n
+}
+
+test_that("AS-MH's nested output has every iteration's inner points, and theta at each from its outer point", {
+  on.exit(unlink("as_mh_nested", recursive = TRUE), add = TRUE)
+  recipe = ilike::compile(as_asmh_file("is(points = 10, keep = true)", 30))
+  ilike::MCMC(recipe, results_name = "as_mh_nested", seed = 2, initial_values = list(list(a = 0.02)))
+  a = ilike::load_mcmc_output("as_mh_nested")
+  a = a$Value[a$ParameterName == "a"]
+  nested = ilike::load_smc_output("as_mh_nested", nesting_level = 1, factor = 2, as.mcmc = TRUE)
+  expect_identical(as.vector(table(nested$ExternalIndex[nested$ParameterName == "i"])), rep(240L, 30))
+  # a rejected iteration keeps its state, inner points included
+  points = function(e) nested$Value[(nested$ExternalIndex == e) & (nested$ParameterName == "i")]
+  expect_identical(sapply(2:30, function(e) identical(points(e), points(e - 1))), diff(a) == 0)
+  # the inner weights of each iteration add up to one, and theta = A a + B i at each inner point
+  first = nested[(nested$ParameterName == "i") & (nested$Dimension == 1), ]
+  expect_equal(as.vector(tapply(exp(first$LogWeight), first$ExternalIndex, sum)), rep(1, 30), tolerance = 1e-10)
+  i5 = matrix(nested$Value[(nested$ExternalIndex == 5) & (nested$ParameterName == "i")], ncol = 24, byrow = TRUE)
+  theta5 = matrix(nested$Value[(nested$ExternalIndex == 5) & (nested$ParameterName == "theta")], ncol = 25, byrow = TRUE)
+  expect_equal(theta5, outer(rep(a[5], 10), as.vector(recipe$reparameterisation$A)) + i5 %*% t(recipe$reparameterisation$B),
+               tolerance = 1e-10)
+})
+
+test_that("AS-MH and AS-PMMH have the exact posterior on the plane, from every weighted inactive point", {
+  skip_on_cran()
+  on.exit(unlink(c("as_mh", "as_pmmh"), recursive = TRUE), add = TRUE)
+  for (run in list(list(name = "as_mh", method = "is(points = 10, keep = true)", iterations = 5000),
+                   list(name = "as_pmmh", method = as_pmmh_method, iterations = 2000)))
+  {
+    ilike::MCMC(ilike::compile(as_asmh_file(run$method, run$iterations)), results_name = run$name, seed = 1,
+                initial_values = list(list(a = 0.02)))
+    a = ilike::load_mcmc_output(run$name)
+    a = a$Value[a$ParameterName == "a"]
+    expect_equal(mean(a), 0.0218, tolerance = 0.15)
+    expect_equal(sd(a), 0.02, tolerance = 0.15)
+    nested = ilike::load_smc_output(run$name, nesting_level = 1, factor = 2, as.mcmc = TRUE)
+    mean_theta = as_all_points(nested)
+    sd_theta = sqrt(as_all_points(nested, function(x) x^2) - mean_theta^2)
+    # exact: sum(theta) ~ N(0.109, 0.1^2); each theta_j has sd 69.28
+    expect_equal(sum(mean_theta), 0.109, tolerance = 0.15)
+    expect_equal(mean(sd_theta), 69.28, tolerance = 0.05)
+  }
+})
+
+# AS4 (C427): integrate i with is | smc(…, anneal = inside) under an annealing
+# SMC: the power on the inner likelihood (the factor is the mean of l^power,
+# the inner sampler following the outer annealing), as AS-SMC and AS-SMC^2
+# need; without it the power stays on the estimate. The 3-d correlated
+# Gaussian with A = e1 (the likelihood reads i, and a and i are dependent a
+# priori); its tempered targets have closed forms.
+
+as_g3_smc_file = function(integrate, schedule)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { matrix A; matrix B; vector mu = [0.5, -1, 2]; matrix S = [[2, 0.8, 0.3], [0.8, 1, -0.4], [0.3, -0.4, 1.5]]; vector h = [1, 2, -1] }",
+               "data { y = 1.3 }",
+               "model {",
+               "  theta ~ mvnorm(mu, S)",
+               "  reparameterise theta = A %*% a + B %*% i",
+               paste("  integrate i with", integrate),
+               "  g <- t(h) %*% theta",
+               "  y ~ norm(g[1], 0.3)",
+               "}",
+               "algorithm smc {",
+               "  move m = metropolis(norm_rw(a, 0.8))",
+               "  termination = iterations(5)",
+               paste0("  sequence = annealing(power, ", schedule, ")"),
+               "}"), f)
+  f
+}
+
+as_g3_e1 = list(A = matrix(c(1, 0, 0)), B = cbind(c(0, 1, 0), c(0, 0, 1)))
+
+# the exact log evidence and the mean and sd of a = theta_1 at power p
+as_g3_tempered = function(p)
+{
+  mu = c(0.5, -1, 2); S = matrix(c(2, 0.8, 0.3, 0.8, 1, -0.4, 0.3, -0.4, 1.5), 3); h = c(1, 2, -1); v = 0.09 / p
+  log_z = -p / 2 * log(2 * pi * 0.09) + 0.5 * log(2 * pi * v) + dnorm(1.3, sum(h * mu), sqrt(drop(t(h) %*% S %*% h) + v), log = TRUE)
+  V = solve(solve(S) + h %*% t(h) / v); m = V %*% (solve(S) %*% mu + h * 1.3 / v)
+  c(log_z = log_z, mean = m[1], sd = sqrt(V[1, 1]))
+}
+
+as_smc_summary = function(recipe, name, particles, seed, theta = FALSE)
+{
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  log_z = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = name, number_of_particles = particles, seed = seed))
+  o = ilike::load_smc_output(name)
+  o = o[(o$Target == max(o$Target)) & (o$ParameterName == "a"), ]
+  w = exp(o$LogWeight); w = w / sum(w); m = sum(w * o$Value)
+  out = c(log_z = log_z, mean = m, sd = sqrt(sum(w * (o$Value - m)^2)))
+  if (theta)
+    out = c(out, as_smc_theta(name))
+  out
+}
+
+# AS6: theta's mean and sd from every kept inner point of the final
+# population (the last move iteration at the last target): the outer weight
+# times the inner weight, both at the final power
+as_smc_theta = function(name)
+{
+  n = ilike::load_smc_output(name, nesting_level = 1, factor = 2, wide = TRUE)
+  n = n[(n$ExternalTarget == max(n$ExternalTarget)) & (n$ExternalIteration == max(n$ExternalIteration)), ]
+  w = exp(n$LogWeight); th = as.matrix(n[paste0("theta_", 1:3)])
+  m = colSums(w * th)
+  c(theta_weight = sum(w), theta_mean = unname(m), theta_sd = unname(sqrt(colSums(w * th^2) - m^2)))
+}
+
+# the exact tempered posterior of theta (all three components) at power p
+as_g3_tempered_theta = function(p)
+{
+  mu = c(0.5, -1, 2); S = matrix(c(2, 0.8, 0.3, 0.8, 1, -0.4, 0.3, -0.4, 1.5), 3); h = c(1, 2, -1); v = 0.09 / p
+  V = solve(solve(S) + h %*% t(h) / v); m = V %*% (solve(S) %*% mu + h * 1.3 / v)
+  c(theta_mean = drop(m), theta_sd = sqrt(diag(V)))
+}
+
+test_that("anneal = inside refuses what it cannot do", {
+  expect_error(ilike::compile(as_g3_smc_file("is(points = 10, anneal = sideways)", "[0, 0.5, 1]"), model_parameter_list = as_g3_e1) |>
+                 ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1), "anneal is inside or outside")
+  expect_error(ilike::compile(as_g3_smc_file(paste("smc(particles = 5, move = metropolis_hastings(prior(i)), sequence = annealing(power, [0, 1]),",
+                                                   "termination = iterations(1), anneal = inside)"), "[0, 0.5, 1]"),
+                              model_parameter_list = as_g3_e1) |> ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1),
+               "the inner SMC follows the outer annealing, so it has no sequence of its own")
+})
+
+# AS6: integrate i with is(…, anneal = inside, keep = true) under an annealing
+# SMC: every stored state's inner points written, the final population's (the
+# last move iteration at each target) weighted at that target's power
+test_that("AS-SMC with keep = true writes each state's inner points, the last iteration's weighted at its target", {
+  name = "as_smc_keep_layout"
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  recipe = ilike::compile(as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.4, 1]"), model_parameter_list = as_g3_e1)
+  suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = name, number_of_particles = 30, seed = 1))
+  o = ilike::load_smc_output(name, wide = TRUE)
+  n = ilike::load_smc_output(name, nesting_level = 1, factor = 2, wide = TRUE)
+  h = c(1, 2, -1); powers = c(0, 0.4, 1)
+  for (t in sort(unique(o$Target)))
+  {
+    ot = o[o$Target == t, ]; nt = n[n$ExternalTarget == t, ]
+    # one inner run of 10 points per stored outer state
+    expect_identical(as.vector(table(factor(nt$ExternalIndex, levels = seq_len(nrow(ot))))), rep(10L, nrow(ot)))
+    expect_identical(nt$ExternalIteration, ot$Iteration[nt$ExternalIndex])
+    # theta = A a + B i, a the owning state's
+    expect_equal(nt$theta_1, ot$a_1[nt$ExternalIndex], tolerance = 1e-12)
+    expect_equal(as.matrix(nt[c("theta_2", "theta_3")]), as.matrix(nt[c("i_1", "i_2")]), tolerance = 1e-12, ignore_attr = TRUE)
+    # the inner weights (LogWeight less the outer weight) sum to one for each run; in
+    # the last iteration they are l^power at this target, normalised
+    inner = nt$LogWeight - ot$LogWeight[nt$ExternalIndex]
+    expect_equal(as.vector(tapply(exp(inner), nt$ExternalIndex, sum)), rep(1, nrow(ot)), tolerance = 1e-10)
+    last = nt$ExternalIteration == max(ot$Iteration)
+    lw = powers[t + 1] * dnorm(1.3, drop(as.matrix(nt[paste0("theta_", 1:3)]) %*% h), 0.3, log = TRUE)
+    lw = lw - ave(lw, nt$ExternalIndex, FUN = function(x) max(x) + log(sum(exp(x - max(x)))))
+    expect_equal(inner[last], lw[last], tolerance = 1e-8, ignore_attr = TRUE)
+  }
+})
+
+test_that("sample_path(i) refuses a factor that follows the outer annealing", {
+  f = as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.5, 1]")
+  lines = readLines(f)
+  lines = append(lines, "  move s = sample_path(i)", after = grep("move m = ", lines))
+  lines = append(lines, "  sweep = deterministic(m, s)", after = grep("move s = ", lines))
+  writeLines(lines, f)
+  expect_error(suppressMessages(ilike::compile(f, model_parameter_list = as_g3_e1) |>
+                                  ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1, model_parameter_list = as_g3_e1)),
+               "follows the outer annealing")
+})
+
+test_that("AS-SMC (anneal = inside) reaches the exact tempered target, unlike the power on the estimate", {
+  skip_on_cran()
+  # at power 0.5 the inside target's marginal is p(a) int p(i | a) l^0.5 di, with the exact evidence; the
+  # power on the estimate targets p(a) E[(mean l)^0.5] instead
+  exact = as_g3_tempered(0.5)
+  inside = as_smc_summary(ilike::compile(as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.05, 0.15, 0.3, 0.5]"),
+                                         model_parameter_list = as_g3_e1), "as_smc_inside", 2000, 1, theta = TRUE)
+  outside = as_smc_summary(ilike::compile(as_g3_smc_file("is(points = 10)", "[0, 0.05, 0.15, 0.3, 0.5]"),
+                                          model_parameter_list = as_g3_e1), "as_smc_outside", 2000, 1)
+  expect_lt(abs(inside[["log_z"]] - exact[["log_z"]]), 0.1)
+  expect_equal(unname(inside[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.05)
+  # (AS6) theta from every kept inner point, at the tempered target
+  exact_theta = as_g3_tempered_theta(0.5)
+  expect_equal(unname(inside[["theta_weight"]]), 1, tolerance = 1e-10)
+  expect_equal(unname(inside[names(exact_theta)]), unname(exact_theta), tolerance = 0.05)
+  expect_true(abs(outside["log_z"] - exact["log_z"]) > 0.5)
+  # and at power 1 the posterior and the evidence
+  exact = as_g3_tempered(1)
+  full = as_smc_summary(ilike::compile(as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.05, 0.15, 0.3, 0.5, 0.75, 1]"),
+                                       model_parameter_list = as_g3_e1), "as_smc_full", 2000, 2, theta = TRUE)
+  expect_lt(abs(full[["log_z"]] - exact[["log_z"]]), 0.1)
+  expect_equal(unname(full[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.05)
+  exact_theta = as_g3_tempered_theta(1)
+  expect_equal(unname(full[names(exact_theta)]), unname(exact_theta), tolerance = 0.05)
+})
+
+test_that("AS-SMC^2 (an inner SMC following the annealing) has the exact posterior and evidence", {
+  skip_on_cran()
+  exact = as_g3_tempered(1)
+  smc2 = as_smc_summary(ilike::compile(as_g3_smc_file(paste("smc(particles = 10, move = metropolis_hastings(prior(i)),",
+                                                            "termination = iterations(1), anneal = inside, keep = true)"),
+                                                      "[0, 0.05, 0.15, 0.3, 0.5, 0.75, 1]"), model_parameter_list = as_g3_e1),
+                        "as_smc2", 500, 1, theta = TRUE)
+  expect_lt(abs(smc2[["log_z"]] - exact[["log_z"]]), 0.2)
+  expect_equal(unname(smc2[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.07)
+  # (AS6) theta from the inner SMC's final particles and weights
+  exact_theta = as_g3_tempered_theta(1)
+  expect_equal(unname(smc2[["theta_weight"]]), 1, tolerance = 1e-10)
+  expect_equal(unname(smc2[names(exact_theta)]), unname(exact_theta), tolerance = 0.07)
+})
+
+# AS2d (C429): a likelihood written in C++ reads theta in a reparameterised
+# model, through generated wrappers (theta added to the parameters; the
+# gradient by the chain rule, d/da = A' d/dtheta, d/di = B' d/dtheta)
+
+as_cpp_plane_file = function(gradient = "cpp::gradlik", extra = character(0), algorithm = character(0))
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { real s = 70.71067811865476 }",
+               "data { ybar = 0.109 }",
+               "model {",
+               "  for (j in 1:25) theta[j] ~ norm(0, s)",
+               "  reparameterise theta = active_subspace(active = a, inactive = i, k = 1, draws = 200)",
+               extra,
+               paste0("  factor lik = density(log = cpp::loglik, gradient = ", gradient, ")"),
+               "}",
+               algorithm,
+               "cpp {",
+               "double loglik(const Parameters &parameters, const Data &data)",
+               "{ return dnorm(data[\"ybar\"][0], arma::accu(parameters[\"theta\"]), 0.1); }",
+               "arma::mat gradlik(const std::string &variable, const Parameters &parameters, const Data &data)",
+               "{",
+               "  const arma::mat &theta = parameters[\"theta\"];",
+               "  return arma::mat(theta.n_rows, theta.n_cols, arma::fill::value((data[\"ybar\"][0] - arma::accu(theta)) / 0.01));",
+               "}",
+               "}"), f)
+  f
+}
+
+test_that("a likelihood written in C++ reads theta in a reparameterised model, with its gradient through A and B", {
+  recipe = ilike::compile(as_cpp_plane_file())
+  expect_equal(abs(as.vector(recipe$active_subspace$A)), rep(1 / 5, 25), tolerance = 1e-8)
+  A = recipe$reparameterisation$A; B = recipe$reparameterisation$B
+  point = list(a = 0.3, i = seq(-10, 10, length = 24))
+  theta = drop(A %*% point$a + B %*% point$i)
+  exact = sum(dnorm(theta, 0, 70.71067811865476, log = TRUE)) + dnorm(0.109, sum(theta), 0.1, log = TRUE)
+  expect_equal(ilike::evaluate_log(recipe, parameters = point), exact, tolerance = 1e-10)
+  checked = ilike::check_gradient(recipe, point)
+  expect_true(all(checked$error < 1e-5))
+  # gradient = autodiff differentiates the user's function in theta, not through the reparameterisation: refused
+  expect_error(ilike::compile(as_cpp_plane_file("autodiff(finite_difference)")),
+               "write the gradient as a C\\+\\+ function, cpp::g")
+})
+
+# A and B are written as datasets: as attributes (limited to 64 KB) the output
+# of a model with d = 100 could not be written (B has 100 x 99 numbers)
+test_that("the output of a reparameterised model with d = 100 has theta = A a + B i", {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { vector one = rep(1, 100) }",
+               "data { ybar = 0.1 }",
+               "model {",
+               "  for (j in 1:100) theta[j] ~ norm(0, 1)",
+               "  reparameterise theta = active_subspace(active = a, inactive = i, k = 1, draws = 20)",
+               "  g <- t(one) %*% theta",
+               "  ybar ~ norm(g[1], 0.1)",
+               "}",
+               "algorithm mcmc {",
+               "  move mi = metropolis_hastings(prior(i))",
+               "  move ma = metropolis(norm_rw(a, 0.05))",
+               "  termination = iterations(20)",
+               "}"), f)
+  recipe = ilike::compile(f)
+  results = tempfile()
+  ilike::MCMC(recipe, results_name = basename(results), results_path = dirname(results), seed = 1)
+  out = ilike::load_mcmc_output(results, wide = TRUE)
+  A = recipe$reparameterisation$A; B = recipe$reparameterisation$B
+  theta = as.matrix(out[paste0("a_", 1)]) %*% t(A) + as.matrix(out[paste0("i_", 1:99)]) %*% t(B)
+  expect_equal(unname(as.matrix(out[paste0("theta_", 1:100)])), unname(theta), tolerance = 1e-12)
+  unlink(results, recursive = TRUE)
+})
+
+# AS5 (owner, 2026-12-04: "via theta"): integrate i takes in a likelihood
+# written in C++ when it reads the reparameterised theta (theta = A a + B i
+# depends on i); AS-MH then runs on a model whose likelihood is C++ (the
+# PDE and lensing models of the MCMC paper). Elsewhere such a function's
+# reads are unknown, and integrate refuses, saying why.
+test_that("integrate i takes in a likelihood written in C++ that reads the reparameterised theta", {
+  algorithm = c("algorithm mcmc {", "  move ma = metropolis(norm_rw(a, 0.06))", "  termination = iterations(300)", "}")
+  run = function(f)
+  {
+    results = tempfile()
+    ilike::MCMC(ilike::compile(f), results_name = basename(results), results_path = dirname(results), seed = 3)
+    out = ilike::load_mcmc_output(results, wide = TRUE)
+    unlink(results, recursive = TRUE)
+    out$a_1
+  }
+  statements = run(as_asmh_file("is(points = 10)", 300))
+  cpp = run(as_cpp_plane_file(extra = "  integrate i with is(points = 10)", algorithm = algorithm))
+  expect_gt(length(unique(cpp)), 20)
+  expect_equal(cpp, statements, tolerance = 1e-8)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0", "data { y = 0.5 }", "model {", "  theta ~ norm(0, 1)", "  u ~ norm(theta, 1)",
+               "  integrate u with is(points = 10)", "  factor lik = density(log = cpp::loglik)", "}",
+               "cpp {", "double loglik(const Parameters &parameters, const Data &data)",
+               "{ return dnorm(data[\"y\"][0], parameters[\"u\"][0], 1.0); }", "}"), f)
+  expect_error(ilike::compile(f), "taken in only when integrating out the model.s only parameter")
+})
+
+# R2a (dev/algorithms/active-subspaces.md): a subspace declared in an SMC
+# algorithm section (subspace s = active_subspace(theta, …)), estimated before
+# each step's moves from the weighted gradients of the likelihood (adaptive)
+# or once from the initial particles (prior), and moves on its blocks
+# (subspace = s.active | s.inactive): the model stays in theta. The 6-d
+# linear-Gaussian model of the SMC paper's new_methods.tex: exact posterior
+# and evidence.
+
+as_lg_file = function(moves, sweep = NULL, k = "1", estimate = "adaptive", iterations = 5, prior = NULL)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               paste("constants { vector one = [1, 1, 1, 1, 1, 1]; vector h = [1, -1, 0.5, 0, 2, -0.5]; matrix S0 = [[1]];",
+                     "matrix I6 = [[1,0,0,0,0,0],[0,1,0,0,0,0],[0,0,1,0,0,0],[0,0,0,1,0,0],[0,0,0,0,1,0],[0,0,0,0,0,1]] }"),
+               "data { y1 = 1.5; y2 = 0.4 }",
+               "model {",
+               if (is.null(prior)) "  for (j in 1:6) theta[j] ~ norm(0.3, 1.4142135623730951)" else prior,
+               "  g1 <- t(one) %*% theta",
+               "  y1 ~ norm(g1[1], 0.1)",
+               "  g2 <- t(h) %*% theta",
+               "  y2 ~ norm(g2[1], 2)",
+               "}",
+               "algorithm smc {",
+               paste0("  subspace s = active_subspace(theta, k = ", k, ", estimate = ", estimate, ")"),
+               paste0("  ", moves),
+               if (!is.null(sweep)) paste0("  sweep = deterministic(", sweep, ")"),
+               paste0("  termination = iterations(", iterations, ")"),
+               "  sequence = annealing(power, [0, 0.003, 0.01, 0.03, 0.1, 0.3, 1])",
+               "  resampling = ess(0.5)",
+               "}"), f)
+  f
+}
+
+as_lg_exact = function()
+{
+  m0 = rep(0.3, 6); S = diag(2, 6); H = rbind(rep(1, 6), c(1, -1, 0.5, 0, 2, -0.5)); R = diag(c(0.01, 4)); y = c(1.5, 0.4)
+  V = solve(solve(S) + t(H) %*% solve(R) %*% H); m = V %*% (solve(S) %*% m0 + t(H) %*% solve(R) %*% y)
+  C = H %*% S %*% t(H) + R; r = y - drop(H %*% m0)
+  list(mean = drop(m), sd = sqrt(diag(V)), log_z = -0.5 * (2 * log(2 * pi) + determinant(C)$modulus[1] + drop(t(r) %*% solve(C) %*% r)))
+}
+
+as_lg_run = function(f, particles, seed)
+{
+  name = paste0("as_lg_", seed)
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  log_z = suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = name, number_of_particles = particles, seed = seed))
+  o = ilike::load_smc_output(name, wide = TRUE)
+  o = o[o$Target == max(o$Target), ]; o = o[o$Iteration == max(o$Iteration), ]
+  w = exp(o$LogWeight - max(o$LogWeight)); w = w / sum(w)
+  theta = as.matrix(o[paste0("theta_", 1:6)]); m = colSums(w * theta)
+  list(log_z = log_z, mean = m, sd = sqrt(colSums(w * theta^2) - m^2))
+}
+
+as_lg_inactive = "move mi = metropolis_hastings(prior(theta, subspace = s.inactive))"
+as_lg_rw = "move ma = metropolis(mvnorm_rw(theta, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))"
+
+test_that("moves on a subspace refuse what they cannot do", {
+  compile_error = function(f, pattern) expect_error(ilike::compile(f), pattern)
+  compile_error(as_lg_file(c(as_lg_inactive, "move ma = metropolis(mvnorm_rw(theta, cov = S0, subspace = t.active))"), "mi, ma"),
+                "no subspace t in this algorithm")
+  compile_error(as_lg_file(c(as_lg_inactive, "move ma = metropolis(mvnorm_rw(theta, cov = S0, subspace = s.middle))"), "mi, ma"),
+                "names cannot contain")
+  compile_error(as_lg_file("move mi = metropolis_hastings(pcn(theta, 0, 1, 0.5, subspace = s.inactive))"),
+                "takes its mean and covariance from theta's prior")
+  compile_error(as_lg_file("move mi = metropolis(prior(theta, subspace = s.inactive))"), "goes in metropolis_hastings")
+  compile_error(as_lg_file(as_lg_inactive, prior = "  for (j in 1:6) theta[j] ~ unif(-5, 5)"), "needs theta's prior to be a Gaussian")
+  compile_error(as_lg_file(as_lg_rw, k = "1.5"), "k is a number in \\(0, 1\\)")
+})
+
+test_that("adaptive AS-MwG-SMC runs with the model in theta", {
+  r = as_lg_run(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", iterations = 1), 200, 1)
+  expect_true(is.finite(r$log_z))
+  expect_true(all(is.finite(r$mean)))
+})
+
+test_that("moves on a subspace have the exact posterior and evidence: prior draws, pCN, RW, MALA, HMC; adaptive, prior, a k schedule", {
+  skip_on_cran()
+  exact = as_lg_exact()
+  # (three runs averaged: one run's error in a mean is about 0.05 sd)
+  check = function(f, seed)
+  {
+    runs = lapply(seed + c(0, 100, 200), function(s) as_lg_run(f, 2000, s))
+    m = rowMeans(sapply(runs, `[[`, "mean")); sdv = rowMeans(sapply(runs, `[[`, "sd")); log_z = mean(sapply(runs, `[[`, "log_z"))
+    expect_lt(max(abs(m - exact$mean) / exact$sd), 0.06)
+    expect_equal(sdv, exact$sd, tolerance = 0.04, ignore_attr = TRUE)
+    expect_lt(abs(log_z - exact$log_z), 0.08)
+  }
+  check(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma"), 1)
+  check(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "0.9", estimate = "prior"), 2)
+  check(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "[1, 1, 2, 2, 3, 3]"), 3)
+  check(as_lg_file(c("move mi = metropolis_hastings(pcn(theta, rho = 0.5, subspace = s.inactive))", as_lg_rw), "mi, ma"), 4)
+  check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(langevin(theta, S0, 1, subspace = s.active), smc_adapt = gaussian(1.65))"), "mi, ma"), 5)
+  check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(hmc(theta, step = 0.3, steps = 3, subspace = s.active))"), "mi, ma", iterations = 2), 6)
+})
+
+# R2b: the low-rank-plus-prior preconditioner, smc_adapt = low_rank(s): the
+# covariance of langevin / the mass of hmc on all of theta set before each
+# step to A S_a A' + the prior's scale on the other directions
+
+test_that("low_rank refuses a subspace the algorithm does not have", {
+  expect_error(ilike::compile(as_lg_file("move m = metropolis_hastings(langevin(theta, I6, 0.6), smc_adapt = low_rank(t))")) |>
+                 ilike::SMC_with_MCMC(number_of_particles = 20, seed = 1), "no subspace t in this algorithm")
+})
+
+test_that("SMC-MALA and SMC-HMC with the low-rank-plus-prior preconditioner have the exact posterior and evidence", {
+  skip_on_cran()
+  exact = as_lg_exact()
+  check = function(f, seed)
+  {
+    runs = lapply(seed + c(0, 100, 200), function(s) as_lg_run(f, 2000, s))
+    m = rowMeans(sapply(runs, `[[`, "mean")); sdv = rowMeans(sapply(runs, `[[`, "sd")); log_z = mean(sapply(runs, `[[`, "log_z"))
+    expect_lt(max(abs(m - exact$mean) / exact$sd), 0.06)
+    expect_equal(sdv, exact$sd, tolerance = 0.04, ignore_attr = TRUE)
+    expect_lt(abs(log_z - exact$log_z), 0.08)
+  }
+  check(as_lg_file("move m = metropolis_hastings(langevin(theta, I6, 0.6), smc_adapt = low_rank(s))"), 11)
+  check(as_lg_file("move m = metropolis_hastings(hmc(theta, step = 0.4, steps = 4), smc_adapt = low_rank(s, sd = 1.4142135623730951))", k = "2", iterations = 2), 12)
+})
+
+# R2c (route P): integrate i with is(points = N, as = P): the N points are the
+# rows of a model variable P, each drawn from i's statements (P[n, ] ~ …), and
+# the factor log (1/N) sum_n l^eta(., P[n, ]) (the power inside under
+# anneal = inside): AS-SMC's extended target written as factors. A move on a
+# holds the points (they are another variable); the refresh is
+# metropolis_hastings(prior(P)); MALA and HMC on a use the factor's gradient
+# sum_n w_n grad log l^eta. On the 3-d correlated Gaussian (i's prior reads a:
+# its terms are factors of P, so the target stays exact).
+
+as_g3_points_file = function(moves, sweep, iterations = 5, integrate = "is(points = 10, anneal = inside, as = P)")
+{
+  f = as_g3_smc_file(integrate, "[0, 0.05, 0.15, 0.3, 0.5, 0.75, 1]")
+  l = readLines(f)
+  l = l[!grepl("move m = ", l)]
+  l = append(l, c(paste0("  ", moves), paste0("  sweep = deterministic(", sweep, ")")), after = grep("^algorithm smc", l))
+  l = sub("termination = iterations\\(5\\)", paste0("termination = iterations(", iterations, ")"), l)
+  writeLines(l, f)
+  f
+}
+
+test_that("integrate … with is(…, as = P) makes the points a variable, and refuses what it cannot do", {
+  name = "as_points_short"
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  f = as_g3_points_file(c("move r = metropolis_hastings(prior(P))", "move ma = metropolis_hastings(langevin(a, 1, 0.6))"), "r, ma", iterations = 1)
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f, model_parameter_list = as_g3_e1), results_name = name,
+                                        number_of_particles = 50, seed = 1, model_parameter_list = as_g3_e1))
+  o = ilike::load_smc_output(name, wide = TRUE)
+  expect_true(all(paste0("P_", 1:20) %in% names(o)))   # (10 points of a 2-d i)
+  expect_error(ilike::compile(as_g3_points_file("move ma = metropolis(norm_rw(a, 0.8))", "ma",
+                                                integrate = "smc(particles = 10, move = metropolis_hastings(prior(i)), termination = iterations(1), anneal = inside, as = P)"),
+                              model_parameter_list = as_g3_e1), "goes with is")
+  expect_error(ilike::compile(as_g3_points_file("move ma = metropolis(norm_rw(a, 0.8))", "ma", integrate = "is(points = 10, as = 3)"),
+                              model_parameter_list = as_g3_e1), "as names the new variable")
+})
+
+test_that("AS-SMC with the points as a variable: refresh with RW, MALA or HMC on a has the exact posterior and evidence", {
+  skip_on_cran()
+  exact = as_g3_tempered(1)
+  check = function(moves, iterations, seed)
+  {
+    r = as_smc_summary(ilike::compile(as_g3_points_file(c("move r = metropolis_hastings(prior(P))", moves), "r, ma", iterations),
+                                      model_parameter_list = as_g3_e1), paste0("as_points_", seed), 2000, seed)
+    expect_lt(abs(r[["log_z"]] - exact[["log_z"]]), 0.1)
+    expect_equal(unname(r[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.05)
+  }
+  check("move ma = metropolis(norm_rw(a, 0.8))", 5, 1)
+  check("move ma = metropolis_hastings(langevin(a, 1, 0.6))", 5, 2)
+  check("move ma = metropolis_hastings(hmc(a, step = 0.4, steps = 3))", 2, 3)
+  # (C440) the step tuned by esjd
+  check("move ma = metropolis_hastings(langevin(a, 1, 1), smc_adapt = esjd(scale = [0.05, 2]))", 5, 4)
+  check("move ma = metropolis_hastings(hmc(a, step = 0.4, steps = 3), smc_adapt = esjd(step = [0.05, 1.5], steps = [3, 3]))", 2, 5)
+})
+
+# (C440) esjd with the points as a variable: the factor supports the copies
+# mode (it draws only its resampling variables; its rich generation is
+# repointed), so sequential and parallel runs are the same
+test_that("esjd tunes moves on a with the points as a variable, the same in parallel", {
+  f = as_g3_points_file(c("move r = metropolis_hastings(prior(P))",
+                          "move ma = metropolis_hastings(langevin(a, 1, 1), smc_adapt = esjd(scale = [0.05, 2]))"), "r, ma", iterations = 2)
+  r = ilike::compile(f, model_parameter_list = as_g3_e1)
+  z1 = suppressMessages(ilike::SMC_with_MCMC(r, number_of_particles = 100, seed = 3, parallel = FALSE))
+  z2 = suppressWarnings(suppressMessages(ilike::SMC_with_MCMC(r, number_of_particles = 100, seed = 3, parallel = TRUE)))
+  expect_identical(z1, z2)
+})
+
+# AS7: adaptive AS-SMC with reprojection, a TSMC transformation
+# (transformation = reproject(T, s)): the points T of integrate theta with
+# is(…, as = T), sharing their active part in the subspace s of T, which the
+# reprojection estimates from every point's gradient and weight; u drawn by
+# the points' weights, T_u kept, the other rows drawn again in the new basis
+# (weight 1); then refresh and moves on a. On the 6-d linear-Gaussian model.
+
+as_lg_points_file = function(moves, sweep, k = "1", iterations = 5, transformation = "reproject(T, s)", subspace = "T")
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("ilike 1.0",
+               "constants { vector one = [1, 1, 1, 1, 1, 1]; vector h = [1, -1, 0.5, 0, 2, -0.5]; matrix S0 = [[1]] }",
+               "data { y1 = 1.5; y2 = 0.4 }",
+               "model {",
+               "  for (j in 1:6) theta[j] ~ norm(0.3, 1.4142135623730951)",
+               "  integrate theta with is(points = 10, anneal = inside, keep = true, as = T)",
+               "  g1 <- t(one) %*% theta",
+               "  y1 ~ norm(g1[1], 0.1)",
+               "  g2 <- t(h) %*% theta",
+               "  y2 ~ norm(g2[1], 2)",
+               "}",
+               "algorithm smc {",
+               paste0("  subspace s = active_subspace(", subspace, ", k = ", k, ", estimate = adaptive)"),
+               paste0("  transformation = ", transformation),
+               paste0("  ", moves), paste0("  sweep = deterministic(", sweep, ")"),
+               paste0("  termination = iterations(", iterations, ")"),
+               "  sequence = annealing(power, [0, 0.003, 0.01, 0.03, 0.1, 0.3, 1])",
+               "  resampling = ess(0.5)",
+               "}"), f)
+  f
+}
+
+as_lg_points_run = function(f, particles, seed)
+{
+  name = paste0("as_lg_points_", seed)
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  log_z = suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = name, number_of_particles = particles, seed = seed))
+  dirs = list.dirs(file.path(name, "ilike_smc", "iteration1"), recursive = FALSE)
+  factor = as.integer(sub(".*factor([0-9]+)_smc$", "\\1", dirs[grepl("_smc$", dirs)]))
+  n = ilike::load_smc_output(name, nesting_level = 1, factor = factor, wide = TRUE)
+  n = n[(n$ExternalTarget == max(n$ExternalTarget)) & (n$ExternalIteration == max(n$ExternalIteration)), ]
+  w = exp(n$LogWeight); theta = as.matrix(n[paste0("theta_", 1:6)]); m = colSums(w * theta)
+  list(log_z = log_z, mean = m, sd = sqrt(colSums(w * theta^2) - m^2))
+}
+
+as_lg_refresh = "move r = metropolis_hastings(prior(T, subspace = s.inactive))"
+
+test_that("reproject refuses what it cannot do, and adaptive AS-SMC runs", {
+  rw = "move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))"
+  expect_error(ilike::compile(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", transformation = "reproject(T, t)")), "no subspace t")
+  expect_error(ilike::compile(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", transformation = "rotate(T, s)")), "the only transformation")
+  r = as_lg_points_run(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", iterations = 1), 100, 1)
+  expect_true(is.finite(r$log_z))
+  expect_true(all(is.finite(r$mean)))
+})
+
+test_that("integrate theta with is(…, as = T) takes in a likelihood written as a function when theta is the only parameter", {
+  rw = "move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))"
+  statements = as_lg_points_file(c(as_lg_refresh, rw), "r, ma", iterations = 1)
+  l = readLines(statements)
+  l = l[!grepl("g1 <-|g2 <-|y1 ~|y2 ~", l)]
+  l = append(l, "  factor lik = density(log = cpp::loglik, gradient = cpp::gradlik)", after = grep("integrate theta", l))
+  cpp = tempfile(fileext = ".ilike")
+  writeLines(c(l, "cpp {", "double loglik(const Parameters &parameters, const Data &data)",
+               "{", "  arma::colvec theta = arma::vectorise(parameters[\"theta\"]);",
+               "  arma::colvec h = {1, -1, 0.5, 0, 2, -0.5};",
+               "  return dnorm(data[\"y1\"][0], arma::accu(theta), 0.1) + dnorm(data[\"y2\"][0], arma::dot(h, theta), 2.0);", "}",
+               "arma::mat gradlik(const std::string &variable, const Parameters &parameters, const Data &data)",
+               "{", "  const arma::mat &x = parameters[\"theta\"];", "  arma::colvec theta = arma::vectorise(x);",
+               "  arma::colvec h = {1, -1, 0.5, 0, 2, -0.5};",
+               "  arma::colvec g = (data[\"y1\"][0] - arma::accu(theta)) / 0.01 + (data[\"y2\"][0] - arma::dot(h, theta)) / 4.0 * h;",
+               "  return arma::reshape(arma::mat(g), x.n_rows, x.n_cols);", "}", "}"), cpp)
+  # one target: the two give the same run in what the likelihood sees (the
+  # evidence, and the means of sum(theta) and h'theta). Not elsewhere: the
+  # gradients span two directions only, so the basis estimate's null space,
+  # where the inactive basis lies, is fixed by rounding, which the generated
+  # gradient and this one do differently; the points then differ there (equally
+  # exact draws), and over several targets the runs part.
+  one_target = function(f) { l = sub("\\[0, 0.003, 0.01, 0.03, 0.1, 0.3, 1\\]", "[0, 1]", readLines(f)); g = tempfile(fileext = ".ilike"); writeLines(l, g); g }
+  a = as_lg_points_run(one_target(statements), 100, 5)
+  b = as_lg_points_run(one_target(cpp), 100, 5)
+  h = c(1, -1, 0.5, 0, 2, -0.5)
+  expect_equal(b$log_z, a$log_z, tolerance = 1e-8)
+  expect_equal(c(sum(b$mean), sum(h * b$mean)), c(sum(a$mean), sum(h * a$mean)), tolerance = 1e-8)
+})
+
+test_that("adaptive AS-SMC with reprojection has the exact posterior and evidence: RW, MALA, HMC on a", {
+  skip_on_cran()
+  exact = as_lg_exact()
+  check = function(f, seed)
+  {
+    runs = lapply(seed + c(0, 100, 200), function(s) as_lg_points_run(f, 1000, s))
+    m = rowMeans(sapply(runs, `[[`, "mean")); sdv = rowMeans(sapply(runs, `[[`, "sd")); log_z = mean(sapply(runs, `[[`, "log_z"))
+    expect_lt(max(abs(m - exact$mean) / exact$sd), 0.05)
+    expect_equal(sdv, exact$sd, tolerance = 0.04, ignore_attr = TRUE)
+    expect_lt(abs(log_z - exact$log_z), 0.1)
+  }
+  rw = "move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))"
+  check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma"), 21)
+  check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", k = "2"), 22)
+  check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(langevin(T, S0, 1, subspace = s.active), smc_adapt = esjd(scale = [0.05, 2]))"), "r, ma"), 23)
+  check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(hmc(T, step = 0.3, steps = 3, subspace = s.active), smc_adapt = esjd(step = [0.05, 1.5], steps = [3, 3]))"), "r, ma", iterations = 2), 24)
+})

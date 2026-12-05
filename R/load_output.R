@@ -67,7 +67,7 @@ ilike_pivot_wider <- function(output,
 #' @export
 ilike_pivot_longer <- function(output)
 {
-  index_names = c("ExternalIndex", "ExternalTarget", "ExternalTargetParameters", "Target", "Time",
+  index_names = c("ExternalIndex", "ExternalTarget", "ExternalTargetParameters", "ExternalIteration", "ExternalParticle", "Target", "Time",
                   "NormalisingConstant", "ISESS", "TargetParameters", "Iteration", "Particle",
                   "Chain", "AncestorIndex", "LogWeight", "Sign")
   output = as.data.frame(output)
@@ -206,6 +206,20 @@ load_smc_output = function(results_directory,
 
       sub_output$ExternalTarget = rep(target_id,nrow(sub_output))
       sub_output$ExternalTargetParameters = rep(external_target_parameters,nrow(sub_output))#rep(poorman::filter(theta_output,Target==target_id)$TargetParameters[1],nrow(sub_output))
+      # (dev/algorithms/active-subspaces.md AS6) under an outer SMC, which
+      # writes one inner run per stored state (each move iteration of each
+      # particle): the iteration and particle of the run's outer state. The
+      # final population at a target is its last iteration, whose inner
+      # weights are those of the target (earlier iterations: of the target
+      # the moves were made under)
+      if (!as.mcmc && all(c("Iteration", "Particle") %in% names(outer_points)) && ("ExternalIndex" %in% names(sub_output)) && (nrow(sub_output) > 0))
+      {
+        sub_output$ExternalIteration = outer_points$Iteration[sub_output$ExternalIndex]
+        sub_output$ExternalParticle = outer_points$Particle[sub_output$ExternalIndex]
+      }
+      # (AS3) a reparameterised model whose inactive variables are integrated
+      # out: theta at each inner point, from its outer point's active variables
+      sub_output = add_nested_reparameterised_variable(sub_output, outer_points, description, wide = wide)
 
       if (is.null(lines_output))
         lines_output = sub_output
@@ -581,6 +595,10 @@ load_smc_output = function(results_directory,
     all_output$Chain = as.integer(all_output$Chain)
   }
 
+  # (AS2a) theta of a reparameterised model, from a and i
+  if (nesting_level == 0)
+    all_output = add_reparameterised_variable(all_output, description, wide = wide)
+
   if ( (ggmcmc==TRUE) && (as.mcmc==TRUE) )
   {
     new_variable_names = mapply(FUN = function(a,b) { paste(a,"_",b,sep="") },all_output$ParameterName,all_output$Dimension)
@@ -736,6 +754,134 @@ write_padded_variables <- function(recipe, results_directory)
   hdf5r::h5attr(h5f, "padded_variables") = as.character(recipe$padded_variables)
   hdf5r::h5attr(h5f, "padded_indicators") = as.character(recipe$padded_indicators)
   invisible(NULL)
+}
+
+# (dev/algorithms/active-subspaces.md AS2a) A model with reparameterise
+# theta = A %*% a + B %*% i has a and i as its variables and theta as a
+# deterministic node. The run records the reparameterisation in the output
+# file, and the loaders add theta = A a + B i at every point (iteration or
+# particle), so results can be compared in theta.
+write_reparameterisation <- function(recipe, results_directory)
+{
+  r = recipe$reparameterisation
+  if ((results_directory == "") || is.null(r))
+    return(invisible(NULL))
+  path = padded_output_file(results_directory)
+  if (path == "")
+    return(invisible(NULL))
+  h5f = hdf5r::H5File$new(path, mode = "r+")
+  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
+  A = as.matrix(r$A); B = as.matrix(r$B)
+  hdf5r::h5attr(h5f, "reparameterised_names") = c(as.character(r$variable), as.character(r$active), as.character(r$inactive))
+  hdf5r::h5attr(h5f, "reparameterised_dimensions") = as.integer(c(nrow(A), ncol(A), ncol(B)))
+  # A and B are datasets, not attributes: an attribute holds at most 64 KB
+  # (B alone is d (d - k) numbers, over that for d = 100)
+  h5f[["reparameterised_A"]] = as.vector(A)
+  h5f[["reparameterised_B"]] = as.vector(B)
+  invisible(NULL)
+}
+
+# the reparameterisation written by write_reparameterisation, or NULL
+read_reparameterisation <- function(h5f)
+{
+  if (!("reparameterised_names" %in% hdf5r::h5attr_names(h5f)))
+    return(NULL)
+  names_r = h5f$attr_open("reparameterised_names")$read()
+  dims = h5f$attr_open("reparameterised_dimensions")$read()
+  list(theta = names_r[1], a = names_r[2], i = names_r[3], d = dims[1], k = dims[2], m = dims[3],
+       A = matrix(h5f[["reparameterised_A"]]$read(), dims[1], dims[2]),
+       B = matrix(h5f[["reparameterised_B"]]$read(), dims[1], dims[3]))
+}
+
+add_reparameterised_variable <- function(output, results_directory, wide = FALSE)
+{
+  path = padded_output_file(results_directory)
+  if ((path == "") || is.null(output) || (nrow(output) == 0))
+    return(output)
+  h5f = hdf5r::H5File$new(path, mode = "r")
+  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
+  rp = read_reparameterisation(h5f)
+  if (is.null(rp))
+    return(output)
+  d = rp$d; k = rp$k; m = rp$m; A = rp$A; B = rp$B
+  theta = rp$theta; a = rp$a; i = rp$i
+  if (wide)
+  {
+    columns_a = paste0(a, "_", seq_len(k)); columns_i = paste0(i, "_", seq_len(m))
+    if (!all(c(columns_a, columns_i) %in% names(output)))
+      return(output)
+    values = as.matrix(output[columns_a]) %*% t(A) + as.matrix(output[columns_i]) %*% t(B)
+    for (j in seq_len(d))
+      output[[paste0(theta, "_", j)]] = values[, j]
+    return(output)
+  }
+  if (!all(c("ParameterName", "Dimension", "Value") %in% names(output)))
+    return(output)
+  rows_a = which(output$ParameterName == a); rows_i = which(output$ParameterName == i)
+  if ((length(rows_a) == 0) || (length(rows_i) == 0))
+    return(output)
+  keys = setdiff(names(output), c("ParameterName", "Dimension", "Value"))
+  key_of = function(rows) if (length(keys) == 0) rep("", length(rows)) else do.call(paste, c(lapply(keys, function(x) output[[x]][rows]), sep = "\r"))
+  first = rows_a[output$Dimension[rows_a] == 1]
+  points = key_of(first)
+  values_a = matrix(NA_real_, length(points), k); values_i = matrix(NA_real_, length(points), m)
+  values_a[cbind(match(key_of(rows_a), points), output$Dimension[rows_a])] = output$Value[rows_a]
+  at_i = match(key_of(rows_i), points)
+  values_i[cbind(at_i[!is.na(at_i)], output$Dimension[rows_i][!is.na(at_i)])] = output$Value[rows_i][!is.na(at_i)]
+  values = values_a %*% t(A) + values_i %*% t(B)
+  added = output[rep(first, each = d), , drop = FALSE]
+  added$ParameterName = theta
+  added$Dimension = rep(seq_len(d), times = length(first))
+  added$Value = as.vector(t(values))
+  rbind(output, added)
+}
+
+# (AS3) theta = A a + B i at the inner points of a nested output (i integrated
+# out by importance sampling or SMC: AS-MH, AS-PMMH), a from the outer point
+# each inner run belongs to (ExternalIndex: the outer points in the order
+# their nested outputs were written). With the inner weights, these rows give
+# the estimator that uses every weighted inactive point.
+add_nested_reparameterised_variable <- function(sub_output, outer_points, results_directory, wide = FALSE)
+{
+  path = padded_output_file(results_directory)
+  if ((path == "") || is.null(sub_output) || (nrow(sub_output) == 0) || !("ExternalIndex" %in% names(sub_output)))
+    return(sub_output)
+  h5f = hdf5r::H5File$new(path, mode = "r")
+  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
+  rp = read_reparameterisation(h5f)
+  if (is.null(rp))
+    return(sub_output)
+  d = rp$d; k = rp$k; m = rp$m; A = rp$A; B = rp$B
+  theta = rp$theta; a = rp$a; i = rp$i
+  columns_a = paste0(a, "_", seq_len(k))
+  if (!all(columns_a %in% names(outer_points)))
+    return(sub_output)
+  outer_a = as.matrix(outer_points[columns_a])
+  if (wide)
+  {
+    columns_i = paste0(i, "_", seq_len(m))
+    if (!all(columns_i %in% names(sub_output)))
+      return(sub_output)
+    values = outer_a[sub_output$ExternalIndex, , drop = FALSE] %*% t(A) + as.matrix(sub_output[columns_i]) %*% t(B)
+    for (j in seq_len(d))
+      sub_output[[paste0(theta, "_", j)]] = values[, j]
+    return(sub_output)
+  }
+  rows_i = which(sub_output$ParameterName == i)
+  if (length(rows_i) == 0)
+    return(sub_output)
+  keys = setdiff(names(sub_output), c("ParameterName", "Dimension", "Value"))
+  key_of = function(rows) do.call(paste, c(lapply(keys, function(x) sub_output[[x]][rows]), sep = "\r"))
+  first = rows_i[sub_output$Dimension[rows_i] == 1]
+  points = key_of(first)
+  values_i = matrix(NA_real_, length(points), m)
+  values_i[cbind(match(key_of(rows_i), points), sub_output$Dimension[rows_i])] = sub_output$Value[rows_i]
+  values = outer_a[sub_output$ExternalIndex[first], , drop = FALSE] %*% t(A) + values_i %*% t(B)
+  added = sub_output[rep(first, each = d), , drop = FALSE]
+  added$ParameterName = theta
+  added$Dimension = rep(seq_len(d), times = length(first))
+  added$Value = as.vector(t(values))
+  rbind(sub_output, added)
 }
 
 mask_padded_entries <- function(output, results_directory, wide = FALSE, ggmcmc = FALSE)

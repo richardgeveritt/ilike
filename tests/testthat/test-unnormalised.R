@@ -195,6 +195,10 @@ test_that("normaliser = sav(...) is refused where it does not apply", {
   expect_error(ilike::compile(f), "resampling = ess(p), with 0 < p ≤ 1", fixed = TRUE)
   writeLines(field("  x ~ ising(beta, nb, nn, normaliser = sav(at = 0.3, normalise = is()))"), f)
   expect_error(ilike::compile(f), "normalise = smc(particles = P", fixed = TRUE)
+  # (2026-12-04, found with C427) a parameter of the normalising constant cannot be integrated out: the
+  # normaliser's factor is not part of the inner model (the run used to stop with "variable not found")
+  writeLines(field(c("  x ~ ising(beta, nb, nn, normaliser = sav(points = 2, at = 0.3))", "  integrate beta with is(points = 5)")), f)
+  expect_error(ilike::compile(f), "integrate beta: beta is a parameter of the normalising constant of the field x", fixed = TRUE)
 })
 
 # (C283, dev/plan.md 3.22 U0) the annealed estimate (Murray, Ghahramani &

@@ -44,6 +44,13 @@ public:
   bool can_be_evaluated() const;
   void set_data(Data* data_in);
 
+  // (dev/algorithms/active-subspaces.md R2a) the Gaussian it is reversible
+  // for: N(mean + gain * conditioning, covariance), conditioning another
+  // variable on its scale (a subspace's other block: the prior of one block
+  // given the other), or none
+  void set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in,
+                    const std::string &conditioning_variable_in = "", const arma::mat &gain_in = arma::mat());
+
 protected:
 
   double specific_evaluate_kernel(const Particle &proposed_particle,
@@ -69,8 +76,12 @@ protected:
                                                const Particle &old_particle);
 
   void make_copy(const PCNProposalKernel &another);
+  // the mean at a point (on the proposal's scale)
+  arma::colvec mean_at(const Parameters &current) const;
   std::string variable;
   arma::colvec mean;
+  std::string conditioning_variable;
+  arma::mat gain;
   double rho;
   arma::mat lower_chol;        // L, cov = L L^T
   arma::mat inverse_step_cov;  // ((1 - rho^2) cov)^-1

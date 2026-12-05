@@ -85,6 +85,12 @@ public:
   size_t get_steps() const { return this->steps; }
   const Index* get_index() const { return this->index.get(); }
   void set_max_depth(size_t max_depth_in) { this->max_depth = max_depth_in; }
+  // (hmc(…, jitter = j)) each trajectory's step drawn uniformly from
+  // [eps (1 - j), eps (1 + j)], independently of the state (Neal 2011;
+  // Stan's stepsize_jitter): a mixture of reversible kernels, so still exact;
+  // it breaks the near-periodic trajectories of a fixed integration time
+  void set_jitter(double jitter_in) { this->jitter = jitter_in; }
+  double get_jitter() const { return this->jitter; }
   // nuts's variant (C221): false, the paper's (slice sampling, the U-turn
   // criterion on the end points); true, Stan's (multinomial sampling, the
   // generalised criterion)
@@ -152,6 +158,7 @@ protected:
   GaussianProposalInfo info;
   size_t steps;
   size_t max_depth = 10; // (NUTS)
+  double jitter = 0.0; // (hmc(…, jitter = j))
   bool stan_variant = false; // (NUTS, C221)
   std::unique_ptr<Index> index;
 };

@@ -1,3 +1,4 @@
+#include <iterator>
 #include "standard_mcmc_output.h"
 #include "particle.h"
 #include "factor_variables.h"
@@ -37,6 +38,7 @@ bool StandardMCMCOutput::reset_for_new_chain(const MCMC* mcmc_in, Particle &scra
   if (this->storage_decided)
     this->store = SampleStore(); // (a fresh store: its layout and extra columns are decided again by the new chain)
   this->output.clear();
+  this->last_iteration_stored = false;
   this->signs.clear(); // (U9 R5: as the points; SMC reuses chain objects between generations)
   this->signs_recorded = false;
   this->storage_decided = false;
@@ -92,6 +94,7 @@ void StandardMCMCOutput::make_copy(const StandardMCMCOutput &another)
   this->iteration_counter = another.iteration_counter;
   this->algorithm_parameters = another.algorithm_parameters;
   this->output = another.output;
+  this->last_iteration_stored = another.last_iteration_stored;
   this->current = another.current;
   this->store = another.store;
   this->storage_decided = another.storage_decided;
@@ -117,6 +120,7 @@ void StandardMCMCOutput::push_back(const Particle &particle_in)
 void StandardMCMCOutput::record(const Particle &particle_in)
 {
   this->number_of_iterations_seen = this->number_of_iterations_seen + 1;
+  this->last_iteration_stored = false;
   // (IF3, C420) the burn-in is not stored; then every thin-th iteration after it
   if (this->number_of_iterations_seen <= this->burn_in)
   {
@@ -164,6 +168,7 @@ void StandardMCMCOutput::record(const Particle &particle_in)
   if (this->rich_storage)
   {
     this->output.push_back(particle_in);
+    this->last_iteration_stored = true;
   }
   else
   {
@@ -310,8 +315,15 @@ void StandardMCMCOutput::write_factors(const std::string &directory_name,
     {
       if (i->factor_variables!=NULL)
       {
-        i->factor_variables->write_to_file(directory_name,
-                                           index);
+        // (dev/algorithms/active-subspaces.md AS6) the last stored state, when
+        // it is the current one: outputs that follow the caller's annealing
+        // with their points kept are written as the caller has weighted them
+        // since (at its latest target)
+        if (this->last_iteration_stored && (std::next(i) == this->output.end()) && (this->current.factor_variables != NULL))
+          i->factor_variables->write_to_file_with_current(directory_name, index, this->current.factor_variables.get());
+        else
+          i->factor_variables->write_to_file(directory_name,
+                                             index);
       }
     }
     return;

@@ -138,6 +138,7 @@ MCMC = function(recipe,
 
   # (dev/plan.md 3.22 U6, C314) the padded variables recorded in the results
   on.exit(write_padded_variables(recipe, results_directory), add = TRUE)
+  on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
 
   if (length(fixed_parameter_list)==0)
   {

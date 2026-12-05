@@ -162,15 +162,22 @@ RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue
 // integrate u with smc(particles = N, …) (dev/plan.md 3.21, (c1))
 RecipeValue get_integrate_smc_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood) {
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
+  const std::string anneal = a.string("anneal");
+  if ((anneal != "outside") && (anneal != "inside"))
+    stop("integrate … with smc(…, anneal = …): anneal is inside or outside.");
   return RecipeValue::list({size_t(a.integer("particles")), a.logical("parallel"), size_t(a.integer("grain_size")),
-                            a.logical("keep")});
+                            a.logical("keep"), RecipeValue(anneal)});
 }
 
 // integrate u with is(points = N) (dev/plan.md 3.21, step (b))
 RecipeValue get_is_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood) {
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
+  const std::string anneal = a.string("anneal");
+  if ((anneal != "outside") && (anneal != "inside"))
+    stop("integrate … with is(…, anneal = …): anneal is inside or outside.");
+  // (R2c) as = P: the points are P's rows ("" without)
   return RecipeValue::list({size_t(a.integer("points")), a.logical("parallel"), size_t(a.integer("grain_size")),
-                            a.logical("keep")});
+                            a.logical("keep"), RecipeValue(anneal), RecipeValue(a.string("as"))});
 }
 
 std::vector<std::string> split_path_names(const std::string &joined)

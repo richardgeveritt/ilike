@@ -953,7 +953,7 @@ inline arma::mat &Parameters::operator[](const std::string &variable)
     else
     {
       // if does exist, and is fixed, throw error
-      Rcpp::stop("Parameters::operator[] - parameter is fixed and cannot be changed.");
+      Rcpp::stop("Parameters::operator[] - parameter " + found->first + " is fixed and cannot be changed.");
     }
   }
 }

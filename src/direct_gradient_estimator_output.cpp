@@ -62,8 +62,13 @@ arma::mat DirectGradientEstimatorOutput::get_gradient_of_log(const std::string &
   }
   else
   {
-    
-    arma::mat current_gradient = particle.direct_get_gradient_of_log(variable,
+    // (R2a) a variable made on the proposal's scale (a subspace's
+    // coordinates): the gradient of the model variable it comes from, mapped
+    // below
+    std::string model_variable = variable;
+    if (this->estimator->proposal->transform!=NULL)
+      this->estimator->proposal->transform->model_variable_of(variable, model_variable);
+    arma::mat current_gradient = particle.direct_get_gradient_of_log(model_variable,
                                                                      index);
     if (this->estimator->proposal->transform!=NULL)
     {

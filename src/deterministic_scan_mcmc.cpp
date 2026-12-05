@@ -100,6 +100,14 @@ DeterministicScanMCMC* DeterministicScanMCMC::deterministic_scan_mcmc_duplicate(
   return( new DeterministicScanMCMC(*this));
 }
 
+void DeterministicScanMCMC::set_order(const std::vector<size_t> &order_in)
+{
+  for (size_t position : order_in)
+    if (position >= this->moves.size())
+      Rcpp::stop("DeterministicScanMCMC::set_order: a position outside the list of moves.");
+  this->order = order_in;
+}
+
 void DeterministicScanMCMC::make_copy(const DeterministicScanMCMC &another)
 {
   this->moves.resize(0);

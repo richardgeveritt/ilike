@@ -84,6 +84,11 @@ public:
   bool caught_up = false;
   double committed_log_likelihood = 0.0;
   size_t followed_steps = 0; // (a particle filter following data tempering, c2': the observations committed)
+  // (C434) a following particle filter: whether its latest generation has
+  // been weighted by an observation since it was propagated (by the trial at
+  // the caller's target, or by a commit that was the last); if not, the
+  // generation before it is the most recent weighted one
+  bool latest_generation_weighted = false;
   void evaluate_smcfixed_part(const Parameters &parameters);
   void evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters);
   int adaptive_summary_size() const;
@@ -208,6 +213,9 @@ protected:
   bool compacted = false;
   void compact();
   void write_compact_nested(const std::string &dir_name);
+  // (AS6) the compact records of the stored generations from first on, the
+  // particles kept
+  void fill_compact_generations(size_t first, size_t last = size_t(-1), bool renormalise = false);
   
   std::deque<Particles> all_proposed;
   

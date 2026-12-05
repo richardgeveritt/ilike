@@ -70,7 +70,11 @@ IS = function(recipe,
   recipe = set_stored_variables(recipe, store)
 
   if (!results_name == "")
+  {
     results_directory = make_results_directory(results_name,results_path)
+    # (AS2a) a reparameterised model's theta, added when loading
+    on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
+  }
   else
     results_directory = ""
 

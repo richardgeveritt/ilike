@@ -1,3 +1,5 @@
+#include "reproject_transformation.h"
+#include "importance_sampler.h"
 #include <numeric>
 #include <algorithm>
 #include "smc_mcmc_move.h"
@@ -914,8 +916,63 @@ void SMCMCMCMove::set_caller_tuning(const ParticleTuning* tuning)
     scan->set_caller_tuning(tuning);
 }
 
+void SMCMCMCMove::set_subspaces(const std::map<std::string, std::shared_ptr<SubspaceBasis>> &subspaces_in,
+                                Index* likelihood_index_in, const std::string &annealing_variable_in)
+{
+  this->subspaces = subspaces_in;
+  this->subspace_likelihood_index.reset(likelihood_index_in);
+  this->subspace_annealing_variable = annealing_variable_in;
+}
+
+void SMCMCMCMove::estimate_subspaces(SMCOutput* current_state)
+{
+  for (auto &kv : this->subspaces)
+    // (AS7: a points variable's subspace is estimated by its reprojection)
+    if (kv.second->points() == 0)
+      kv.second->estimate(current_state, this->factors.get(), this->subspace_likelihood_index.get(), this->subspace_annealing_variable);
+}
+
+// (AS7, stage 1) the TSMC transformations: each particle transformed, its log
+// weight increment added to its weight; the latest log-likelihood (the
+// evidence) gains the log of the weighted mean of the increments (0 for a
+// transformation of weight 1, as the reprojection)
+void SMCMCMCMove::apply_transformations(SMCOutput* current_state, bool initial)
+{
+  if (this->transformations.empty())
+    return;
+  Particles &generation = current_state->back();
+  size_t n = generation.size();
+  arma::colvec increments(n, arma::fill::zeros);
+  for (auto &transformation : this->transformations)
+    transformation->transform(current_state, increments, initial);
+  if (arma::any(increments != 0.0))
+  {
+    arma::colvec before = generation.unnormalised_log_weights;
+    generation.unnormalised_log_weights = before + increments;
+    double change = log_sum_exp(generation.unnormalised_log_weights) - log_sum_exp(before);
+    current_state->log_likelihood = current_state->log_likelihood + change;
+    current_state->set_latest_llhd(current_state->log_likelihood);
+  }
+}
+
+void SMCMCMCMove::add_reprojection(std::shared_ptr<SubspaceBasis> basis, ImportanceSampler* sampler, const std::string &annealing_variable)
+{
+  this->add_transformation(std::make_shared<ReprojectTransformation>(basis, sampler, this->factors.get(), this->index.get(),
+                                                                     &this->proposals_to_transform_for, &this->proposals_to_find_gradient_for,
+                                                                     this->rng, this->seed, annealing_variable));
+}
+
 void SMCMCMCMove::make_copy(const SMCMCMCMove &another)
 {
+  // (AS7: the transformations shared by the copies)
+  this->transformations = another.transformations;
+  // (R2a: the bases shared by the copies)
+  this->subspaces = another.subspaces;
+  if (another.subspace_likelihood_index != NULL)
+    this->subspace_likelihood_index.reset(another.subspace_likelihood_index->duplicate());
+  else
+    this->subspace_likelihood_index.reset();
+  this->subspace_annealing_variable = another.subspace_annealing_variable;
   if (another.mcmc!=NULL)
     this->mcmc.reset(another.mcmc->mcmc_duplicate());
   else
@@ -1989,6 +2046,9 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
         this->parallel_refused = true;
       this->simulate_proposal(current_state);
     }
+    // (AS7) the transformations of the initial particles (the first
+    // reprojection: an exact draw from the first target in the first basis)
+    this->apply_transformations(current_state, true);
   }
   else
   {
@@ -1999,6 +2059,10 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     this->last_step_moved = false;
     this->last_waste_free_acceptance = -1.0;
 
+    // (R2a) the subspaces the moves read, from this step's particles
+    this->estimate_subspaces(current_state);
+    // (AS7) the TSMC transformations (e.g. the reprojection to a new subspace)
+    this->apply_transformations(current_state);
     // update MCMC proposals
     this->mcmc->smc_adapt(current_state);
     

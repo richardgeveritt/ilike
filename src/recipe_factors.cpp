@@ -1,3 +1,5 @@
+#include "subspace_points_prior_factor.h"
+#include "subspace_basis.h"
 #include "complete_data_ssm_factor.h"
 #include "recipe_internal.h"
 #include "composite_proposal_kernel.h"
@@ -887,6 +889,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               stop("algorithmic_likelihood must contain parameters.");
             }
 
+            // (AS4) the power is on the inner likelihood, not on this estimate
+            bool annealed_inside = false;
             std::string llhd_type =
                 find_builtin(llhd_details["type"], BuiltinRole::AlgorithmicLikelihood).name;
             RecipeValue llhd_model = llhd_details["model"];
@@ -1017,6 +1021,11 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 // observation a point of the schedule (followed_observations)
                 inner_pf->set_follows_caller_target(plan.data_variable, data_tempering.anneal);
                 plan.followed_observations.push_back(inner_pf->observations());
+                // (C434; owner: "As under PMMH", "weighted record") never
+                // terminated while it follows, so never compacted: written one
+                // run per stored outer state, its most recent generation
+                // weighted by an observation, without clearing it
+                inner_pf->set_written_while_following(true);
               }
               // (3.21 (c2''), F2) the exchange step: SMC^2 only (an outer SMC
               // whose data tempering takes in the filter's observations)
@@ -1123,6 +1132,18 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 nested.types = sequencer_types;
                 nested.variables = sequencer_variables;
               }
+              // (dev/algorithms/active-subspaces.md AS4) anneal = inside: the
+              // inner likelihood raised to the outer power, the points kept
+              // and weighted again at each outer target (the factor is the
+              // mean of l^power, not the mean of l raised to it)
+              if (factor_is_annealed && (is_params[4].as_string() == "inside")) {
+                if (!nested.types.empty())
+                  stop("integrate … with is(…, anneal = inside): the outer SMC also has another sequence that changes this factor; "
+                       "anneal = inside needs the annealing alone.");
+                nested.types = {"annealing"};
+                nested.variables = {annealing_variable};
+                annealed_inside = true;
+              }
               size_t number_of_points = is_params[0];
               bool parallel = is_params[1];
               size_t grain_size = is_params[2];
@@ -1131,6 +1152,16 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   number_of_points, parallel, grain_size, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators, &nested);
+              // (dev/algorithms/active-subspaces.md R2c) as = P: the points
+              // are P's rows (u = row n), kept whole for the gradient
+              {
+                const std::string points_variable = is_params[5].as_string();
+                if (!points_variable.empty())
+                {
+                  inner_is->set_points_variable(points_variable, llhd_details["model_file"].as_string());
+                  inner_is->set_force_rich_generations(true);
+                }
+              }
               // (C3) a factor a conditional sampler weights again along a
               // parameter sequence: its points kept whole (drawn one by one),
               // in the chain as in the sampler, so that a replay from its seed
@@ -1145,14 +1176,26 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // points kept whole, for sample_path(u)
               if (bool(is_params[3]))
               {
-                if (!nested.types.empty())
-                {
-                  delete inner_is;
-                  stop("integrate … with is(…, keep = true): with an outer SMC sequence that changes the factor, sample_path is not available.");
-                }
+                // (dev/algorithms/active-subspaces.md AS6, C433; C435) under an
+                // outer SMC sequence that changes the factor (anneal = inside:
+                // AS-SMC; a decreasing ABC tolerance: ABC-SMC) the points are
+                // kept and written at every stored outer target, weighted at
+                // its target (sample_path refuses such a factor)
                 inner_is->set_lag(1);
                 inner_is->set_force_rich_generations(true);
-                inner_is->set_hidden_variable(llhd_details["model_file"].as_string());
+                if (!nested.types.empty())
+                  inner_is->set_written_while_following(true);
+                else
+                {
+                  inner_is->set_hidden_variable(llhd_details["model_file"].as_string());
+                  // (dev/algorithms/active-subspaces.md AS3) nested: the kept
+                  // generation stored compactly and written concatenated over the
+                  // outer points, as a nested filter's (C100) and an inner SMC's:
+                  // every stored iteration of an outer chain then has its inner
+                  // points and weights (the rich writer put every outer point's
+                  // into the same group, so only one survived)
+                  inner_is->set_compact_stored_output(true);
+                }
               }
               new_likelihood_estimator = inner_is;
             } else if (iequals(llhd_type, "smc")) {
@@ -1183,7 +1226,20 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                        "inner SMC follows the outer targets: remove sequence (and target) from smc(...).");
                 nested.types = sequencer_types;
                 nested.variables = sequencer_variables;
-              } else if (!own_sequence) {
+              }
+              // (AS4) anneal = inside: the inner SMC follows the outer annealing,
+              // one step per outer step (SMC^2), its likelihood at the outer power
+              if (factor_is_annealed && (smc_params[4].as_string() == "inside")) {
+                if (!nested.types.empty())
+                  stop("integrate … with smc(…, anneal = inside): the outer SMC also has another sequence that changes this factor; "
+                       "anneal = inside needs the annealing alone.");
+                if (own_sequence)
+                  stop("integrate " + u_name + " with smc(…, anneal = inside): the inner SMC follows the outer annealing, "
+                       "so it has no sequence of its own: remove sequence (and target) from smc(…).");
+                nested.types = {"annealing"};
+                nested.variables = {annealing_variable};
+                annealed_inside = true;
+              } else if (factor_is_fixed_in_smc && !own_sequence) {
                 stop("integrate " + u_name + " with smc(...): the SMC's sequence is needed (e.g. sequence = "
                      "parameter(epsilon, [Inf, 2, 1, 0.5])), unless an outer SMC sequence changes this factor.");
               }
@@ -1207,6 +1263,16 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 // follows the outer sequence keeps rich states between steps.)
                 static_cast<SMCMCMCMove*>(new_likelihood_estimator)->set_compact_stored_output(true);
               }
+              else if (!annealed_inside)
+              {
+                // (C434; owner: "By default") an inner SMC that follows the
+                // outer sequence (rare-event ABC-SMC^2): written by default,
+                // as when it runs its own sequence, one run per stored outer
+                // state, its latest generation, without clearing it (under
+                // anneal = inside only with keep = true: AS6)
+                static_cast<SMCMCMCMove*>(new_likelihood_estimator)->set_written_while_following(true);
+              }
+
               // (dev/algorithms/conditional-smc.md CS2b-1, CS2b-2) keep =
               // true: the run's generations kept (compactly), for
               // sample_path(u) (u drawn by the final weights is distributed,
@@ -1214,14 +1280,21 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // 4) and conditional_smc(u) (the reference: a point's lineage)
               if (bool(smc_params[3]))
               {
-                if (!nested.types.empty())
+                // (AS6) under anneal = inside: the inner SMC's current
+                // generation written at every stored outer target
+                if (annealed_inside)
+                  static_cast<SMCMCMCMove*>(new_likelihood_estimator)->set_written_while_following(true);
+                else
                 {
-                  delete new_likelihood_estimator;
-                  stop("integrate " + u_name + " with smc(…, keep = true): with an outer SMC sequence that changes the factor, sample_path is not available.");
+                  if (!nested.types.empty())
+                  {
+                    delete new_likelihood_estimator;
+                    stop("integrate " + u_name + " with smc(…, keep = true): with an outer SMC sequence that changes the factor, sample_path is not available.");
+                  }
+                  SMCMCMCMove* kept = static_cast<SMCMCMCMove*>(new_likelihood_estimator);
+                  kept->set_lag(SMC::all_generations);
+                  kept->set_hidden_variable(u_name);
                 }
-                SMCMCMCMove* kept = static_cast<SMCMCMCMove*>(new_likelihood_estimator);
-                kept->set_lag(SMC::all_generations);
-                kept->set_hidden_variable(u_name);
               }
             } else {
               stop("Invalid type for 'likelihood'.");
@@ -1234,7 +1307,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             if (factor_plan.in_without_priors)
               without_priors_index_vector.push_back(likelihood_estimators.size());
 
-            if (factor_is_annealed) {
+            if (factor_is_annealed && !annealed_inside) {
               likelihood_estimators.push_back(new AnnealedLikelihoodEstimator(
                   rng_in, seed_in, data_in, new_likelihood_estimator, power,
                   annealing_variable, false));
@@ -1485,6 +1558,24 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     likelihood_estimators.push_back(new AnnealedLikelihoodEstimator(
         rng_in, seed_in, data_in, proposal_for_evaluation, second_power,
         annealing_variable, false));
+  }
+
+  // (dev/algorithms/active-subspaces.md AS7) adaptive AS-SMC's points T: the
+  // prior's correction -(N - 1) log p_a(a) in the subspace's current basis,
+  // a prior term appended to every move's factors (not the weights, which it
+  // would leave unchanged, nor the basis estimate); only when an SMC's
+  // subspaces are being built
+  if (model.contains("subspace_points") && !model["subspace_points"].is_null()) {
+    const RecipeValue &list = model["subspace_points"];
+    for (size_t k = 0; k < list.size(); ++k) {
+      std::shared_ptr<SubspaceBasis> basis = find_building_subspace_if_any(list[k]["subspace"].as_string());
+      if (!basis)
+        continue;
+      plan.appended_factors.push_back(likelihood_estimators.size());
+      full_index_vector.push_back(likelihood_estimators.size());
+      likelihood_estimators.push_back(new ExactLikelihoodEstimator(rng_in, seed_in, data_in,
+          new SubspacePointsPriorFactor(basis, list[k]["variable"].as_string()), true));
+    }
   }
 
   full_index = new VectorIndex(full_index_vector);
