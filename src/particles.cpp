@@ -389,6 +389,9 @@ void Particles::make_copy(const Particles &another)
   this->resampled_flag = another.resampled_flag;
   this->schedule_parameters = another.schedule_parameters;
   this->ess = another.ess;
+  this->subspace_names = another.subspace_names;
+  this->subspace_dimensions = another.subspace_dimensions;
+  this->subspace_median_ess = another.subspace_median_ess;
   this->clear_flat();
   this->flat = another.flat;
   this->flat_size = another.flat_size;
@@ -447,6 +450,9 @@ void Particles::make_copy(Particles &&another)
   this->resampled_flag = std::move(another.resampled_flag);
   this->schedule_parameters = std::move(another.schedule_parameters);
   this->ess = std::move(another.ess);
+  this->subspace_names = std::move(another.subspace_names);
+  this->subspace_dimensions = std::move(another.subspace_dimensions);
+  this->subspace_median_ess = std::move(another.subspace_median_ess);
   
   another.particles.clear();
   another.resampling_variables = arma::colvec();

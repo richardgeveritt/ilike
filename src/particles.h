@@ -142,6 +142,11 @@ public:
   // NaN until computed (MCMC output used to write uninitialised memory here).
   double ess = arma::datum::nan;
 
+  // (AS9) only here for output: each subspace's k at this target, and the
+  // median ESS fraction of the ESS rule at it (NaN for the other rules)
+  std::vector<std::string> subspace_names;
+  std::vector<double> subspace_dimensions, subspace_median_ess;
+
   // Flat form of a generation (dev/plan.md 2.6a): the points kept as numbers
   // instead of one MoveOutput (a rich Particle) each. Used by algorithms that
   // simulate and weight a generation in chunks with reused particle objects

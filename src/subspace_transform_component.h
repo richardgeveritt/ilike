@@ -21,7 +21,10 @@ class SubspaceTransformComponent : public TransformComponent
 {
 public:
 
-  SubspaceTransformComponent(std::shared_ptr<SubspaceBasis> basis_in);
+  // block "active" (AS8): theta kept on the proposal's scale beside
+  // s_active alone, and a move of s_active from a to a' shifts theta by
+  // A (a' - a), O(dk); otherwise both blocks' coordinates (O(d^2))
+  SubspaceTransformComponent(std::shared_ptr<SubspaceBasis> basis_in, const std::string &block_in = "");
   virtual ~SubspaceTransformComponent();
   SubspaceTransformComponent(const SubspaceTransformComponent &another);
   TransformComponent* duplicate() const;
@@ -47,6 +50,7 @@ public:
 private:
 
   std::shared_ptr<SubspaceBasis> basis;
+  bool active_only = false;
 };
 
 }

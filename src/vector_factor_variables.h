@@ -136,6 +136,7 @@ public:
   // factor i for parameters (made and simulated as a proposal's would be),
   // put in place of the current one, which is returned.
   LikelihoodEstimatorOutput* get_output(size_t i) const;
+  size_t number_of_outputs() const { return this->likelihood_estimator_outputs.size(); }
   // (C368, dev/algorithms/conditional-smc.md C4 case B) redraw mode: the
   // estimates of these factors, when evaluated with other values of these
   // variables than they were drawn at, are drawn again there from their own

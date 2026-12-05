@@ -1,5 +1,6 @@
 #include "subspace_basis.h"
 #include "subspace_transform_component.h"
+#include "pcn_proposal_kernel.h"
 #include "subspace_prior_smc_adaptor.h"
 #include "transform.h"
 #include <algorithm>
@@ -779,13 +780,22 @@ static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposa
   auto found = building_subspaces->find(name);
   if (found == building_subspaces->end())
     stop("subspace " + name + " was not found among the algorithm's subspaces.");
-  proposal->set_transform(new Transform(new SubspaceTransformComponent(found->second)));
-  if (on.contains("prior_moments") && on["prior_moments"].as_bool())
+  const bool prior_moments = on.contains("prior_moments") && on["prior_moments"].as_bool();
+  if (prior_moments && proposal_info.contains("smc_adaptor"))
+    stop("subspace " + name + ": pcn and prior on a subspace take their moments from theta's prior; smc_adapt is not available with them.");
+  // (AS8) pcn and prior on the inactive block move theta itself: its prior
+  // given the active coordinates, from the basis (no transform)
+  if (prior_moments && (block == "inactive"))
   {
-    if (proposal_info.contains("smc_adaptor"))
-      stop("subspace " + name + ": pcn and prior on a subspace take their moments from theta's prior; smc_adapt is not available with them.");
-    proposal->set_smc_adaptor(new SubspacePriorSMCAdaptor(found->second, block));
+    PCNProposalKernel* pcn = dynamic_cast<PCNProposalKernel*>(proposal);
+    if (pcn == NULL)
+      stop("subspace " + name + ": the prior's moments are for a pcn proposal.");
+    pcn->set_subspace(found->second);
+    return;
   }
+  proposal->set_transform(new Transform(new SubspaceTransformComponent(found->second, block)));
+  if (prior_moments)
+    proposal->set_smc_adaptor(new SubspacePriorSMCAdaptor(found->second, block));
 }
 
 void attach_smc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_info,

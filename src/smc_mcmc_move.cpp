@@ -929,7 +929,26 @@ void SMCMCMCMove::estimate_subspaces(SMCOutput* current_state)
   for (auto &kv : this->subspaces)
     // (AS7: a points variable's subspace is estimated by its reprojection)
     if (kv.second->points() == 0)
-      kv.second->estimate(current_state, this->factors.get(), this->subspace_likelihood_index.get(), this->subspace_annealing_variable);
+      kv.second->estimate(current_state, this->factors.get(), this->subspace_likelihood_index.get(), this->subspace_annealing_variable,
+                          this->sequencer.schedule_parameters, this->rng);
+}
+
+// (AS9) each subspace's k (and the ESS rule's median ESS), on the generation
+// it was chosen from, for the output (see the note in simulate_smc)
+void SMCMCMCMove::record_subspaces(Particles &generation)
+{
+  if (this->subspaces.empty())
+    return;
+  generation.subspace_names.clear();
+  generation.subspace_dimensions.clear();
+  generation.subspace_median_ess.clear();
+  for (auto &kv : this->subspaces)
+    if (kv.second->is_estimated())
+    {
+      generation.subspace_names.push_back(kv.first);
+      generation.subspace_dimensions.push_back(double(kv.second->get_k()));
+      generation.subspace_median_ess.push_back(kv.second->get_median_ess());
+    }
 }
 
 // (AS7, stage 1) the TSMC transformations: each particle transformed, its log
@@ -944,7 +963,9 @@ void SMCMCMCMove::apply_transformations(SMCOutput* current_state, bool initial)
   size_t n = generation.size();
   arma::colvec increments(n, arma::fill::zeros);
   for (auto &transformation : this->transformations)
-    transformation->transform(current_state, increments, initial);
+    // (AS10: those run before the weights, after the initial particles)
+    if (initial || !transformation->before_weighting())
+      transformation->transform(current_state, increments, initial);
   if (arma::any(increments != 0.0))
   {
     arma::colvec before = generation.unnormalised_log_weights;
@@ -955,11 +976,69 @@ void SMCMCMCMove::apply_transformations(SMCOutput* current_state, bool initial)
   }
 }
 
-void SMCMCMCMove::add_reprojection(std::shared_ptr<SubspaceBasis> basis, ImportanceSampler* sampler, const std::string &annealing_variable)
+void SMCMCMCMove::add_reprojection(std::shared_ptr<SubspaceBasis> basis, ImportanceSampler* sampler, const std::string &annealing_variable,
+                                   bool before_weighting)
 {
   this->add_transformation(std::make_shared<ReprojectTransformation>(basis, sampler, this->factors.get(), this->index.get(),
                                                                      &this->proposals_to_transform_for, &this->proposals_to_find_gradient_for,
-                                                                     this->rng, this->seed, annealing_variable));
+                                                                     this->rng, this->seed, annealing_variable, before_weighting));
+}
+
+// the values of `values` written into the matrices of `target` (in place: the
+// particles share the sequencer's schedule-variable matrices)
+static void set_schedule_in_place(Parameters &target, const Parameters &values)
+{
+  std::vector<std::string> names = values.get_vector_variables();
+  for (auto i = names.begin(); i != names.end(); ++i)
+    target[*i] = values[*i];
+}
+
+// (AS10) The SMC paper's order of adaptive AS-SMC (its Algorithm 5 and
+// section "Weight update"): the next target has been chosen from the
+// particles' current points (the bisection has left trial weights for it).
+// The reprojection runs now, on the previous target's particles: the schedule
+// is set back to the previous target, so the points' weights (for u and the
+// basis) are at its power and the remade particles are evaluated at it (their
+// previous_target_evaluated); then the chosen target is restored and the
+// weights are computed again, at the new points. Each reprojection has weight
+// 1 for the previous target, and the new incremental weight is the ratio of
+// the two targets at the points the particle now holds, so the step is exact.
+void SMCMCMCMove::transform_before_weighting(SMCOutput* current_state, const Parameters &previous_schedule)
+{
+  std::vector<std::shared_ptr<SMCTransformation>> before;
+  for (auto &transformation : this->transformations)
+    if (transformation->before_weighting())
+      before.push_back(transformation);
+  if (before.empty())
+    return;
+  Particles &generation = current_state->back();
+  if (generation.is_flat())
+    Rcpp::stop("transformation = reproject(…): the particles are not kept whole (an SMC with transformations keeps rich generations).");
+  Parameters chosen = this->sequencer.schedule_parameters.deep_copy();
+  set_schedule_in_place(this->sequencer.schedule_parameters, previous_schedule);
+  try
+  {
+    for (auto &transformation : before)
+      if (ReprojectTransformation* reproject = dynamic_cast<ReprojectTransformation*>(transformation.get()))
+        reproject->transform_before_weighting(current_state, chosen);
+  }
+  catch (...)
+  {
+    set_schedule_in_place(this->sequencer.schedule_parameters, chosen);
+    throw;
+  }
+  // the remade particles were evaluated at the previous target
+  for (size_t i = 0; i < generation.size(); ++i)
+  {
+    Particle &particle = generation[i]->back();
+    particle.previous_target_evaluated = particle.target_evaluated;
+  }
+  set_schedule_in_place(this->sequencer.schedule_parameters, chosen);
+  // the weights for the chosen target, at the new points (the summaries the
+  // bisection used were of the old points)
+  generation.forget_adaptive_summaries();
+  this->the_worker->smcadaptive_given_smcfixed_weight(this->index.get(), generation);
+  generation.update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
 }
 
 void SMCMCMCMove::make_copy(const SMCMCMCMove &another)
@@ -2049,6 +2128,7 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     // (AS7) the transformations of the initial particles (the first
     // reprojection: an exact draw from the first target in the first basis)
     this->apply_transformations(current_state, true);
+    this->record_subspaces(current_state->back());
   }
   else
   {
@@ -2059,10 +2139,19 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     this->last_step_moved = false;
     this->last_waste_free_acceptance = -1.0;
 
+    // After the weighting, and before resampling and the moves, the weighted
+    // generation approximates the current target (as in every SMC: SMC with
+    // MCMC moves, generic SMC, particle filters), and its output row is
+    // labelled with that target. Whatever is estimated from it here (a
+    // subspace and its k, an adaptor's tuning) is that target's, and the moves
+    // that follow are invariant for it. There is no off-by-one to correct here.
+
     // (R2a) the subspaces the moves read, from this step's particles
     this->estimate_subspaces(current_state);
     // (AS7) the TSMC transformations (e.g. the reprojection to a new subspace)
     this->apply_transformations(current_state);
+    // (AS9) k on this generation (see the note above)
+    this->record_subspaces(current_state->back());
     // update MCMC proposals
     this->mcmc->smc_adapt(current_state);
     
@@ -2145,12 +2234,19 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
   
   // iterate until stop.
   bool terminate = FALSE;
+  bool first_step = true;
   while (terminate==FALSE)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
     this->sequencer.find_desired_criterion(current_state);
+    // (AS10) the previous target, for the transformations run before the
+    // weights: the start of the schedule at the first step (where the initial
+    // particles are), else the target the schedule now holds
+    Parameters previous_schedule = first_step ? this->sequencer.start_target_schedule() : this->sequencer.schedule_parameters.deep_copy();
+    first_step = false;
     // (involves evaluating adaptive weights, using Sequencer)
     this->sequencer.find_next_target_bisection(current_state,this->index.get());
+    this->transform_before_weighting(current_state, previous_schedule);
     this->finish_weighting_from_summaries(this->index.get(), current_state->back());
     if (this->show_progress && !this->progress_counts_iterations)
     {
@@ -2389,14 +2485,20 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
   
   // iterate until stop.
   bool terminate = FALSE;
+  bool first_step = true;
   while (terminate==FALSE)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
     this->sequencer.find_desired_criterion(current_state);
     
+    // (AS10) the previous target, for the transformations run before the
+    // weights (the start of the schedule at the first step)
+    Parameters previous_schedule = first_step ? this->sequencer.start_target_schedule() : this->sequencer.schedule_parameters.deep_copy();
+    first_step = false;
     // (involves evaluating adaptive weights, using Sequencer)
     this->sequencer.find_next_target_bisection(current_state,
                                                this->index.get());
+    this->transform_before_weighting(current_state, previous_schedule);
     this->finish_weighting_from_summaries(this->index.get(), current_state->back());
     current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
     current_state->set_llhd(current_state->log_likelihood);

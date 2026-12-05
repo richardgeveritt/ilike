@@ -316,6 +316,21 @@ namespace ilike
   // does bisection with this target
   // should also work for generic?
 
+  Parameters Sequencer::start_target_schedule()
+  {
+    if (this->variable_names.empty() || this->schedules.empty() || this->schedules.back().empty())
+      return this->schedule_parameters.deep_copy();
+    const std::string &name = this->variable_names.back();
+    const arma::mat* now = this->schedule_parameters.find_vector(name);
+    if (now == NULL)
+      return this->schedule_parameters.deep_copy();
+    double saved = (*now)[0];
+    this->set_schedule_value(name, this->schedules.back().front());
+    Parameters start = this->schedule_parameters.deep_copy();
+    this->set_schedule_value(name, saved);
+    return start;
+  }
+
   void Sequencer::find_next_target_bisection(SMCOutput *current_state,
                                              const Index *index)
   {

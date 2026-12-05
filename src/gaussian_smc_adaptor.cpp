@@ -86,7 +86,23 @@ void GaussianSMCAdaptor::adapt_from(const arma::mat &points,
   // its weighted mean and conditional covariance (shrunk if singular)
   arma::rowvec mean;
   arma::mat covariance;
-  bool estimated = conditional_moments(points, normalised_weights, d, mean, covariance);
+  bool estimated;
+  if ((this->proposal->get_transform() != NULL) && this->proposal->get_transform()->needs_whole_point())
+  {
+    // (AS8) a block of a subspace: its own weighted covariance, shrunk
+    // towards its diagonal with weight d/(n + d) (the SMC paper's
+    // preconditioner for the active coordinates). Not given the other
+    // block: theta, of which the block is a function, is on the scale too.
+    estimated = weighted_covariance(points.cols(0, d - 1), normalised_weights, mean, covariance);
+    if (estimated)
+    {
+      double lambda = double(d)/(double(points.n_rows) + double(d));
+      covariance = (1.0 - lambda)*covariance + lambda*arma::diagmat(covariance.diag());
+      covariance = arma::symmatu(covariance);
+    }
+  }
+  else
+    estimated = conditional_moments(points, normalised_weights, d, mean, covariance);
   if (!estimated)
   {
     // (the mean alone, when the covariance cannot be estimated)

@@ -695,6 +695,48 @@ test_that("moves on a subspace have the exact posterior and evidence: prior draw
   check(as_lg_file(c("move mi = metropolis_hastings(pcn(theta, rho = 0.5, subspace = s.inactive))", as_lg_rw), "mi, ma"), 4)
   check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(langevin(theta, S0, 1, subspace = s.active), smc_adapt = gaussian(1.65))"), "mi, ma"), 5)
   check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(hmc(theta, step = 0.3, steps = 3, subspace = s.active))"), "mi, ma", iterations = 2), 6)
+  # (AS9) k chosen by the inactive ESS (1, then 2 at the last targets)
+  check(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "ess(0.9)", iterations = 7), 7)
+})
+
+# AS9: k = ess(floor, particles, draws, grid, from): k_t the smallest k on
+# the grid whose median (over members drawn from the weighted population) ESS
+# fraction of the draws' weights l_t(c + A a + inactive draw from the prior
+# given a) reaches the floor; written per target (SubspaceK_s, SubspaceESS_s)
+
+as_lg_k = function(f, particles = 200, seed = 1)
+{
+  name = paste0("as_lg_k_", seed)
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = name, number_of_particles = particles, seed = seed))
+  o = ilike::load_smc_output(name, wide = TRUE)
+  unique(o[c("Target", "SubspaceK_s", "SubspaceESS_s")])
+}
+
+test_that("k = ess(...) refuses what it cannot do", {
+  compile_error = function(k, pattern, prior = NULL) expect_error(ilike::compile(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = k, prior = prior)), pattern)
+  compile_error("ess(1.5)", "the floor is a number in \\(0, 1\\)")
+  compile_error("ess(0.2, grid = [3, 2])", "grid is a list of increasing whole numbers")
+  compile_error("ess(0.2, from = 2)", "from = 1")
+  compile_error("ess(0.2, draws = 1)", "draws is a whole number, at least 2")
+  compile_error("ess(0.2)", "needs a Gaussian prior", prior = "  for (j in 1:6) theta[j] ~ unif(-5, 5)")
+})
+
+test_that("k = ess(...) chooses k by the inactive ESS and writes it per target", {
+  # the model's likelihood reads two directions: with a high floor k reaches
+  # 2 at the last target, where the inactive draws no longer change the
+  # likelihood (ESS fraction 1); with a low floor k stays 1
+  # (each target's row: the k chosen from its reweighted generation, which
+  # approximates it; none at the last target, where the run ends without a move)
+  high = as_lg_k(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "ess(0.9)", iterations = 7))
+  expect_equal(high$SubspaceK_s, c(1, 1, 1, 1, 2, NA))
+  expect_equal(high$SubspaceESS_s[5], 1, tolerance = 1e-12)
+  expect_true(all(high$SubspaceESS_s[1:5] >= 0.9))
+  low = as_lg_k(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "ess(0.1, from = 1, particles = 20, draws = 50)", iterations = 7))
+  expect_equal(low$SubspaceK_s, c(rep(1, 5), NA))
+  # no k on the grid reaches the floor: the largest is used, with a warning
+  expect_warning(as_lg_k(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "ess(0.99, grid = [1])", iterations = 7)),
+                 "no k on the grid up to 1 reached the floor")
 })
 
 # R2b: the low-rank-plus-prior preconditioner, smc_adapt = low_rank(s): the
@@ -835,11 +877,32 @@ as_lg_refresh = "move r = metropolis_hastings(prior(T, subspace = s.inactive))"
 
 test_that("reproject refuses what it cannot do, and adaptive AS-SMC runs", {
   rw = "move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))"
+  expect_error(ilike::compile(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", transformation = "reproject(T, s, order = sideways)")),
+               "order = before_weighting \\| after_weighting")
+  r = as_lg_points_run(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", iterations = 2, transformation = "reproject(T, s, order = after_weighting)"), 100, 2)
+  expect_true(is.finite(r$log_z))
   expect_error(ilike::compile(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", transformation = "reproject(T, t)")), "no subspace t")
   expect_error(ilike::compile(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", transformation = "rotate(T, s)")), "the only transformation")
   r = as_lg_points_run(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", iterations = 1), 100, 1)
   expect_true(is.finite(r$log_z))
   expect_true(all(is.finite(r$mean)))
+})
+
+test_that("k = ess(...) in adaptive AS-SMC chooses k from the kept points", {
+  # (AS9) the reprojection's kept points and the particles' weights
+  rw = "move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))"
+  points = as_lg_k(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", k = "ess(0.5)", iterations = 7), particles = 100)
+  expect_equal(points$SubspaceK_s, c(rep(1, 5), NA))
+  expect_true(all(points$SubspaceESS_s[1:5] >= 0.5))
+})
+
+test_that("a schedule of k is used target by target, for the points of adaptive AS-SMC as for theta", {
+  # (the initial reprojection, before the first target, does not use up k_1)
+  rw = "move ma = metropolis(mvnorm_rw(T, cov = S0, subspace = s.active), smc_adapt = gaussian(2.38))"
+  points = as_lg_k(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", k = "[1, 2, 3, 4, 5, 5]", iterations = 7), particles = 50)
+  expect_equal(points$SubspaceK_s, c(1, 2, 3, 4, 5, NA))
+  theta = as_lg_k(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "[1, 2, 3, 4, 5, 5]", iterations = 7), particles = 50)
+  expect_equal(theta$SubspaceK_s, c(1, 2, 3, 4, 5, NA))
 })
 
 test_that("integrate theta with is(…, as = T) takes in a likelihood written as a function when theta is the only parameter", {
@@ -875,9 +938,9 @@ test_that("integrate theta with is(…, as = T) takes in a likelihood written as
 test_that("adaptive AS-SMC with reprojection has the exact posterior and evidence: RW, MALA, HMC on a", {
   skip_on_cran()
   exact = as_lg_exact()
-  check = function(f, seed)
+  check = function(f, seed, particles = 1000)
   {
-    runs = lapply(seed + c(0, 100, 200), function(s) as_lg_points_run(f, 1000, s))
+    runs = lapply(seed + c(0, 100, 200), function(s) as_lg_points_run(f, particles, s))
     m = rowMeans(sapply(runs, `[[`, "mean")); sdv = rowMeans(sapply(runs, `[[`, "sd")); log_z = mean(sapply(runs, `[[`, "log_z"))
     expect_lt(max(abs(m - exact$mean) / exact$sd), 0.05)
     expect_equal(sdv, exact$sd, tolerance = 0.04, ignore_attr = TRUE)
@@ -887,5 +950,18 @@ test_that("adaptive AS-SMC with reprojection has the exact posterior and evidenc
   check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma"), 21)
   check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", k = "2"), 22)
   check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(langevin(T, S0, 1, subspace = s.active), smc_adapt = esjd(scale = [0.05, 2]))"), "r, ma"), 23)
-  check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(hmc(T, step = 0.3, steps = 3, subspace = s.active), smc_adapt = esjd(step = [0.05, 1.5], steps = [3, 3]))"), "r, ma", iterations = 2), 24)
+  check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(hmc(T, step = 0.3, steps = 3, subspace = s.active), smc_adapt = esjd(step = [0.05, 1.5], steps = [3, 3]))"), "r, ma", iterations = 2), 24, 2000)
+  # (HMC, with 2 move iterations, has the noisiest evidence: 12 runs of 1000
+  # particles gave an error of -0.052 +- 0.020, of 4000 -0.011 +- 0.010, so
+  # 2000 particles here)
+  # (AS10) the default is the SMC paper's order (the reprojection before the
+  # new weights); the other order, and the paper's order with k by the ESS
+  check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", transformation = "reproject(T, s, order = after_weighting)"), 25)
+  check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", k = "ess(0.9)", iterations = 7), 26)
+  # (the paper's order with an adaptive temperature: at the first step the
+  # previous target is the start of the schedule)
+  f = as_lg_points_file(c(as_lg_refresh, rw), "r, ma")
+  l = sub("sequence = annealing\\(power, .*\\)", "sequence = annealing(power, [0, 1])\n  target = cess(0.5)", readLines(f))
+  writeLines(l, f)
+  check(f, 27)
 })

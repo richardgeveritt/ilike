@@ -54,6 +54,12 @@ namespace ilike
     // copied, B29).
     void set_worker(SMCWorker *the_worker_in) { this->the_worker = the_worker_in; }
 
+    // (AS10) the schedule of the first target (the start of the schedule),
+    // where the initial particles are: a copy (the shared matrices are left
+    // as they were). Before the first step the schedule's matrices already
+    // hold the first target chosen, not the start.
+    Parameters start_target_schedule();
+
     void find_next_target_bisection(SMCOutput *current_state,
                                     const Index *index);
 

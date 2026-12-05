@@ -38,10 +38,9 @@ DistributionFactor* SubspacePointsPriorFactor::distribution_factor_duplicate() c
 
 void SubspacePointsPriorFactor::a_prior(arma::mat &inverse_covariance, double &log_determinant) const
 {
-  const arma::mat &A = this->basis->block_matrix("active");
-  arma::mat S = arma::symmatu(A.t()*this->basis->prior_covariance_matrix()*A);
-  inverse_covariance = arma::inv_sympd(S);
-  log_determinant = arma::log_det_sympd(S);
+  // (AS8) made by the basis when it changes, not here (A'S A costs d^2 k)
+  inverse_covariance = this->basis->active_prior_precision();
+  log_determinant = this->basis->active_prior_log_determinant();
 }
 
 double SubspacePointsPriorFactor::distribution_evaluate(const Parameters &input) const

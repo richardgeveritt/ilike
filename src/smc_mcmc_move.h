@@ -248,6 +248,7 @@ protected:
   std::map<std::string, std::shared_ptr<SubspaceBasis>> subspaces;
   std::unique_ptr<Index> subspace_likelihood_index;
   std::string subspace_annealing_variable;
+  void record_subspaces(Particles &generation);
   void estimate_subspaces(SMCOutput* current_state);
 
 public:
@@ -261,7 +262,12 @@ public:
   }
   // (AS7) transformation = reproject(T, s): the reprojection of the points T,
   // whose integrated factor is sampler (one of this SMC's factors)
-  void add_reprojection(std::shared_ptr<SubspaceBasis> basis, ImportanceSampler* sampler, const std::string &annealing_variable);
+  void add_reprojection(std::shared_ptr<SubspaceBasis> basis, ImportanceSampler* sampler, const std::string &annealing_variable,
+                        bool before_weighting = true);
+  // (AS10) the transformations run before the weights (the SMC paper's order
+  // of adaptive AS-SMC): after the next target is chosen, on the previous
+  // target's particles; then the weights at the new points
+  void transform_before_weighting(SMCOutput* current_state, const Parameters &previous_schedule);
 protected:
   std::vector<std::shared_ptr<SMCTransformation>> transformations;
   void apply_transformations(SMCOutput* current_state, bool initial = false);

@@ -9,6 +9,7 @@
 #include "covariance_tools.h"
 #include "move_output.h"
 #include <random>
+#include <map>
 
 namespace ilike
 {
@@ -28,6 +29,46 @@ SubspaceBasis::SubspaceBasis(const std::string &name_in,
     this->k_spec.push_back(0.9);
   if ((this->draws > 0) && !this->gaussian_prior)
     Rcpp::stop("subspace " + this->name + ": draws = n needs " + this->variable + "'s prior to be a Gaussian known when compiling.");
+  // (AS8) the prior's factorisation: a diagonal covariance (the papers'
+  // isotropic priors) needs only its diagonal
+  if (this->gaussian_prior && (this->prior_covariance.n_elem > 0))
+  {
+    const arma::uword d = this->prior_covariance.n_rows;
+    arma::colvec variance = this->prior_covariance.diag();
+    this->prior_diagonal = arma::approx_equal(this->prior_covariance, arma::mat(arma::diagmat(variance)), "absdiff", 0.0);
+    if (this->prior_diagonal)
+    {
+      this->prior_sd = arma::sqrt(variance);
+      this->prior_inverse_variance = 1.0/variance;
+      this->prior_log_normaliser = -0.5*(double(d)*std::log(2.0*M_PI) + arma::accu(arma::log(variance)));
+    }
+    else
+    {
+      this->prior_root = arma::chol(arma::symmatu(this->prior_covariance), "lower");
+      this->prior_precision = arma::inv_sympd(arma::symmatu(this->prior_covariance));
+      this->prior_log_normaliser = -0.5*(double(d)*std::log(2.0*M_PI) + 2.0*arma::accu(arma::log(this->prior_root.diag())));
+    }
+  }
+}
+
+arma::colvec SubspaceBasis::conditional_draw(RandomNumberGenerator &rng, const arma::colvec &x, double rho) const
+{
+  const arma::uword d = this->centre.n_elem;
+  arma::colvec z(d);
+  for (arma::uword j = 0; j < d; ++j)
+    z[j] = rnorm(rng, 0.0, 1.0);
+  arma::colvec xi = this->prior_diagonal ? arma::colvec(this->prior_sd % z) : arma::colvec(this->prior_root*z);
+  arma::colvec epsilon = xi - this->conditioner*(this->A.t()*xi);
+  arma::colvec mu = this->centre + this->conditioner*(this->A.t()*(x - this->centre));
+  return mu + rho*(x - mu) + std::sqrt(1.0 - rho*rho)*epsilon;
+}
+
+double SubspaceBasis::prior_log_density(const arma::colvec &x) const
+{
+  arma::colvec centred = x - this->centre;
+  double quadratic = this->prior_diagonal ? arma::accu(centred % centred % this->prior_inverse_variance)
+                                          : arma::as_scalar(centred.t()*this->prior_precision*centred);
+  return this->prior_log_normaliser - 0.5*quadratic;
 }
 
 std::string SubspaceBasis::block_variable(const std::string &block) const
@@ -61,17 +102,72 @@ static arma::colvec likelihood_gradient(const Parameters &point, Factors* factor
   return arma::vectorise(gradient);
 }
 
+// (AS9) log l at the current target of each row of X (theta's vectorised
+// value), the other variables a particle's: the likelihood at power 1 times
+// the target's power, as the reprojection weighs its points
+static arma::colvec target_log_likelihoods(const Parameters &particle_parameters, const arma::mat &X,
+                                           const std::string &variable, arma::uword rows, arma::uword cols,
+                                           Factors* factors, Index* index,
+                                           const std::string &annealing_variable, double power)
+{
+  arma::colvec values(X.n_rows);
+  for (arma::uword r = 0; r < X.n_rows; ++r)
+  {
+    Parameters point = particle_parameters.deep_copy();
+    point.erase_variable(variable);
+    point.overwrite_variable(variable, arma::reshape(arma::mat(X.row(r).t()), rows, cols));
+    if (!annealing_variable.empty())
+    {
+      point.erase_variable(annealing_variable);
+      point.overwrite_variable(annealing_variable, arma::mat(1, 1, arma::fill::value(1.0)));
+    }
+    Particle particle(point, factors, NULL, NULL);
+    particle.evaluate_smcfixed_part_of_likelihoods(index);
+    values[r] = power*particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
+  }
+  return values;
+}
+
 void SubspaceBasis::estimate(SMCOutput* current_state,
                              Factors* factors,
                              Index* likelihood_index,
-                             const std::string &annealing_variable)
+                             const std::string &annealing_variable,
+                             const Parameters &schedule_parameters,
+                             RandomNumberGenerator* rng)
 {
   const size_t this_step = this->step++;
   const bool first = !this->estimated;
+  Particles &generation = current_state->back();
+  const size_t n_members = generation.is_flat() ? generation.flat_points.size() : generation.particles.size();
+  // (AS9) the population for the ESS rule: every particle's theta, its
+  // weight, and log l at the current target
+  SubspacePopulation population;
+  const bool by_ess = this->uses_ess_rule() && (n_members > 0);
+  if (by_ess)
+  {
+    std::vector<std::string> names{this->variable};
+    std::vector<size_t> offsets;
+    population.points = population_points(generation, names, offsets, NULL);
+    // (every vector variable, theta first: theta's columns)
+    const size_t theta_size = (offsets.size() > 1) ? offsets[1] : population.points.n_cols;
+    population.points = arma::mat(population.points.cols(0, theta_size - 1));
+    if (!population_weights(generation, population.points.n_rows, population.weights))
+      population.weights = arma::colvec(population.points.n_rows, arma::fill::value(1.0/double(population.points.n_rows)));
+    double power = 1.0;
+    if (!annealing_variable.empty())
+      if (const arma::mat* p = schedule_parameters.find_vector(annealing_variable))
+        power = (*p)[0];
+    population.rng = rng;
+    population.log_likelihood = [&generation, this, factors, likelihood_index, &annealing_variable, power](size_t m, const arma::mat &X) {
+      Parameters particle_parameters = generation.is_flat() ? generation.flat_points.parameters_at(m)
+                                                            : generation.particles[m]->back().parameters;
+      return target_log_likelihoods(particle_parameters, X, this->variable, this->rows, this->cols,
+                                    factors, likelihood_index, annealing_variable, power);
+    };
+  }
   if (first || this->adaptive)
   {
-    Particles &generation = current_state->back();
-    size_t n = generation.is_flat() ? generation.flat_points.size() : generation.particles.size();
+    size_t n = n_members;
     if (n == 0)
       return;
     arma::colvec weights;
@@ -91,7 +187,9 @@ void SubspaceBasis::estimate(SMCOutput* current_state,
     if (this->draws > 0)
       prior_root = arma::chol(arma::symmatu(this->prior_covariance), "lower");
     size_t m_points = (this->draws > 0) ? this->draws : n;
-    arma::mat C;
+    // (AS8) the rows sqrt(w_m) g_m', and C = G'G in one product (not a
+    // d x d outer product per particle)
+    arma::mat G;
     for (size_t m = 0; m < m_points; ++m)
     {
       Parameters point = (generation.is_flat() ? generation.flat_points.parameters_at(m % n)
@@ -101,7 +199,7 @@ void SubspaceBasis::estimate(SMCOutput* current_state,
       {
         this->rows = theta.n_rows;
         this->cols = theta.n_cols;
-        C.zeros(theta.n_elem, theta.n_elem);
+        G.zeros(m_points, theta.n_elem);
         if (this->gaussian_prior && (this->prior_mean.n_elem != theta.n_elem))
           Rcpp::stop("subspace " + this->name + ": " + this->variable + "'s prior has " + std::to_string(this->prior_mean.n_elem) +
                      " elements, but " + this->variable + " has " + std::to_string(theta.n_elem) + ".");
@@ -122,18 +220,21 @@ void SubspaceBasis::estimate(SMCOutput* current_state,
         point.erase_variable(annealing_variable);
         point.overwrite_variable(annealing_variable, arma::mat(1, 1, arma::fill::value(1.0)));
       }
-      arma::colvec g = likelihood_gradient(point, factors, likelihood_index, this->variable);
       double w = (this->draws > 0) ? 1.0/double(m_points) : weights[m];
-      C += w*(g*g.t());
+      if (!(w > 0.0))
+        continue;
+      arma::colvec g = likelihood_gradient(point, factors, likelihood_index, this->variable);
+      if (g.is_finite())
+        G.row(m) = std::sqrt(w)*g.t();
     }
-    this->decompose(C);
+    this->decompose(arma::mat(G.t()*G));
   }
-  this->choose_k(this_step, first);
+  this->choose_k(this_step, first, by_ess ? &population : NULL);
 }
 
-void SubspaceBasis::estimate_from(const arma::mat &C)
+void SubspaceBasis::estimate_from(const arma::mat &C, const SubspacePopulation* population, bool before_first_target)
 {
-  const size_t this_step = this->step++;
+  const size_t this_step = before_first_target ? this->step : this->step++;
   const bool first = !this->estimated;
   if (first || this->adaptive)
   {
@@ -141,7 +242,7 @@ void SubspaceBasis::estimate_from(const arma::mat &C)
     this->cols = C.n_rows;
     this->decompose(C);
   }
-  this->choose_k(this_step, first);
+  this->choose_k(this_step, first, population);
 }
 
 void SubspaceBasis::decompose(const arma::mat &C)
@@ -163,12 +264,154 @@ void SubspaceBasis::decompose(const arma::mat &C)
   this->estimated = true;
 }
 
-void SubspaceBasis::choose_k(size_t this_step, bool first)
+void SubspaceBasis::set_ess_rule(const SubspaceEssRule &rule)
+{
+  if (!this->gaussian_prior)
+    Rcpp::stop("subspace " + this->name + ": k = ess(…) draws the inactive directions from " + this->variable +
+               "'s prior given the active ones, so it needs that prior to be a Gaussian known when compiling.");
+  this->ess_rule = rule;
+}
+
+// the ESS of weights given by their logs, as a fraction of their number
+static double ess_fraction(const arma::colvec &log_weights)
+{
+  const double top = log_weights.max();
+  if (!std::isfinite(top))
+    return 0.0;
+  arma::colvec w = arma::exp(log_weights - top);
+  w.elem(arma::find_nonfinite(w)).zeros();
+  const double s = arma::accu(w), s2 = arma::accu(w % w);
+  return (s2 > 0.0) ? (s*s/s2)/double(log_weights.n_elem) : 0.0;
+}
+
+size_t SubspaceBasis::choose_k_by_ess(const SubspacePopulation &population)
+{
+  const SubspaceEssRule &rule = this->ess_rule;
+  const size_t d = this->eigenvectors.n_rows;
+  const size_t M = population.points.n_rows;
+  if ((population.rng == NULL) || (M == 0))
+    Rcpp::stop("subspace " + this->name + ": k = ess(…) has no population to choose k from.");
+  // k < d, and k < N (the covariance of a needs more particles than its size)
+  const size_t cap = std::max<size_t>(1, std::min(d - 1, M - 1));
+  std::vector<size_t> grid;
+  for (size_t g : rule.grid)
+    if (g <= cap)
+      grid.push_back(g);
+  if (grid.empty())
+    grid.push_back(cap);
+  RandomNumberGenerator &rng = *population.rng;
+  // the members, by the weights (with replacement)
+  arma::colvec cumulative = arma::cumsum(population.weights/arma::accu(population.weights));
+  std::vector<size_t> members(rule.particles);
+  for (size_t j = 0; j < rule.particles; ++j)
+  {
+    double v = runif(rng);
+    arma::uvec above = arma::find(cumulative > v, 1);
+    members[j] = above.n_elem ? above[0] : M - 1;
+  }
+  // common random numbers: each member's draws xi ~ N(0, S), once for every k
+  std::vector<arma::mat> xi(rule.particles);
+  for (size_t j = 0; j < rule.particles; ++j)
+  {
+    arma::mat z(d, rule.draws);
+    for (arma::uword e = 0; e < z.n_elem; ++e)
+      z[e] = rnorm(rng, 0.0, 1.0);
+    xi[j] = this->prior_diagonal ? arma::mat(z.each_col() % this->prior_sd) : arma::mat(this->prior_root*z);
+  }
+  // the median ESS fraction at grid entry g (each found once)
+  std::map<size_t, double> found;
+  auto median_at = [&](size_t g) -> double {
+    auto known = found.find(g);
+    if (known != found.end())
+      return known->second;
+    const size_t k_try = grid[g];
+    const arma::mat Ak = this->eigenvectors.cols(0, k_try - 1);
+    const arma::mat SA = this->prior_diagonal ? arma::mat(Ak.each_col() % arma::square(this->prior_sd)) : arma::mat(this->prior_covariance*Ak);
+    const arma::mat G = SA*arma::inv_sympd(arma::symmatu(Ak.t()*SA));
+    arma::colvec fractions(rule.particles);
+    for (size_t j = 0; j < rule.particles; ++j)
+    {
+      const arma::colvec x = population.points.row(members[j]).t();
+      const arma::colvec mu = this->centre + G*(Ak.t()*(x - this->centre));
+      arma::mat X = xi[j] - G*(Ak.t()*xi[j]);
+      X.each_col() += mu;
+      fractions[j] = ess_fraction(population.log_likelihood(members[j], arma::mat(X.t())));
+    }
+    const double median = arma::median(fractions);
+    found[g] = median;
+    return median;
+  };
+  size_t chosen = grid.size();
+  if (rule.from_previous && (this->k > 0))
+  {
+    // from k_{t-1}: down while the floor holds, else up until it does
+    size_t g = 0;
+    for (size_t h = 0; h < grid.size(); ++h)
+      if (grid[h] <= this->k)
+        g = h;
+    if (median_at(g) >= rule.floor)
+    {
+      while ((g > 0) && (median_at(g - 1) >= rule.floor))
+        --g;
+      chosen = g;
+    }
+    else
+      for (size_t h = g + 1; h < grid.size(); ++h)
+        if (median_at(h) >= rule.floor)
+        {
+          chosen = h;
+          break;
+        }
+  }
+  else
+    for (size_t h = 0; h < grid.size(); ++h)
+      if (median_at(h) >= rule.floor)
+      {
+        chosen = h;
+        break;
+      }
+  if (chosen == grid.size())
+  {
+    // no k reaches the floor: the largest allowed
+    chosen = grid.size() - 1;
+    if (!this->warned_floor)
+    {
+      double best = 0.0;
+      for (auto &kv : found)
+        best = std::max(best, kv.second);
+      Rcpp::warning("subspace " + this->name + ": k = ess(" + std::to_string(rule.floor) + "): no k on the grid up to " +
+                    std::to_string(grid.back()) + " reached the floor (the best median ESS fraction was " + std::to_string(best) +
+                    "); k = " + std::to_string(grid.back()) + " was used. (Warned once per run.)");
+      this->warned_floor = true;
+    }
+  }
+  this->median_ess = median_at(chosen);
+  return grid[chosen];
+}
+
+void SubspaceBasis::choose_k(size_t this_step, bool first, const SubspacePopulation* population)
 {
   // k: the rule, a fixed number, or the step's entry of a schedule
   const size_t d = this->eigenvectors.n_rows;
-  double spec = this->k_spec[std::min(this_step, this->k_spec.size() - 1)];
   size_t k_now;
+  // (AS9) the ESS rule; without a population (e.g. a step with no particles)
+  // k stays
+  if (this->uses_ess_rule())
+  {
+    if (population == NULL)
+    {
+      if (first)
+        Rcpp::stop("subspace " + this->name + ": k = ess(…) needs the particles to choose k.");
+      if (this->adaptive)
+        this->set_basis(this->k);
+      return;
+    }
+    k_now = this->choose_k_by_ess(*population);
+    if (first || this->adaptive || (k_now != this->k))
+      this->set_basis(k_now);
+    return;
+  }
+  double spec = this->k_spec[std::min(this_step, this->k_spec.size() - 1)];
   if (spec < 1.0)
   {
     double total = arma::accu(arma::clamp(this->eigenvalues, 0.0, arma::datum::inf));
@@ -197,6 +440,16 @@ void SubspaceBasis::set_basis(size_t k_in)
   this->k = k_in;
   this->A = this->eigenvectors.cols(0, this->k - 1);
   this->B = this->eigenvectors.cols(this->k, this->eigenvectors.n_cols - 1);
+  // (AS8) the prior given the active coordinates
+  if (this->gaussian_prior && (this->prior_covariance.n_rows == this->A.n_rows))
+  {
+    arma::mat SA = this->prior_diagonal ? arma::mat(this->A.each_col() % (this->prior_sd % this->prior_sd))
+                                        : arma::mat(this->prior_covariance*this->A);
+    arma::mat S_a = arma::symmatu(this->A.t()*SA);
+    this->active_precision = arma::inv_sympd(S_a);
+    this->active_log_determinant = arma::log_det_sympd(S_a);
+    this->conditioner = SA*this->active_precision;
+  }
   ++this->version;
 }
 

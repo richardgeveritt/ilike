@@ -669,6 +669,19 @@ SMCMCMCMove *get_smc_mcmc_move(
       subspaces[name] = std::make_shared<SubspaceBasis>(name, entry["variable"].as_string(), k_spec,
                                                         entry["estimate"].as_string() == "adaptive",
                                                         size_t(entry["draws"].as_double()), prior_mean, prior_covariance, gaussian);
+      // (AS9) k = ess(…)
+      if (entry.contains("k_ess")) {
+        const RecipeValue &ess = entry["k_ess"];
+        SubspaceEssRule rule;
+        rule.floor = ess["floor"].as_double();
+        rule.particles = size_t(ess["particles"].as_double());
+        rule.draws = size_t(ess["draws"].as_double());
+        std::vector<double> grid = ess["grid"];
+        for (double g : grid)
+          rule.grid.push_back(size_t(g));
+        rule.from_previous = (ess["from"].as_string() == "previous");
+        subspaces[name]->set_ess_rule(rule);
+      }
       // (AS7) a subspace of a points variable
       if (entry.contains("points"))
         subspaces[name]->set_points(size_t(entry["points"].as_double()));
@@ -847,7 +860,8 @@ SMCMCMCMove *get_smc_mcmc_move(
               sampler = candidate;
         if (sampler == NULL)
           stop("transformation = reproject(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
-        alg->add_reprojection(found->second, sampler, annealing_variable);
+        alg->add_reprojection(found->second, sampler, annealing_variable,
+                              !entry.contains("order") || (entry["order"].as_string() == "before_weighting"));
       }
     }
   }

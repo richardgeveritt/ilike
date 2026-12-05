@@ -65,6 +65,8 @@ public:
                                size_t* seed_in);
 
   void set_skip_at_zero(bool skip_in) { this->skip_at_zero = skip_in; }
+  bool skips_at_zero() const { return this->skip_at_zero; }
+  bool uses_constant_power() const { return this->use_constant; }
   LikelihoodEstimatorOutput* initialise();
   LikelihoodEstimatorOutput* initialise(const Parameters &parameters);
   

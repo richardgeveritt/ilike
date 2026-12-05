@@ -182,6 +182,17 @@ namespace ilike
     // (AS7) at the caller's parameters x, each point's value (its weight's log)
     // and gradient in the integrated variable
     void point_values_and_gradients(const Parameters &x, arma::colvec &values, std::vector<arma::mat> &gradients);
+    // (AS9) the same, the values only
+    void point_values(const Parameters &x, arma::colvec &values);
+    // (C447) each point's log l at power 1 from the values cached in an outer
+    // particle (its output of this factor, made when the particle was last
+    // evaluated at its current points): no likelihood evaluations. False if
+    // they are not available (then use point_values).
+    bool cached_point_values(const Particle &outer, arma::colvec &values) const;
+    // (C447) each point's gradient of log l (power 1 in x), without
+    // evaluating the likelihood (the factors' gradients are functions of the
+    // point)
+    void point_gradients(const Parameters &x, std::vector<arma::mat> &gradients);
     arma::mat gradient_of_log_estimate(const Parameters &x, const std::string &variable);
 
     MoveOutput *move(RandomNumberGenerator &rng,

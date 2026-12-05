@@ -3,8 +3,8 @@
 namespace ilike
 {
 
-SubspaceTransformComponent::SubspaceTransformComponent(std::shared_ptr<SubspaceBasis> basis_in)
-  : basis(basis_in)
+SubspaceTransformComponent::SubspaceTransformComponent(std::shared_ptr<SubspaceBasis> basis_in, const std::string &block_in)
+  : basis(basis_in), active_only(block_in == "active")
 {
 }
 
@@ -14,7 +14,7 @@ SubspaceTransformComponent::~SubspaceTransformComponent()
 
 // (copies share the basis: one estimate for every copy of the move)
 SubspaceTransformComponent::SubspaceTransformComponent(const SubspaceTransformComponent &another)
-  : TransformComponent(another), basis(another.basis)
+  : TransformComponent(another), basis(another.basis), active_only(another.active_only)
 {
 }
 
@@ -38,6 +38,14 @@ Parameters SubspaceTransformComponent::transform(const Parameters &input) const
   if (value == NULL)
     Rcpp::stop("subspace " + this->basis->get_name() + ": no " + theta + " in the parameters.");
   Parameters output = input;
+  // (AS8) the active block alone: theta stays, beside a = A'(theta - c)
+  // (for a points variable, of the first row: the rows share it)
+  if (this->active_only)
+  {
+    arma::colvec x = (this->basis->points() > 0) ? arma::colvec(value->row(0).t()) : arma::vectorise(*value);
+    output.overwrite_variable(this->basis->block_variable("active"), arma::mat(this->basis->block_matrix("active").t()*(x - this->basis->get_centre())));
+    return output;
+  }
   output.erase_variable(theta);
   // (AS7) a points variable T: a = A'(T_1 - c), common to the rows; P_n =
   // B'(T_n - c), one row per point
@@ -61,6 +69,28 @@ Parameters SubspaceTransformComponent::inverse_transform(const Parameters &input
   const std::string inactive = this->basis->block_variable("inactive");
   const arma::mat* a = input.find_vector(active);
   const arma::mat* i = input.find_vector(inactive);
+  // (AS8) the active block alone: theta + A (a' - a), a theta's own
+  // coordinates (every row of a points variable shifted alike)
+  if (this->active_only)
+  {
+    const arma::mat* theta = input.find_vector(this->basis->get_variable());
+    if ((a == NULL) || (theta == NULL))
+      return input;
+    const arma::mat &A = this->basis->block_matrix("active");
+    arma::colvec x = (this->basis->points() > 0) ? arma::colvec(theta->row(0).t()) : arma::vectorise(*theta);
+    arma::colvec shift = A*(arma::vectorise(*a) - A.t()*(x - this->basis->get_centre()));
+    arma::mat moved = *theta;
+    if (this->basis->points() > 0)
+      moved.each_row() += shift.t();
+    else
+      moved += arma::reshape(arma::mat(shift), moved.n_rows, moved.n_cols);
+    Parameters output = input;
+    output.erase_variable(active);
+    // (a new matrix: the input's theta may be shared with a particle)
+    output.erase_variable(this->basis->get_variable());
+    output.overwrite_variable(this->basis->get_variable(), moved);
+    return output;
+  }
   if ((a == NULL) || (i == NULL))
     return input;
   if (this->basis->points() > 0)

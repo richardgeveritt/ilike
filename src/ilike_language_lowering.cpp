@@ -16723,7 +16723,75 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     entry.push_back(RecipeValue(variable), "variable");
     // k: the eigenvalue rule (a number in (0, 1)), a whole number, or a schedule
     std::vector<double> k{0.9};
-    if (arguments.has("k"))
+    // (AS9) or k = ess(floor, particles = 50, draws = 100, grid = […],
+    // from = previous | 1): the SMC paper's inactive-ESS rule (the search
+    // from the last target's k by default, owner 2026-12-05)
+    const bool k_by_ess = arguments.has("k") && (kind_of(arguments.named["k"]) == "call") &&
+                          (arguments.named["k"]["function"].as_string() == "ess") && arguments.named["k"]["namespace"].as_string().empty();
+    if (k_by_ess)
+    {
+      const RecipeValue &call = arguments.named["k"];
+      const std::string how = who + ": k = ess(floor, particles = M, draws = R, grid = [k_1, k_2, …], from = previous | 1)";
+      Arguments rule = this->split_arguments(call);
+      this->allow_only(call, rule, {"particles", "draws", "grid", "from"}, 1);
+      arma::mat value_floor;
+      if ((rule.positional.size() != 1) || !this->compile_time_matrix(rule.positional[0], value_floor) || (value_floor.n_elem != 1) ||
+          !((value_floor[0] > 0.0) && (value_floor[0] < 1.0)))
+        this->error(call, how + ": the floor is a number in (0, 1), the share of the draws the median ESS must reach (the SMC paper uses 0.2).");
+      RecipeValue ess = RecipeValue::list();
+      ess.push_back(RecipeValue(value_floor[0]), "floor");
+      for (const char* whole : {"particles", "draws"})
+      {
+        double v = (std::string(whole) == "particles") ? 50.0 : 100.0;
+        if (rule.has(whole))
+        {
+          arma::mat value_n;
+          if (!this->compile_time_matrix(rule.named[whole], value_n) || (value_n.n_elem != 1) || (value_n[0] < 2.0) || (value_n[0] != std::floor(value_n[0])))
+            this->error(rule.named[whole], how + ": " + whole + " is a whole number, at least 2.");
+          v = value_n[0];
+        }
+        ess.push_back(RecipeValue(v), whole);
+      }
+      // the paper's grid: 1, …, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, then
+      // the same steps times 10, 100, …
+      std::vector<double> grid;
+      if (rule.has("grid"))
+      {
+        arma::mat value_grid;
+        if (!this->compile_time_matrix(rule.named["grid"], value_grid) || (value_grid.n_elem == 0))
+          this->error(rule.named["grid"], how + ": grid is a list of increasing whole numbers, at least 1.");
+        grid.assign(value_grid.begin(), value_grid.end());
+        for (size_t j = 0; j < grid.size(); ++j)
+          if ((grid[j] < 1.0) || (grid[j] != std::floor(grid[j])) || ((j > 0) && (grid[j] <= grid[j - 1])))
+            this->error(rule.named["grid"], how + ": grid is a list of increasing whole numbers, at least 1.");
+      }
+      else
+      {
+        for (double j = 1.0; j <= 9.0; ++j)
+          grid.push_back(j);
+        const double steps[] = {10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0, 80.0};
+        for (double scale = 1.0; scale <= 1.0e6; scale *= 10.0)
+          for (double step : steps)
+            grid.push_back(step*scale);
+      }
+      ess.push_back(RecipeValue(grid), "grid");
+      std::string from = "previous";
+      if (rule.has("from"))
+      {
+        const RecipeValue &f = rule.named["from"];
+        arma::mat value_from;
+        if ((kind_of(f) == "name") && (f["name"].as_string() == "previous"))
+          from = "previous";
+        else if (this->compile_time_matrix(f, value_from) && (value_from.n_elem == 1) && (value_from[0] == 1.0))
+          from = "1";
+        else
+          this->error(f, how + ": from = previous (the default: the search starts at the last target's k, down while the floor holds, "
+                             "else up) or from = 1 (at k = 1 at every target, as the paper's pilot).");
+      }
+      ess.push_back(RecipeValue(from), "from");
+      entry.push_back(ess, "k_ess");
+    }
+    else if (arguments.has("k"))
     {
       arma::mat value_k;
       if (!this->compile_time_matrix(arguments.named["k"], value_k) || (value_k.n_elem == 0))
@@ -16799,6 +16867,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         }
       }
     }
+    if (k_by_ess && !declaration.gaussian)
+      this->error(arguments.named["k"], who + ": k = ess(…) draws the inactive directions from " + prior_variable +
+                                       "'s prior given the active ones, so " + prior_variable + " needs a Gaussian prior (mvnorm or norm) known when compiling.");
     this->section_subspaces[name] = declaration;
     return entry;
   }
@@ -17740,9 +17811,22 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           this->error(value, "transformation = reproject(T, s): the reprojection of the points T of integrate theta with is(…, as = T) "
                              "to the subspace s (the only transformation for now).");
         Arguments args = this->split_arguments(value);
-        this->allow_only(value, args, {}, 2);
+        this->allow_only(value, args, {"order"}, 2);
         if ((args.positional.size() != 2) || (kind_of(args.positional[0]) != "name") || (kind_of(args.positional[1]) != "name"))
           this->error(value, "transformation = reproject(T, s): T the points variable, s a subspace of the algorithm.");
+        // (AS10) order = before_weighting (the default: the SMC paper's
+        // order, the reprojection on the previous target's particles before
+        // the new weights, which use the new points) or after_weighting
+        std::string order = "before_weighting";
+        if (args.has("order"))
+        {
+          const RecipeValue &o = args.named["order"];
+          if ((kind_of(o) != "name") || ((o["name"].as_string() != "before_weighting") && (o["name"].as_string() != "after_weighting")))
+            this->error(o, "transformation = reproject(T, s, order = before_weighting | after_weighting): before_weighting (the default, the SMC "
+                           "paper's order: the particles reprojected before the new target's weights, which then use the new points) or "
+                           "after_weighting (the weights first, then the reprojection).");
+          order = o["name"].as_string();
+        }
         const std::string T = args.positional[0]["name"].as_string();
         const std::string sub = args.positional[1]["name"].as_string();
         if (!this->section_subspaces.count(sub))
@@ -17756,6 +17840,7 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         item.push_back(RecipeValue("reproject"), "type");
         item.push_back(RecipeValue(T), "variable");
         item.push_back(RecipeValue(sub), "subspace");
+        item.push_back(RecipeValue(order), "order");
         transformations.push_back(item);
       }
       else if (target == "proposal")

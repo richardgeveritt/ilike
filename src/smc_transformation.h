@@ -31,6 +31,11 @@ public:
   // from the proposal, before the first reweighting (they are at the first
   // target, whatever the sequence variable in their parameters says)
   virtual void transform(SMCOutput* current_state, arma::colvec &log_weight_increments, bool initial)=0;
+
+  // (AS10) true: after the initial particles, run between the choice of the
+  // next target and its weights (SMCMCMCMove::transform_before_weighting),
+  // not at the start of the move stage
+  virtual bool before_weighting() const { return false; }
 };
 
 }

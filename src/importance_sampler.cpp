@@ -1,3 +1,5 @@
+#include "annealed_likelihood_estimator_output.h"
+#include "annealed_likelihood_estimator.h"
 #include "importance_sampler.h"
 #include "vector_factor_variables.h"
 #include "smc_worker.h"
@@ -893,6 +895,97 @@ namespace ilike
       Particle point(at, this->factors.get(), NULL, NULL);
       point.evaluate_smcfixed_part_of_likelihoods(this->index.get());
       values[i] = point.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+      const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
+      if (factor_variables == NULL)
+        Rcpp::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
+      gradients[i] = factor_variables->direct_get_gradients_of_log_at(this->index.get(), std::vector<std::string>{this->points_target}, point.parameters)[0];
+    }
+  }
+
+  void ImportanceSampler::point_values(const Parameters &x, arma::colvec &values)
+  {
+    const arma::mat* P = x.find_vector(this->points_variable);
+    if (P == NULL)
+      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+    const arma::uword n = P->n_rows;
+    values.set_size(n);
+    for (arma::uword i = 0; i < n; ++i)
+    {
+      Parameters at = x;
+      at.overwrite_variable(this->points_target, arma::mat(P->row(i).t()));
+      at.merge_with_fixed(this->sequencer.schedule_parameters);
+      Particle point(at, this->factors.get(), NULL, NULL);
+      point.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+      values[i] = point.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+    }
+  }
+
+  bool ImportanceSampler::cached_point_values(const Particle &outer, arma::colvec &values) const
+  {
+    const VectorFactorVariables* outer_variables = dynamic_cast<const VectorFactorVariables*>(outer.factor_variables.get());
+    if ((outer_variables == NULL) || (this->index == NULL))
+      return false;
+    // this factor's output in the outer particle (matched by its points variable)
+    const SMCOutput* mine = NULL;
+    for (size_t i = 0; (i < outer_variables->number_of_outputs()) && (mine == NULL); ++i)
+      if (const SMCOutput* output = dynamic_cast<const SMCOutput*>(outer_variables->get_output(i)))
+        if (const ImportanceSampler* sampler = dynamic_cast<const ImportanceSampler*>(output->get_likelihood_estimator()))
+          if (sampler->has_points_variable() && (sampler->get_points_variable() == this->points_variable))
+            mine = output;
+    if ((mine == NULL) || (mine->number_of_smc_iterations() == 0))
+      return false;
+    const Particles &points = mine->back();
+    const arma::mat* P = outer.parameters.find_vector(this->points_variable);
+    if (points.is_flat() || (P == NULL) || (points.size() != P->n_rows))
+      return false;
+    values.set_size(points.size());
+    for (size_t n = 0; n < points.size(); ++n)
+    {
+      const Particle &point = points[n]->back();
+      const VectorFactorVariables* inner = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
+      if (inner == NULL)
+        return false;
+      // (the cached point must be row n of the particle's points: e.g. not
+      // for particles just drawn, whose factor was evaluated by its own draws)
+      const arma::mat* cached = point.parameters.find_vector(this->points_target);
+      if ((cached == NULL) || (cached->n_elem != P->n_cols) || !arma::approx_equal(arma::vectorise(*cached), arma::vectorise(P->row(n)), "absdiff", 0.0))
+        return false;
+      double value = 0.0;
+      for (auto i = this->index->begin(); i != this->index->end(); ++i)
+      {
+        const LikelihoodEstimatorOutput* output = inner->get_output(*i);
+        if (output == NULL)
+          continue;
+        // an annealed factor: its inner value is log l at power 1 (unless its
+        // power is a constant, or it may skip its evaluation at power 0)
+        if (const AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<const AnnealedLikelihoodEstimatorOutput*>(output))
+        {
+          const AnnealedLikelihoodEstimator* estimator = dynamic_cast<const AnnealedLikelihoodEstimator*>(annealed->get_likelihood_estimator());
+          if ((estimator == NULL) || estimator->skips_at_zero() || (annealed->get_inner_output() == NULL))
+            return false;
+          value += estimator->uses_constant_power() ? output->log_likelihood : annealed->get_inner_output()->log_likelihood;
+        }
+        else
+          value += output->log_likelihood;
+      }
+      values[n] = value;
+    }
+    return true;
+  }
+
+  void ImportanceSampler::point_gradients(const Parameters &x, std::vector<arma::mat> &gradients)
+  {
+    const arma::mat* P = x.find_vector(this->points_variable);
+    if (P == NULL)
+      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+    const arma::uword n = P->n_rows;
+    gradients.assign(n, arma::mat());
+    for (arma::uword i = 0; i < n; ++i)
+    {
+      Parameters at = x;
+      at.overwrite_variable(this->points_target, arma::mat(P->row(i).t()));
+      at.merge_with_fixed(this->sequencer.schedule_parameters);
+      Particle point(at, this->factors.get(), NULL, NULL);
       const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
       if (factor_variables == NULL)
         Rcpp::stop("integrate … with is(…, as = …): the gradient is not available for this model.");

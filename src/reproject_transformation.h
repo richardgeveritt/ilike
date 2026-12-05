@@ -38,9 +38,20 @@ public:
                           const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for_in,
                           RandomNumberGenerator* rng_in,
                           size_t* seed_in,
-                          const std::string &annealing_variable_in);
+                          const std::string &annealing_variable_in,
+                          bool before_weighting_in = true);
 
   void transform(SMCOutput* current_state, arma::colvec &log_weight_increments, bool initial);
+
+  // (AS10) the SMC paper's order: the reprojection on the previous target's
+  // particles, called once the next target is chosen and before its weights,
+  // with the schedule set back to the previous target (so the particles'
+  // points are weighted at its power, and the remade particles evaluated at
+  // it). The particles' weights are the previous target's (before this step's
+  // increment), and k = ess(…) weighs its draws at the power of the target
+  // just chosen (chosen_schedule).
+  bool before_weighting() const { return this->before; }
+  void transform_before_weighting(SMCOutput* current_state, const Parameters &chosen_schedule);
 
 private:
 
@@ -53,6 +64,10 @@ private:
   RandomNumberGenerator* rng;
   size_t* seed;
   std::string annealing_variable;
+  bool before = true;
+  // (AS10) set during transform_before_weighting
+  bool previous_weights = false;
+  double ess_power = arma::datum::nan;
 };
 
 }

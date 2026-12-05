@@ -349,6 +349,16 @@ load_smc_output = function(results_directory,
       stop("load_smc_output: none of the requested targets is in the output.")
   }
 
+  # (AS9) the subspaces whose k is recorded at any of these targets: every
+  # target gets their columns (NA where not recorded), so the targets bind
+  all_subspace_names = unique(unlist(lapply(which.targets, function(k) {
+    group = h5f[[paste0("iteration/", target_indices[k])]]
+    if ("subspace_names" %in% names(group))
+      strsplit(as.character(group[["subspace_names"]]$read()[1]), ",")[[1]]
+    else
+      character(0)
+  })))
+
   for (k in which.targets)
   {
     #split = strsplit(all_dirs[k],"/")[[1]]
@@ -461,6 +471,25 @@ load_smc_output = function(results_directory,
       index$ISESS = ess_val
       if (!is.null(schedule_parameters))
         index$TargetParameters = as.character(schedule_parameters[1])
+      # (dev/algorithms/active-subspaces.md AS9) each subspace's k at this
+      # target, and the median ESS fraction of k = ess(…) at it (NA for the
+      # other rules): columns SubspaceK_<name> and SubspaceESS_<name>
+      for (name in all_subspace_names)
+      {
+        index[[paste0("SubspaceK_", name)]] = NA_real_
+        index[[paste0("SubspaceESS_", name)]] = NA_real_
+      }
+      if ("subspace_names" %in% names(h5f[[iter_grp_path]]))
+      {
+        subspace_names = strsplit(as.character(h5f[[iter_grp_path]][["subspace_names"]]$read()[1]), ",")[[1]]
+        subspace_k = as.numeric(h5f[[iter_grp_path]][["subspace_dimensions"]]$read())
+        subspace_ess = as.numeric(h5f[[iter_grp_path]][["subspace_median_ess"]]$read())
+        for (j in seq_along(subspace_names))
+        {
+          index[[paste0("SubspaceK_", subspace_names[j])]] = subspace_k[j]
+          index[[paste0("SubspaceESS_", subspace_names[j])]] = subspace_ess[j]
+        }
+      }
       index$Iteration = point_iteration
       index$Particle = point_chain
       if (!as.enk)

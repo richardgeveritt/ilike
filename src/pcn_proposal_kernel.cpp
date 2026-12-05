@@ -43,6 +43,32 @@ arma::colvec PCNProposalKernel::mean_at(const Parameters &current) const
   return this->mean + this->gain*current.get_colvec(this->conditioning_variable);
 }
 
+void PCNProposalKernel::set_subspace(std::shared_ptr<SubspaceBasis> basis_in)
+{
+  if (!basis_in->has_gaussian_prior())
+    Rcpp::stop("subspace " + basis_in->get_name() + ": pcn and prior on a block need " + basis_in->get_variable() +
+               "'s prior to be a Gaussian known when compiling.");
+  this->on_subspace = basis_in;
+  this->variable = basis_in->get_variable();
+}
+
+// (AS8) theta (a vector, or a points variable's rows) with each row's
+// inactive part drawn by pCN from the prior given the row's active part
+static arma::mat subspace_step(RandomNumberGenerator &rng, const SubspaceBasis &basis, const arma::mat &current, double rho)
+{
+  if (!basis.is_estimated())
+    Rcpp::stop("subspace " + basis.get_name() + ": a move on the subspace ran before the subspace was estimated "
+               "(moves on a subspace are for the moves of an SMC algorithm).");
+  if (basis.points() > 0)
+  {
+    arma::mat out(arma::size(current));
+    for (arma::uword n = 0; n < current.n_rows; ++n)
+      out.row(n) = basis.conditional_draw(rng, current.row(n).t(), rho).t();
+    return out;
+  }
+  return arma::reshape(arma::mat(basis.conditional_draw(rng, arma::vectorise(current), rho)), current.n_rows, current.n_cols);
+}
+
 PCNProposalKernel::PCNProposalKernel(const PCNProposalKernel &another)
 :ProposalKernel(another)
 {
@@ -77,11 +103,28 @@ void PCNProposalKernel::make_copy(const PCNProposalKernel &another)
   this->lower_chol = another.lower_chol;
   this->inverse_step_cov = another.inverse_step_cov;
   this->log_det_step_cov = another.log_det_step_cov;
+  this->on_subspace = another.on_subspace;
 }
 
 double PCNProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                                          const Particle &old_particle) const
 {
+  // (AS8) on a subspace's inactive block the kernel is reversible for theta's
+  // prior given the active coordinates, which it leaves alone, so
+  // q(old | new) / q(new | old) = p(old) / p(new): the prior's log density at
+  // the proposed point serves as log q (it cancels the prior's ratio exactly)
+  if (this->on_subspace)
+  {
+    const arma::mat &x = proposed_particle.parameters[this->variable];
+    if (this->on_subspace->points() > 0)
+    {
+      double total = 0.0;
+      for (arma::uword n = 0; n < x.n_rows; ++n)
+        total += this->on_subspace->prior_log_density(x.row(n).t());
+      return total;
+    }
+    return this->on_subspace->prior_log_density(arma::vectorise(x));
+  }
   // log q(proposed | old) = log N(proposed; m + rho (old - m), (1 - rho^2) cov)
   const Parameters &old_transformed = old_particle.get_transformed_parameters(this);
   arma::colvec x = proposed_particle.get_transformed_parameters(this).get_colvec(this->variable);
@@ -114,6 +157,12 @@ static arma::colvec pcn_step(RandomNumberGenerator &rng, const Parameters &curre
 Parameters PCNProposalKernel::simulate(RandomNumberGenerator &rng,
                                                              const Particle &particle) const
 {
+  if (this->on_subspace)
+  {
+    Parameters output;
+    output[this->variable] = subspace_step(rng, *this->on_subspace, particle.parameters[this->variable], this->rho);
+    return output;
+  }
   const Parameters &current = particle.get_transformed_parameters(this);
   arma::colvec x = pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho);
   Parameters output;
@@ -126,6 +175,12 @@ void PCNProposalKernel::simulate_into(RandomNumberGenerator &rng,
                                       const Particle &particle,
                                       ProposalTarget &target) const
 {
+  if (this->on_subspace)
+  {
+    const arma::mat &current = particle.parameters[this->variable];
+    target.write(this->variable, arma::vectorise(subspace_step(rng, *this->on_subspace, current, this->rho)), particle.parameters);
+    return;
+  }
   const Parameters &current = particle.get_transformed_parameters(this);
   target.write(this->variable, pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho), current);
 }

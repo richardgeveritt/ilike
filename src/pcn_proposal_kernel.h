@@ -7,6 +7,8 @@ using namespace Rcpp;
 #include <string>
 #include <vector>
 #include "proposal_kernel.h"
+#include "subspace_basis.h"
+#include <memory>
 #include "particle.h"
 #include "distributions.h"
 #include "ilike_header.h"
@@ -51,6 +53,12 @@ public:
   void set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in,
                     const std::string &conditioning_variable_in = "", const arma::mat &gain_in = arma::mat());
 
+  // (AS8) the inactive block of a subspace, on theta's own scale: theta's
+  // prior given its active coordinates (Matheron's rule, the basis's
+  // conditional_draw), O(dk) per draw beyond a draw from the prior; for a
+  // points variable, each row given the common active part
+  void set_subspace(std::shared_ptr<SubspaceBasis> basis_in);
+
 protected:
 
   double specific_evaluate_kernel(const Particle &proposed_particle,
@@ -86,6 +94,7 @@ protected:
   arma::mat lower_chol;        // L, cov = L L^T
   arma::mat inverse_step_cov;  // ((1 - rho^2) cov)^-1
   double log_det_step_cov;     // log det((1 - rho^2) cov)
+  std::shared_ptr<SubspaceBasis> on_subspace;   // (AS8) the inactive block of this subspace
 };
 
 }

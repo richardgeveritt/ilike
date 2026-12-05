@@ -1010,6 +1010,17 @@ void SMCOutput::write_to_file(const std::string &dir_name,
                            static_cast<int>(this->all_particles[deque_index].resampled_flag));
       h5_write_scalar_double(iter_grp, "ess",
                               this->all_particles[deque_index].ess);
+      // (AS9) each subspace's k at this target (and the ESS rule's median ESS)
+      if (!this->all_particles[deque_index].subspace_names.empty())
+      {
+        const Particles &g = this->all_particles[deque_index];
+        std::string joined;
+        for (size_t j = 0; j < g.subspace_names.size(); ++j)
+          joined += (j ? "," : "") + g.subspace_names[j];
+        h5_write_string(iter_grp, "subspace_names", joined);
+        h5_write_vec(iter_grp, "subspace_dimensions", arma::colvec(g.subspace_dimensions));
+        h5_write_vec(iter_grp, "subspace_median_ess", arma::colvec(g.subspace_median_ess));
+      }
       
       // schedule_parameters as a string
       {
