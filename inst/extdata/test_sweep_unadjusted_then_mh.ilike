@@ -1,0 +1,14 @@
+// Converted by convert_ilike_file() from test_sweep_unadjusted_then_mh.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = unadjusted(langevin(theta, 1, 0.5))
+  move m2 = independent_mh(norm(theta, 1, 0.7071068))
+  termination = iterations(10000)
+}
+
+cpp {
+// Not allowed: an unadjusted Langevin move, then a Metropolis-Hastings move on
+// the same parameter using the same factors. The unadjusted move does not
+// evaluate factors, so the MH move's acceptance ratio would read unevaluated
+// values; make_mcmc stops with an error.
+}

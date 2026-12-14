@@ -1,0 +1,19 @@
+// Converted by convert_ilike_file() from test_m_proposal_proposal_parameters.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(cpp::simulate_m_proposal)
+  termination = iterations(10000)
+}
+
+cpp {
+// Metropolis proposal using a proposal parameter "sd", given through
+// algorithm_parameter_list (use with test_gaussian_posterior.ilike).
+
+Parameters simulate_m_proposal(RandomNumberGenerator &rng,
+                               const Parameters &parameters,
+                               const Parameters &proposal_parameters) {
+  arma::colvec theta(1, 1);
+  theta[0] = rnorm(rng, parameters["theta"][0], proposal_parameters["sd"][0]);
+  return Parameters("theta", theta);
+}
+}

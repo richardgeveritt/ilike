@@ -1,0 +1,113 @@
+#ifndef HMMFACTORS_H
+#define HMMFACTORS_H
+
+#include <set>
+#include <RcppArmadillo.h>
+#include <memory>
+using namespace Rcpp;
+
+#include <vector>
+#include "factors.h"
+#include "parameters.h"
+
+namespace ilike
+{
+
+class ProposalKernel;
+class HMMFactorVariables;
+class LikelihoodEstimator;
+class FactorVariables;
+class Particle;
+
+class HMMFactors : public Factors
+{
+  
+public:
+  
+  HMMFactors();
+  HMMFactors(ProposalKernel* transition_kernel_in,
+             const std::vector<LikelihoodEstimator*> &likelihood_estimators_in);
+  
+  virtual ~HMMFactors();
+  
+  HMMFactors(const HMMFactors &another);
+  
+  void operator=(const HMMFactors &another);
+  Factors* duplicate() const;
+  
+  void set_data(const Index* index, size_t last_index);
+
+  // (C401) the data read by the time's row, when the model names them
+  // (Route B); otherwise the rule by the number of rows (rows_of_series)
+  void set_series(const std::vector<std::string> &series_in) { this->series = std::set<std::string>(series_in.begin(), series_in.end()); this->series_given = true; }
+
+  // (C406, dev/algorithms/conditional-smc.md (3) item 4) measurements reading
+  // the previous state, g_t(y_t | x_t, x_{t-1}): these factors are evaluated
+  // with the state variables of the particle's ancestor added under the
+  // names ilike_previous_<v>; with no previous state (the first time) their
+  // term is zero
+  void set_lagged(const std::vector<size_t> &factors_in, const std::vector<std::string> &states_in)
+  { this->lagged_factors = std::set<size_t>(factors_in.begin(), factors_in.end()); this->lagged_states = states_in; }
+  bool is_lagged(size_t factor) const { return this->lagged_factors.count(factor) > 0; }
+  bool has_lagged() const { return !this->lagged_factors.empty(); }
+  const std::set<size_t>& get_lagged_factors() const { return this->lagged_factors; }
+  Parameters with_previous(const Parameters &current, const Parameters &previous) const;
+  
+  FactorVariables* simulate_factor_variables(const Parameters &simulated_parameters) const;
+  FactorVariables* subsample_simulate_factor_variables(const Parameters &simulated_parameters) const;
+  
+  double log_maximum(const Index* index, const Parameters &parameters) const;
+  void setup();
+  void setup(const Parameters &conditioned_on_parameters);
+  
+  Data* get_current_data();
+  // (CS2) the transition model (NULL if none)
+  const ProposalKernel* get_transition_kernel() const { return this->transition_kernel.get(); }
+  // (C375) its data-model and prior estimators
+  const LikelihoodEstimator* get_likelihood_estimator(size_t i) const { return this->likelihood_estimators[i].get(); }
+  
+  //std::shared_ptr<Data> get
+  
+protected:
+  
+  void specific_change_data(Data* new_data);
+  
+  friend HMMFactorVariables;
+public:
+  // G5 (dev/plan.md 2.6b): the data-model estimators; the transition kernel
+  // is only read
+  void set_outputs_written(bool written);
+  bool supports_parallel_chunks() const;
+  bool supports_parallel_copies() const;
+  void redirect_random_numbers(RandomNumberGenerator* rng_in,
+                               size_t* seed_in);
+protected:
+  // stored here
+  std::unique_ptr<ProposalKernel> transition_kernel;
+  
+  // A flag to determine if the terms are deemed to be "smcfixed" (will not be reevaluated when finding the next target in adaptive SMC).
+  bool smcfixed_flag;
+  
+  // stored here
+  //std::vector<Data> data_time_slices;
+  
+  // pointers to llhd estimators
+  // stored here
+  // owned (dev/plan.md 3.5, CH3)
+  std::vector<std::unique_ptr<LikelihoodEstimator>> likelihood_estimators;
+  
+  // stored here
+  // data temporarily used in a likelihood estimator
+  std::vector< std::shared_ptr<Data> > likelihood_estimator_temp_data;
+
+  std::set<std::string> series;
+  bool series_given = false;
+  std::set<size_t> lagged_factors;        // (C406)
+  std::vector<std::string> lagged_states; // (C406)
+  
+  void make_copy(const HMMFactors &another);
+  
+};
+}
+
+#endif

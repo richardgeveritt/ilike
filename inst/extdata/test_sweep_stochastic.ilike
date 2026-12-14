@@ -1,0 +1,9 @@
+// Converted by convert_ilike_file() from test_sweep_stochastic.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  move m2 = metropolis_hastings(langevin(theta, 1, 1))
+  weights = [0.3, 0.7]
+  termination = iterations(10000)
+}
+

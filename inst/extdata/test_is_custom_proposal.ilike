@@ -1,0 +1,18 @@
+// Converted by convert_ilike_file() from test_is_custom_proposal.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  proposal = density(simulate = cpp::simulate_proposal, log = cpp::evaluate_log_prop)
+}
+
+cpp {
+double proposal_mean = 1.0;
+double proposal_sd = 1.0;
+
+Parameters simulate_proposal(RandomNumberGenerator &rng) {
+  return Parameters("theta", rnorm(rng, proposal_mean, proposal_sd));
+}
+
+double evaluate_log_prop(const Parameters &params) {
+  return dnorm(params["theta"][0], proposal_mean, proposal_sd);
+}
+}

@@ -1,0 +1,3 @@
+/***unadjusted_proposal,ilike::langevin(theta,1,0.5)***/
+
+/***mcmc_termination,ilike::iterations(10000)***/

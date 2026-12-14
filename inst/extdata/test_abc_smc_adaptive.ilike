@@ -1,0 +1,14 @@
+// Converted by convert_ilike_file() from test_abc_smc_adaptive.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  termination = iterations(5)
+  sequence = parameter(epsilon, [Inf, 0.5])
+  target = cess(0.9)
+}
+
+cpp {
+// ABC-SMC from an infinite tolerance (the prior) to 0.5, each tolerance chosen
+// to keep the conditional ESS at 0.9 of the particles (use with an sbi model
+// whose tolerance variable is epsilon).
+}

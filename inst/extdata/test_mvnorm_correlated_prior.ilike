@@ -1,0 +1,34 @@
+// Converted by convert_ilike_file() from test_mvnorm_correlated_prior.ilike (old format). The C++ code is unchanged.
+
+constants {
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
+  constant p2   // the old format's run-time constant p2 (by name, or by position in an unnamed model_parameter_list)
+}
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  theta ~ mvnorm(p1, p2)
+  factor f2 = cpp::evaluate_likelihood
+}
+
+cpp {
+// Correlated built-in prior theta ~ MVN(p1, p2) on a 2-D parameter, one
+// observation x = (1, 1) with likelihood N(theta, I). With IS (the prior is the
+// proposal) the posterior is MVN(P^-1 (p2^-1 p1 + x), P^-1), P = p2^-1 + I.
+
+Data set_data() {
+  arma::colvec x(2);
+  x(0) = 1.0;
+  x(1) = 1.0;
+  return Data("x", x);
+}
+
+double evaluate_likelihood(const Parameters &params, const Data &data) {
+  arma::colvec theta = params["theta"];
+  arma::colvec x = data["x"];
+  return dnorm(x[0], theta[0], 1.0) + dnorm(x[1], theta[1], 1.0);
+}
+}

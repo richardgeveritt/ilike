@@ -1,0 +1,15 @@
+// Converted by convert_ilike_file() from test_m_proposal_mvunif_rw_2d.ilike (old format). The C++ code is unchanged.
+
+constants {
+  constant p3   // the old format's run-time constant p3 (by name, or by position in an unnamed model_parameter_list)
+}
+
+algorithm main {
+  move m1 = metropolis(mvunif_rw(theta, p3))
+  termination = iterations(10000)
+}
+
+cpp {
+// Metropolis uniform random walk with half-widths p3 on a 2-D parameter
+// (use with test_gaussian_posterior_vector.ilike).
+}

@@ -1,0 +1,47 @@
+#ifndef DIRECTGRADIENTESTIMATOR_H
+#define DIRECTGRADIENTESTIMATOR_H
+
+#include <RcppArmadillo.h>
+using namespace Rcpp;
+
+#include <vector>
+#include "gradient_estimator.h"
+#include "particle.h"
+
+namespace ilike
+{
+
+class GradientEstimatorOutput;
+
+class DirectGradientEstimator : public GradientEstimator
+{
+  
+public:
+  
+  DirectGradientEstimator();
+  
+  virtual ~DirectGradientEstimator();
+  
+  DirectGradientEstimator(const DirectGradientEstimator &another);
+  
+  void operator=(const DirectGradientEstimator &another);
+  GradientEstimator* duplicate() const;
+  
+  GradientEstimatorOutput* initialise();
+
+  arma::mat get_gradient_of_log(const std::string &variable,
+                                const Index* index,
+                                const Particle &particle) const;
+
+  arma::mat subsample_get_gradient_of_log(const std::string &variable,
+                                          const Index* index,
+                                          const Particle &particle) const;
+
+protected:
+  
+  void make_copy(const DirectGradientEstimator &another);
+  
+};
+}
+
+#endif

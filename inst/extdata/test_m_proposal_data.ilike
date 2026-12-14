@@ -1,0 +1,19 @@
+// Converted by convert_ilike_file() from test_m_proposal_data.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(cpp::simulate_m_proposal)
+  termination = iterations(10000)
+}
+
+cpp {
+// Metropolis proposal using the data (the observation x = 1 as the random
+// walk standard deviation; use with test_gaussian_posterior.ilike).
+
+Parameters simulate_m_proposal(RandomNumberGenerator &rng,
+                               const Parameters &parameters,
+                               const Data &data) {
+  arma::colvec theta(1, 1);
+  theta[0] = rnorm(rng, parameters["theta"][0], data["x"][0]);
+  return Parameters("theta", theta);
+}
+}

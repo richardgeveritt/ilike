@@ -1,0 +1,12 @@
+// Converted by convert_ilike_file() from test_gibbs_mh_proposal_langevin.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta1, 1), factors = [f1, f2])
+  move m2 = metropolis_hastings(langevin(theta2, 1, 1), factors = [f3, f4])
+  termination = iterations(10000)
+}
+
+cpp {
+// As test_gibbs_m_proposal.ilike, but theta2 is updated by a Langevin
+// Metropolis-Hastings move whose gradient uses only its own factors (3, 4).
+}

@@ -1,0 +1,9 @@
+// Converted by convert_ilike_file() from test_enkf_sqrt.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  shifter = sqrt()
+}
+
+cpp {
+// Square-root ensemble shifter (deterministic update of the deviations).
+}

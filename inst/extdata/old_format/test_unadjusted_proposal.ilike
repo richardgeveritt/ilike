@@ -1,0 +1,17 @@
+// Unadjusted Langevin proposal with step size h = proposal_sd^2 = 0.5, for the
+// posterior N(1, 1/2) (whose log density has gradient -2 (theta - 1)).
+double proposal_sd = sqrt(0.5);
+
+/***simulate_unadjusted_proposal***/
+Parameters simulate_langevin_proposal(RandomNumberGenerator &rng,
+                                      const Parameters &parameters) {
+  arma::colvec theta(1, 1);
+  theta[0] = rnorm(rng,
+                   parameters["theta"][0] + (proposal_sd * proposal_sd / 2.0) *
+                                                (-2.0) *
+                                                (parameters["theta"][0] - 1.0),
+                   sqrt(proposal_sd * proposal_sd));
+  return Parameters("theta", theta);
+}
+
+/***mcmc_termination,ilike::iterations(10000)***/

@@ -1,0 +1,25 @@
+// The BYM2 model of areal counts (Riebler et al. 2016): x = s (sqrt(1 - phi) v + sqrt(phi) u*), with v iid N(0, 1)
+// and u* the scaled Besag field on the graph of adjacent areas E (one row per pair). s is the sd of the total effect,
+// phi the share of its variance that is spatially structured. bym2 adds the variable x_structured (u*), and
+// integrate [mu, x] with laplace() integrates mu, x and x_structured together. Run INLA(recipe, initial_values =
+// list(s = 0.7, phi = 0.5), theta_derivatives = "differences"), or MCMC with the section below. R-INLA's default
+// prior for phi, the PC prior with P(phi < 0.5) = 2/3, is phi ~ pc_bym2_phi(E, 9).
+data {
+  E = [[1, 2], [2, 3], [4, 5], [5, 6], [7, 8], [8, 9], [1, 4], [2, 5], [3, 6], [4, 7], [5, 8], [6, 9]]
+  y = [12, 9, 15, 7, 10, 14, 5, 8, 11]
+  off = [10.2, 8.7, 11.5, 9.1, 9.8, 10.4, 7.9, 9.3, 10.0]
+}
+model {
+  s ~ gamma(2, 2)
+  phi ~ beta(1, 1)
+  mu ~ norm(0, 2)
+  x ~ bym2(E, s, phi, 9, constraint = exact)
+  for (i in 1:9) y[i] ~ pois(off[i] * exp(mu + x[i]))
+  integrate [mu, x] with laplace()
+}
+algorithm mcmc {
+  move = metropolis(norm_rw(s, 0.2))
+  move = metropolis(norm_rw(phi, 0.2))
+  move = sample_path([mu, x])
+  termination = iterations(3000)
+}

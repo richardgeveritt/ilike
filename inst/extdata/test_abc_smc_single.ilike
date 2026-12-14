@@ -1,0 +1,16 @@
+// Converted by convert_ilike_file() from test_abc_smc_single.ilike (old format). The C++ code is unchanged.
+
+constants {
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
+}
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  termination = iterations(5)
+  sequence = parameter(epsilon, p1)
+}
+
+cpp {
+// ABC-SMC with the tolerance set by the SMC sequence to a single value p1
+// (use with an sbi model whose tolerance variable is epsilon).
+}

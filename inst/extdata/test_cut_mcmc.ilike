@@ -1,0 +1,37 @@
+// Converted by convert_ilike_file() from test_cut_mcmc.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(phi, 1), factors = [f1, f2], cut_factors = [f4])
+  move m2 = metropolis_hastings(cpp::simulate_theta_full_conditional, log = cpp::evaluate_theta_full_conditional, factors = [f3, f4])
+  termination = iterations(10000)
+}
+
+cpp {
+// MCMC for test_cut_model.ilike targeting the cut distribution.
+//
+// phi move: random walk whose acceptance ratio uses only p(phi) and p(z | phi)
+// (factors 1, 2). p(y | theta, phi) (factor 4) depends on phi but is cut:
+// ignored in the ratio and re-evaluated after acceptance. p(theta) (factor 3)
+// cancels.
+//
+// theta move: draws theta from its full conditional p(theta | y, phi) =
+// N((y - phi)/2, 1/2), with factors 3 and 4 in the acceptance ratio (always
+// accepted). Because theta is drawn exactly from p(theta | y, phi), the chain
+// targets the cut distribution exactly (Plummer 2015, section 2).
+
+// y is hard-coded here because this proposal type has no access to the data.
+// (Global variables must come before the first block.)
+double cut_test_y = 3.0;
+
+Parameters simulate_theta_full_conditional(RandomNumberGenerator &rng,
+                                           const Parameters &parameters) {
+  double mean = (cut_test_y - parameters["phi"][0]) / 2.0;
+  return Parameters("theta", rnorm(rng, mean, sqrt(0.5)));
+}
+
+double evaluate_theta_full_conditional(const Parameters &proposed_parameters,
+                                       const Parameters &parameters) {
+  double mean = (cut_test_y - parameters["phi"][0]) / 2.0;
+  return dnorm(proposed_parameters["theta"][0], mean, sqrt(0.5));
+}
+}

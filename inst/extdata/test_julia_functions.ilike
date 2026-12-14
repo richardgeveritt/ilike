@@ -1,0 +1,19 @@
+// Converted by convert_ilike_file() from test_julia_functions.ilike (old format). The C++ code is unchanged.
+
+import "test_julia_functions.jl" as jl
+
+data {
+  y = jl::my_ones(3L)
+}
+
+model {
+  prior f1 = jl::my_dlnorm(parameters$tau,0,1,TRUE)
+  factor f2 = jl::my_log_llhd(parameters$tau,data$y)
+}
+
+cpp {
+// Julia functions (in test_julia_functions.jl, sourced because it has the
+// same base name): the data, the prior (header in the documented
+// parameters.tau form) and the likelihood (parameters$tau form). Prior
+// logN(0, 1) on tau, observations y = (1, 1, 1) each N(tau, 1).
+}

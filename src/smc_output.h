@@ -1,0 +1,267 @@
+#ifndef SMCOUTPUT_H
+#define SMCOUTPUT_H
+
+#include <RcppArmadillo.h>
+using namespace Rcpp;
+
+#include <deque>
+#include <chrono>
+
+#include "likelihood_estimator_output.h"
+#include "particles.h"
+#include "sequencer.h"
+
+namespace ilike
+{
+
+class SMC;
+class ImportanceSampler;
+class SMCMCMCMove;
+class SMCMarginal;
+class SMCGeneric;
+class ParticleFilter;
+
+class SMCOutput : public LikelihoodEstimatorOutput
+{
+  
+public:
+
+  // (dev/algorithms/conditional-smc.md CS2, CS4) one path through the run's
+  // stored generations (the first to the last; all must be kept), as the
+  // chosen particle's index at each generation: the last generation's drawn
+  // by its weights, then each earlier one either its ancestor (ancestral) or
+  // drawn by its weight times the algorithm's backward density to the
+  // chosen particle (backward sampling, Godsill, Doucet & West 2004). Works
+  // on rich and on compacted runs (a compacted run's points are rebuilt,
+  // with `conditioned` (the caller's parameters, as the algorithm saw them)
+  // for the backward density).
+  std::vector<size_t> select_path(RandomNumberGenerator &rng, bool backward, const Parameters &conditioned) const;
+  // the algorithm's own variables of particle i at stored generation g (a
+  // rich particle's parameters; a compacted point's variables, as columns)
+  Parameters stored_point(size_t g, size_t i) const;
+  // a variable along a path (one row per generation, the variable's elements in a row)
+  arma::mat path_matrix(const std::vector<size_t> &chosen, const std::string &variable, const std::string &who) const;
+  // a stored generation's (unnormalised) log weights
+  const arma::colvec& stored_log_weights(size_t g) const
+  {
+    return this->compacted ? this->compact_generations[g].unnormalised_log_weights : this->all_particles[g].unnormalised_log_weights;
+  }
+  size_t number_of_stored_generations() const { return this->compacted ? this->compact_generations.size() : this->all_particles.size(); }
+  
+  SMCOutput();
+  virtual ~SMCOutput();
+  
+  SMCOutput(SMC* estimator_in,
+            size_t lag_in,
+            size_t lag_proposed_in,
+            const std::string &results_name_in);
+  
+  SMCOutput(const SMCOutput &another);
+  void operator=(const SMCOutput &another);
+  LikelihoodEstimatorOutput* duplicate() const;
+  SMCOutput* smc_duplicate() const;
+  
+  // Additional functions compared to some other LikelihoodEstimators, since we often run SMC without it simply being to estimate a likelihood.
+  void simulate();
+  void evaluate_smcfixed_part();
+  void evaluate_smcadaptive_part_given_smcfixed();
+  
+  void simulate(const Parameters &parameters);
+
+  // (dev/plan.md 3.21) a run deferred to evaluation (when the estimator
+  // defers it), and evaluated with early stopping
+  bool simulation_pending() const { return this->pending; }
+  void simulate_when_needed(const Parameters &parameters);
+  double evaluate_with_threshold(const Parameters &parameters, double threshold, bool &below);
+  void advance_at_caller_target(const Parameters &parameters);
+  // (dev/plan.md 3.21 (c2)) the latest generation's log likelihood, replaced
+  // (its entry was made when it was made: one entry per generation)
+  void set_latest_llhd(double llhd_in);
+  // (dev/plan.md 3.21 (c2)) an inner SMC following the caller's target: TRUE
+  // once its run from the start has been made (later evaluations are trials
+  // at the caller's candidate targets), and its log likelihood at the last
+  // target it was advanced to
+  bool caught_up = false;
+  double committed_log_likelihood = 0.0;
+  size_t followed_steps = 0; // (a particle filter following data tempering, c2': the observations committed)
+  // (C434) a following particle filter: whether its latest generation has
+  // been weighted by an observation since it was propagated (by the trial at
+  // the caller's target, or by a commit that was the last); if not, the
+  // generation before it is the most recent weighted one
+  bool latest_generation_weighted = false;
+  void evaluate_smcfixed_part(const Parameters &parameters);
+  void evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters);
+  int adaptive_summary_size() const;
+  void adaptive_summary(double *values) const;
+  double smcadaptive_from_summary(const double *values,
+                                  const Parameters &parameters) const;
+  bool repoint_estimator(LikelihoodEstimator* estimator_in);
+  
+  void subsample_simulate();
+  void subsample_evaluate_smcfixed_part();
+  void subsample_evaluate_smcadaptive_part_given_smcfixed();
+  
+  void subsample_simulate(const Parameters &parameters);
+  void subsample_evaluate_smcfixed_part(const Parameters &parameters);
+  void subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters);
+  
+  Particles back() const;
+  Particles& back();
+  
+  std::deque<Particles>::iterator end();
+  std::deque<Particles>::const_iterator end() const;
+  
+  double calculate_latest_log_normalising_constant_ratio();
+  
+  arma::mat get_gradient_of_log(const std::string &variable,
+                                const Parameters &x);
+  arma::mat subsample_get_gradient_of_log(const std::string &variable,
+                                          const Parameters &x);
+  
+  Particles* add_particles();
+  Particles* add_particles(Particles* most_recent_particles);
+  void add_proposed_particles(const Particles &latest_proposals);
+  void update_weights(const arma::colvec &latest_unnormalised_log_incremental_weights);
+  void normalise_and_resample_weights();
+  void resample();
+  void mcmc_move();
+  
+  LikelihoodEstimator* get_likelihood_estimator() const;
+  
+  size_t number_of_smc_iterations() const;
+  
+  void increment_smc_iteration();
+  size_t get_smc_iteration() const { return this->smc_iteration; } // (the steps so far, whatever is kept)
+  void decrement_smc_iteration();
+  
+  void set_time();
+  void set_llhd(double llhd_in);
+  
+  void set_time_and_reset_start();
+  
+  void print(std::ostream &os) const;
+  
+  double log_likelihood_pre_last_step;
+  
+  void close_ofstreams();
+  
+  void forget_you_were_already_written_to_file();
+  
+  void terminate();
+
+  // The divergent iterations after warm-up, and all iterations after warm-up,
+  // over the chains of the last generation (nuts; C212).
+  void count_divergences(size_t &divergent, size_t &iterations) const;
+  // (C521) the bound violations of zig_zag and bps moves, as count_divergences
+  void count_bound_violations(size_t &violations) const;
+  // (C415) whether the chains stored no point (thin above the iterations run)
+  bool stored_nothing() const;
+  
+  std::deque<double> times;
+  
+  std::deque<double> llhds;
+
+  // (dev/plan.md 3.22 U9 R3c, C307) correlated = crank_nicolson(sd) in a
+  // particle filter: u, the run's standard normals: the propagation normals
+  // (one D x N matrix per step, a column per particle slot) and one
+  // resampling normal per resampling (empty: drawn as needed); and whether a
+  // Crank-Nicolson step on them is to be made when the run starts. A
+  // proposed output gets the current output's (carry_over_from).
+  // (dev/plan.md 3.22 U9 R5) a run whose factor estimates may be negative:
+  // false otherwise; else true, with mean_sign = sum_i W_i s_i over the final
+  // particles (W their normalised weights, s the signs of their estimates),
+  // so that the evidence of the true model is estimated by exp(log_likelihood)
+  // times mean_sign
+  bool weighted_mean_sign(double &mean_sign) const;
+  // (found by terminate(), before it drops the generations that are not
+  // stored: with nothing stored, the final particles are gone by the end)
+  bool mean_sign_found = false, mean_sign_signed = false;
+  double found_mean_sign = 1.0;
+  bool compute_weighted_mean_sign(double &mean_sign) const;
+
+  std::vector<arma::mat> cn_normals;
+  std::vector<double> cn_resampling;
+  bool cn_move_pending = false;
+  bool carries_over() const;
+  void carry_over_from(const LikelihoodEstimatorOutput &previous,
+                       const Parameters &previous_parameters,
+                       const Parameters &new_parameters,
+                       const std::vector<std::string>* changed = NULL);
+  
+protected:
+
+  // Stored in ModelAndAlgorithm or in main.
+  SMC* estimator;
+  
+  std::deque<Particles> all_particles;
+
+  // The stored generations of a nested run in compact form (see
+  // SMC::compact_stored_output): once compacted, all_particles is empty and
+  // these are what is written.
+  struct CompactGeneration
+  {
+    size_t iteration;
+    arma::mat points_transposed;   // one column per point
+    arma::colvec unnormalised_log_weights;
+    arma::colvec normalised_log_weights;
+    std::vector<size_t> ancestors; // empty if the previous generation was not stored
+    std::vector<double> output_lengths;
+    double incremental_log_likelihood;
+    double ess;
+    int resampled;
+    std::string schedule_parameters;
+  };
+  std::vector<CompactGeneration> compact_generations;
+  bool compacted = false;
+  void compact();
+  void write_compact_nested(const std::string &dir_name);
+  // (AS6) the compact records of the stored generations from first on, the
+  // particles kept
+  void fill_compact_generations(size_t first, size_t last = size_t(-1), bool renormalise = false);
+  
+  std::deque<Particles> all_proposed;
+  
+  size_t lag;
+  size_t output_lag;
+  
+  size_t lag_proposed;
+  
+  size_t smc_iteration;
+  
+  int iteration_written_to_file;
+  
+  std::string results_name;
+  
+  std::chrono::high_resolution_clock::time_point start_time;
+  
+  void write_to_file(const std::string &directory_name,
+                     const std::string &index = "");
+  
+  void close_ofstreams(size_t deque_index);
+  
+  void make_copy(const SMCOutput &another);
+
+  bool pending = false;
+public:
+  // (C2) an importance sampler's estimate whose run has ended (terminate():
+  // its points are gone): evaluating it again would read them, so it keeps
+  // its value (a new run, simulate, clears this): estimate_complete, and the
+  // record of the run's seeds, in LikelihoodEstimatorOutput since C382
+  // (C2) the chunk size its last run was made with (0: not in chunks)
+  size_t drawn_chunk_size = 0;
+  // (C453) integrate … with is(…, as = P): each point's gradient of log l at
+  // power 1 (divided by the power it was taken at), for the points it was
+  // taken at; at another power p (a new target) the gradient is p times it,
+  // as the SMC paper caches them, so the points' gradients are not taken again
+  arma::mat cached_gradient_points;
+  std::vector<arma::mat> cached_point_gradients;
+  // (C2) a particle filter's or SMC sampler's run goes on after simulate (its
+  // first step) when it is evaluated, possibly after other outputs have
+  // drawn: its seeds recorded by LikelihoodEstimatorOutput::begin_run_draw
+protected:
+  void run_if_pending(const Parameters &parameters);
+  
+};
+}
+
+#endif

@@ -1,0 +1,46 @@
+// Minibatch sampling for many observations: n normal observations with mean theta. Stochastic gradient
+// Langevin dynamics (SGLD) estimates each iteration's gradient from a minibatch of m terms of the
+// likelihood (subsample = m), so an iteration costs m terms instead of n. It has no accept step, so it is
+// biased: plain SGLD's minibatch noise inflates the posterior variance, and control variates centred near
+// the mode remove most of that noise. So first find the mode with minibatch stochastic gradient descent,
+// then start SGLD there:
+//   m = maximise(recipe, algorithm = "find", initial_values = list(list(theta = 5)))
+//   MCMC(recipe, algorithm = "sgld", initial_values = m$average)
+// precondition learns the mass (the posterior variance) over the first 1000 iterations. The section mala
+// is the exact (but full-data) reference, to check SGLD against on a subset of the data:
+//   MCMC(recipe, algorithm = "mala", initial_values = m$average)
+
+constants {
+  int n = 1000
+  int m = 50
+  int n_iter = 20000
+}
+
+data {
+  y = r::simulate_y(n)
+}
+
+model {
+  theta ~ norm(0, 10)
+  for (i in 1:n) y[i] ~ norm(theta, 1)
+}
+
+r {
+simulate_y = function(n) { set.seed(1); rnorm(n, 0.3, 1) }
+}
+
+algorithm find {
+  move f = sgd(theta, rate = 0.0005, decay = 0.6, subsample = m)
+  termination = iterations(2000)
+}
+
+algorithm sgld {
+  move s = unadjusted(langevin(theta, [[0.001]], 0.1, subsample = m),
+                      adapt = [control_variate(centre = start), precondition(until = iterations(1000))])
+  termination = iterations(n_iter)
+}
+
+algorithm mala {
+  move s = metropolis_hastings(langevin(theta, [[0.001]], 0.5), adapt = precondition(until = iterations(1000)))
+  termination = iterations(n_iter)
+}

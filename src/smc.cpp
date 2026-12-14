@@ -1,0 +1,1371 @@
+#include "vector_factors.h"
+#include <cstdlib>
+#include "latent_candidates.h"
+#include "smc.h"
+#include "vector_factor_variables.h"
+#include "parameter_particle_simulator.h"
+#include "estimate_replay.h"
+#include "likelihood_estimator_output.h"
+#include "particle_filter.h"
+#include "progress_reporter.h"
+#include <mutex>
+#include "chunk_parallel.h"
+
+#include "utils.h"
+#include "smc_worker.h"
+#include "sequential_smc_worker.h"
+#include "smc_output.h"
+#include "smc_criterion.h"
+#include "ess_smc_criterion.h"
+#include "move_output.h"
+#include "single_point_move_output.h"
+#include "particle_simulator.h"
+#include "smc_termination.h"
+#include "ess_smc_criterion.h"
+#include "factor_variables.h"
+#include "transform.h"
+#include "factors.h"
+#include "jump_factors.h"
+
+namespace ilike
+{
+SMC::SMC()
+:LikelihoodEstimator()
+{
+  this->particle_simulator.reset();
+  this->setup_default_ancestor_variables();
+  this->initialised = false;
+  this->the_worker.reset();
+  this->resampling_criterion.reset();
+}
+
+SMC::SMC(RandomNumberGenerator* rng_in,
+         size_t* seed_in,
+         Data* data_in,
+         const Parameters &algorithm_parameters_in,
+         size_t number_of_particles_in,
+         size_t lag_in,
+         size_t lag_proposed_in,
+         const std::vector<const ProposalKernel*> proposals_in,
+         double resampling_desired_ess_in,
+         bool proposal_is_evaluated_in,
+         //EvaluateLogDistributionPtr evaluate_log_proposal_in,
+         bool smcfixed_flag_in,
+         bool sequencer_limit_is_fixed_in,
+         bool transform_proposed_particles,
+         const std::string &results_name_in)
+:LikelihoodEstimator(rng_in, seed_in, data_in, algorithm_parameters_in, smcfixed_flag_in)
+{
+  this->number_of_particles = number_of_particles_in;
+  this->lag = lag_in;
+  this->lag_proposed = lag_proposed_in;
+  this->sequencer_limit_is_fixed = sequencer_limit_is_fixed_in;
+  this->proposal_is_evaluated = proposal_is_evaluated_in;
+  this->resampling_criterion.reset(new ESSSMCCriterion(resampling_desired_ess_in));
+  this->proposed_particles_inputted = false;
+  this->particle_simulator.reset();
+  this->setup_default_ancestor_variables();
+  this->results_name = results_name_in;
+  
+  this->initialised = false;
+  // Set up worker?
+  
+  this->proposals_to_find_gradient_for = proposals_in;
+  if (transform_proposed_particles)
+    this->proposals_to_transform_for = proposals_in;
+  else
+    this->proposals_to_transform_for = std::vector<const ProposalKernel*>();
+  
+  this->the_worker.reset();
+}
+
+SMC::SMC(RandomNumberGenerator* rng_in,
+         size_t* seed_in,
+         Data* data_in,
+         const Parameters &algorithm_parameters_in,
+         size_t number_of_particles_in,
+         size_t lag_in,
+         size_t lag_proposed_in,
+         const std::vector<const ProposalKernel*> proposals_in,
+         SMCCriterion* adaptive_resampling_method_in,
+         bool proposal_is_evaluated_in,
+         //EvaluateLogDistributionPtr evaluate_log_proposal_in,
+         bool smcfixed_flag_in,
+         bool sequencer_limit_is_fixed_in,
+         bool transform_proposed_particles,
+         const std::string &results_name_in)
+:LikelihoodEstimator(rng_in, seed_in, data_in, algorithm_parameters_in, smcfixed_flag_in)
+{
+  this->number_of_particles = number_of_particles_in;
+  this->lag = lag_in;
+  this->lag_proposed = lag_proposed_in;
+  this->sequencer_limit_is_fixed = sequencer_limit_is_fixed_in;
+  this->proposal_is_evaluated = proposal_is_evaluated_in;
+  this->resampling_criterion.reset(adaptive_resampling_method_in);
+  this->proposed_particles_inputted = false;
+  this->particle_simulator.reset();
+  this->setup_default_ancestor_variables();
+  this->results_name = results_name_in;
+  
+  this->initialised = false;
+  // Set up worker?
+  
+  this->proposals_to_find_gradient_for = proposals_in;
+  if (transform_proposed_particles)
+    this->proposals_to_transform_for = proposals_in;
+  else
+    this->proposals_to_transform_for = std::vector<const ProposalKernel*>();
+  
+  this->the_worker.reset();
+}
+
+SMC::SMC(const SMC &another)
+:LikelihoodEstimator(another)
+{
+  this->make_copy(another);
+}
+
+// (defined here, not in smc.h, where MoveOutput is only declared: deleting
+// through an incomplete type would not run its virtual destructor)
+MoveOutput* SMC::move_reusing(RandomNumberGenerator &rng,
+                              const Particle &particle,
+                              MoveOutput* spare) const
+{
+  delete spare;
+  return this->move(rng, particle);
+}
+
+SMC::~SMC()
+{
+  // (C367) appends still held (e.g. a run stopped by an interrupt before its
+  // output was closed): written, not lost
+  try
+  {
+    this->flush_h5_buffer();
+  }
+  catch (...)
+  {
+  }
+  
+  this->the_worker.reset();
+  
+  this->resampling_criterion.reset();
+  
+  this->particle_simulator.reset();
+
+}
+
+void SMC::operator=(const SMC &another)
+{
+  if(this == &another)
+    return;
+  
+  this->the_worker.reset();
+  
+  this->resampling_criterion.reset();
+  
+  this->particle_simulator.reset();
+
+  this->make_copy(another);
+}
+
+void SMC::make_copy(const SMC &another)
+{
+  this->factors_separated = false;
+  this->write_factor_output = another.write_factor_output;
+  this->stored_variables = another.stored_variables;
+  this->crank_nicolson_sd = another.crank_nicolson_sd;
+  this->outputs_written = another.outputs_written;
+  this->compact_stored_output = another.compact_stored_output;
+  this->written_while_following = another.written_while_following;
+  this->chunk_size = another.chunk_size;
+  this->force_rich_generations = another.force_rich_generations;
+  this->parallel = another.parallel;
+  this->number_of_threads = another.number_of_threads;
+  this->waste_free_chains = another.waste_free_chains;
+
+  if (another.the_worker!=NULL)
+    this->the_worker.reset(another.the_worker->duplicate());
+  else
+    this->the_worker.reset();
+  
+  if (another.resampling_criterion!=NULL)
+    this->resampling_criterion.reset(another.resampling_criterion->duplicate());
+  else
+    this->resampling_criterion.reset();
+  
+  if (another.particle_simulator!=NULL)
+    this->particle_simulator.reset(another.particle_simulator->duplicate());
+  else
+    this->particle_simulator.reset();
+  // (C2, bug found 2026-11-30) the copied proposal read the original's
+  // parameters (the constructors point it at algorithm_parameters): a copy
+  // outliving the original (a conditional sampler's integrated factor) read
+  // freed memory
+  if (ParameterParticleSimulator* simulator = dynamic_cast<ParameterParticleSimulator*>(this->particle_simulator.get()))
+    simulator->repoint_proposal_parameters(&another.algorithm_parameters, &this->algorithm_parameters);
+  // (C363) the copied factors drew from another's own generator and counter
+  // when another had separated them (pointers into another, which may be
+  // gone): the copy's run generator until its setup separates them again
+  if (another.factors_separated && (this->factors != NULL))
+    this->factors->redirect_random_numbers(this->rng, this->seed);
+
+  this->sequencer = another.sequencer;
+  // B29: the copy's worker and sequencer work for the copy, and its schedule
+  // variables are its own (Sequencer's copy shares the matrices, and the
+  // sequencer writes into them in place)
+  if (this->the_worker!=NULL)
+    this->the_worker->set_smc(this);
+  this->sequencer.set_worker(this->the_worker.get());
+  this->sequencer.schedule_parameters = another.sequencer.schedule_parameters.deep_copy();
+  
+  this->sequencer_limit_is_fixed = another.sequencer_limit_is_fixed;
+  this->number_of_particles = another.number_of_particles;
+  this->lag = another.lag;
+  this->reference = another.reference;
+  this->hidden_variables = another.hidden_variables;
+  this->ancestor_sampling = another.ancestor_sampling;
+  this->resampling_scheme = another.resampling_scheme;
+  this->resampling_scheme_given = another.resampling_scheme_given;
+  this->lag_proposed = another.lag_proposed;
+  this->proposal_is_evaluated = another.proposal_is_evaluated;
+  this->proposed_particles_inputted = another.proposed_particles_inputted;
+  this->initial_particles = another.initial_particles;
+  this->initial_particles_once = another.initial_particles_once;
+  this->initial_from_first_target = another.initial_from_first_target;
+  this->vector_variables = another.vector_variables;
+  this->any_variables = another.any_variables;
+  this->vector_variable_sizes = another.vector_variable_sizes;
+  this->default_ancestor_variables = another.default_ancestor_variables;
+  this->log_probabilities_of_initial_values = another.log_probabilities_of_initial_values;
+  this->initialised = another.initialised;
+  this->results_name = another.results_name;
+  
+  this->proposals_to_transform_for = another.proposals_to_transform_for;
+  this->proposals_to_find_gradient_for = another.proposals_to_find_gradient_for;
+}
+
+//Particles SMC::is_step() const
+//{
+// The way in which this is done is determined by what is set in model_and_algorithm.
+//this->model_and_algorithm;
+
+// One choice will use an RcppParallel worker.
+//  return Particles();
+//}
+
+// Parameters SMC::single_particle_is_step() const
+// {
+//   //Parameters result = this->model_and_algorithm->simulate_priors->simulate();
+//
+//   return Parameters();
+//
+// }
+
+SMCOutput* SMC::run()
+{
+  
+  if (this->initialised==false)
+  {
+    this->setup();
+    this->initialised = true;
+  }
+  
+  return this->specific_run();
+}
+
+SMCOutput* SMC::run(const Parameters &given_parameters)
+{
+  // (CS4) without the caller's value of a variable the points hold
+  Parameters storage;
+  const Parameters &conditioned_on_parameters = this->visible(given_parameters, storage);
+  this->setup(conditioned_on_parameters);
+  return this->specific_run(conditioned_on_parameters);
+}
+
+LikelihoodEstimatorOutput* SMC::initialise()
+{
+  return this->initialise_smc();
+}
+
+SMCOutput* SMC::initialise_smc()
+{
+  if (this->initialised==false)
+  {
+    this->setup();
+    this->initialised = true;
+  }
+  
+  return this->specific_initialise_smc();
+}
+
+void SMC::setup()
+{
+  this->separate_factor_random_numbers(); // (C363)
+  this->setup_variables();
+}
+
+void SMC::setup(const Parameters &parameters)
+{
+  this->separate_factor_random_numbers(); // (C363)
+  this->setup_variables(parameters);
+}
+
+void SMC::setup_variables()
+{
+  Parameters dummy_parameters;
+  
+  if (this->proposed_particles_inputted)
+  {
+    dummy_parameters = this->initial_particles[0];
+    dummy_parameters.merge_with_fixed(this->sequencer.schedule_parameters);
+  }
+  else
+  {
+    dummy_parameters = std::move(this->particle_simulator->simulate(*this->rng,
+                                                                    this->factors.get(),
+                                                                    &this->proposals_to_transform_for,
+                                                                    &this->proposals_to_find_gradient_for,
+                                                                    this->sequencer.schedule_parameters).parameters);
+  }
+  
+  // (dev/algorithms/conditional-smc.md B2) a variable a factor owns that the
+  // point lacks (a latent path the chains will be given at the start) is
+  // drawn here too, so that it is one of the variables stored, with its size
+  if ((this->factors != NULL) && this->factors->has_missing(dummy_parameters))
+    this->factors->draw_missing(*this->rng, dummy_parameters);
+  this->vector_variables = dummy_parameters.get_nonfixed_vector_variables();
+  this->any_variables = dummy_parameters.get_nonfixed_any_variables();
+  
+  this->vector_variable_sizes = dummy_parameters.get_variable_n_elems(this->vector_variables);
+  if (!this->stored_variables.empty())
+  {
+    // (IF4) a chosen variable the run does not have is refused before running
+    std::vector<std::string> names;
+    std::vector<size_t> sizes;
+    this->written_variables(names, sizes);
+  }
+  
+  if (this->factors!=NULL)
+    this->factors->setup(dummy_parameters);
+  
+}
+
+// (IF4, C421) the chosen variables, each checked against the run's
+void SMC::written_variables(std::vector<std::string> &names, std::vector<size_t> &sizes) const
+{
+  names.clear();
+  sizes.clear();
+  for (const std::string &chosen : this->stored_variables)
+    if (std::find(this->vector_variables.begin(), this->vector_variables.end(), chosen) == this->vector_variables.end())
+    {
+      std::string all;
+      for (const std::string &v : this->vector_variables)
+        all += (all.empty() ? "" : ", ") + v;
+      Rcpp::stop("store: " + chosen + " is not a variable of the run (its variables: " + all + ").");
+    }
+  for (size_t v = 0; v < this->vector_variables.size(); ++v)
+    if (this->stored_variables.empty() ||
+        (std::find(this->stored_variables.begin(), this->stored_variables.end(), this->vector_variables[v]) != this->stored_variables.end()))
+    {
+      names.push_back(this->vector_variables[v]);
+      sizes.push_back(this->vector_variable_sizes[v]);
+    }
+}
+
+void SMC::setup_variables(const Parameters &parameters)
+{
+  Parameters dummy_parameters;
+  if (this->proposed_particles_inputted)
+  {
+    dummy_parameters = this->initial_particles[0];
+    dummy_parameters.merge_with_fixed(parameters);
+    dummy_parameters.merge_with_fixed(this->sequencer.schedule_parameters);
+  }
+  else
+  {
+    dummy_parameters = std::move(this->particle_simulator->simulate(*this->rng,
+                                                                    this->factors.get(),
+                                                                    &this->proposals_to_transform_for,
+                                                                    &this->proposals_to_find_gradient_for,
+                                                                    parameters,
+                                                                    this->sequencer.schedule_parameters).parameters);
+  }
+  // (dev/algorithms/conditional-smc.md B2) a variable a factor owns that the
+  // point lacks (a latent path the chains will be given at the start) is
+  // drawn here too, so that it is one of the variables stored, with its size
+  if ((this->factors != NULL) && this->factors->has_missing(dummy_parameters))
+    this->factors->draw_missing(*this->rng, dummy_parameters);
+  this->vector_variables = dummy_parameters.get_nonfixed_vector_variables();
+  this->any_variables = dummy_parameters.get_nonfixed_any_variables();
+  
+  this->vector_variable_sizes = dummy_parameters.get_variable_n_elems(this->vector_variables);
+  if (!this->stored_variables.empty())
+  {
+    // (IF4) a chosen variable the run does not have is refused before running
+    std::vector<std::string> names;
+    std::vector<size_t> sizes;
+    this->written_variables(names, sizes);
+  }
+  
+  if (this->factors!=NULL)
+    this->factors->setup(dummy_parameters);
+}
+
+bool SMC::simulate_smc_with_threshold(SMCOutput* simulation,
+                                     const Parameters &conditioned_on_parameters,
+                                     double threshold)
+{
+  this->simulate_smc(simulation, conditioned_on_parameters);
+  return false;
+}
+
+double SMC::run_with_threshold(SMCOutput* simulation,
+                               const Parameters &conditioned_on_parameters,
+                               double threshold,
+                               bool &below)
+{
+  below = this->simulate_smc_with_threshold(simulation, conditioned_on_parameters, threshold);
+  if (below)
+    return -arma::datum::inf;
+  return simulation->evaluate(conditioned_on_parameters);
+}
+
+void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
+                                       const Parameters* conditioned_on_parameters,
+                                       bool summarise,
+                                       const Index* index,
+                                       bool keep_points)
+  {
+    // What simulate_smc + evaluate_smcfixed_part_smc + the weighting step of
+    // the bisection do (SequentialSMCWorker::specific_simulate,
+    // SMCWorker::simulate, smcfixed_weight, smcadaptive_given_smcfixed_weight),
+    // B points at a time. Per chunk the phases keep their order (simulate all
+    // B, then the smcfixed parts, then the weights or summaries). Chunk k uses
+    // its own random-number stream (chunk_streams). Three modes (dev/plan.md
+    // 2.6a G4, 2.6b G5):
+    //  - independent: no factor uses random numbers or keeps run state; every
+    //    chunk (chunk 0 included) may run in parallel, sharing the factors;
+    //  - copies: some factors run an inner algorithm; each group of chunks
+    //    gets its own copy of the factors, drawing from its own generator, and
+    //    each point's inner runs draw from a seed counter set from the point's
+    //    chunk stream (and kept with the point between its simulation and its
+    //    smcfixed part), so the results do not depend on the threads;
+    //  - shared: anything else; sequential, in the original order (the seed
+    //    bookkeeping of SMCWorker::simulate after chunk 0's simulations), so
+    //    that with one chunk the results are those of the per-particle path.
+    // In the first two modes the seed bookkeeping is done first (after the
+    // chunk streams have been taken from the seed: it does not touch them),
+    // and the first point to be kept fixes the layout of what is kept.
+    SMCWorker* worker = this->the_worker.get();
+    size_t N = this->number_of_particles;
+    size_t B = ((this->chunk_size == 0) || (this->chunk_size > N)) ? N : this->chunk_size;
+    size_t K = (N + B - 1)/B;
+
+    enum Mode { independent, copies, shared };
+    Mode mode = shared;
+    if ((this->factors != NULL) && this->factors->supports_parallel_chunks())
+      mode = independent;
+    else if ((this->factors != NULL) && this->factors->supports_parallel_copies())
+      mode = copies;
+    bool in_parallel = this->parallel && (mode != shared);
+    if (this->parallel && !in_parallel)
+      this->parallel_refused = true;
+
+    Particles* generation = current_state->add_particles();
+    generation->flat = true;
+    generation->flat_size = N;
+    if (!summarise)
+      generation->flat_incremental_log_weights.set_size(N);
+
+    // What is kept of each point: its variables and factor outputs only if
+    // keep_points (an estimator inside a factor stores no generations; an SMC
+    // keeps its first generation's points to move them).
+    bool keep_factor_output = keep_points && this->write_factor_output;
+    bool compact_records = false;
+    size_t number_of_records = 0;
+    int summary_size = -1;
+    std::once_flag store_setup;
+    std::once_flag summary_setup;
+    std::once_flag sign_setup;
+    bool signed_points = false;
+    // (U9 R5) each point's sign, when its factor estimates may be negative
+    // (decided once per generation, from the first point to get here: the
+    // points share their factors, so other runs pay one check per generation)
+    auto record_sign = [&](size_t point, const Particle &slot)
+    {
+      std::call_once(sign_setup, [&]()
+      {
+        signed_points = (slot.factor_variables != NULL) && slot.factor_variables->may_be_negative();
+        if (signed_points)
+          generation->flat_signs.ones(N);
+      });
+      if (signed_points)
+        generation->flat_signs[point] = slot.factor_variables->sign();
+    };
+
+    RandomNumberGenerator first_stream(*worker->get_rng());
+    first_stream.seed(worker->get_seed());
+    current_state->drawn_chunk_size = B; // (C2: a replay of this estimate uses the same chunks, hence the same streams)
+    std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+
+    auto seed_bookkeeping = [&]()
+    {
+      // the seed bookkeeping and resampling variables of SMCWorker::simulate
+      worker->set_seed(worker->get_seed() + N);
+      this->rng->seed(worker->get_seed());
+      generation->simulate_resampling_variables(*this->rng);
+      worker->set_seed(worker->get_seed() + N);
+    };
+
+    // What a group of chunks works with: the factors (the main ones, or the
+    // group's copy), its particle objects, and in copies mode the generator
+    // and seed counter its copy draws from.
+    struct Workspace
+    {
+      std::unique_ptr<Factors> own_factors;
+      const Factors* factors = NULL;
+      RandomNumberGenerator rng;
+      size_t seed = 0;
+      std::vector<size_t> point_seeds;
+      std::vector<Particle> slots;
+      std::vector<double> records;
+    };
+    auto make_workspace = [&](Workspace &w)
+    {
+      if (mode == copies)
+      {
+        w.own_factors.reset(this->factors->duplicate());
+        w.own_factors->redirect_random_numbers(&w.rng, &w.seed);
+        w.factors = w.own_factors.get();
+        w.point_seeds.assign(B, 0);
+      }
+      else
+      {
+        w.factors = this->factors.get();
+      }
+      w.slots.resize(B);
+    };
+
+    // One chunk: simulate, evaluate and keep points [first, first + n).
+    auto run_chunk = [&](size_t k, Workspace &w)
+    {
+      size_t first = k*B;
+      size_t n = std::min(B, N - first);
+      RandomNumberGenerator local_rng(streams[k]);
+      std::vector<Particle> &slots = w.slots;
+
+      for (size_t j = 0; j < n; ++j)
+      {
+        if (mode == copies)
+        {
+          w.seed = size_t(local_rng());
+          w.rng.seed(w.seed); // (C270: as in SMCMCMCMove::move_rich_in_chunks)
+        }
+        if (conditioned_on_parameters == NULL)
+          this->particle_simulator->simulate_into(local_rng,
+                                                  slots[j],
+                                                  w.factors,
+                                                  &this->proposals_to_transform_for,
+                                                  &this->proposals_to_find_gradient_for,
+                                                  this->sequencer.schedule_parameters);
+        else
+          this->particle_simulator->simulate_into(local_rng,
+                                                  slots[j],
+                                                  w.factors,
+                                                  &this->proposals_to_transform_for,
+                                                  &this->proposals_to_find_gradient_for,
+                                                  *conditioned_on_parameters,
+                                                  this->sequencer.schedule_parameters);
+        if (this->proposal_is_evaluated == true)
+          slots[j].previous_target_evaluated = this->particle_simulator->evaluate(slots[j]);
+        // (B2) a variable a factor owns that the draw did not give (a latent
+        // path): drawn by that factor from the chunk's stream, only if missing
+        if (w.factors->has_missing(slots[j].parameters))
+        {
+          Factors* drawing = w.own_factors ? w.own_factors.get() : this->factors.get(); // (the factors w.factors points to)
+          drawing->draw_missing(local_rng, slots[j].parameters);
+          LatentCandidates::remake_stores(slots[j]);
+        }
+        if (mode == copies)
+          w.point_seeds[j] = w.seed;
+      }
+
+      if ((mode == shared) && (k == 0))
+        seed_bookkeeping();
+
+      for (size_t j = 0; j < n; ++j)
+      {
+        if (mode == copies)
+          w.seed = w.point_seeds[j];
+        slots[j].evaluate_smcfixed_part_of_likelihoods(index);
+      }
+
+      if (summarise)
+      {
+        for (size_t j = 0; j < n; ++j)
+        {
+          const FactorVariables* factor_variables = slots[j].factor_variables.get();
+          int size = (factor_variables == NULL) ? -1 : factor_variables->adaptive_summary_size(index);
+          std::call_once(summary_setup, [&]()
+          {
+            if (size < 0)
+              Rcpp::stop("SMC::simulate_generation_in_chunks: a factor has no adaptive summary.");
+            summary_size = size;
+            generation->adaptive_summaries.set_size(size_t(summary_size), N);
+            generation->adaptive_previous_targets.set_size(N);
+            generation->flat_summary_evaluator.reset(factor_variables->duplicate());
+            generation->flat_summary_evaluator->set_particle(NULL);
+            if ((mode == copies) && !generation->flat_summary_evaluator->repoint_to(this->factors.get()))
+              Rcpp::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
+            generation->adaptive_summary_evaluator = generation->flat_summary_evaluator.get();
+            generation->adaptive_summary_index = index;
+            generation->adaptive_summary_state = 1;
+          });
+          if (size != summary_size)
+            Rcpp::stop("SMC::simulate_generation_in_chunks: the points' adaptive summaries differ in size.");
+          if (summary_size > 0)
+            factor_variables->adaptive_summary(index, generation->adaptive_summaries.colptr(first + j));
+          generation->adaptive_previous_targets[first + j] = slots[j].previous_target_evaluated;
+          record_sign(first + j, slots[j]);
+        }
+      }
+      else
+      {
+        for (size_t j = 0; j < n; ++j)
+        {
+          double a = slots[j].evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
+          double b = slots[j].previous_target_evaluated;
+          generation->flat_incremental_log_weights[first + j] = (a == -arma::datum::inf) ? -arma::datum::inf : a - b;
+          record_sign(first + j, slots[j]);
+        }
+      }
+
+      if (!keep_points)
+        return;
+      for (size_t j = 0; j < n; ++j)
+      {
+        Particle &slot = slots[j];
+        size_t point = first + j;
+        std::call_once(store_setup, [&]()
+        {
+          if (keep_factor_output && (slot.factor_variables != NULL))
+          {
+            compact_records = slot.factor_variables->has_compact_values();
+            if (compact_records)
+            {
+              number_of_records = slot.factor_variables->number_of_compact_values();
+              generation->flat_points.set_number_of_extra_columns(number_of_records);
+              generation->flat_record_writer.reset(slot.factor_variables->duplicate());
+              generation->flat_record_writer->set_particle(NULL);
+              // summarised points have not been weighted yet: their records
+              // are recomputed once the target has been chosen
+              generation->flat_records_from_summaries = summarise;
+              if ((mode == copies) && !generation->flat_record_writer->repoint_to(this->factors.get()))
+                Rcpp::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
+            }
+            else
+            {
+              generation->flat_factor_variables.clear();
+              generation->flat_factor_variables.resize(N);
+            }
+          }
+          generation->flat_points.prepare(slot.parameters, N);
+        });
+        if (compact_records)
+        {
+          w.records.resize(number_of_records);
+          slot.factor_variables->compact_values(w.records.data());
+          generation->flat_points.set_point(point, slot.parameters, w.records.data());
+        }
+        else
+        {
+          generation->flat_points.set_point(point, slot.parameters);
+          if (keep_factor_output && (slot.factor_variables != NULL))
+          {
+            // keep this point's factor outputs whole (repointed to the main
+            // factors, which outlive the group's copy); the slot gets new ones
+            slot.factor_variables->set_particle(NULL);
+            if ((mode == copies) && !slot.factor_variables->repoint_to(this->factors.get()))
+              Rcpp::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
+            generation->flat_factor_variables[point] = std::move(slot.factor_variables);
+          }
+        }
+      }
+    };
+
+    // (dev/plan.md 3.21) a stop check after each chunk, when they run one
+    // after another
+    this->chunk_stopped = false;
+    auto stop_after = [&](size_t k) -> bool
+    {
+      if (!this->chunk_stop || in_parallel || this->chunk_stopped)
+        return this->chunk_stopped;
+      if (this->chunk_stop(*generation, std::min(N, (k + 1)*B)))
+        this->chunk_stopped = true;
+      return this->chunk_stopped;
+    };
+
+    if (mode == shared)
+    {
+      Workspace w;
+      make_workspace(w);
+      for (size_t k = 0; k < K; ++k)
+      {
+        run_chunk(k, w);
+        if (stop_after(k))
+          break;
+        if (this->progress_counts_points)
+          ProgressReporter::instance().update(double(std::min(N, (k + 1)*B)));
+        check_interrupt();
+      }
+    }
+    else
+    {
+      seed_bookkeeping();
+      std::function<void(size_t)> after_wave;
+      if (this->progress_counts_points)
+        after_wave = [&](size_t chunks_done) { ProgressReporter::instance().update(double(std::min(N, chunks_done*B))); };
+      run_chunk_groups(0, K, in_parallel, this->number_of_threads,
+                       [&](size_t group, size_t first_chunk, size_t end_chunk)
+                       {
+                         Workspace w;
+                         make_workspace(w);
+                         for (size_t k = first_chunk; k < end_chunk; ++k)
+                         {
+                           if (this->chunk_stopped)
+                             break;
+                           run_chunk(k, w);
+                           stop_after(k);
+                         }
+                         // the slots' factor variables belong to the group's
+                         // copy of the factors: delete them first
+                         w.slots.clear();
+                       },
+                       after_wave);
+    }
+
+    if (this->chunk_stopped)
+      return; // (stopped early: the generation is incomplete and is not used)
+    generation->initialise_weights();
+  }
+
+void SMC::weight_from_summaries_if_possible(const Index* index,
+                                            Particles &current_particles)
+{
+  // (a conditional run's rich generation has slot 0 replaced by the reference
+  // after the move, so its summaries are stale; (CS2b-3) a flat one, made by
+  // waste-free chains with the reference chain in place, has its own)
+  if (this->force_rich_generations || (!this->reference.empty() && !current_particles.is_flat()) ||
+      (dynamic_cast<SequentialSMCWorker*>(this->the_worker.get()) == NULL) ||
+      !current_particles.prepare_adaptive_summaries(index))
+  {
+    this->the_worker->smcadaptive_given_smcfixed_weight(index, current_particles);
+    return;
+  }
+  // as SequentialSMCWorker::smcadaptive_given_smcfixed_weight
+  size_t n = current_particles.size();
+  arma::colvec weights(n);
+  const FactorVariables* evaluator = current_particles.adaptive_summary_evaluator;
+  const Parameters &schedule_parameters = this->sequencer.schedule_parameters;
+  std::vector<double> targets(n);
+  // in parallel when asked: each particle's value depends only on its own
+  // summary (no random numbers, nothing shared is written), so the values
+  // are the same in any order
+  size_t B = ((this->chunk_size == 0) || (this->chunk_size > n)) ? n : this->chunk_size;
+  size_t K = (B == 0) ? 0 : (n + B - 1)/B;
+  size_t stride = current_particles.adaptive_summaries.n_rows;
+  const double* summaries = current_particles.adaptive_summaries.memptr();
+  // (dev/efficiency.md W5, route F) a factor kept through the points is
+  // evaluated at each point's variables (a flat generation's: its chains'
+  // final states, or its simulated points), in parallel only if the factors
+  // may be evaluated by several threads at once
+  const SampleStore* points = NULL;
+  bool in_parallel = this->parallel;
+  if (evaluator->summaries_need_points(index))
+  {
+    points = (current_particles.flat_final_points.size() > 0) ? &current_particles.flat_final_points
+                                                              : &current_particles.flat_points;
+    if (this->parallel && !this->factors->supports_parallel_chunks())
+    {
+      in_parallel = false;
+      this->parallel_refused = true;
+    }
+  }
+  run_chunk_groups(0, K, in_parallel, this->number_of_threads,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     size_t first = first_chunk*B;
+                     size_t last = std::min(n, end_chunk*B);
+                     if (last > first)
+                       evaluator->smcadaptive_from_summaries(index,
+                                                             summaries + first*stride,
+                                                             stride,
+                                                             last - first,
+                                                             schedule_parameters,
+                                                             targets.data() + first,
+                                                             points,
+                                                             first);
+                   });
+  for (size_t i = 0; i < n; ++i)
+  {
+    double a = targets[i];
+    double b = current_particles.adaptive_previous_targets[i];
+    if (a==-arma::datum::inf)
+      weights[i] = -arma::datum::inf;
+    else
+      weights[i] = a - b;
+  }
+  this->the_worker->set_unnormalised_log_incremental_weights(weights);
+  current_particles.adaptive_summaries_used = true;
+  current_particles.last_trial_schedule = schedule_parameters.deep_copy();
+}
+
+// Write the values of `values` into the matrices of `target` (in place: the
+// particles share the sequencer's schedule-variable matrices).
+static void assign_schedule_values(Parameters &target, const Parameters &values)
+{
+  std::vector<std::string> names = values.get_vector_variables();
+  for (auto i = names.begin(); i != names.end(); ++i)
+    target[*i] = values[*i];
+}
+
+void SMC::finish_weighting_from_summaries(const Index* index,
+                                          Particles &current_particles)
+{
+  if (!current_particles.adaptive_summaries_used)
+    return;
+  // a flat generation has no cached values to bring up to date; it keeps
+  // last_trial_schedule, at which its next moves restore its factor values;
+  // records taken before its target was chosen are recomputed as the values
+  // the last weighting would have left (factors restored from the summaries)
+  if (current_particles.is_flat())
+  {
+    if (current_particles.flat_records_from_summaries &&
+        (current_particles.flat_record_writer != NULL) &&
+        (current_particles.adaptive_summary_state == 1))
+    {
+      FactorVariables* writer = current_particles.flat_record_writer.get();
+      std::vector<double> records(writer->number_of_compact_values());
+      // (W5, route F) a factor kept through the points is evaluated at the
+      // point's variables with that schedule
+      const bool by_points = writer->summaries_need_points(index);
+      const SampleStore &points = (current_particles.flat_final_points.size() > 0) ? current_particles.flat_final_points
+                                                                                 : current_particles.flat_points;
+      Parameters point_parameters;
+      if (by_points)
+        point_parameters.merge_with_fixed(current_particles.last_trial_schedule);
+      for (size_t i = 0; i < current_particles.size(); ++i)
+      {
+        if (by_points)
+          points.assign_into(i, point_parameters);
+        if (!writer->restore_from_summary(index,
+                                          NULL,
+                                          current_particles.adaptive_summaries.colptr(i),
+                                          current_particles.last_trial_schedule,
+                                          by_points ? &point_parameters : NULL))
+          Rcpp::stop("SMC::finish_weighting_from_summaries: the factor records could not be recomputed.");
+        writer->compact_values(records.data());
+        current_particles.flat_points.set_extras(i, records.data());
+      }
+    }
+    return;
+  }
+  current_particles.adaptive_summaries_used = false;
+  Parameters chosen = this->sequencer.schedule_parameters.deep_copy();
+  assign_schedule_values(this->sequencer.schedule_parameters, current_particles.last_trial_schedule);
+  this->the_worker->smcadaptive_given_smcfixed_weight(index, current_particles);
+  current_particles.update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+  assign_schedule_values(this->sequencer.schedule_parameters, chosen);
+}
+
+// (dev/plan.md 3.22 U4) particles to start the next run from
+void SMC::set_initial_particles(const std::vector<Parameters> &points, bool from_first_target)
+{
+  if (points.size() != this->number_of_particles)
+    Rcpp::stop("SMC: " + std::to_string(points.size()) + " starting particles were given for " +
+               std::to_string(this->number_of_particles) + " particles.");
+  this->initial_particles = points;
+  this->log_probabilities_of_initial_values = arma::colvec(points.size(), arma::fill::zeros);
+  this->proposed_particles_inputted = true;
+  this->initial_particles_once = true;
+  this->initial_from_first_target = from_first_target;
+}
+
+// after particles given by set_initial_particles are set up: with
+// from_first_target, each one's value at the first target (the schedule's
+// first point) is its previous target, so the first incremental weight is
+// the ratio of the next target to the first. They are used once.
+void SMC::separate_factor_random_numbers()
+{
+  this->factors_separated = false;
+  const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+  if ((vector_factors == NULL) || (this->rng == NULL) || (this->seed == NULL))
+    return;
+  bool estimated = false;
+  for (size_t f = 0; (f < vector_factors->number_of_likelihood_estimators()) && !estimated; ++f)
+  {
+    const LikelihoodEstimator* estimator = vector_factors->get_likelihood_estimator(f);
+    estimated = (estimator != NULL) && estimator->is_estimate();
+  }
+  if (!estimated)
+    return;
+  // (a counter far from the run's: splitmix64 of the run's current value)
+  size_t z = *this->seed + size_t(0x9E3779B97F4A7C15ULL);
+  z = (z ^ (z >> 30))*size_t(0xBF58476D1CE4E5B9ULL);
+  z = (z ^ (z >> 27))*size_t(0x94D049BB133111EBULL);
+  this->separate_factor_seed = z ^ (z >> 31);
+  this->separate_factor_rng = *this->rng;
+  this->separate_factor_rng.seed(this->separate_factor_seed);
+  this->factors->redirect_random_numbers(&this->separate_factor_rng, &this->separate_factor_seed);
+  this->factors_separated = true;
+}
+
+RandomNumberGenerator* SMC::factor_rng_pointer()
+{
+  return this->factors_separated ? &this->separate_factor_rng : this->rng;
+}
+
+size_t* SMC::factor_seed_pointer()
+{
+  return this->factors_separated ? &this->separate_factor_seed : this->seed;
+}
+
+void SMC::give_jump_templates(const Particle* other, const std::string &who)
+{
+  ilike::set_jump_templates(this->factors.get(), other, who);
+}
+
+void SMC::finish_initial_particles(Particles &particles)
+{
+  if (!this->initial_particles_once)
+    return;
+  // (C368) redraw mode for the estimates reading a path's variables
+  if (!this->redraw_factors.empty())
+    for (size_t i = 0; i < particles.size(); ++i)
+    {
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[i]->back().factor_variables.get());
+      if (variables == NULL)
+        Rcpp::stop("annealed(…): the path's particles need the model's factors as a list.");
+      variables->set_redraw(this->redraw_factors, this->redraw_variables, "annealed(…, bridges = K)");
+    }
+  // (C4) the first point's estimates: the source's (the chain's), drawn
+  // again here from their seeds, before anything weighs the point
+  if ((this->initial_estimates_source != NULL) && !this->initial_estimated_factors.empty())
+  {
+    if (particles.is_flat() || (particles.size() == 0))
+      Rcpp::stop("A run with estimates carried into its first point needs its particles kept individually.");
+    // (C368) at the schedule's first point, where the point is (the sequencer
+    // is already at the next; an estimate reading a path's moved variables
+    // draws there)
+    double next = this->sequencer.last_value();
+    this->sequencer.set_last_value(this->sequencer.first_point());
+    try
+    {
+      for (size_t f : this->initial_estimated_factors)
+        replay_factor(particles[0]->back(), *this->initial_estimates_source, f, "annealed");
+    }
+    catch (...)
+    {
+      this->sequencer.set_last_value(next);
+      throw;
+    }
+    this->sequencer.set_last_value(next);
+  }
+  if (this->initial_from_first_target)
+  {
+    const Index* index = this->get_weighting_index();
+    if (index == NULL)
+      Rcpp::stop("SMC: starting particles from the first target need a weighting index.");
+    // (at the schedule's first point: the sequencer is already at the next)
+    double next = this->sequencer.last_value();
+    this->sequencer.set_last_value(this->sequencer.first_point());
+    for (size_t i = 0; i < particles.size(); ++i)
+      particles[i]->back().previous_target_evaluated = particles[i]->back().evaluate_likelihoods(index);
+    this->sequencer.set_last_value(next);
+  }
+  this->initial_particles.clear();
+  this->proposed_particles_inputted = false;
+  this->initial_particles_once = false;
+  this->initial_from_first_target = false;
+}
+
+// (dev/algorithms/conditional-smc.md B2) the first generation's particles
+// lacking a variable that a factor owns (a latent path, or u kept by an inner
+// sampler) get it drawn by that factor, before anything is evaluated. The
+// draws take a block of seeds of their own, and only when some particle lacks
+// a variable, so other runs' random numbers are unchanged.
+void SMC::complete_first_generation(Particles &generation)
+{
+  if ((this->factors == NULL) || generation.is_flat() || (generation.size() == 0))
+    return;
+  // (L1) which fields the starting values give (drawn ones are replaced)
+  std::vector<std::vector<bool>> given;
+  if (!this->field_starts.empty())
+  {
+    given.assign(generation.size(), std::vector<bool>(this->field_starts.size(), false));
+    if (this->run_started_from_given)
+      for (size_t i = 0; i < generation.size(); ++i)
+        for (size_t f = 0; f < this->field_starts.size(); ++f)
+          given[i][f] = generation[i]->back().parameters.find_vector(this->field_starts[f].variable) != NULL;
+  }
+  bool any = false;
+  for (size_t i = 0; (i < generation.size()) && !any; ++i)
+    any = this->factors->has_missing(generation[i]->back().parameters);
+  if (!any)
+  {
+    this->start_fields(generation, given);
+    return;
+  }
+  this->rng->seed(*this->seed);
+  *this->seed = *this->seed + this->number_of_particles;
+  for (size_t i = 0; i < generation.size(); ++i)
+  {
+    Particle &particle = generation[i]->back();
+    if (!this->factors->has_missing(particle.parameters))
+      continue;
+    this->factors->draw_missing(*this->rng, particle.parameters);
+    LatentCandidates::remake_stores(particle);
+  }
+  this->start_fields(generation, given);
+}
+
+// (L1) each latent field not given, from its simulator at the particle's
+// parameters: an exact draw (falling back to sweeps if it cannot be made,
+// e.g. coupling from the past at a large beta), or sweeps from the field drawn
+// from the base measure. From a stream of its own seed, as draw_missing.
+void SMC::start_fields(Particles &generation, const std::vector<std::vector<bool>> &given)
+{
+  if (this->field_starts.empty() || (generation.size() == 0))
+    return;
+  this->rng->seed(*this->seed);
+  *this->seed = *this->seed + this->number_of_particles;
+  for (size_t i = 0; i < generation.size(); ++i)
+  {
+    Particle &particle = generation[i]->back();
+    bool changed = false;
+    for (size_t f = 0; f < this->field_starts.size(); ++f)
+    {
+      const FieldStart &start = this->field_starts[f];
+      if (given[i][f] || (particle.parameters.find_vector(start.variable) == NULL))
+        continue;
+      bool drawn = false;
+      if (start.exact != NULL)
+      {
+        try
+        {
+          Parameters draw = start.exact(*this->rng, particle.parameters, *this->current_data);
+          arma::mat field = draw[start.variable];
+          if (!field.has_nan())
+          {
+            particle.parameters[start.variable] = field;
+            drawn = true;
+          }
+        }
+        catch (std::exception &)
+        {
+        }
+      }
+      if (!drawn && (start.sweep != NULL))
+      {
+        for (size_t k = 0; k < std::max(start.sweeps, size_t(1)); ++k)
+          start.sweep(*this->rng, particle.parameters, *this->current_data);
+        drawn = true;
+      }
+      changed = changed || drawn;
+    }
+    if (changed)
+      LatentCandidates::remake_stores(particle);
+  }
+}
+
+// (C365) The resampling variables of a first generation given by
+// set_initial_particles. SMCWorker::simulate draws them for a simulated
+// generation; given points are set up without it, so they held zeros and the
+// first resampling was systematic with offset 0 (deterministic, not
+// unbiased). They are drawn here from a stream of their own, seeded from the
+// second term of the splitmix64 sequence at the run's current seed (the first,
+// + one golden-ratio step, is C363's factor generator), without advancing the
+// seed counter: runs that never read them draw exactly the numbers they did.
+static void draw_given_resampling_variables(Particles &particles, const RandomNumberGenerator* rng, const size_t* seed)
+{
+  if ((rng == NULL) || (seed == NULL))
+    return;
+  size_t z = *seed + 2*size_t(0x9E3779B97F4A7C15ULL);
+  z = (z ^ (z >> 30))*size_t(0xBF58476D1CE4E5B9ULL);
+  z = (z ^ (z >> 27))*size_t(0x94D049BB133111EBULL);
+  RandomNumberGenerator stream(*rng);
+  stream.seed(z ^ (z >> 31));
+  particles.simulate_resampling_variables(stream);
+}
+
+void SMC::simulate_proposal(SMCOutput* current_state)
+{
+  // Simulate from proposal.
+  Particles* next_particles = current_state->add_particles();
+  this->run_started_from_given = this->proposed_particles_inputted;
+  this->run_started_from_first_target = false;
+  
+  if (!this->proposed_particles_inputted)
+  {
+    this->the_worker->simulate(next_particles);
+    this->complete_first_generation(*next_particles);
+  }
+  else
+  {
+    next_particles->setup(this->initial_particles,
+                          this->log_probabilities_of_initial_values,
+                          this->factors.get(),
+                          &this->proposals_to_transform_for,
+                          &this->proposals_to_find_gradient_for,
+                          this->sequencer.schedule_parameters);
+    draw_given_resampling_variables(*next_particles, this->rng, this->seed);
+    this->run_started_from_first_target = this->initial_from_first_target;
+    this->complete_first_generation(*next_particles);
+    this->finish_initial_particles(*next_particles);
+  }
+  
+  current_state->back().initialise_weights();
+}
+
+LikelihoodEstimatorOutput* SMC::initialise(const Parameters &conditioned_on_parameters)
+{
+  return this->initialise_smc(conditioned_on_parameters);
+}
+
+SMCOutput* SMC::initialise_smc(const Parameters &given_parameters)
+{
+  Parameters storage;
+  const Parameters &conditioned_on_parameters = this->visible(given_parameters, storage);
+  if (this->initialised==false)
+  {
+    this->setup(conditioned_on_parameters);
+    this->initialised = true;
+  }
+  
+  return this->specific_initialise_smc(conditioned_on_parameters);
+}
+
+void SMC::simulate_proposal(SMCOutput* current_state,
+                            const Parameters &conditioned_on_parameters)
+{
+  // Simulate from proposal.
+  Particles* next_particles = current_state->add_particles();
+  this->run_started_from_given = this->proposed_particles_inputted;
+  this->run_started_from_first_target = false;
+  
+  if (!this->proposed_particles_inputted)
+  {
+    this->the_worker->simulate(next_particles,
+                               conditioned_on_parameters);
+    this->complete_first_generation(*next_particles);
+  }
+  else
+  {
+    next_particles->setup(this->initial_particles,
+                          this->log_probabilities_of_initial_values,
+                          this->factors.get(),
+                          &this->proposals_to_transform_for,
+                          &this->proposals_to_find_gradient_for,
+                          conditioned_on_parameters,
+                          this->sequencer.schedule_parameters);
+    draw_given_resampling_variables(*next_particles, this->rng, this->seed);
+    this->run_started_from_first_target = this->initial_from_first_target;
+    this->complete_first_generation(*next_particles);
+    this->finish_initial_particles(*next_particles);
+  }
+  
+  current_state->back().initialise_weights();
+}
+
+void SMC::resample(SMCOutput* current_state)
+{
+  if (this->crank_nicolson_sd > 0.0)
+  {
+    if (this->resampling_scheme_given)
+      Rcpp::stop("correlated = crank_nicolson(…): its resampling is systematic on sorted particles, so resampling_scheme cannot be chosen.");
+    this->correlated_resample(current_state);
+    return;
+  }
+  auto current_particles_iterator = current_state->end()-1;
+  
+  // Check criterion to see if we resample.
+  if ((*this->resampling_criterion.get())(*current_particles_iterator)<0.0)
+  {
+    // Sample ancestor variables.
+    current_particles_iterator->resampled_flag = true;
+    if (!this->reference.empty())
+      this->conditional_resample(*current_particles_iterator, current_state->number_of_smc_iterations() - 1);
+    else
+      current_particles_iterator->resample(this->resampling_scheme);
+  }
+  else
+  {
+    current_particles_iterator->ancestor_variables = this->default_ancestor_variables;
+  }
+}
+
+// (CS2, C366) conditional resampling: particle 0 keeps its own ancestor (the
+// reference path continues), the others are drawn by the run's scheme given
+// that (Chopin & Singh 2015)
+ResamplingScheme SMC::conditional_scheme() const
+{
+  // (CS5) ancestor sampling redraws particle 0's ancestor from its conditional
+  // given the others, which is weight times transition only when the others
+  // were drawn independently of it: multinomial
+  if (this->ancestor_sampling)
+  {
+    if (this->resampling_scheme_given && (this->resampling_scheme != ResamplingScheme::multinomial))
+      Rcpp::stop("conditional_smc(…, path = ancestor_sampling): ancestor sampling needs resampling_scheme = multinomial (it redraws the "
+                 "reference's ancestor given the others, which is valid only when they were drawn independently); "
+                 "resampling_scheme = " + resampling_scheme_name(this->resampling_scheme) + " was given.");
+    return ResamplingScheme::multinomial;
+  }
+  return this->resampling_scheme;
+}
+
+void SMC::conditional_resample(Particles &generation, size_t g)
+{
+  const size_t N = generation.size();
+  arma::colvec w = arma::exp(generation.normalised_log_weights - generation.normalised_log_weights.max());
+  // (C366) the run's scheme, conditional on particle 0 keeping ancestor 0
+  // (resampling_scheme.cpp; multinomial draws exactly as before)
+  conditional_resample_ancestors(this->conditional_scheme(), w / arma::accu(w), *this->rng, generation.ancestor_variables);
+  // (CS5) ancestor sampling: particle 0's ancestor drawn with probability
+  // proportional to w_g^j p(x_{g+1}^ref | x_g^j) (Lindsten, Jordan & Schön
+  // 2014), the reference's next state put in a copy of particle 0's variables
+  if (this->ancestor_sampling && (g + 1 < this->reference.size()))
+  {
+    Particle next(static_cast<const Parameters&>(generation[0]->back().parameters));
+    const Parameters &values = this->reference[g + 1];
+    for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
+      next.parameters.overwrite_variable(i->first, *i->second.first);
+    // (the move into generation g + 1 at its time and data, then back to g's)
+    this->set_generation_context(g + 1);
+    arma::rowvec log_weights(N);
+    for (size_t j = 0; j < N; ++j)
+      log_weights[j] = generation.normalised_log_weights[j] + this->log_backward_density(next, generation[j]->back());
+    this->set_generation_context(g);
+    generation.ancestor_variables[0] = LatentCandidates::draw_from(*this->rng, log_weights);
+  }
+}
+
+// (CS2) particle 0 of the generation set to the reference's values; what it
+// cached at its old values is made again (the initial proposal's density,
+// which the first weights subtract; its proposals' stores). Its factors are
+// evaluated when the generation is weighted.
+void SMC::install_reference(Particles &generation, size_t t, bool initial)
+{
+  if (this->reference.empty())
+    return;
+  if (t >= this->reference.size())
+    Rcpp::stop("A conditional SMC run has more generations (" + std::to_string(t + 1) + ") than its reference path (" +
+               std::to_string(this->reference.size()) + ").");
+  if (generation.size() == 0)
+    Rcpp::stop("A conditional SMC run needs its particles kept individually.");
+  Particle &particle = generation[0]->back();
+  const Parameters &values = this->reference[t];
+  for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
+    particle.parameters.overwrite_variable(i->first, *i->second.first);
+  // (C2) the reference point's own estimates (its outputs of the estimated
+  // factors, copies: the outputs belong to this run's factors)
+  if (!this->reference_estimated_factors.empty())
+  {
+    if (t >= this->reference_estimates.size())
+      Rcpp::stop("A conditional SMC run's reference has no estimates for generation " + std::to_string(t + 1) + ".");
+    VectorFactorVariables* to = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
+    const VectorFactorVariables* from = dynamic_cast<const VectorFactorVariables*>(this->reference_estimates[t].factor_variables.get());
+    if ((to == NULL) || (from == NULL))
+      Rcpp::stop("A conditional SMC run with estimated factors needs the factors as a list of outputs.");
+    for (size_t f : this->reference_estimated_factors)
+      to->put_back_output(f, std::unique_ptr<LikelihoodEstimatorOutput>(from->get_output(f)->duplicate()));
+  }
+  if (initial && !this->run_started_from_given && this->proposal_is_evaluated)
+    particle.previous_target_evaluated = this->particle_simulator->evaluate(particle);
+  particle.current_proposal_store.clear();
+  particle.simulate_proposal_variables(particle.proposals_to_transform_for_pointer, particle.proposals_to_find_gradient_for_pointer);
+  // (CS2b-4) a first generation given to the run (a conditional sampler built
+  // inside a move: the reference and draws from u's own distribution) is not
+  // weighted by the proposal: as finish_initial_particles did for the given
+  // points, its previous target is the first target's value (or zero)
+  if (initial && this->run_started_from_given)
+  {
+    if (this->run_started_from_first_target)
+    {
+      const Index* index = this->get_weighting_index();
+      double next = this->sequencer.last_value();
+      this->sequencer.set_last_value(this->sequencer.first_point());
+      particle.previous_target_evaluated = particle.evaluate_likelihoods(index);
+      this->sequencer.set_last_value(next);
+    }
+    else
+      particle.previous_target_evaluated = 0.0;
+  }
+  // (CS2b-2) slot 0 as a single point: a move's output (an MCMC chain) keeps
+  // its stored states apart from its current point, and the stored output
+  // (the compact store, the lineage of the next reference) is made from the
+  // states; with the reference put only in the current point, the stored
+  // run kept the point the move had made
+  if (dynamic_cast<SinglePointMoveOutput*>(generation[0]) == NULL)
+    generation.particles[0].reset(new SinglePointMoveOutput(Particle(particle)));
+}
+
+void SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+{
+  std::string names;
+  for (const std::string &v : this->hidden_variables)
+    names += (names.empty() ? "" : ", ") + v;
+  if (this->hidden_variables.size() > 1)
+    names = "[" + names + "]";
+  const std::string who = "a first value of " + names;
+  for (const std::string &v : this->hidden_variables)
+    if (parameters.find_vector(v) != NULL)
+      Rcpp::stop(who + ": " + v + " has a value but the rest does not: give all of " + names + " in initial_values, or none.");
+  std::unique_ptr<SMCOutput> run(this->run(parameters));
+  run->write_to_file_flag = false;
+  const size_t G = run->number_of_stored_generations();
+  if (G == 0)
+    Rcpp::stop(who + ": the run kept no generations.");
+  std::vector<size_t> chosen = run->select_path(rng, false, parameters);
+  const bool filter = (dynamic_cast<ParticleFilter*>(this) != NULL);
+  Parameters point;
+  if (!filter)
+    point = run->stored_point(G - 1, chosen[G - 1]);
+  for (const std::string &v : this->hidden_variables)
+  {
+    if (filter)
+      parameters.overwrite_variable(v, run->path_matrix(chosen, v, who));
+    else
+    {
+      const arma::mat* found = static_cast<const Parameters&>(point).find_vector(v);
+      if (found == NULL)
+        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + ".");
+      parameters.overwrite_variable(v, *found);
+    }
+  }
+}
+
+void SMC::setup_default_ancestor_variables()
+{
+  // Set ancestor variables to be 1:n.
+  this->default_ancestor_variables.clear();
+  this->default_ancestor_variables.reserve(this->number_of_particles);
+  for (size_t i=0; i<this->number_of_particles; ++i)
+  {
+    this->default_ancestor_variables.push_back(i);
+  }
+}
+
+void SMC::specific_change_data(Data* new_data)
+{
+  
+}
+
+void SMC::set_outputs_written(bool written)
+{
+  this->outputs_written = written;
+  if (this->factors != NULL)
+    this->factors->set_outputs_written(written && this->write_factor_output);
+}
+
+}

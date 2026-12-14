@@ -1,0 +1,595 @@
+#ifndef SMC_H
+#define SMC_H
+
+#include "resampling_scheme.h"
+#include <functional>
+#include <RcppArmadillo.h>
+using namespace Rcpp;
+
+#include "likelihood_estimator.h"
+#include "particles.h"
+#include "distributions.h"
+#include "parameters.h"
+#include "sequencer.h"
+#include "ilike_header.h"
+#include "ilike_hdf5_utils.h"
+#include "annealed_path.h"
+#include <memory>
+
+namespace ilike
+{
+
+class SMCOutput;
+class SMCWorker;
+class SequentialSMCWorker;
+class SMCCriterion;
+class MCMC;
+class MoveOutput;
+class ParticleSimulator;
+struct ParticleTuning;
+
+class SMC : public LikelihoodEstimator
+{
+public:
+  bool is_estimate() const { return true; } // (dev/plan.md 3.21 (c3))
+  // (C3) its runs follow an outer algorithm's targets (an inner estimator
+  // reweighted, or advanced, at each of the caller's targets)
+  virtual bool follows_caller() const { return false; }
+
+
+  void set_write_factor_output(bool write_factor_output_in) { this->write_factor_output = write_factor_output_in; }
+  // (IF4, C421) the variables written to the results (store = c(...); empty:
+  // all). Only the writing of a top-level run reads it: paths, nested output
+  // and moves use every variable.
+  void set_stored_variables(const std::vector<std::string> &stored_variables_in) { this->stored_variables = stored_variables_in; }
+  // the variables written and their sizes (all, or the chosen ones, in the run's order)
+  void written_variables(std::vector<std::string> &names, std::vector<size_t> &sizes) const;
+  // (dev/plan.md 3.21 (c5)) whether this SMC's output will be written; its
+  // factors' estimators are told whether theirs will (written, and factor
+  // outputs written)
+  void set_outputs_written(bool written);
+  void set_compact_stored_output(bool compact_stored_output_in) { this->compact_stored_output = compact_stored_output_in; }
+  // (dev/algorithms/active-subspaces.md AS6, C433) a nested run that follows
+  // the caller's sequence and writes its output (see the member)
+  void set_written_while_following(bool written_in) { this->written_while_following = written_in; }
+  bool is_written_while_following() const { return this->written_while_following; }
+  void set_chunk_size(size_t chunk_size_in) { this->chunk_size = chunk_size_in; }
+  size_t get_chunk_size() const { return this->chunk_size; }
+  void set_force_rich_generations(bool force_rich_generations_in) { this->force_rich_generations = force_rich_generations_in; }
+  void set_number_of_threads(size_t number_of_threads_in) { this->number_of_threads = number_of_threads_in; }
+  void set_show_progress(bool show_progress_in, bool progress_counts_iterations_in)
+  {
+    this->show_progress = show_progress_in;
+    this->progress_counts_iterations = progress_counts_iterations_in;
+  }
+  void set_waste_free_chains(size_t waste_free_chains_in) { this->waste_free_chains = waste_free_chains_in; }
+  // (dev/plan.md 3.22 U4) the particles the next run starts from (as many as
+  // the number of particles; used once). With from_first_target they are
+  // draws from the first target, so the first weights are its ratio to the
+  // next target (an annealed path from given states: exchange, SAV/MAV).
+  void set_initial_particles(const std::vector<Parameters> &points, bool from_first_target);
+  // (dev/plan.md 3.22 U4) an annealed path: parameters moved with the last
+  // schedule variable, from start to end
+  void set_path(const std::vector<std::string> &names, const Parameters &start, const Parameters &end, bool geometric = false)
+  {
+    this->sequencer.set_path(names, start, end, geometric);
+  }
+  // (dev/algorithms/conditional-smc.md CS2) a conditional run (conditional
+  // SMC, Andrieu, Doucet & Holenstein 2010): generation t's particle 0 is set
+  // to reference[t] (the variables it holds) after the generation is made,
+  // and resampling keeps particle 0's ancestor at 0 (the others drawn
+  // multinomially). An empty reference: an ordinary run.
+  void set_reference(const std::vector<Parameters> &reference_in) { this->reference = reference_in; }
+  void clear_reference()
+  {
+    this->reference.clear();
+    this->reference_estimates.clear();
+    this->reference_estimated_factors.clear();
+  }
+  // (dev/algorithms/conditional-smc.md C2) and the reference's estimates:
+  // at generation t particle 0 also takes the outputs of these factors from
+  // reference_estimates[t] (a particle of this run's factors), so that each
+  // reference point keeps its own estimate (the same random numbers) instead
+  // of the factors being evaluated again at it
+  void set_reference_estimates(const std::vector<Particle> &particles, const std::vector<size_t> &factors)
+  {
+    this->reference_estimates = particles;
+    this->reference_estimated_factors = factors;
+  }
+  // (C4) a run from given points (set_initial_particles) whose first point
+  // takes these factors' estimates from source (a particle of another copy of
+  // the factors: drawn again from their seeds), before its first weights: an
+  // annealed move's path starting from the chain's state with its estimates
+  // (C362, C363: bugs found 2026-11-30) when the factors include an
+  // estimate, they draw from a generator and seed counter of their own
+  // (members of this SMC), seeded from a mix of the run's counter at each
+  // setup. A worker seeds a step's stream from the run's counter and advances
+  // it only after the step, so with the run's own counter the first estimate
+  // drawn in the step seeded its stream with the same value: its random
+  // numbers were those that drew the proposal and its uniform (or the
+  // particle), a bias that falls with the number of particles (one particle:
+  // an annealed path, the evidence 4 standard errors low). Runs without
+  // estimates are unchanged (exact factors draw nothing).
+  void separate_factor_random_numbers();
+  // where the factors draw from: their own generator and counter when
+  // separated, the run's otherwise (for helpers that redirect them for a
+  // while and put them back)
+  RandomNumberGenerator* factor_rng_pointer();
+  size_t* factor_seed_pointer();
+  // (C368, dev/algorithms/conditional-smc.md C4 case B) the factors whose
+  // estimates are drawn again from their own seeds when these variables
+  // change (an annealed path's estimates reading the moved variables): set on
+  // the first generation's particles, and so on every particle made from them
+  void set_redraw(const std::vector<size_t> &factors, const std::vector<std::string> &variables)
+  {
+    this->redraw_factors = factors;
+    this->redraw_variables = variables;
+  }
+  // (C373) annealed reversible jump: the mapped-back factors' estimates
+  // drawn again from other's (NULL clears them)
+  void give_jump_templates(const Particle* other, const std::string &who);
+  void set_initial_estimates(const Particle* source, const std::vector<size_t> &factors)
+  {
+    this->initial_estimates_source = source;
+    this->initial_estimated_factors = factors;
+  }
+  // (CS5) ancestor sampling (Lindsten, Jordan & Schön 2014, PGAS): at each
+  // resampling of a conditional run, particle 0's ancestor drawn by weight
+  // times the backward density to the reference's next state
+  void set_ancestor_sampling(bool ancestor_sampling_in) { this->ancestor_sampling = ancestor_sampling_in; }
+  // (C366) the resampling scheme (resampling_scheme.h): stratified unless
+  // given; with ancestor sampling, multinomial unless given (another is
+  // refused there). `given` records that the user chose it.
+  void set_resampling_scheme(ResamplingScheme scheme_in, bool given = true)
+  {
+    this->resampling_scheme = scheme_in;
+    this->resampling_scheme_given = given;
+  }
+  ResamplingScheme get_resampling_scheme() const { return this->resampling_scheme; }
+  bool is_resampling_scheme_given() const { return this->resampling_scheme_given; }
+  bool is_conditional() const { return !this->reference.empty(); }
+  // the log density of moving from `current` (generation t) to `next`
+  // (generation t + 1), for backward sampling of a stored run's path; only
+  // algorithms with such a density (a particle filter's transition model)
+  virtual bool has_backward_density() const { return false; }
+  virtual double log_backward_density(const Particle &next, const Particle &current) const
+  {
+    Rcpp::stop("Backward sampling needs the density of the algorithm's moves between generations, which this algorithm does not have.");
+  }
+  // the schedule (time, index, data) of generation g, under which the moves
+  // into generation g are evaluated: set before log_backward_density(next at
+  // g, current at g - 1). The particles hold the schedule variables by
+  // pointer to get_schedule_parameters(), so after a run they all see its
+  // last time unless this is called (a particle filter's transition may read
+  // the time or the data). Nothing for algorithms without such a schedule.
+  virtual void set_generation_context(size_t g) {}
+  // (CS2b-2) refuses (with `who` in the message) what this algorithm cannot
+  // do in a conditional run, whose reference is fixed before the run
+  virtual void check_conditional_run(const std::string &who) const
+  {
+    Rcpp::stop(who + ": this algorithm cannot be run conditionally on a reference.");
+  }
+  const Parameters& get_schedule_parameters() const { return this->sequencer.schedule_parameters; }
+  // (CS4) a variable of the caller that this algorithm's own points hold
+  // under the same name (pf(…, path = x): the inner state x; integrate u with
+  // is(…, keep = true): u): the caller's value is removed from the
+  // parameters it is given, which would otherwise fix it in every point
+  void set_hidden_variable(const std::string &variable_in) { this->hidden_variables = std::vector<std::string>{variable_in}; }
+  // ((B3) a path of several state variables: pf(…, path = [x, v]))
+  void set_hidden_variables(const std::vector<std::string> &variables_in) { this->hidden_variables = variables_in; }
+  // (dev/algorithms/conditional-smc.md B2) a chain started without that
+  // variable: a run at the chain's parameters, and from it a filter's path
+  // (by the final weights and the ancestors) or the last generation's point
+  bool has_missing(const Parameters &parameters) const
+  {
+    for (const std::string &v : this->hidden_variables)
+      if (parameters.find_vector(v) == NULL)
+        return true;
+    return false;
+  }
+  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters);
+  const Parameters& visible(const Parameters &parameters, Parameters &storage) const
+  {
+    bool any = false;
+    for (const std::string &v : this->hidden_variables)
+      any = any || (parameters.find_vector(v) != NULL);
+    if (!any)
+      return parameters;
+    storage = parameters;
+    for (const std::string &v : this->hidden_variables)
+      if (storage.find_vector(v) != NULL)
+        storage.erase_variable(v);
+    return storage;
+  }
+  // generations kept by a run (at least all of them, for a path through a run)
+  void set_lag(size_t lag_in) { this->lag = lag_in; this->lag_proposed = lag_in; }
+  size_t get_number_of_particles() const { return this->number_of_particles; }
+  // (CS2b-2) a lag that keeps every generation of a run (SMCOutput's
+  // trimming compares it with the number made)
+  static constexpr size_t all_generations = 1000000;
+  // parallel = TRUE was asked for but some step ran sequentially (G4)
+  bool parallel_was_refused() const { return this->parallel_refused; }
+  // The index over which this SMC weights (for repointing a flat
+  // generation's summaries to it, G5); NULL if none.
+  virtual const Index* get_weighting_index() const { return NULL; }
+  // True if, as an estimator inside a factor, this SMC reweights its single
+  // generation at a target set by the caller each time (the importance
+  // sampler of an ABC likelihood with a tolerance sequence, C62); then its
+  // output's adaptive summary is that generation's summaries (G2/G5).
+  virtual bool reweights_at_caller_target() const { return false; }
+  // (dev/plan.md 3.21 (c2)) an inner SMC following the caller's target:
+  // the random part of its step, at the caller's move stage
+  virtual void advance_at_caller_target_smc(SMCOutput *current_state, const Parameters &conditioned_on_parameters) {}
+  
+  SMC();
+  SMC(RandomNumberGenerator* rng_in,
+      size_t* seed_in,
+      Data* data_in,
+      const Parameters &algorithm_parameters_in,
+      size_t number_of_particles_in,
+      size_t lag_in,
+      size_t lag_proposed_in,
+      const std::vector<const ProposalKernel*> proposals_in,
+      //SummaryStatisticsPtr summary_statistics_in,
+      double resampling_desired_ess_in,
+      //EvaluateLogDistributionPtr evaluate_log_proposal_in,
+      bool proposal_is_evaluated_in,
+      bool smcfixed_flag_in,
+      bool sequencer_limit_is_fixed_in,
+      bool transform_proposed_particles,
+      const std::string &results_name_in);
+  
+  SMC(RandomNumberGenerator* rng_in,
+      size_t* seed_in,
+      Data* data_in,
+      const Parameters &algorithm_parameters_in,
+      size_t number_of_particles_in,
+      size_t lag_in,
+      size_t lag_proposed_in,
+      const std::vector<const ProposalKernel*> proposals_in,
+      //SummaryStatisticsPtr summary_statistics_in,
+      SMCCriterion* adaptive_resampling_method_in,
+      //EvaluateLogDistributionPtr evaluate_log_proposal_in,
+      bool proposal_is_evaluated_in,
+      bool smcfixed_flag_in,
+      bool sequencer_limit_is_fixed_in,
+      bool transform_proposed_particles,
+      const std::string &results_name_in);
+
+  virtual ~SMC();
+  
+  SMC(const SMC &another);
+  void operator=(const SMC &another);
+  virtual SMC* smc_duplicate() const=0;
+  
+  SMCOutput* run();
+  SMCOutput* run(const Parameters &conditioned_on_parameters);
+  
+  SMCOutput* run(const std::string &directory_name);
+  SMCOutput* run(const std::string &directory_name,
+                 const Parameters &conditioned_on_parameters);
+  
+  LikelihoodEstimatorOutput* initialise();
+  LikelihoodEstimatorOutput* initialise(const Parameters &conditioned_on_parameters);
+  
+  void setup();
+  void setup(const Parameters &parameters);
+  void setup_variables();
+  void setup_variables(const Parameters &parameters);
+  
+  void resample(SMCOutput* current_state);
+  // (dev/plan.md 3.22 U9 R3c, C307) correlated = crank_nicolson(sd) in a
+  // particle filter: its standard normals stored in the output and moved
+  // all at once by a proposal; resampling then systematic, at every step, on
+  // sorted particles (correlated_resample). 0: off (every other run).
+  double crank_nicolson_sd = 0.0;
+  virtual void correlated_resample(SMCOutput* current_state)
+  {
+    Rcpp::stop("correlated = crank_nicolson(…) is available only in a particle filter.");
+  }
+  
+  virtual MoveOutput* move(RandomNumberGenerator &rng,
+                           const Particle &particle) const=0;
+
+  // (L1, dev/algorithms/optimisation.md) the tuning of particle i for the
+  // sequential worker's moves (esjd in a run given conditioned parameters:
+  // an inner SMC), and the score of its jump; none by default
+  virtual struct ParticleTuning* tuning_of(size_t i) { return NULL; }
+  virtual void score_tuning(size_t i, const Parameters &before, const Parameters &after) {}
+
+  // Reuse of the objects of dropped generations (Stage 3 (a)): if true, the
+  // output gives a dropped generation's objects to the next one, and the
+  // worker calls move_reusing with one of them. move_reusing must return the
+  // same as move(rng, particle), using spare (or deleting it).
+  virtual bool reuses_particle_objects() const { return false; }
+  virtual MoveOutput* move_reusing(RandomNumberGenerator &rng,
+                                   const Particle &particle,
+                                   MoveOutput* spare) const;
+
+  virtual void weight_for_adapting_sequence(const Index* index,
+                                            Particles &current_particles)=0;
+
+  virtual MoveOutput* subsample_move(RandomNumberGenerator &rng,
+                                     const Particle &particle) const=0;
+
+  virtual void subsample_weight_for_adapting_sequence(const Index* index,
+                                                      Particles &current_particles)=0;
+
+protected:
+
+  // Weighting at a trial target from adaptive summaries (dev/plan.md 2.6a,
+  // G2): the incremental log weights of current_particles at the sequencer's
+  // current schedule parameters, computed from the generation's summaries
+  // when every factor of the index has one (otherwise the worker's rich
+  // pass, as before). The weights are bit-for-bit those of the rich pass
+  // (same expressions, same order of summation); only the particles' cached
+  // factor values are not touched, so after the target has been chosen,
+  // finish_weighting_from_summaries brings them to the state the rich passes
+  // would have left them in (one rich pass at the last trial's values).
+  // A generation simulated from the proposal in chunks and kept flat
+  // (dev/plan.md 2.6a G1/G2, 2.6b G5; formerly ImportanceSampler's): each
+  // point simulated, its smcfixed part over `index` evaluated, then either
+  // its weight at the fixed target or its adaptive summary kept; its
+  // variables (and factor records) kept if keep_points.
+  void simulate_generation_in_chunks(SMCOutput *current_state,
+                                     const Parameters* conditioned_on_parameters,
+                                     bool summarise,
+                                     const Index* index,
+                                     bool keep_points);
+
+  void weight_from_summaries_if_possible(const Index* index,
+                                         Particles &current_particles);
+  void finish_weighting_from_summaries(const Index* index,
+                                       Particles &current_particles);
+  
+  void specific_change_data(Data* new_data);
+  
+  friend SequentialSMCWorker;
+  
+  bool proposal_is_evaluated;
+  
+  // stored here
+  // owned (dev/plan.md 3.5, CH3)
+  std::unique_ptr<ParticleSimulator> particle_simulator;
+  
+  virtual SMCOutput* specific_run()=0;
+  
+  void simulate_proposal(SMCOutput* simulation);
+  void finish_initial_particles(Particles &particles);
+  void complete_first_generation(Particles &generation);
+
+public:
+  // (L1, dev/algorithms/unnormalised.md) a latent unnormalised field's
+  // simulator: MCMC chains start each such field from it, at the chain's
+  // starting parameters (an exact draw, or `sweeps` sweeps from the base
+  // measure's draw), unless the starting values give the field
+  struct FieldStart
+  {
+    std::string variable;
+    UnnormalisedExactFunctionPtr exact = NULL;
+    UnnormalisedSweepFunctionPtr sweep = NULL;
+    size_t sweeps = 100;
+  };
+  void set_field_starts(const std::vector<FieldStart> &starts_in) { this->field_starts = starts_in; }
+protected:
+  std::vector<FieldStart> field_starts;
+  void start_fields(Particles &generation, const std::vector<std::vector<bool>> &given);
+  
+  virtual SMCOutput* specific_run(const Parameters &conditioned_on_parameters)=0;
+  
+  void simulate_proposal(SMCOutput* simulation,
+                         const Parameters &conditioned_on_parameters);
+  
+  // Do what needs to be done for each particlar type of SMC (might iterate, might not).
+  SMCOutput* initialise_smc();
+  virtual SMCOutput* specific_initialise_smc()=0;
+  virtual void simulate_smc(SMCOutput* simulation)=0;
+
+  // (dev/plan.md 3.21) simulate as simulate_smc(simulation, parameters), but
+  // stop as soon as the estimate is known to be below threshold (true: it
+  // stopped, and the simulation is not usable); by default no early stop
+  virtual bool simulate_smc_with_threshold(SMCOutput* simulation,
+                                           const Parameters &conditioned_on_parameters,
+                                           double threshold);
+  // checked after each chunk of a sequential chunked generation: true stops it
+  std::function<bool(Particles &generation, size_t points_done)> chunk_stop;
+  // simulate and evaluate with the threshold (below: stopped early); by
+  // default simulate_smc_with_threshold, then a full evaluation
+  virtual double run_with_threshold(SMCOutput* simulation,
+                                    const Parameters &conditioned_on_parameters,
+                                    double threshold,
+                                    bool &below);
+  bool chunk_stopped = false;
+  virtual void evaluate_smc(SMCOutput* simulation)=0;
+  virtual void evaluate_smcfixed_part_smc(SMCOutput* simulation)=0;
+  virtual void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation)=0;
+  
+  SMCOutput* initialise_smc(const Parameters &parameters);
+  virtual SMCOutput* specific_initialise_smc(const Parameters &parameters)=0;
+  virtual void simulate_smc(SMCOutput* simulation,
+                            const Parameters &parameters)=0;
+  virtual void evaluate_smc(SMCOutput* simulation,
+                            const Parameters &parameters)=0;
+  virtual void evaluate_smcfixed_part_smc(SMCOutput* simulation,
+                                          const Parameters &parameters)=0;
+  virtual void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
+                                                            const Parameters &parameters)=0;
+  
+  virtual void subsample_simulate_smc(SMCOutput* simulation)=0;
+  virtual void subsample_evaluate_smc(SMCOutput* simulation)=0;
+  virtual void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation)=0;
+  virtual void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation)=0;
+  
+  virtual void subsample_simulate_smc(SMCOutput* simulation,
+                                      const Parameters &parameters)=0;
+  virtual void subsample_evaluate_smc(SMCOutput* simulation,
+                                      const Parameters &parameters)=0;
+  virtual void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation,
+                                                    const Parameters &parameters)=0;
+  virtual void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
+                                                                      const Parameters &parameters)=0;
+  
+  void setup_default_ancestor_variables();
+
+  // (CS2) particle 0 of a generation set to the reference at generation t
+  // (initial: the first generation, whose proposal density it caches)
+  std::vector<Parameters> reference;
+  std::vector<Particle> reference_estimates;
+  std::vector<size_t> reference_estimated_factors;
+  const Particle* initial_estimates_source = NULL; // (C4, not owned)
+  // (C363) the factors' own generator and seed counter, when they include an estimate
+  RandomNumberGenerator separate_factor_rng;
+  size_t separate_factor_seed = 0;
+  bool factors_separated = false;
+  std::vector<size_t> initial_estimated_factors;
+  std::vector<size_t> redraw_factors;
+  std::vector<std::string> redraw_variables;
+  void install_reference(Particles &generation, size_t t, bool initial);
+  std::vector<std::string> hidden_variables;
+  void conditional_resample(Particles &generation, size_t g);
+  bool ancestor_sampling = false;
+  ResamplingScheme resampling_scheme = ResamplingScheme::stratified;
+  bool resampling_scheme_given = false;
+  ResamplingScheme conditional_scheme() const;
+
+  void make_copy(const SMC &another);
+
+  friend SMCWorker;
+  friend SMCOutput;
+  // Stored here.
+  // owned (dev/plan.md 3.5, CH3)
+  std::unique_ptr<SMCWorker> the_worker;
+  // Stored here.
+  // owned (dev/plan.md 3.5, CH3)
+  std::unique_ptr<SMCCriterion> resampling_criterion;
+  
+  // Stored here.
+  //Transform* transform;
+  //bool store_raw;
+  //bool store_transformed;
+  
+  Sequencer sequencer;
+  // not stored here
+  //Parameters* sequencer_parameters;
+  bool sequencer_limit_is_fixed;
+  size_t number_of_particles;
+  size_t lag;
+  size_t lag_proposed;
+
+  bool proposed_particles_inputted;
+  std::vector<Parameters> initial_particles; // not needed, unless initial values provided
+  arma::colvec log_probabilities_of_initial_values;
+  bool initial_particles_once = false;      // (U4: set_initial_particles, for the next run only)
+  bool initial_from_first_target = false;
+  // (CS2b-4) the current run's first generation was given (set_initial_particles),
+  // and from the first target: install_reference then evaluates particle 0 as
+  // finish_initial_particles evaluated the given points, not by the proposal
+  bool run_started_from_given = false;
+  bool run_started_from_first_target = false;
+  
+  std::vector<std::string> vector_variables;
+  std::vector<std::string> any_variables;
+  
+  std::vector<size_t> vector_variable_sizes;
+  
+  std::vector<size_t> default_ancestor_variables;
+  
+  std::string results_name;
+  
+  bool initialised;
+  
+  // not stored here
+  std::vector<const ProposalKernel*> proposals_to_transform_for;
+  std::vector<const ProposalKernel*> proposals_to_find_gradient_for;
+  // the proposals whose stores the particles keep, set to `own` (the kernels
+  // this object owns); a subclass's make_copy calls it after duplicating its
+  // kernels, since SMC's copy copies the lists, which point into the
+  // original's kernels and dangle once the original is destroyed (found with
+  // C330)
+  void use_own_proposals(const std::vector<const ProposalKernel*> &own, bool transform)
+  {
+    this->proposals_to_find_gradient_for = own;
+    this->proposals_to_transform_for = transform ? own : std::vector<const ProposalKernel*>();
+  }
+  
+  std::shared_ptr<HighFive::File> h5_file;
+  // (C367) a compact nested run's appends to h5_file, written in blocks
+  // (flush_h5_buffer: when full, when the file is closed, before any other
+  // write to it, and when the algorithm is destroyed)
+  H5AppendBuffer h5_buffer;
+  void flush_h5_buffer()
+  {
+    if (this->h5_file && !this->h5_buffer.empty())
+      this->h5_buffer.flush(*this->h5_file);
+  }
+  // per-step records of the algorithm (not of a generation), appended to the
+  // output file when it is written (SMCOutput::write_to_file); none by default
+public:
+  virtual void write_step_records(HighFive::File &file) {}
+protected:
+  
+  std::string h5_file_path;
+
+  // Whether write_to_file writes each particle's factor outputs (the
+  // iterationK/factorJ_* files). Set from the recipe (R argument
+  // write_factor_output, default TRUE).
+  bool write_factor_output = true;
+  std::vector<std::string> stored_variables;
+  bool outputs_written = true;
+
+  // Set for an SMC run used inside a factor (e.g. an algorithmic likelihood):
+  // at the end of each run its stored generations are kept in compact form
+  // and written concatenated over the outer points (dev/plan.md, nested
+  // output design).
+  bool compact_stored_output = false;
+
+  // A nested run that follows the caller's sequence and writes its output:
+  // AS-SMC and AS-SMC^2 with keep = true (AS6, C433), SMC^2's filter and
+  // rare-event ABC-SMC^2's inner SMC (C434). Such a run is never terminated
+  // (it is weighted again, or advanced, at the caller's next target), so it
+  // is never compacted; instead, each time the caller writes its factors,
+  // one generation is written in the compact nested layout (its latest; for a
+  // filter, its most recent weighted by an observation: SMCOutput::
+  // write_to_file), and the particles are kept.
+  // For a chain's last stored state the output is taken from the chain's
+  // current state, which the caller has weighted at its target
+  // (FactorVariables::write_to_file_with_current).
+  bool written_while_following = false;
+
+  // Chunked generations (dev/plan.md 2.6a): the number of points simulated
+  // and weighted together with one set of reused particle objects and one
+  // random-number stream (the R argument grain_size); 0 = the whole
+  // generation. Results depend on it (not on whether a run is parallel).
+  size_t chunk_size = 0;
+
+  // Testing switch (recipe$force_rich_generations): never use the flat form.
+  bool force_rich_generations = false;
+
+  // Parallel runs (dev/plan.md 2.6a, G4): the R argument parallel, and the
+  // number of threads to share the chunks between (the recipe's
+  // number_of_threads, from RcppParallel's setting). Results are those of the
+  // sequential run with the same seed and chunk size.
+  bool parallel = false;
+  size_t number_of_threads = 1;
+
+  // Waste-free SMC (Dau & Chopin 2020; dev/plan.md 2.7): when > 0 (M), each
+  // step resamples M ancestors and runs each as a chain of
+  // number_of_particles/M states (the ancestor and that many minus one MCMC
+  // moves), all of which form the next generation. 0: standard SMC.
+  size_t waste_free_chains = 0;
+
+  // Progress bar (dev/plan.md 3.11): only for the top-level algorithm (set
+  // from the recipe by the R wrappers; never copied to inner estimators).
+  // progress_counts_iterations: the bar counts MCMC iterations (MCMC()).
+  // progress_counts_points: set while a chunked generation's points are what
+  // the bar counts (IS).
+  bool show_progress = false;
+  bool progress_counts_iterations = false;
+  bool progress_counts_points = false;
+  bool parallel_refused = false;
+
+  
+};
+}
+
+#endif

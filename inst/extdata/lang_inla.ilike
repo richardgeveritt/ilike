@@ -1,0 +1,30 @@
+// INLA on counts: a smooth log rate over 30 weeks, a first-order random walk x (scale s) about a level mu,
+// summing to 0 exactly, with Poisson counts. x is integrated out by the Laplace approximation at each value
+// of (s, mu). Run
+//   I = INLA(recipe, initial_values = list(s = 0.2, mu = 0), theta_derivatives = "differences", check = 1000)
+// for (s, mu)'s posterior at design points (I$theta, I$theta_summary), x's marginals (I$latent: by default the
+// simplified Laplace approximation, skew-normal at each point, as counts near 0 are skewed; method column),
+// and the evidence (I$log_evidence). check = 1000 weights 1000 draws of x at each point by the exact inner
+// density: I$check gives each point's effective sample size and the Laplace approximation's error in
+// log p(y | s, mu); I$check_log_evidence and I$check_latent are recomputed with the exact values.
+// latent = "gaussian" gives Gaussian marginals; elements = c(1, 30) corrects only those (faster on large
+// fields); draws = 1000 adds joint draws of (s, mu, x).
+// The algorithm section runs MCMC on (s, mu) with the field integrated out: hmc can be used, as the
+// integrated likelihood's gradient is exact (through the inner mode); sample_path(x) brings x back. Run
+//   MCMC(recipe, initial_values = list(list(s = 0.2, mu = 0)))
+// (x's first value is drawn from the Laplace approximation at the starting s and mu). Its posterior means of
+// s and mu (0.245 and 0.870) match INLA's.
+constants { int n = 30 }
+data { y = [2, 1, 0, 3, 1, 2, 4, 3, 5, 4, 6, 4, 7, 5, 6, 4, 5, 3, 4, 2, 3, 1, 2, 2, 0, 1, 1, 0, 2, 1] }
+model {
+  s ~ gamma(2, 10)
+  mu ~ norm(0, 2)
+  x ~ rw1(s, n, constraint = exact)
+  for (i in 1:n) y[i] ~ pois(exp(mu + x[i]))
+  integrate x with laplace()
+}
+algorithm mcmc {
+  move m = metropolis_hastings(hmc([s, mu], step = 0.05, steps = 10))
+  move p = sample_path(x)
+  termination = iterations(2000)
+}

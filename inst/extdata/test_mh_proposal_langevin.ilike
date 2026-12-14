@@ -1,0 +1,7 @@
+// Converted by convert_ilike_file() from test_mh_proposal_langevin.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis_hastings(langevin(theta, 1, 1))
+  termination = iterations(10000)
+}
+

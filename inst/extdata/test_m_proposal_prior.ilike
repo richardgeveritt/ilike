@@ -1,0 +1,26 @@
+// Converted by convert_ilike_file() from test_m_proposal_prior.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(cpp::simulate_m_proposal, factors = [f1], cut_factors = [f2])
+  termination = iterations(10000)
+}
+
+cpp {
+double proposal_sd = 1.0;
+
+Parameters simulate_m_proposal(RandomNumberGenerator &rng,
+                               const Parameters &parameters) {
+  arma::colvec theta(1, 1);
+  theta[0] = rnorm(rng, parameters["theta"][0], proposal_sd);
+  return Parameters("theta", theta);
+}
+
+NumericVector m_factor_index() {
+  NumericVector factor_index =
+      NumericVector::create(1); // example where factor 1 is used
+  return factor_index;
+}
+
+// Factor 2 (the likelihood) depends on theta but is deliberately cut: it is
+// left out of the acceptance ratio, so the chain targets the prior.
+}

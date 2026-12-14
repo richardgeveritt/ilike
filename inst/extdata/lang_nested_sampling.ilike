@@ -1,0 +1,27 @@
+// Nested sampling as SMC (Salomone, South, Drovandi, Kroese & Johansen): the prior restricted to the
+// likelihood's level sets, the level rising so that 37% of the particles survive each step (ess(0.37)),
+// until the estimated share of the evidence still to come is below 1e-4 (remaining(1e-4)). Run with
+// z = SMC_with_MCMC(r, algorithm = "ns"); z is the log evidence, nested_sampling_weights(z) the weighted
+// posterior sample (beta = 0.5: the likelihood to the power 0.5), unbiased = TRUE the unbiased double run.
+// The section "ta" anneals instead, with the evidence by path sampling (estimator = path).
+data { y = [0.8, 1.6, 0.3, 1.1, 2.0] }
+model {
+  theta ~ norm(0, 1)
+  for (i in 1:5) y[i] ~ norm(theta, 1)
+}
+algorithm ns {
+  move = metropolis(norm_rw(theta, 0.5), smc_adapt = gaussian(2.38))
+  termination = iterations(10)
+  sequence = nested_sampling(l)
+  target = ess(0.37)
+  termination = remaining(1e-4)
+  particles = 1000
+}
+algorithm ta {
+  move = metropolis(norm_rw(theta, 0.5), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = ess(0.9)
+  estimator = path
+  particles = 1000
+}

@@ -1,0 +1,17 @@
+// A latent Gaussian field integrated out by the Laplace approximation (as INLA does): x is integrated out
+// at each value of s, and MCMC runs on s alone; sample_path(x) draws x from the approximation at the
+// chain's current s, so x comes back with the chain (give it an initial value).
+// Without sampling: INLA(recipe, initial_values = list(s = 1), theta_derivatives = "differences") gives s's posterior at design points and the
+// marginals of x (theta_summary, latent, log_evidence).
+data { y = [0, 2, 1, 4, 0, 3, 1, 1] }
+model {
+  s ~ gamma(2, 1)
+  for (i in 1:8) x[i] ~ norm(0, s)
+  for (i in 1:8) y[i] ~ pois(exp(x[i]))
+  integrate x with laplace()
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(s, 0.3))
+  move p = sample_path(x)
+  termination = iterations(2000)
+}

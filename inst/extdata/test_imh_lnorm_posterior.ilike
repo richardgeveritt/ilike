@@ -1,0 +1,30 @@
+// Converted by convert_ilike_file() from test_imh_lnorm_posterior.ilike (old format). The C++ code is unchanged.
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  theta ~ lnorm(0, 1)
+  factor f2 = cpp::evaluate_likelihood
+}
+
+algorithm main {
+  move m1 = independent_mh(lnorm(theta, 0, 1))
+  termination = iterations(10000)
+}
+
+cpp {
+// Positive parameter with prior and independent MH proposal both lnorm
+// (ilike::lnorm(theta,0,1)), one observation 1 with likelihood N(theta,1).
+
+Data set_data() {
+  arma::colvec x(1);
+  x(0) = 1.0;
+  return Data("x", x);
+}
+
+double evaluate_likelihood(const Parameters &params, const Data &data) {
+  return dnorm(data["x"][0], params["theta"][0], 1.0);
+}
+}

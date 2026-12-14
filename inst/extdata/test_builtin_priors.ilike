@@ -1,0 +1,20 @@
+// Converted by convert_ilike_file() from test_builtin_priors.ilike (old format). The C++ code is unchanged.
+
+constants {
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
+  constant p2   // the old format's run-time constant p2 (by name, or by position in an unnamed model_parameter_list)
+}
+
+model {
+  a ~ norm(1, 2)
+  b ~ lnorm(0, 1)
+  c ~ gamma(3, 2)
+  d ~ mvnorm(p1, p2)
+  e ~ mvlnorm(p1, p2)
+}
+
+cpp {
+// One factor for each built-in prior, on separate variables, for evaluate_log:
+// 1 a ~ N(1, 2^2), 2 b ~ logN(0, 1), 3 c ~ Gamma(3, rate 2),
+// 4 d ~ MVN(p1, p2), 5 e ~ multivariate log-normal (p1, p2).
+}

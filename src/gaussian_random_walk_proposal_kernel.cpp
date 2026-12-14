@@ -1,0 +1,319 @@
+#include <iterator>
+#include "gaussian_random_walk_proposal_kernel.h"
+#include "likelihood_estimator_output.h"
+#include "likelihood_estimator.h"
+#include "distributions.h"
+
+namespace ilike
+{
+
+// A step N(x, s Sigma) on a block of n elements (a variable or a stack). A
+// 1 x 1 Sigma on a block of several elements applies to each element
+// independently (norm_rw on a vector or a list, C205); otherwise Sigma must
+// match the block. For a block whose size matches, the same random numbers
+// and values as before.
+static arma::colvec random_walk_step(RandomNumberGenerator &rng,
+                                     const std::string &variable,
+                                     const arma::colvec &x,
+                                     const GaussianProposalInfo &info,
+                                     const double* tuning = NULL)
+{
+  const arma::mat &lower = info.get_chol_lower();
+  double sd = sqrt(info.get_double_scale());
+  // a particle's own multiplier of the step (esjd in SMC, C211)
+  if (tuning != NULL)
+    sd = sd*tuning[0];
+  if (lower.n_rows == x.n_elem)
+    return rmvnorm_using_lower_chol(rng, x, lower, sd);
+  if (lower.n_rows == 1)
+    return x + (sd*lower(0, 0))*arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(x.n_elem, 1)));
+  check_proposal_size(variable, x.n_elem, lower.n_rows, "covariance");
+  return x;
+}
+
+static double random_walk_log_density(const std::string &variable,
+                                      const arma::colvec &proposed,
+                                      const arma::colvec &x,
+                                      const GaussianProposalInfo &info)
+{
+  if (info.get_inv().n_rows == x.n_elem)
+    return dmvnorm_scaled_precomp(proposed, x, info.get_inv(), info.get_double_scale(), info.get_logdet());
+  if (info.get_inv().n_rows != 1)
+    check_proposal_size(variable, x.n_elem, info.get_inv().n_rows, "covariance");
+  double output = 0.0;
+  for (arma::uword k = 0; k < x.n_elem; ++k)
+    output = output + dmvnorm_scaled_precomp(arma::colvec(1, arma::fill::value(proposed[k])),
+                                             arma::colvec(1, arma::fill::value(x[k])),
+                                             info.get_inv(), info.get_double_scale(), info.get_logdet());
+  return output;
+}
+GaussianRandomWalkProposalKernel::GaussianRandomWalkProposalKernel()
+:SymmetricProposalKernel()
+{
+}
+
+GaussianRandomWalkProposalKernel::~GaussianRandomWalkProposalKernel()
+{
+}
+
+GaussianRandomWalkProposalKernel::GaussianRandomWalkProposalKernel(const std::vector<std::string> &variable_names_in)
+:SymmetricProposalKernel()
+{
+  for (auto i=variable_names_in.begin();
+       i!=variable_names_in.end();
+       ++i)
+  {
+    this->proposal_info[*i] = GaussianProposalInfo();
+  }
+}
+
+GaussianRandomWalkProposalKernel::GaussianRandomWalkProposalKernel(const std::vector<std::string> &variable_names_in,
+                                                                   const std::vector<arma::mat> &covariances_in)
+:SymmetricProposalKernel()
+{
+  for (size_t i=0;
+       i<variable_names_in.size();
+       ++i)
+  {
+    this->proposal_info[variable_names_in[i]] = GaussianProposalInfo(covariances_in[i]);
+  }
+}
+
+GaussianRandomWalkProposalKernel::GaussianRandomWalkProposalKernel(const std::string &variable_name_in,
+                                                                   const double &sd_in)
+:SymmetricProposalKernel()
+{
+  this->proposal_info[variable_name_in] = GaussianProposalInfo(sd_in);
+}
+
+GaussianRandomWalkProposalKernel::GaussianRandomWalkProposalKernel(const std::string &variable_name_in,
+                                                                   const arma::mat &covariance_in)
+:SymmetricProposalKernel()
+{
+  this->proposal_info[variable_name_in] = GaussianProposalInfo(covariance_in);
+}
+
+GaussianRandomWalkProposalKernel::GaussianRandomWalkProposalKernel(const std::string &variable_name_in,
+                                                                   const arma::mat &covariance_in,
+                                                                   double scale_in)
+:SymmetricProposalKernel()
+{
+  this->proposal_info[variable_name_in] = GaussianProposalInfo(covariance_in,
+                                                               scale_in);
+}
+
+GaussianRandomWalkProposalKernel::GaussianRandomWalkProposalKernel(const GaussianRandomWalkProposalKernel &another)
+:SymmetricProposalKernel(another)
+{
+  this->make_copy(another);
+}
+
+void GaussianRandomWalkProposalKernel::operator=(const GaussianRandomWalkProposalKernel &another)
+{
+  if(this == &another)
+    return;
+  
+  SymmetricProposalKernel::operator=(another);
+  this->make_copy(another);
+}
+
+Kernel* GaussianRandomWalkProposalKernel::duplicate() const
+{
+  return( new GaussianRandomWalkProposalKernel(*this));
+}
+
+ProposalKernel* GaussianRandomWalkProposalKernel::proposal_kernel_duplicate() const
+{
+  return( new GaussianRandomWalkProposalKernel(*this));
+}
+
+SymmetricProposalKernel* GaussianRandomWalkProposalKernel::symmetric_proposal_kernel_duplicate() const
+{
+  return( new GaussianRandomWalkProposalKernel(*this));
+}
+
+void GaussianRandomWalkProposalKernel::make_copy(const GaussianRandomWalkProposalKernel &another)
+{
+  this->proposal_info = another.proposal_info;
+}
+
+double GaussianRandomWalkProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
+                                                                  const Particle &old_particle) const
+{
+  return this->specific_evaluate_kernel_from_parameters(proposed_particle.get_transformed_parameters(this),
+                                                        old_particle.get_transformed_parameters(this));
+}
+
+double GaussianRandomWalkProposalKernel::specific_evaluate_kernel_from_parameters(const Parameters &proposed_parameters,
+                                                                                  const Parameters &old_parameters) const
+{
+  double output = 0.0;
+  for (auto i=this->proposal_info.begin();
+       i!=this->proposal_info.end();
+       ++i)
+  {
+    output = output + random_walk_log_density(i->first,
+                                              proposed_parameters.get_colvec(i->first),
+                                              old_parameters.get_colvec(i->first),
+                                              i->second);
+  }
+  return output;
+}
+
+double GaussianRandomWalkProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
+                                                                            const Particle &old_particle) const
+{
+  // no difference since size of data set does not impact on proposal
+  return this->specific_evaluate_kernel(proposed_particle, old_particle);
+}
+
+void GaussianRandomWalkProposalKernel::set_covariance(const std::string &variable,
+                                                      const arma::mat &covariance_in)
+{
+  this->proposal_info[variable].set_covariance(covariance_in);
+}
+
+arma::mat GaussianRandomWalkProposalKernel::get_inverse_covariance(const std::string &variable)
+{
+  return this->proposal_info[variable].get_inv();
+}
+
+arma::mat GaussianRandomWalkProposalKernel::get_covariance(const std::string &variable)
+{
+  return this->proposal_info[variable].get_covariance();
+}
+
+// simulate, written into the target (same random numbers and values)
+void GaussianRandomWalkProposalKernel::simulate_into(RandomNumberGenerator &rng,
+                                                     const Particle &particle,
+                                                     ProposalTarget &target) const
+{
+  for (auto i=this->proposal_info.begin();
+       i!=this->proposal_info.end();
+       ++i)
+  {
+    const Parameters &current = particle.get_transformed_parameters(this);
+    target.write(i->first, random_walk_step(rng, i->first, current.get_colvec(i->first), i->second, this->tuning_values(particle)), current);
+  }
+}
+
+Parameters GaussianRandomWalkProposalKernel::simulate(RandomNumberGenerator &rng,
+                                                      const Particle &particle) const
+{
+  Parameters output;
+  for (auto i=this->proposal_info.begin();
+       i!=this->proposal_info.end();
+       ++i)
+  {
+    const Parameters &current = particle.get_transformed_parameters(this);
+    output.set_stacked(i->first, random_walk_step(rng, i->first, current.get_colvec(i->first), i->second, this->tuning_values(particle)), current);
+  }
+  return output;
+}
+
+Parameters GaussianRandomWalkProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
+                                                                const Particle &particle) const
+{
+  // no difference since size of data set does not impact on proposal
+  return this->simulate(rng, particle);
+}
+
+Parameters GaussianRandomWalkProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
+                                                                const std::string &variable,
+                                                                const Particle &particle) const
+{
+  // no difference since size of data set does not impact on proposal
+  auto found = this->proposal_info.find(variable);
+  
+  Parameters output;
+  const Parameters &current = particle.get_transformed_parameters(this);
+  output.set_stacked(variable, random_walk_step(rng, variable, current.get_colvec(variable), found->second, this->tuning_values(particle)), current);
+  return output;
+}
+
+arma::mat GaussianRandomWalkProposalKernel::specific_gradient_of_log(const std::string &variable,
+                                                                     const Particle &proposed_particle,
+                                                                     const Particle &old_particle)
+{
+  Rcpp::stop("GaussianRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
+}
+
+arma::mat GaussianRandomWalkProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
+                                                                               const Particle &proposed_particle,
+                                                                               const Particle &old_particle)
+{
+  Rcpp::stop("GaussianRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
+}
+
+void GaussianRandomWalkProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)
+{
+  
+}
+
+std::vector<std::string> GaussianRandomWalkProposalKernel::get_variables() const
+{
+  std::vector<std::string> variables;
+  variables.reserve(this->proposal_info.size());
+  for (auto i=this->proposal_info.begin();
+       i!=this->proposal_info.end();
+       ++i)
+  {
+    variables.push_back(i->first);
+  }
+  return variables;
+}
+
+GradientEstimatorOutput* GaussianRandomWalkProposalKernel::simulate_gradient_estimator_output() const
+{
+  return NULL;
+}
+
+std::vector<const ProposalKernel*> GaussianRandomWalkProposalKernel::get_proposals() const
+{
+  std::vector<const ProposalKernel*> output;
+  output.push_back(this);
+  return output;
+}
+
+void GaussianRandomWalkProposalKernel::set_index(Index* index_in)
+{
+}
+
+void GaussianRandomWalkProposalKernel::set_index_if_null(Index* index_in)
+{
+}
+
+bool GaussianRandomWalkProposalKernel::can_be_evaluated() const
+{
+  return true;
+}
+
+void GaussianRandomWalkProposalKernel::set_data(Data* data_in)
+{
+  
+}
+
+GaussianProposalInfo* GaussianRandomWalkProposalKernel::get_gaussian_proposal_info(const std::string &variable)
+{
+  auto found = this->proposal_info.find(variable);
+  if (found==this->proposal_info.end())
+    return NULL;
+  return &found->second;
+}
+
+// (C375) a random walk with a fixed scale reads only its own variable: the
+// gradient in any other is zero
+bool GaussianRandomWalkProposalKernel::has_parameter_gradient(const std::string &variable) const
+{
+  return (ProposalKernel::transform == NULL) && (this->proposal_info.find(variable) == this->proposal_info.end());
+}
+
+arma::mat GaussianRandomWalkProposalKernel::parameter_gradient_of_log(const std::string &variable,
+                                        const Parameters &proposed_parameters,
+                                        const Parameters &old_parameters) const
+{
+  const arma::mat &value = old_parameters[variable];
+  return arma::mat(value.n_rows, value.n_cols, arma::fill::zeros);
+}
+
+}

@@ -1,0 +1,15 @@
+// Converted by convert_ilike_file() from test_smc_annealing_factor_is_proposal.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  proposal = norm(theta, 0, 2)
+  move m1 = metropolis(norm_rw(theta, 1))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 0.25, 0.5, 0.75, 1], factors = [f2])
+}
+
+cpp {
+// As test_smc_annealing_factor.ilike, but starting from an importance
+// proposal N(0, 2^2): the targets are still prior x likelihood^power (no
+// proposal term in the path); the first weights are target / proposal.
+// Use with test_gaussian_posterior.ilike.
+}

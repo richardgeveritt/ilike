@@ -1,0 +1,14 @@
+// Converted by convert_ilike_file() from test_smc_adaptive_cess.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.95)
+}
+
+cpp {
+// SMC with MCMC moves, annealing with the next power chosen to give a
+// conditional effective sample size of 0.95 times the number of particles.
+// Use with test_gaussian_posterior.ilike.
+}

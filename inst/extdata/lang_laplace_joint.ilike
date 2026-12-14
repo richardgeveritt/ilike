@@ -1,0 +1,18 @@
+// Several variables integrated out together by the Laplace approximation: an intercept beta and a random walk x
+// (sum 0 exactly), as R-INLA puts fixed effects into the latent field. z = (beta, x) has one mode and one Hessian,
+// with the cross terms of the data's beta + x[i]. Run INLA(recipe, initial_values = list(s = 0.3),
+// theta_derivatives = "differences"), or MCMC with the section below (sample_path draws beta and x together
+// at the chain's current s).
+data { y = [1.2, 1.5, 1.1, 1.9, 2.0, 1.7, 1.3, 0.9, 0.6, 0.8, 1.1, 1.4] }
+model {
+  s ~ gamma(2, 4)
+  beta ~ norm(0, 2)
+  x ~ rw1(s, 12, constraint = exact)
+  for (i in 1:12) y[i] ~ norm(beta + x[i], 0.3)
+  integrate [beta, x] with laplace()
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(s, 0.05))
+  move p = sample_path([beta, x])
+  termination = iterations(2000)
+}

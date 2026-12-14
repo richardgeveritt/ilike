@@ -1,0 +1,17 @@
+^ilike\.Rproj$
+^\.Rproj\.user$
+^\.github$
+^_pkgdown\.yml$
+^docs$
+^pkgdown$
+^\.vscode$
+^debug$
+^LICENSE\.md$
+^src/.*\.gch$
+^CLAUDE\.md$
+^dev$
+^src/Makevars$
+^arXiv-
+^[^/]*\.pdf$
+^\.claude$
+^logs_

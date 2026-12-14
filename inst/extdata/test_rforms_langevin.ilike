@@ -1,0 +1,10 @@
+// Converted by convert_ilike_file() from test_rforms_langevin.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis_hastings(langevin(theta, 1, 0.5))
+  termination = iterations(10000)
+}
+
+cpp {
+// MH Langevin proposal; use with test_rforms_gaussian_posterior.ilike.
+}

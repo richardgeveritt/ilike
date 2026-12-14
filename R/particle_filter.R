@@ -1,0 +1,129 @@
+#' Particle filter
+#'
+#' @param recipe A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.
+#' @param results_name (optional) The name of the directory to which results will be written (default is to not write output to file).
+#' @param results_path (optional) The path in which the results folder will be created (current working directory is the default).
+#' @param write_factor_output (optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.
+#' @param number_of_particles The number of particles.
+#' @param parallel (optional) Set to true to perform the importance sampling in parallel, false for serial.
+#' @param smc_iterations_to_store (optional) The number of iterations of filter output stored in memory as the algorithm is running (cannot be fewer than 2).
+#' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?
+#' @param model_parameter_list (optional) A list containing parameters for the model.
+#' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
+#' @param fixed_parameter_list (optional) A list containing parameters to condition on.
+#' @param external_packages (optional) A vector of names of other R packages the functions rely on.
+#' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
+#' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
+#' @param verify_cpp_function_types (optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.
+#' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,
+#' @param seed (optional) The seed for the random number generator.
+#' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.
+#' @param grain_size (optional) The number of particles moved and weighted together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and not on whether the run is parallel).
+#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @return Estimate of the marginal likelihood.
+#' @export
+PF = function(recipe,
+                           results_name = "",
+                           results_path = getwd(),
+                           write_factor_output = TRUE,
+                           number_of_particles,
+                           parallel = FALSE,
+                           smc_iterations_to_store = 2,
+                           write_to_file_at_each_iteration = TRUE,
+                           model_parameter_list = list(),
+                           algorithm_parameter_list = list(),
+                           fixed_parameter_list = list(),
+                           external_packages = c(),
+                           julia_bin_dir="",
+                           julia_required_libraries=c(),
+                           verify_cpp_function_types=FALSE,
+                           keep_temporary_recipe_code=FALSE,
+                           seed = NULL,
+                           grain_size = 64,
+                           progress = getOption("ilike.progress", interactive()),
+                           algorithm = NULL)
+{
+
+  if (is.character(recipe))
+    recipe = compile(filenames = recipe,
+                     model_parameter_list = model_parameter_list,
+                     external_packages = external_packages,
+                     julia_bin_dir = julia_bin_dir,
+                     julia_required_libraries = julia_required_libraries,
+                     verify_cpp_function_types = verify_cpp_function_types,
+                     keep_temporary_recipe_code = keep_temporary_recipe_code)
+  else if (!is.list(recipe))
+    stop('"Receipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
+
+  # a recipe in the ilike language: the algorithm to run, and the constants
+  # with the file's defaults (dev/ilike-language.md)
+  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  recipe = prepared$recipe
+  model_parameter_list = prepared$model_parameter_list
+  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+
+  # parallel = TRUE: refuse models that call R; pass the number of threads
+  recipe = prepare_parallel(recipe, parallel)
+  # progress bar for this run (read in C++, apply_output_options)
+  recipe$show_progress = isTRUE(progress)
+
+  # Read in C++ (apply_output_options).
+  recipe$write_factor_output = write_factor_output
+
+  if (!results_name == "")
+    results_directory = make_results_directory(results_name,results_path)
+  else
+    results_directory = ""
+
+  if (is.null(seed))
+  {
+    seed = ilike_rdtsc()
+  }
+
+  set.seed(r_seed(seed))
+
+  # Sort filter method.
+  filter_method = get_method(recipe,"ssm")
+
+  if (is.null(filter_method))
+  {
+    stop("No ssm provided: particle filter failed.")
+  }
+
+  # # Adaptive resampling method.
+  # adaptive_resampling_method = get_method(recipe,"adaptive_resampling")
+  #
+  # if (is.null(adaptive_resampling_method))
+  # {
+  #   print("No method set for adaptive resampling: defaulting to resampling whenever the ESS drops below the number of particles.")
+  #   adaptive_resampling_method = list(method='ess',values=as.list(paste(number_of_particles)))
+  # }
+
+  if (length(fixed_parameter_list)==0)
+  {
+    return(do_particle_filter(recipe,
+                              model_parameter_list,
+                              algorithm_parameter_list,
+                              number_of_particles,
+                              smc_iterations_to_store,
+                              write_to_file_at_each_iteration,
+                              parallel,
+                              grain_size,
+                              results_directory,
+                              seed))
+  }
+  else
+  {
+    return(do_particle_filter_with_fixed_params(recipe,
+                                                model_parameter_list,
+                                                algorithm_parameter_list,
+                                                fixed_parameter_list,
+                                                number_of_particles,
+                                                smc_iterations_to_store,
+                                                write_to_file_at_each_iteration,
+                                                parallel,
+                                                grain_size,
+                                                results_directory,
+                                                seed))
+  }
+}

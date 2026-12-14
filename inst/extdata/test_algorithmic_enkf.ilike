@@ -1,0 +1,32 @@
+// Converted by convert_ilike_file() from test_algorithmic_enkf.ilike (old format). The C++ code is unchanged.
+
+import "test_algorithmic_inner_ssm.ilike" as inner1
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  prior f1 = density(log = cpp::evaluate_log_prior, simulate = cpp::simulate_prior)
+  factor f2 = enkf(inner1, 500, stochastic)
+}
+
+cpp {
+// a ~ U(0,1), with the likelihood of the five observations y computed by
+// ilike::enkf on the inner SSM test_algorithmic_inner_ssm.ilike, named by a path
+// relative to this file.
+
+Data set_data() {
+  arma::colvec y(5);
+  y(0) = 0.5; y(1) = 1.0; y(2) = 0.2; y(3) = -0.3; y(4) = 0.8;
+  return Data("y", y);
+}
+
+double evaluate_log_prior(const Parameters &parameters) {
+  return dunif(parameters["a"][0], 0.0, 1.0);
+}
+
+Parameters simulate_prior(RandomNumberGenerator &rng) {
+  return Parameters("a", runif(rng, 0.0, 1.0));
+}
+}

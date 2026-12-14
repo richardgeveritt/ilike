@@ -1,0 +1,7 @@
+// Converted by convert_ilike_file() from test_m_proposal_unif_rw.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(unif_rw(theta, 1))
+  termination = iterations(10000)
+}
+

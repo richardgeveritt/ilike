@@ -1,0 +1,64 @@
+// Optimisers are moves of their own: they climb the log of the move's factors instead of sampling. Run the
+// sections with maximise(), which returns the optimum, the objective and its Hessian.
+// mode: the posterior mode of theta with Adam, and the likelihood's maximum (factors = [y]: the prior left
+// out) of the scale s by Newton steps with the exact Hessian, on log s so that s stays positive.
+// spsa: the same maximum of theta from evaluations alone (gradient = spsa: no gradient needed).
+// zeroth_order: the same from Gaussian forward differences (four directions and f(theta) per iteration),
+// and newton with the Gaussian Stein Hessian from a central zeroth_order gradient's own points.
+// exact: the same two optima for an exact model, with a line search setting each step: lbfgs (gradients only)
+// and Newton's method (newton with line_search = true); a few iterations each.
+// anneal: a global search, annealing beyond power 1 to the posterior's mode (objective = posterior; the default,
+// likelihood, ends at the likelihood's maximum), run with maximise(…, algorithm = "anneal").
+// ce: the cross-entropy method as SMC on level sets: the elite 10% of the particles survive each step
+// (target = ess(0.1)) and the level gamma rises to the posterior's maximum; run with maximise(…, algorithm = "ce").
+// lap: Laplace(): a Gaussian approximation of the posterior at its mode (on log s), with the log evidence;
+// correct = true weights its draws to the exact posterior.
+data { y = [1.2, 0.4, 2.1, 1.7, 0.9, 1.4, 0.2, 1.1] }
+model {
+  theta ~ norm(0, 10)
+  s ~ gamma(2, 1)
+  for (j in 1:8) y[j] ~ norm(theta, s)
+}
+algorithm mode {
+  move m1 = adam(theta, rate = 0.1)
+  move m2 = newton(s, hessian = model, factors = [y], transform = [log(s)])
+  termination = converged(gradient = 1e-8, max_iterations = 2000)
+}
+algorithm spsa {
+  move m3 = sgd(theta, rate = 0.02, decay = 0.602, offset = 10, gradient = spsa(c = 0.1, factors = all), factors = [y])
+  termination = iterations(2000)
+}
+algorithm zeroth_order {
+  move m6 = adam(theta, rate = 0.1, decay = 0.5, gradient = zeroth_order(mu = 0.1, difference = forward, repeats = 4, factors = all), factors = [y])
+  termination = iterations(2000)
+}
+algorithm stein {
+  move m7 = newton(theta, gradient = zeroth_order(mu = 0.1, repeats = 2, factors = all), hessian = stein(), decay = 0.602, factors = [y])
+  termination = iterations(2000)
+}
+algorithm exact {
+  move m4 = lbfgs(theta)
+  move m5 = newton(s, hessian = model, line_search = true, factors = [y], transform = [log(s)])
+  termination = converged(gradient = 1e-8, max_iterations = 100)
+}
+algorithm anneal {
+  move = metropolis(norm_rw(theta, 1), smc_adapt = gaussian(2.38))
+  move = metropolis(norm_rw(s, 0.3), smc_adapt = gaussian(2.38))
+  termination = iterations(2)
+  sequence = annealing(power, [0, 1, 1000], objective = posterior)
+  target = cess(0.9)
+  particles = 200
+}
+algorithm ce {
+  move = metropolis(norm_rw(theta, 1), smc_adapt = gaussian(2.38))
+  move = metropolis(norm_rw(s, 0.3), smc_adapt = gaussian(2.38))
+  termination = iterations(3)
+  sequence = level_set(gamma, objective = posterior)
+  target = ess(0.1)
+  termination = stable(1e-6, 3)
+  particles = 200
+}
+algorithm lap {
+  draws = 2000
+  correct = true
+}

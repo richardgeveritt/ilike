@@ -1,0 +1,66 @@
+#ifndef ZEROTHORDER_H
+#define ZEROTHORDER_H
+
+#include <RcppArmadillo.h>
+using namespace Rcpp;
+
+#include <memory>
+#include <string>
+#include <functional>
+#include "stochastic_approximation.h"
+
+namespace ilike
+{
+
+class Particle;
+class Index;
+class Transform;
+
+// (Z2, Z3, dev/algorithms/optimisation.md) the pieces of zeroth-order
+// gradients shared by the kernels that use them (langevin's family and the
+// optimisers, barker, hmc), beside the estimator itself
+// (perturbation_gradient, stochastic_approximation.h).
+
+// (Z2) the factors of index split into those without an exact gradient of
+// variable (estimated) and those with one (exact); both left NULL when none
+// has one (all differenced). Refused when every factor has one. transform:
+// the kernel's (variable named on its scale), or NULL.
+void split_zeroth_order_factors(const Particle &particle, const Index* index, const Transform* transform,
+                                const std::string &variable, std::unique_ptr<Index> &estimated, std::unique_ptr<Index> &exact);
+
+// (Z1, Z2) the zeroth-order estimate of the gradient of the log of the
+// factors of index at z, for any kernel: objective(point, factors) the log
+// of those factors at a point; exact(factors) the exact gradient of those
+// factors at z. With perturbation.estimated_only, only the factors without an
+// exact gradient are differenced and the exact gradient of the others is
+// added (to each direction's estimate as well: it adds no variance).
+// Common random numbers per perturbation.common.
+arma::colvec zeroth_order_gradient(RandomNumberGenerator &rng, const SimultaneousPerturbation &perturbation,
+                                   const Particle &particle, const Index* index, const Transform* transform,
+                                   const std::string &variable, const arma::colvec &z, double c,
+                                   const std::function<double(const arma::colvec&, const Index*)> &objective,
+                                   const std::function<arma::colvec(const Index*)> &exact,
+                                   arma::mat* per_direction = NULL, PerturbationPoints* points = NULL, const arma::mat* given = NULL);
+
+// (Z3) under an accept step the factors must be exact (a deterministic
+// gradient-like field for fixed directions): refuses an estimated value
+void refuse_estimated_factors(const Particle &particle, const Index* index, const std::string &kernel);
+
+// (Z3) the directions of one iteration of an accept/reject move: drawn when
+// the move proposes, used again for the gradient at the proposed point (the
+// reverse proposal's density, or every leapfrog step). Kept per thread (the
+// moves of parallel SMC share their kernels) and per kernel and variable.
+// point and gradient: the estimate where the directions were drawn.
+struct ZerothOrderDirections
+{
+  arma::mat directions;
+  arma::colvec point;
+  arma::colvec gradient;
+};
+ZerothOrderDirections& zeroth_order_directions(const void* kernel, const std::string &variable);
+// whether directions were drawn on this thread for the kernel and variable
+bool has_zeroth_order_directions(const void* kernel, const std::string &variable);
+
+}
+
+#endif

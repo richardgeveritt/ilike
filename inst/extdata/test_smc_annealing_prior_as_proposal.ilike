@@ -1,0 +1,13 @@
+// Converted by convert_ilike_file() from test_smc_annealing_prior_as_proposal.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 0.25, 0.5, 0.75, 1], factors = [f1])
+}
+
+cpp {
+// Invalid: anneals factor 1, the prior, which is also the importance proposal
+// (no is_proposal given), so it cancels and cannot be annealed.
+// Use with test_gaussian_posterior.ilike.
+}

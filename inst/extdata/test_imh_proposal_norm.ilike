@@ -1,0 +1,7 @@
+// Converted by convert_ilike_file() from test_imh_proposal_norm.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = independent_mh(norm(theta, 1, 1))
+  termination = iterations(10000)
+}
+

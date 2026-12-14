@@ -1,0 +1,21 @@
+// Converted by convert_ilike_file() from test_mcmc_weights_cpp.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  move m2 = metropolis_hastings(langevin(theta, 1, 1))
+  weights = cpp::move_weights
+  termination = iterations(10000)
+}
+
+cpp {
+// Stochastic sweep with the move probabilities given by a C++ function
+// (use with test_gaussian_posterior.ilike).
+
+NumericVector move_weights()
+{
+  NumericVector w(2);
+  w[0] = 0.3;
+  w[1] = 0.7;
+  return w;
+}
+}

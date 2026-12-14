@@ -1,0 +1,411 @@
+# Versions of .ilike files (owner, 2026-12-09; CLAUDE.md, "Old .ilike files
+# keep working"; dev/interface.md, "Versions of .ilike files").
+#
+# A file names the package version it was written for with the line
+#   // ilike-version: 0.0.3.1
+# (a comment in both the ilike language and the old /***…***/ format, so the
+# parsers need not know about it). A file without one is read as the current
+# version. compile() converts every file from its version to the current one
+# before reading it; the conversion is a chain of steps, one for each change
+# to the package that altered the meaning or syntax of existing files.
+
+ilike_version_line_pattern = "^[[:space:]]*//[[:space:]]*ilike-version[[:space:]]*:"
+ilike_version_pattern = "^[[:space:]]*//[[:space:]]*ilike-version[[:space:]]*:[[:space:]]*([0-9]+(\\.[0-9]+)+)[[:space:]]*$"
+
+# The conversion steps. Each is
+#   list(at = "a.b.c.d", up = function(lines) …, down = function(lines) … or NULL,
+#        note = "what changed")
+# where `at` is the version that made the change: `up` rewrites the lines of a
+# file written for a version before `at` into the form `at` reads, and `down`
+# does the reverse (NULL when it cannot be done, e.g. a new feature with no old
+# form). Converting a file from version v to version w applies, in order, `up`
+# of every step with v < at <= w (or, when w < v, `down` of every step with
+# w < at <= v, last first).
+ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[[:space:]]*$"
+.ilike_version_steps = list(
+  # 0.0.3.3 (owner, 2026-12-09): the ilike language's first line, "ilike 1.0",
+  # is dropped; the package version is named by the "// ilike-version:" line
+  list(at = "0.0.3.3", note = "the line \"ilike 1.0\" is dropped",
+       up = function(lines) {
+         i = grep(ilike_language_version_line, lines)
+         if (length(i) > 0) lines[-i[1]] else lines
+       },
+       down = function(lines) {
+         if (!ilike_lines_in_language(lines) || length(grep(ilike_language_version_line, lines)) > 0)
+           return(lines)
+         # before the first line that is not blank or a // comment
+         body = which(!grepl("^[[:space:]]*(//.*)?$", lines))
+         at = if (length(body) == 0) length(lines) + 1 else body[1]
+         append(lines, "ilike 1.0", after = at - 1)
+       }),
+  # 0.0.3.64 (owner, 2026-12-11, C527): bouncy's default bounce is outer
+  # (Sherlock & Thiery's); before, it was the bounce now called normal
+  list(at = "0.0.3.64", note = "bouncy(...) without bounce = means bounce = outer, not normal",
+       up = function(lines) ilike_add_missing_argument(lines, "bouncy", "bounce", "normal"),
+       down = function(lines) ilike_add_missing_argument(lines, "bouncy", "bounce", "outer")),
+  # 0.0.39.0 (owner, 2026-12-13, Z-Q3, C593): gradient = spsa(...) and
+  # zeroth_order(...) difference only the factors with no exact gradient
+  # (factors = estimated); before, every factor of the move (factors = all)
+  list(at = "0.0.39.0", note = "gradient = spsa(...) and zeroth_order(...) without factors = mean factors = all, not estimated",
+       up = function(lines) {
+         for (f in c("spsa", "zeroth_order"))
+           lines = ilike_add_missing_argument(lines, f, "factors", "all", after = "gradient[[:space:]]*=[[:space:]]*$")
+         lines
+       },
+       down = function(lines) {
+         for (f in c("spsa", "zeroth_order"))
+         {
+           missing = ilike_add_missing_argument(lines, f, "factors", "estimated", after = "gradient[[:space:]]*=[[:space:]]*$")
+           if (!identical(missing, lines) ||
+               any(grepl(paste0("gradient[[:space:]]*=[[:space:]]*", f, "\\([^)]*factors[[:space:]]*=[[:space:]]*estimated"), lines)))
+             stop("gradient = ", f, "(...) with factors = estimated (the default since 0.0.39.0) has no earlier form: ",
+                  "before 0.0.39.0 every factor of the move was differenced (give factors = all to convert the file).", call. = FALSE)
+           lines = gsub(paste0("(gradient[[:space:]]*=[[:space:]]*", f, "\\([^)]*?),[[:space:]]*factors[[:space:]]*=[[:space:]]*all"), "\\1", lines, perl = TRUE)
+         }
+         lines
+       })
+)
+
+# (C527) Each call of the built-in `builtin` (or ilike::builtin) in the lines
+# that has no argument `argument` gets ", argument = value" before its
+# closing parenthesis; comments and strings are skipped.
+#
+# (C593) after: only calls whose preceding code ends with a match of this
+# regular expression (e.g. "gradient = " before spsa(...)).
+ilike_add_missing_argument = function(lines, builtin, argument, value, after = NULL)
+{
+  text = paste(lines, collapse = "\n")
+  chars = strsplit(text, "")[[1]]
+  n = length(chars)
+  # which characters are code (not in a // comment, /* */ comment or string)
+  code = rep(TRUE, n)
+  i = 1
+  while (i <= n)
+  {
+    if ((chars[i] == "/") && (i < n) && (chars[i + 1] == "/"))
+    {
+      j = i
+      while ((j <= n) && (chars[j] != "\n")) j = j + 1
+      code[i:(j - 1)] = FALSE
+      i = j
+    }
+    else if ((chars[i] == "/") && (i < n) && (chars[i + 1] == "*"))
+    {
+      j = i + 2
+      while ((j < n) && !((chars[j] == "*") && (chars[j + 1] == "/"))) j = j + 1
+      code[i:min(n, j + 1)] = FALSE
+      i = j + 2
+    }
+    else if (chars[i] == "\"")
+    {
+      j = i + 1
+      while ((j <= n) && (chars[j] != "\"")) j = j + if (chars[j] == "\\") 2 else 1
+      code[i:min(n, j)] = FALSE
+      i = j + 1
+    }
+    else
+      i = i + 1
+  }
+  starts = gregexpr(paste0("(?<![A-Za-z0-9_.])", builtin, "[[:space:]]*\\("), text, perl = TRUE)[[1]]
+  if (starts[1] == -1)
+    return(lines)
+  insertions = integer(0)
+  for (k in seq_along(starts))
+  {
+    open = starts[k] + attr(starts, "match.length")[k] - 1
+    if (!code[starts[k]])
+      next
+    if (!is.null(after) && !grepl(after, substr(text, max(1, starts[k] - 80), starts[k] - 1)))
+      next
+    depth = 0
+    close = NA
+    for (j in open:n)
+    {
+      if (!code[j]) next
+      if (chars[j] == "(") depth = depth + 1
+      if (chars[j] == ")") { depth = depth - 1; if (depth == 0) { close = j; break } }
+    }
+    if (is.na(close))
+      next
+    inside = if (close > open + 1) paste(chars[(open + 1):(close - 1)][code[(open + 1):(close - 1)]], collapse = "") else ""
+    if (!grepl(paste0("(^|[,(])[[:space:]]*", argument, "[[:space:]]*="), inside))
+      insertions = c(insertions, close)
+  }
+  for (j in sort(insertions, decreasing = TRUE))
+  {
+    inserted = paste0(if (inside_is_empty(chars, j)) "" else ", ", argument, " = ", value)
+    chars = append(chars, strsplit(inserted, "")[[1]], after = j - 1)
+  }
+  # (the number of lines is unchanged; strsplit drops trailing empty ones)
+  out = strsplit(paste(chars, collapse = ""), "\n", fixed = TRUE)[[1]]
+  c(out, rep("", length(lines) - length(out)))
+}
+
+# whether the parentheses closing at position j enclose nothing but spaces
+inside_is_empty = function(chars, j)
+{
+  k = j - 1
+  while ((k >= 1) && grepl("[[:space:]]", chars[k])) k = k - 1
+  (k >= 1) && (chars[k] == "(")
+}
+
+# Whether lines are in the ilike language (not the old /***...***/ format).
+ilike_lines_in_language = function(lines)
+{
+  is_ilike_language_text(paste(lines, collapse = "\n"))
+}
+
+#' Versions of the ilike package and their dates
+#'
+#' The versions of the package, with the date each was first made and a note
+#' on what it changed. \code{\link{recommend_ilike_version}} uses the dates.
+#'
+#' @return A data frame with columns \code{version} (character), \code{date}
+#'   (Date) and \code{note} (character), oldest first.
+#' @export
+ilike_versions <- function()
+{
+  f = system.file("ilike_versions.csv", package = "ilike")
+  if (!nzchar(f))
+    stop("ilike_versions: the version history (inst/ilike_versions.csv) is missing from the installed package.")
+  v = utils::read.csv(f, colClasses = "character", na.strings = character(0))
+  v$date = as.Date(v$date)
+  v[order(package_version(v$version)), , drop = FALSE]
+}
+
+current_ilike_version = function()
+{
+  as.character(utils::packageVersion("ilike"))
+}
+
+# A version given by the user (an argument or a file's line), checked.
+checked_ilike_version = function(version, what)
+{
+  v = tryCatch(package_version(version), error = function(e) NULL)
+  if (is.null(v) || length(v) != 1)
+    stop(paste0(what, " \"", version, "\" is not a version number (a.b.c.d, e.g. ", current_ilike_version(), ")."), call. = FALSE)
+  if (v > package_version(current_ilike_version()))
+    stop(paste0(what, " ", version, " is newer than this ilike (", current_ilike_version(),
+                "): install that version of ilike, or a later one, to read it."), call. = FALSE)
+  as.character(v)
+}
+
+# The version a file names, or NA if it names none.
+ilike_file_version = function(lines, filename = "the file")
+{
+  candidates = grep(ilike_version_line_pattern, lines, value = TRUE)
+  if (length(candidates) == 0)
+    return(NA_character_)
+  bad = candidates[!grepl(ilike_version_pattern, candidates)]
+  if (length(bad) > 0)
+    stop(paste0(filename, ": the version line \"", trimws(bad[1]), "\" should be \"// ilike-version: a.b.c.d\" (e.g. ",
+                current_ilike_version(), ")."), call. = FALSE)
+  found = unique(sub(ilike_version_pattern, "\\1", candidates))
+  if (length(found) > 1)
+    stop(paste0(filename, " names more than one ilike version (", paste(found, collapse = ", "),
+                "): keep one \"// ilike-version:\" line."), call. = FALSE)
+  checked_ilike_version(found, paste0(filename, ": version"))
+}
+
+# The lines with their version line set to `version` (added at the top if
+# there is none).
+set_ilike_version_line = function(lines, version)
+{
+  line = paste0("// ilike-version: ", version)
+  i = grep(ilike_version_line_pattern, lines)
+  if (length(i) == 0)
+    return(c(line, lines))
+  lines[i[1]] = line
+  if (length(i) > 1)
+    lines = lines[-i[-1]]
+  lines
+}
+
+# Converts the lines of a file from version `from` to version `to` by the
+# steps (see .ilike_version_steps).
+convert_ilike_version_lines = function(lines, from, to, filename = "the file", steps = .ilike_version_steps)
+{
+  from = package_version(from)
+  to = package_version(to)
+  if (length(steps) == 0 || from == to)
+    return(lines)
+  at = package_version(vapply(steps, function(s) s$at, character(1)))
+  steps = steps[order(at)]
+  at = sort(at)
+  if (to > from)
+  {
+    for (s in steps[at > from & at <= to])
+      lines = s$up(lines)
+  }
+  else
+  {
+    for (s in rev(steps[at > to & at <= from]))
+    {
+      if (is.null(s$down))
+        stop(paste0(filename, ": cannot be converted back to version ", as.character(to), ", since version ", s$at,
+                    " changed something with no earlier form (", s$note, ")."), call. = FALSE)
+      lines = s$down(lines)
+    }
+  }
+  lines
+}
+
+#' Convert .ilike files between versions of the package
+#'
+#' Rewrites .ilike files written for one version of the package in the form
+#' another version reads. A file names the version it was written for with the
+#' line \code{// ilike-version: a.b.c.d}; \code{\link{compile}} calls this
+#' conversion on every file it reads, so files written for older versions keep
+#' working.
+#'
+#' @param filenames The .ilike files.
+#' @param from (optional) The version the files were written for. By default,
+#'   the version each file names; a file that names none is an error (see
+#'   \code{\link{recommend_ilike_version}}).
+#' @param to (optional) The version to convert to; by default this ilike's
+#'   version.
+#' @param output (optional) Names of the files to write, one per input. If not
+#'   given, nothing is written.
+#' @param overwrite (optional) If TRUE, existing output files are replaced.
+#' @return Invisibly, a list with the converted lines of each file (with the
+#'   version line set to \code{to}).
+#' @export
+convert_ilike_version <- function(filenames, from = NULL, to = current_ilike_version(), output = NULL, overwrite = FALSE)
+{
+  if (length(filenames) == 0)
+    stop("convert_ilike_version: no files given.", call. = FALSE)
+  if (!is.null(output) && length(output) != length(filenames))
+    stop("convert_ilike_version: give one output file per input file.", call. = FALSE)
+  to = checked_ilike_version(to, "convert_ilike_version: the version to convert to,")
+  if (!is.null(from))
+    from = checked_ilike_version(from, "convert_ilike_version: the version to convert from,")
+  result = list()
+  for (i in seq_along(filenames))
+  {
+    f = filenames[i]
+    if (!file.exists(f))
+      stop(paste0("convert_ilike_version: the file ", f, " does not exist."), call. = FALSE)
+    lines = readLines(f, warn = FALSE)
+    named = ilike_file_version(lines, f)
+    v = if (!is.null(from)) from else named
+    if (is.na(v))
+    {
+      r = recommend_ilike_version(f)
+      stop(paste0("convert_ilike_version: ", f, " does not name the ilike version it was written for. Add the line \"// ilike-version: a.b.c.d\" ",
+                  "or give `from`; ", r$reason, "."), call. = FALSE)
+    }
+    if (!is.na(named) && !is.null(from) && named != from)
+      warning(paste0("convert_ilike_version: ", f, " names version ", named, " but is converted from ", from, ", as asked."), call. = FALSE)
+    converted = set_ilike_version_line(convert_ilike_version_lines(lines, v, to, f), to)
+    if (!is.null(output))
+    {
+      if (file.exists(output[i]) && !overwrite)
+        stop(paste0("convert_ilike_version: ", output[i], " exists (overwrite = TRUE replaces it)."), call. = FALSE)
+      writeLines(converted, output[i])
+    }
+    result[[f]] = converted
+  }
+  invisible(result)
+}
+
+# The time a file was created, where the system records it (NA otherwise).
+ilike_file_birth_time = function(filename)
+{
+  sys = Sys.info()[["sysname"]]
+  args = if (sys == "Darwin") c("-f", "%B") else if (sys == "Linux") c("-c", "%W") else return(NA)
+  out = tryCatch(suppressWarnings(system2("stat", c(args, shQuote(filename)), stdout = TRUE, stderr = FALSE)),
+                 error = function(e) character(0))
+  seconds = suppressWarnings(as.numeric(out[1]))
+  if (length(out) == 0 || is.na(seconds) || seconds <= 0)
+    return(NA)
+  as.POSIXct(seconds, origin = "1970-01-01")
+}
+
+#' Suggest the package version an .ilike file was written for
+#'
+#' For a file without a version line, suggests the version of ilike that was
+#' current when the file was last modified (from the dates in
+#' \code{\link{ilike_versions}}), and lists the versions current between its
+#' creation (where the system records it) and its last modification.
+#'
+#' @param filename The .ilike file.
+#' @return A list with \code{version} (the suggestion), \code{versions} (every
+#'   version current while the file was written), \code{created} and
+#'   \code{modified} (times; \code{created} is NA where the system does not
+#'   record it) and \code{reason} (a sentence explaining the suggestion).
+#' @export
+recommend_ilike_version <- function(filename)
+{
+  if (!file.exists(filename))
+    stop(paste0("recommend_ilike_version: the file ", filename, " does not exist."), call. = FALSE)
+  v = ilike_versions()
+  modified = file.info(filename)$mtime
+  created = ilike_file_birth_time(filename)
+  # the version current on a date: the last one made on or before it
+  in_force = function(t) {
+    i = which(v$date <= as.Date(t))
+    if (length(i) == 0) 1 else max(i)
+  }
+  last = in_force(modified)
+  first = if (is.na(created) || created > modified) last else in_force(created)
+  version = v$version[last]
+  versions = v$version[first:last]
+  reason = paste0("suggested from the file's dates: version ", version, " was current when it was last modified (",
+                  format(as.Date(modified)), ")",
+                  if (length(versions) > 1) paste0(", and versions ", versions[1], " to ", version, " while it was written (created ",
+                                                   format(as.Date(created)), ")") else "")
+  list(version = version, versions = versions, created = created, modified = modified, reason = reason)
+}
+
+# For compile(): converts each file from the version it names to the current
+# one. Files whose text the conversion changes are written to a temporary
+# copy, beside the original where possible (so that files they name by
+# relative path are still found).
+prepare_ilike_versions = function(filenames)
+{
+  current = current_ilike_version()
+  files = filenames
+  unversioned = character(0)
+  temporary = character(0)
+  for (i in seq_along(filenames))
+  {
+    lines = readLines(filenames[i], warn = FALSE)
+    v = ilike_file_version(lines, filenames[i])
+    if (is.na(v))
+    {
+      unversioned = c(unversioned, filenames[i])
+      next
+    }
+    converted = convert_ilike_version_lines(lines, v, current, filenames[i])
+    if (!identical(converted, lines))
+    {
+      copy = file.path(dirname(filenames[i]), paste0(".ilike-converted-", basename(filenames[i])))
+      if (!tryCatch(file.create(copy, showWarnings = FALSE), error = function(e) FALSE))
+        copy = file.path(tempfile("ilike_version"), basename(filenames[i]))
+      dir.create(dirname(copy), showWarnings = FALSE, recursive = TRUE)
+      writeLines(set_ilike_version_line(converted, current), copy)
+      files[i] = copy
+      temporary = c(temporary, copy)
+    }
+  }
+  list(files = files, unversioned = unversioned, temporary = temporary)
+}
+
+# For compile(): an error while reading files without a version line may come
+# from a file written for an older ilike, so the error says how to name the
+# version, with a suggestion for each such file.
+ilike_version_error = function(e, prepared)
+{
+  # (not for a refusal of the old format, which says what to do, nor for a
+  # failure to load a built model, which no version line explains)
+  if (length(prepared$unversioned) == 0 || inherits(e, c("ilike_old_format_error", "ilike_load_error")))
+    stop(e)
+  suggestions = vapply(prepared$unversioned, function(f) {
+    r = recommend_ilike_version(f)
+    paste0("  ", f, ": \"// ilike-version: ", r$version, "\" (", r$reason, ")")
+  }, character(1))
+  stop(paste0(conditionMessage(e), "\n\n",
+              "A file without a version line is read as written for this ilike (", current_ilike_version(), "). ",
+              "If a file was written for an older version, add a line naming it, \"// ilike-version: a.b.c.d\":\n",
+              paste(suggestions, collapse = "\n")), call. = FALSE)
+}

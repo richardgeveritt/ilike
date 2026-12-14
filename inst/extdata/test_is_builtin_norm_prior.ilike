@@ -1,0 +1,26 @@
+// Converted by convert_ilike_file() from test_is_builtin_norm_prior.ilike (old format). The C++ code is unchanged.
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  theta ~ norm(1, 1)
+  factor f2 = cpp::evaluate_likelihood
+}
+
+cpp {
+// The model of test_gaussian_posterior.ilike with the built-in prior
+// prior,ilike::norm(theta,1,1) (prior N(1,1), one observation 1, likelihood
+// N(theta,1)).
+
+Data set_data() {
+  arma::colvec x(1);
+  x(0) = 1.0;
+  return Data("x", x);
+}
+
+double evaluate_likelihood(const Parameters &params, const Data &data) {
+  return dnorm(data["x"][0], params["theta"][0], 1.0);
+}
+}

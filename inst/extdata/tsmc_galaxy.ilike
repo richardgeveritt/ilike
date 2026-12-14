@@ -1,0 +1,173 @@
+// SMC with transformations (Everitt, Culliford, Medina-Aguayo & Wilson,
+// arXiv 1612.06468, section 3) on the galaxy data (MASS::galaxies/1000):
+// mixtures of k = 1, ..., 6 normal components, each model reached from the
+// one before by splitting a component (Richardson & Green 1997), with the
+// marginal weights (routes = marginal). The weights are g / sum(g) with
+// g[j] ~ gamma(1, 1), which is the Dirichlet(1, ..., 1) prior on the weights;
+// the means' prior is N(m, S^2) and the precisions' Gamma(2, 2 S^2 / 100)
+// (m the data's mean, S its range). The components are not ordered: the
+// evidence is the same as with ordered means.
+// Reference log p(y | k), from annealed SMC at each fixed k (2000 particles,
+// three seeds; reversible-jump MCMC agrees): -246.80, -233.54, -228.03,
+// -228.50, -229.32, -230.28.
+data { y = [9.172, 9.35, 9.483, 9.558, 9.775, 10.227, 10.406, 16.084, 16.17, 18.419, 18.552, 18.6, 18.927, 19.052, 19.07, 19.33, 19.343, 19.349, 19.44, 19.473, 19.529, 19.541, 19.547, 19.663, 19.846, 19.856, 19.863, 19.914, 19.918, 19.973, 19.989, 20.166, 20.175, 20.179, 20.196, 20.215, 20.221, 20.415, 20.629, 20.795, 20.821, 20.846, 20.875, 20.986, 21.137, 21.492, 21.701, 21.814, 21.921, 21.96, 22.185, 22.209, 22.242, 22.249, 22.314, 22.374, 22.495, 22.746, 22.747, 22.888, 22.914, 23.206, 23.241, 23.263, 23.484, 23.538, 23.542, 23.666, 23.706, 23.711, 24.129, 24.285, 24.289, 24.366, 24.717, 24.99, 25.633, 26.69, 26.995, 32.065, 32.789, 34.279] }
+model {
+  k ~ categorical([1, 1, 1, 1, 1, 1])
+  for (j in 1:k) g[j] ~ gamma(1, 1)
+  for (j in 1:k) mu[j] ~ norm(20.828, 25.107)
+  for (j in 1:k) tau[j] ~ gamma(2, 12.6072)
+  factor lik = cpp::mixture
+}
+cpp {
+// the split of Richardson & Green (1997), for components (g, mu, tau): the
+// weights g / sum(g), the means and the precisions. A split takes component
+// j (uniform among k) into two with weights g u1, g (1 - u1), the same first
+// and second moments, means apart by u2, variances shared by u3, puts the
+// lower-mean one in j's place and the other at a uniform position among
+// k + 1. A merge takes a uniform pair of the k + 1 components (the route,
+// numbered by pair_number) into one, in the lower-mean one's place.
+void pair_of(int r, int &a, int &b)
+{
+  for (b = 1; r >= b; ++b) r -= b;
+  a = r;
+}
+
+// (a < b: the pairs numbered b (b - 1)/2 + a, whatever k)
+int pair_number(int a, int b)
+{
+  if (a > b) std::swap(a, b);
+  return b * (b - 1)/2 + a;
+}
+
+double log_beta22(double u) { return ((u <= 0.0) || (u >= 1.0)) ? -arma::datum::inf : std::log(6.0 * u * (1.0 - u)); }
+
+// log |det| of the split's Jacobian at component (g, mu, tau) and u
+double log_split_jacobian(double g, double tau, double u1, double u2, double u3)
+{
+  const double s2 = 1.0/tau, d = u2 * std::sqrt(s2) * (std::sqrt((1.0 - u1)/u1) + std::sqrt(u1/(1.0 - u1)));
+  const double v1 = u3 * (1.0 - u2 * u2) * s2/u1, v2 = (1.0 - u3) * (1.0 - u2 * u2) * s2/(1.0 - u1);
+  return std::log(g) + std::log(d) - std::log(v1) - std::log(v2) - std::log(u2 * (1.0 - u2 * u2) * u3 * (1.0 - u3)) + std::log(s2);
+}
+
+Parameters split_draw(RandomNumberGenerator &rng, const Parameters &p, const Data &data)
+{
+  Parameters u;
+  const int k = (int)p["k"][0];
+  auto beta22 = [&]() { double a = rgamma(rng, 2.0, 1.0), b = rgamma(rng, 2.0, 1.0); return a/(a + b); };
+  if (p["k_proposed"][0] > k)
+  {
+    u["sj"] = arma::mat(1, 1, arma::fill::value(std::floor(runif(rng) * k)));
+    u["sp"] = arma::mat(1, 1, arma::fill::value(std::floor(runif(rng) * (k + 1))));
+    u["u1"] = arma::mat(1, 1, arma::fill::value(beta22()));
+    u["u2"] = arma::mat(1, 1, arma::fill::value(beta22()));
+    u["u3"] = arma::mat(1, 1, arma::fill::value(runif(rng)));
+  }
+  else
+    u["pr"] = arma::mat(1, 1, arma::fill::value(std::floor(runif(rng) * k * (k - 1)/2.0)));
+  return u;
+}
+
+double split_log(const Parameters &p, const Data &data)
+{
+  const int k = (int)p["k"][0];
+  if (p["k_proposed"][0] > k)
+  {
+    const double u3 = p["u3"][0];
+    if ((u3 <= 0.0) || (u3 >= 1.0)) return -arma::datum::inf;
+    return log_beta22(p["u1"][0]) + log_beta22(p["u2"][0]) - std::log(double(k)) - std::log(double(k + 1));
+  }
+  return -std::log(k * (k - 1)/2.0);
+}
+
+Parameters split_map(const Parameters &p, const Data &data)
+{
+  Parameters out;
+  arma::colvec g = arma::vectorise(p["g"]), mu = arma::vectorise(p["mu"]), tau = arma::vectorise(p["tau"]);
+  const int k = (int)p["k"][0];
+  if (p["k_proposed"][0] > k)
+  {
+    const int j = (int)p["sj"][0], sp = (int)p["sp"][0];
+    const double u1 = p["u1"][0], u2 = p["u2"][0], u3 = p["u3"][0], s2 = 1.0/tau(j);
+    const double g1 = g(j) * u1, g2 = g(j) * (1.0 - u1);
+    const double m1 = mu(j) - u2 * std::sqrt(s2) * std::sqrt((1.0 - u1)/u1), m2 = mu(j) + u2 * std::sqrt(s2) * std::sqrt(u1/(1.0 - u1));
+    const double t1 = u1/(u3 * (1.0 - u2 * u2) * s2), t2 = (1.0 - u1)/((1.0 - u3) * (1.0 - u2 * u2) * s2);
+    g(j) = g1; mu(j) = m1; tau(j) = t1;
+    for (int i = k; i > sp; --i) { g(i) = g(i - 1); mu(i) = mu(i - 1); tau(i) = tau(i - 1); }
+    g(sp) = g2; mu(sp) = m2; tau(sp) = t2;
+    const int a = (j >= sp) ? j + 1 : j;
+    out["pr"] = arma::mat(1, 1, arma::fill::value(double(pair_number(a, sp))));
+  }
+  else
+  {
+    int a, b;
+    pair_of((int)p["pr"][0], a, b);
+    const int low = (mu(a) <= mu(b)) ? a : b, high = (low == a) ? b : a;
+    const double G = g(low) + g(high), u1 = g(low)/G;
+    const double m = u1 * mu(low) + (1.0 - u1) * mu(high);
+    const double v1 = 1.0/tau(low), v2 = 1.0/tau(high);
+    const double s2 = u1 * (mu(low) * mu(low) + v1) + (1.0 - u1) * (mu(high) * mu(high) + v2) - m * m;
+    const double u2 = (m - mu(low))/(std::sqrt(s2) * std::sqrt((1.0 - u1)/u1));
+    const double u3 = v1 * u1/((1.0 - u2 * u2) * s2);
+    g(low) = G; mu(low) = m; tau(low) = 1.0/s2;
+    for (int i = high; i + 1 < k; ++i) { g(i) = g(i + 1); mu(i) = mu(i + 1); tau(i) = tau(i + 1); }
+    out["sj"] = arma::mat(1, 1, arma::fill::value(double((low > high) ? low - 1 : low)));
+    out["sp"] = arma::mat(1, 1, arma::fill::value(double(high)));
+    out["u1"] = arma::mat(1, 1, arma::fill::value(u1));
+    out["u2"] = arma::mat(1, 1, arma::fill::value(u2));
+    out["u3"] = arma::mat(1, 1, arma::fill::value(u3));
+  }
+  out["g"] = g; out["mu"] = mu; out["tau"] = tau;
+  return out;
+}
+
+double split_jacobian(const Parameters &p, const Data &data)
+{
+  const int k = (int)p["k"][0];
+  if (p["k_proposed"][0] > k)
+  {
+    const int j = (int)p["sj"][0];
+    return log_split_jacobian(p["g"][j], p["tau"][j], p["u1"][0], p["u2"][0], p["u3"][0]);
+  }
+  // a merge: minus the split's at the merged component
+  Parameters back = split_map(p, data);
+  const int j = (int)back["sj"][0];
+  return -log_split_jacobian(back["g"][j], back["tau"][j], back["u1"][0], back["u2"][0], back["u3"][0]);
+}
+
+double number_of_pairs(const Parameters &p, const Data &data)
+{
+  const double k = p["k"][0];
+  return k * (k - 1)/2.0;
+}
+
+double mixture(const Parameters &p, const Data &data)
+{
+  const arma::mat &y = data["y"];
+  const int k = (int)p["k"][0];
+  double total = 0.0;
+  for (int j = 0; j < k; ++j) total += p["g"][j];
+  double l = 0.0;
+  arma::colvec t(k);
+  for (arma::uword i = 0; i < y.n_elem; ++i)
+  {
+    for (int j = 0; j < k; ++j)
+      t(j) = std::log(p["g"][j]/total) + dnorm(y(i), p["mu"][j], 1.0/std::sqrt(p["tau"][j]));
+    const double m = t.max();
+    l += m + std::log(arma::accu(arma::exp(t - m)));
+  }
+  return l;
+}
+}
+algorithm smc {
+  for (j in 1:6) move a = metropolis(norm_rw(g[j], 0.5), smc_adapt = gaussian(2.38))
+  for (j in 1:6) move b = metropolis(norm_rw(mu[j], 1), smc_adapt = gaussian(2.38))
+  for (j in 1:6) move c = metropolis(norm_rw(tau[j], 0.5), smc_adapt = gaussian(2.38))
+  target = cess(0.99)
+  resampling = ess(0.5)
+  sequence = models(k, [1, 2, 3, 4, 5, 6],
+                    transform = rj(k, [g, mu, tau], auxiliary = cpp::split_draw, log_auxiliary = cpp::split_log,
+                                   map = cpp::split_map, log_jacobian = cpp::split_jacobian,
+                                   route = pr, routes = cpp::number_of_pairs),
+                    routes = marginal)
+  particles = 500
+}

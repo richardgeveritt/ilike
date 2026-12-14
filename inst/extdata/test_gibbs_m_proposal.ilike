@@ -1,0 +1,13 @@
+// Converted by convert_ilike_file() from test_gibbs_m_proposal.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta1, 1), factors = [f1, f2])
+  move m2 = metropolis(norm_rw(theta2, 1), factors = [f3, f4])
+  termination = iterations(10000)
+}
+
+cpp {
+// Metropolis-within-Gibbs on test_gaussian_posterior_two_params.ilike: each
+// move changes one parameter and lists only the factors that depend on it;
+// the other two factors cancel in its acceptance ratio.
+}

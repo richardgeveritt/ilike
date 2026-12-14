@@ -1,0 +1,17 @@
+// Converted by convert_ilike_file() from test_rforms_sbi.ilike (old format). The C++ code is unchanged.
+
+data {
+  x = r::rep(1,10)
+}
+
+model {
+  prior f1 = density(log = r::dnorm(parameters$theta,1,1,log=TRUE), simulate = r::list(theta = rnorm(1,1,1)))
+  factor f2 = sbi(sl(100), simulate = r::list(x = rnorm(10,parameters$theta,1)), data = x_mean, summaries = r::list(x_mean = mean(data$x)))
+}
+
+cpp {
+// Synthetic likelihood with the data, simulator, summary statistic and
+// simulated variable given as R expressions: ten observations equal to 1,
+// x_i ~ N(theta, 1), summary statistic the mean. With prior N(1,1) the
+// evidence of the mean is N(1; 1, 1 + 1/10).
+}

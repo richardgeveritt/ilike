@@ -1,0 +1,41 @@
+// The eight schools with the scale tau unknown, written non-centred: theta[j] = mu + tau * eta[j] with
+// eta[j] ~ N(0, 1), so that the sampler moves eta, whose scale does not depend on tau (the centred form,
+// theta[j] ~ N(mu, tau), is a funnel). NUTS moves all ten parameters at once, with the gradient generated
+// from the statements; tau is moved on the log scale (transform = auto). The step and a diagonal mass are
+// adapted over the first n_warmup iterations and then fixed (dual averaging, as Stan does). Run
+//   MCMC(recipe, initial_values = list(list(mu = 0, tau = 1, eta = rep(0, 8))))
+// and discard the first n_warmup iterations; load_mcmc_diagnostics() gives the divergences.
+// The section mala is MALA with a learnt diagonal mass, the cheaper alternative per iteration.
+
+data {
+  y = [28, 8, -3, 7, -1, 1, 18, 12]
+  s = [15, 10, 16, 11, 9, 11, 10, 18]
+}
+
+constants {
+  int J = 8
+  int n_iter = 6000
+  int n_warmup = 1000
+}
+
+model {
+  mu ~ norm(0, 5)
+  tau ~ halfcauchy(5)
+  for (j in 1:J) {
+    eta[j] ~ norm(0, 1)
+    theta[j] <- mu + tau * eta[j]
+    y[j] ~ norm(theta[j], s[j])
+  }
+}
+
+algorithm nuts {
+  move m = nuts([mu, tau, eta], step = 0.1,
+                adapt = dual_averaging(until = iterations(n_warmup), mass = diagonal))
+  termination = iterations(n_iter)
+}
+
+algorithm mala {
+  move m = metropolis_hastings(langevin([mu, tau, eta], diag(10), 0.5),
+                               adapt = precondition(until = iterations(n_warmup)))
+  termination = iterations(n_iter)
+}

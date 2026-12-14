@@ -1,0 +1,63 @@
+// Converted by convert_ilike_file() from test_ssm_nonlinear.ilike (old format). The C++ code is unchanged.
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  prior f1 = density(log = cpp::evaluate_log_prior, simulate = cpp::simulate_prior)
+  transition x = nonlinear_gaussian(function = cpp::transform_state, covariance = cpp::transition_covariance)
+  factor f2 = nonlinear_gaussian(data = y, function = cpp::transform_into_data_space, covariance = cpp::data_covariance)
+  time = ssm(i, 0, 4, t, 0, dt, 1, 1)
+}
+
+cpp {
+// The SSM of test_kf_linear_gaussian.ilike written with the nonlinear-Gaussian
+// transition and data models (whose functions happen to be linear), in C++.
+
+Data set_data() {
+  arma::colvec y(5);
+  y(0) = 0.5; y(1) = 1.0; y(2) = 0.2; y(3) = -0.3; y(4) = 0.8;
+  return Data("y", y);
+}
+
+double evaluate_log_prior(const Parameters &parameters) {
+  return dnorm(parameters["x"][0], 0.0, 1.0);
+}
+
+Parameters simulate_prior(RandomNumberGenerator &rng) {
+  return Parameters("x", rnorm(rng, 0.0, 1.0));
+}
+
+std::string transition_variable() {
+  return "x";
+}
+
+Parameters transform_state(const Parameters &parameters) {
+  arma::colvec noiseless_xt(1);
+  noiseless_xt[0] = 0.9*parameters["x"][0];
+  return Parameters("x", noiseless_xt);
+}
+
+arma::mat transition_covariance(const Parameters &parameters) {
+  arma::mat Q(1,1);
+  Q(0,0) = 0.5;
+  return Q;
+}
+
+std::string data_variable() {
+  return "y";
+}
+
+Data transform_into_data_space(const Parameters &parameters) {
+  arma::colvec noiseless_y(1);
+  noiseless_y[0] = parameters["x"][0];
+  return Data("y", noiseless_y);
+}
+
+arma::mat data_covariance(const Parameters &parameters) {
+  arma::mat R(1,1);
+  R(0,0) = 1.0;
+  return R;
+}
+}

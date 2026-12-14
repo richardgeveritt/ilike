@@ -1,0 +1,96 @@
+// Converted by convert_ilike_file() from test_gaussian_posterior_two_params.ilike (old format). The C++ code is unchanged.
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  prior f1 = density(log = cpp::evaluate_log_prior_theta1, simulate = cpp::simulate_prior_theta1, gradient = cpp::prior_gradient_theta1)
+  factor f2 = density(log = cpp::evaluate_likelihood_theta1, gradient = cpp::likelihood_gradient_theta1)
+  prior f3 = density(log = cpp::evaluate_log_prior_theta2, simulate = cpp::simulate_prior_theta2, gradient = cpp::prior_gradient_theta2)
+  factor f4 = density(log = cpp::evaluate_likelihood_theta2, gradient = cpp::likelihood_gradient_theta2)
+}
+
+cpp {
+// Two independent parameters, each with prior N(1, 1) and one observation
+// x = 1 with likelihood N(theta, 1), so each posterior is N(1, 1/2).
+// Factors (in file order): 1 prior theta1, 2 likelihood theta1,
+// 3 prior theta2, 4 likelihood theta2.
+
+double prior_mean = 1.0;
+double prior_sd = 1.0;
+double obs_sd = 1.0;
+
+Data set_data() {
+  arma::colvec x(2);
+  x(0) = 1.0;
+  x(1) = 1.0;
+  return Data("x", x);
+}
+
+double evaluate_log_prior_theta1(const Parameters &params) {
+  return dnorm(params["theta1"][0], prior_mean, prior_sd);
+}
+
+Parameters simulate_prior_theta1(RandomNumberGenerator &rng) {
+  return Parameters("theta1", rnorm(rng, prior_mean, prior_sd));
+}
+
+arma::mat prior_gradient_theta1(const std::string &variable,
+                                const Parameters &parameters) {
+  arma::mat grad(1, 1);
+  if (variable == "theta1")
+    grad(0, 0) = -(parameters["theta1"][0] - prior_mean) / (prior_sd * prior_sd);
+  else
+    grad(0, 0) = 0.0;
+  return grad;
+}
+
+double evaluate_likelihood_theta1(const Parameters &params, const Data &data) {
+  return dnorm(data["x"][0], params["theta1"][0], obs_sd);
+}
+
+arma::mat likelihood_gradient_theta1(const std::string &variable,
+                                     const Parameters &parameters,
+                                     const Data &data) {
+  arma::mat grad(1, 1);
+  if (variable == "theta1")
+    grad(0, 0) = (data["x"][0] - parameters["theta1"][0]) / (obs_sd * obs_sd);
+  else
+    grad(0, 0) = 0.0;
+  return grad;
+}
+
+double evaluate_log_prior_theta2(const Parameters &params) {
+  return dnorm(params["theta2"][0], prior_mean, prior_sd);
+}
+
+Parameters simulate_prior_theta2(RandomNumberGenerator &rng) {
+  return Parameters("theta2", rnorm(rng, prior_mean, prior_sd));
+}
+
+arma::mat prior_gradient_theta2(const std::string &variable,
+                                const Parameters &parameters) {
+  arma::mat grad(1, 1);
+  if (variable == "theta2")
+    grad(0, 0) = -(parameters["theta2"][0] - prior_mean) / (prior_sd * prior_sd);
+  else
+    grad(0, 0) = 0.0;
+  return grad;
+}
+
+double evaluate_likelihood_theta2(const Parameters &params, const Data &data) {
+  return dnorm(data["x"][1], params["theta2"][0], obs_sd);
+}
+
+arma::mat likelihood_gradient_theta2(const std::string &variable,
+                                     const Parameters &parameters,
+                                     const Data &data) {
+  arma::mat grad(1, 1);
+  if (variable == "theta2")
+    grad(0, 0) = (data["x"][1] - parameters["theta2"][0]) / (obs_sd * obs_sd);
+  else
+    grad(0, 0) = 0.0;
+  return grad;
+}
+}

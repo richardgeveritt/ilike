@@ -1,0 +1,26 @@
+// Converted by convert_ilike_file() from test_is_lnorm_prior_gamma_proposal.ilike (old format). The C++ code is unchanged.
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  theta ~ lnorm(0, 1)
+  factor f2 = cpp::evaluate_likelihood
+}
+
+algorithm main {
+  proposal = gamma(theta, 3, 2)
+}
+
+cpp {
+Data set_data() {
+  arma::colvec x(1);
+  x(0) = 1.0;
+  return Data("x", x);
+}
+
+double evaluate_likelihood(const Parameters &params, const Data &data) {
+  return dnorm(data["x"][0], params["theta"][0], 1.0);
+}
+}

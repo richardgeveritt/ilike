@@ -1,0 +1,40 @@
+// Converted by convert_ilike_file() from test_sbi_euclidean_uniform_abc.ilike (old format). The C++ code is unchanged.
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  prior f1 = density(log = cpp::evaluate_log_prior, simulate = cpp::simulate_prior)
+  factor f2 = sbi(euclidean_uniform_abc(100, epsilon, 0.5), simulate = cpp::simulate_data_model, data = x)
+}
+
+cpp {
+// Simulation-based likelihood (ilike::euclidean_uniform_abc) for one observation x = 1 simulated
+// from N(theta, 1), with prior N(1, 1).
+
+double evaluate_log_prior(const Parameters &params) {
+  return dnorm(params["theta"][0], 1.0, 1.0);
+}
+
+Parameters simulate_prior(RandomNumberGenerator &rng) {
+  return Parameters("theta", rnorm(rng, 1.0, 1.0));
+}
+
+Data set_data() {
+  arma::colvec x(1);
+  x(0) = 1.0;
+  return Data("x", x);
+}
+
+Data simulate_data_model(RandomNumberGenerator &rng,
+                         const Parameters &parameters) {
+  arma::colvec x(1);
+  x(0) = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("x", x);
+}
+
+std::string simulated_variable() {
+  return "x";
+}
+}

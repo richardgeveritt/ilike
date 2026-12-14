@@ -1,0 +1,10 @@
+// Converted by convert_ilike_file() from test_mcmc_termination_se.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  termination = se(0.01, 3000)
+}
+
+cpp {
+// Standard-error termination is not written yet: running it stops.
+}

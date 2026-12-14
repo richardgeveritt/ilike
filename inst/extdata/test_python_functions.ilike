@@ -1,0 +1,19 @@
+// Converted by convert_ilike_file() from test_python_functions.ilike (old format). The C++ code is unchanged.
+
+import "test_python_functions.py" as py
+
+data {
+  y = py::my_ones(3L)
+}
+
+model {
+  prior f1 = py::my_log_prior(parameters$tau)
+  factor f2 = py::my_log_llhd(parameters,data)
+}
+
+cpp {
+// Python functions (in test_python_functions.py, sourced because it has the
+// same base name): the data, the prior and the likelihood. Prior logN(0, 1)
+// on tau, observations y = (1, 1, 1) each N(tau, 1). The integer argument is
+// written 3L, as the documentation requires.
+}

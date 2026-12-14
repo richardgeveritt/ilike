@@ -1,0 +1,50 @@
+// ABC for a simulator whose likelihood cannot be evaluated: theta ~ N(0, 3), y_i ~ N(theta, 1), with the
+// mean of y as the summary and a uniform kernel on the distance between summaries. ABC-SMC (section abc_smc)
+// starts from the prior (tolerance Inf) and chooses each next tolerance so that half the particles' effective
+// sample size remains, stopping when the tolerance stops falling; it needs no starting point or tolerance
+// chosen in advance, unlike ABC-MCMC (section mcmc, at the tolerance 0.5 given in the factor). Run
+//   SMC_with_MCMC(recipe, algorithm = "abc_smc")
+//   MCMC(recipe, algorithm = "mcmc", initial_values = list(list(theta = 1)))
+// (the same file as the book's examples/language/abc.ilike)
+
+data {
+  y = [1.3, 0.2, 0.9, 1.7, 0.4]
+}
+
+model {
+  theta ~ norm(0, 3)
+  factor sim = sbi(euclidean_uniform_abc(number_of_points = 50, tolerance_variable = epsilon,
+                                         tolerance = 0.5),
+                   simulate = cpp::simulate_y, data = y, summaries = cpp::summaries)
+}
+
+cpp {
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(5);
+  for (arma::uword i = 0; i < 5; ++i)
+    y[i] = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("y", y);
+}
+
+Data summaries(const Data &data)
+{
+  arma::colvec s(1);
+  s[0] = arma::mean(arma::vectorise(data["y"]));
+  return Data("y", s);
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(10000)
+}
+
+algorithm abc_smc {
+  move = metropolis(norm_rw(theta, 0.5), smc_adapt = gaussian(2.38))
+  termination = iterations(5)                     // MCMC iterations per SMC step
+  sequence = parameter(epsilon, [Inf, 0.05])      // tolerances, from Inf (the prior) to 0.05
+  target = ess(0.5)                               // the next tolerance: ESS half the particles
+  termination = stable(0.01, 3)                   // stop when the tolerance stops falling
+  particles = 1000
+}

@@ -1,0 +1,42 @@
+// Converted by convert_ilike_file() from test_imh_mvlnorm_posterior_2d.ilike (old format). The C++ code is unchanged.
+
+constants {
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
+  constant p2   // the old format's run-time constant p2 (by name, or by position in an unnamed model_parameter_list)
+}
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  theta ~ mvlnorm(p1, p2)
+  factor f2 = cpp::evaluate_likelihood
+}
+
+algorithm main {
+  move m1 = independent_mh(mvlnorm(theta, p1, p2))
+  termination = iterations(10000)
+}
+
+cpp {
+// A two-dimensional positive parameter theta with multivariate log-normal
+// prior (p1, p2) and one observation x = (1, 1) with likelihood
+// N(theta_i, 1) for each component. The independent MH proposal is the same
+// multivariate log-normal, so the acceptance probability depends only on the
+// likelihood. With p1 = (0, 0) and p2 = I the components are independent and
+// each has the posterior of test_imh_lnorm_posterior.ilike.
+
+Data set_data() {
+  arma::colvec x(2);
+  x(0) = 1.0;
+  x(1) = 1.0;
+  return Data("x", x);
+}
+
+double evaluate_likelihood(const Parameters &params, const Data &data) {
+  arma::colvec theta = params["theta"];
+  arma::colvec x = data["x"];
+  return dnorm(x[0], theta[0], 1.0) + dnorm(x[1], theta[1], 1.0);
+}
+}

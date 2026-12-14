@@ -1,0 +1,10 @@
+// Converted by convert_ilike_file() from test_mh_proposal_hamiltonian.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis_hastings(hamiltonian(theta, 1))
+  termination = iterations(1000)
+}
+
+cpp {
+// HMC is not written yet: compiling a recipe is fine, running it stops.
+}

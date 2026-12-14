@@ -1,0 +1,28 @@
+// Converted by convert_ilike_file() from test_rforms_gaussian_posterior.ilike (old format). The C++ code is unchanged.
+
+data {
+  y = r::c(1)
+}
+
+model {
+  prior f1 = density(log = r::dnorm(parameters$theta,1,1,log=TRUE), simulate = r::list(theta = rnorm(1,1,1)), gradient = r::ilike_converted_1(variable, parameters))
+  factor f2 = density(log = r::sum(dnorm(data$y,parameters$theta,1.0,log=TRUE)), gradient = r::ilike_converted_2(variable, parameters, data))
+}
+
+r {
+# from evaluate_gradient_log_prior (line 14)
+ilike_converted_1 = function(variable, parameters) {
+  if (variable=="theta") {-(parameters$theta-1)} else {stop("Unknown variable in prior gradient.")}
+}
+# from evaluate_gradient_log_likelihood (line 17)
+ilike_converted_2 = function(variable, parameters, data) {
+  if (variable=="theta") {sum((data$y-parameters$theta)/1.0)} else {stop("Unknown variable in likelihood gradient.")}
+}
+}
+
+cpp {
+// The model of test_gaussian_posterior.ilike (prior N(1,1), one observation 1
+// with likelihood N(theta,1), posterior N(1,1/2)) written with R expressions
+// in the block headers, including named arguments, a non-ASCII name and
+// if/else gradients.
+}

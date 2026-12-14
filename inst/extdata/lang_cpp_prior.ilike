@@ -1,0 +1,23 @@
+// A prior written in C++ for a parameter that must be positive. C++ has no
+// Inf: in a cpp section, infinity is arma::datum::inf, so outside the support
+// the log density is -arma::datum::inf. (Inf is fine outside C++, in model
+// statements and settings.)
+data { y = [0.5, -1.2, 0.8, 1.9, -0.3] }
+model {
+  prior p = density(log = cpp::log_prior)
+  for (i in 1:5) y[i] ~ norm(0, sigma)
+}
+cpp {
+double log_prior(const Parameters &parameters)
+{
+  double sigma = parameters["sigma"][0];
+  if (sigma <= 0.0)
+    return -arma::datum::inf;   // density zero here
+  return dexp(sigma, 1.0);      // the log density, as all of ilike's d... functions give
+}
+}
+algorithm {
+  // a random walk may propose sigma <= 0; the prior's -arma::datum::inf rejects it
+  move m = metropolis(norm_rw(sigma, 0.5))
+  termination = iterations(10000)
+}

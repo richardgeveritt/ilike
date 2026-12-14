@@ -1,0 +1,12 @@
+// Converted by convert_ilike_file() from test_m_proposal_undeclared_cut.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1), factors = [f1])
+  termination = iterations(1000)
+}
+
+cpp {
+// A mistake that check_factor_index should catch: the move uses only factor 1
+// (the prior) but factor 2 (the likelihood) also depends on theta and is not
+// declared as cut, so ilike would wrongly treat it as cancelling.
+}

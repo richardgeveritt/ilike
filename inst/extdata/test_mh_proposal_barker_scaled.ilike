@@ -1,0 +1,10 @@
+// Converted by convert_ilike_file() from test_mh_proposal_barker_scaled.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis_hastings(barker(theta, 1, 0.25))
+  termination = iterations(10000)
+}
+
+cpp {
+// Barker with s^2 = 0.25 (use with test_gaussian_posterior.ilike).
+}

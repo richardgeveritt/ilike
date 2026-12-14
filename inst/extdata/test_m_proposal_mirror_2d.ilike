@@ -1,0 +1,17 @@
+// Converted by convert_ilike_file() from test_m_proposal_mirror_2d.ilike (old format). The C++ code is unchanged.
+
+constants {
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
+  constant p2   // the old format's run-time constant p2 (by name, or by position in an unnamed model_parameter_list)
+  constant p4   // the old format's run-time constant p4 (by name, or by position in an unnamed model_parameter_list)
+}
+
+algorithm main {
+  move m1 = metropolis(mirror(theta, p1, p2, p4))
+  termination = iterations(10000)
+}
+
+cpp {
+// Mirror proposal about p1 with covariance p2 and scale p4 on a 2-D parameter
+// (use with test_gaussian_posterior_vector.ilike).
+}

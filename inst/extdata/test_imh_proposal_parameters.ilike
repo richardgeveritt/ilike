@@ -1,0 +1,23 @@
+// Converted by convert_ilike_file() from test_imh_proposal_parameters.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = independent_mh(density(simulate = cpp::simulate_imh_proposal, log = cpp::evaluate_log_imh_proposal))
+  termination = iterations(10000)
+}
+
+cpp {
+// Independent MH proposal N(mean, sd^2) with "mean" and "sd" given through
+// algorithm_parameter_list (use with test_gaussian_posterior.ilike).
+
+Parameters simulate_imh_proposal(RandomNumberGenerator &rng,
+                                 const Parameters &proposal_parameters) {
+  arma::colvec theta(1, 1);
+  theta[0] = rnorm(rng, proposal_parameters["mean"][0], proposal_parameters["sd"][0]);
+  return Parameters("theta", theta);
+}
+
+double evaluate_log_imh_proposal(const Parameters &proposed_parameters,
+                                 const Parameters &proposal_parameters) {
+  return dnorm(proposed_parameters["theta"][0], proposal_parameters["mean"][0], proposal_parameters["sd"][0]);
+}
+}

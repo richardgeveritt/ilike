@@ -1,0 +1,13 @@
+// Converted by convert_ilike_file() from test_smc_parameter.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(norm_rw(theta, 1))
+  termination = iterations(5)
+  sequence = parameter(tau, [0.25, 0.5, 0.75, 1])
+}
+
+cpp {
+// SMC with MCMC moves through tau = 0.25, 0.5, 0.75, 1, with no factor
+// argument: every factor is re-evaluated when tau changes.
+// Use with test_gaussian_posterior_tau.ilike.
+}

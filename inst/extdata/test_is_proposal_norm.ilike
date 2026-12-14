@@ -1,0 +1,9 @@
+// Converted by convert_ilike_file() from test_is_proposal_norm.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  proposal = norm(theta, 1, 2)
+}
+
+cpp {
+// Built-in importance proposal N(1, 2^2); use with test_gaussian_posterior.ilike.
+}

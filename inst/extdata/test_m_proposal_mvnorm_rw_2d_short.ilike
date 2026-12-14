@@ -1,0 +1,15 @@
+// Converted by convert_ilike_file() from test_m_proposal_mvnorm_rw_2d_short.ilike (old format). The C++ code is unchanged.
+
+constants {
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
+}
+
+algorithm main {
+  move m1 = metropolis(mvnorm_rw(theta, p1))
+  termination = iterations(10000)
+}
+
+cpp {
+// m_proposal mvnorm_rw on a 2-D parameter in the short form (theta, Sigma),
+// s^2 = 1 by default (use with test_gaussian_posterior_vector.ilike).
+}

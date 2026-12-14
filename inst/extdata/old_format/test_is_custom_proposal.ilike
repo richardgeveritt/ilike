@@ -1,0 +1,12 @@
+double proposal_mean = 1.0;
+double proposal_sd = 1.0;
+
+/***simulate_is_proposal***/
+Parameters simulate_proposal(RandomNumberGenerator &rng) {
+  return Parameters("theta", rnorm(rng, proposal_mean, proposal_sd));
+}
+
+/***evaluate_log_is_proposal***/
+double evaluate_log_prop(const Parameters &params) {
+  return dnorm(params["theta"][0], proposal_mean, proposal_sd);
+}

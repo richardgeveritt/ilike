@@ -1,0 +1,17 @@
+// Converted by convert_ilike_file() from test_rforms_ssm_linear.ilike (old format). The C++ code is unchanged.
+
+data {
+  y = r::c(0.5,1.0,0.2,-0.3,0.8)
+}
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(matrix = r::matrix(0.9), covariance = r::matrix(0.5))
+  factor f2 = linear_gaussian(data = y, state = x, matrix = r::diag(1), covariance = r::diag(1))
+  time = ssm(i, 0, 4, t, 0, dt, 1, 1)
+}
+
+cpp {
+// The SSM of test_kf_linear_gaussian.ilike with the data, variable names and
+// matrices given as R expressions.
+}

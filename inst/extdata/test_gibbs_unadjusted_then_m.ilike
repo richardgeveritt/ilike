@@ -1,0 +1,14 @@
+// Converted by convert_ilike_file() from test_gibbs_unadjusted_then_m.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = unadjusted(langevin(theta1, 1, 0.5), factors = [f1, f2])
+  move m2 = metropolis(norm_rw(theta2, 1), factors = [f3, f4])
+  termination = iterations(10000)
+}
+
+cpp {
+// Allowed: on test_gaussian_posterior_two_params.ilike, an unadjusted Langevin
+// move for theta1 (gradient from factors 1, 2; nothing evaluated) and a
+// Metropolis move for theta2 whose acceptance ratio uses only factors 3, 4,
+// which the unadjusted move does not change.
+}

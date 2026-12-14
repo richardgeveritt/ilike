@@ -1,0 +1,12 @@
+// Converted by convert_ilike_file() from test_m_proposal_mirror_scaled.ilike (old format). The C++ code is unchanged.
+
+algorithm main {
+  move m1 = metropolis(mirror(theta, 1, 1, 0.0001))
+  termination = iterations(10000)
+}
+
+cpp {
+// Mirror about the posterior mean with a tiny s^2 (use with
+// test_gaussian_posterior.ilike): each move is almost exactly theta -> 2 - theta,
+// so theta two iterations later is almost unchanged.
+}

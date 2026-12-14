@@ -1,0 +1,94 @@
+#ifndef COMPLETEDATASSMFACTOR_H
+#define COMPLETEDATASSMFACTOR_H
+
+#include <RcppArmadillo.h>
+using namespace Rcpp;
+
+#include <memory>
+#include <string>
+#include <vector>
+#include "likelihood_factor.h"
+
+namespace ilike
+{
+
+class ParticleFilter;
+class Particle;
+class SMCOutput;
+
+// factor latent = ssm(inner, path = x) (dev/algorithms/conditional-smc.md
+// CS2): the complete-data log density log p(x, y | theta) of a state-space
+// model whose latent path x is a variable of the outer model (a matrix, one
+// row per time, one column per element of the state), from the blocks of
+// the inner file that a particle filter on it runs on
+// (ParticleFilter::complete_data_log_density). The filter it holds is also
+// what conditional_smc(x, …) runs conditionally on the path. (B3) With
+// several state variables, ssm(inner, path = [x, v]): one outer variable per
+// state variable, each named as it and each a matrix with one row per time.
+class CompleteDataSSMFactor : public LikelihoodFactor
+{
+public:
+
+  CompleteDataSSMFactor();
+  // filter_in: owned; path_variables_in: the outer variables, named as the
+  // inner file's state variables
+  CompleteDataSSMFactor(ParticleFilter* filter_in, const std::vector<std::string> &path_variables_in);
+  virtual ~CompleteDataSSMFactor();
+  CompleteDataSSMFactor(const CompleteDataSSMFactor &another);
+  void operator=(const CompleteDataSSMFactor &another);
+  Factor* duplicate() const;
+  LikelihoodFactor* likelihood_factor_duplicate() const;
+
+  double likelihood_evaluate(const Parameters &input) const;
+  arma::mat likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const;
+  bool thread_safe() const { return false; }
+
+  const std::vector<std::string>& get_path_variables() const { return this->path_variables; }
+  // the one path variable (for MHAAR's averaged step, which takes one)
+  const std::string& get_path_variable() const;
+  const std::string& get_state_variable() const { return this->get_path_variable(); }
+  // x, or [x, v], for messages
+  std::string label() const;
+  const ParticleFilter* get_filter() const { return this->filter.get(); }
+
+  // (dev/algorithms/conditional-smc.md B2) a chain started without the path:
+  // a path drawn from an unconditional run of the filter with start_particles
+  // particles (ssm(…, particles = N), or the inner file's filter's) at the
+  // chain's parameters, by the final weights and the ancestors
+  void set_start_particles(size_t particles_in) { this->start_particles = particles_in; }
+  // (C401, C402) a block with no exact gradient is never differenced by
+  // default (the owner, 2026-12-03: no finite differences as an automatic
+  // default); its gradient is refused. true only when the user chooses
+  // differences explicitly (the option's syntax is not decided yet)
+  void set_block_differences(bool allowed) { this->block_differences = allowed; }
+  bool has_missing(const Parameters &parameters) const;
+  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const;
+
+  // the path as one Parameters per time (each state variable, a column; from
+  // the path variables in input, or from one path matrix when there is one
+  // state variable), the outer parameters without the path (what the filter
+  // is conditioned on), and the chosen particles' path written into target
+  std::vector<Parameters> states_of(const Parameters &input) const;
+  std::vector<Parameters> states_of(const arma::mat &path) const;
+  Parameters conditioned_on(const Parameters &input) const;
+  void write_path(const SMCOutput &run, const std::vector<size_t> &chosen, Parameters &target, const std::string &who) const;
+
+protected:
+
+  void specific_set_data();
+  void make_copy(const CompleteDataSSMFactor &another);
+
+  // (evaluating sets the filter's data and schedule: not part of the factor's value)
+  mutable std::unique_ptr<ParticleFilter> filter;
+  std::vector<std::string> path_variables;
+  mutable bool state_checked = false; // (the inner states are called as the path variables: checked at the first evaluation)
+  size_t start_particles = 0; // (B2: 0 when no number is known)
+  bool block_differences = false; // (C402: only when chosen explicitly)
+  void check_state(const Parameters &conditioned) const;
+public:
+  void check_state_once(const Parameters &conditioned) const { if (!this->state_checked) this->check_state(conditioned); }
+};
+
+}
+
+#endif

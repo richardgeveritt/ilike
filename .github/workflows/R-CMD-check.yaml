@@ -1,0 +1,172 @@
+# Workflow derived from https://github.com/r-lib/actions/tree/v2/examples
+# Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
+# Pushes and pull requests run the fast tests on every platform; the slow
+# tests (marked skip_on_cran()) run on every platform nightly, and on demand
+# from the Actions tab (dev/plan.md, CI, 2026-11-19).
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+name: R-CMD-check
+
+jobs:
+  R-CMD-check:
+    runs-on: ${{ matrix.config.os }}
+
+    name: ${{ matrix.config.os }} (${{ matrix.config.r }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - {os: macos-latest,   r: 'release'}
+          - {os: windows-latest, r: 'release'}
+          - {os: ubuntu-latest,   r: 'devel', http-user-agent: 'release'}
+          - {os: ubuntu-latest,   r: 'release'}
+          - {os: ubuntu-latest,   r: 'oldrel-1'}
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      R_KEEP_PKG_SOURCE: yes
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      # (the tests' own limit: the nightly tests took 49-53 minutes on the
+      # usual runners by 2026-12-01, and a runner 1.5 times slower ran out at
+      # 60; pushes run only the fast tests. By 2026-12-09 they took 87-117
+      # minutes on ubuntu and macOS, and Windows ran out at 120: raised to
+      # 210 minutes, owner 2026-12-09. On 2026-12-11 they took 172-201
+      # minutes on ubuntu and Windows ran out at the step's 240: raised to
+      # 320 minutes, near GitHub's limit of 360 for a job, and the slowest
+      # tests trimmed, owner 2026-12-12. On 2026-12-12 Windows still ran out:
+      # its job always timed out, so its compile cache was never saved and
+      # every run compiled every model from scratch. The cache is now saved
+      # even when the check fails, and R's limit is set below the step's, so
+      # that R stops the tests itself and leaves time to upload the results
+      # and save the cache: 270 minutes. On 2026-12-13 Windows ran out
+      # again with the cache restored (the Linux jobs took 2 h 10 min), so
+      # the test files now run in parallel: TESTTHAT_CPUS below, with the
+      # compile cache made safe for concurrent compiles)
+      _R_CHECK_ELAPSED_TIMEOUT_: 16200
+      # test files run in parallel (Config/testthat/parallel in DESCRIPTION),
+      # each worker its own R process: one per core (GitHub's ubuntu and
+      # Windows runners have 4, its macOS runners 3)
+      TESTTHAT_CPUS: ${{ startsWith(matrix.config.os, 'macos') && '3' || '4' }}
+      # R's limit on loaded DLLs (default 614). The tests run in one R
+      # session and every model compiled there stays loaded, so by
+      # test-unnormalised.R the nightly run reached the limit on every
+      # platform (2026-12-10). 1000 is the most R allows; on Unix R raises
+      # its open-file soft limit to match. The next step, when the suite
+      # outgrows this, is one R process per test file (dev/build.md).
+      R_MAX_NUM_DLLS: 1000
+      # the slow tests marked skip_on_cran(): in the nightly and on-demand runs
+      NOT_CRAN: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.config.r }}
+          http-user-agent: ${{ matrix.config.http-user-agent }}
+          use-public-rspm: true
+
+      - name: Install system deps (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew update
+          brew install pkg-config hdf5
+
+      - name: Install system deps (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y libhdf5-dev
+
+      # Windows: HDF5 comes with Rtools (its toolchain has the static library
+      # and a pkg-config file, as CRAN's Windows builds use), so nothing is
+      # installed; src/Makevars.win asks pkg-config for the flags. This step
+      # only reports what pkg-config finds, for the log.
+      - name: Report HDF5 in Rtools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $rtools = ($env:RTOOLS45_HOME -replace '\\$', '')
+          if (-not $rtools) { $rtools = ($env:RTOOLS44_HOME -replace '\\$', '') }
+          Write-Host "Rtools: $rtools"
+          $env:PATH = "$rtools\x86_64-w64-mingw32.static.posix\bin;$rtools\usr\bin;$env:PATH"
+          & "$rtools\usr\bin\pkg-config.exe" --cflags --static --libs hdf5
+
+      - name: Get ilike compile-cache path
+        id: cache-path
+        shell: Rscript {0}
+        run: |
+          p <- tools::R_user_dir("ilike", "cache")
+          cat(sprintf("path=%s\n", p), file = Sys.getenv("GITHUB_OUTPUT"), append = TRUE)
+
+      # Restore and save are separate steps: actions/cache@v4 saves only when
+      # the job succeeds, so a run that failed or ran out of time (as Windows
+      # did on every nightly run) kept nothing of what it compiled.
+      - name: Restore ilike compile cache
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.cache-path.outputs.path }}
+          # keyed on the files that change the generated model code or the
+          # models compiled; on a change, restore-keys brings back the latest
+          # cache (models whose code did not change are reused) and the run
+          # saves the new one under the new key
+          key: ilike-compile-cache-${{ matrix.config.os }}-${{ matrix.config.r }}-${{ hashFiles('R/**', 'src/ilike_language*.cpp', 'inst/include/**', 'tests/testthat/**', 'inst/extdata/**') }}
+          restore-keys: |
+            ilike-compile-cache-${{ matrix.config.os }}-${{ matrix.config.r }}-
+
+      # Before 0.0.3.85 the cache's folders were named from the package
+      # version; models are now kept under h-<hash of inst/include>, so the
+      # old folders are never read again and only make the cache bigger.
+      # Since 0.0.35.1 each model's build is in h-*/build/<hash>, not in one
+      # shared h-*/sourceCpp; and a lock (h-*/lock_*) left in a saved cache by
+      # a run that was stopped while compiling would make the next run wait.
+      - name: Remove old compile-cache folders
+        shell: Rscript {0}
+        run: |
+          p <- tools::R_user_dir("ilike", "cache")
+          old <- list.dirs(p, recursive = FALSE)
+          old <- old[!grepl("^(h-|assistant$)", basename(old))]
+          inside <- list.files(list.dirs(p, recursive = FALSE)[grepl("^h-", basename(list.dirs(p, recursive = FALSE)))],
+                               pattern = "^(sourceCpp|lock_.*)$", full.names = TRUE, include.dirs = TRUE)
+          unlink(c(old, inside), recursive = TRUE)
+          cat("removed", length(old), "old folders and", length(inside), "old builds or locks\n")
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck
+          needs: check
+
+      - uses: r-lib/actions/check-r-package@v2
+        # (installing the package takes 10-30 minutes before the tests' own
+        # limit of 270, _R_CHECK_ELAPSED_TIMEOUT_; the job as a whole is
+        # limited to 360 by GitHub, and the steps after this one need time
+        # to upload the results and save the compile cache)
+        timeout-minutes: 305
+        with:
+          upload-snapshots: true
+          error-on: ' "error" '
+          args: 'c("--no-manual", "--as-cran")'
+
+      - name: Upload R CMD check results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rcmdcheck-${{ matrix.config.os }}-${{ matrix.config.r }}
+          path: check/**/*
+
+      - name: Save ilike compile cache
+        if: always() && steps.cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.cache-path.outputs.path }}
+          key: ${{ steps.cache-restore.outputs.cache-primary-key }}

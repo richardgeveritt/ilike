@@ -1,0 +1,21 @@
+// A smoother: a first-order random walk x (scale s, length n) with its level mu, observed with noise, x
+// integrated out by the Laplace approximation (exact here: the data are Gaussian). Run with
+// INLA(recipe, initial_values = list(s = 0.3, mu = 0), theta_derivatives = "differences") for s's and mu's posterior and x's marginals, or MCMC
+// on s and mu (with move p = sample_path(x) to get x back).
+// rw1(s, n) keeps sum(x) near 0 by a soft term; rw1(s, n, constraint = exact) imposes sum(x) = 0 exactly
+// (as R-INLA does), by conditioning in the Laplace approximation.
+constants { int n = 20 }
+data { y = [0.14, -0.62, 0.38, -0.66, -0.07, -0.27, -0.63, -0.52, -1.09, -0.28, -0.85, -1.12, -0.56, -0.71, -1.03, -1.6, -0.91, -1.46, -1.09, -0.92] }
+model {
+  s ~ gamma(2, 4)
+  mu ~ norm(0, 5)
+  x ~ rw1(s, n)
+  for (i in 1:n) y[i] ~ norm(mu + x[i], 0.5)
+  integrate x with laplace()
+}
+algorithm mcmc {
+  move m1 = metropolis(norm_rw(s, 0.1))
+  move m2 = metropolis(norm_rw(mu, 0.2))
+  move p = sample_path(x)
+  termination = iterations(2000)
+}

@@ -1,0 +1,46 @@
+// Converted by convert_ilike_file() from test_sbi_gaussian_abc_summary.ilike (old format). The C++ code is unchanged.
+
+data {
+  data = cpp::set_data
+}
+
+model {
+  prior f1 = density(log = cpp::evaluate_log_prior, simulate = cpp::simulate_prior)
+  factor f2 = sbi(gaussian_abc(100, epsilon, 0.2), simulate = cpp::simulate_data_model, data = x_mean, summaries = cpp::summary_statistics)
+}
+
+cpp {
+// Gaussian-kernel ABC on a summary statistic: ten observations equal to 1,
+// simulated as x_i ~ N(theta, 1), summary statistic the mean (so s ~ N(theta,
+// 1/10)), tolerance epsilon = 0.2, prior N(1, 1). The ABC likelihood is
+// N(1; theta, 1/10 + epsilon^2).
+
+double evaluate_log_prior(const Parameters &params) {
+  return dnorm(params["theta"][0], 1.0, 1.0);
+}
+
+Parameters simulate_prior(RandomNumberGenerator &rng) {
+  return Parameters("theta", rnorm(rng, 1.0, 1.0));
+}
+
+Data set_data() {
+  arma::colvec x(10);
+  x.fill(1.0);
+  return Data("x", x);
+}
+
+Data simulate_data_model(RandomNumberGenerator &rng,
+                         const Parameters &parameters) {
+  arma::colvec x(10);
+  for (size_t i = 0; i < 10; ++i)
+    x(i) = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("x", x);
+}
+
+Data summary_statistics(const Data &data) {
+  arma::colvec x = data["x"];
+  arma::colvec m(1);
+  m(0) = arma::mean(x);
+  return Data("x_mean", m);
+}
+}
