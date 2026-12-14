@@ -19,7 +19,7 @@ least squares over the chain's points."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.41.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.41.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -112,7 +112,11 @@ model as <code>recipe</code>), or those a Langevin move recorded during the run
 (<code>gradients = "stored"</code>: the move given <code>zero_variance = true</code>
 records the point each step started from and the gradient it used there,
 minibatch or control-variate estimates included). With stored gradients the
-points are those start points, and f is a function of the move's variable only.</p>
+points are those start points, and f is a function of the move's variable only.
+When the move has a transform (<code>transform = [log(s)]</code>, say), the control
+variates are made on the move's scale, where the chain samples and the target's
+tails vanish, from the gradient it used there, while f is evaluated at the
+variable itself.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
