@@ -1,0 +1,136 @@
+# Marginal SMC
+
+Marginal SMC (population Monte Carlo along a sequence of targets): at
+each step every particle is drawn from a kernel K around a particle of
+the previous generation (chosen by resampling), and weighted by the
+target over the mixture of K around all of the previous generation's
+particles, each with its weight (an approximation to the weights with
+the optimal backward kernel). The kernel is given in the algorithm
+section by kernel = ..., e.g. kernel = mvnorm_rw(theta, smc_adapt =
+gaussian()), which tunes its covariance from the weighted particles; the
+first generation is drawn from the prior. Each step's estimate of the
+evidence is made afresh from its particles; the last one is returned.
+
+## Usage
+
+``` r
+SMC_marginal(
+  recipe,
+  results_name = "",
+  results_path = getwd(),
+  write_factor_output = TRUE,
+  store = NULL,
+  number_of_particles,
+  parallel = FALSE,
+  smc_iterations_to_store = 2,
+  write_to_file_at_each_iteration = TRUE,
+  model_parameter_list = list(),
+  algorithm_parameter_list = list(),
+  external_packages = c(),
+  julia_bin_dir="",
+  julia_required_libraries=c(),
+  verify_cpp_function_types=FALSE,
+  keep_temporary_recipe_code=FALSE,
+  seed = NULL,
+  progress = getOption("ilike.progress", interactive()),
+  algorithm = NULL
+)
+```
+
+## Arguments
+
+- recipe:
+
+  A pre-compiled ilike recipe, or an ilike file, or a vector of ilike
+  files.
+
+- results_name:
+
+  (optional) The name of the directory to which results will be written
+  (default is to not write output to file).
+
+- results_path:
+
+  (optional) The path in which the results folder will be created
+  (current working directory is the default).
+
+- write_factor_output:
+
+  (optional) If TRUE (default), write each point's factor outputs. FALSE
+  writes only the points, weights and evidence.
+
+- store:
+
+  (optional) The names of the variables to write to the results, e.g.
+  c("theta", "beta") (default NULL: every variable). Also settable in an
+  algorithm section (store = \[theta, beta\]).
+
+- number_of_particles:
+
+  The number of particles.
+
+- parallel:
+
+  (optional) Not available yet for marginal SMC (default FALSE).
+
+- smc_iterations_to_store:
+
+  (optional) The number of generations stored in memory as the algorithm
+  is running (at least 2: the previous generation is read when the next
+  is weighted).
+
+- write_to_file_at_each_iteration:
+
+  (optional) Do we write the algorithm output to file at each SMC step
+  (TRUE/FALSE)?
+
+- model_parameter_list:
+
+  (optional) A list containing parameters for the model.
+
+- algorithm_parameter_list:
+
+  (optional) A list containing named parameters for the algorithm.
+
+- external_packages:
+
+  (optional) A vector of names of other R packages the functions rely
+  on.
+
+- julia_bin_dir:
+
+  (optional) The directory containing the Julia bin file - only needed
+  if Julia functions are used.
+
+- julia_required_libraries:
+
+  (optional) Vector of strings, each of which is a Julia packge that
+  will be installed and loaded.
+
+- verify_cpp_function_types:
+
+  (optional) If TRUE, check the types of the parameters of user-defined
+  .cpp functions. If FALSE (default), types are not checked.
+
+- keep_temporary_recipe_code:
+
+  (optional) If FALSE (default), the .cpp file generated for compilation
+  is deleted. If TRUE, it is kept.
+
+- seed:
+
+  (optional) The seed for the random number generator.
+
+- progress:
+
+  (optional) If TRUE, show a progress bar (cli) while the algorithm
+  runs. Default getOption("ilike.progress", interactive()).
+
+- algorithm:
+
+  (optional) For a recipe in the ilike language: the name of the
+  algorithm section to run (needed when the recipe has several).
+
+## Value
+
+Estimate of the log marginal likelihood.
