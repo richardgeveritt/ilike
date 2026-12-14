@@ -29,6 +29,9 @@
 - [`PF()`](https://richardgeveritt.github.io/ilike/reference/PF.md) :
   Particle filter
 
+- [`SMC()`](https://richardgeveritt.github.io/ilike/reference/SMC.md) :
+  SMC samplers
+
 - [`SMC_marginal()`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)
   : Marginal SMC
 
@@ -76,6 +79,9 @@
 
 - [`find_root()`](https://richardgeveritt.github.io/ilike/reference/find_root.md)
   : Find a root of a function by stochastic approximation.
+
+- [`fourier_frequencies()`](https://richardgeveritt.github.io/ilike/reference/fourier_frequencies.md)
+  : The Fourier frequencies of the periodogram
 
 - [`gaussian`](https://richardgeveritt.github.io/ilike/reference/gaussian.md)
   : 100 points simulated from a Gaussian distribution.
@@ -140,6 +146,9 @@
 
 - [`nested_sampling_weights()`](https://richardgeveritt.github.io/ilike/reference/nested_sampling_weights.md)
   : The weighted posterior sample of a nested-sampling run
+
+- [`periodogram()`](https://richardgeveritt.github.io/ilike/reference/periodogram.md)
+  : The periodogram of a series at the Fourier frequencies
 
 - [`rdtsc_seed()`](https://richardgeveritt.github.io/ilike/reference/rdtsc_seed.md)
   : Gets a seed for random number generation by using the processor time

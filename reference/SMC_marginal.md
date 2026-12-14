@@ -27,13 +27,14 @@ SMC_marginal(
   model_parameter_list = list(),
   algorithm_parameter_list = list(),
   external_packages = c(),
-  julia_bin_dir="",
-  julia_required_libraries=c(),
-  verify_cpp_function_types=FALSE,
-  keep_temporary_recipe_code=FALSE,
+  julia_bin_dir = "",
+  julia_required_libraries = c(),
+  verify_cpp_function_types = FALSE,
+  keep_temporary_recipe_code = FALSE,
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  weighting = NULL
 )
 ```
 
@@ -130,6 +131,16 @@ SMC_marginal(
 
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run (needed when the recipe has several).
+
+- weighting:
+
+  (optional) "marginal" (the default: the mixture over the previous
+  generation) or "backward" (the backward-kernel weight of Del Moral,
+  Doucet and Jasra, with the kernel evaluated backwards as the backward
+  kernel).
+  [`SMC`](https://richardgeveritt.github.io/ilike/reference/SMC.md)
+  chooses between all the weightings. Set in a section with weighting =
+  marginal or weighting = backward(reverse).
 
 ## Value
 

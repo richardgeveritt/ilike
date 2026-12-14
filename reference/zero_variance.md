@@ -56,9 +56,9 @@ zero_variance(results_directory, f = NULL, degree = 1, gradients = "exact",
 - sampler:
 
   (optional) "mcmc" (default), or "smc" for the final generation of an
-  SMC run (C542, mcmc-kernels.md L1): its particles with their weights,
-  the coefficients fitted by weighted least squares, the estimates and
-  variances weighted (exact gradients only).
+  SMC run: its particles with their weights, the coefficients fitted by
+  weighted least squares, the estimates and variances weighted (exact
+  gradients only).
 
 ## Value
 

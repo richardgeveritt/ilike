@@ -15,6 +15,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/MCMC.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/MFDS.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/PF.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/SMC.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/SMC_marginal.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/active_subspace.html</loc></url>
@@ -30,6 +31,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_stan_model.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/evaluate_log.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/find_root.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/fourier_frequencies.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/gaussian.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/ilike_assistant.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/ilike_pivot_longer.html</loc></url>
@@ -49,6 +51,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/load_smc_tuning.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/maximise.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/nested_sampling_weights.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/periodogram.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/rdtsc_seed.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/recommend_ilike_version.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/signed_mean.html</loc></url>

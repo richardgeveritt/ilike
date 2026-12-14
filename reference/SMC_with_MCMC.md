@@ -31,7 +31,8 @@ SMC_with_MCMC(
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
   unbiased = FALSE,
-  estimator = "product"
+  estimator = "product",
+  weighting = NULL
 )
 ```
 
@@ -132,22 +133,9 @@ SMC_with_MCMC(
   (optional) If FALSE (default), the .cpp file generated for compilation
   is deleted. If TRUE,
 
-- move_only_after_resampling:
-
-  (optional) If TRUE, the particles are moved only at the steps where
-  they are resampled (as in SMC^2, Chopin, Jacob and Papaspiliopoulos,
-  2013); at the other steps they go to the next target unmoved. Default
-  FALSE: moved at every step.
-
 - seed:
 
   (optional) The seed for the random number generator.
-
-- progress:
-
-  (optional) If TRUE, show a progress bar (cli) while the algorithm
-  runs. Default getOption("ilike.progress", interactive()): shown in
-  interactive sessions only.
 
 - grain_size:
 
@@ -176,6 +164,19 @@ SMC_with_MCMC(
   mcmc_termination ilike::iterations (it is available with estimated
   factors, as in SMC2, since version 0.0.3.0). Default 0: standard SMC.
 
+- move_only_after_resampling:
+
+  (optional) If TRUE, the particles are moved only at the steps where
+  they are resampled (as in SMC^2, Chopin, Jacob and Papaspiliopoulos,
+  2013); at the other steps they go to the next target unmoved. Default
+  FALSE: moved at every step.
+
+- progress:
+
+  (optional) If TRUE, show a progress bar (cli) while the algorithm
+  runs. Default getOption("ilike.progress", interactive()): shown in
+  interactive sessions only.
+
 - algorithm:
 
   (optional) For a recipe in the ilike language: the name of the
@@ -201,9 +202,17 @@ SMC_with_MCMC(
   estimate as the attribute "log_evidence_product". Set in a section
   with estimator = path.
 
+- weighting:
+
+  (optional) Only "invariant" (the default): SMC with MCMC moves weights
+  each particle at its point before the move, assuming the moves leave
+  the current target invariant.
+  [`SMC`](https://richardgeveritt.github.io/ilike/reference/SMC.md) runs
+  the other weightings. Set in a section with weighting = invariant.
+
 ## Value
 
-Estimate of the marginal likelihood. With sequence = models(k, ...) (SMC
+Estimate of the marginal likelihood. With sequence = models(k, …) (SMC
 with transformations), the last model's estimate, with an attribute
 "models": a data frame with each model's k, log_evidence (the estimate
 of log p(y \| k)) and probability (its posterior probability under k's

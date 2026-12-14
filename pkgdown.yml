@@ -3,7 +3,7 @@ pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
   gaussian_precision: gaussian_precision.html
-last_built: 2026-12-14T10:55Z
+last_built: 2026-12-14T23:27Z
 urls:
   reference: https://richardgeveritt.github.io/ilike/reference
   article: https://richardgeveritt.github.io/ilike/articles

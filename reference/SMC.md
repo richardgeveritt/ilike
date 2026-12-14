@@ -1,0 +1,80 @@
+# SMC samplers
+
+Runs an SMC sampler along a sequence of targets (an annealing or
+tempering sequence, …), choosing how a moved particle is weighted by
+`weighting`:
+
+- `"invariant"`: SMC with MCMC moves (as
+  [`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)):
+  reweight, resample, then move by MCMC moves; each particle is weighted
+  at its point before the move, which assumes the moves leave the
+  current target invariant (exact for Metropolis-Hastings moves,
+  approximate for unadjusted ones).
+
+- `"backward"`: the sampler of Del Moral, Doucet and Jasra: each
+  particle is drawn from a forward kernel K (given in the algorithm
+  section by kernel = …) around a resampled particle, and weighted by
+  the target times a backward kernel over the previous target times K;
+  the backward kernel is K evaluated backwards (weighting =
+  backward(reverse)), so that for a symmetric kernel no kernel density
+  is evaluated. Any kernel with a density can be used, an unadjusted
+  Langevin step (kernel = langevin(…)) among them.
+
+- `"marginal"`: marginal SMC (as
+  [`SMC_marginal`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)):
+  drawn from K, weighted by the target over the mixture of K around the
+  whole previous generation.
+
+Without `weighting` (here or in the section), a section with kernel = …
+is run with "marginal" weighting and one with moves with "invariant"
+weighting. The other arguments are those of
+[`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)
+(invariant) or
+[`SMC_marginal`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)
+(backward, marginal), given through `...`.
+
+## Usage
+
+``` r
+SMC(
+  recipe,
+  weighting = NULL,
+  algorithm = NULL,
+  model_parameter_list = list(),
+  ...
+)
+```
+
+## Arguments
+
+- recipe:
+
+  A pre-compiled ilike recipe, or an ilike file, or a vector of ilike
+  files.
+
+- weighting:
+
+  (optional) "invariant", "backward" or "marginal"; overrides the
+  section's weighting = ….
+
+- algorithm:
+
+  (optional) For a recipe in the ilike language: the name of the
+  algorithm section to run (needed when the recipe has several).
+
+- model_parameter_list:
+
+  (optional) A list containing parameters for the model.
+
+- ...:
+
+  The other arguments of
+  [`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)
+  or
+  [`SMC_marginal`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)
+  (number_of_particles, results_name, seed, …).
+
+## Value
+
+Estimate of the log marginal likelihood (the evidence), as the function
+run returns it.
