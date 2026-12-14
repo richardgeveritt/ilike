@@ -220,8 +220,6 @@ namespace ilike
       GradientEstimatorOutput *gradient_estimator_output = particle.get_gradient_estimator_output(this);
       return arma::vectorise(gradient_estimator_output->get_gradient_of_log(variable, this->index.get(), particle));
     }
-    if (this->get_transform() != NULL)
-      Rcpp::stop("ilike::barker: gradient = zeroth_order(...) with a transform is not available yet.");
     const arma::colvec z = particle.get_transformed_parameters(this).get_colvec(variable);
     if (rng != NULL)
     {
@@ -259,8 +257,12 @@ namespace ilike
       if (!std::isfinite(value))
         Rcpp::stop("ilike::barker: zeroth_order: the objective is not finite at a perturbed point (a smaller mu keeps the points in the support).");
       return value; };
-    auto exact = [&](const Index* factors) { return arma::colvec(arma::vectorise(particle.direct_get_gradient_of_log(variable, factors))); };
-    return zeroth_order_gradient(rng, this->spsa, particle, this->index.get(), NULL, variable, z, this->spsa.c, objective, exact, NULL, NULL, given);
+    // (TE) on the transform's scale: the factors' exact gradient there (no
+    // log|dx/dz|), and the gradient of log|dx/dz| added once, exactly
+    const Transform* transform = this->get_transform();
+    auto exact = [&](const Index* factors) { return exact_gradient_on_scale(particle, factors, transform, variable, current); };
+    return zeroth_order_gradient(rng, this->spsa, particle, this->index.get(), transform, variable, z, this->spsa.c, objective, exact, NULL, NULL, given,
+                                 (transform != NULL) ? &current : NULL);
   }
 
   void BarkerDynamicsProposalKernel::barker_steps(RandomNumberGenerator &rng,

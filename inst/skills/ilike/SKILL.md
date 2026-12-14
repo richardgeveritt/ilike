@@ -91,7 +91,9 @@ compile and see.
   ABC-SMC, `sequence = parameter(epsilon, [Inf, e])` (`lang_abc_smc.ilike`); Ising/Potts:
   `exchange(…)`; discrete: `gibbs(…)`; many observations: SGLD with control variates
   (`lang_sgld.ilike`; with momentum: `unadjusted(adaptive_langevin(…, subsample = m))`, which learns the friction, or
-  `unadjusted(sghmc(…, friction = C, noise = B))`, SGHMC, with `noise = estimate` to estimate B from half-minibatches); latent Gaussian field: `integrate x with laplace()` and `INLA`.
+  `unadjusted(sghmc(…, friction = C, noise = B))`, SGHMC, with `noise = estimate` to estimate B from half-minibatches;
+  minibatches and zeroth-order gradients also work on a transformed scale, `unadjusted(langevin(s, 1, h, subsample = m),
+  transform = [log(s)])`, with the built-in transforms); latent Gaussian field: `integrate x with laplace()` and `INLA`.
   ilike has no parallel tempering.
 - MCMC needs at least one `move` and a `termination` in its algorithm section;
   `MCMC` also needs `initial_values` unless the prior can be simulated from.
@@ -116,7 +118,8 @@ compile and see.
   functions); `gradient = zeroth_order(mu = 0.1, directions = gaussian | sphere |
   rademacher | coordinates, difference = central | forward | one_point, repeats = b)`
   is the wider family (spsa = its rademacher case; `mu`, not `c`), with
-  `sgd(…, sign = true)` and newton's `hessian = stein()` (reuses a Gaussian central
+  `sgd(…, sign = true)`, `adam(…, amsgrad = true)` (AMSGrad, steadier with rare
+  large or noisy gradients) and newton's `hessian = stein()` (reuses a Gaussian central
   zeroth_order gradient's points; `stein(mu = …)` has its own). By default
   (`factors = estimated`) only factors without an exact gradient are differenced,
   and it is refused when all have one (`factors = all` differences everything).

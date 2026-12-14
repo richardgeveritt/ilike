@@ -8,6 +8,7 @@ using namespace Rcpp;
 #include <string>
 #include <functional>
 #include "stochastic_approximation.h"
+#include "parameters.h"
 
 namespace ilike
 {
@@ -35,12 +36,31 @@ void split_zeroth_order_factors(const Particle &particle, const Index* index, co
 // exact gradient are differenced and the exact gradient of the others is
 // added (to each direction's estimate as well: it adds no variance).
 // Common random numbers per perturbation.common.
+// (TE) objective and exact are of the factors alone, on the transform's scale
+// z (no log|dx/dz|). jacobian_at (a sampler's, with a transform): the point
+// z on the transformed scale, where the exact gradient of log|dx/dz| is added
+// (a sampler's target on z has it; an optimiser's objective does not).
 arma::colvec zeroth_order_gradient(RandomNumberGenerator &rng, const SimultaneousPerturbation &perturbation,
                                    const Particle &particle, const Index* index, const Transform* transform,
                                    const std::string &variable, const arma::colvec &z, double c,
                                    const std::function<double(const arma::colvec&, const Index*)> &objective,
                                    const std::function<arma::colvec(const Index*)> &exact,
-                                   arma::mat* per_direction = NULL, PerturbationPoints* points = NULL, const arma::mat* given = NULL);
+                                   arma::mat* per_direction = NULL, PerturbationPoints* points = NULL, const arma::mat* given = NULL,
+                                   const Parameters* jacobian_at = NULL);
+
+// (TE) the gradient of log|dx/dz| with respect to variable on the
+// transform's scale, at point (on that scale): the image of a zero gradient
+// under gradient_to_transformed. The built-in transforms only (kernel names
+// the move in the refusal); particle gives the model-scale sizes.
+arma::colvec transform_jacobian_gradient(const Particle &particle, const Transform* transform, const std::string &variable,
+                                         const Parameters &point, const std::string &kernel);
+
+// (Z2, TE) the exact gradient of the log of the factors of index at the
+// particle, with respect to variable on the transform's scale (NULL: the
+// model's), without the gradient of log|dx/dz|; transformed: the particle's
+// parameters on that scale
+arma::colvec exact_gradient_on_scale(const Particle &particle, const Index* index, const Transform* transform,
+                                     const std::string &variable, const Parameters &transformed);
 
 // (Z3) under an accept step the factors must be exact (a deterministic
 // gradient-like field for fixed directions): refuses an estimated value

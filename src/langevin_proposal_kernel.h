@@ -201,6 +201,10 @@ protected:
   // (Z2) the exact gradient of the factors of index on the step's scale z,
   // without the gradient of log|dx/dz| (as the differenced part has none)
   arma::colvec exact_part_gradient(const Particle &particle, const std::string &variable, const Index* index) const;
+  // (TE) whether a zeroth-order estimate on a transformed scale adds the
+  // gradient of log|dx/dz|: a sampler's target has it; an optimiser's
+  // objective does not (OptimiserProposalKernel)
+  virtual bool zeroth_order_jacobian() const { return true; }
   // (O2) the SPSA estimate of the gradient at the particle, with perturbation c
   // (Z1) per_direction: each direction's estimate (Z6); points: the points (Z5)
   arma::colvec spsa_gradient(RandomNumberGenerator &rng, const Particle &particle,

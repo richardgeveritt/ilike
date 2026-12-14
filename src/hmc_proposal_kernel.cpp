@@ -86,22 +86,39 @@ arma::colvec HMCProposalKernel::gradient_at(const Particle &particle, const Para
     if (!has_zeroth_order_directions(this, this->variable))
       Rcpp::stop("ilike::hmc: a zeroth-order gradient is available along hmc's own trajectories only.");
     const ZerothOrderDirections &kept = zeroth_order_directions(this, this->variable);
+    // (TE) the factors alone (log_density_at would add log|dx/dz|, which is
+    // then added once, exactly, by zeroth_order_gradient)
+    // A point of the trajectory where the density vanishes (a long leapfrog
+    // step: in one dimension a Gaussian direction's estimate is g u^2, with a
+    // heavy tail) gives a gradient that is not finite, so the trajectory
+    // ends and is rejected, as with an exact gradient there; the field is
+    // still a fixed function of x for this trajectory's directions
     auto objective = [&](const arma::colvec &point, const Index* factors) {
-      std::shared_ptr<Particle> made;
-      const double value = this->log_density_at(particle, base, point, factors, factors, made);
-      if (!std::isfinite(value))
-        Rcpp::stop("ilike::hmc: zeroth_order: the objective is not finite at a perturbed point (a smaller mu keeps the points in the support).");
-      return value; };
+      if (!point.is_finite())
+        return arma::datum::nan;
+      Parameters moved;
+      moved.set_stacked(this->variable, point, base);
+      const double value = this->proposed_from(particle, moved, factors).evaluate_likelihoods(factors);
+      return std::isfinite(value) ? value : arma::datum::nan; };
+    // the point x on the kernel's scale, and on the model's
+    Parameters block;
+    block.set_stacked(this->variable, x, base);
+    Parameters at = base;
+    at.deep_overwrite_with_variables_in_argument(block);
+    const Parameters model = (this->transform != NULL) ? this->transform->inverse_transform(at) : at;
     auto exact = [&](const Index* factors) {
-      Parameters block;
-      block.set_stacked(this->variable, x, base);
-      Parameters at = base;
-      at.deep_overwrite_with_variables_in_argument(block);
-      std::vector<arma::mat> gradients = particle.factor_variables->direct_get_gradients_of_log_at(factors, split_stacked_name(this->variable), at);
-      return this->stacked_gradient(gradients, at, x.n_elem); };
+      std::vector<std::string> names = split_stacked_name(this->variable);
+      if (this->transform != NULL)
+        for (std::string &name : names)
+          this->transform->model_variable_of(name, name);
+      std::vector<arma::mat> gradients = particle.factor_variables->direct_get_gradients_of_log_at(factors, names, model);
+      arma::colvec g = this->stacked_gradient(gradients, at, x.n_elem);
+      if (this->transform != NULL) // (TE) without log|dx/dz| (added once below)
+        g = g - transform_jacobian_gradient(particle, this->transform.get(), this->variable, at, "ilike::hmc");
+      return g; };
     thread_local RandomNumberGenerator unused; // (the directions are given: none is drawn)
-    return zeroth_order_gradient(unused, this->spsa, particle, this->index.get(), NULL, this->variable, x, this->spsa.c,
-                                 objective, exact, NULL, NULL, &kept.directions);
+    return zeroth_order_gradient(unused, this->spsa, particle, this->index.get(), this->transform.get(), this->variable, x, this->spsa.c,
+                                 objective, exact, NULL, NULL, &kept.directions, (this->transform != NULL) ? &at : NULL);
   }
   // the particle's parameters with the block at x (new matrices: the
   // particle's are shared and must not change), on the model's scale

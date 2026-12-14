@@ -32,13 +32,22 @@ struct Gain
 };
 
 // Adam's direction (Kingma & Ba, Algorithm 1) at the k-th step (k from 0):
-// m and v updated in place; returns m_hat/(sqrt(v_hat) + epsilon)
+// m and v updated in place; returns m_hat/(sqrt(v_hat) + epsilon).
+// (AM) With v_max, AMSGrad (Reddi, Kale & Kumar 2018): v_max = max(v_max, v)
+// elementwise, kept in place, and its bias-corrected value in the
+// denominator (the maximum of the raw v, corrected as Adam's v is: PyTorch's
+// and Keras's form), so the effective step never grows
 inline arma::colvec adam_direction(arma::colvec &m, arma::colvec &v, const arma::colvec &H, double k,
-                                   double beta1, double beta2, double epsilon)
+                                   double beta1, double beta2, double epsilon, arma::colvec* v_max = NULL)
 {
   m = beta1*m + (1.0 - beta1)*H;
   v = beta2*v + (1.0 - beta2)*(H%H);
   const arma::colvec m_hat = m/(1.0 - std::pow(beta1, k + 1.0));
+  if (v_max != NULL)
+  {
+    *v_max = arma::max(*v_max, v);
+    return m_hat/(arma::sqrt(*v_max/(1.0 - std::pow(beta2, k + 1.0))) + epsilon);
+  }
   const arma::colvec v_hat = v/(1.0 - std::pow(beta2, k + 1.0));
   return m_hat/(arma::sqrt(v_hat) + epsilon);
 }

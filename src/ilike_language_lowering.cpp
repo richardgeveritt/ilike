@@ -21336,9 +21336,8 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
                                "moves of langevin, barker and hmc.");
           rewritten.push_back(this->parsed_call("f(spsa_adjusted = true)")["arguments"][0], "spsa_adjusted");
         }
-        if ((key == "gradient") && fixed_c && arguments.has("transform"))
-          this->error(value, type + " with gradient = " + function + "(…) and a transform is not available yet (its target on the transformed scale "
-                             "needs log|dx/dz| at both points).");
+        // (TE) a transform is allowed: zeroth_order_gradient adds the exact
+        // gradient of log|dx/dz| for the samplers
         const std::string prefix = (key == "gradient") ? "spsa" : ((key == "jacobian") ? "jacobian" : "hessian");
         const std::string size_name = (zeroth || stein) ? "mu" : "c";
         std::set<std::string> allowed = {size_name, "decay", "repeats", "common"};

@@ -33,7 +33,7 @@ OptimiserProposalKernel::OptimiserProposalKernel(const OptimiserProposalKernel &
  variable(another.variable), method(another.method), rate(another.rate), decay(another.decay), offset(another.offset),
  beta1(another.beta1), beta2(another.beta2), epsilon(another.epsilon),
  hessian_perturbation(another.hessian_perturbation), hessian_model(another.hessian_model),
- hessian_stein(another.hessian_stein), stein_reuses(another.stein_reuses), sign(another.sign), hessian_map(another.hessian_map),
+ hessian_stein(another.hessian_stein), stein_reuses(another.stein_reuses), sign(another.sign), amsgrad(another.amsgrad), hessian_map(another.hessian_map),
  regularise(another.regularise), hessian_initial(another.hessian_initial), warmup(another.warmup), warmup_rate(another.warmup_rate),
  memory(another.memory),
  block_step(another.block_step), block_objective(another.block_objective), block_repeats(another.block_repeats),
@@ -222,7 +222,7 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
   // (E) lbfgs: halvings, pairs, last, g_last, s_last, S, Y after the header
   const arma::uword lbfgs_base = header + 3;
 
-  const arma::uword size = header + (adam ? 2*n : 0) + (newton ? n*n : 0) + ((newton && this->line_search) ? 1 : 0) +
+  const arma::uword size = header + (adam ? (this->amsgrad ? 3*n : 2*n) : 0) + (newton ? n*n : 0) + ((newton && this->line_search) ? 1 : 0) +
     (lbfgs ? 3 + 2*n + 2*memory_size*n : 0);
   arma::colvec state;
   bool fresh = !find_move_state(particle, this->key, size, state);
@@ -431,7 +431,14 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
   if (adam)
   {
     arma::colvec m = state.subvec(header, header + n - 1), v = state.subvec(header + n, header + 2*n - 1);
-    next_z = z + a*adam_direction(m, v, g, k, this->beta1, this->beta2, this->epsilon);
+    if (this->amsgrad)
+    {
+      arma::colvec v_max = state.subvec(header + 2*n, header + 3*n - 1);
+      next_z = z + a*adam_direction(m, v, g, k, this->beta1, this->beta2, this->epsilon, &v_max);
+      state.subvec(header + 2*n, header + 3*n - 1) = v_max;
+    }
+    else
+      next_z = z + a*adam_direction(m, v, g, k, this->beta1, this->beta2, this->epsilon);
     state.subvec(header, header + n - 1) = m;
     state.subvec(header + n, header + 2*n - 1) = v;
   }

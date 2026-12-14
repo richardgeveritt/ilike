@@ -232,8 +232,6 @@ arma::colvec LangevinProposalKernel::gradient_for(RandomNumberGenerator &rng, co
   if (this->spsa.active())
   {
     // (O2) langevin and the thermostat keep no count of iterations: c fixed
-    if (this->get_transform() != NULL)
-      Rcpp::stop("ilike::langevin and ilike::adaptive_langevin: gradient = spsa(…) with a transform is not available yet.");
     if (this->spsa.adjusted)
     {
       // (Z3) under an accept step: this iteration's directions, drawn here
@@ -251,9 +249,10 @@ arma::colvec LangevinProposalKernel::gradient_for(RandomNumberGenerator &rng, co
   }
   if (this->subsampled.active())
   {
-    if (this->get_transform() != NULL)
-      Rcpp::stop("ilike::langevin and ilike::adaptive_langevin: subsample = m with a transform is not available yet.");
     // (C533, C535) a minibatch estimate, centred once the adaptor set a control variate
+    if (this->get_transform() != NULL) // (TE) mapped to the transformed scale
+      return this->subsampled.at_transformed(rng, particle.factor_variables.get(), this->index.get(), variable, this->get_transform(),
+                                             particle.parameters, particle.get_transformed_parameters(this), "ilike::langevin");
     return this->subsampled.at(rng, particle.factor_variables.get(), this->index.get(), variable, particle.parameters);
   }
   GradientEstimatorOutput* gradient_estimator_output = particle.get_gradient_estimator_output(this);
@@ -641,8 +640,10 @@ arma::colvec LangevinProposalKernel::spsa_gradient(RandomNumberGenerator &rng, c
   auto objective = [&](const arma::colvec &point, const Index* factors) {
     return this->spsa_objective_at(particle, current, variable, point, factors); };
   auto exact = [&](const Index* factors) { return this->exact_part_gradient(particle, variable, factors); };
+  // (TE) a sampler's target on z has log|dx/dz| (an optimiser's objective does not)
+  const Parameters* jacobian_at = ((this->get_transform() != NULL) && this->zeroth_order_jacobian()) ? &current : NULL;
   return zeroth_order_gradient(rng, this->spsa, particle, this->index.get(), this->get_transform(), variable, z, c,
-                               objective, exact, per_direction, points, given);
+                               objective, exact, per_direction, points, given, jacobian_at);
 }
 
 void LangevinProposalKernel::split_zeroth_order_factors(const Particle &particle, const std::string &variable,
@@ -653,25 +654,11 @@ void LangevinProposalKernel::split_zeroth_order_factors(const Particle &particle
 
 arma::colvec LangevinProposalKernel::exact_part_gradient(const Particle &particle, const std::string &variable, const Index* index) const
 {
+  // (TE) shared with barker (zeroth_order.cpp)
   const Transform* transform = this->get_transform();
-  std::string model_variable = variable;
-  if (transform != NULL)
-    transform->model_variable_of(variable, model_variable);
-  arma::mat g = particle.direct_get_gradient_of_log(model_variable, index);
-  if (transform != NULL)
-  {
-    const Parameters &current = particle.get_transformed_parameters(this);
-    arma::mat zero = arma::zeros(arma::size(g));
-    if (transform->gradient_to_transformed(variable, current, g))
-    {
-      // the elementwise transforms add the gradient of log|dx/dz|: the image of a zero gradient
-      transform->gradient_to_transformed(variable, current, zero);
-      g = g - zero;
-    }
-    else
-      g = arma::reshape(arma::vectorise(g)*transform->inverse_jacobian(current), g.n_rows, g.n_cols);
-  }
-  return arma::vectorise(g);
+  if (transform == NULL)
+    return exact_gradient_on_scale(particle, index, NULL, variable, particle.parameters);
+  return exact_gradient_on_scale(particle, index, transform, variable, particle.get_transformed_parameters(this));
 }
 
 }

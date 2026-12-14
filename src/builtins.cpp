@@ -843,6 +843,7 @@ static std::vector<Builtin> make_registry()
         b.arguments.push_back(optional("beta1", T::Real, RecipeValue(0.9), "the decay of the first moment's average").at_least(0.0));
         b.arguments.push_back(optional("beta2", T::Real, RecipeValue(0.999), "the decay of the second moment's average").at_least(0.0));
         b.arguments.push_back(optional("epsilon", T::Real, RecipeValue(1e-8), "added to the root of the second moment").above(0.0));
+        b.arguments.push_back(optional("amsgrad", T::Logical, RecipeValue(false), "AMSGrad (Reddi, Kale & Kumar 2018): the running maximum of the second moment, so the step never grows"));
       }
       else
         b.arguments.push_back(optional("offset", T::Real, RecipeValue(0.0), "A in the gain a/(k+1+A)^decay").at_least(0.0));
@@ -893,6 +894,8 @@ static std::vector<Builtin> make_registry()
         read_spsa(kernel, a, name);
         if (method == "sgd")
           kernel->set_sign(a.logical("sign"));
+        if (adam)
+          kernel->set_amsgrad(a.logical("amsgrad"));
         const SimultaneousPerturbation &gradient_perturbation = kernel->get_spsa();
         if (newton)
         {

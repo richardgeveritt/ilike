@@ -51,6 +51,7 @@ namespace ilike
 // taken (z stays; the gradient statistics and Hbar still update).
 // The state, under one key of the particle's move state:
 //   [k, rate, |g|, blocked, curvature min, curvature max, m (n), v (n)]  adam
+//   adam with amsgrad: as adam, then v_max (n)
 //   [k, rate, |g|, blocked, curvature min, curvature max, Hbar (n^2)]   newton
 //   [k, rate, |g|, blocked, curvature min, curvature max]               sgd
 //   newton with line_search: as newton, then the halvings (1)
@@ -84,6 +85,8 @@ public:
   void set_stein(bool reuses_in) { this->hessian_stein = true; this->stein_reuses = reuses_in; }
   // (Z4) sgd(…, sign = true): the step along sign(g) (ZO-signSGD, signSGD)
   void set_sign(bool sign_in) { this->sign = sign_in; }
+  // (AM) adam(…, amsgrad = true): the running maximum of v in the denominator
+  void set_amsgrad(bool amsgrad_in) { this->amsgrad = amsgrad_in; }
   // guideline 5: block_step (<= 0: off), block_objective (NaN: off)
   void set_blocking(double step_in, double objective_in, size_t repeats_in);
   // (R) robbins_monro's function h
@@ -117,6 +120,7 @@ protected:
   bool hessian_stein = false; // (Z5)
   bool stein_reuses = false;
   bool sign = false; // (Z4)
+  bool amsgrad = false; // (AM) adam only
   HessianMap hessian_map = HessianMap::sqrt;
   double regularise = 1e-4;
   double hessian_initial = 0.0; // 0: none
@@ -136,6 +140,7 @@ protected:
 
   const char* name() const;
   double rate_at(double k) const;
+  bool zeroth_order_jacobian() const { return false; } // (TE) the objective, without log|dx/dz|
   bool blocking() const { return (this->block_step > 0.0) || !std::isnan(this->block_objective); }
   bool searching() const { return this->line_search || (this->method == Method::lbfgs); }
   // (E) log f(x(z)) at a point (without log|dx/dz|; -inf where undefined)

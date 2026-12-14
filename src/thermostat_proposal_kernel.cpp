@@ -101,11 +101,15 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
     // that their mean has the usual noise and their difference measures it
     auto half = [&]() {
       arma::colvec g;
-      if (this->subsampled.active() && (this->subsampled.subsample >= 2) && (this->get_transform() == NULL) && !this->spsa.active())
+      if (this->subsampled.active() && (this->subsampled.subsample >= 2) && !this->spsa.active())
       {
         SubsampledGradient smaller = this->subsampled;
         smaller.subsample = this->subsampled.subsample/2;
-        g = smaller.at(rng, particle.factor_variables.get(), this->index.get(), this->variable, particle.parameters);
+        if (this->get_transform() != NULL) // (TE) each half mapped to the transformed scale
+          g = smaller.at_transformed(rng, particle.factor_variables.get(), this->index.get(), this->variable, this->get_transform(),
+                                     particle.parameters, particle.get_transformed_parameters(this), "ilike::sghmc");
+        else
+          g = smaller.at(rng, particle.factor_variables.get(), this->index.get(), this->variable, particle.parameters);
       }
       else
         g = this->gradient_for(rng, particle, this->variable);

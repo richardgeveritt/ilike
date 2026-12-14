@@ -1802,3 +1802,85 @@ test_that("MALA, Barker and HMC with zeroth-order gradients target the exact pos
     expect_lt(max(abs(apply(x, 2, sd)*sqrt(z_prec) - 1)), 0.06)
   }
 })
+
+# (AM, dev/algorithms/optimisation.md; Reddi, Kale & Kumar 2018) adam(…, amsgrad = true): the running maximum
+# of v in the denominator, so the step never grows.
+test_that("amsgrad = false is today's adam; amsgrad with zeroth-order gradients; refusals", {
+  a = op_run(op_lines, "adam(theta, rate = 0.1)", "am_default", 200, list(theta = -3))
+  b = op_run(op_lines, "adam(theta, rate = 0.1, amsgrad = false)", "am_false", 200, list(theta = -3))
+  expect_identical(a$Value, b$Value)
+  t = op_run(op_lines, "adam(theta, rate = 0.1, amsgrad = true)", "am_true", 2000, list(theta = -3))
+  expect_lt(abs(op_last(t) - op_mode), 1e-3)
+  expect_false(identical(head(a$Value, 200), head(t$Value, 200)))
+  o = op_run(zo_lines, "adam(x, rate = 0.05, amsgrad = true, gradient = zeroth_order(mu = 0.01, difference = forward, repeats = 4, factors = all))",
+             "am_zo", 3000, list(x = c(3, 3)))
+  expect_lt(max(abs(op_last(o) - c(1, -1))), 0.05)
+  expect_error(op_run(op_lines, "sgd(theta, amsgrad = true)", "am_refused", 5, list(theta = 0)), "amsgrad")
+  expect_error(op_run(op_lines, "newton(theta, hessian = model, amsgrad = true)", "am_refused", 5, list(theta = 0)), "amsgrad")
+})
+
+test_that("Reddi et al.'s stochastic example: adam drifts the wrong way, amsgrad does not", {
+  skip_on_cran()
+  # one datum in 100 gives the log density's gradient about -1010, the others +10 (y = -101000 or 1000, sd 10):
+  # the expected gradient is -0.2 - x/100, so the maximum is at -20. With minibatches of one and beta2 = 0.99,
+  # adam's v forgets the rare large gradients between them and it climbs (to 330-440 over five seeds, measured);
+  # amsgrad heads for -20 (-20 to -11 on four seeds, +37 on the fifth: a constant rate leaves much noise)
+  y = c(-101000, rep(1000, 99))
+  lines = c(paste0("data { y = [", paste(y, collapse = ", "), "] }"),
+            "model {", "  x ~ norm(0, 100)", "  for (j in 1:100) y[j] ~ norm(x, 10)", "}")
+  move = "adam(x, rate = 0.1, beta2 = 0.99, amsgrad = %s, subsample = 1, factors = [y])"
+  a = op_run(lines, sprintf(move, "false"), "am_reddi_adam", 200000, list(x = 0))$Value
+  m = op_run(lines, sprintf(move, "true"), "am_reddi_ams", 200000, list(x = 0))$Value
+  expect_gt(mean(a[100001:200000]), 200)
+  expect_lt(abs(mean(m[100001:200000]) + 20), 15)
+})
+
+# (TE, dev/algorithms/optimisation.md) estimated gradients on a transformed scale: minibatches mapped by the
+# transform's gradient map (D g + grad log|dx/dz|), zeroth-order estimates on z plus the exact gradient of
+# log|dx/dz| in samplers (not in optimisers). y[j] ~ N(0, s), s ~ gamma(2, 1), moved on log(s): the posterior
+# of s by quadrature has mean 1.7954 and sd 0.4250.
+te_lines = c(paste0("data { y = [", paste(op_y, collapse = ", "), "] }"),
+             "model {", "  s ~ gamma(2, 1)", "  for (j in 1:10) y[j] ~ norm(0, s)", "}")
+test_that("transforms with estimated gradients: the maps are exact; the optimiser's objective has no Jacobian", {
+  exact = op_run(te_lines, "unadjusted(langevin(s, [[1]], 0.01), transform = [log(s)])", "te_exact", 200, list(s = 1))$Value
+  # every datum in the minibatch: the same sum (measured: identical)
+  all_terms = op_run(te_lines, "unadjusted(langevin(s, [[1]], 0.01, subsample = 10), transform = [log(s)])", "te_all", 200, list(s = 1))$Value
+  expect_equal(all_terms, exact, tolerance = 1e-10)
+  # central differences along the coordinates draw no random numbers: O(mu^2) from the exact chain (measured 8e-9)
+  zo = op_run(te_lines, "unadjusted(langevin(s, [[1]], 0.01, gradient = zeroth_order(mu = 1e-4, directions = coordinates, factors = all)), transform = [log(s)])",
+              "te_zo", 200, list(s = 1))$Value
+  expect_lt(max(abs(zo - exact)), 1e-6)
+  # adam with minibatches on log(s) ends at the likelihood's maximum s = sqrt(mean(y^2)), not log s's (measured 1.6466 against 1.6516)
+  a = op_run(te_lines, "adam(s, rate = 0.05, decay = 0.5, subsample = 2, factors = [y], transform = [log(s)])", "te_adam", 5000, list(s = 0.5))$Value
+  expect_lt(abs(mean(a[2501:5000]) - sqrt(mean(op_y^2))), 0.02)
+})
+
+test_that("transforms with estimated gradients: SGLD, MALA, Barker and HMC on log(s) against the posterior", {
+  skip_on_cran()
+  # (measured: SGLD with minibatches of 2, step 0.002, 200,000 iterations: 1.7956, 0.4198; MALA 1.8018, 0.4285; Barker 1.7992,
+  # 0.4301; HMC 1.7984, 0.4268, 184 divergent transitions, from the heavy tail of a Gaussian direction's estimate g u^2 in one dimension)
+  x = op_run(te_lines, "unadjusted(langevin(s, [[1]], 0.002, subsample = 2), transform = [log(s)])", "te_sgld", 200000, list(s = 1))$Value[-(1:2000)]
+  expect_lt(abs(mean(x) - 1.7954), 0.03)
+  expect_lt(abs(sd(x) - 0.4250), 0.03)
+  zo = "gradient = zeroth_order(mu = 0.01, repeats = 2, factors = all)"
+  moves = c(mala = paste0("metropolis_hastings(langevin(s, [[1]], 0.3, ", zo, "), transform = [log(s)])"),
+            barker = paste0("metropolis_hastings(barker(s, [[1]], 0.3, ", zo, "), transform = [log(s)])"),
+            hmc = paste0("metropolis_hastings(hmc(s, step = 0.2, steps = 5, ", zo, "), transform = [log(s)])"))
+  for (kind in names(moves))
+  {
+    # (hmc warns of its divergent transitions)
+    run = function() op_run(te_lines, moves[[kind]], "te_mh", 20000, list(s = 1))
+    x = (if (kind == "hmc") suppressWarnings(run()) else run())$Value[-(1:1000)]
+    expect_lt(abs(mean(x) - 1.7954), 0.03)
+    expect_lt(abs(sd(x) - 0.4250), 0.03)
+  }
+  # Reddi et al.'s example with its bound x in (-1, 1) (logit(x, -1, 1)): adam ends at the wrong end, 1; amsgrad heads
+  # for the maximum at -1 (measured: mean of the last half 1.0000 and -0.1695)
+  y = c(-101000, rep(1000, 99))
+  lines = c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  x ~ unif(-1, 1)", "  for (j in 1:100) y[j] ~ norm(x, 10)", "}")
+  move = "adam(x, rate = 0.01, beta2 = 0.99, amsgrad = %s, subsample = 1, factors = [y], transform = [logit(x, -1, 1)])"
+  a = op_run(lines, sprintf(move, "false"), "te_reddi_adam", 50000, list(x = 0))$Value
+  m = op_run(lines, sprintf(move, "true"), "te_reddi_ams", 50000, list(x = 0))$Value
+  expect_gt(mean(a[25001:50000]), 0.99)
+  expect_lt(mean(m[25001:50000]), 0)
+})

@@ -292,3 +292,21 @@ test_that("sghmc(noise = estimate) with a zeroth-order gradient: B from the dire
   expect_equal(tail(r$d$noise, 1), 0.05, tolerance = 0.1)
   expect_lt(abs(th_var(r$x) - 1), 0.08)
 })
+
+# (TE, dev/algorithms/optimisation.md) minibatches on a transformed scale: sghmc's two half-minibatches (noise = estimate)
+# are each mapped by the transform's gradient map. y[j] ~ N(0, s), s ~ gamma(2, 1), on log(s): the posterior of s has mean
+# 1.7954 and sd 0.4250 (quadrature); measured 1.7967, 0.4288
+test_that("sghmc(noise = estimate) with minibatches on log(s) targets the posterior", {
+  skip_on_cran()
+  y = local({ set.seed(3); round(rnorm(10, 1.5, 1), 4) })
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "te_sghmc"), recursive = TRUE), add = TRUE)
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  s ~ gamma(2, 1)", "  for (j in 1:10) y[j] ~ norm(0, s)", "}",
+               "algorithm a {", "  move m = unadjusted(sghmc(s, step = 0.02, friction = 1, noise = estimate, subsample = 4), transform = [log(s)])",
+               "  termination = iterations(100000)", "}"), f)
+  unlink("te_sghmc", recursive = TRUE)
+  ilike::MCMC(ilike::compile(f), results_name = "te_sghmc", seed = 1, initial_values = list(list(s = 1)))
+  x = ilike::load_mcmc_output("te_sghmc")$Value[-(1:2000)]
+  expect_lt(abs(mean(x) - 1.7954), 0.03)
+  expect_lt(abs(sd(x) - 0.4250), 0.03)
+})

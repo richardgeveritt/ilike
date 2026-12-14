@@ -9,6 +9,7 @@
 #include "parameters.h"
 #include "distributions.h"
 #include "factor_variables.h"
+#include "transform.h"
 
 namespace ilike
 {
@@ -53,6 +54,20 @@ struct SubsampledGradient
                                                                                             this->control_variate->centre, found->second));
     }
     return arma::vectorise(factor_variables->direct_get_subsampled_gradient_of_log(index, variable, this->subsample, rng, x));
+  }
+  // (TE, C546) on a transformed scale: the estimate on the model's scale (at
+  // model, the point transformed is the image of), then to the transformed
+  // scale with gradient_to_transformed, D g + grad log|dx/dz|: a linear map
+  // plus an exact term, so the estimate stays unbiased. The built-in
+  // transforms only (a transform written by the user has no such map)
+  arma::colvec at_transformed(RandomNumberGenerator &rng, const FactorVariables* factor_variables, const Index* index,
+                              const std::string &variable, const Transform* transform, const Parameters &model,
+                              const Parameters &transformed, const std::string &label) const
+  {
+    arma::mat estimate = this->at(rng, factor_variables, index, variable, model);
+    if (!transform->gradient_to_transformed(variable, transformed, estimate))
+      Rcpp::stop(label + ": subsample = m with a transform written by the user is not available (the built-in transforms are).");
+    return arma::vectorise(estimate);
   }
 };
 

@@ -297,11 +297,9 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
         // (C546, pdmp.md W1-13 S1) on the model's scale, at the point mapped
         // back, then to the proposal's scale with the Jacobian's gradient
         // (exact, so the estimate stays unbiased)
-        arma::mat estimate = kernel->subsampled.at(rng, particle.factor_variables.get(), kernel->gradient_index(), kernel->get_variable(),
-                                                   kernel->get_transform()->inverse_transform(point));
-        if (!kernel->get_transform()->gradient_to_transformed(kernel->get_variable(), point, estimate))
-          Rcpp::stop(label + ": subsample = m with this transform is not available (the built-in transforms are).");
-        g = arma::vectorise(estimate);
+        // (TE) the shared route
+        g = kernel->subsampled.at_transformed(rng, particle.factor_variables.get(), kernel->gradient_index(), kernel->get_variable(),
+                                              kernel->get_transform(), kernel->get_transform()->inverse_transform(point), point, label);
       }
       else
         g = kernel->subsampled.at(rng, particle.factor_variables.get(), kernel->gradient_index(), kernel->get_variable(), point);
