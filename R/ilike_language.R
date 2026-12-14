@@ -23,6 +23,11 @@ collect_placeholders <- function(x, found = list())
 # Roles of functions the language generates itself (return type, arguments):
 # the plates of model statements (src/plate_likelihood_estimator.h, I4b)
 internal_roles <- list(
+  # (SD1) the functions of x ~ sde(…): A or Sigma, the nonlinear drift, its flow and inverse, the flow's log-Jacobian
+  sde_matrix = c("arma::mat", "const Parameters &parameters"),
+  sde_drift = c("arma::colvec", "const arma::colvec &x, const Parameters &parameters"),
+  sde_flow = c("arma::colvec", "const arma::colvec &x, double h, const Parameters &parameters"),
+  sde_log_jacobian = c("double", "const arma::colvec &x, double h, const Parameters &parameters"),
   mfds_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters"),
   mfds_prior = c("Data", ""),
   mfds_transform = c("Parameters", "const Parameters &parameters"),
@@ -372,7 +377,13 @@ resolve_integrations <- function(recipe)
     smc_sequence = get_smc_sequences(p, prepared$model_parameter_list)
     smc_termination = get_method(p, "smc_termination")
     mcmc_weights = get_method(p, "mcmc_weights")
-    node$methods = list(mcmc_termination = mcmc_termination,
+    # (TW-S4) the weighting (weighting = … in smc(…)); without it, a kernel
+    # means marginal SMC and moves SMC with MCMC moves, as SMC() decides
+    weighting = prepared$settings$weighting
+    if (is.null(weighting))
+      weighting = if (!is.null(p$smc_kernel)) "marginal" else "invariant"
+    node$methods = list(weighting = weighting,
+                        mcmc_termination = mcmc_termination,
                         mcmc_weights = if (is.null(mcmc_weights)) list() else mcmc_weights,
                         smc_sequence = if (is.null(smc_sequence)) list() else smc_sequence,
                         adaptive_target = adaptive_target,

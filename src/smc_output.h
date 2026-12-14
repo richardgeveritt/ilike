@@ -47,6 +47,8 @@ public:
     return this->compacted ? this->compact_generations[g].unnormalised_log_weights : this->all_particles[g].unnormalised_log_weights;
   }
   size_t number_of_stored_generations() const { return this->compacted ? this->compact_generations.size() : this->all_particles.size(); }
+  // (TW4) a stored generation of a rich run (stops on a compacted one)
+  const Particles& stored_generation(size_t g) const;
   
   SMCOutput();
   virtual ~SMCOutput();

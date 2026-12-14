@@ -80,14 +80,36 @@ compile and see.
   or integrate the lower level out, or give `nuts`/`hmc`/`langevin` `metric = hierarchical(upper = [v],
   lower = [x], features = [1, v])` with `adapt = score_fit()` (langevin: Riemannian MALA, or SGLD under unadjusted);
   a probability vector with gradients: `theta[k] ~ gamma(alpha[k], 1)`, `p = theta / sum(theta)`, and
-  `langevin(theta, 1, s, metric = expanded_mean)` (SGRLD under unadjusted with subsample); several modes or the evidence: `SMC_with_MCMC` with
+  `langevin(theta, 1, s, metric = expanded_mean)` (SGRLD under unadjusted with subsample); several modes or the evidence: `SMC()`
+  (`weighting = invariant`: MCMC moves, as `SMC_with_MCMC`; `weighting = backward` with `kernel = langevin(…)` or a random walk:
+  Del Moral–Doucet–Jasra weights, unbiased for any kernel with a density, and MH moves beside the kernel rejuvenate
+  after resampling, and `twisting = controlled(iterations = 3)` with a fixed schedule is controlled SMC (`lang_smc_controlled.ilike`);
+  the same `weighting`, `kernel` and `twisting` go in `integrate u with smc(…)`;
+  `weighting = marginal`, as `SMC_marginal`;
+  `lang_smc_backward.ilike`), e.g. `SMC_with_MCMC` with
   `sequence = annealing(power, [0, 1])`, `target = cess(0.9)`, `smc_adapt = gaussian(2.38)`
   (or, for a spiked likelihood where annealing fails, nested sampling: `sequence = nested_sampling(l)`,
   `target = ess(0.37)`, `termination = remaining(1e-4)`, random-walk moves; `nested_sampling_weights()` gives
   the weighted posterior sample, `lang_nested_sampling.ilike`; `estimator = path` picks path sampling, the
   same names as IENKI's);
   parameters of a state-space model: PMMH, `pf(inner, correlated = crank_nicolson(sd = 0.2))`
-  (`lang_algorithmic_pf.ilike`), states by `KF` (linear-Gaussian) or `PF`; a simulator:
+  (`lang_algorithmic_pf.ilike`), states by `KF` (linear-Gaussian) or `PF`; a better filter:
+  `transition_proposal = density(…)` and the auxiliary particle filter's `lookahead = predictive_mean()` (Gaussian transitions) or `lookahead = cpp::f`
+  (log of an approximation to p(y_{t+1} | x_t), a measurement's arguments, given the *next* time's data;
+  unbiased for any f; not with `correlated`, SMC² or particle Gibbs; `lang_ssm_apf.ilike`); much better still, for
+  Gaussian transitions and a `norm`/`mvnorm` state prior: `twisting = controlled(iterations = 3)` (controlled SMC) or
+  `twisting = iapf(k = 3, tau = 0.5)` (iterated APF), pilot runs fitting a log-quadratic policy, the last run's
+  estimate returned (still unbiased; no transition_proposal or lookahead with it; `lang_ssm_csmc.ilike`); in PMMH
+  (`pf(inner)`), `controlled(…, warm_start = "fixed")` fits once at the first value and keeps the policy (exact, cheap;
+  "previous" refits from the last policy: not exact); the bootstrap filter is often as good unless it needs many particles;
+  a state following an SDE: `x ~ sde(linear = A, nonlinear = cpp::gamma, diffusion = Sigma, flow = cpp::flow)` beside
+  `x ~ norm(…)` (γ: `arma::colvec f(const arma::colvec &x, const Parameters&)`; flow and inverse_flow add `double h`),
+  the step h = time_step/predictions_per_update, `scheme = lie_trotter()` (default; RK4 flow without `flow`),
+  `euler_maruyama()` or `strang()` (needs `inverse_flow` and `log_jacobian`) in the algorithm section; `bridges = B` there
+  makes each of B steps per observation interval a filter generation (measurements only at observation times), so
+  `twisting = controlled(…)` fits a policy at every step (no lookahead with bridges; `lang_ssm_sde.ilike`); exact
+  observations: `[y, u] ~ sde(…)` with y a data name (u latent; no prior on y, no measurement factor; `y ~ sde(…)` observes
+  all; with `twisting = controlled(…)` (one latent variable), not with strang or lookahead; `lang_ssm_sde_exact.ilike`); a simulator:
   ABC-SMC, `sequence = parameter(epsilon, [Inf, e])` (`lang_abc_smc.ilike`); Ising/Potts:
   `exchange(…)`; discrete: `gibbs(…)`; many observations: SGLD with control variates
   (`lang_sgld.ilike`; with momentum: `unadjusted(adaptive_langevin(…, subsample = m))`, which learns the friction, or
@@ -157,6 +179,15 @@ compile and see.
   `integrate x with laplace()`; `lang_bym2.ilike`); `besag(E, s, n, scaled = true)` is the scaled field;
   the PC prior for phi is `phi ~ pc_bym2_phi(E, n)` (P(phi < 0.5) = 2/3; `pc_bym2_phi(E, n, u, alpha)`),
   for s `s ~ exp(-log(alpha)/U)` (P(s > U) = alpha).
+- Spectral (Whittle) likelihood of a stationary series y, written whole:
+  `y ~ whittle(ar_spectrum(phi, s2))` or `whittle(arma_spectrum(phi, theta, s2))`
+  (phi, theta numbers or vectors, s2 the innovation variance; the mean of y
+  is ignored). For any other spectral density, give the periodogram as data
+  (`periodogram(y)` and `fourier_frequencies(n)` in R) and write the density
+  f at those frequencies on (-pi, pi] (integral = variance):
+  `S ~ whittle(f)`, or `whittle(f, w)` to multiply the log-likelihood by w.
+  The language has no `pi`: write 6.283185307179586 for 2 pi.
+  Gradients are available; second derivatives are not (`lang_whittle_ar.ilike`).
 - Inference functions write their results to files (in `results_path`,
   folder `results_name`) and return nothing useful; load results with the
   `load_*_output()` functions.

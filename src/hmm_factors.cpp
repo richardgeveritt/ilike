@@ -113,6 +113,15 @@ void HMMFactors::set_data(const Index* index, size_t last_index)
   }
 }
 
+Data HMMFactors::data_at(size_t index, size_t last_index) const
+{
+  if (this->likelihood_estimators.size()==0)
+    return Data();
+  arma::uvec indices(1);
+  indices(0) = index;
+  return rows_of_series(*this->likelihood_estimators[0]->get_data(), indices, last_index, this->series_given ? &this->series : NULL);
+}
+
 FactorVariables* HMMFactors::simulate_factor_variables(const Parameters &simulated_parameters) const
 {
   std::vector<LikelihoodEstimatorOutput*> outputs;

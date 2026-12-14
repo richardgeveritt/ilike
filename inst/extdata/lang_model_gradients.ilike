@@ -1,5 +1,5 @@
 // every distribution and function of model statements, for checking the
-// gradients generated from the terms against finite differences (dev/plan.md I4e)
+// gradients generated from the terms against finite differences
 data { y = [0.3, 1.4, 0.9]; z = [2, 0, 5]; b01 = [1, 0, 1]; cnt = [1, 2, 3]; w = [0.7, 2.1]; obs = [0.4, -0.3] }
 model {
   mu ~ norm(0, 2)

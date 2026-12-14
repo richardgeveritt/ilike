@@ -1,3 +1,5 @@
+#include "custom_independent_proposal_kernel.h"
+#include "sde_kernel.h"
 #include "subspace_basis.h"
 #include "importance_sampler.h"
 #include "nan_weights.h"
@@ -5,6 +7,7 @@
 #include <set>
 #include "vector_factor_variables.h"
 #include "recipe_internal.h"
+#include "quadratic_policy.h"
 #include "recipe_from_r.h"
 #include "smc_marginal.h"
 #include "laplace_approximation.h"
@@ -104,7 +107,7 @@ static void refuse_unknown_normaliser(const RecipeValue &model, const std::strin
     list += (i ? ", " : "") + names[i];
   stop(algorithm + ": the parameter(s) " + list + " of an unnormalised distribution's normalising constant vary between "
        "particles, and the constant is not known, so the weights would be wrong. Fix them (as data or constants), "
-       "or use MCMC with moves that do not change them; doubly intractable methods are planned (dev/plan.md 3.20).");
+       "or use MCMC with moves that do not change them; doubly intractable methods are planned.");
 }
 
 // (dev/algorithms/active-subspaces.md AS4) anneal = inside: the inner
@@ -784,6 +787,11 @@ SMCMCMCMove *get_smc_mcmc_move(
   // no message; with outer sequences, (c2): it follows the outer target, its
   // sequence variable the outer one, its factors changing with it)
   refuse_unknown_normaliser(model, "SMC");
+  // (TW-S3) MCMC moves cannot be twisted (their rejection makes K(psi)
+  // intractable), and this sampler's weight assumes they leave the target invariant
+  if (model.contains("twisting"))
+    stop("SMC with MCMC moves (weighting = invariant): twisting is not available (an MCMC kernel cannot be twisted); "
+         "use SMC() with weighting = backward and kernel = langevin(…) (controlled SMC, Heng et al.).");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   IndependentProposalKernel *proposal_in;
   bool proposal_is_evaluated_in;
@@ -1265,21 +1273,57 @@ Rcpp::NumericVector do_smc_mcmc_move(
   return result;
 }
 
+// (WS, dev/algorithms/state-space.md) controlled(warm_start = …)
+static ControlledSettings::WarmStart controlled_warm_start(const BuiltinArguments &a)
+{
+  const std::string w = a.string("warm_start");
+  if (w == "none")
+    return ControlledSettings::WarmStart::none;
+  if (w == "fixed")
+    return ControlledSettings::WarmStart::fixed;
+  if (w == "previous")
+    return ControlledSettings::WarmStart::previous;
+  Rcpp::stop("controlled(warm_start = \"" + w + "\"): warm_start is \"none\", \"fixed\" or \"previous\".");
+}
+
 // (M1, dev/algorithms/unnormalised.md) marginal SMC from a recipe: the
 // targets' factors as for SMC with MCMC moves (the same sequence, factors,
 // cancellation and criteria), with the algorithm section's kernel = … (the
 // proposal of its one Metropolis–Hastings move, lowered from kernel = …) as K
-static SMCMarginal *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model,
+// (TW-S1) the move → reweight → resample sampler: weighting "marginal"
+// (SMCMarginal, the mixture over the previous generation) or "backward"
+// (SMCGeneric, the backward kernel L = reverse); the same factors, sequence
+// and kernel = … either way
+SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model,
                                      const RecipeValue &parameters, const Parameters &algorithm_parameters,
                                      size_t number_of_particles, const RecipeValue &smc_sequencer_method,
                                      const RecipeValue &adaptive_target_method, const RecipeValue &smc_termination_method,
                                      size_t smc_iterations_to_store, const std::string &results_name_in, size_t *seed,
                                      std::vector<Data> &data_created_in_get_likelihood_estimators,
-                                     std::vector<Data> &data_created_in_get_measurement_covariance_estimators) {
-  const std::string who = "SMC_marginal";
+                                     std::vector<Data> &data_created_in_get_measurement_covariance_estimators,
+                                     const std::string &weighting,
+                                     const RecipeValue &mcmc_termination_method,
+                                     const RecipeValue &mcmc_weights_method) {
+  if ((weighting != "marginal") && (weighting != "backward"))
+    stop("SMC: weighting " + weighting + " is not built by the kernel sampler (internal error).");
+  const bool backward = (weighting == "backward");
+  const std::string who = backward ? "SMC (weighting = backward)" : "SMC_marginal";
   refuse_unknown_normaliser(model, who);
-  if (!model.contains("smc_kernel") || !model.contains("mh_proposal") || (model["mh_proposal"].size() != 1))
-    stop(who + ": the algorithm section needs kernel = … (e.g. kernel = mvnorm_rw(theta, smc_adapt = gaussian())), and no moves.");
+  if (!model.contains("smc_kernel") || !model.contains("mh_proposal") || (model["mh_proposal"].size() < 1))
+    stop(who + ": the algorithm section needs kernel = … (e.g. kernel = mvnorm_rw(theta, smc_adapt = gaussian())).");
+  // (TW-S2) moves beside the kernel rejuvenate the particles; the kernel's
+  // move is the last (the lowering puts it there)
+  std::vector<double> order_of_moves;
+  if (model.contains("order_of_mcmc") && !model["order_of_mcmc"].is_null())
+    order_of_moves = std::vector<double>(model["order_of_mcmc"]);
+  const bool rejuvenate = (order_of_moves.size() > 1);
+  // (TW-S3) twisting = controlled(…): the backward sampler with a fixed schedule
+  const bool twisting = model.contains("twisting");
+  if (twisting && !backward)
+    stop(who + ": twisting is for weighting = backward (marginal SMC's mixture weight is not a path model that a policy can twist).");
+  if (rejuvenate && !backward)
+    stop(who + ": moves beside the kernel (rejuvenation) are for weighting = backward; with marginal weighting the mixture would be over the "
+               "rejuvenated particles, which is not written yet.");
   // (M1) not yet written or checked with marginal SMC
   if (model.contains("is_proposal"))
     stop(who + ": the first generation is drawn from the prior; an importance proposal (proposal = …) is not written yet.");
@@ -1318,9 +1362,13 @@ static SMCMarginal *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data,
       data_created_in_get_measurement_covariance_estimators);
 
   // K: the kernel's proposal node, read as a move's is
-  const RecipeValue &info = model["mh_proposal"][0];
+  const RecipeValue &info = model["mh_proposal"][model["mh_proposal"].size() - 1];
   ProposalKernel *kernel = get_mh_proposal(info, parameters, the_data);
   attach_smc_adaptor(kernel, info, parameters);
+  // (TW-S1) a gradient-based kernel (langevin) differentiates the whole
+  // current target, as a move does by default: its factors' index (a move
+  // sets it; here there is no move, and without it the gradient had none)
+  kernel->set_index_if_null(full_index);
 
   SMCCriterion *resampling_criterion = get_resampling_method(model, parameters, number_of_particles);
   SMCCriterion *adaptive_target_criterion = get_adaptive_target_method(model, parameters, adaptive_target_method, number_of_particles);
@@ -1333,13 +1381,83 @@ static SMCMarginal *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data,
   }
   SMCTermination *smc_termination = get_smc_termination_method(model, parameters, smc_termination_method);
 
-  SMCMarginal *alg = new SMCMarginal(rng, seed, the_data, algorithm_parameters, number_of_particles,
-                                     smc_iterations_to_store, kernel, resampling_criterion,
-                                     adaptive_target_criterion, sequencer_info[3], smc_termination,
-                                     sequencer_variables, sequencer_schedules, likelihood_estimators,
-                                     proposal_in, without_cancelled_index, full_index,
-                                     plan.proposal_is_evaluated, results_name_in);
+  SMCGeneric *alg;
+  if (backward)
+  {
+    // (TW-S1) the forward kernel needs a density for the backward-kernel
+    // weight (as for the mixture); L = reverse
+    alg = new SMCGeneric(rng, seed, the_data, algorithm_parameters, number_of_particles,
+                         smc_iterations_to_store, kernel, NULL, resampling_criterion,
+                         adaptive_target_criterion, sequencer_info[3], smc_termination,
+                         sequencer_variables, sequencer_schedules, likelihood_estimators,
+                         proposal_in, without_cancelled_index, full_index,
+                         plan.proposal_is_evaluated, results_name_in);
+  }
+  else
+    alg = new SMCMarginal(rng, seed, the_data, algorithm_parameters, number_of_particles,
+                          smc_iterations_to_store, kernel, resampling_criterion,
+                          adaptive_target_criterion, sequencer_info[3], smc_termination,
+                          sequencer_variables, sequencer_schedules, likelihood_estimators,
+                          proposal_in, without_cancelled_index, full_index,
+                          plan.proposal_is_evaluated, results_name_in);
   apply_resampling_scheme(alg, model, who);
+  if (rejuvenate)
+  {
+    // the moves without the kernel: the recipe without its last move
+    RecipeValue moves_only = RecipeValue::list();
+    std::vector<std::string> keys = model.names();
+    for (size_t k = 0; k < model.size(); ++k)
+    {
+      const std::string &key = keys[k];
+      if (key == "smc_kernel")
+        continue;
+      if (key == "order_of_mcmc")
+      {
+        std::vector<double> order(order_of_moves.begin(), order_of_moves.end() - 1);
+        moves_only.push_back(RecipeValue(order), key);
+      }
+      else if (key == "mh_proposal")
+      {
+        if (model["mh_proposal"].size() > 1)
+        {
+          RecipeValue proposals = RecipeValue::list();
+          for (size_t j = 0; j + 1 < model["mh_proposal"].size(); ++j)
+            proposals.push_back(model["mh_proposal"][j]);
+          moves_only.push_back(proposals, key);
+        }
+      }
+      else
+        moves_only.push_back(model[k], key);
+    }
+    alg->set_rejuvenation(make_mcmc(moves_only, parameters, the_data, mcmc_termination_method, mcmc_weights_method, full_index));
+  }
+  if (twisting)
+  {
+    // one psi per move: a fixed schedule of one sequence (S + 1 values, S - 1 moves)
+    if (dynamic_cast<PositiveSMCCriterion*>(adaptive_target_criterion) == NULL)
+      stop(who + ": twisting needs a fixed schedule (one policy step per move): remove target = … (the paper's schedule is fixed too).");
+    if (sequencer_schedules.size() != 1)
+      stop(who + ": twisting with several sequences is not written yet.");
+    RecipeValue entry = model["twisting"];
+    if (!entry.contains("builtin"))
+      stop(who + ": twisting is controlled(…).");
+    BuiltinArguments a = bind_builtin(entry["builtin"], BuiltinRole::Twisting, parameters);
+    if (a.builtin() != "controlled")
+      stop(who + ": twisting = " + a.builtin() + "(…) is for particle filters; an SMC sampler takes controlled(…).");
+    ControlledSettings settings;
+    std::string refine = a.string("refine");
+    if (refine != "incremental")
+      stop(who + ": controlled(refine = " + refine + "): an SMC sampler refines incrementally.");
+    settings.iterations = size_t(a.integer("iterations"));
+    settings.diagonal = a.logical("diagonal");
+    settings.warm_start = controlled_warm_start(a);
+    if (a.given("ess")) {
+      settings.rule = ControlledSettings::Rule::ess;
+      settings.ess = a.real("ess");
+    }
+    const size_t values = sequencer_schedules[0].size();
+    alg->set_controlled(settings, (values >= 2) ? values - 2 : 0);
+  }
   delete full_index;
   delete without_priors_index;
   return alg;
@@ -1351,7 +1469,9 @@ Rcpp::NumericVector do_smc_marginal(
     const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
     const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
     const Rcpp::List &smc_termination_method_R, size_t smc_iterations_to_store,
-    bool write_to_file_at_each_iteration, const std::string &results_name_in, size_t seed) {
+    bool write_to_file_at_each_iteration, const std::string &results_name_in, size_t seed,
+    const std::string &weighting,
+    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R) {
   RecipeValue model = recipe_from_R(model_R);
   RecipeValue parameters = recipe_from_R(parameters_R);
   Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
@@ -1364,12 +1484,13 @@ Rcpp::NumericVector do_smc_marginal(
   std::vector<Data> data_created_in_get_likelihood_estimators;
   std::vector<Data> data_created_in_get_measurement_covariance_estimators;
 
-  SMCMarginal *alg = get_smc_marginal(
+  SMCGeneric *alg = get_smc_marginal(
       &rng, &the_data, model, parameters, algorithm_parameters, number_of_particles,
       smc_sequencer_method, adaptive_target_method, smc_termination_method, smc_iterations_to_store,
       write_to_file_at_each_iteration ? results_name_in : std::string(""), &seed,
       data_created_in_get_likelihood_estimators,
-      data_created_in_get_measurement_covariance_estimators);
+      data_created_in_get_measurement_covariance_estimators, weighting,
+      recipe_from_R(mcmc_termination_method_R), recipe_from_R(mcmc_weights_method_R));
 
   apply_output_options(model, alg, results_name_in);
 
@@ -2035,6 +2156,10 @@ double do_ensemble_kalman_filter_with_fixed_params(
   return log_likelihood;
 }
 
+// (SD3) the initial draw of a state observed exactly in full: nothing
+static Parameters nothing_to_simulate(RandomNumberGenerator &rng, const Parameters &proposal_parameters) { return Parameters(); }
+static double nothing_to_evaluate(const Parameters &proposed_parameters, const Parameters &proposal_parameters) { return 0.0; }
+
 ParticleFilter *get_particle_filter(
     RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model,
     const RecipeValue &parameters, const Parameters &algorithm_parameters,
@@ -2059,9 +2184,24 @@ ParticleFilter *get_particle_filter(
 
   CancellationPlan plan;
 
-  if (model.contains("is_proposal")) {
+  // (TW3, dev/algorithms/state-space.md) a filter built for twisting: its
+  // initial proposal (the state's prior, re-centred from psi_0 before each
+  // run) and its transition proposal (the twisted transition) are evaluated
+  // in the weights
+  const bool twisting = model.contains("twisting");
+  if (twisting) {
+    if (model.contains("is_proposal"))
+      stop("twisting: the initial proposal is the state's prior twisted by the policy; a proposal of its own is not available with it.");
+    if (model.contains("transition_proposal"))
+      stop("twisting: the transition proposal is the transition model twisted by the policy; a transition proposal of its own is not available with it.");
+    if (model.contains("lookahead"))
+      stop("twisting: the policy gives the look-ahead; lookahead is not available with it.");
+  }
 
-    proposal_in = get_proposal(model, parameters, the_data);
+  if (model.contains("is_proposal") || twisting) {
+
+    proposal_in = twisting ? get_prior_as_simulate_only_proposal(model, parameters)
+                           : get_proposal(model, parameters, the_data);
 
     likelihood_estimators = get_likelihood_estimators(
         rng, seed, the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
@@ -2074,9 +2214,21 @@ ParticleFilter *get_particle_filter(
     proposal_is_evaluated_in = plan.proposal_is_evaluated; // (dev/plan.md 3.20)
   } else {
 
-    inform_once("No importance sampling proposal specified; using prior.");
-
-    proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+    // (SD3) y ~ sde(…) observing the whole state: nothing to draw at the
+    // first time (the filter sets y to the first data)
+    bool all_observed = false;
+    if (model.contains("transition_model") && (model["transition_model"].size() == 1) &&
+        model["transition_model"][0].contains("sde")) {
+      RecipeValue sde = model["transition_model"][0]["sde"];
+      all_observed = sde.contains("observed") && sde.contains("variables") &&
+                     (sde["observed"].as_strings().size() == sde["variables"].as_strings().size());
+    }
+    if (all_observed)
+      proposal_in = new CustomIndependentProposalKernel(&nothing_to_simulate, &nothing_to_evaluate);
+    else {
+      inform_once("No importance sampling proposal specified; using prior.");
+      proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+    }
 
     likelihood_estimators = get_likelihood_estimators(
         rng, seed, the_data, model, parameters, algorithm_parameters, prior_as_proposal(),
@@ -2122,7 +2274,8 @@ ParticleFilter *get_particle_filter(
   // 3.20, rule ii)
   bool transition_proposal_is_evaluated_in;
   if (transition_proposal == NULL) {
-    inform_once("No transition proposal specified; using transition model.");
+    if (!twisting) // (TW3: the twisted transition replaces it below)
+      inform_once("No transition proposal specified; using transition model.");
 
     transition_proposal_is_evaluated_in = kernel_density_is_evaluated(transition_model_as_proposal());
 
@@ -2161,6 +2314,65 @@ ParticleFilter *get_particle_filter(
         smcfixed_flag, true, false, parallel_in, grain_size_in, "");
   }
   apply_resampling_scheme(filter, model, "particle filter");
+  // (SD2) bridges = B: B filter steps per observation interval (before the
+  // look-ahead and twisting, which check it)
+  if (model.contains("bridges"))
+    filter->set_bridges(size_t(model["bridges"].as_double()));
+  // (SD3) an sde observing variables exactly ([y, u] ~ sde(…))
+  if (SDEKernel* sde = dynamic_cast<SDEKernel*>(transition_model))
+    filter->set_exact_observations(sde->get_observed());
+  // (TW1, dev/algorithms/state-space.md) lookahead = cpp::f in the algorithm
+  // section: the auxiliary particle filter's look-ahead, log H_t(x_t), a
+  // function with a measurement's arguments, evaluated on the data of time t + 1
+  if (model.contains("lookahead")) {
+    RecipeValue entry = model["lookahead"];
+    // (TW2) lookahead = predictive_mean(): the measurements at the
+    // transition's mean, read at the next time's data
+    if (entry.contains("builtin")) {
+      BuiltinArguments a = bind_builtin(entry["builtin"], BuiltinRole::Lookahead, parameters);
+      if (a.builtin() == "predictive_mean")
+        filter->set_predictive_mean_lookahead();
+      else
+        stop("lookahead: the built-in " + a.builtin() + " is not built here (internal error).");
+    }
+    else if (!entry.contains("evaluate_log_lookahead"))
+      stop("lookahead: a function is needed (lookahead = cpp::f).");
+    else {
+    LikelihoodFactor *lookahead_factor = new CustomLikelihoodFactor(
+        entry["evaluate_log_lookahead"].function_pointer<EvaluateLogLikelihoodPtr>(), the_data);
+    filter->set_lookahead(new ExactLikelihoodEstimator(rng, seed, the_data, lookahead_factor, false));
+    }
+  }
+  if (twisting) {
+    filter->set_policy(filter->zero_policy());
+    // (TW5) twisting = controlled(…) | iapf(…): the iterations
+    RecipeValue entry = model["twisting"];
+    if (entry.contains("builtin")) {
+      BuiltinArguments a = bind_builtin(entry["builtin"], BuiltinRole::Twisting, parameters);
+      ControlledSettings settings;
+      std::string refine = a.string("refine");
+      if ((refine != "incremental") && (refine != "direct"))
+        stop(a.builtin() + "(refine = " + refine + "): refine is incremental or direct.");
+      settings.direct = (refine == "direct");
+      if (a.builtin() == "controlled") {
+        settings.iterations = size_t(a.integer("iterations"));
+        settings.diagonal = a.logical("diagonal");
+        settings.warm_start = controlled_warm_start(a);
+        settings.rule = ControlledSettings::Rule::iterations;
+        if (a.given("ess")) {
+          settings.rule = ControlledSettings::Rule::ess;
+          settings.ess = a.real("ess");
+        }
+      } else if (a.builtin() == "iapf") {
+        settings.rule = ControlledSettings::Rule::iapf;
+        settings.k = size_t(a.integer("k"));
+        settings.tau = a.real("tau");
+        settings.iterations = size_t(a.integer("max_iterations"));
+      } else
+        stop("twisting: the built-in " + a.builtin() + " is not built here (internal error).");
+      filter->set_controlled(settings, number_of_particles);
+    }
+  }
   // (dev/algorithms/conditional-smc.md CS2) the factors evaluated only at
   // the first time: the state's prior (every factor but the measurements)
   std::vector<size_t> prior_factors;
@@ -2172,6 +2384,42 @@ ParticleFilter *get_particle_filter(
   }
   filter->set_prior_factors(prior_factors);
   return filter;
+}
+
+// (TW3) internal, for tests: a particle filter twisted by a given
+// log-quadratic policy, -log psi_k(x) = x' A_k x + b_k' x + c_k for the
+// k-th time (k = 0, ..., T); returns the log-likelihood estimate
+// [[Rcpp::export]]
+double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                                      const Rcpp::List &algorithm_parameter_list_R,
+                                      size_t number_of_particles,
+                                      const Rcpp::List &A_R, const Rcpp::List &b_R,
+                                      const Rcpp::NumericVector &c_R,
+                                      size_t seed) {
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue parameters = recipe_from_R(parameters_R);
+  if (!model.contains("twisting"))
+    stop("do_particle_filter_with_policy: the recipe must ask for twisting.");
+  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
+  RandomNumberGenerator rng;
+  Data the_data = get_data(model);
+  std::vector<Data> data_created_in_get_likelihood_estimators;
+  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  ParticleFilter *alg = get_particle_filter(
+      &rng, &the_data, model, parameters, algorithm_parameters,
+      number_of_particles, 2, false, false, 64, "", &seed,
+      data_created_in_get_likelihood_estimators,
+      data_created_in_get_measurement_covariance_estimators);
+  std::unique_ptr<SMC> alg_owner(alg);
+  std::shared_ptr<QuadraticPolicy> policy = alg->get_policy();
+  if ((size_t(A_R.size()) != policy->number_of_steps()) || (size_t(b_R.size()) != policy->number_of_steps()) ||
+      (size_t(c_R.size()) != policy->number_of_steps()))
+    stop("do_particle_filter_with_policy: one A, b and c for each of the " + std::to_string(policy->number_of_steps()) + " times.");
+  for (size_t k = 0; k < policy->number_of_steps(); ++k)
+    policy->set_step(k, Rcpp::as<arma::mat>(A_R[k]), Rcpp::as<arma::colvec>(b_R[k]), c_R[k]);
+  SMCOutput *output = alg->run();
+  std::unique_ptr<SMCOutput> output_owner(output);
+  return output->log_likelihood;
 }
 
 // [[Rcpp::export]]

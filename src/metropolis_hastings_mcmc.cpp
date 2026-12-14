@@ -1,4 +1,4 @@
-#include "early_rejection.h"
+#include "accept_step.h"
 #include <cmath>
 #include "distributions.h"
 #include "utils.h"
@@ -120,6 +120,26 @@ void MetropolisHastingsMCMC::make_copy(const MetropolisHastingsMCMC &another)
     this->index.reset();
 }
 
+// (BA-0) this move's log ratio given its factors' two sums: the factors, then
+// the proposal's densities (not evaluated when the current point has zero
+// target, C364); with (0, 0) the proposal's terms alone, for early rejection
+namespace
+{
+struct MHLogRatio
+{
+  const ProposalKernel* proposal;
+  const Particle &from;
+  const Particle &to;
+  double operator()(double numerator, double denominator) const
+  {
+    return leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+      numerator - denominator +
+      this->proposal->evaluate_kernel(this->from, this->to) -
+      this->proposal->evaluate_kernel(this->to, this->from);
+  }
+};
+}
+
 Particle MetropolisHastingsMCMC::move(RandomNumberGenerator &rng,
                                       const Particle &particle) const
 {
@@ -129,57 +149,20 @@ Particle MetropolisHastingsMCMC::move(RandomNumberGenerator &rng,
   Particle proposed_particle = this->proposal->move(rng,
                                                     particle,
                                                     this->get_new_outputs_index(this->index.get()));
-  
-  double log_u = log(runif(rng));
-  
-  // (dev/plan.md 3.21) factors with deferred draws: early rejection
-  if (proposed_particle.simulation_pending(this->index.get()))
-  {
-    double extra = this->proposal->evaluate_kernel(particle, proposed_particle) - this->proposal->evaluate_kernel(proposed_particle, particle);
-    bool accepted = early_rejection_accepts(log_u, particle.get_cached_likelihoods(this->index.get()), extra, proposed_particle, this->index.get());
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), accepted ? 1.0 : 0.0); // (the indicator: the ratio is not always known)
-    if (accepted)
-    {
-      proposed_particle.set_acceptance(this->proposal.get(),true);
-      this->refresh_cut_factors(proposed_particle);
-      this->check_carried_over_factors(proposed_particle, this->index.get());
-      return proposed_particle;
-    }
-    return particle;
-  }
-  double numerator = proposed_particle.evaluate_likelihoods(this->index.get());
-  // The denominator is read from the current particle's per-factor cache over
-  // this move's own index. (It used to be particle.target_evaluated, a single
-  // number holding whatever index was evaluated last, e.g. the enclosing SMC's
-  // index or another move's factor index; see B6 in dev/plan.md.)
-  double denominator = particle.get_cached_likelihoods(this->index.get());
-  
-  if (numerator==-arma::datum::inf)
-  {
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), 0.0);
-    return particle;
-  }
-  
-  double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-      numerator - denominator +
-    this->proposal->evaluate_kernel(particle, proposed_particle) -
-    this->proposal->evaluate_kernel(proposed_particle, particle);
+  AcceptUniforms uniforms(rng);
+  const AcceptanceTest &test = metropolis_acceptance();
+  AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, proposed_particle, this->index.get(),
+                                            MHLogRatio{this->proposal.get(), particle, proposed_particle}, true);
   if (particle.tuning != NULL)
-    observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), acceptance_from_log_ratio(log_ratio));
-  if (log_u < log_ratio)
+    observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), outcome.acceptance_probability(test)); // (the indicator after early rejection: the ratio is not always known)
+  if (outcome.accepted)
   {
     proposed_particle.set_acceptance(this->proposal.get(),true);
     this->refresh_cut_factors(proposed_particle);
     this->check_carried_over_factors(proposed_particle, this->index.get());
     return proposed_particle;
   }
-  else
-  {
-    return particle;
-  }
-  
+  return particle;
 }
 
 void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
@@ -190,38 +173,13 @@ void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
   Particle proposed_particle = this->proposal->move(rng,
                                                     particle,
                                                     this->get_new_outputs_index(this->index.get()));
-  double log_u = log(runif(rng));
-  // (dev/plan.md 3.21) factors with deferred draws: early rejection
-  if (proposed_particle.simulation_pending(this->index.get()))
-  {
-    double extra = this->proposal->evaluate_kernel(particle, proposed_particle) - this->proposal->evaluate_kernel(proposed_particle, particle);
-    bool accepted = early_rejection_accepts(log_u, particle.get_cached_likelihoods(this->index.get()), extra, proposed_particle, this->index.get());
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), accepted ? 1.0 : 0.0); // (the indicator: the ratio is not always known)
-    if (accepted)
-    {
-      proposed_particle.set_acceptance(this->proposal.get(),true);
-      this->refresh_cut_factors(proposed_particle);
-      this->check_carried_over_factors(proposed_particle, this->index.get());
-      particle = std::move(proposed_particle);
-    }
-    return;
-  }
-  double numerator = proposed_particle.evaluate_likelihoods(this->index.get());
-  double denominator = particle.get_cached_likelihoods(this->index.get());
-  if (numerator==-arma::datum::inf)
-  {
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), 0.0);
-    return;
-  }
-  double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-      numerator - denominator +
-    this->proposal->evaluate_kernel(particle, proposed_particle) -
-    this->proposal->evaluate_kernel(proposed_particle, particle);
+  AcceptUniforms uniforms(rng);
+  const AcceptanceTest &test = metropolis_acceptance();
+  AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, proposed_particle, this->index.get(),
+                                            MHLogRatio{this->proposal.get(), particle, proposed_particle}, true);
   if (particle.tuning != NULL)
-    observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), acceptance_from_log_ratio(log_ratio));
-  if (log_u < log_ratio)
+    observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), outcome.acceptance_probability(test));
+  if (outcome.accepted)
   {
     proposed_particle.set_acceptance(this->proposal.get(),true);
     this->refresh_cut_factors(proposed_particle);
@@ -236,7 +194,8 @@ Particle MetropolisHastingsMCMC::subsample_move(RandomNumberGenerator &rng,
   Particle proposed_particle = this->proposal->subsample_move(rng,
                                                               particle);
   
-  double log_u = log(runif(rng));
+  AcceptUniforms uniforms(rng);
+  double threshold = metropolis_acceptance().draw_threshold(uniforms);
   
   double numerator = proposed_particle.subsample_evaluate_likelihoods(this->index.get());
   double denominator = particle.subsample_target_evaluated;
@@ -246,7 +205,7 @@ Particle MetropolisHastingsMCMC::subsample_move(RandomNumberGenerator &rng,
     return particle;
   }
   
-  if (log_u < (leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+  if (AcceptanceTest::passes(threshold, leaves_zero_target(numerator, denominator) ? arma::datum::inf :
       numerator - denominator +
       this->proposal->subsample_evaluate_kernel(particle, proposed_particle) -
       this->proposal->subsample_evaluate_kernel(proposed_particle, particle)))
@@ -334,38 +293,13 @@ void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
                             particle,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
-  double log_u = log(runif(rng));
-  // (dev/plan.md 3.21) factors with deferred draws: early rejection
-  if (scratch.simulation_pending(this->index.get()))
-  {
-    double extra = this->proposal->evaluate_kernel(particle, scratch) - this->proposal->evaluate_kernel(scratch, particle);
-    bool accepted = early_rejection_accepts(log_u, particle.get_cached_likelihoods(this->index.get()), extra, scratch, this->index.get());
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, scratch, this->proposal.get(), accepted ? 1.0 : 0.0); // (the indicator: the ratio is not always known)
-    if (accepted)
-    {
-      scratch.set_acceptance(this->proposal.get(),true);
-      this->refresh_cut_factors(scratch);
-      this->check_carried_over_factors(scratch, this->index.get());
-      particle.swap(scratch);
-    }
-    return;
-  }
-  double numerator = scratch.evaluate_likelihoods(this->index.get());
-  double denominator = particle.get_cached_likelihoods(this->index.get());
-  if (numerator==-arma::datum::inf)
-  {
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, scratch, this->proposal.get(), 0.0);
-    return;
-  }
-  double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-      numerator - denominator +
-    this->proposal->evaluate_kernel(particle, scratch) -
-    this->proposal->evaluate_kernel(scratch, particle);
+  AcceptUniforms uniforms(rng);
+  const AcceptanceTest &test = metropolis_acceptance();
+  AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
+                                            MHLogRatio{this->proposal.get(), particle, scratch}, true);
   if (particle.tuning != NULL)
-    observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_from_log_ratio(log_ratio));
-  if (log_u < log_ratio)
+    observe_tuned_proposal(particle, scratch, this->proposal.get(), outcome.acceptance_probability(test));
+  if (outcome.accepted)
   {
     scratch.set_acceptance(this->proposal.get(),true);
     this->refresh_cut_factors(scratch);
@@ -394,42 +328,30 @@ void MetropolisHastingsMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
 {
   // As move_in_place(rng, particle, scratch) (same random numbers), and then
   // the adaptation step (dev/plan.md 3.2): alpha = min(1, ratio), 0 when
-  // either density is 0.
+  // either density is 0. (No early rejection: the adaptors need the ratio.)
   this->proposal->prepare_mcmc_adaptation();
   this->proposal->move_into(rng,
                             particle,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
-  double log_u = log(runif(rng));
-  double numerator = scratch.evaluate_likelihoods(this->index.get());
-  double denominator = particle.get_cached_likelihoods(this->index.get());
-  bool accepted = false;
-  double acceptance_probability = 0.0;
-  if (numerator!=-arma::datum::inf)
+  AcceptUniforms uniforms(rng);
+  const AcceptanceTest &test = metropolis_acceptance();
+  AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
+                                            MHLogRatio{this->proposal.get(), particle, scratch}, false);
+  double acceptance_probability = outcome.acceptance_probability(test);
+  if (outcome.in_support && (particle.tuning != NULL))
+    observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
+  if (outcome.accepted)
   {
-    double log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-      numerator - denominator +
-      this->proposal->evaluate_kernel(particle, scratch) -
-      this->proposal->evaluate_kernel(scratch, particle);
-    if (log_ratio >= 0.0)
-      acceptance_probability = 1.0;
-    else if (!std::isnan(log_ratio))
-      acceptance_probability = exp(log_ratio);
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
-    if (log_u < log_ratio)
-    {
-      scratch.set_acceptance(this->proposal.get(),true);
-      this->refresh_cut_factors(scratch);
-      this->check_carried_over_factors(scratch, this->index.get());
-      particle.swap(scratch);
-      accepted = true;
-    }
+    scratch.set_acceptance(this->proposal.get(),true);
+    this->refresh_cut_factors(scratch);
+    this->check_carried_over_factors(scratch, this->index.get());
+    particle.swap(scratch);
   }
   // after an acceptance the previous state is in scratch
   AdaptationStep step;
-  step.previous = accepted ? &scratch : &particle;
-  step.proposed = accepted ? &particle : &scratch;
+  step.previous = outcome.accepted ? &scratch : &particle;
+  step.proposed = outcome.accepted ? &particle : &scratch;
   step.current = &particle;
   step.acceptance_probability = acceptance_probability;
   step.rng = &rng;
@@ -475,36 +397,21 @@ void MetropolisHastingsMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng
                             particle,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
-  double log_u = log(runif(rng));
-  double numerator = scratch.evaluate_likelihoods(this->index.get());
-  double denominator = particle.get_cached_likelihoods(this->index.get());
-  bool accepted = false;
-  double acceptance_probability = 0.0;
-  double log_ratio = -arma::datum::inf;
-  if (numerator!=-arma::datum::inf)
+  AcceptUniforms uniforms(rng);
+  const AcceptanceTest &test = metropolis_acceptance();
+  AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
+                                            MHLogRatio{this->proposal.get(), particle, scratch}, false);
+  double acceptance_probability = outcome.acceptance_probability(test);
+  if (particle.tuning != NULL)
+    observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
+  if (outcome.accepted)
   {
-    log_ratio = leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-      numerator - denominator +
-      this->proposal->evaluate_kernel(particle, scratch) -
-      this->proposal->evaluate_kernel(scratch, particle);
-    if (log_ratio >= 0.0)
-      acceptance_probability = 1.0;
-    else if (!std::isnan(log_ratio))
-      acceptance_probability = exp(log_ratio);
-    if (particle.tuning != NULL)
-      observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
-    if (log_u < log_ratio)
-    {
-      scratch.set_acceptance(this->proposal.get(),true);
-      this->refresh_cut_factors(scratch);
-      this->check_carried_over_factors(scratch, this->index.get());
-      particle.swap(scratch);
-      accepted = true;
-    }
+    scratch.set_acceptance(this->proposal.get(),true);
+    this->refresh_cut_factors(scratch);
+    this->check_carried_over_factors(scratch, this->index.get());
+    particle.swap(scratch);
   }
-  else if (particle.tuning != NULL)
-    observe_tuned_proposal(particle, scratch, this->proposal.get(), 0.0);
-  double energy_error = -log_ratio;
+  double energy_error = -outcome.log_ratio;
   row[0] = steps;
   row[1] = acceptance_probability;
   row[2] = energy_error;
@@ -512,8 +419,8 @@ void MetropolisHastingsMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng
   if (!adapting)
     return;
   AdaptationStep step;
-  step.previous = accepted ? &scratch : &particle;
-  step.proposed = accepted ? &particle : &scratch;
+  step.previous = outcome.accepted ? &scratch : &particle;
+  step.proposed = outcome.accepted ? &particle : &scratch;
   step.current = &particle;
   step.acceptance_probability = acceptance_probability;
   step.rng = &rng;

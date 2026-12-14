@@ -556,6 +556,30 @@ private:
   RecipeValue statement()
   {
     Token first = this->lexer.peek();
+    if (this->is_symbol(first, "["))
+    {
+      // (SD3, dev/algorithms/state-space.md) [y, u] ~ sde(…): a state made of
+      // several variables (the lowering accepts it only for sde)
+      this->lexer.next();
+      RecipeValue target = RecipeValue::list();
+      target.push_back(RecipeValue("vector"), "expression");
+      target.push_back(this->arguments("]"), "elements");
+      add_position(target, first);
+      const Token &next = this->lexer.peek();
+      if (!this->is_symbol(next, "~"))
+        this->lexer.error(next.line, next.column, "expected \"~\" after a list of variables ([y, u] ~ sde(…)), found " + describe(next) + ".");
+      this->lexer.next();
+      this->skip_newlines_inside();
+      RecipeValue node = RecipeValue::list();
+      node.push_back(RecipeValue(std::string()), "keyword");
+      node.push_back(RecipeValue::list(), "type_arguments");
+      node.push_back(RecipeValue::list(), "constraints");
+      node.push_back(target, "target");
+      node.push_back(RecipeValue(std::string("~")), "operator");
+      node.push_back(this->expression(), "value");
+      add_position(node, first);
+      return node;
+    }
     if (first.type != TokenType::Identifier)
       this->lexer.error(first.line, first.column, "expected a statement, found " + describe(first) + ".");
     if (first.text == "for")

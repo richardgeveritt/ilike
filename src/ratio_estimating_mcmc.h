@@ -12,6 +12,8 @@ using namespace Rcpp;
 namespace ilike
 {
 
+class AcceptUniforms;
+
 // A Metropolis move whose acceptance ratio is estimated (dev/plan.md 3.22 A,
 // U1, U2): it proposes vartheta with a symmetric kernel, evaluates the
 // move's own factors there (a proposal they rule out draws nothing), and
@@ -91,7 +93,7 @@ protected:
   // move's factors first (a proposal they rule out draws no field), then the
   // fields' terms. Sets the acceptance probability, for tuning and adaptation.
   bool decide(RandomNumberGenerator &rng,
-              double log_u,
+              AcceptUniforms &uniforms,
               const Particle &particle,
               Particle &proposed_particle,
               double &acceptance_probability,

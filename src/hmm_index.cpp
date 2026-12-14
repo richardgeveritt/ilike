@@ -58,71 +58,54 @@ void HMMIndex::make_copy(const HMMIndex &another)
   this->likelihood_indices_time_zero = another.likelihood_indices_time_zero;
   this->likelihood_indices_time_not_zero = another.likelihood_indices_time_not_zero;
   this->evaluate_transition_model = another.evaluate_transition_model;
+  this->observed = another.observed;
 }
 
 void HMMIndex::set_time_index(size_t time_index_in)
 {
   this->time_index = time_index_in;
+  this->observed = true;
+}
+
+const std::vector<size_t> &HMMIndex::current() const
+{
+  // (a bridge step first: those after the first time keep its index)
+  static const std::vector<size_t> none;
+  if (!this->observed)
+    return none;
+  if (this->time_index==this->first_time_index)
+    return this->likelihood_indices_time_zero;
+  return this->likelihood_indices_time_not_zero;
 }
 
 std::vector<size_t>::const_iterator HMMIndex::begin() const
 {
-  if (this->time_index==this->first_time_index)
-    return this->likelihood_indices_time_zero.begin();
-  else
-    return this->likelihood_indices_time_not_zero.begin();
+  return this->current().begin();
 }
 
 std::vector<size_t>::const_iterator HMMIndex::end() const
 {
-  if (this->time_index==this->first_time_index)
-    return this->likelihood_indices_time_zero.end();
-  else
-    return this->likelihood_indices_time_not_zero.end();
+  return this->current().end();
 }
 
 size_t HMMIndex::size() const
 {
-  if (this->time_index==this->first_time_index)
-    return this->likelihood_indices_time_zero.size();
-  else
-    return this->likelihood_indices_time_not_zero.size();
+  return this->current().size();
 }
 
 arma::uvec HMMIndex::get_uvec() const
 {
-  
-  if (this->time_index==this->first_time_index)
-  {
-    arma::uvec result(this->likelihood_indices_time_zero.size());
-    
-    for (size_t i=0;
-         i<this->likelihood_indices_time_zero.size();
-         ++i)
-    {
-      result[i] = this->likelihood_indices_time_zero[i];
-    }
-    
-    return result;
-    
-  }
-  else
-  {
-    arma::uvec result(this->likelihood_indices_time_not_zero.size());
-    
-    for (size_t i=0;
-         i<this->likelihood_indices_time_not_zero.size();
-         ++i)
-    {
-      result[i] = this->likelihood_indices_time_not_zero[i];
-    }
-    return result;
-  }
-  
+  const std::vector<size_t> &indices = this->current();
+  arma::uvec result(indices.size());
+  for (size_t i = 0; i < indices.size(); ++i)
+    result[i] = indices[i];
+  return result;
 }
 
 bool HMMIndex::get_transition_model() const
 {
+  if (!this->observed) // (SD2) a bridge step: a move, so the transition counts
+    return this->evaluate_transition_model;
   if (this->time_index==this->first_time_index)
     return false;
   else

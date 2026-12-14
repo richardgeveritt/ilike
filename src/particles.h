@@ -123,6 +123,9 @@ public:
   arma::colvec unnormalised_log_weights;
   
   arma::colvec incremental_log_weights;
+  // (TW5) a particle filter with a look-ahead: log H_t at each particle
+  // (empty otherwise), so that the filtering weights (W_t / H_t) can be written
+  arma::colvec lookahead_log_values;
   
   arma::colvec normalised_log_weights;
   

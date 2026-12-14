@@ -287,4 +287,26 @@ arma::mat NonLinearGaussianNoiseFunctionProposalKernel::parameter_gradient_of_lo
   return gradient + this->function_vjp(variable, adjoints, old_parameters);
 }
 
+
+// (TW2) x' ~ N(f(x), scale C(theta)) for each variable, independently
+bool NonLinearGaussianNoiseFunctionProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                                                    arma::colvec &mean, arma::mat &covariance) const
+{
+  if (this->get_transform() != NULL)
+    return false;
+  const Parameters &given = from.get_transformed_parameters(this);
+  Parameters transformed = this->transform->transform(given);
+  std::vector<arma::colvec> means;
+  std::vector<arma::mat> covariances;
+  variables = sorted_keys(this->proposal_info);
+  for (const std::string &v : variables)
+  {
+    const GaussianProposalFunctionsInfo &info = this->proposal_info.at(v);
+    means.push_back(transformed.get_colvec(v));
+    covariances.push_back(info.get_double_scale()*info.get_covariance(given));
+  }
+  stack_gaussian_blocks(means, covariances, mean, covariance);
+  return true;
+}
+
 }

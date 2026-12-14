@@ -1,6 +1,7 @@
 #include <cmath>
 #include "in_place_element_scan_mcmc.h"
 #include "zero_target.h"
+#include "accept_step.h"
 #include "esjd_adaptor.h"
 #include "index.h"
 #include "particle.h"
@@ -439,7 +440,8 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         plate->commit_in_place();
       replaced.clear();
       const double log_Zy = neighbours(reverse);
-      if (std::log(runif(rng)) < log_Zx - log_Zy)
+      AcceptUniforms uniforms(rng);
+      if (AcceptanceTest::passes(metropolis_acceptance().draw_threshold(uniforms), log_Zx - log_Zy))
         any_accepted = true;
       else
       {
@@ -656,7 +658,8 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       double proposed = rnorm(rng, mean, sd);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
-      double log_u = log(runif(rng));
+      AcceptUniforms uniforms(rng);
+      double threshold = metropolis_acceptance().draw_threshold(uniforms);
       for (auto &r : replaced)
         if (std::find(move_index->begin(), move_index->end(), r.first) != move_index->end())
           factor_variables->get_output(r.first)->evaluate(particle.parameters);
@@ -666,7 +669,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       double log_q_new = -0.5*(proposed - mean)*(proposed - mean)/(sd*sd);
       bool accept = leaves_zero_target(numerator, denominator) || // (C364)
                     ((numerator != -arma::datum::inf) && (denominator != -arma::datum::inf) &&
-                     (log_u < numerator - denominator + log_q_old - log_q_new));
+                     AcceptanceTest::passes(threshold, numerator - denominator + log_q_old - log_q_new));
       if (accept)
       {
         for (LikelihoodEstimatorOutput* plate : changed_plates)
@@ -770,7 +773,8 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         proposed = rgamma(rng, first, second);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
-      double log_u = log(runif(rng));
+      AcceptUniforms uniforms(rng);
+      double threshold = metropolis_acceptance().draw_threshold(uniforms);
       for (auto &r : replaced)
         if (std::find(move_index->begin(), move_index->end(), r.first) != move_index->end())
           factor_variables->get_output(r.first)->evaluate(particle.parameters);
@@ -788,7 +792,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       // (from a current value outside the support, e.g. a starting value, the
       // draw is accepted: the target there is 0)
       bool accept = (numerator != -arma::datum::inf) && std::isfinite(q_new) &&
-                    ((denominator == -arma::datum::inf) || (log_u < numerator - denominator + q_old - q_new));
+                    ((denominator == -arma::datum::inf) || AcceptanceTest::passes(threshold, numerator - denominator + q_old - q_new));
       if (accept)
       {
         for (LikelihoodEstimatorOutput* plate : changed_plates)
@@ -819,7 +823,9 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
                     : 1.0 - old_value;
     x(row, column) = proposed;
     set_new_outputs(new_outputs_index, false);
-    double log_u = log(runif(rng));
+    AcceptUniforms uniforms(rng);
+    const AcceptanceTest &test = metropolis_acceptance();
+    double threshold = test.draw_threshold(uniforms);
 
     // the numerator: the new outputs in the move's index evaluated (the
     // plates already hold their new values)
@@ -830,15 +836,14 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
 
     bool accept = leaves_zero_target(numerator, denominator) || // (C364)
                   ((numerator != -arma::datum::inf) && (denominator != -arma::datum::inf) &&
-                   (log_u < numerator - denominator));
+                   AcceptanceTest::passes(threshold, numerator - denominator));
     if (tuned_row != NULL)
     {
       // the expected squared jump of this step, alpha (y - x)^2 M_kk
       double alpha = leaves_zero_target(numerator, denominator) ? 1.0 : 0.0;
       if ((numerator != -arma::datum::inf) && (denominator != -arma::datum::inf))
       {
-        double log_ratio = numerator - denominator;
-        alpha = (log_ratio >= 0.0) ? 1.0 : (std::isnan(log_ratio) ? 0.0 : std::exp(log_ratio));
+        alpha = test.probability(numerator - denominator);
       }
       double delta = proposed - old_value;
       double jump = alpha*delta*delta*tuned_row->adaptor->metric_at(row + column*x.n_rows);
@@ -853,11 +858,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       double acceptance_probability = 0.0;
       if ((numerator != -arma::datum::inf) && (denominator != -arma::datum::inf))
       {
-        double log_ratio = numerator - denominator;
-        if (log_ratio >= 0.0)
-          acceptance_probability = 1.0;
-        else if (!std::isnan(log_ratio))
-          acceptance_probability = std::exp(log_ratio);
+        acceptance_probability = test.probability(numerator - denominator);
       }
       AdaptationStep step;
       step.previous = &particle;

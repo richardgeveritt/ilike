@@ -69,7 +69,7 @@ ilike_pivot_longer <- function(output)
 {
   index_names = c("ExternalIndex", "ExternalTarget", "ExternalTargetParameters", "ExternalIteration", "ExternalParticle", "Target", "Time",
                   "NormalisingConstant", "ISESS", "TargetParameters", "Iteration", "Particle",
-                  "Chain", "AncestorIndex", "LogWeight", "Sign")
+                  "Chain", "AncestorIndex", "LogWeight", "FilteringLogWeight", "Sign")
   output = as.data.frame(output)
   is_index = names(output) %in% index_names
   value_names = names(output)[!is_index]
@@ -539,6 +539,23 @@ load_smc_output = function(results_directory,
         else
           index$AncestorIndex = rep(rep(ancestor_index_raw[seq_len(number_of_chains)], each = chain_length), times = number_of_external_points)
         index$LogWeight = point_log_weight
+        # (TW5) a particle filter with a look-ahead: the filtering weights
+        # (W_t / H_t), written beside the run's own for the generations
+        # before the last
+        if ("filtering_log_weights" %in% names(h5f[[iter_grp_path]]))
+        {
+          filtering_raw <- as.numeric(h5f[[iter_grp_path]][["filtering_log_weights"]]$read())
+          if (length(filtering_raw) == length(log_weight_raw))
+          {
+            filtering = unlist(lapply(seq_len(number_of_external_points), FUN = function(i) {
+              lw = filtering_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]
+              lw = lw - log_sum_exp(lw)
+              lw[is.nan(lw)] = -Inf
+              rep(as.numeric(lw + external_log_weights[i]), each = chain_length)
+            }))
+            index$FilteringLogWeight = filtering
+          }
+        }
       }
     }
 

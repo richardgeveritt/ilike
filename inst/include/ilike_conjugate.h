@@ -1,10 +1,10 @@
-// The closed forms of `integrate u with conjugate` (C390, C391, C394, C395):
+// The closed forms of `integrate u with conjugate`:
 // each family's group value g(S, h), constant, count term and item
 // statistics s(a), written once as templates on the number type. The
 // generated code calls them with double for the value (the same operations,
 // in the same order, as the code generated before, so values are unchanged)
 // and with forward-mode dual numbers for the partial derivatives that the
-// factor's gradient needs (dev/algorithms/conditional-smc.md, step 2a): one
+// factor's gradient needs: one
 // evaluation per input, chained into the parameters by the generated code.
 //
 // Each function takes its inputs packed in one array x (statistics first,

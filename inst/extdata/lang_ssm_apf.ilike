@@ -1,0 +1,203 @@
+// The auxiliary particle filter: a
+// look-ahead H_t(x_t), approximating p(y_{t+1} | x_t), is a factor of the
+// filter's target at time t only. Model: x_0 ~ N(0, 1),
+// x_t = 0.9 x_{t-1} + N(0, 0.5), y_t = x_t + N(0, 1).
+// tt holds each time's index, so that a function can tell the time from the
+// data it is given (a look-ahead is given the data of time t + 1).
+
+data {
+  y = [0.5, 1.0, 0.2, -0.3, 0.8]
+  tt = [0, 1, 2, 3, 4]
+}
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(0.9, 0.5)
+  factor obs = linear_gaussian(y, x, 1, 1)
+  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+// the Kalman filter (the exact likelihood)
+algorithm kalman { }
+
+// the bootstrap filter
+algorithm bootstrap {
+  particles = 100
+}
+
+// a constant look-ahead changes nothing: the same estimate as the bootstrap filter
+algorithm constant {
+  particles = 100
+  lookahead = cpp::constant_lookahead
+}
+
+// Pitt and Shephard's look-ahead: the measurement at the transition's mean,
+// built in and written by hand (the same values)
+algorithm predictive {
+  particles = 100
+  lookahead = predictive_mean()
+}
+
+algorithm predictive_by_hand {
+  particles = 100
+  lookahead = cpp::mean_lookahead
+}
+
+// the fully adapted APF (Pitt and Shephard): H_t = p(y_{t+1} | x_t), and the
+// proposal p(x_t | x_{t-1}, y_t)
+algorithm adapted {
+  particles = 100
+  lookahead = cpp::predictive_lookahead
+  transition_proposal = density(simulate = cpp::simulate_adapted, log = cpp::log_adapted)
+}
+
+// the optimal twist (the backward information filter): H_t = p(y_{t+1:T} | x_t),
+// the proposals p(x_t | x_{t-1}, y_{t:T}) and p(x_0 | y_{0:T}); every weight is
+// then the same, and the estimate is the exact likelihood whatever the particles
+algorithm optimal {
+  particles = 20
+  lookahead = cpp::optimal_lookahead
+  transition_proposal = density(simulate = cpp::simulate_optimal, log = cpp::log_optimal)
+  proposal = density(simulate = cpp::simulate_optimal_initial, log = cpp::log_optimal_initial)
+}
+
+// controlled SMC: pilot runs fit a log-quadratic policy. On this
+// linear-Gaussian model one fit from the bootstrap filter's run is exact, so
+// the returned estimate is the exact likelihood, whatever the stopping rule
+algorithm controlled {
+  particles = 20
+  twisting = controlled(iterations = 1)
+}
+
+algorithm controlled_direct {
+  particles = 20
+  twisting = controlled(iterations = 1, refine = "direct")
+}
+
+algorithm controlled_none {
+  particles = 100
+  twisting = controlled(iterations = 0)
+}
+
+algorithm controlled_ess {
+  particles = 20
+  twisting = controlled(iterations = 5, ess = 0.99)
+}
+
+algorithm iterated_apf {
+  particles = 20
+  twisting = iapf(k = 2, tau = 0.1)
+}
+
+cpp {
+static const double a = 0.9, q = 0.5, r = 1.0;
+static const double Y[5] = {0.5, 1.0, 0.2, -0.3, 0.8};
+static const int last = 4;
+
+double constant_lookahead(const Parameters &parameters, const Data &data)
+{
+  return 1.7;
+}
+
+// log g(y_{t+1} | x = a x_t): the measurement at the transition's mean
+double mean_lookahead(const Parameters &parameters, const Data &data)
+{
+  return dnorm(data["y"][0], a*parameters["x"][0], sqrt(r));
+}
+
+// p(y_{t+1} | x_t) = N(y_{t+1}; a x_t, q + r); data holds time t + 1's row
+double predictive_lookahead(const Parameters &parameters, const Data &data)
+{
+  return dnorm(data["y"][0], a*parameters["x"][0], sqrt(q + r));
+}
+
+// p(x_t | x_{t-1}, y_t) = N(m, v), v = 1/(1/q + 1/r), m = v (a x_{t-1}/q + y_t/r)
+Parameters simulate_adapted(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
+{
+  double v = 1.0/(1.0/q + 1.0/r);
+  double m = v*(a*parameters["x"][0]/q + data["y"][0]/r);
+  return Parameters("x", rnorm(rng, m, sqrt(v)));
+}
+
+double log_adapted(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)
+{
+  double v = 1.0/(1.0/q + 1.0/r);
+  double m = v*(a*parameters["x"][0]/q + data["y"][0]/r);
+  return dnorm(proposed_parameters["x"][0], m, sqrt(v));
+}
+
+// log p(y_{t+1:T} | x_t = x) = -P x^2/2 + h x + c, by the backward recursion
+// (none at t = T: P = h = c = 0)
+void backward(int t, double &P, double &h, double &c)
+{
+  P = 0.0; h = 0.0; c = 0.0;
+  for (int s = last; s > t; --s)
+  {
+    // g_s(x) beta_s(x) = exp(-A x^2/2 + B x + C)
+    double A = 1.0/r + P, B = Y[s]/r + h;
+    double C = c - 0.5*Y[s]*Y[s]/r - 0.5*log(2.0*M_PI*r);
+    double K = 1.0/q + A;
+    P = a*a/q - a*a/(q*q*K);
+    h = a*B/(q*K);
+    c = C - 0.5*log(1.0 + q*A) + B*B/(2.0*K);
+  }
+}
+
+double optimal_lookahead(const Parameters &parameters, const Data &data)
+{
+  int t = int(data["tt"][0]) - 1; // (the data of time t + 1)
+  double P, h, c;
+  backward(t, P, h, c);
+  double x = parameters["x"][0];
+  return -0.5*P*x*x + h*x + c;
+}
+
+// p(x_t | x_{t-1}, y_{t:T}): N(a x_{t-1}, q) times g_t beta_t, a Gaussian
+void optimal_moments(int t, double previous, double &m, double &v)
+{
+  double P, h, c;
+  backward(t, P, h, c);
+  double K = 1.0/q + 1.0/r + P;
+  v = 1.0/K;
+  m = v*(a*previous/q + Y[t]/r + h);
+}
+
+Parameters simulate_optimal(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
+{
+  double m, v;
+  optimal_moments(int(data["tt"][0]), parameters["x"][0], m, v);
+  return Parameters("x", rnorm(rng, m, sqrt(v)));
+}
+
+double log_optimal(const Parameters &proposed_parameters, const Parameters &parameters, const Data &data)
+{
+  double m, v;
+  optimal_moments(int(data["tt"][0]), parameters["x"][0], m, v);
+  return dnorm(proposed_parameters["x"][0], m, sqrt(v));
+}
+
+// p(x_0 | y_{0:T}): N(0, 1) times g_0 beta_0
+void optimal_initial_moments(double &m, double &v)
+{
+  double P, h, c;
+  backward(0, P, h, c);
+  double K = 1.0 + 1.0/r + P;
+  v = 1.0/K;
+  m = v*(Y[0]/r + h);
+}
+
+Parameters simulate_optimal_initial(RandomNumberGenerator &rng)
+{
+  double m, v;
+  optimal_initial_moments(m, v);
+  return Parameters("x", rnorm(rng, m, sqrt(v)));
+}
+
+double log_optimal_initial(const Parameters &proposed_parameters)
+{
+  double m, v;
+  optimal_initial_moments(m, v);
+  return dnorm(proposed_parameters["x"][0], m, sqrt(v));
+}
+}

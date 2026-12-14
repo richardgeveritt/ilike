@@ -1,3 +1,4 @@
+#include "gaussian_noise_proposal_kernel.h" // (TW-S3: stack_gaussian_blocks, sorted_keys)
 #include <iterator>
 #include "gaussian_random_walk_proposal_kernel.h"
 #include "likelihood_estimator_output.h"
@@ -316,4 +317,40 @@ arma::mat GaussianRandomWalkProposalKernel::parameter_gradient_of_log(const std:
   return arma::mat(value.n_rows, value.n_cols, arma::fill::zeros);
 }
 
+
+// (TW-S3) N(x, s^2 C) for each variable (a particle's own multiplier of the
+// step included), independently
+bool GaussianRandomWalkProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                                        arma::colvec &mean, arma::mat &covariance) const
+{
+  if (this->get_transform() != NULL)
+    return false;
+  const Parameters &at = from.get_transformed_parameters(this);
+  std::vector<arma::colvec> means;
+  std::vector<arma::mat> covariances;
+  variables = sorted_keys(this->proposal_info);
+  const double* tuning = this->tuning_values(from);
+  for (const std::string &v : variables)
+  {
+    if (v.find(';') != std::string::npos)
+      return false; // (a stacked block: not written)
+    const GaussianProposalInfo &info = this->proposal_info.at(v);
+    arma::colvec x = at.get_colvec(v);
+    double sd = sqrt(info.get_double_scale());
+    if (tuning != NULL)
+      sd = sd*tuning[0];
+    const arma::mat &lower = info.get_chol_lower();
+    arma::mat L;
+    if (lower.n_rows == x.n_elem)
+      L = lower;
+    else if (lower.n_rows == 1)
+      L = lower(0, 0)*arma::eye(x.n_elem, x.n_elem);
+    else
+      return false;
+    means.push_back(x);
+    covariances.push_back(sd*sd*L*L.t());
+  }
+  stack_gaussian_blocks(means, covariances, mean, covariance);
+  return true;
+}
 }

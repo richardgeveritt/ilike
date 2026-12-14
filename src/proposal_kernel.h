@@ -100,6 +100,27 @@ public:
   // its variables given the others, over the others (+inf if not known)
   virtual double log_density_maximum(const Parameters &parameters) const { return arma::datum::inf; }
 
+  // (TW2, dev/algorithms/state-space.md) the kernel's law from `from` when it
+  // is Gaussian: the new values of `variables`, stacked in that order (each
+  // matrix by its elements), are N(mean, covariance). False (the default)
+  // when the kernel is not Gaussian or proposes on a transformed scale. Used
+  // by look-aheads and, later, by twisting (a Gaussian twisted by a
+  // log-quadratic function is Gaussian).
+  // (SD3, dev/algorithms/state-space.md) a filter tells its transition
+  // proposal whether the step it makes lands on an observation time (a
+  // proposal for exact observations conditions on the data there)
+  virtual void set_observation_step(bool observing) {}
+  // (SD3b) the observed values at the step's observation time, and the
+  // step conditioned on them: false unless the kernel is at such a step;
+  // else the fixed and free elements of the stacked state, the fixed ones'
+  // values, the free ones' Gaussian moments
+  virtual void set_observed_values(const Data* values) {}
+  virtual bool observed_step(const Particle &from, arma::uvec &fixed, arma::uvec &free, arma::colvec &y,
+                             arma::colvec &mean, arma::mat &covariance) const { return false; }
+
+  virtual bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                arma::colvec &mean, arma::mat &covariance) const { return false; }
+
   virtual Particle move(RandomNumberGenerator &rng,
                         const Particle &particle,
                         const Index* new_outputs_index) const;

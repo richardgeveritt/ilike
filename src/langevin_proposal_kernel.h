@@ -70,6 +70,11 @@ public:
   // (O2, dev/algorithms/optimisation.md) gradient = spsa(…): the gradient's
   // simultaneous-perturbation estimate from evaluations of the factors
   void set_spsa(const SimultaneousPerturbation &spsa_in) { this->spsa = spsa_in; }
+  // (TW-S3) N(x + (s^2/2) C grad log pi(x), s^2 C) for each variable, from
+  // the exact gradient at the current target; false with a transform, a
+  // position-dependent metric, or an estimated gradient (spsa, minibatches)
+  bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                        arma::colvec &mean, arma::mat &covariance) const; // (TW-S3)
   const SimultaneousPerturbation& get_spsa() const { return this->spsa; }
   // (C534, Q4 T4) zero_variance = true: each move records, in the moved
   // particle's state, the point it started from and the gradient it used

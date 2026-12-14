@@ -418,7 +418,7 @@ static std::vector<Builtin> make_registry()
   {
     Builtin b;
     b.name = "tnorm";
-    b.description = "truncated normal distribution (C217)";
+    b.description = "truncated normal distribution";
     b.arguments = {the_variable(), required("mean", T::Real, "the mean of the normal"),
                    required("sd", T::Real, "the standard deviation of the normal").above(0.0),
                    optional("lower", T::Real, RecipeValue(-arma::datum::inf), "the lower limit (default -Inf)"),
@@ -437,7 +437,7 @@ static std::vector<Builtin> make_registry()
   {
     Builtin b;
     b.name = "tnorm_rw";
-    b.description = "truncated normal random walk: each element to a normal(x, sd) draw truncated to [lower, upper] (C217)";
+    b.description = "truncated normal random walk: each element to a normal(x, sd) draw truncated to [lower, upper]";
     b.arguments = {the_variable(), required("sd", T::Real, "the standard deviation of the step").above(0.0),
                    optional("lower", T::Real, RecipeValue(-arma::datum::inf), "the lower limit (default -Inf)"),
                    optional("upper", T::Real, RecipeValue(arma::datum::inf), "the upper limit (default Inf)")};
@@ -450,7 +450,7 @@ static std::vector<Builtin> make_registry()
   {
     Builtin b;
     b.name = "dimension_jump";
-    b.description = "a model indicator to k + 1 or k - 1 (forced at the bounds): the proposal of a reversible-jump move (birth_death; C313)";
+    b.description = "a model indicator to k + 1 or k - 1 (forced at the bounds): the proposal of a reversible-jump move (birth_death)";
     b.arguments = {the_variable(), required("minimum", T::Real, "the smallest value of the indicator"),
                    required("maximum", T::Real, "the largest value of the indicator")};
     b.roles = {R::MHProposal};
@@ -462,7 +462,7 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "pcn";
     b.description = "preconditioned Crank-Nicolson: u* = mean + rho (u - mean) + sqrt(1 - rho^2) N(0, cov); "
-                    "leaves N(mean, cov) invariant (dev/plan.md 3.21)";
+                    "leaves N(mean, cov) invariant";
     b.arguments = {the_variable(), required("mean", T::Vector, "the mean of u's Gaussian distribution"),
                    required("cov", T::Matrix, "the covariance of u's Gaussian distribution"),
                    required("rho", T::Real, "the autocorrelation, in [0, 1)").at_least(0.0)};
@@ -861,7 +861,7 @@ static std::vector<Builtin> make_registry()
         b.arguments.push_back(optional("hessian_common", T::Logical, "internal: hessian = spsa(common = …)"));
         b.arguments.push_back(optional("hessian_model", T::Logical, RecipeValue(false), "internal: written hessian = model, the model's exact Hessian"));
         b.arguments.push_back(optional("hessian_stein", T::Logical, RecipeValue(false),
-                                       "internal: written hessian = stein(...), the second-order Gaussian Stein estimate (Z5)"));
+                                       "internal: written hessian = stein(...), the second-order Gaussian Stein estimate"));
         b.arguments.push_back(optional("hessian_map", T::String, RecipeValue(std::string("sqrt")),
                                        "the positive-definite matrix the step uses: sqrt ((Hbar^2)^1/2 + delta I), shift (Hbar + delta I) "
                                        "or diagonal (|diag Hbar| + delta)"));
@@ -2325,6 +2325,74 @@ static std::vector<Builtin> make_registry()
     b.roles = {R::SSM};
     table.push_back(b);
   }
+  // (TW2, dev/algorithms/state-space.md) a particle filter's look-ahead
+  // (lookahead = predictive_mean() in an algorithm section; bound only: the
+  // filter builds it, since it needs the filter's transition and measurements)
+  {
+    Builtin b;
+    b.name = "predictive_mean";
+    b.description = "the auxiliary particle filter's look-ahead: the measurements at the next time's data, at the mean of the transition (Pitt and Shephard)";
+    b.arguments = {};
+    b.roles = {R::Lookahead};
+    table.push_back(b);
+  }
+  // (TW5) a particle filter's twisting by a log-quadratic policy, fitted by
+  // pilot runs (twisting = controlled(…) or iapf(…) in an algorithm
+  // section; bound only)
+  {
+    Builtin b;
+    b.name = "controlled";
+    b.description = "controlled SMC (Heng, Bishop, Deligiannidis and Doucet): pilot runs, each followed by a fit of a log-quadratic policy, then the run whose estimate is returned";
+    b.arguments = {optional("iterations", T::Integer, RecipeValue(3.0), "the pilot runs (fits); with ess, the most").at_least(0.0),
+                   optional("refine", T::String, RecipeValue(std::string("incremental")),
+                            "incremental (the policy multiplied by a fit to the run's weights) or direct (refitted to the measurements)"),
+                   optional("ess", T::Real, "stop when the smallest relative ESS over time reaches this, or stops improving").between(0.0, 1.0, false),
+                   // (TW-S3)
+                   optional("diagonal", T::Logical, RecipeValue(false), "fit a diagonal quadratic term (fewer coefficients, for high dimensions)"),
+                   optional("warm_start", T::String, RecipeValue(std::string("none")),
+                            "across runs (one per parameter value in PMMH): none (fit from scratch each run), fixed (keep the first run's policy, "
+                            "no pilot runs after it; exact) or previous (start each run's fits from the last policy; not exact)")};
+    b.roles = {R::Twisting};
+    table.push_back(b);
+  }
+  // (SD1, dev/algorithms/state-space.md) the numerical scheme of an SDE
+  // (x ~ sde(…)): scheme = … in the algorithm section; bound only
+  {
+    Builtin b;
+    b.name = "euler_maruyama";
+    b.description = "the Euler–Maruyama scheme: x + h (A x + gamma(x)) plus N(0, h Sigma Sigma')";
+    b.arguments = {};
+    b.roles = {R::SDEScheme};
+    table.push_back(b);
+  }
+  {
+    Builtin b;
+    b.name = "lie_trotter";
+    b.description = "the Lie–Trotter splitting scheme (Buckwar et al.): the flow of the nonlinear part, then the exact Ornstein–Uhlenbeck step";
+    b.arguments = {optional("flow_steps", T::Integer, RecipeValue(10.0), "without flow = …: the RK4 sub-steps that integrate the nonlinear part").at_least(1.0)};
+    b.roles = {R::SDEScheme};
+    table.push_back(b);
+  }
+  {
+    Builtin b;
+    b.name = "strang";
+    b.description = "the Strang splitting scheme: half a flow, the exact Ornstein–Uhlenbeck step, half a flow (needs the flow, its inverse and log-Jacobian)";
+    b.arguments = {};
+    b.roles = {R::SDEScheme};
+    table.push_back(b);
+  }
+  {
+    Builtin b;
+    b.name = "iapf";
+    b.description = "the iterated auxiliary particle filter's iterations (Guarniero, Johansen and Lee): stop when the relative sd of the last k + 1 estimates is below tau, doubling the particles when they do not increase";
+    b.arguments = {optional("k", T::Integer, RecipeValue(3.0), "the estimates compared are the last k + 1").at_least(1.0),
+                   optional("tau", T::Real, RecipeValue(0.5), "the relative standard deviation below which the iterations stop").above(0.0),
+                   optional("max_iterations", T::Integer, RecipeValue(20.0), "the most pilot runs (fits)").at_least(1.0),
+                   optional("refine", T::String, RecipeValue(std::string("direct")),
+                            "direct (refitted to the measurements, as iAPF) or incremental")};
+    b.roles = {R::Twisting};
+    table.push_back(b);
+  }
   {
     Builtin b;
     b.name = "linear_gaussian_data_model";
@@ -2365,7 +2433,7 @@ static std::vector<Builtin> make_registry()
         case R::SMCTermination: ok = bool(b.smc_termination); break;
         case R::EnKShifter: ok = bool(b.enk_shifter); break;
         case R::SMCSequence: case R::EnKSequence: case R::SBILikelihood: case R::AlgorithmicLikelihood: case R::SSM:
-        case R::LinearGaussianDataModel: case R::LinearGaussianTransitionModel: break;
+        case R::LinearGaussianDataModel: case R::LinearGaussianTransitionModel: case R::Lookahead: case R::Twisting: case R::SDEScheme: break;
       }
       if (!ok)
         Rcpp::stop("Registry: ilike::" + b.name + " lists " + role_block(role) + " but has no constructor for it.");

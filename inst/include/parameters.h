@@ -63,7 +63,7 @@
 
 class Parameters;
 
-// A stacked variable (dev/plan.md, C203) is the column vector of several
+// A stacked variable is the column vector of several
 // variables' elements, named by their names joined by ';' ("a;b;c"); a name
 // cannot contain ';'. Proposals over several named variables use it as one
 // block.
@@ -98,7 +98,7 @@ inline std::string stacked_display_name(const std::string &name)
   return "[" + shown + "]";
 }
 
-// a proposal's dimension against the block it moves (C205): `what` names the
+// a proposal's dimension against the block it moves: `what` names the
 // proposal's parameter, e.g. "covariance" (k x k) or "half-width(s)" (k)
 inline void check_proposal_size(const std::string &name, size_t elements, size_t proposal_size,
                                 const std::string &what, bool square = true)
@@ -115,7 +115,7 @@ inline void check_proposal_size(const std::string &name, size_t elements, size_t
 }
 
 // A small map from variable names to values, kept as a vector of
-// (name, value) pairs searched linearly (dev/plan.md, Stage 3 (b)). A model
+// (name, value) pairs searched linearly. A model
 // has a handful of variables, so this is faster than a hash map: no hashing,
 // one allocation for the whole map instead of one node per variable, and
 // copies are a single vector copy. It offers the operations Parameters uses,
@@ -124,14 +124,14 @@ inline void check_proposal_size(const std::string &name, size_t elements, size_t
 // insertion order. Values are shared_ptrs in Parameters, so references to
 // the matrices stay valid when the vector grows.
 // With more than index_threshold names, a hash index from name to position
-// makes lookups O(1) (dev/plan.md, "Many named variables": a term reading D
+// makes lookups O(1) (a term reading D
 // named variables would otherwise cost D^2 comparisons). The index is
 // shared by copies (which keep the same order of names) and is not changed
 // while shared (an insertion of a new name then makes a new one); lookups
 // never change it, so concurrent lookups are safe.
 // The index lives in a base class, empty for maps that never have many names
 // (Indexed = false: the non-numeric variables), so those carry no pointer
-// (C211: the index's pointer, copied and destroyed with every Parameters,
+// (the index's pointer, copied and destroyed with every Parameters,
 // cost small models a few percent of an MCMC iteration).
 template <bool Indexed>
 struct FlatMapIndex
@@ -350,7 +350,7 @@ public:
   const arma::mat& operator[](const std::string &variable) const;
 
   // The matrix of a variable, or NULL if there is none (no error; uses the
-  // index of a map with many names, dev/plan.md "Many named variables").
+  // index of a map with many names).
   const arma::mat* find_vector(const std::string &variable) const
   {
     auto found = this->vector_parameters.find(variable);
@@ -542,7 +542,7 @@ public:
   void deep_overwrite_with_variables_in_argument(const Parameters &new_parameters);
 
   /**
-   * @brief (C279) Sets one variable as deep_overwrite_with_variables_in_argument
+   * @brief Sets one variable as deep_overwrite_with_variables_in_argument
    * does: in place when this object alone owns the matrix and the shape is
    * the same, otherwise in a new matrix (a copy of this Parameters sharing
    * the old one does not see the change).
@@ -775,7 +775,7 @@ inline void Parameters::set_stacked(const std::string &variable,
 {
   if (!is_stacked_name(variable))
   {
-    // the shape the variable has at the current point (C205), else a column
+    // the shape the variable has at the current point, else a column
     const arma::mat* shape = shapes.find_vector(variable);
     if ((shape != NULL) && (shape->n_elem == value.n_elem) && (shape->n_cols != 1))
       (*this)[variable] = arma::reshape(value, shape->n_rows, shape->n_cols);

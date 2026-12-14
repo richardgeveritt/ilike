@@ -1,0 +1,41 @@
+// The Whittle likelihood: a stationary series modelled through its spectral
+// density instead of its covariance matrix. For n observations it costs a
+// fast Fourier transform once (the periodogram, kept between evaluations)
+// and then O(n) per evaluation, and is close to the exact Gaussian
+// log-likelihood when n is large.
+//
+// y ~ whittle(ar_spectrum(phi, s2)): y an AR(p) series with coefficients
+// phi (a number or a vector) and innovation variance s2. Also
+// whittle(arma_spectrum(phi, theta, s2)) for an ARMA(p, q) series. The mean
+// of y does not matter (the zero frequency is left out).
+//
+// For another spectral density, give the periodogram as data (ilike's R
+// function periodogram(y) and its frequencies, fourier_frequencies(n)) and
+// write the density at those frequencies: S ~ whittle(f) says that each
+// ordinate S[k] is exponential with mean f[k]; whittle(f, w) multiplies the
+// log-likelihood by w. The density f is on (-pi, pi], integrating to the
+// variance: for an AR(1), s2 / (2 pi (1 + phi^2 - 2 phi cos(w))).
+
+data {
+  y = [0.31, 0.85, 0.42, -0.57, -0.93, -0.12, 0.66, 1.21, 0.48, -0.35,
+       -0.88, -0.61, 0.27, 0.94, 0.73, -0.15, -0.78, -0.52, 0.11, 0.69,
+       0.97, 0.22, -0.64, -1.02, -0.37, 0.45, 0.88, 0.53, -0.29, -0.71]
+}
+
+model {
+  phi ~ mvnorm([0, 0], diag(2))
+  s2 ~ gamma(2, 1)
+  y ~ whittle(ar_spectrum(phi, s2))
+}
+
+algorithm mcmc {
+  move m1 = metropolis(mvnorm_rw(phi, diag(2), scale = 0.2))
+  move m2 = metropolis(norm_rw(s2, 0.2))
+  termination = iterations(10000)
+}
+
+// the gradient is available, so gradient-based moves work too
+algorithm langevin {
+  move m = metropolis_hastings(langevin([phi, s2], diag(3), 0.05))
+  termination = iterations(10000)
+}

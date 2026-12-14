@@ -61,6 +61,8 @@ public:
   
   double log_density_maximum(const Parameters &parameters) const;
   std::vector<std::string> get_variables() const;
+  bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                        arma::colvec &mean, arma::mat &covariance) const; // (TW2)
   
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   

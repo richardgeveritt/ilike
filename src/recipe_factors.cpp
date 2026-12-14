@@ -6,7 +6,9 @@
 #include "subspace_points_prior_factor.h"
 #include "subspace_basis.h"
 #include "complete_data_ssm_factor.h"
+#include "sde_kernel.h"
 #include "recipe_internal.h"
+#include "smc_generic.h"
 #include "composite_proposal_kernel.h"
 #include "stacked_kalman_predictor.h"
 #include "exact_kalman_updater.h"
@@ -1404,6 +1406,27 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 stop("integrate " + u_name + " with smc(...): the SMC's sequence is needed (e.g. sequence = "
                      "parameter(epsilon, [Inf, 2, 1, 0.5])), unless an outer SMC sequence changes this factor.");
               }
+              // (TW-S4) weighting = backward | marginal in smc(…): the kernel
+              // sampler (SMCGeneric / SMCMarginal), with its own sequence;
+              // the features of SMC with MCMC moves inside a factor are refused
+              const std::string weighting = methods.contains("weighting") ? methods["weighting"].as_string() : std::string("invariant");
+              if ((weighting == "backward") || (weighting == "marginal")) {
+                const std::string who = "integrate " + u_name + " with smc(…, weighting = " + weighting + ")";
+                if (!nested.types.empty())
+                  stop(who + ": following an outer SMC's sequence (or anneal = inside) is for SMC with MCMC moves (weighting = invariant).");
+                if (bool(smc_params[3]))
+                  stop(who + ": keep = true (sample_path, conditional_smc) is for SMC with MCMC moves (weighting = invariant).");
+                if (parallel)
+                  stop(who + ": parallel = TRUE is not available with the kernel sampler yet.");
+                SMCGeneric *sampler = get_smc_marginal(
+                    rng_in, data_in, llhd_model, inner_constants, algorithm_parameters, number_of_particles,
+                    methods["smc_sequence"], methods["adaptive_target"], methods["smc_termination"], 2, "", seed_in,
+                    data_created_in_get_likelihood_estimators, data_created_in_get_measurement_covariance_estimators,
+                    weighting, methods["mcmc_termination"], methods["mcmc_weights"]);
+                // (as an inner SMC with its own sequence: the stored generations kept compactly)
+                sampler->set_compact_stored_output(true);
+                new_likelihood_estimator = sampler;
+              } else {
               new_likelihood_estimator = get_smc_mcmc_move(
                   rng_in, data_in, llhd_model, inner_constants, algorithm_parameters,
                   number_of_particles, methods["mcmc_termination"], methods["mcmc_weights"],
@@ -1457,6 +1480,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   kept->set_hidden_variable(u_name);
                 }
               }
+              } // (TW-S4: SMC with MCMC moves)
             } else {
               stop("Invalid type for 'likelihood'.");
             }
@@ -2199,6 +2223,51 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
 static ProposalKernel *make_transition_kernel(const RecipeValue &model,
                                               const RecipeValue &model_parameters,
                                               const RecipeValue &current_factor) {
+
+    if (current_factor.contains("sde")) {
+      // (SD1, dev/algorithms/state-space.md) x ~ sde(…), stepped by the
+      // algorithm's scheme = … (default lie_trotter()); the step h is the
+      // ssm's time difference
+      RecipeValue sde = current_factor["sde"];
+      SDEKernel::Scheme scheme = SDEKernel::Scheme::lie_trotter;
+      size_t flow_steps = 10;
+      if (model.contains("scheme")) {
+        BuiltinArguments a = bind_builtin(model["scheme"]["builtin"], BuiltinRole::SDEScheme, model_parameters);
+        if (a.builtin() == "euler_maruyama")
+          scheme = SDEKernel::Scheme::euler_maruyama;
+        else if (a.builtin() == "strang")
+          scheme = SDEKernel::Scheme::strang;
+        else if (a.builtin() == "lie_trotter")
+          flow_steps = size_t(a.integer("flow_steps"));
+        else
+          stop("scheme: the built-in " + a.builtin() + " is not built here (internal error).");
+      }
+      RecipeValue info = get_ssm_info(model, model_parameters);
+      // (SD3) [y, u] ~ sde(…): the stacked variables, the observed ones
+      std::vector<std::string> variables = sde.contains("variables") ? sde["variables"].as_strings()
+                                           : std::vector<std::string>(1, current_factor["transition_variable"].as_string());
+      std::vector<std::string> observed = sde.contains("observed") ? sde["observed"].as_strings() : std::vector<std::string>();
+      SDEKernel *kernel = new SDEKernel(variables, observed, info[5].as_string(), scheme);
+      if (sde.contains("linear"))
+        kernel->set_linear(sde["linear"].as_matrix());
+      if (sde.contains("linear_function"))
+        kernel->set_linear(sde["linear_function"].function_pointer<SDEMatrixPtr>());
+      if (sde.contains("diffusion"))
+        kernel->set_diffusion(sde["diffusion"].as_matrix());
+      if (sde.contains("diffusion_function"))
+        kernel->set_diffusion(sde["diffusion_function"].function_pointer<SDEMatrixPtr>());
+      if (sde.contains("nonlinear"))
+        kernel->set_drift(sde["nonlinear"].function_pointer<SDEDriftPtr>());
+      if (sde.contains("flow"))
+        kernel->set_flow(sde["flow"].function_pointer<SDEFlowPtr>());
+      if (sde.contains("inverse_flow"))
+        kernel->set_inverse_flow(sde["inverse_flow"].function_pointer<SDEFlowPtr>());
+      if (sde.contains("log_jacobian"))
+        kernel->set_log_jacobian(sde["log_jacobian"].function_pointer<SDELogJacobianPtr>());
+      kernel->set_flow_steps(flow_steps);
+      kernel->check();
+      return kernel;
+    }
 
     if (is_linear_gaussian_transition_model(current_factor)) {
       LinearGaussianSpec lg = get_linear_gaussian_transition_model(

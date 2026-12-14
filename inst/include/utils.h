@@ -231,7 +231,7 @@ inline double scaled_Lp_distance(const arma::colvec &x,
                                  double p)
 {
   // (the absolute differences: without them, for odd p positive and negative
-  // differences cancelled; p = Inf: the largest, dev/plan.md C253)
+  // differences cancelled; p = Inf: the largest)
   arma::colvec d = arma::abs((x-y)/s);
   if (std::isinf(p))
     return d.n_elem == 0 ? 0.0 : d.max();

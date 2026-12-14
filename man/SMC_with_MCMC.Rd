@@ -30,7 +30,8 @@ SMC_with_MCMC(
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
   unbiased = FALSE,
-  estimator = "product"
+  estimator = "product",
+  weighting = NULL
 )
 }
 \arguments{
@@ -68,11 +69,7 @@ SMC_with_MCMC(
 
 \item{keep_temporary_recipe_code}{(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,}
 
-\item{move_only_after_resampling}{(optional) If TRUE, the particles are moved only at the steps where they are resampled (as in SMC^2, Chopin, Jacob and Papaspiliopoulos, 2013); at the other steps they go to the next target unmoved. Default FALSE: moved at every step.}
-
 \item{seed}{(optional) The seed for the random number generator.}
-
-\item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
 
 \item{grain_size}{(optional) The number of particles moved together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and will not depend on whether the run is parallel).}
 
@@ -80,14 +77,20 @@ SMC_with_MCMC(
 
 \item{waste_free_chains}{(optional) If greater than 0 (M), run waste-free SMC (Dau and Chopin, 2022): at every step M particles are resampled and each is run as an MCMC chain of number_of_particles/M states (itself and number_of_particles/M - 1 moves, whatever mcmc_termination says), and all the states form the next generation. Must divide number_of_particles. Needs a move that does not adapt and mcmc_termination ilike::iterations (it is available with estimated factors, as in SMC2, since version 0.0.3.0). Default 0: standard SMC.}
 
+\item{move_only_after_resampling}{(optional) If TRUE, the particles are moved only at the steps where they are resampled (as in SMC^2, Chopin, Jacob and Papaspiliopoulos, 2013); at the other steps they go to the next target unmoved. Default FALSE: moved at every step.}
+
+\item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
+
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
 
 \item{unbiased}{(optional) With sequence = nested_sampling(...): run the adaptive nested sampler, then nested sampling on its levels (fixed), whose estimate of the evidence is unbiased (Salomone et al.); the adaptive run's estimate is the attribute "log_evidence_adaptive". Default FALSE.}
 
 \item{estimator}{(optional) The estimator of the evidence: "product" (default; the product of the steps' mean incremental weights), "path" (path sampling, Zhou, Johansen & Aston: the trapezoidal rule over the annealing schedule of the expected log likelihood) or "corrected_path" (the same with its variance correction). The names are shared with \code{\link{IENKI}}. With a path estimator the value is its estimate, with the product estimate as the attribute "log_evidence_product". Set in a section with estimator = path.}
+
+\item{weighting}{(optional) Only "invariant" (the default): SMC with MCMC moves weights each particle at its point before the move, assuming the moves leave the current target invariant. \code{\link{SMC}} runs the other weightings. Set in a section with weighting = invariant.}
 }
 \value{
-Estimate of the marginal likelihood. With sequence = models(k, ...) (SMC with transformations), the last model's estimate, with an attribute "models": a data frame with each model's k, log_evidence (the estimate of log p(y | k)) and probability (its posterior probability under k's categorical prior, normalised over the models visited). With sequence = nested_sampling(...), the nested-sampling estimate of the log evidence, with attributes "nested_sample" (the weighted posterior sample: see \code{\link{nested_sampling_weights}}), "levels" (the levels) and "log_prior_mass" (the log prior mass above the last level).
+Estimate of the marginal likelihood. With sequence = models(k, …) (SMC with transformations), the last model's estimate, with an attribute "models": a data frame with each model's k, log_evidence (the estimate of log p(y | k)) and probability (its posterior probability under k's categorical prior, normalised over the models visited). With sequence = nested_sampling(...), the nested-sampling estimate of the log evidence, with attributes "nested_sample" (the weighted posterior sample: see \code{\link{nested_sampling_weights}}), "levels" (the levels) and "log_prior_mass" (the log prior mass above the last level).
 }
 \description{
 SMC with an MCMC move

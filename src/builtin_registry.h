@@ -61,7 +61,10 @@ enum class BuiltinRole
   AlgorithmicLikelihood,// algorithmic_likelihood (the inner model as argument "model")
   SSM,                  // ssm
   LinearGaussianDataModel,       // linear_gaussian_data_model
-  LinearGaussianTransitionModel  // linear_gaussian_transition_model
+  LinearGaussianTransitionModel, // linear_gaussian_transition_model
+  Lookahead,                     // lookahead (TW2): a particle filter's look-ahead; bound only (the filter builds it)
+  Twisting,                      // twisting (TW5): a particle filter's policy iterations; bound only
+  SDEScheme                      // scheme (SD1): the numerical scheme of x ~ sde(…); bound only
 };
 
 // the block name of a role (for messages), and what it builds ("MCMC adaptor")

@@ -117,8 +117,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // do_smc_marginal
-Rcpp::NumericVector do_smc_marginal(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_particles, const Rcpp::List& smc_sequencer_method_R, const Rcpp::List& adaptive_target_method_R, const Rcpp::List& smc_termination_method_R, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, const std::string& results_name_in, size_t seed);
-RcppExport SEXP _ilike_do_smc_marginal(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_particlesSEXP, SEXP smc_sequencer_method_RSEXP, SEXP adaptive_target_method_RSEXP, SEXP smc_termination_method_RSEXP, SEXP smc_iterations_to_storeSEXP, SEXP write_to_file_at_each_iterationSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
+Rcpp::NumericVector do_smc_marginal(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_particles, const Rcpp::List& smc_sequencer_method_R, const Rcpp::List& adaptive_target_method_R, const Rcpp::List& smc_termination_method_R, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, const std::string& results_name_in, size_t seed, const std::string& weighting, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R);
+RcppExport SEXP _ilike_do_smc_marginal(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_particlesSEXP, SEXP smc_sequencer_method_RSEXP, SEXP adaptive_target_method_RSEXP, SEXP smc_termination_method_RSEXP, SEXP smc_iterations_to_storeSEXP, SEXP write_to_file_at_each_iterationSEXP, SEXP results_name_inSEXP, SEXP seedSEXP, SEXP weightingSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -133,7 +133,10 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< bool >::type write_to_file_at_each_iteration(write_to_file_at_each_iterationSEXP);
     Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
     Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_smc_marginal(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed));
+    Rcpp::traits::input_parameter< const std::string& >::type weighting(weightingSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_termination_method_R(mcmc_termination_method_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_weights_method_R(mcmc_weights_method_RSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_smc_marginal(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -260,6 +263,24 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
     Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
     rcpp_result_gen = Rcpp::wrap(do_ensemble_kalman_filter_with_fixed_params(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_particle_filter_with_policy
+double do_particle_filter_with_policy(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_particles, const Rcpp::List& A_R, const Rcpp::List& b_R, const Rcpp::NumericVector& c_R, size_t seed);
+RcppExport SEXP _ilike_do_particle_filter_with_policy(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_particlesSEXP, SEXP A_RSEXP, SEXP b_RSEXP, SEXP c_RSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
+    Rcpp::traits::input_parameter< size_t >::type number_of_particles(number_of_particlesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type A_R(A_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type b_R(b_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type c_R(c_RSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_particle_filter_with_policy(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, A_R, b_R, c_R, seed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -678,13 +699,14 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_mcmc", (DL_FUNC) &_ilike_do_mcmc, 11},
     {"_ilike_do_mcmc_with_fixed_params", (DL_FUNC) &_ilike_do_mcmc_with_fixed_params, 12},
     {"_ilike_do_smc_mcmc_move", (DL_FUNC) &_ilike_do_smc_mcmc_move, 15},
-    {"_ilike_do_smc_marginal", (DL_FUNC) &_ilike_do_smc_marginal, 11},
+    {"_ilike_do_smc_marginal", (DL_FUNC) &_ilike_do_smc_marginal, 14},
     {"_ilike_do_smc_mcmc_move_with_fixed_params", (DL_FUNC) &_ilike_do_smc_mcmc_move_with_fixed_params, 16},
     {"_ilike_do_enki", (DL_FUNC) &_ilike_do_enki, 15},
     {"_ilike_do_enkmfds", (DL_FUNC) &_ilike_do_enkmfds, 8},
     {"_ilike_do_kalman_filter", (DL_FUNC) &_ilike_do_kalman_filter, 7},
     {"_ilike_do_ensemble_kalman_filter", (DL_FUNC) &_ilike_do_ensemble_kalman_filter, 10},
     {"_ilike_do_ensemble_kalman_filter_with_fixed_params", (DL_FUNC) &_ilike_do_ensemble_kalman_filter_with_fixed_params, 11},
+    {"_ilike_do_particle_filter_with_policy", (DL_FUNC) &_ilike_do_particle_filter_with_policy, 8},
     {"_ilike_do_particle_filter", (DL_FUNC) &_ilike_do_particle_filter, 10},
     {"_ilike_do_particle_filter_with_fixed_params", (DL_FUNC) &_ilike_do_particle_filter_with_fixed_params, 11},
     {"_ilike_do_evaluate_gradient_log", (DL_FUNC) &_ilike_do_evaluate_gradient_log, 6},

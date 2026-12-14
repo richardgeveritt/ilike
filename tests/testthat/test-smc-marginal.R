@@ -60,8 +60,9 @@ test_that("marginal SMC: the refusals", {
     f
   }
   expect_error(suppressMessages(ilike::compile(bad("algorithm a { kernel = slice(theta) }"))), "norm_rw")
-  expect_error(suppressMessages(ilike::compile(bad("algorithm a { kernel = norm_rw(theta, 1)\n move m = metropolis(norm_rw(theta, 1)) }"))),
-               "no move statements")
+  # (TW-S2) moves beside a kernel rejuvenate with weighting = backward; marginal SMC refuses them when run
+  with_moves = suppressMessages(ilike::compile(bad("algorithm a { kernel = norm_rw(theta, 1)\n move m = metropolis(norm_rw(theta, 1)) }")))
+  expect_error(suppressMessages(ilike::SMC_marginal(with_moves, number_of_particles = 10, seed = 1)), "rejuvenat")
 })
 
 # (M1, dev/algorithms/unnormalised.md) Algorithm 1 of Everitt, Prangle,

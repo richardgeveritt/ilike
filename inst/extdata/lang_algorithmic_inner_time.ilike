@@ -1,4 +1,4 @@
-// lang_algorithmic_inner.ilike with a transition that reads the time index (dev/algorithms/conditional-smc.md, the time-dependent transitions check): x_t = s_t a x_{t-1} + N(0, 0.5), s_t = +1 at an even index i, -1 at an odd one
+// lang_algorithmic_inner.ilike with a transition that reads the time index: x_t = s_t a x_{t-1} + N(0, 0.5), s_t = +1 at an even index i, -1 at an odd one
 model {
   x ~ norm(0, 1)
   transition x = linear_gaussian(matrix = cpp::transition_matrix, covariance = cpp::transition_covariance)

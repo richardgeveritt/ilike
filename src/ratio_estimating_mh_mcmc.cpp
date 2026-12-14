@@ -1,6 +1,7 @@
 #include <cmath>
 #include "ratio_estimating_mh_mcmc.h"
 #include "zero_target.h"
+#include "accept_step.h"
 #include "distributions.h"
 #include "particle_tuning.h"
 #include "mcmc_adaptor.h"
@@ -86,16 +87,18 @@ StandardMCMCOutput* RatioEstimatingMHMCMC::initialise_mcmc_output() const
 }
 
 bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
-                          double log_u,
+                          AcceptUniforms &uniforms,
                           const Particle &particle,
                           Particle &proposed_particle,
                           double &acceptance_probability,
                           Particle* refreshed,
                           bool* refreshed_made) const
 {
+  const AcceptanceTest &test = metropolis_acceptance();
   acceptance_probability = 0.0;
   if (this->ratio.changes_state())
   {
+    double threshold = test.draw_threshold(uniforms);
     // (C311) a state step: it makes the new state and gives the target part
     // of the ratio; the proposal's densities added, the reverse one read
     // from the new state
@@ -106,27 +109,25 @@ bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
                        : target + this->proposal->evaluate_kernel(particle, proposed_particle) - this->proposal->evaluate_kernel(proposed_particle, particle);
     if (target == arma::datum::inf)
       log_ratio = arma::datum::inf; // (the step left a point of zero target: accepted whatever the proposal's densities)
-    if (log_ratio >= 0.0)
-      acceptance_probability = 1.0;
-    else if (!std::isnan(log_ratio))
-      acceptance_probability = exp(log_ratio);
-    return log_u < log_ratio;
+    acceptance_probability = test.probability(log_ratio);
+    return AcceptanceTest::passes(threshold, log_ratio);
   }
-  double numerator = proposed_particle.evaluate_likelihoods(this->index.get());
-  double denominator = particle.get_cached_likelihoods(this->index.get());
-  if (numerator==-arma::datum::inf)
-    return false;
-  double log_ratio = numerator - denominator +
-    this->proposal->evaluate_kernel(particle, proposed_particle) -
-    this->proposal->evaluate_kernel(proposed_particle, particle) +
-    this->ratio.log_term(rng, particle.parameters, proposed_particle.parameters);
-  if (leaves_zero_target(numerator, denominator))
-    log_ratio = arma::datum::inf; // (C364; the ratio's own random numbers drawn as before)
-  if (log_ratio >= 0.0)
-    acceptance_probability = 1.0;
-  else if (!std::isnan(log_ratio))
-    acceptance_probability = exp(log_ratio);
-  return log_u < log_ratio;
+  // (BA-0) the factors' ratio, then the step's term (its random numbers drawn
+  // after the uniform and only for a proposal in the support); no early
+  // rejection
+  AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, proposed_particle, this->index.get(),
+                                            [&](double numerator, double denominator)
+                                            {
+                                              double log_ratio = numerator - denominator +
+                                                  this->proposal->evaluate_kernel(particle, proposed_particle) -
+                                                  this->proposal->evaluate_kernel(proposed_particle, particle) +
+                                                  this->ratio.log_term(rng, particle.parameters, proposed_particle.parameters);
+                                              if (leaves_zero_target(numerator, denominator))
+                                                log_ratio = arma::datum::inf; // (C364; the ratio's own random numbers drawn as before)
+                                              return log_ratio;
+                                            }, false);
+  acceptance_probability = outcome.acceptance_probability(test);
+  return outcome.accepted;
 }
 
 void RatioEstimatingMHMCMC::accept(Particle &proposed_particle) const
@@ -142,11 +143,11 @@ Particle RatioEstimatingMHMCMC::move(RandomNumberGenerator &rng,
   Particle proposed_particle = this->proposal->move(rng,
                                                     particle,
                                                     this->get_new_outputs_index(this->index.get()));
-  double log_u = log(runif(rng));
+  AcceptUniforms uniforms(rng);
   double acceptance_probability;
   Particle refreshed;
   bool refreshed_made = false;
-  bool accepted = this->decide(rng, log_u, particle, proposed_particle, acceptance_probability,
+  bool accepted = this->decide(rng, uniforms, particle, proposed_particle, acceptance_probability,
                                this->ratio.refreshes() ? &refreshed : NULL, &refreshed_made);
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), acceptance_probability);
@@ -167,11 +168,11 @@ void RatioEstimatingMHMCMC::move_in_place(RandomNumberGenerator &rng,
   Particle proposed_particle = this->proposal->move(rng,
                                                     particle,
                                                     this->get_new_outputs_index(this->index.get()));
-  double log_u = log(runif(rng));
+  AcceptUniforms uniforms(rng);
   double acceptance_probability;
   Particle refreshed;
   bool refreshed_made = false;
-  bool accepted = this->decide(rng, log_u, particle, proposed_particle, acceptance_probability,
+  bool accepted = this->decide(rng, uniforms, particle, proposed_particle, acceptance_probability,
                                this->ratio.refreshes() ? &refreshed : NULL, &refreshed_made);
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), acceptance_probability);
@@ -192,11 +193,11 @@ void RatioEstimatingMHMCMC::move_in_place(RandomNumberGenerator &rng,
                             particle,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
-  double log_u = log(runif(rng));
+  AcceptUniforms uniforms(rng);
   double acceptance_probability;
   Particle refreshed;
   bool refreshed_made = false;
-  bool accepted = this->decide(rng, log_u, particle, scratch, acceptance_probability,
+  bool accepted = this->decide(rng, uniforms, particle, scratch, acceptance_probability,
                                this->ratio.refreshes() ? &refreshed : NULL, &refreshed_made);
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
@@ -219,11 +220,11 @@ void RatioEstimatingMHMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
                             particle,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
-  double log_u = log(runif(rng));
+  AcceptUniforms uniforms(rng);
   double acceptance_probability;
   Particle refreshed;
   bool refreshed_made = false;
-  bool accepted = this->decide(rng, log_u, particle, scratch, acceptance_probability,
+  bool accepted = this->decide(rng, uniforms, particle, scratch, acceptance_probability,
                                this->ratio.refreshes() ? &refreshed : NULL, &refreshed_made);
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);

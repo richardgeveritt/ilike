@@ -200,7 +200,7 @@ std::string VectorFactors::flat_move_obstacle(const Index* index, const Index* o
       if (this->likelihood_estimators[*i]->is_estimate())
         return name + " is an estimate (e.g. a particle filter), which a flat generation cannot keep";
       return name + " changes along the SMC's sequence and keeps a state in each particle that a flat generation cannot "
-                    "keep (e.g. under data tempering, the values of the data taken in so far: dev/efficiency.md W5)";
+                    "keep (e.g. under data tempering, the values of the data taken in so far)";
     }
     role[*i] = 1;
   }

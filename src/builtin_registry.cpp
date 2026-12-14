@@ -43,6 +43,9 @@ std::string role_block(BuiltinRole role)
     case BuiltinRole::SSM: return "ssm";
     case BuiltinRole::LinearGaussianDataModel: return "linear_gaussian_data_model";
     case BuiltinRole::LinearGaussianTransitionModel: return "linear_gaussian_transition_model";
+    case BuiltinRole::Lookahead: return "lookahead";
+    case BuiltinRole::Twisting: return "twisting";
+    case BuiltinRole::SDEScheme: return "scheme";
   }
   return "";
 }
@@ -73,6 +76,9 @@ std::string role_description(BuiltinRole role)
     case BuiltinRole::SSM: return "state-space model setting";
     case BuiltinRole::LinearGaussianDataModel: return "linear-Gaussian data model";
     case BuiltinRole::LinearGaussianTransitionModel: return "linear-Gaussian transition model";
+    case BuiltinRole::Lookahead: return "particle filter look-ahead";
+    case BuiltinRole::Twisting: return "particle filter twisting";
+    case BuiltinRole::SDEScheme: return "SDE scheme";
   }
   return "";
 }

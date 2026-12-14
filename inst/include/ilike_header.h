@@ -29,7 +29,7 @@ typedef arma::mat (*EvaluateGradientLogLikelihoodPtr)(const std::string &variabl
                                                       const Parameters &parameters,
                                                       const Data &data);
 
-// (engine.md 3.10b, C501) the block of second derivatives d^2 log f /
+// the block of second derivatives d^2 log f /
 // d variable1 d variable2: one row per element of variable1, one column per
 // element of variable2 (each variable's elements in column-major order)
 typedef arma::mat (*EvaluateSecondGradientLogDistributionPtr)(const std::string &variable1,

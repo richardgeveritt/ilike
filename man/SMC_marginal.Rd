@@ -17,13 +17,14 @@ SMC_marginal(
   model_parameter_list = list(),
   algorithm_parameter_list = list(),
   external_packages = c(),
-  julia_bin_dir="",
-  julia_required_libraries=c(),
-  verify_cpp_function_types=FALSE,
-  keep_temporary_recipe_code=FALSE,
+  julia_bin_dir = "",
+  julia_required_libraries = c(),
+  verify_cpp_function_types = FALSE,
+  keep_temporary_recipe_code = FALSE,
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  weighting = NULL
 )
 }
 \arguments{
@@ -64,6 +65,8 @@ SMC_marginal(
 \item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()).}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+
+\item{weighting}{(optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).}
 }
 \value{
 Estimate of the log marginal likelihood.

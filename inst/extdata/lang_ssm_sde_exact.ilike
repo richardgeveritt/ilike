@@ -1,0 +1,54 @@
+// Exact observations of an SDE: the
+// state (y, u) follows dx = A x dt + Sigma dW, and y, a data name, is
+// observed exactly at t = 0, 1, …, 5 while u is never observed. Written
+// [y, u] ~ sde(…): the variables that are data are the observed ones. At the
+// first time y is the first data (u has the prior below); at each later
+// observation time the filter draws u from its Gaussian conditional given
+// y = y_t, and the weight is the density of y_t under the step. Between
+// observations (bridges) y is latent. No measurement factor is needed.
+// (y ~ sde(…) with y data observes the whole state.)
+
+data {
+  y = [0.4, 0.9, 0.1, -0.5, -0.2, 0.6]
+}
+
+model {
+  u ~ norm(0, 1)
+  [y, u] ~ sde(linear = cpp::A, diffusion = cpp::Sigma)
+  time = ssm(index = i, first_index = 0, last_index = 5, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+// one step of the scheme (lie_trotter, the default) per observation interval
+algorithm filter {
+  particles = 200
+}
+
+// four steps per interval, y latent at the three between observations
+algorithm bridges {
+  particles = 200
+  bridges = 4
+}
+
+// controlled SMC: the policy is over (y, u); at an observation time it
+// acts on u with y at the data. On this linear model one fit gives the
+// optimal policy, so every weight is the same and the estimate is exact
+algorithm controlled {
+  particles = 20
+  bridges = 4
+  twisting = controlled(iterations = 1)
+}
+
+cpp {
+arma::mat A(const Parameters &parameters)
+{
+  arma::mat a = {{-0.5, 0.3}, {-0.2, -0.4}};
+  return a;
+}
+
+arma::mat Sigma(const Parameters &parameters)
+{
+  arma::mat s = {{0.6, 0.0}, {0.0, 0.8}};
+  return s;
+}
+}

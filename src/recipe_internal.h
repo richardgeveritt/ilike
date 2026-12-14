@@ -99,6 +99,7 @@
 #include "nonlinear_gaussian_noise_proposal_kernel.h"
 #include "particle_filter.h"
 #include "positive_smc_criterion.h"
+#include "smc_generic.h"
 #include "se_mcmc_termination.h"
 #include "smc_mcmc_move.h"
 #include "smc_output.h"
@@ -213,6 +214,18 @@ std::vector<MeasurementCovarianceEstimator *> get_measurement_covariance_estimat
 IndependentProposalKernel * get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data *data);
 IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
 IndependentProposalKernel * get_prior_as_simulate_only_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
+// (TW-S1, TW-S4) the move → reweight → resample sampler (algorithm_interface.cpp):
+// weighting "marginal" (SMCMarginal) or "backward" (SMCGeneric)
+SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model,
+                             const RecipeValue &parameters, const Parameters &algorithm_parameters,
+                             size_t number_of_particles, const RecipeValue &smc_sequencer_method,
+                             const RecipeValue &adaptive_target_method, const RecipeValue &smc_termination_method,
+                             size_t smc_iterations_to_store, const std::string &results_name_in, size_t *seed,
+                             std::vector<Data> &data_created_in_get_likelihood_estimators,
+                             std::vector<Data> &data_created_in_get_measurement_covariance_estimators,
+                             const std::string &weighting = "marginal",
+                             const RecipeValue &mcmc_termination_method = RecipeValue(),
+                             const RecipeValue &mcmc_weights_method = RecipeValue());
 ProposalKernel *get_mh_proposal(const RecipeValue &current_proposal, const RecipeValue &model_parameters, Data *data);
 ProposalKernel *get_unadjusted_proposal(const RecipeValue &current_proposal, const RecipeValue &model_parameters, Data *data);
 IndependentProposalKernel *get_imh_proposal(const RecipeValue &current_proposal, const RecipeValue &model_parameters, Data *data);

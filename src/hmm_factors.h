@@ -61,6 +61,9 @@ public:
   void setup(const Parameters &conditioned_on_parameters);
   
   Data* get_current_data();
+  // (TW1, dev/algorithms/state-space.md) the data the factors would see at
+  // time `index` (a look-ahead reads the next time's), sliced as set_data does
+  Data data_at(size_t index, size_t last_index) const;
   // (CS2) the transition model (NULL if none)
   const ProposalKernel* get_transition_kernel() const { return this->transition_kernel.get(); }
   // (C375) its data-model and prior estimators

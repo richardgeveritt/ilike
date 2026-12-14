@@ -152,6 +152,8 @@ public:
         // (I3a, C555) x ~ iid | rw1 | rw2 | ar1(…): structured priors written
         // as the statements they stand for
         this->rewrite_structured_priors();
+        // (SD1) x ~ sde(…): the state's transition, written as transition x = sde(…)
+        this->rewrite_sde_statements();
       }
       for (size_t t = 0; t < this->trees.size(); ++t)
       {
@@ -2658,6 +2660,102 @@ private:
     if (intrinsic && (constraint == "soft"))
       text += "factor " + x + "_sum_to_zero += -0.5 * pow(sum(" + k + " in 1:" + N + ", " + x + "[" + k + "]) / (0.001 * sqrt(" + N + ")), 2)\n";
     return text;
+  }
+
+  // (SD1, dev/algorithms/state-space.md) x ~ sde(linear = …, nonlinear = …,
+  // diffusion = …, flow = …): the SDE that the state follows between
+  // times, beside its initial distribution x ~ norm | mvnorm(…); rewritten
+  // as the transition statement transition x = sde(…), whose kernel is the
+  // algorithm's scheme = … (default lie_trotter())
+  void rewrite_sde_statements()
+  {
+    RecipeValue rewritten = RecipeValue::list();
+    std::vector<std::string> tree_names = this->trees.names();
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      this->file = this->trees[t]["file"].as_string();
+      RecipeValue tree = this->trees[t];
+      const RecipeValue &sections = tree["sections"];
+      std::vector<std::string> section_names = sections.names();
+      RecipeValue new_sections = RecipeValue::list();
+      bool changed = false;
+      for (size_t c = 0; c < sections.size(); ++c)
+      {
+        RecipeValue section = sections[c];
+        if (section["section"].as_string() == "model")
+        {
+          const RecipeValue &statements = section["statements"];
+          RecipeValue out = RecipeValue::list();
+          bool section_changed = false;
+          for (size_t k = 0; k < statements.size(); ++k)
+          {
+            RecipeValue st = statements[k];
+            const std::string op = st.contains("operator") ? st["operator"].as_string() : "";
+            if ((op == "~") && st["keyword"].as_string().empty() && (kind_of(st["target"]) == "vector") &&
+                !((kind_of(st["value"]) == "call") && st["value"]["namespace"].as_string().empty() &&
+                  (st["value"]["function"].as_string() == "sde")))
+              this->error(st["target"], "a list of variables on the left of ~ is written only for a state that follows an SDE: [y, u] ~ sde(…).");
+            if ((op == "~") && st["keyword"].as_string().empty() && (kind_of(st["value"]) == "call") &&
+                st["value"]["namespace"].as_string().empty() && (st["value"]["function"].as_string() == "sde"))
+            {
+              // (SD3) [y, u] ~ sde(…): the state is the stack of the listed
+              // variables; those that are data (y) are observed exactly at
+              // the observation times. Written as transition u = sde(…,
+              // state = [y, u]), u the first that is not data (y if all are)
+              const RecipeValue &target = st["target"];
+              if ((kind_of(target) != "name") && (kind_of(target) != "vector"))
+                this->error(target, "sde(…): the state is a variable or a list of variables, x ~ sde(…) or [y, u] ~ sde(…).");
+              if (this->split_arguments(st["value"]).has("state"))
+                this->error(st["value"], "sde(…): the state is the statement's target ([y, u] ~ sde(…)), not a state = … argument.");
+              RecipeValue list = target;
+              if (kind_of(target) == "name")
+              {
+                RecipeValue elements = RecipeValue::list();
+                elements.push_back(target);
+                list.set("expression", RecipeValue("vector"));
+                list.set("elements", elements);
+              }
+              const RecipeValue &elements = list["elements"];
+              if (elements.size() == 0)
+                this->error(target, "sde(…): the state lists at least one variable.");
+              RecipeValue first;
+              for (size_t e = 0; e < elements.size(); ++e)
+              {
+                if ((kind_of(elements[e]) != "name") || !elements[e]["namespace"].as_string().empty())
+                  this->error(elements[e], "sde(…): the state lists variables by name ([y, u] ~ sde(…)).");
+                if (first.is_null() && !this->data_names.count(elements[e]["name"].as_string()))
+                  first = elements[e];
+              }
+              if (first.is_null())
+                first = elements[0];
+              RecipeValue call = st["value"];
+              if (kind_of(target) == "vector" || this->data_names.count(first["name"].as_string()))
+              {
+                RecipeValue arguments = call["arguments"];
+                arguments.push_back(list, "state");
+                call.set("arguments", arguments);
+                st.set("value", call);
+              }
+              st.set("target", first);
+              st.set("keyword", RecipeValue("transition"));
+              st.set("operator", RecipeValue("="));
+              section_changed = true;
+            }
+            out.push_back(st);
+          }
+          if (section_changed)
+          {
+            section.set("statements", out);
+            changed = true;
+          }
+        }
+        new_sections.push_back(section, (c < section_names.size()) ? section_names[c] : "");
+      }
+      if (changed)
+        tree.set("sections", new_sections);
+      rewritten.push_back(tree, (t < tree_names.size()) ? tree_names[t] : "");
+    }
+    this->trees = rewritten;
   }
 
   void rewrite_structured_priors()
@@ -7244,6 +7342,41 @@ private:
            ((e["function"].as_string() == "inv_logit") || (e["function"].as_string() == "ilogit"));
   }
 
+  // (WH) whittle's checks; true for the series form, y ~ whittle(<spectrum>),
+  // with the spectrum's arguments as C++ (theta "arma::mat()" for an AR
+  // spectrum), false for the ordinates form S ~ whittle(f[, w])
+  bool whittle_spectrum(const ModelStatement &st, const CodeContext &context, std::string &phi, std::string &theta, std::string &s2)
+  {
+    const RecipeValue &call = st.value;
+    const RecipeValue &arguments = call["arguments"];
+    if (!st.observed)
+      this->error(st.node, "whittle: " + st.variable + " must be data (a series, or its periodogram), not a parameter.");
+    if ((arguments.size() != 1) && (arguments.size() != 2))
+      this->error(call, "whittle takes a spectrum: y ~ whittle(ar_spectrum(phi, s2)) for a series y, or S ~ whittle(f) "
+                        "(or whittle(f, weight)) for periodogram ordinates S and the spectral density f at their frequencies.");
+    const RecipeValue &first = arguments[0];
+    const std::string g = ((kind_of(first) == "call") && first["namespace"].as_string().empty()) ? first["function"].as_string() : "";
+    if ((g != "ar_spectrum") && (g != "arma_spectrum"))
+      return false;
+    if (arguments.size() != 1)
+      this->error(call, "whittle(" + g + "(…)) takes no weight: it is the likelihood of the series.");
+    if (whole_statement(st) == false)
+      this->error(st.node, "whittle(" + g + "(…)): the series is the whole variable " + st.variable + ", written without an index.");
+    const RecipeValue &a = first["arguments"];
+    for (const std::string &k : a.names())
+      if (!k.empty())
+        this->error(first, g + " takes its arguments in order (no names).");
+    if ((g == "ar_spectrum") && (a.size() != 2))
+      this->error(first, "ar_spectrum takes the coefficients phi (a number or a vector) and the innovation variance: ar_spectrum(phi, s2).");
+    if ((g == "arma_spectrum") && (a.size() != 3))
+      this->error(first, "arma_spectrum takes the coefficients phi and theta (numbers or vectors) and the innovation variance: "
+                         "arma_spectrum(phi, theta, s2).");
+    phi = "arma::mat(" + this->matrix_code(a[0], context) + ")";
+    theta = (g == "arma_spectrum") ? "arma::mat(" + this->matrix_code(a[1], context) + ")" : std::string("arma::mat()");
+    s2 = "(double)(" + this->scalar_code(a[a.size() - 1], context) + ")";
+    return true;
+  }
+
   std::string density_code(const ModelStatement &st, const std::string &x, const CodeContext &context)
   {
     const RecipeValue &call = st.value;
@@ -7339,6 +7472,17 @@ private:
         this->error(call, "lkj takes the shape eta, and optionally the dimension d.");
       return "ilike_model_dlkj(arma::mat(" + x + "), " + this->scalar_code(arguments[0], context) + ")";
     }
+    // (WH, state-space.md Q13) y ~ whittle(ar_spectrum(phi, s2)) or
+    // whittle(arma_spectrum(phi, theta, s2)): the series y itself; S ~
+    // whittle(f[, w]): periodogram ordinates S and the spectrum f at them
+    if (f == "whittle")
+    {
+      std::string phi, theta, s2;
+      if (this->whittle_spectrum(st, context, phi, theta, s2))
+        return "ilike_model_dwhittle_arma(arma::mat(" + x + "), " + phi + ", " + theta + ", " + s2 + ")";
+      return "ilike_model_dwhittle(arma::mat(" + x + "), arma::mat(" + this->matrix_code(arguments[0], context) + "), " +
+             ((arguments.size() == 2) ? "(double)(" + this->scalar_code(arguments[1], context) + ")" : std::string("1.0")) + ")";
+    }
     if (f == "mvnorm")
     {
       if (arguments.size() != 2)
@@ -7383,7 +7527,7 @@ private:
              this->scalar_code(arguments[1]["arguments"][0], context) + ")";
     auto found = densities.find(f);
     if (found == densities.end())
-      this->error(call, "unknown distribution " + f + " in a model statement (norm, lnorm, gamma, invgamma, unif, exp, pois, tnorm, beta, t, cauchy, halfnorm, halfcauchy, halft, vonmises, chisq, weibull, laplace, logis, bern, binom, negbinom, geom, categorical, mvnorm, mvt, multinom, dirichlet, wishart, invwishart, lkj, besag, gmrf, pc_bym2_phi).");
+      this->error(call, "unknown distribution " + f + " in a model statement (norm, lnorm, gamma, invgamma, unif, exp, pois, tnorm, beta, t, cauchy, halfnorm, halfcauchy, halft, vonmises, chisq, weibull, laplace, logis, bern, binom, negbinom, geom, categorical, mvnorm, mvt, multinom, dirichlet, wishart, invwishart, lkj, besag, gmrf, pc_bym2_phi, whittle).");
     if (arguments.size() != found->second.first)
       this->error(call, f + " takes " + std::to_string(found->second.first) + " argument(s).");
     std::string code = found->second.second + "(" + x;
@@ -7399,14 +7543,14 @@ private:
   {
     return (f == "mvnorm") || (f == "multinom") || (f == "dirichlet") || (f == "mvt") ||
            (f == "dirichlet_process") || (f == "pitman_yor") || (f == "besag") || (f == "gmrf") ||
-           (f == "wishart") || (f == "invwishart") || (f == "lkj") || (f == "abc_uniform") || (f == "abc_gaussian");
+           (f == "wishart") || (f == "invwishart") || (f == "lkj") || (f == "abc_uniform") || (f == "abc_gaussian") || (f == "whittle");
   }
   // (step 2b) x[e, ]: a row of a matrix (the second index empty), as the
   // target of a vector distribution (dirichlet, mvnorm, mvt, multinom) or one
   // of its vector arguments
   static bool row_distribution(const std::string &f)
   {
-    return (f == "mvnorm") || (f == "multinom") || (f == "dirichlet") || (f == "mvt");
+    return (f == "mvnorm") || (f == "multinom") || (f == "dirichlet") || (f == "mvt") || (f == "whittle");
   }
   static bool is_row(const RecipeValue &expression)
   {
@@ -8114,6 +8258,42 @@ private:
     const RecipeValue &call = st.value;
     std::string f = call["function"].as_string();
     const RecipeValue &arguments = call["arguments"];
+    // (WH) whittle: the derivatives in the spectrum's arguments (the series
+    // or periodogram is data), passed back through their expressions
+    if (f == "whittle")
+    {
+      this->dual_refuse(call, "whittle");
+      const std::string n = std::to_string(++this->gradient_temporaries);
+      std::string phi, theta, s2;
+      const std::string y = this->target_code(st, context, false);
+      if (this->whittle_spectrum(st, context, phi, theta, s2))
+      {
+        const RecipeValue &a = arguments[0]["arguments"];
+        const std::string dphi = "ilike_wdphi" + n, dtheta = "ilike_wdtheta" + n, ds2 = "ilike_wds2" + n;
+        const std::string vphi = "ilike_wphi" + n, vtheta = "ilike_wtheta" + n;
+        std::string code = "{\n  arma::colvec " + dphi + ", " + dtheta + ";\n  double " + ds2 + " = 0.0;\n"
+                           "  const arma::mat " + vphi + " = " + phi + ", " + vtheta + " = " + theta + ";\n"
+                           "  ilike_model_whittle_arma(arma::mat(" + y + "), " + vphi + ", " + vtheta + ", " + s2 + ", true, " +
+                           dphi + ", " + dtheta + ", " + ds2 + ");\n";
+        code += indented_code(this->matrix_adjoint_code(a[0], "arma::mat(arma::reshape(" + dphi + ", " + vphi + ".n_rows, " + vphi + ".n_cols))", context));
+        if (a.size() == 3)
+          code += indented_code(this->matrix_adjoint_code(a[1], "arma::mat(arma::reshape(" + dtheta + ", " + vtheta + ".n_rows, " + vtheta + ".n_cols))", context));
+        code += indented_code(this->gradient_code(a[a.size() - 1], ds2, context));
+        return code + "}\n";
+      }
+      if (arguments.size() == 2)
+      {
+        std::set<std::string> found;
+        this->read_parameters(arguments[1], found);
+        if (!found.empty())
+          this->error(arguments[1], "whittle(f, weight): the gradient is not available when the weight reads parameters.");
+      }
+      const std::string vf = "ilike_wf" + n;
+      const std::string weight = (arguments.size() == 2) ? "(double)(" + this->scalar_code(arguments[1], context) + ")" : std::string("1.0");
+      std::string code = "{\n  const arma::mat " + vf + " = " + this->matrix_code(arguments[0], context) + ";\n";
+      code += indented_code(this->matrix_adjoint_code(arguments[0], "ilike_model_dwhittle_df(arma::mat(" + y + "), " + vf + ", " + weight + ")", context));
+      return code + "}\n";
+    }
     if ((f == "mvnorm") && this->dual_mode)
     {
       std::string checked = this->mvnorm_dual_gradient_code(st, context);
@@ -10984,6 +11164,142 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
   double values[2];
   ilike_model_sabc_gaussian(y, s, scale, values);
   return ilike_model_fabc_gaussian(values, double(y.n_elem), epsilon);
+}
+// (WH, state-space.md Q13) Whittle likelihoods. The periodogram of a series
+// y_1..y_n at the Fourier frequencies w_k = 2 pi k/n, k = 1..floor(n/2):
+// I_k = |sum_t y_t e^{-i w_k t}|^2/(2 pi n), so that E I_k ~ f(w_k) for the
+// spectral density f on (-pi, pi] (integral = variance). Kept per thread for
+// the last series seen (the data do not change between evaluations).
+struct ilike_model_periodogram_values
+{
+  std::vector<double> y;
+  arma::colvec I, omega;
+};
+inline const ilike_model_periodogram_values &ilike_model_periodogram(const arma::mat &y)
+{
+  thread_local ilike_model_periodogram_values cache;
+  const arma::uword n = y.n_elem;
+  if (n < 3)
+    Rcpp::stop("whittle: the series has " + std::to_string(n) + " values; at least 3 are needed.");
+  if ((cache.y.size() == n) && std::equal(cache.y.begin(), cache.y.end(), y.memptr()))
+    return cache;
+  arma::cx_colvec Y = arma::fft(arma::colvec(arma::vectorise(y)));
+  const arma::uword m = n/2;
+  cache.I.set_size(m);
+  cache.omega.set_size(m);
+  for (arma::uword k = 1; k <= m; ++k)
+  {
+    cache.I(k - 1) = std::norm(Y(k))/(2.0*M_PI*double(n));
+    cache.omega(k - 1) = 2.0*M_PI*double(k)/double(n);
+  }
+  cache.y.assign(y.memptr(), y.memptr() + n);
+  return cache;
+}
+// the ARMA(p, q) spectral density s2 |theta(e^{-iw})|^2/(2 pi |phi(e^{-iw})|^2),
+// phi(z) = 1 - sum_j phi_j z^j, theta(z) = 1 + sum_j theta_j z^j, at w; with
+// gradient, also |phi|^2, |theta|^2 and their derivatives in each coefficient
+inline double ilike_model_arma_spectrum(double w, const arma::colvec &phi, const arma::colvec &theta, double s2,
+                                        bool gradient, arma::colvec &dlog_phi, arma::colvec &dlog_theta)
+{
+  double pr = 1.0, pi_ = 0.0, tr = 1.0, ti = 0.0;
+  for (arma::uword j = 0; j < phi.n_elem; ++j)
+  {
+    pr -= phi(j)*std::cos(double(j + 1)*w);
+    pi_ += phi(j)*std::sin(double(j + 1)*w);
+  }
+  for (arma::uword j = 0; j < theta.n_elem; ++j)
+  {
+    tr += theta(j)*std::cos(double(j + 1)*w);
+    ti += theta(j)*std::sin(double(j + 1)*w);
+  }
+  const double p2 = pr*pr + pi_*pi_, t2 = tr*tr + ti*ti;
+  if (gradient)
+  {
+    // d log f/d phi_j = -(d|phi|^2/d phi_j)/|phi|^2, d|phi|^2/d phi_j = -2 pr cos(jw) + 2 pi sin(jw);
+    // d log f/d theta_j = (2 tr cos(jw) + 2 ti sin(jw))/|theta|^2
+    dlog_phi.set_size(phi.n_elem);
+    dlog_theta.set_size(theta.n_elem);
+    for (arma::uword j = 0; j < phi.n_elem; ++j)
+      dlog_phi(j) = (2.0*pr*std::cos(double(j + 1)*w) - 2.0*pi_*std::sin(double(j + 1)*w))/p2;
+    for (arma::uword j = 0; j < theta.n_elem; ++j)
+      dlog_theta(j) = (2.0*tr*std::cos(double(j + 1)*w) + 2.0*ti*std::sin(double(j + 1)*w))/t2;
+  }
+  return s2*t2/(2.0*M_PI*p2);
+}
+// y ~ whittle(arma_spectrum(phi, theta, s2)): the Whittle approximation of the
+// Gaussian log-likelihood of y, the zero frequency left out (so the mean of
+// y does not matter): -(n/2) log 2 pi - sum_k c_k [log 2 pi f_k + I_k/f_k],
+// c_k = 1 below n/2 and 1/2 at n/2 (even n). With gradient, the derivatives
+// in phi, theta and s2.
+inline double ilike_model_whittle_arma(const arma::mat &y, const arma::mat &phi_in, const arma::mat &theta_in, double s2,
+                                       bool gradient, arma::colvec &dphi, arma::colvec &dtheta, double &ds2)
+{
+  const ilike_model_periodogram_values &p = ilike_model_periodogram(y);
+  const arma::colvec phi = arma::vectorise(phi_in), theta = arma::vectorise(theta_in);
+  const double n = double(y.n_elem);
+  if (gradient)
+  {
+    dphi.zeros(phi.n_elem);
+    dtheta.zeros(theta.n_elem);
+    ds2 = 0.0;
+  }
+  if (!(s2 > 0.0))
+    return -std::numeric_limits<double>::infinity();
+  arma::colvec lp, lt;
+  double value = -0.5*n*std::log(2.0*M_PI);
+  for (arma::uword k = 0; k < p.I.n_elem; ++k)
+  {
+    const double c = ((2*(k + 1) == y.n_elem) ? 0.5 : 1.0);
+    const double f = ilike_model_arma_spectrum(p.omega(k), phi, theta, s2, gradient, lp, lt);
+    if (!(f > 0.0) || !std::isfinite(f))
+      return -std::numeric_limits<double>::infinity();
+    value -= c*(std::log(2.0*M_PI*f) + p.I(k)/f);
+    if (gradient)
+    {
+      // d/d log f of the term: c (I/f - 1)
+      const double g = c*(p.I(k)/f - 1.0);
+      dphi += g*lp;
+      dtheta += g*lt;
+      ds2 += g/s2;
+    }
+  }
+  return value;
+}
+inline double ilike_model_dwhittle_arma(const arma::mat &y, const arma::mat &phi, const arma::mat &theta, double s2)
+{
+  arma::colvec a, b;
+  double c;
+  return ilike_model_whittle_arma(y, phi, theta, s2, false, a, b, c);
+}
+// S ~ whittle(f) or whittle(f, w): periodogram ordinates S_k independent
+// exponential with mean f_k (the Whittle approximation in the frequency
+// domain), tempered by w: w sum_k (-log f_k - S_k/f_k)
+inline void ilike_model_whittle_check(const arma::mat &S, const arma::mat &f)
+{
+  if (S.n_elem != f.n_elem)
+    Rcpp::stop("whittle: the periodogram has " + std::to_string(S.n_elem) + " values and the spectrum " + std::to_string(f.n_elem) +
+               "; they are the same frequencies, so the lengths must be equal.");
+}
+inline double ilike_model_dwhittle(const arma::mat &S, const arma::mat &f, double w)
+{
+  ilike_model_whittle_check(S, f);
+  double value = 0.0;
+  for (arma::uword k = 0; k < S.n_elem; ++k)
+  {
+    if (!(f(k) > 0.0) || !std::isfinite(f(k)))
+      return -std::numeric_limits<double>::infinity();
+    value -= std::log(f(k)) + S(k)/f(k);
+  }
+  return w*value;
+}
+// the derivative of whittle(f, w)'s log density in each f_k: w (S_k/f_k - 1)/f_k
+inline arma::mat ilike_model_dwhittle_df(const arma::mat &S, const arma::mat &f, double w)
+{
+  ilike_model_whittle_check(S, f);
+  arma::mat d(arma::size(f));
+  for (arma::uword k = 0; k < f.n_elem; ++k)
+    d(k) = w*(S(k)/f(k) - 1.0)/f(k);
+  return d;
 }
 
 )ILIKE";
@@ -14887,7 +15203,9 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     // resampling make the inner algorithm, as in an algorithm section
     const std::string method = integration.method["function"].as_string();
     const bool smc = (method == "smc") || (method == "rare_event_abc");
-    static const std::set<std::string> algorithm_keys = {"move", "sequence", "termination", "target", "resampling", "resampling_scheme"};
+    // (TW-S4) and the kernel sampler's: kernel, weighting, twisting
+    static const std::set<std::string> algorithm_keys = {"move", "sequence", "termination", "target", "resampling", "resampling_scheme",
+                                                         "kernel", "weighting", "twisting"};
     const RecipeValue &arguments = integration.method["arguments"];
     std::vector<std::string> keys = arguments.names();
     RecipeValue parameters = RecipeValue::list();
@@ -16061,6 +16379,69 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       }
       if (!declared_reads.empty())
         entry.push_back(RecipeValue(declared_reads), prefix + "reads");
+      return finish(entry);
+    }
+    if (function == "sde")
+    {
+      // (SD1) dx = (A x + gamma(x)) dt + Sigma dW: A and Sigma numbers or
+      // functions of the parameters; gamma, the flow of dx/dt = gamma(x),
+      // its inverse and log-Jacobian functions of the state (and h)
+      this->allow_only(value, arguments, {"linear", "nonlinear", "diffusion", "flow", "inverse_flow", "log_jacobian", "state"}, 0);
+      if (!arguments.has("diffusion"))
+        this->error(value, "sde: diffusion (Sigma, in dx = (A x + gamma(x)) dt + Sigma dW) is missing.");
+      if (!arguments.has("linear") && !arguments.has("nonlinear") && !arguments.has("flow"))
+        this->error(value, "sde: the drift is missing: linear = A, nonlinear = cpp::gamma, or both.");
+      if (arguments.has("inverse_flow") != arguments.has("log_jacobian"))
+        this->error(value, "sde: inverse_flow and log_jacobian are given together (both are needed by the Strang scheme).");
+      if (arguments.has("inverse_flow") && !arguments.has("flow"))
+        this->error(value, "sde: inverse_flow is the inverse of flow, which is missing.");
+      RecipeValue node = RecipeValue::list();
+      for (const std::string a : {"linear", "diffusion"})
+      {
+        if (!arguments.has(a))
+          continue;
+        arma::mat number;
+        if (this->numeric(arguments.named[a], number))
+          node.push_back(RecipeValue(number), a);
+        else if (this->is_function_reference(arguments.named[a]))
+          node.push_back(this->function_placeholder(arguments.named[a], "sde_matrix", a), a + "_function");
+        else
+          this->error(arguments.named[a], "sde: " + a + " is a number, a matrix or a function of the parameters (cpp::f).");
+      }
+      std::vector<std::pair<std::string, std::string>> functions = {{"nonlinear", "sde_drift"}, {"flow", "sde_flow"},
+                                                                     {"inverse_flow", "sde_flow"}, {"log_jacobian", "sde_log_jacobian"}};
+      for (const auto &f : functions)
+      {
+        if (!arguments.has(f.first))
+          continue;
+        if (!this->is_function_reference(arguments.named[f.first]))
+          this->error(arguments.named[f.first], "sde: " + f.first + " is a function written by the user (cpp::f).");
+        node.push_back(this->function_placeholder(arguments.named[f.first], f.second, f.first), f.first);
+      }
+      // (SD3) the state's variables, stacked, and those observed exactly (data)
+      if (arguments.has("state"))
+      {
+        std::vector<std::string> stack;
+        const RecipeValue &listed = arguments.named["state"];
+        if (kind_of(listed) != "vector")
+          this->error(listed, "sde: the state lists variables ([y, u] ~ sde(…)).");
+        for (size_t e = 0; e < listed["elements"].size(); ++e)
+          stack.push_back(listed["elements"][e]["name"].as_string());
+        std::vector<std::string> observed;
+        for (const std::string &v : stack)
+        {
+          if (std::count(stack.begin(), stack.end(), v) > 1)
+            this->error(arguments.named["state"], "sde: " + v + " is listed twice in the state.");
+          if (this->data_names.count(v))
+            observed.push_back(v);
+          else
+            this->state_names.insert(v);
+        }
+        node.push_back(RecipeValue(stack), "variables");
+        if (!observed.empty())
+          node.push_back(RecipeValue(observed), "observed");
+      }
+      entry.push_back(node, "sde");
       return finish(entry);
     }
     if (function == "density")
@@ -22235,6 +22616,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     RecipeValue methods = RecipeValue::list();
     RecipeValue is_proposals = RecipeValue::list();
     RecipeValue transition_proposals = RecipeValue::list();
+    RecipeValue lookahead; // (TW1) the auxiliary particle filter's look-ahead
+    bool has_lookahead = false;
+    RecipeValue twisting; // (TW5) twisting = controlled(…) | iapf(…)
+    bool has_twisting = false;
+    RecipeValue scheme; // (SD1) scheme = euler_maruyama() | lie_trotter(…) | strang()
+    bool has_scheme = false;
+    double bridges = 1.0; // (SD2)
+    bool has_bridges = false;
     RecipeValue settings = RecipeValue::list();
     RecipeValue mfds_transform;
     RecipeValue algorithm_transform;
@@ -22322,11 +22711,13 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         // K: a proposal whose density can be evaluated, lowered as the
         // proposal of a Metropolis–Hastings move (the recipe node the moves
         // use; marginal SMC reads only its proposal), with its smc_adapt
-        static const std::set<std::string> kernels = {"norm_rw", "mvnorm_rw"};
+        // (TW-S1) and langevin(…): an unadjusted Langevin step at the
+        // current target, as SMC()'s forward kernel with weighting = backward
+        static const std::set<std::string> kernels = {"norm_rw", "mvnorm_rw", "langevin"};
         if ((kind_of(value) != "call") || !value["namespace"].as_string().empty() ||
             !kernels.count(value["function"].as_string()))
-          this->error(value, "kernel = norm_rw(…) or mvnorm_rw(…) (marginal SMC's kernel, whose density is evaluated; other kernels are not yet checked), "
-                             "with smc_adapt = … to tune it from the particles.");
+          this->error(value, "kernel = norm_rw(…), mvnorm_rw(…) or langevin(…) (the forward kernel of marginal SMC or of SMC with weighting = backward, "
+                             "whose density is evaluated; other kernels are not yet checked), with smc_adapt = … to tune it from the particles.");
         if (has_kernel)
           this->error(statement, "\"kernel\" is set more than once.");
         const RecipeValue &arguments = value["arguments"];
@@ -22533,6 +22924,72 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
         is_proposals.push_back(this->is_proposal(value));
       else if (target == "transition_proposal")
         transition_proposals.push_back(this->transition_proposal(value));
+      else if (target == "bridges")
+      {
+        // (SD2) bridges = B: a particle filter steps B times per observation
+        // interval, each step a generation of its own
+        arma::mat number;
+        if (has_bridges)
+          this->error(value, "bridges is given twice.");
+        if (!this->numeric(value, number) || (number.n_elem != 1) || (number(0) < 1.0) || (number(0) != std::floor(number(0))))
+          this->error(value, "bridges is a whole number of steps per observation interval, at least 1.");
+        bridges = number(0);
+        has_bridges = true;
+      }
+      else if (target == "scheme")
+      {
+        // (SD1) the numerical scheme of x ~ sde(…): euler_maruyama(),
+        // lie_trotter(flow_steps = m) or strang(), bound by the registry
+        if (has_scheme)
+          this->error(value, "scheme is given twice.");
+        if (kind_of(value) != "call")
+          this->error(value, "scheme is euler_maruyama(), lie_trotter() or strang().");
+        std::string type = this->builtin_name(value);
+        if (!role_exists(type, BuiltinRole::SDEScheme))
+          this->error(value, "scheme is euler_maruyama(), lie_trotter() or strang(); " + type + " is not a scheme.");
+        scheme = RecipeValue::list();
+        scheme.push_back(this->builtin_node(value, false), "builtin");
+        has_scheme = true;
+      }
+      else if (target == "twisting")
+      {
+        // (TW5, dev/algorithms/state-space.md) a particle filter twisted by a
+        // fitted log-quadratic policy: controlled(…) or iapf(…), bound by the
+        // registry (role twisting)
+        if (has_twisting)
+          this->error(value, "twisting is given twice.");
+        if (kind_of(value) != "call")
+          this->error(value, "twisting is controlled(…) or iapf(…).");
+        std::string type = this->builtin_name(value);
+        if (!role_exists(type, BuiltinRole::Twisting))
+          this->error(value, "twisting is controlled(…) or iapf(…); " + type + " is not a twisting.");
+        twisting = RecipeValue::list();
+        twisting.push_back(this->builtin_node(value, false), "builtin");
+        has_twisting = true;
+      }
+      else if (target == "lookahead")
+      {
+        // (TW1, dev/algorithms/state-space.md) lookahead = cpp::f: log H_t(x_t),
+        // approximating log p(y_{t+1} | x_t), with a measurement's arguments
+        // (parameters, data), the data being those of time t + 1
+        if (has_lookahead)
+          this->error(value, "lookahead is given twice.");
+        lookahead = RecipeValue::list();
+        if (kind_of(value) == "call")
+        {
+          // (TW2) a built-in look-ahead, bound by the registry (role
+          // lookahead): predictive_mean(), the measurements at the
+          // transition's mean (a Gaussian transition model)
+          std::string type = this->builtin_name(value);
+          if (!role_exists(type, BuiltinRole::Lookahead))
+            this->error(value, "lookahead is a built-in look-ahead (predictive_mean()) or a function written by the user: lookahead = cpp::f "
+                               "(a log density with a measurement's arguments, read at the next time's data); " + type + " is not a look-ahead.");
+          lookahead.push_back(this->builtin_node(value, false), "builtin");
+        }
+        else
+          lookahead.push_back(this->function_placeholder(value, "evaluate_log_likelihood", "lookahead"), "evaluate_log_lookahead");
+        has_lookahead = true;
+      }
       else if (target == "likelihood")
       {
         // (IF5 (c), C422) likelihood = [obs1, obs2]: the factors whose
@@ -22563,6 +23020,35 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
           this->error(statement, "\"store\" is set more than once.");
         settings.push_back(RecipeValue(names), target);
       }
+      else if (target == "weighting")
+      {
+        // (TW-S1, dev/interface.md "One SMC function") how SMC() weights a
+        // moved particle: invariant (SMC with MCMC moves), marginal (the
+        // mixture over the previous generation) or backward (a backward
+        // kernel: backward(reverse), K evaluated backwards). A run-time
+        // setting holding the word, read by SMC()
+        std::string word;
+        std::string kind = kind_of(value);
+        if ((kind == "name") && value["namespace"].as_string().empty())
+          word = value["name"].as_string();
+        else if (kind == "string")
+          word = value["value"].as_string();
+        else if ((kind == "call") && (this->builtin_name(value) == "backward"))
+        {
+          word = "backward";
+          Arguments arguments = this->split_arguments(value);
+          this->allow_only(value, arguments, {"kernel"}, 1);
+          RecipeValue L = !arguments.positional.empty() ? arguments.positional[0]
+                                                        : (arguments.has("kernel") ? arguments.named["kernel"] : RecipeValue());
+          if (!L.is_null() && !((kind_of(L) == "name") && (L["name"].as_string() == "reverse")))
+            this->error(value, "backward(…): the backward kernel is reverse (the forward kernel evaluated backwards); other backward kernels are not written yet.");
+        }
+        if ((word != "invariant") && (word != "marginal") && (word != "backward"))
+          this->error(value, "weighting is invariant, marginal or backward (backward(reverse)).");
+        if (settings.contains(target))
+          this->error(statement, "\"weighting\" is set more than once.");
+        settings.push_back(RecipeValue(word), target);
+      }
       else
       {
         // a run-time setting (particles = 1000, …), read by the R function
@@ -22573,9 +23059,11 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       }
     }
 
-    // (M1) marginal SMC's kernel replaces the moves
-    if (has_kernel && (moves.size() != 1))
-      this->error(section, "kernel = … (marginal SMC) replaces the moves: an algorithm with a kernel has no move statements.");
+    // (M1) marginal SMC's kernel; (TW-S2) with weighting = backward, moves
+    // beside it rejuvenate the particles after resampling (the kernel is put
+    // last, below, so that the engine can tell it from them)
+    if (has_kernel && (moves.size() != 1) && has_sweep)
+      this->error(section, "sweep is not available with kernel = … (the moves beside a kernel rejuvenate the particles, in the order written).");
 
     // the order of the moves
     std::vector<const Move*> ordered;
@@ -22620,6 +23108,18 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
     else
       for (const Move &m : moves)
         ordered.push_back(&m);
+    // (TW-S2) the kernel's move last: the engine takes the last proposal as
+    // the kernel and the moves before it as the rejuvenation
+    if (has_kernel)
+    {
+      auto k = std::find_if(ordered.begin(), ordered.end(), [](const Move *m) { return m->name == "kernel"; });
+      if (k != ordered.end())
+      {
+        const Move *kernel_move = *k;
+        ordered.erase(k);
+        ordered.push_back(kernel_move);
+      }
+    }
 
     // (CS2b-4b) a conditional sampler's sequence parameter is fixed in the chain
     for (const Move *m : ordered)
@@ -22825,6 +23325,14 @@ inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, 
       algorithm.push_back(is_proposals, "is_proposal");
     if (transition_proposals.size() > 0)
       algorithm.push_back(transition_proposals, "transition_proposal");
+    if (has_lookahead)
+      algorithm.push_back(lookahead, "lookahead");
+    if (has_twisting)
+      algorithm.push_back(twisting, "twisting");
+    if (has_scheme)
+      algorithm.push_back(scheme, "scheme");
+    if (has_bridges)
+      algorithm.push_back(RecipeValue(bridges), "bridges");
     if (methods.size() > 0)
       algorithm.push_back(methods, "method");
     if (!mfds_transform.is_null())

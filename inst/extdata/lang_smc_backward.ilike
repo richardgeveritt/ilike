@@ -1,0 +1,48 @@
+// SMC() with weighting = backward: Del Moral, Doucet and Jasra's sampler,
+// each particle drawn
+// from a forward kernel K around a resampled particle and weighted with the
+// backward kernel L = K evaluated backwards. The weight is valid for any K
+// with a density, so the evidence is unbiased whether or not K leaves the
+// targets invariant: a random walk, or an unadjusted Langevin step.
+// The conjugate model of lang_marginal_smc.ilike: theta ~ N(0, I_2),
+// y_i ~ N(theta[1] + theta[2], 1); the exact log evidence is that of
+// y ~ N(0, I_5 + 2).
+data { y = [1.2, 0.4, 2.1, 1.5, 0.9] }
+model {
+  theta ~ mvnorm([0, 0], diag(2))
+  for (i in 1:5) y[i] ~ norm(theta[1] + theta[2], 1)
+}
+// a random walk: symmetric, so no kernel density is evaluated
+algorithm random_walk {
+  weighting = backward
+  kernel = mvnorm_rw(theta, diag(2), smc_adapt = gaussian(c = 0.5))
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+}
+// an unadjusted Langevin step at the current target, with a fixed schedule
+algorithm langevin {
+  weighting = backward(reverse)
+  kernel = langevin(theta, diag(2), 0.1)
+  sequence = annealing(power, [0, 0.01, 0.05, 0.2, 0.5, 1])
+}
+// rejuvenation : a Metropolis move after each resampling, at the
+// current target, before the kernel moves the particles
+algorithm rejuvenated {
+  weighting = backward
+  kernel = langevin(theta, diag(2), 0.1)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(1)
+  sequence = annealing(power, [0, 0.01, 0.05, 0.2, 0.5, 1])
+}
+// the same with the mixture (marginal SMC) and with MCMC moves
+algorithm marginal {
+  weighting = marginal
+  kernel = langevin(theta, diag(2), 0.1)
+  sequence = annealing(power, [0, 0.01, 0.05, 0.2, 0.5, 1])
+}
+algorithm invariant {
+  move m = metropolis(mvnorm_rw(theta, diag(2)), smc_adapt = gaussian(2.38))
+  termination = iterations(2)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+}

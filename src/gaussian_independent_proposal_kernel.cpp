@@ -5,6 +5,7 @@
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 #include "mcmc_adaptor.h"
+#include "gaussian_noise_proposal_kernel.h" // (TW3: stack_gaussian_blocks, sorted_keys)
 
 namespace ilike
 {
@@ -376,4 +377,24 @@ bool GaussianIndependentProposalKernel::proposal_uses_gaussian_mean() const
   return true;
 }
 
+
+// (TW2/TW3) the law it draws from, whatever the point: N(mean, scale C) for
+// each variable, independently
+bool GaussianIndependentProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                                         arma::colvec &mean, arma::mat &covariance) const
+{
+  if (this->get_transform() != NULL)
+    return false;
+  std::vector<arma::colvec> means;
+  std::vector<arma::mat> covariances;
+  variables = sorted_keys(this->proposal_info);
+  for (const std::string &v : variables)
+  {
+    const GaussianProposalInfo &info = this->proposal_info.at(v);
+    means.push_back(info.get_mean());
+    covariances.push_back(info.get_double_scale()*info.get_covariance());
+  }
+  stack_gaussian_blocks(means, covariances, mean, covariance);
+  return true;
+}
 }

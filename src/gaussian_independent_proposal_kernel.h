@@ -62,6 +62,9 @@ public:
   arma::mat get_inverse_covariance(const std::string &variable) const;
   arma::mat get_covariance(const std::string &variable) const;
   arma::mat get_covariance(const std::vector<std::string> &variables) const;
+  // (TW2/TW3) N(mean, covariance) over its variables (sorted, stacked)
+  bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                        arma::colvec &mean, arma::mat &covariance) const;
   
   double evaluate_independent_kernel(const Parameters &proposed_particle) const;
   double subsample_evaluate_independent_kernel(const Parameters &proposed_particle) const;

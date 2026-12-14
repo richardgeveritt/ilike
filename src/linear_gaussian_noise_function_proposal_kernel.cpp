@@ -307,4 +307,25 @@ arma::mat LinearGaussianNoiseFunctionProposalKernel::parameter_gradient_of_log(c
   return gradient;
 }
 
+
+// (TW2) x' ~ N(A(theta) x_conditioned, scale C(theta)) for each variable, independently
+bool LinearGaussianNoiseFunctionProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                                                 arma::colvec &mean, arma::mat &covariance) const
+{
+  if (this->get_transform() != NULL)
+    return false;
+  const Parameters &at = from.get_transformed_parameters(this);
+  std::vector<arma::colvec> means;
+  std::vector<arma::mat> covariances;
+  variables = sorted_keys(this->proposal_info);
+  for (const std::string &v : variables)
+  {
+    const GaussianProposalFunctionsInfo &info = this->proposal_info.at(v);
+    means.push_back(info.get_A(at)*at.get_colvec(this->conditioned_on_variable_names));
+    covariances.push_back(info.get_double_scale()*info.get_covariance(at));
+  }
+  stack_gaussian_blocks(means, covariances, mean, covariance);
+  return true;
+}
+
 }

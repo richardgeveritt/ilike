@@ -82,9 +82,15 @@ jobs:
           brew update
           brew install pkg-config hdf5
 
+      # The runner image comes with Microsoft's apt repository, which ilike
+      # does not need. On 2026-12-14 it answered 403 for a minute and the
+      # apt-get update run by setup-r-dependencies failed the whole job
+      # (logs_133181003857, ubuntu release), so it is removed first.
       - name: Install system deps (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y libhdf5-dev
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod*
+          sudo apt-get install -y libhdf5-dev
 
       # Windows: HDF5 comes with Rtools (its toolchain has the static library
       # and a pkg-config file, as CRAN's Windows builds use), so nothing is

@@ -21,8 +21,8 @@ do_smc_mcmc_move <- function(model_R, parameters_R, algorithm_parameter_list_R, 
     .Call(`_ilike_do_smc_mcmc_move`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
 
-do_smc_marginal <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed) {
-    .Call(`_ilike_do_smc_marginal`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed)
+do_smc_marginal <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R) {
+    .Call(`_ilike_do_smc_marginal`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R)
 }
 
 do_smc_mcmc_move_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
@@ -47,6 +47,10 @@ do_ensemble_kalman_filter <- function(model_R, parameters_R, algorithm_parameter
 
 do_ensemble_kalman_filter_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
     .Call(`_ilike_do_ensemble_kalman_filter_with_fixed_params`, model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
+}
+
+do_particle_filter_with_policy <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, A_R, b_R, c_R, seed) {
+    .Call(`_ilike_do_particle_filter_with_policy`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, A_R, b_R, c_R, seed)
 }
 
 do_particle_filter <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {

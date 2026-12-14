@@ -1,0 +1,77 @@
+// A state that follows an SDE between observations:
+// x ~ sde(…) states
+// dx = (A x + gamma(x)) dt + Sigma dW, and the algorithm's scheme = … says how
+// a step of length h (the ssm's time difference) is approximated:
+// euler_maruyama(), lie_trotter() (the default) or strang().
+// Here dx = (-x - x^3) dt + 0.7 dW, observed with N(0, 0.5) noise at
+// t = 0, 1, …, 5; the flow of dx/dt = -x^3 is x / sqrt(1 + 2 x^2 h).
+// bridges = 4 makes each filter take four steps of the scheme per
+// observation interval (h = 1/4), each step a generation of its own.
+
+data {
+  y = [0.8, 0.3, -0.2, 0.1, 0.5, -0.4]
+}
+
+model {
+  x ~ norm(0, 1)
+  x ~ sde(linear = -1, nonlinear = cpp::cubic, diffusion = 0.7,
+          flow = cpp::cubic_flow, inverse_flow = cpp::cubic_inverse_flow, log_jacobian = cpp::cubic_log_jacobian)
+  factor obs = linear_gaussian(y, x, 1, 0.5)
+  time = ssm(index = i, first_index = 0, last_index = 5, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+// Lie–Trotter (the default): the flow of the nonlinear part, then the exact
+// Ornstein–Uhlenbeck step of the linear part and the noise
+algorithm lie_trotter {
+  particles = 200
+  bridges = 4
+}
+
+algorithm strang {
+  particles = 200
+  bridges = 4
+  scheme = strang()
+}
+
+algorithm euler_maruyama {
+  particles = 200
+  bridges = 4
+  scheme = euler_maruyama()
+}
+
+// Without flow = …, Lie–Trotter integrates dx/dt = gamma(x) by RK4
+// (scheme = lie_trotter(flow_steps = m), default 10 sub-steps); Strang
+// needs the flow, its inverse and log-Jacobian.
+
+// Lie–Trotter and Euler–Maruyama steps are Gaussian, so the filter can be
+// twisted; with bridges, the policy has a step for every bridge step
+algorithm controlled {
+  particles = 100
+  bridges = 4
+  twisting = controlled(iterations = 2)
+}
+
+cpp {
+arma::colvec cubic(const arma::colvec &x, const Parameters &parameters)
+{
+  return -x % x % x;
+}
+
+arma::colvec cubic_flow(const arma::colvec &x, double h, const Parameters &parameters)
+{
+  return x / arma::sqrt(1.0 + 2.0*h*x % x);
+}
+
+arma::colvec cubic_inverse_flow(const arma::colvec &w, double h, const Parameters &parameters)
+{
+  return w / arma::sqrt(1.0 - 2.0*h*w % w);
+}
+
+// log |det D flow_h(x)|, the flow's Jacobian at x: d/dx x (1 + 2 h x^2)^{-1/2}
+// = (1 + 2 h x^2)^{-3/2}
+double cubic_log_jacobian(const arma::colvec &x, double h, const Parameters &parameters)
+{
+  return -1.5*arma::accu(arma::log(1.0 + 2.0*h*x % x));
+}
+}

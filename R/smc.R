@@ -1,0 +1,48 @@
+#' SMC samplers
+#'
+#' Runs an SMC sampler along a sequence of targets (an annealing or tempering sequence, …), choosing how a moved particle is weighted by \code{weighting}:
+#' \itemize{
+#'   \item \code{"invariant"}: SMC with MCMC moves (as \code{\link{SMC_with_MCMC}}): reweight, resample, then move by MCMC moves; each particle is weighted at its point before the move, which assumes the moves leave the current target invariant (exact for Metropolis-Hastings moves, approximate for unadjusted ones).
+#'   \item \code{"backward"}: the sampler of Del Moral, Doucet and Jasra: each particle is drawn from a forward kernel K (given in the algorithm section by kernel = …) around a resampled particle, and weighted by the target times a backward kernel over the previous target times K; the backward kernel is K evaluated backwards (weighting = backward(reverse)), so that for a symmetric kernel no kernel density is evaluated. Any kernel with a density can be used, an unadjusted Langevin step (kernel = langevin(…)) among them.
+#'   \item \code{"marginal"}: marginal SMC (as \code{\link{SMC_marginal}}): drawn from K, weighted by the target over the mixture of K around the whole previous generation.
+#' }
+#' Without \code{weighting} (here or in the section), a section with kernel = … is run with "marginal" weighting and one with moves with "invariant" weighting. The other arguments are those of \code{\link{SMC_with_MCMC}} (invariant) or \code{\link{SMC_marginal}} (backward, marginal), given through \code{...}.
+#'
+#' @param recipe A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.
+#' @param weighting (optional) "invariant", "backward" or "marginal"; overrides the section's weighting = ….
+#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param model_parameter_list (optional) A list containing parameters for the model.
+#' @param ... The other arguments of \code{\link{SMC_with_MCMC}} or \code{\link{SMC_marginal}} (number_of_particles, results_name, seed, …).
+#' @return Estimate of the log marginal likelihood (the evidence), as the function run returns it.
+#' @export
+SMC = function(recipe,
+               weighting = NULL,
+               algorithm = NULL,
+               model_parameter_list = list(),
+               ...)
+{
+  if (is.character(recipe))
+  {
+    dots = list(...)
+    compile_arguments = dots[intersect(names(dots), c("external_packages", "julia_bin_dir", "julia_required_libraries",
+                                                     "verify_cpp_function_types", "keep_temporary_recipe_code"))]
+    recipe = do.call(compile, c(list(filenames = recipe, model_parameter_list = model_parameter_list), compile_arguments))
+  }
+  else if (!is.list(recipe))
+    stop('"recipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
+
+  if (is.null(weighting))
+  {
+    prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+    weighting = prepared$settings$weighting
+    if (is.null(weighting))
+      weighting = if (!is.null(prepared$recipe$smc_kernel)) "marginal" else "invariant"
+  }
+  if (identical(weighting, "invariant"))
+    return(SMC_with_MCMC(recipe, algorithm = algorithm, model_parameter_list = model_parameter_list,
+                         weighting = weighting, ...))
+  if (identical(weighting, "marginal") || identical(weighting, "backward"))
+    return(SMC_marginal(recipe, algorithm = algorithm, model_parameter_list = model_parameter_list,
+                        weighting = weighting, ...))
+  stop("SMC: weighting is \"invariant\", \"backward\" or \"marginal\".", call. = FALSE)
+}

@@ -22,7 +22,7 @@ zero_variance(results_directory, f = NULL, degree = 1, gradients = "exact",
 
 \item{burn_in}{(optional) The number of stored iterations of each chain to leave out (default 0).}
 
-\item{sampler}{(optional) "mcmc" (default), or "smc" for the final generation of an SMC run (C542, mcmc-kernels.md L1): its particles with their weights, the coefficients fitted by weighted least squares, the estimates and variances weighted (exact gradients only).}
+\item{sampler}{(optional) "mcmc" (default), or "smc" for the final generation of an SMC run: its particles with their weights, the coefficients fitted by weighted least squares, the estimates and variances weighted (exact gradients only).}
 }
 \value{
 A data frame with one row per element of f's value: Element, Mean (the plain average, weighted for SMC), ZeroVariance (the zero-variance estimate) and Reduction (the residual variance of the corrected values over that of the plain ones); for SMC also ESS, the generation's effective sample size.

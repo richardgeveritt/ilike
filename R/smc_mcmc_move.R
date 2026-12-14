@@ -24,6 +24,7 @@
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.
 #' @param grain_size (optional) The number of particles moved together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and will not depend on whether the run is parallel).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param weighting (optional) Only "invariant" (the default): SMC with MCMC moves weights each particle at its point before the move, assuming the moves leave the current target invariant. \code{\link{SMC}} runs the other weightings. Set in a section with weighting = invariant.
 #' @param estimator (optional) The estimator of the evidence: "product" (default; the product of the steps' mean incremental weights), "path" (path sampling, Zhou, Johansen & Aston: the trapezoidal rule over the annealing schedule of the expected log likelihood) or "corrected_path" (the same with its variance correction). The names are shared with \code{\link{IENKI}}. With a path estimator the value is its estimate, with the product estimate as the attribute "log_evidence_product". Set in a section with estimator = path.
 #' @param unbiased (optional) With sequence = nested_sampling(...): run the adaptive nested sampler, then nested sampling on its levels (fixed), whose estimate of the evidence is unbiased (Salomone et al.); the adaptive run's estimate is the attribute "log_evidence_adaptive". Default FALSE.
 #' @return Estimate of the marginal likelihood. With sequence = models(k, …) (SMC with transformations), the last model's estimate, with an attribute "models": a data frame with each model's k, log_evidence (the estimate of log p(y | k)) and probability (its posterior probability under k's categorical prior, normalised over the models visited). With sequence = nested_sampling(...), the nested-sampling estimate of the log evidence, with attributes "nested_sample" (the weighted posterior sample: see \code{\link{nested_sampling_weights}}), "levels" (the levels) and "log_prior_mass" (the log prior mass above the last level).
@@ -53,7 +54,8 @@ SMC_with_MCMC = function(recipe,
                          progress = getOption("ilike.progress", interactive()),
                          algorithm = NULL,
                          unbiased = FALSE,
-                         estimator = "product")
+                         estimator = "product",
+                         weighting = NULL)
 {
 
   if (is.character(recipe))
@@ -73,6 +75,9 @@ SMC_with_MCMC = function(recipe,
   recipe = prepared$recipe
   model_parameter_list = prepared$model_parameter_list
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  # (TW-S1) SMC() runs the other weightings
+  if (!is.null(weighting) && !identical(weighting, "invariant"))
+    stop(paste("SMC_with_MCMC: weighting = ", weighting, " is not SMC with MCMC moves (weighting = invariant); run it with SMC().", sep = ""), call. = FALSE)
 
   # parallel = TRUE: refuse models that call R; pass the number of threads
   recipe = prepare_parallel(recipe, parallel)

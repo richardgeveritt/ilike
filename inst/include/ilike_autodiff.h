@@ -1,6 +1,6 @@
 // Automatic differentiation for log densities written by the user as
-// templates on the number type (gradient = autodiff, dev/plan.md 3.10
-// stages 2 and 4). Included only in models whose C++ code uses ParametersT,
+// templates on the number type (gradient = autodiff).
+// Included only in models whose C++ code uses ParametersT,
 // so the package's own sources do not depend on it.
 //
 //   template <class T>
@@ -14,8 +14,8 @@
 //   respect to every element of the variable;
 // - Dual (forward mode, autodiff(forward)): a number carrying a value and its
 //   derivative in one direction, one evaluation per element.
-// For second derivatives (second_gradient = autodiff, dev/engine.md 3.10b,
-// C502) the same template is instantiated with Dual2 (hyper-dual numbers):
+// For second derivatives (second_gradient = autodiff) the
+// same template is instantiated with Dual2 (hyper-dual numbers):
 // one evaluation gives one entry of the Hessian.
 
 #ifndef ILIKE_AUTODIFF_H
@@ -47,7 +47,7 @@ struct Dual
   Dual &operator-=(const Dual &b) { this->value -= b.value; this->derivative -= b.derivative; return *this; }
   Dual &operator*=(const Dual &b) { this->derivative = this->derivative * b.value + this->value * b.derivative; this->value *= b.value; return *this; }
   Dual &operator/=(const Dual &b) { this->derivative = (this->derivative * b.value - this->value * b.derivative) / (b.value * b.value); this->value /= b.value; return *this; }
-  // (C503) the value, in an explicit cast only, as (int)x for an index or a
+  // the value, in an explicit cast only, as (int)x for an index or a
   // loop's bound in generated code (piecewise constant: no derivative); never
   // used in an implicit conversion, so overloads are chosen as before
   explicit operator double() const { return this->value; }
@@ -72,7 +72,7 @@ inline Dual operator/(double a, const Dual &b) { return Dual(a / b.value, -a * b
 // functions: f(a) has derivative f'(a.value) a.derivative
 inline Dual dual_function(const Dual &a, double value, double slope) { return Dual(value, slope * a.derivative); }
 
-// --- second order: hyper-dual numbers (C502) -------------------------------------
+// --- second order: hyper-dual numbers --------------------------------------------
 
 // a value, its derivatives in two directions (d1 along e_i, d2 along e_j) and
 // the mixed second derivative d12 (Fike & Alonso's hyper-dual numbers: the
@@ -91,7 +91,7 @@ struct Dual2
   Dual2 &operator-=(const Dual2 &b) { value -= b.value; d1 -= b.d1; d2 -= b.d2; d12 -= b.d12; return *this; }
   Dual2 &operator*=(const Dual2 &b);
   Dual2 &operator/=(const Dual2 &b);
-  // (I4) the value, in an explicit cast only, as Dual's (C503)
+  // the value, in an explicit cast only, as Dual's
   explicit operator double() const { return this->value; }
   explicit operator int() const { return (int)this->value; }
 };
@@ -252,18 +252,18 @@ ILIKE_AD_FUNCTIONS(Dual)
 ILIKE_AD_FUNCTIONS(Var)
 #undef ILIKE_AD_FUNCTIONS
 
-// (C503) digamma, for the generated second derivatives of model statements
+// digamma, for the generated second derivatives of model statements
 // (the gradient code calls it; on Dual its derivative is trigamma)
 inline double digamma(double a) { return boost::math::digamma(a); }
 inline Dual digamma(const Dual &a) { return dual_function(a, boost::math::digamma(a.value), boost::math::trigamma(a.value)); }
-// (I4) and on Dual2, for the generated third derivatives through an integrated
+// and on Dual2, for the generated third derivatives through an integrated
 // Laplace approximation: its second derivative is polygamma(2, a)
 inline Dual2 digamma(const Dual2 &a)
 {
   return dual2_function(a, boost::math::digamma(a.value), boost::math::trigamma(a.value), boost::math::polygamma(2, a.value));
 }
 
-// (C502) the same functions for Dual2, each with its second derivative
+// the same functions for Dual2, each with its second derivative
 inline Dual2 exp(const Dual2 &a) { double e = std::exp(a.value); return dual2_function(a, e, e, e); }
 inline Dual2 log(const Dual2 &a) { double r = 1.0 / a.value; return dual2_function(a, std::log(a.value), r, -r * r); }
 inline Dual2 sqrt(const Dual2 &a) { double s = std::sqrt(a.value); return dual2_function(a, s, 0.5 / s, -0.25 / (s * a.value)); }
@@ -465,7 +465,7 @@ private:
   arma::uword element;
 };
 
-// (C502) the elements of a variable as Dual2s: element i of variable1 has
+// the elements of a variable as Dual2s: element i of variable1 has
 // d1 = 1, element j of variable2 has d2 = 1 (one element may have both)
 class Dual2Matrix
 {
@@ -543,7 +543,7 @@ private:
   std::vector<TapeNode> *tape;
 };
 
-// --- maps written as templates (C322) -------------------------------------------------
+// --- maps written as templates --------------------------------------------------------
 
 // what a map written as a template returns (rj(…, gradient = autodiff)): each
 // variable's elements, in column-major order
@@ -567,7 +567,7 @@ inline Parameters values_to_parameters(const ValuesT<double> &values, const Para
   return output;
 }
 
-// --- matrices written as templates (C375) ----------------------------------------------
+// --- matrices written as templates -----------------------------------------------------
 
 // what a matrix function written as a template returns: the matrix and
 // covariance of linear_gaussian(…) and the covariance of nonlinear_gaussian(…)
@@ -614,7 +614,7 @@ arma::mat forward_gradient(F f, const std::string &variable, const Parameters &p
   return gradient;
 }
 
-// (C502) second derivatives by hyper-dual numbers: the block
+// second derivatives by hyper-dual numbers: the block
 // d^2 f / d variable1 d variable2 (one row per element of variable1, one
 // column per element of variable2), one Dual2 evaluation of f per entry; for
 // a variable with itself, the entries on and above the diagonal only (the

@@ -2,6 +2,8 @@
 #define PARTICLEFILTER_H
 
 #include "smc.h"
+#include "controlled_runs.h"
+#include "sde_kernel.h"
 
 namespace ilike
 {
@@ -11,8 +13,9 @@ class MoveOutput;
 class IndependentProposalKernel;
 class HMMIndex;
 class VectorIndex;
+class QuadraticPolicy;
 
-class ParticleFilter : public SMC
+class ParticleFilter : public SMC, public ControlledTarget
 {
 public:
   
@@ -165,6 +168,51 @@ public:
   std::vector<std::string> state_variables(const Parameters &conditioned_on_parameters) const;
   // stops unless the filter can be run conditionally on a reference path
   void check_conditional_run(const std::string &who) const;
+  // (TW1, dev/algorithms/state-space.md) the auxiliary particle filter: a
+  // look-ahead factor H_t(x_t) (approximating p(y_{t+1} | x_t)) of the
+  // intermediate target at time t only. Generation t's weight gains
+  // log H_t(x_t) - log H_{t-1}(ancestor), so the resampling after weighting
+  // t uses the APF's first-stage weights and, since H is not evaluated at the
+  // last time (H_T = 1), the estimate is still unbiased for p(y). The
+  // estimator is evaluated with the data of time t + 1. Takes ownership.
+  void set_lookahead(LikelihoodEstimator* lookahead_in);
+  void set_bridges(size_t bridges_in); // (SD2)
+  // (SD3) the transition model observes some state variables exactly (an
+  // sde with data in its state): the transition proposal conditions on the
+  // data at observation steps, and the initial particles take the first data
+  void set_exact_observations(const std::vector<std::string> &observed_in);
+  // (TW2) lookahead = predictive_mean(): log H_t(x_t) = the measurements'
+  // log density at the next time's data, at the mean of the transition from
+  // x_t (Pitt & Shephard's choice); needs a Gaussian transition model
+  void set_predictive_mean_lookahead();
+  bool has_lookahead() const { return (this->lookahead != nullptr) || this->lookahead_predictive_mean || (this->policy != nullptr); }
+  // (TW3) twisting by a log-quadratic policy (controlled SMC, iAPF): the
+  // transition proposal becomes the transition model twisted by psi_t, the
+  // initial proposal (a Gaussian prior on the state) is re-centred from
+  // psi_0 at the start of each run, and the look-ahead is
+  // H_t = K_{t+1}(psi_{t+1}). The policy is shared: changing its
+  // coefficients changes the next run. Needs the filter built for twisting
+  // (get_particle_filter with twisting in the recipe: the initial proposal
+  // evaluated in the weights).
+  void set_policy(std::shared_ptr<QuadraticPolicy> policy_in);
+  std::shared_ptr<QuadraticPolicy> get_policy() const { return this->policy; }
+  // a policy of zeros (psi = 1) for this filter's state and times
+  std::shared_ptr<QuadraticPolicy> zero_policy() const;
+  // (TW5) iterate: before each run's first draw, pilot runs refit the
+  // policy from psi = 1 with `particles` particles (the policy is fitted
+  // afresh for each run, so the estimate depends only on the parameters)
+  void set_controlled(const ControlledSettings &settings, size_t particles);
+  // (TW4) refit the policy from a stored run (every generation kept)
+  void fit_policy(const SMCOutput &run);
+  // (TW5) diagnostics of the last controlled run: its pilots' log estimates
+  const std::vector<double>& get_pilot_log_estimates() const { return this->controlled_runs.get_pilot_log_estimates(); }
+  size_t get_rejected_fits() const { return this->controlled_runs.get_rejected_fits(); }
+  // (TW-S3) what the shared iterations (ControlledRuns) need
+  SMCOutput* controlled_pilot_run(const Parameters* conditioned_on_parameters);
+  std::vector<ControlledStep> controlled_records(const SMCOutput &run, bool direct);
+  size_t controlled_number_of_particles() const { return this->number_of_particles; }
+  void controlled_set_number_of_particles(size_t n) { this->set_number_of_particles(n); }
+  void controlled_after_iterations();
 protected:
   std::vector<size_t> prior_factors;      // (CS2) the factors evaluated only at the first time (the prior of the state)
   std::vector<size_t> measurement_factors; // (CS2) the factors evaluated at every time
@@ -264,6 +312,22 @@ protected:
   double update_time_step;
   double current_time;
   size_t current_index;
+  // (SD2) bridges = B: B filter steps per observation interval, the
+  // measurements only at the observation times; bridge_step is the step
+  // within the interval (0 at an observation time)
+  size_t bridges = 1;
+  size_t bridge_step = 0;
+  std::vector<std::string> exact_observed; // (SD3) empty unless set
+  Data exact_values;                       // (SD3) their values at the current observation time
+  void set_exact_values();
+  // (SD3b) twisting with exact observations
+  const SDEKernel* exact_model_kernel() const;
+  Data observed_values_at(size_t time_index) const;
+  bool generation_is_observed(size_t g) const { return (g % this->bridges) == 0; }
+  void set_initial_observed(SMCOutput* current_state);
+  double sub_step_length() const { return this->update_time_step/double(this->predictions_per_update*this->bridges); }
+  size_t fine_step() const { return (this->current_index - this->first_index)*this->bridges + this->bridge_step; }
+  size_t number_of_generations() const { return (this->last_index - this->first_index)*this->bridges + 1; }
 
   // stored here
   // owned (dev/plan.md 3.5, CH3)
@@ -272,6 +336,26 @@ protected:
   bool transition_proposal_is_evaluated;
   
   bool check_termination() const;
+
+  // (TW1) null unless set: no cost to filters without a look-ahead
+  std::unique_ptr<LikelihoodEstimator> lookahead;
+  bool lookahead_predictive_mean = false; // (TW2)
+  std::shared_ptr<QuadraticPolicy> policy; // (TW3) null unless twisting
+  arma::colvec initial_mean;               // (TW3) the state's Gaussian prior, before twisting
+  arma::mat initial_covariance;
+  void twist_initial_proposal();
+  bool controlled = false;                 // (TW5)
+  ControlledRuns controlled_runs; // (TW5; shared with SMCGeneric since TW-S3)
+  bool in_pilot = false;
+  void controlled_iterations(const Parameters* conditioned_on_parameters);
+  SMCOutput* pilot_run(const Parameters* conditioned_on_parameters);
+  void reset_to_first_time();
+  double predictive_mean_lookahead(const Particle &particle, const Index* measurements) const;
+  std::unique_ptr<LikelihoodEstimatorOutput> lookahead_output; // (one output, reused: an exact estimator keeps no state)
+  std::shared_ptr<Data> lookahead_data;
+  arma::colvec lookahead_previous; // log H_{t-1} at the previous generation's particles
+  void add_lookahead(SMCOutput* current_state, arma::colvec &incremental);
+  void refuse_with_lookahead(const std::string &what) const;
 
 };
 }

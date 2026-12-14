@@ -1,4 +1,4 @@
-// marginal SMC (SMC_marginal, M1 in dev/algorithms/unnormalised.md) on a
+// marginal SMC (SMC_marginal) on a
 // conjugate normal model: theta ~ N(0, I_2), y_i ~ N(theta[1] + theta[2], 1).
 // The exact log evidence is that of y ~ N(0, I_5 + 2), and theta[1] +
 // theta[2] | y ~ N(sum(y)/5.5, 1/5.5).

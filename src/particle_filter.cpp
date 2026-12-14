@@ -4,6 +4,8 @@
 #include "vector_factors.h"
 #include <numeric>
 #include "particle_filter.h"
+#include "sde_kernel.h"
+#include "series_data.h"
 #include "normal_source.h"
 #include "hilbert_sort.h"
 #include "caller_tempering.h"
@@ -25,6 +27,11 @@
 #include "hmm_factors.h"
 #include "hmm_index.h"
 #include "vector_index.h"
+#include "likelihood_estimator_output.h"
+#include "quadratic_policy.h"
+#include "twisted_kernel.h"
+#include "gaussian_independent_proposal_kernel.h"
+#include "parameter_particle_simulator.h"
 
 namespace ilike
 {
@@ -80,6 +87,7 @@ ParticleFilter::ParticleFilter(RandomNumberGenerator* rng_in,
   this->current_time = initial_time_in;
   this->initial_time = initial_time_in;
   this->current_index = this->first_index;
+  this->bridge_step = 0;
   
   this->measurement_factors = evaluated_in_pf_weight_update->get_indices();
   this->index.reset(new HMMIndex(evaluated_in_initial_weight_update->get_indices(),
@@ -175,6 +183,10 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
   this->first_index = another.first_index;
   this->last_index = another.last_index;
   this->predictions_per_update = another.predictions_per_update;
+  this->bridges = another.bridges;
+  this->bridge_step = another.bridge_step;
+  this->exact_observed = another.exact_observed;
+  this->exact_values = another.exact_values;
   this->update_time_step = another.update_time_step;
   this->current_time = another.current_time;
   this->initial_time = another.initial_time;
@@ -190,6 +202,24 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
   this->transition_proposal_is_evaluated = another.transition_proposal_is_evaluated;
   this->prior_factors = another.prior_factors;
   this->measurement_factors = another.measurement_factors;
+  // (TW1) the copy has its own look-ahead estimator; its output and data are
+  // made when it first runs
+  if (another.lookahead != nullptr)
+    this->lookahead.reset(another.lookahead->duplicate());
+  else
+    this->lookahead.reset();
+  this->lookahead_predictive_mean = another.lookahead_predictive_mean;
+  // (TW3) the copy shares the policy (its twisted proposal, duplicated above,
+  // points at the same one); the iterations that refit it (TW5) run on one filter
+  this->policy = another.policy;
+  this->initial_mean = another.initial_mean;
+  this->initial_covariance = another.initial_covariance;
+  this->controlled = another.controlled;
+  this->controlled_runs = another.controlled_runs;
+  this->in_pilot = false;
+  this->lookahead_output.reset();
+  this->lookahead_data.reset();
+  this->lookahead_previous.reset();
   // (found with C330: the copy of a model that an annealed path runs on)
   if (this->transition_proposal != NULL)
     this->use_own_proposals(this->transition_proposal->get_proposals(), !another.proposals_to_transform_for.empty());
@@ -209,12 +239,15 @@ SMCOutput* ParticleFilter::specific_run()
 
 SMCOutput* ParticleFilter::specific_initialise_smc()
 {
+  if (this->policy != nullptr)
+    this->twist_initial_proposal();
   SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
   this->first_index = 0;
   this->current_index = this->first_index;
+  this->bridge_step = 0;
   this->current_time = this->initial_time; // (it carried over from the previous run: c2')
   this->factors->set_data(this->current_index, this->last_index);
-  this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
+  this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
   this->sequencer.schedule_parameters[this->time_name] = this->current_time;
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
   this->index->set_time_index(this->current_index);
@@ -225,8 +258,12 @@ void ParticleFilter::simulate_smc(SMCOutput* current_state)
 {
   if (current_state->number_of_smc_iterations()==0)
   {
+    // (TW5) the pilot runs and fits, then this run under the fitted policy
+    if (this->controlled && !this->in_pilot)
+      this->controlled_iterations(NULL);
     // Simulate from the proposal.
     this->simulate_proposal(current_state);
+    this->set_initial_observed(current_state);
   }
   else
   {
@@ -273,9 +310,10 @@ void ParticleFilter::evaluate_smc(SMCOutput* current_state)
   else
   {
     this->current_index = this->first_index;
+  this->bridge_step = 0;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
     this->factors->set_data(this->current_index, this->last_index);
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
+    this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
     this->index->set_time_index(this->current_index);
@@ -400,7 +438,15 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
       }
     }
     
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+    if (!this->has_lookahead())
+      current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+    else
+    {
+      // (TW1) the APF's look-ahead: + log H_t(x_t) - log H_{t-1}(ancestor)
+      arma::colvec incremental = this->the_worker->get_unnormalised_log_incremental_weights();
+      this->add_lookahead(current_state, incremental);
+      current_state->update_weights(incremental);
+    }
     
     // need to add Sequencer here when we add MCMC moves
     
@@ -440,12 +486,15 @@ SMCOutput* ParticleFilter::specific_run(const Parameters &conditioned_on_paramet
 
 SMCOutput* ParticleFilter::specific_initialise_smc(const Parameters &conditioned_on_parameters)
 {
+  if (this->policy != nullptr)
+    this->twist_initial_proposal();
   SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
   this->first_index = 0;
   this->current_index = this->first_index;
+  this->bridge_step = 0;
   this->current_time = this->initial_time; // (it carried over from the previous run: c2')
   this->factors->set_data(this->current_index, this->last_index);
-  this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
+  this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
   this->sequencer.schedule_parameters[this->time_name] = this->current_time;
   this->sequencer.schedule_parameters[this->index_name] = this->current_index;
   this->index->set_time_index(this->current_index);
@@ -462,8 +511,12 @@ void ParticleFilter::simulate_smc(SMCOutput* current_state,
   }
   if (current_state->number_of_smc_iterations()==0)
   {
+    // (TW5) the pilot runs and fits, then this run under the fitted policy
+    if (this->controlled && !this->in_pilot)
+      this->controlled_iterations(&conditioned_on_parameters);
     // Simulate from the proposal.
     this->simulate_proposal(current_state, conditioned_on_parameters);
+    this->set_initial_observed(current_state);
     // (CS2) a conditional run: particle 0 the reference's first state
     if (!this->reference.empty())
       this->install_reference(current_state->back(), 0, true);
@@ -518,9 +571,10 @@ void ParticleFilter::evaluate_smc(SMCOutput* current_state,
   else
   {
     this->current_index = this->first_index;
+  this->bridge_step = 0;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
     this->factors->set_data(this->current_index, this->last_index);
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
+    this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
     this->index->set_time_index(this->current_index);
@@ -542,7 +596,9 @@ void ParticleFilter::evaluate_smcfixed_part_smc(SMCOutput* current_state,
 
 bool ParticleFilter::defers_simulation() const
 {
-  return !this->follows_caller_target && this->sequencer_limit_is_fixed &&
+  // (TW1) with a look-ahead the measurements' maxima no longer bound the
+  // weights, so the early stop of 3.21 is off
+  return !this->has_lookahead() && !this->follows_caller_target && this->sequencer_limit_is_fixed &&
     !this->transition_proposal_is_evaluated && !this->proposal_is_evaluated;
 }
 
@@ -659,7 +715,15 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
       }
     }
     
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+    if (!this->has_lookahead())
+      current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+    else
+    {
+      // (TW1) the APF's look-ahead: + log H_t(x_t) - log H_{t-1}(ancestor)
+      arma::colvec incremental = this->the_worker->get_unnormalised_log_incremental_weights();
+      this->add_lookahead(current_state, incremental);
+      current_state->update_weights(incremental);
+    }
     current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
     current_state->set_llhd(current_state->log_likelihood);
     
@@ -709,6 +773,7 @@ void ParticleFilter::subsample_simulate_smc(SMCOutput* current_state,
   {
     // Simulate from the proposal.
     this->simulate_proposal(current_state, conditioned_on_parameters);
+    this->set_initial_observed(current_state);
   }
   else
   {
@@ -746,9 +811,10 @@ void ParticleFilter::subsample_evaluate_smc(SMCOutput* current_state)
   else
   {
     this->current_index = this->first_index;
+  this->bridge_step = 0;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
     this->factors->set_data(this->current_index, this->last_index);
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
+    this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
     this->index->set_time_index(this->current_index);
@@ -827,6 +893,7 @@ void ParticleFilter::subsample_simulate_smc(SMCOutput* current_state)
   {
     // Simulate from the proposal.
     this->simulate_proposal(current_state);
+    this->set_initial_observed(current_state);
   }
   else
   {
@@ -866,9 +933,10 @@ void ParticleFilter::subsample_evaluate_smc(SMCOutput* current_state,
   else
   {
     this->current_index = this->first_index;
+  this->bridge_step = 0;
     this->current_time = this->initial_time; // (it carried over from the previous run: c2')
     this->factors->set_data(this->current_index, this->last_index);
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step/double(this->predictions_per_update);
+    this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
     this->sequencer.schedule_parameters[this->time_name] = this->current_time;
     this->sequencer.schedule_parameters[this->index_name] = this->current_index;
     this->index->set_time_index(this->current_index);
@@ -994,6 +1062,24 @@ bool ParticleFilter::check_termination() const
 
 void ParticleFilter::increment_time_index()
 {
+  // (SD2) a bridge step: the time advances by one sub-step; the index, the
+  // data and the measurements are those of no observation
+  if ((this->bridges > 1) && (this->bridge_step + 1 < this->bridges))
+  {
+    this->bridge_step = this->bridge_step + 1;
+    this->index->set_observed(false);
+    this->current_time = this->current_time + this->update_time_step/double(this->bridges);
+    this->sequencer.schedule_parameters[this->time_name] = this->current_time;
+    if (this->policy != nullptr)
+      this->policy->set_current_step(this->fine_step());
+    if (!this->exact_observed.empty())
+      this->transition_proposal->set_observation_step(false);
+    return;
+  }
+  // the next observation time (from its last bridge step, the time is that
+  // time: it is computed from the index, not summed, so it does not drift)
+  const bool from_bridge = (this->bridge_step > 0);
+  this->bridge_step = 0;
   // should move to sequencer
   this->current_index = this->current_index+1;
   
@@ -1002,8 +1088,100 @@ void ParticleFilter::increment_time_index()
   
   this->factors->set_data(this->current_index, this->last_index);
   this->index->set_time_index(this->current_index);
-  this->current_time = this->current_time + this->update_time_step;
+  if (from_bridge)
+    this->current_time = this->initial_time + double(this->current_index - this->first_index)*this->update_time_step;
+  else
+    this->current_time = this->current_time + this->update_time_step;
   this->sequencer.schedule_parameters[this->time_name] = this->current_time;
+  if (this->policy != nullptr)
+    this->policy->set_current_step(this->fine_step());
+  if (!this->exact_observed.empty())
+  {
+    this->set_exact_values();
+    this->transition_proposal->set_observation_step(true);
+  }
+}
+
+// (SD3) the observed variables' values at the current index, from the
+// filter's data (a model with no measurement factor has no other data)
+void ParticleFilter::set_exact_values()
+{
+  arma::uvec indices(1);
+  indices(0) = this->current_index;
+  Data row = rows_of_series(*this->data, indices, this->last_index);
+  this->exact_values = Data();
+  for (const std::string &v : this->exact_observed)
+  {
+    const arma::mat* y = row.find_vector(v);
+    if (y == NULL)
+      Rcpp::stop("an sde with exact observations: the data have no " + v + ".");
+    this->exact_values[v] = *y;
+  }
+  this->transition_proposal->set_observed_values(&this->exact_values);
+}
+
+// (SD3) exact observations
+void ParticleFilter::set_exact_observations(const std::vector<std::string> &observed_in)
+{
+  if (observed_in.empty())
+    return;
+  // (the look-ahead and twisting are set after this; a look-ahead of the
+  // user's refuses exact observations itself, twisting supports them)
+  if (this->has_lookahead())
+    Rcpp::stop("an sde with exact observations ([y, u] ~ sde(…)): lookahead is not available with it (twisting = controlled(…) is).");
+  if (this->crank_nicolson_sd > 0.0)
+    Rcpp::stop("an sde with exact observations: not available with correlated = crank_nicolson(...).");
+  if (this->follows_caller_target)
+    Rcpp::stop("an sde with exact observations: not available in SMC^2's data tempering.");
+  if (this->predictions_per_update != 1)
+    Rcpp::stop("an sde with exact observations: one prediction per update is needed (use bridges = B for steps between observations).");
+  if (dynamic_cast<SDEKernel*>(this->transition_proposal.get()) == NULL)
+    Rcpp::stop("an sde with exact observations: its own transition proposal is needed (no transition_proposal = …).");
+  this->exact_observed = observed_in;
+  static_cast<SDEKernel*>(this->transition_proposal.get())->set_exact_observations(true);
+  // the weights hold f / q, the marginal density of the data: the
+  // transition model's density is evaluated
+  this->transition_proposal_is_evaluated = true;
+  this->index->set_evaluate_transition_model(true);
+}
+
+// (SD3b) the model's sde kernel (exact observations)
+const SDEKernel* ParticleFilter::exact_model_kernel() const
+{
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  const SDEKernel* sde = (hmm == NULL) ? NULL : dynamic_cast<const SDEKernel*>(hmm->get_transition_kernel());
+  if (sde == NULL)
+    Rcpp::stop("an sde with exact observations: the transition model is not the sde (internal error).");
+  return sde;
+}
+
+// the observed variables' values at a time index
+Data ParticleFilter::observed_values_at(size_t time_index) const
+{
+  arma::uvec indices(1);
+  indices(0) = time_index;
+  Data row = rows_of_series(*this->data, indices, this->last_index);
+  Data values;
+  for (const std::string &v : this->exact_observed)
+  {
+    const arma::mat* y = row.find_vector(v);
+    if (y == NULL)
+      Rcpp::stop("an sde with exact observations: the data have no " + v + ".");
+    values[v] = *y;
+  }
+  return values;
+}
+
+// (SD3) the initial particles: the observed variables at the first data
+void ParticleFilter::set_initial_observed(SMCOutput* current_state)
+{
+  if (this->exact_observed.empty())
+    return;
+  this->set_exact_values();
+  Particles &particles = current_state->back();
+  for (const std::string &v : this->exact_observed)
+    for (size_t i = 0; i < particles.size(); ++i)
+      particles[i]->back().parameters[v] = this->exact_values[v];
 }
 
 bool ParticleFilter::supports_parallel_copies() const
@@ -1011,6 +1189,10 @@ bool ParticleFilter::supports_parallel_copies() const
   // (dev/efficiency.md item 3) a filter that follows the caller's target
   // keeps its last generation rich, whose particles are repointed to the
   // main filter when the output leaves a group's copy (SMCOutput::repoint_estimator)
+  // (TW5) a twisted filter's copies share one policy, which each would refit
+  // during its runs: not copied (the caller then runs it sequentially)
+  if (this->policy != nullptr)
+    return false;
   return (this->compact_stored_output || (this->lag == 0) || this->follows_caller_target) &&
     (this->factors!=NULL) && this->factors->supports_parallel_copies();
 }
@@ -1112,6 +1294,7 @@ void ParticleFilter::weight_in_chunks(SMCOutput* current_state)
 
 void ParticleFilter::set_follows_caller_target(const std::string &fraction_variable, bool anneal)
 {
+  this->refuse_with_lookahead("a filter whose caller's sequence takes in its observations one at a time (SMC^2)");
   this->follows_caller_target = true;
   this->followed_variable = fraction_variable;
   this->followed_anneal = anneal;
@@ -1318,6 +1501,7 @@ void ParticleFilter::follow_from_start(SMCOutput *current_state, const Parameter
 
 void ParticleFilter::set_crank_nicolson(double sd)
 {
+  this->refuse_with_lookahead("pf(..., correlated = crank_nicolson(...)), which needs the bootstrap filter");
   if (this->follows_caller_target)
     Rcpp::stop("pf(..., correlated = crank_nicolson(...)) is for MCMC moves on the parameters: not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
   if (!this->defers_simulation())
@@ -1498,6 +1682,7 @@ void ParticleFilter::correlated_resample(SMCOutput* current_state)
 // (dev/algorithms/conditional-smc.md CS2)
 void ParticleFilter::check_conditional_run(const std::string &who) const
 {
+  this->refuse_with_lookahead(who + " (a run conditional on a path)");
   if (this->crank_nicolson_sd > 0.0)
     Rcpp::stop(who + ": a correlated filter (correlated = crank_nicolson(…)) cannot be run conditionally on a path.");
   if (this->follows_caller_target)
@@ -1515,6 +1700,8 @@ bool ParticleFilter::has_backward_density() const
 
 double ParticleFilter::log_backward_density(const Particle &next, const Particle &current) const
 {
+  if (this->has_lookahead())
+    this->refuse_with_lookahead("backward sampling and averaging over the filter's paths (their weights would need the look-ahead removed)");
   if (!this->has_backward_density())
     Rcpp::stop("Backward sampling needs the density of the transition model (evaluate_log_transition_model, or a built-in transition).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
@@ -1554,11 +1741,14 @@ void ParticleFilter::set_lagged(const std::vector<size_t> &factors, const std::v
 // schedule variables, as the run had them when it made generation g
 void ParticleFilter::set_generation_context(size_t g)
 {
-  const size_t time_index = this->first_index + g;
+  // (SD2) generation g is bridge step g % B after observation g / B
+  const size_t time_index = this->first_index + g/this->bridges;
+  const size_t bridge = g % this->bridges;
   this->factors->set_data(time_index, this->last_index);
   this->sequencer.schedule_parameters[this->index_name] = time_index;
-  this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(g)*this->update_time_step;
-  this->sequencer.schedule_parameters[this->time_diff_name] = this->update_time_step;
+  this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(g/this->bridges)*this->update_time_step +
+                                                         double(bridge)*this->update_time_step/double(this->bridges);
+  this->sequencer.schedule_parameters[this->time_diff_name] = (this->bridges > 1) ? this->sub_step_length() : this->update_time_step;
 }
 
 double ParticleFilter::complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states)
@@ -1799,4 +1989,532 @@ void ParticleFilter::set_series(const std::vector<std::string> &series)
   hmm->set_series(series);
 }
 
+// --- (TW1) the auxiliary particle filter's look-ahead -------------------------
+
+void ParticleFilter::set_lookahead(LikelihoodEstimator* lookahead_in)
+{
+  std::unique_ptr<LikelihoodEstimator> owned(lookahead_in);
+  if (this->crank_nicolson_sd > 0.0)
+    Rcpp::stop("lookahead: not available with correlated = crank_nicolson(...), which needs the bootstrap filter.");
+  if (this->follows_caller_target)
+    Rcpp::stop("lookahead: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+  if (!this->reference.empty())
+    Rcpp::stop("lookahead: not available in a run conditional on a path.");
+  if (this->lookahead_predictive_mean)
+    Rcpp::stop("lookahead is given twice.");
+  if (this->bridges > 1)
+    Rcpp::stop("lookahead: not available with bridges (it looks to the next observation, not to the next bridge step).");
+  if (!this->exact_observed.empty())
+    Rcpp::stop("lookahead: not available with an sde that observes variables exactly ([y, u] ~ sde(…)); twisting = controlled(…) is.");
+  this->lookahead = std::move(owned);
+  this->lookahead_output.reset();
+  this->lookahead_data.reset();
+  this->lookahead_previous.reset();
+}
+
+void ParticleFilter::refuse_with_lookahead(const std::string &what) const
+{
+  if (this->has_lookahead())
+    Rcpp::stop("lookahead (the auxiliary particle filter) is not available with " + what + ".");
+  if (this->bridges > 1)
+    Rcpp::stop("bridges = " + std::to_string(this->bridges) + " is not available with " + what + ".");
+}
+
+// (SD2) bridges = B: B filter steps per observation interval (each one
+// weighted, resampled and stored), the measurements only at the observation
+// times
+void ParticleFilter::set_bridges(size_t bridges_in)
+{
+  if (bridges_in < 1)
+    Rcpp::stop("bridges is at least 1.");
+  if (bridges_in == 1)
+    return;
+  if (this->has_lookahead())
+    Rcpp::stop("bridges: not available with a look-ahead (it looks to the next observation, not to the next bridge step); "
+               "twisting = controlled(…) gives one for every step.");
+  if (this->crank_nicolson_sd > 0.0)
+    Rcpp::stop("bridges: not available with correlated = crank_nicolson(...).");
+  if (this->follows_caller_target)
+    Rcpp::stop("bridges: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+  if (!this->reference.empty())
+    Rcpp::stop("bridges: not available in a run conditional on a path.");
+  if (this->policy != nullptr)
+    Rcpp::stop("bridges are set before twisting (internal error).");
+  this->bridges = bridges_in;
+}
+
+// Generation t (the current one, just weighted by the measurements at t):
+// add log H_t at each particle (none at the last time, where H_T = 1), and
+// subtract log H_{t-1} at its ancestor, kept from the previous step. The
+// look-ahead reads the data of time t + 1. Sequential: H is evaluated after
+// the (possibly parallel) weights.
+void ParticleFilter::add_lookahead(SMCOutput* current_state, arma::colvec &incremental)
+{
+  Particles &current = current_state->back();
+  const size_t N = current.size();
+  const bool first_step = (current_state->number_of_smc_iterations()==1);
+  arma::colvec here(N, arma::fill::zeros);
+  if (this->current_index < this->last_index)
+  {
+    const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+    if (hmm == NULL)
+      Rcpp::stop("lookahead: the filter's factors are not those of a state-space model.");
+    if (this->policy != nullptr)
+    {
+      // (TW3) H_t(x_t) = K_{t+1}(psi_{t+1})(x_t), from the transition model's
+      // Gaussian moments at x_t
+      const size_t k = this->fine_step(); // (SD2: one policy step per generation)
+      const ProposalKernel* transition = hmm->get_transition_kernel();
+      std::vector<std::string> variables;
+      arma::colvec m;
+      arma::mat S;
+      // (SD3b) the next step lands on an exact observation: H_k is the data's
+      // density under the step, L_k(x_k) = N(y_{k+1}; m_y, S_yy), times the
+      // integral of psi_{k+1} at the data over the conditioned step (so the
+      // data's density counts at generation k, where the twisted model has
+      // it, and every weight is a function of its own generation)
+      if (!this->exact_observed.empty() && this->generation_is_observed(k + 1))
+      {
+        const Data values = this->observed_values_at(this->first_index + (k + 1)/this->bridges);
+        const SDEKernel* sde = this->exact_model_kernel();
+        arma::uvec fixed, free;
+        arma::colvec y;
+        double log_marginal;
+        for (size_t i = 0; i < N; ++i)
+        {
+          sde->conditioned_step(current[i]->back().parameters, values, fixed, free, y, m, S, log_marginal);
+          here(i) = log_marginal + this->policy->log_integral_given(k + 1, fixed, free, y, m, S);
+        }
+      }
+      else
+      for (size_t i = 0; i < N; ++i)
+      {
+        if (!transition->gaussian_moments(current[i]->back(), variables, m, S))
+          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, without a transform).");
+        here(i) = this->policy->log_integral(k + 1, m, S);
+      }
+    }
+    else if (this->lookahead_predictive_mean)
+    {
+      // (TW2) the measurements at time t + 1, at each particle's predicted
+      // mean; the factors' data are set back to time t afterwards
+      std::vector<size_t> own;
+      for (size_t f : this->measurement_factors)
+        if (!hmm->is_lagged(f))
+          own.push_back(f);
+      VectorIndex measurements(own);
+      this->factors->set_data(this->current_index + 1, this->last_index);
+      for (size_t i = 0; i < N; ++i)
+        here(i) = this->predictive_mean_lookahead(current[i]->back(), &measurements);
+      this->factors->set_data(this->current_index, this->last_index);
+    }
+    else
+    {
+      this->lookahead_data = std::make_shared<Data>(hmm->data_at(this->current_index + 1, this->last_index));
+      this->lookahead->change_data(this->lookahead_data);
+      for (size_t i = 0; i < N; ++i)
+      {
+        const Parameters &at = current[i]->back().parameters;
+        if (this->lookahead_output == nullptr)
+          this->lookahead_output.reset(this->lookahead->initialise(at));
+        here(i) = this->lookahead_output->evaluate(at);
+      }
+    }
+  }
+  if (!first_step)
+  {
+    const Particles &previous = *(current_state->end()-2);
+    if (this->lookahead_previous.n_elem != previous.size())
+      Rcpp::stop("lookahead: the previous generation's look-ahead values are missing (internal error).");
+    for (size_t i = 0; i < N; ++i)
+      incremental(i) = incremental(i) - this->lookahead_previous(previous.ancestor_variables[i]);
+  }
+  incremental = incremental + here;
+  this->lookahead_previous = here;
+  current.lookahead_log_values = here; // (TW5: the filtering weights, when written)
+}
+
+
+void ParticleFilter::set_predictive_mean_lookahead()
+{
+  if (this->lookahead != nullptr)
+    Rcpp::stop("lookahead is given twice.");
+  if (this->crank_nicolson_sd > 0.0)
+    Rcpp::stop("lookahead: not available with correlated = crank_nicolson(...), which needs the bootstrap filter.");
+  if (this->follows_caller_target)
+    Rcpp::stop("lookahead: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+  if (this->bridges > 1)
+    Rcpp::stop("lookahead = predictive_mean(): not available with bridges (it looks to the next observation, not to the next bridge step).");
+  if (!this->exact_observed.empty())
+    Rcpp::stop("lookahead = predictive_mean(): not available with an sde that observes variables exactly ([y, u] ~ sde(…)); twisting = controlled(…) is.");
+  if (this->predictions_per_update != 1)
+    Rcpp::stop("lookahead = predictive_mean(): the filter makes several predictions per update (predictions_per_update), "
+               "and the predicted mean is that of one transition; write the look-ahead as a function (lookahead = cpp::f).");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  if ((hmm == NULL) || (hmm->get_transition_kernel() == NULL))
+    Rcpp::stop("lookahead = predictive_mean() needs a state-space model with a transition model.");
+  if (hmm->has_lagged())
+    Rcpp::stop("lookahead = predictive_mean(): a measurement reads the previous state, so it cannot be evaluated at a predicted state alone; "
+               "write the look-ahead as a function (lookahead = cpp::f).");
+  this->lookahead_predictive_mean = true;
+  this->lookahead_previous.reset();
+}
+
+// log of the measurements (at the factors' current data: time t + 1) at the
+// mean of the transition from the particle's state
+double ParticleFilter::predictive_mean_lookahead(const Particle &particle, const Index* measurements) const
+{
+  const HMMFactors* hmm = static_cast<const HMMFactors*>(this->factors.get());
+  std::vector<std::string> variables;
+  arma::colvec mean;
+  arma::mat covariance;
+  if (!hmm->get_transition_kernel()->gaussian_moments(particle, variables, mean, covariance))
+    Rcpp::stop("lookahead = predictive_mean() needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, "
+               "without a transform); write the look-ahead as a function (lookahead = cpp::f).");
+  Parameters predicted;
+  arma::uword start = 0;
+  for (const std::string &v : variables)
+  {
+    arma::mat shape = static_cast<const Parameters&>(particle.parameters)[v];
+    arma::uword n = shape.n_elem;
+    if (start + n > mean.n_elem)
+      Rcpp::stop("lookahead = predictive_mean(): the transition's mean does not match the state (internal error).");
+    predicted[v] = arma::reshape(mean.subvec(start, start + n - 1), shape.n_rows, shape.n_cols);
+    start += n;
+  }
+  Parameters at = particle.parameters;
+  at.deep_overwrite_with_variables_in_argument(predicted);
+  Particle scratch(at, this->factors.get(), NULL, NULL);
+  return scratch.evaluate_likelihoods(measurements);
+}
+
+// --- (TW3) twisting by a policy ----------------------------------------------
+
+std::shared_ptr<QuadraticPolicy> ParticleFilter::zero_policy() const
+{
+  const ParameterParticleSimulator* simulator = dynamic_cast<const ParameterParticleSimulator*>(this->particle_simulator.get());
+  const GaussianIndependentProposalKernel* initial = (simulator == NULL) ? NULL :
+    dynamic_cast<const GaussianIndependentProposalKernel*>(simulator->get_proposal());
+  std::vector<std::string> variables;
+  arma::colvec m;
+  arma::mat S;
+  if ((initial == NULL) || !initial->gaussian_moments(Particle(), variables, m, S))
+    Rcpp::stop("twisting needs a Gaussian prior on the state (x ~ norm(...) or x ~ mvnorm(...)), with no proposal of its own.");
+  if (!this->exact_observed.empty())
+  {
+    // (SD3b) the sde's whole state: the observed variables' sizes from the
+    // first data, the latent ones' from their prior
+    if (this->exact_model_kernel()->get_variables().size() == this->exact_observed.size())
+      Rcpp::stop("twisting: the sde observes its whole state exactly, so there is nothing to twist.");
+    const Data first = this->observed_values_at(this->first_index);
+    size_t d = m.n_elem;
+    for (const std::string &v : this->exact_observed)
+      d += first[v].n_elem;
+    return std::make_shared<QuadraticPolicy>(this->exact_model_kernel()->get_variables(), "", 0, this->number_of_generations(), d);
+  }
+  if (variables.size() != 1)
+    Rcpp::stop("twisting: the state has several variables with priors of their own; one state variable (a vector if needed) is supported for now.");
+  // (SD2) one step per generation, indexed by the filter's fine step (it
+  // sets the policy's current step), not by the index variable
+  return std::make_shared<QuadraticPolicy>(variables, "", 0, this->number_of_generations(), m.n_elem);
+}
+
+void ParticleFilter::set_policy(std::shared_ptr<QuadraticPolicy> policy_in)
+{
+  // (SD3b) with exact observations the policy is over the sde's whole
+  // state (observed and latent), the prior over the latent variables
+  if (!this->exact_observed.empty() && (this->exact_model_kernel()->get_variables().size() == this->exact_observed.size()))
+    Rcpp::stop("twisting: the sde observes its whole state exactly, so there is nothing to twist.");
+  if ((this->lookahead != nullptr) || this->lookahead_predictive_mean)
+    Rcpp::stop("twisting: not available with a look-ahead of its own (the policy gives the look-ahead).");
+  if (this->crank_nicolson_sd > 0.0)
+    Rcpp::stop("twisting: not available with correlated = crank_nicolson(...), which needs the bootstrap filter.");
+  if (this->follows_caller_target)
+    Rcpp::stop("twisting: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+  if (!this->reference.empty())
+    Rcpp::stop("twisting: not available in a run conditional on a path.");
+  if (this->predictions_per_update != 1)
+    Rcpp::stop("twisting: one prediction per update is needed (a policy for each prediction between updates is not written yet).");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  if ((hmm == NULL) || (hmm->get_transition_kernel() == NULL))
+    Rcpp::stop("twisting needs a state-space model with a transition model.");
+  if (hmm->has_lagged())
+    Rcpp::stop("twisting: a measurement reads the previous state; not supported with twisting.");
+  // the state's prior, before twisting, and the transition's variables
+  const ParameterParticleSimulator* simulator = dynamic_cast<const ParameterParticleSimulator*>(this->particle_simulator.get());
+  const GaussianIndependentProposalKernel* initial = (simulator == NULL) ? NULL :
+    dynamic_cast<const GaussianIndependentProposalKernel*>(simulator->get_proposal());
+  std::vector<std::string> variables;
+  if ((initial == NULL) || !initial->gaussian_moments(Particle(), variables, this->initial_mean, this->initial_covariance))
+    Rcpp::stop("twisting needs a Gaussian prior on the state (x ~ norm(...) or x ~ mvnorm(...)), with no proposal of its own.");
+  if (!this->exact_observed.empty())
+  {
+    std::vector<std::string> latent;
+    for (const std::string &v : this->exact_model_kernel()->get_variables())
+      if (std::find(this->exact_observed.begin(), this->exact_observed.end(), v) == this->exact_observed.end())
+        latent.push_back(v);
+    if (variables != latent)
+      Rcpp::stop("twisting with exact observations: the latent variables' priors are not in the sde's order (or not all Gaussian).");
+    if (this->exact_model_kernel()->get_variables() != policy_in->get_variables())
+      Rcpp::stop("twisting: the policy's variables are not the sde's.");
+  }
+  else if (variables != policy_in->get_variables())
+    Rcpp::stop("twisting: the policy's variables are not the state's.");
+  if (policy_in->number_of_steps() != this->number_of_generations())
+    Rcpp::stop("twisting: the policy has " + std::to_string(policy_in->number_of_steps()) + " steps, the filter " +
+               std::to_string(this->number_of_generations()) + " generations.");
+  this->policy = policy_in;
+  // the transition proposal: the transition model twisted by the policy
+  {
+    ProposalKernel* base = hmm->get_transition_kernel()->proposal_kernel_duplicate();
+    // (SD3b) the base steps conditioned on the data at observation times
+    if (!this->exact_observed.empty())
+      static_cast<SDEKernel*>(base)->set_exact_observations(true);
+    this->transition_proposal.reset(new TwistedKernel(base, this->policy));
+  }
+  this->transition_proposal->set_proposal_parameters(&this->algorithm_parameters);
+  this->transition_proposal_is_evaluated = true;
+  // the weights now hold f / f^psi: the transition model's density is
+  // evaluated (the index was made for the bootstrap filter, where f cancels)
+  this->index->set_evaluate_transition_model(true);
+  this->use_own_proposals(this->transition_proposal->get_proposals(), false);
+  this->lookahead_previous.reset();
+}
+
+// the initial proposal N(m0, S0) (the state's prior) twisted by psi_0: the
+// filter owns it (through its particle simulator) and runs one step at a
+// time, so it is reset in place before each run
+void ParticleFilter::twist_initial_proposal()
+{
+  const ParameterParticleSimulator* simulator = dynamic_cast<const ParameterParticleSimulator*>(this->particle_simulator.get());
+  GaussianIndependentProposalKernel* initial = (simulator == NULL) ? NULL :
+    const_cast<GaussianIndependentProposalKernel*>(dynamic_cast<const GaussianIndependentProposalKernel*>(simulator->get_proposal()));
+  if (initial == NULL)
+    Rcpp::stop("twisting: the initial proposal is not the state's Gaussian prior (internal error).");
+  arma::colvec mean;
+  arma::mat covariance;
+  if (!this->exact_observed.empty())
+  {
+    // (SD3b) the first generation is an observation: psi_0 at y_0, on the
+    // latent variables' prior (one latent variable: its prior's variable)
+    const Data first = this->observed_values_at(this->first_index);
+    Parameters like = first;
+    std::vector<std::string> latent;
+    for (const std::string &v : this->exact_model_kernel()->get_variables())
+      if (!first.find_vector(v))
+        latent.push_back(v);
+    if (latent.size() != 1)
+      Rcpp::stop("twisting with exact observations: one latent variable (a vector if needed) is supported for now.");
+    like[latent[0]] = arma::mat(this->initial_mean.n_elem, 1, arma::fill::zeros);
+    arma::uvec fixed, free;
+    this->exact_model_kernel()->observed_split(like, fixed, free);
+    arma::colvec y(fixed.n_elem);
+    arma::colvec stacked = this->policy->stack(like);
+    y = stacked.elem(fixed);
+    this->policy->twisted_moments_given(0, fixed, free, y, this->initial_mean, this->initial_covariance, mean, covariance);
+    initial->set_mean(latent[0], mean);
+    initial->set_covariance(latent[0], covariance);
+    return;
+  }
+  this->policy->twisted_moments(0, this->initial_mean, this->initial_covariance, mean, covariance);
+  const std::string &v = this->policy->get_variables()[0];
+  initial->set_mean(v, mean);
+  initial->set_covariance(v, covariance);
+}
+
+// --- (TW4) fitting the policy: the records of a run's steps ---------------
+
+// (shared fit: ControlledRuns::fit) step k of a twisted filter: the particles
+// of generation k; their log potential, the run's incremental weight log
+// G^psi_k (incremental) or the measurements' density g_k (direct, at the
+// time's data); the transition's Gaussian moments at each (the next step's
+// kernel); the check covariance: the prior's at k = 0, else the transition's
+// at the first particle of the previous generation
+std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &run, bool direct)
+{
+  if (this->policy == nullptr)
+    Rcpp::stop("controlled_records: the filter is not twisted (internal error).");
+  const HMMFactors* hmm = static_cast<const HMMFactors*>(this->factors.get());
+  const ProposalKernel* transition = hmm->get_transition_kernel();
+  const size_t steps = this->policy->number_of_steps();
+  const size_t d = this->policy->dimension();
+  if (run.number_of_stored_generations() != steps)
+    Rcpp::stop("controlled_records: the run kept " + std::to_string(run.number_of_stored_generations()) + " generations of " +
+               std::to_string(steps) + " (internal error).");
+  std::vector<size_t> own;
+  for (size_t f : this->measurement_factors)
+    if (!hmm->is_lagged(f))
+      own.push_back(f);
+  VectorIndex measurements(own);
+  std::vector<std::string> variables;
+  arma::colvec m;
+  arma::mat S;
+  std::vector<ControlledStep> records(steps);
+  for (size_t k = 0; k < steps; ++k)
+  {
+    ControlledStep &record = records[k];
+    const Particles &generation = run.stored_generation(k);
+    const size_t N = generation.size();
+    if (direct)
+      this->set_generation_context(k);
+    record.X.set_size(N, d);
+    record.log_potential.set_size(N);
+    if (k + 1 < steps)
+    {
+      record.next_mean.resize(N);
+      record.next_covariance.resize(N);
+    }
+    for (size_t i = 0; i < N; ++i)
+    {
+      const Particle &particle = generation[i]->back();
+      record.X.row(i) = this->policy->stack(particle.parameters).t();
+      if (direct && (k % this->bridges != 0))
+        record.log_potential(i) = 0.0; // (SD2) a bridge step: no measurement
+      else if (direct)
+      {
+        Particle scratch(particle.parameters, this->factors.get(), NULL, NULL);
+        record.log_potential(i) = scratch.evaluate_likelihoods(&measurements);
+      }
+      else
+        record.log_potential(i) = generation.incremental_log_weights(i);
+      if (k + 1 < steps)
+      {
+        if (!transition->gaussian_moments(particle, variables, m, S))
+          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, without a transform).");
+        record.next_mean[i] = m;
+        record.next_covariance[i] = S;
+      }
+    }
+    if (k == 0)
+      record.check_covariance = this->initial_covariance;
+    else
+    {
+      const Particle &previous = run.stored_generation(k - 1)[0]->back();
+      if (!transition->gaussian_moments(previous, variables, m, S))
+        Rcpp::stop("twisting needs a Gaussian transition model (internal error).");
+      record.check_covariance = S;
+    }
+  }
+  // (SD3b) exact observations: the steps landing on an observation fix the
+  // observed elements, and the data's density there, L_k(x_k) = log N(y_{k+1};
+  // m_y(x_k), S_yy(x_k)), is a potential of the previous generation. The
+  // run's look-ahead already holds it (its incremental weights are the
+  // twisted potentials); for direct refinement it is added here
+  if (!this->exact_observed.empty())
+  {
+    const SDEKernel* sde = this->exact_model_kernel();
+    std::vector<arma::colvec> L(steps);
+    arma::uvec fixed, free;
+    arma::colvec y, m;
+    arma::mat S;
+    double log_marginal;
+    for (size_t k = 0; k < steps; ++k)
+    {
+      ControlledStep &record = records[k];
+      const Particles &generation = run.stored_generation(k);
+      const size_t N = generation.size();
+      if (this->generation_is_observed(k))
+      {
+        sde->observed_split(generation[0]->back().parameters, record.fixed, record.free);
+        if (k > 0)
+        {
+          // the conditioned step's covariance, at the first particle's ancestor
+          const Particles &previous_generation = run.stored_generation(k - 1);
+          const Data values = this->observed_values_at(this->first_index + k/this->bridges);
+          sde->conditioned_step(previous_generation[0]->back().parameters, values, fixed, free, y, m, S, log_marginal);
+          record.check_covariance = S;
+        }
+      }
+      if ((k + 1 < steps) && this->generation_is_observed(k + 1))
+      {
+        const Data values = this->observed_values_at(this->first_index + (k + 1)/this->bridges);
+        L[k].set_size(N);
+        for (size_t i = 0; i < N; ++i)
+        {
+          sde->conditioned_step(generation[i]->back().parameters, values, record.next_fixed, record.next_free, record.next_values,
+                                record.next_mean[i], record.next_covariance[i], log_marginal);
+          L[k](i) = log_marginal;
+        }
+      }
+    }
+    if (direct)
+      for (size_t k = 0; k < steps; ++k)
+        if (L[k].n_elem > 0)
+          records[k].log_potential = records[k].log_potential + L[k];
+  }
+  return records;
+}
+
+void ParticleFilter::fit_policy(const SMCOutput &run)
+{
+  if (this->policy == nullptr)
+    Rcpp::stop("fit_policy: the filter is not twisted (internal error).");
+  this->controlled_runs.fit(*this->policy, this->controlled_records(run, this->controlled_runs.get_settings().direct));
+}
+
+// --- (TW5) the iterations ----------------------------------------------------
+
+void ParticleFilter::set_controlled(const ControlledSettings &settings, size_t particles)
+{
+  if (this->policy == nullptr)
+    Rcpp::stop("twisting: the filter is not built for twisting (internal error).");
+  this->controlled = true;
+  this->controlled_runs = ControlledRuns(settings, particles);
+}
+
+// the filter's state at its first time (as specific_initialise_smc leaves it)
+void ParticleFilter::reset_to_first_time()
+{
+  this->current_index = this->first_index;
+  this->bridge_step = 0;
+  this->current_time = this->initial_time;
+  this->factors->set_data(this->current_index, this->last_index);
+  this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
+  this->sequencer.schedule_parameters[this->time_name] = this->current_time;
+  this->sequencer.schedule_parameters[this->index_name] = this->current_index;
+  this->index->set_time_index(this->current_index);
+  this->lookahead_previous.reset();
+}
+
+// a whole run under the current policy, keeping every generation, written nowhere
+SMCOutput* ParticleFilter::pilot_run(const Parameters* conditioned_on_parameters)
+{
+  // (WS) the fit reads every generation of a pilot run: a filter or
+  // sampler used as a factor compacts its runs, so not its pilot runs
+  struct KeepRich { bool &flag; bool saved; KeepRich(bool &f) : flag(f), saved(f) { flag = false; } ~KeepRich() { flag = saved; } }
+    keep_rich(this->compact_stored_output);
+  const size_t times = this->number_of_generations();
+  std::unique_ptr<SMCOutput> run(new SMCOutput(this, times, times, ""));
+  this->reset_to_first_time();
+  if (conditioned_on_parameters == NULL)
+  {
+    this->twist_initial_proposal();
+    this->simulate_smc(run.get());
+    this->evaluate_smc(run.get());
+  }
+  else
+  {
+    this->twist_initial_proposal();
+    this->simulate_smc(run.get(), *conditioned_on_parameters);
+    this->evaluate_smc(run.get(), *conditioned_on_parameters);
+  }
+  return run.release();
+}
+
+void ParticleFilter::controlled_iterations(const Parameters* conditioned_on_parameters)
+{
+  struct Guard { bool &flag; Guard(bool &f) : flag(f) { flag = true; } ~Guard() { flag = false; } } guard(this->in_pilot);
+  this->controlled_runs.iterate(this, *this->policy, conditioned_on_parameters);
+}
+
+SMCOutput* ParticleFilter::controlled_pilot_run(const Parameters* conditioned_on_parameters)
+{
+  return this->pilot_run(conditioned_on_parameters);
+}
+
+void ParticleFilter::controlled_after_iterations()
+{
+  this->reset_to_first_time();
+  this->twist_initial_proposal();
+}
 }

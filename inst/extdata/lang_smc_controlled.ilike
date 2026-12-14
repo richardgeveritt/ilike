@@ -1,0 +1,37 @@
+// Controlled SMC for a static target (Heng,
+// Bishop, Deligiannidis and Doucet's static examples): SMC() with
+// weighting = backward, an unadjusted Langevin forward kernel, a fixed
+// annealing schedule, and twisting = controlled(…): pilot runs fit a
+// log-quadratic policy that twists the kernel at each move. Model: a
+// logistic regression, y_i ~ Bernoulli(inv_logit(b0 + b1 x_i)), b0, b1 ~ N(0, 2^2);
+// the exact log evidence (a fine grid) is -21.10535.
+data {
+  x = [-0.59, 0.03, -1.52, -1.36, 1.18, -0.93, 1.32, 0.62, -0.05, -1, -0.83, -0.35, -1.54, -0.26, -1.15, 0.01, -0.22, 0.89, -0.59, -0.66,
+       -0.68, -0.02, -0.44, 0.35, 0.07, 0.01, -0.19, -0.77, -0.22, -0.98, -1.1, -0.94, 0.68, -1.58, -0.87, 0.48, -0.19, 1.55, -0.61, -0.35]
+  y = [0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0]
+}
+constants { int n = 40 }
+model {
+  b ~ mvnorm([0, 0], [[4, 0], [0, 4]])
+  for (i in 1:n) y[i] ~ bern(inv_logit(b[1] + b[2] * x[i]))
+}
+// without twisting
+algorithm untwisted {
+  weighting = backward
+  kernel = langevin(b, diag(2), 0.05)
+  sequence = annealing(power, [0, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.7, 0.85, 1])
+}
+// controlled SMC: three pilot runs and fits, then the run returned
+algorithm controlled {
+  weighting = backward
+  kernel = langevin(b, diag(2), 0.05)
+  sequence = annealing(power, [0, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.7, 0.85, 1])
+  twisting = controlled(iterations = 3)
+}
+// no fit: the untwisted sampler
+algorithm controlled_none {
+  weighting = backward
+  kernel = langevin(b, diag(2), 0.05)
+  sequence = annealing(power, [0, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.7, 0.85, 1])
+  twisting = controlled(iterations = 0)
+}

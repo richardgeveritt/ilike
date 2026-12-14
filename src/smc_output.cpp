@@ -1233,6 +1233,15 @@ void SMCOutput::write_to_file(const std::string &dir_name,
                    this->all_particles[deque_index].normalised_log_weights);
       h5_write_vec(iter_grp, "unnormalised_log_weights",
                    this->all_particles[deque_index].unnormalised_log_weights);
+      // (TW5) with a look-ahead, the generation approximates the filtering
+      // distribution times H_t: its filtering weights are W_t / H_t
+      {
+        const Particles &generation = this->all_particles[deque_index];
+        if ((generation.lookahead_log_values.n_elem > 0) &&
+            (generation.lookahead_log_values.n_elem == generation.unnormalised_log_weights.n_elem))
+          h5_write_vec(iter_grp, "filtering_log_weights",
+                       arma::colvec(generation.unnormalised_log_weights - generation.lookahead_log_values));
+      }
       
       // ancestor_index from previous iteration's ancestor_variables
       if (deque_index > 0)
@@ -1474,4 +1483,13 @@ bool SMCOutput::repoint_estimator(LikelihoodEstimator* estimator_in)
   return true;
 }
 
+
+const Particles& SMCOutput::stored_generation(size_t g) const
+{
+  if (this->compacted)
+    Rcpp::stop("SMCOutput::stored_generation: the run's generations were compacted (internal error).");
+  if (g >= this->all_particles.size())
+    Rcpp::stop("SMCOutput::stored_generation: generation " + std::to_string(g) + " was not stored (internal error).");
+  return this->all_particles[g];
+}
 }

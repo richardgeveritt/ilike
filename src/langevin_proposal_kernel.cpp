@@ -1,3 +1,4 @@
+#include "gaussian_noise_proposal_kernel.h" // (TW-S3: stack_gaussian_blocks, sorted_keys)
 #include "move_state.h"
 #include "factor_variables.h"
 #include <iterator>
@@ -693,4 +694,31 @@ arma::colvec LangevinProposalKernel::exact_part_gradient(const Particle &particl
   return exact_gradient_on_scale(particle, index, transform, variable, particle.get_transformed_parameters(this));
 }
 
+
+bool LangevinProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                              arma::colvec &mean, arma::mat &covariance) const
+{
+  if ((this->get_transform() != NULL) || this->position_metric() || this->spsa.active() || this->subsampled.active())
+    return false;
+  const Parameters &at = from.get_transformed_parameters(this);
+  std::vector<arma::colvec> means;
+  std::vector<arma::mat> covariances;
+  variables = sorted_keys(this->proposal_info);
+  for (const std::string &v : variables)
+  {
+    if (v.find(';') != std::string::npos)
+      return false; // (a stacked block: not written)
+    const GaussianProposalInfo &info = this->proposal_info.at(v);
+    double scale = info.get_double_scale();
+    if (const double* tuning = this->tuning_values(from))
+      scale = scale*tuning[0]*tuning[0];
+    arma::colvec x = at.get_colvec(v);
+    if (info.get_covariance().n_rows != x.n_elem)
+      return false;
+    means.push_back(this->drift(from, v, x, scale, info.get_covariance(), this->density_gradient(from, v)));
+    covariances.push_back(scale*info.get_covariance());
+  }
+  stack_gaussian_blocks(means, covariances, mean, covariance);
+  return true;
+}
 }

@@ -86,6 +86,10 @@ public:
   // (CS2) one draw of the proposal's variables (the state's names)
   Parameters simulate_parameters(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters) const;
 
+  // (TW3) the proposal it draws from (a particle filter twisting its
+  // initial distribution resets a Gaussian proposal's moments between runs)
+  const IndependentProposalKernel* get_proposal() const { return this->proposal.get(); }
+
 protected:
   
   void make_copy(const ParameterParticleSimulator &another);

@@ -1,0 +1,40 @@
+// Controlled SMC on a model whose
+// optimal policy is not log-quadratic: counts y_t ~ Poisson(exp(x_t)) of a
+// Gaussian AR(1) state x_t = 0.9 x_{t-1} + N(0, 0.3), x_0 ~ N(0, 1).
+
+data {
+  y = [1, 0, 2, 4, 3, 1, 0, 2, 5, 3]
+}
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(0.9, 0.3)
+  factor obs = cpp::log_poisson
+  time = ssm(index = i, first_index = 0, last_index = 9, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm bootstrap {
+  particles = 200
+}
+
+// three pilot runs and fits, then the run returned: 4 runs of 50 particles
+algorithm controlled {
+  particles = 50
+  twisting = controlled(iterations = 3)
+}
+
+// the iterated APF's stopping rule
+algorithm iterated_apf {
+  particles = 50
+  twisting = iapf(k = 2, tau = 0.5)
+}
+
+cpp {
+double log_poisson(const Parameters &parameters, const Data &data)
+{
+  double y = data["y"][0];
+  double x = parameters["x"][0];
+  return y*x - exp(x) - std::lgamma(y + 1.0);
+}
+}

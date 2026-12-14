@@ -45,6 +45,8 @@ public:
   void set_proposal_parameters(Parameters* proposal_parameters_in);
   
   std::vector<std::string> get_variables() const;
+  bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                        arma::colvec &mean, arma::mat &covariance) const; // (TW2)
   
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   

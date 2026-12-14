@@ -20,6 +20,7 @@
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, it is kept.
 #' @param seed (optional) The seed for the random number generator.
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()).
+#' @param weighting (optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @return Estimate of the log marginal likelihood.
 #' @export
@@ -41,7 +42,8 @@ SMC_marginal = function(recipe,
                         keep_temporary_recipe_code=FALSE,
                         seed = NULL,
                         progress = getOption("ilike.progress", interactive()),
-                        algorithm = NULL)
+                        algorithm = NULL,
+                        weighting = NULL)
 {
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
@@ -59,6 +61,11 @@ SMC_marginal = function(recipe,
   model_parameter_list = prepared$model_parameter_list
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
 
+  # (TW-S1) the kernel sampler's two weightings
+  if (is.null(weighting))
+    weighting = "marginal"
+  if (!(weighting %in% c("marginal", "backward")))
+    stop(paste("SMC_marginal: weighting = ", weighting, " is not run by the kernel sampler (marginal or backward); run it with SMC().", sep = ""), call. = FALSE)
   # (M1) the O(P^2) mixture is evaluated sequentially for now
   if (isTRUE(parallel))
     stop("SMC_marginal: parallel = TRUE is not available yet.")
@@ -93,6 +100,15 @@ SMC_marginal = function(recipe,
   if (is.null(smc_termination_method))
     smc_termination_method = list()
 
+  # (TW-S2) the rejuvenation moves beside the kernel (weighting = backward):
+  # their termination (default one iteration) and weights
+  mcmc_termination_method = get_method(recipe, "mcmc_termination")
+  if (is.null(mcmc_termination_method))
+    mcmc_termination_method = list(method = "iterations", values = list(as.character(1)))
+  mcmc_weights_method = get_method(recipe, "mcmc_weights")
+  if (is.null(mcmc_weights_method))
+    mcmc_weights_method = list()
+
   return(do_smc_marginal(recipe,
                          model_parameter_list,
                          algorithm_parameter_list,
@@ -103,5 +119,8 @@ SMC_marginal = function(recipe,
                          max(2, smc_iterations_to_store),
                          write_to_file_at_each_iteration,
                          results_directory,
-                         seed))
+                         seed,
+                         weighting,
+                         mcmc_termination_method,
+                         mcmc_weights_method))
 }

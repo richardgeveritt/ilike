@@ -386,6 +386,7 @@ void Particles::make_copy(const Particles &another)
   this->normalised_log_weights = another.normalised_log_weights;
   this->previous_normalised_log_weights = another.previous_normalised_log_weights;
   this->incremental_log_weights = another.incremental_log_weights;
+  this->lookahead_log_values = another.lookahead_log_values;
   this->log_normalising_constant_ratio = another.log_normalising_constant_ratio;
   this->resampled_flag = another.resampled_flag;
   this->schedule_parameters = another.schedule_parameters;
@@ -447,6 +448,7 @@ void Particles::make_copy(Particles &&another)
   this->normalised_log_weights = std::move(another.normalised_log_weights);
   this->previous_normalised_log_weights = std::move(another.previous_normalised_log_weights);
   this->incremental_log_weights = std::move(another.incremental_log_weights);
+  this->lookahead_log_values = std::move(another.lookahead_log_values);
   this->log_normalising_constant_ratio = std::move(another.log_normalising_constant_ratio);
   this->resampled_flag = std::move(another.resampled_flag);
   this->schedule_parameters = std::move(another.schedule_parameters);
@@ -495,7 +497,7 @@ void Particles::make_copy(Particles &&another)
 static void stop_if_flat(bool flat)
 {
   if (flat)
-    Rcpp::stop("Particles: this generation is stored flat (as numbers, dev/plan.md 2.6a); its particles cannot be accessed one by one.");
+    Rcpp::stop("Particles: this generation is stored flat (as numbers); its particles cannot be accessed one by one.");
 }
 
 MoveOutput* Particles::operator[](const size_t &i)

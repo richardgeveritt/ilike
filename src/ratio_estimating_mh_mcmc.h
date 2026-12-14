@@ -12,6 +12,8 @@ using namespace Rcpp;
 namespace ilike
 {
 
+class AcceptUniforms;
+
 // As RatioEstimatingMHMCMC, with a proposal that need not be symmetric (its
 // densities enter the ratio as in MetropolisHastingsMCMC): for example the
 // exchange algorithm with a Langevin proposal whose gradient includes an
@@ -77,7 +79,7 @@ protected:
   // move's factors first (a proposal they rule out draws no field), then the
   // fields' terms. Sets the acceptance probability, for tuning and adaptation.
   bool decide(RandomNumberGenerator &rng,
-              double log_u,
+              AcceptUniforms &uniforms,
               const Particle &particle,
               Particle &proposed_particle,
               double &acceptance_probability,

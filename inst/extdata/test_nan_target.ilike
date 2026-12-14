@@ -1,4 +1,4 @@
-// (C570) A target that is NaN outside the prior's support: the C++ prior is
+// A target that is NaN outside the prior's support: the C++ prior is
 // -Inf for sigma <= 0, and norm(0, sigma) has no density there (NaN), so the
 // target, their sum, is NaN (-Inf + NaN = NaN). The proposal puts about 16% of
 // its points at sigma < 0. Such points must get weight zero in IS and SMC, and

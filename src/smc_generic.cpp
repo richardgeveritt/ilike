@@ -9,6 +9,8 @@
 #include "parameter_particle_simulator.h"
 #include "sequential_smc_worker.h"
 #include "mcmc.h"
+#include "quadratic_policy.h"
+#include "twisted_kernel.h"
 #include "move_output.h"
 #include "single_point_move_output.h"
 #include "vector_factors.h"
@@ -16,6 +18,14 @@
 #include "vector_index.h"
 #include "latent_candidates.h"
 #include "particles.h"
+#include "smc_mcmc_move.h"
+#include "smc_criterion.h"
+#include "smc_termination.h"
+#include "factor_variables.h"
+#include "independent_proposal_kernel.h"
+#include "symmetric_proposal_kernel.h"
+#include "chunk_parallel.h"
+#include "mcmc.h"
 
 namespace ilike
 {
@@ -145,6 +155,62 @@ SMCGeneric::SMCGeneric(RandomNumberGenerator* rng_in,
                               25,
                               new PositiveSMCCriterion());
   this->proposal_kernel.reset(proposal_kernel_in);
+  this->L_kernel.reset(L_kernel_in);
+}
+
+// (TW-S0) the full algorithm on the model's factors (SMC_marginal's
+// constructor, moved here: SMCMarginal now derives from this class)
+SMCGeneric::SMCGeneric(RandomNumberGenerator* rng_in,
+                       size_t* seed_in,
+                       Data* data_in,
+                       const Parameters &algorithm_parameters,
+                       size_t number_of_particles_in,
+                       size_t lag_in,
+                       ProposalKernel* kernel_in,
+                       ProposalKernel* L_kernel_in,
+                       SMCCriterion* adaptive_resampling_in,
+                       SMCCriterion* adaptive_target_in,
+                       size_t number_of_bisections_in,
+                       SMCTermination* termination_in,
+                       const std::vector<std::string> &sequence_variables_in,
+                       const std::vector<std::vector<double>> &schedules_in,
+                       const std::vector<LikelihoodEstimator*> &likelihood_estimators_in,
+                       IndependentProposalKernel* proposal_in,
+                       Index* without_cancelled_index,
+                       const Index* full_index,
+                       bool proposal_is_evaluated_in,
+                       const std::string &results_name_in)
+// the previous generation is read when the new one is weighted: at least two
+// are kept (the lag), whatever is stored
+:SMC(rng_in, seed_in, data_in, algorithm_parameters, number_of_particles_in, std::max<size_t>(lag_in, 2),
+     std::max<size_t>(lag_in, 2), kernel_in->get_proposals(), adaptive_resampling_in, proposal_is_evaluated_in,
+     true, true, false, results_name_in)
+{
+  kernel_in->set_proposal_parameters(&this->algorithm_parameters);
+  if (L_kernel_in != NULL)
+    L_kernel_in->set_proposal_parameters(&this->algorithm_parameters);
+  proposal_in->set_proposal_parameters(&this->algorithm_parameters);
+
+  this->index.reset(without_cancelled_index);
+  this->cancelled_index.reset(make_cancelled_index(full_index, without_cancelled_index));
+  this->all_index.reset(full_index->duplicate());
+
+  this->factors.reset(new VectorFactors(likelihood_estimators_in));
+
+  this->particle_simulator.reset(new ParameterParticleSimulator(proposal_in,
+                                                            likelihood_estimators_in));
+
+  this->parallel = false;
+  this->the_worker.reset(new SequentialSMCWorker(this));
+
+  this->sequencer = Sequencer(this->the_worker.get(),
+                              schedules_in,
+                              sequence_variables_in,
+                              number_of_bisections_in,
+                              adaptive_target_in,
+                              termination_in);
+
+  this->proposal_kernel.reset(kernel_in);
   this->L_kernel.reset(L_kernel_in);
 }
 
@@ -281,6 +347,93 @@ void SMCGeneric::make_copy(const SMCGeneric &another)
     this->index.reset();
   this->on_factors = another.on_factors;
   this->schedule_variable = another.schedule_variable;
+  if (another.cancelled_index!=NULL)
+    this->cancelled_index.reset(another.cancelled_index->duplicate());
+  else
+    this->cancelled_index.reset();
+  if (another.all_index!=NULL)
+    this->all_index.reset(another.all_index->duplicate());
+  else
+    this->all_index.reset();
+  this->cancelled_values = another.cancelled_values;
+  if (another.rejuvenation != NULL)
+    this->rejuvenation.reset(another.rejuvenation->mcmc_duplicate());
+  else
+    this->rejuvenation.reset();
+  this->rejuvenating = false;
+  // (TW-S3) a copy shares the policy (its twisted kernel, duplicated above, points at it)
+  this->policy = another.policy;
+  this->controlled_runs = another.controlled_runs;
+  this->controlled = another.controlled;
+  this->in_pilot = false;
+  this->twist_step = 0;
+}
+
+// (TW-S0) the backward-kernel correction: the new particle x' was drawn from
+// K(. | x) at the current target pi (the schedule holds it), x its ancestor:
+//   c_i = v_i + log pi(x') + log L(x | x') - log pi(x) - log K(x' | x),
+// the weight of Del Moral, Doucet & Jasra with the move at a fixed target.
+// pi includes the factors that cancel in the sequence's weights (the prior).
+// L = reverse: L(x | x') = K(x | x'); with a symmetric kernel (no transform)
+// the two kernel terms cancel and are not evaluated. log sum exp(c) estimates
+// the ratio of the normalising constants (1): the running estimate is the
+// one before the move plus it.
+double SMCGeneric::correct_to_previous_target(SMCOutput* current_state)
+{
+  Particles &current = current_state->back();
+  Particles &previous = *(current_state->end()-2);
+  const size_t n = current.size();
+  const bool symmetric = (this->L_kernel == NULL) && (this->proposal_kernel->get_transform() == NULL) &&
+    (dynamic_cast<const SymmetricProposalKernel*>(this->proposal_kernel.get()) != NULL);
+  arma::colvec c(n);
+  for (size_t i = 0; i < n; ++i)
+  {
+    Particle &particle = current[i]->back();
+    double cancelled = this->cancelled_values[i];
+    if (cancelled == -arma::datum::inf)
+    {
+      particle.previous_target_evaluated = -arma::datum::inf;
+      c[i] = -arma::datum::inf;
+      continue;
+    }
+    double sequence_part = particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+    particle.previous_target_evaluated = sequence_part;
+    Particle &ancestor = previous[previous.ancestor_variables[i]]->back();
+    // the ancestor's target value at the same target
+    double ancestor_target = ancestor.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+    if (this->cancelled_index != NULL)
+      ancestor_target = ancestor_target + ancestor.evaluate_likelihoods(this->cancelled_index.get());
+    double kernels = 0.0;
+    if (!symmetric)
+    {
+      double backward = (this->L_kernel == NULL) ? this->proposal_kernel->evaluate_kernel(ancestor, particle)
+                                                 : this->L_kernel->evaluate_kernel(ancestor, particle);
+      kernels = backward - this->proposal_kernel->evaluate_kernel(particle, ancestor);
+    }
+    c[i] = current.previous_normalised_log_weights[i] + cancelled + sequence_part + kernels - ancestor_target;
+    // (TW-S3) the look-ahead the ancestor's weight carried, divided out
+    if (this->policy != nullptr)
+      c[i] = c[i] - this->lookahead_values(previous.ancestor_variables[i]);
+    if (std::isnan(c[i]))
+      c[i] = -arma::datum::inf;
+  }
+  // (TW-S3) the step's record: the moved particles and their potential so far
+  if (this->policy != nullptr)
+  {
+    if (this->twist_step >= this->twist_records.size())
+      Rcpp::stop(this->who() + ": more moves than the policy has steps (internal error).");
+    ControlledStep &record = this->twist_records[this->twist_step];
+    record.X.set_size(n, this->policy->dimension());
+    for (size_t i = 0; i < n; ++i)
+      record.X.row(i) = this->policy->stack(current[i]->back().parameters).t();
+    record.log_potential = c - current.previous_normalised_log_weights;
+    this->twist_step = this->twist_step + 1;
+  }
+  double log_ratio = log_sum_exp(c);
+  if (log_ratio == -arma::datum::inf)
+    Rcpp::stop(this->who() + ": every particle has zero weight after the move (the kernel's draws all fall where the target is zero).");
+  current.previous_normalised_log_weights = c - log_ratio;
+  return current_state->log_likelihood + log_ratio;
 }
 
 SMCOutput* SMCGeneric::specific_run()
@@ -294,52 +447,109 @@ SMCOutput* SMCGeneric::specific_run()
 
 SMCOutput* SMCGeneric::specific_initialise_smc()
 {
-  SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
-  return output;
+  return new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
 }
 
 void SMCGeneric::simulate_smc(SMCOutput* current_state)
 {
+  this->simulate_step(current_state, NULL);
+}
+
+// (TW-S4) one step, of a run given the caller's parameters or not
+void SMCGeneric::simulate_step(SMCOutput* current_state, const Parameters* conditioned_on_parameters)
+{
   if (current_state->number_of_smc_iterations()==0)
   {
-    // Simulate from the proposal.
-    this->simulate_proposal(current_state);
-    
-    // Different at first step?
-    this->sequencer.find_desired_criterion(current_state);
-    
-    // at some point this one might need to be changed to bisection on the ESS
-    this->sequencer.find_next_target_bisection(current_state,
-                                               this->index.get());
-    
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
+    // (TW-S3) the pilot runs and fits, then this run under the fitted policy
+    if (this->controlled && !this->in_pilot)
+    {
+      struct Guard { bool &flag; Guard(bool &f) : flag(f) { flag = true; } ~Guard() { flag = false; } } guard(this->in_pilot);
+      this->controlled_runs.iterate(this, *this->policy, conditioned_on_parameters);
+    }
+    if (this->policy != nullptr)
+      this->start_twisted_run();
+    // the first generation, from the prior (or the importance proposal)
+    if (conditioned_on_parameters == NULL)
+      this->simulate_proposal(current_state);
+    else
+      this->simulate_proposal(current_state, *conditioned_on_parameters);
+    // (drawn from the prior: none outside its support)
+    this->cancelled_values.reset();
+    // (M1) factors set from the population (sav(at = adaptive)): from these
+    // equally weighted draws, for the first reweighting
+    this->factors->smc_adapt(current_state->back());
   }
   else
   {
-    // update proposals
+    // K tuned from the weighted generation, which approximates the current
+    // target (smc_adapt), before resampling chooses the components
     this->proposal_kernel->smc_adapt(current_state);
-    
+    // (M1) and the factors (sav(at = adaptive): theta_hat the weighted mean),
+    // fixed until the next step, so every new particle's estimate uses it
+    this->factors->smc_adapt(current_state->back());
+
+    if (this->rejuvenation != NULL)
+      this->rejuvenation->smc_adapt(current_state);
+    // (TW-S3) the untwisted kernel (the backward kernel) adapts as the
+    // forward kernel's base does
+    if ((this->policy != nullptr) && (this->L_kernel != NULL))
+      this->L_kernel->smc_adapt(current_state);
+
+    // (TW-S3) the look-ahead at the next target, before resampling
+    if (this->policy != nullptr)
+      this->add_twisting_lookahead(current_state);
+
     current_state->normalise_and_resample_weights();
-    
-    // Different at first step?
-    this->sequencer.find_desired_criterion(current_state);
-    this->sequencer.find_next_target_quantile(current_state,
-                                              index.get());
-    
-    // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
+
     Particles* current_particles = &current_state->back();
+    // (TW-S2) the rejuvenation: a generation of the resampled particles,
+    // each moved by the MCMC moves at the current target, with the same
+    // weights (1/P after resampling) and itself as ancestor
+    if (this->rejuvenation != NULL)
+    {
+      Particles* rejuvenated = current_state->add_particles(current_particles);
+      this->rejuvenating = true;
+      try
+      {
+        this->the_worker->move(rejuvenated, current_particles);
+      }
+      catch (...)
+      {
+        this->rejuvenating = false;
+        throw;
+      }
+      this->rejuvenating = false;
+      const size_t P = rejuvenated->size();
+      rejuvenated->normalised_log_weights = rejuvenated->previous_normalised_log_weights;
+      rejuvenated->unnormalised_log_weights = rejuvenated->previous_normalised_log_weights;
+      rejuvenated->incremental_log_weights = arma::colvec(P, arma::fill::zeros);
+      rejuvenated->ancestor_variables.resize(P);
+      std::iota(rejuvenated->ancestor_variables.begin(), rejuvenated->ancestor_variables.end(), 0);
+      rejuvenated->resampled_flag = false;
+      rejuvenated->schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
+      current_particles = rejuvenated;
+    }
     Particles* next_particles = current_state->add_particles(current_particles);
     this->the_worker->move(next_particles,
                            current_particles);
-    
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-    
-    this->evaluate_smcfixed_part_smc(current_state);
-    
+
+    this->evaluate_new_generation(*next_particles);
     current_state->increment_smc_iteration();
-    // involves complete evaluation of weights using current adaptive param
   }
-  
+}
+
+void SMCGeneric::evaluate_new_generation(Particles &generation)
+{
+  const size_t n = generation.size();
+  this->cancelled_values = arma::colvec(n, arma::fill::zeros);
+  for (size_t i = 0; i < n; ++i)
+  {
+    Particle &particle = generation[i]->back();
+    if (this->cancelled_index != NULL)
+      this->cancelled_values[i] = particle.evaluate_likelihoods(this->cancelled_index.get());
+    if (this->cancelled_values[i] != -arma::datum::inf)
+      particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+  }
 }
 
 void SMCGeneric::evaluate_smc(SMCOutput* current_state)
@@ -350,73 +560,134 @@ void SMCGeneric::evaluate_smc(SMCOutput* current_state)
 
 void SMCGeneric::evaluate_smcfixed_part_smc(SMCOutput* current_state)
 {
-  
   this->the_worker->smcfixed_weight(this->index.get(),
                                     current_state->back());
 }
 
 void SMCGeneric::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state)
 {
-  // set sequencer to have values from conditioned_on_parameters
   if (!this->sequencer_limit_is_fixed)
     Rcpp::stop("SMCGeneric::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
-  
-  // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
-  
-  // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
+  this->run_steps(current_state, NULL);
+}
+
+// (TW-S4) the steps of a run, given the caller's parameters or not
+void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* conditioned_on_parameters)
+{
+  // log Σ exp(c): the estimate of the previous target's normalising constant
+  // from the newest particles (0 for the first generation: its previous
+  // weights are 1/P and its previous target the first, a normalised prior)
+  double log_previous_estimate = 0.0;
+  while (true)
   {
-    
-    if (current_state->number_of_smc_iterations()==1)
-    {
-      
-      this->the_worker->weight(this->index.get(),
-                               current_state->back());
-    }
-    else
-    {
-      this->L_kernel->smc_adapt(current_state);
+    check_interrupt(); // between SMC steps (dev/plan.md 3.11)
+    this->sequencer.find_desired_criterion(current_state);
+    this->sequencer.find_next_target_bisection(current_state, this->index.get());
 
-      this->the_worker->generic_weight(this->index.get(),
-                                       current_state->back(),
-                                       *(current_state->end()-2),
-                                       this->proposal_kernel.get(),
-                                       this->L_kernel.get());
-    }
-    
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
-    current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
+    // Z_t's estimate, made afresh at each step
+    current_state->log_likelihood = log_previous_estimate + current_state->calculate_latest_log_normalising_constant_ratio();
     current_state->set_llhd(current_state->log_likelihood);
-
     current_state->set_time_and_reset_start();
-    
-    // check termination, using sequencer
+
+    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
+
     if (this->sequencer.check_termination())
     {
+      // (TW-S3) the last move's potential: its reweighting to the final target
+      if ((this->policy != nullptr) && (this->twist_step > 0))
+      {
+        if (this->twist_step != this->twist_records.size())
+          Rcpp::stop(this->who() + ": the run made " + std::to_string(this->twist_step) + " moves, the policy has " +
+                     std::to_string(this->twist_records.size()) + " steps (internal error).");
+        ControlledStep &record = this->twist_records[this->twist_step - 1];
+        record.log_potential = record.log_potential + current_state->back().incremental_log_weights;
+      }
+      // (M3) the last step: factors that reuse earlier steps' draws (sav(…,
+      // path = nodes(…, exact = true))) remake those parts with fresh draws,
+      // made once and shared, and the step's weights at the final target
+      // and its evidence are made again from them
+      if (this->factors->redraws_on_final_step())
+      {
+        this->factors->set_final_step(true);
+        Particles &last = current_state->back();
+        const bool screened = (this->cancelled_values.n_elem == last.size());
+        for (size_t i = 0; i < last.size(); ++i)
+        {
+          if (screened && (this->cancelled_values[i] == -arma::datum::inf))
+            continue;
+          Particle &particle = last[i]->back();
+          particle.factor_variables->redraw_on_final_step(this->index.get());
+          particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+        }
+        this->weight_for_adapting_sequence(this->index.get(), last);
+        last.update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+        current_state->log_likelihood = log_previous_estimate + current_state->calculate_latest_log_normalising_constant_ratio();
+        current_state->set_llhd(current_state->log_likelihood);
+        this->factors->set_final_step(false);
+      }
       current_state->terminate();
       break;
     }
-    
-    this->simulate_smc(current_state);
-    
+
+    this->simulate_step(current_state, conditioned_on_parameters);
+    log_previous_estimate = this->correct_to_previous_target(current_state);
   }
 }
 
 MoveOutput* SMCGeneric::move(RandomNumberGenerator &rng,
-                             const Particle &particle) const
+                              const Particle &particle) const
 {
-  return new SinglePointMoveOutput(this->proposal_kernel->move(rng,
-                                                               particle));
+  if (this->rejuvenating)
+  {
+    // (TW-S2) the MCMC moves at the current target: every factor evaluated
+    // there first (the moves read the cached values and the target), as
+    // SMC with MCMC moves does
+    Particle start = particle;
+    start.target_evaluated = start.evaluate_likelihoods(this->all_index.get());
+    MoveOutput* output = this->rejuvenation->run(rng, std::move(start));
+    this->rejuvenation->evaluate_unadjusted_factors(output->back());
+    return output;
+  }
+  // (the new particle's estimates deferred to their first evaluation, which
+  // evaluate_new_generation skips outside the prior's support)
+  return new SinglePointMoveOutput(this->proposal_kernel->move(rng, particle, this->all_index.get()));
 }
 
 void SMCGeneric::weight_for_adapting_sequence(const Index* index,
-                                              Particles &current_particles)
+                                               Particles &current_particles)
 {
-  this->the_worker->smcadaptive_given_smcfixed_weight(this->index.get(),
-                                                      current_particles);
+  // the reweighting from π_{t−1} to the trial target (the correction is in
+  // the previous weights and previous_target_evaluated); particles outside
+  // the prior's support (generations after the first) keep weight 0 without
+  // their factors being evaluated
+  const size_t n = current_particles.size();
+  const bool screened = (this->cancelled_values.n_elem == n); // (empty for the first generation)
+  arma::colvec incremental(n);
+  for (size_t i = 0; i < n; ++i)
+  {
+    if (screened && (this->cancelled_values[i] == -arma::datum::inf))
+    {
+      incremental[i] = -arma::datum::inf;
+      continue;
+    }
+    Particle &particle = current_particles[i]->back();
+    double a = particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+    incremental[i] = (a == -arma::datum::inf) ? -arma::datum::inf : a - particle.previous_target_evaluated;
+  }
+  this->the_worker->set_unnormalised_log_incremental_weights(incremental);
 }
 
+// --- not written: runs conditioned on parameters, and subsampling ----------
+
+static void generic_not_written(const std::string &who, const std::string &what)
+{
+  Rcpp::stop(who + ": " + what + " is not written yet.");
+}
+
+// (TW-S4) a run given the caller's parameters (an SMC inside a factor:
+// integrate u with smc(…, weighting = backward | marginal)): the same steps,
+// the first generation drawn given them, and the sequence started afresh at
+// each run (as SMC with MCMC moves does)
 SMCOutput* SMCGeneric::specific_run(const Parameters &conditioned_on_parameters)
 {
   SMCOutput* simulation = this->initialise_smc(conditioned_on_parameters);
@@ -428,73 +699,25 @@ SMCOutput* SMCGeneric::specific_run(const Parameters &conditioned_on_parameters)
 
 SMCOutput* SMCGeneric::specific_initialise_smc(const Parameters &conditioned_on_parameters)
 {
-  SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
-  return output;
+  return new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
 }
 
 void SMCGeneric::simulate_smc(SMCOutput* current_state,
                               const Parameters &conditioned_on_parameters)
 {
-  if (current_state->number_of_smc_iterations()==0)
-  {
-    // Simulate from the proposal.
-    this->simulate_proposal(current_state, conditioned_on_parameters);
-    
-    // Different at first step?
-    this->sequencer.find_desired_criterion(current_state);
-    
-    // at some point this one might need to be changed to bisection on the ESS
-    this->sequencer.find_next_target_bisection(current_state,
-                                               this->index.get());
-    
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-    
-  }
-  else
-  {
-    // update proposals
-    this->proposal_kernel->smc_adapt(current_state);
-    
-    current_state->normalise_and_resample_weights();
-    
-    // Different at first step?
-    
-    // Different at first step?
-    this->sequencer.find_desired_criterion(current_state);
-    this->sequencer.find_next_target_quantile(current_state,
-                                              this->index.get());
-    
-    // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
-    Particles* current_particles = &current_state->back();
-    Particles* next_particles = current_state->add_particles(current_particles);
-    
-    this->the_worker->move(next_particles,
-                           current_particles);
-
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-    
-    this->evaluate_smcfixed_part_smc(current_state,
-                                     conditioned_on_parameters);
-    
-    current_state->increment_smc_iteration();
-    // involves complete evaluation of weights using current adaptive param
-  }
-  
+  this->simulate_step(current_state, &conditioned_on_parameters);
 }
 
 void SMCGeneric::evaluate_smc(SMCOutput* current_state,
                               const Parameters &conditioned_on_parameters)
 {
-  this->evaluate_smcfixed_part_smc(current_state,
-                                   conditioned_on_parameters);
-  this->evaluate_smcadaptive_part_given_smcfixed_smc(current_state,
-                                                     conditioned_on_parameters);
+  this->evaluate_smcfixed_part_smc(current_state, conditioned_on_parameters);
+  this->evaluate_smcadaptive_part_given_smcfixed_smc(current_state, conditioned_on_parameters);
 }
 
 void SMCGeneric::evaluate_smcfixed_part_smc(SMCOutput* current_state,
                                             const Parameters &conditioned_on_parameters)
 {
-  
   this->the_worker->smcfixed_weight(this->index.get(),
                                     current_state->back());
 }
@@ -502,278 +725,198 @@ void SMCGeneric::evaluate_smcfixed_part_smc(SMCOutput* current_state,
 void SMCGeneric::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state,
                                                               const Parameters &conditioned_on_parameters)
 {
-  // set sequencer to have values from conditioned_on_parameters
+  current_state->begin_run_draw(this->get_seed_pointer()); // (C2)
   if (!this->sequencer_limit_is_fixed)
     this->sequencer.set_next_with_parameter(conditioned_on_parameters);
   else
     this->sequencer.reset();
-  
-  // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
-  
-  // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
-  {
-    
-    if (current_state->number_of_smc_iterations()==1)
-    {
-      this->the_worker->weight(this->index.get(),
-                               current_state->back());
-    }
-    else
-    {
-      this->L_kernel->smc_adapt(current_state);
-      
-      this->the_worker->generic_weight(this->index.get(),
-                                       current_state->back(),
-                                       *(current_state->end()-2),
-                                       this->proposal_kernel.get(),
-                                       this->L_kernel.get());
-    }
-    
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
-    current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
-    current_state->set_llhd(current_state->log_likelihood);
-    
-    current_state->set_time_and_reset_start();
-
-    // check termination, using sequencer
-    if (this->sequencer.check_termination())
-    {
-      current_state->terminate();
-      break;
-    }
-    
-    this->simulate_smc(current_state, conditioned_on_parameters);
-    
-  }
-}
-
-MoveOutput* SMCGeneric::subsample_move(RandomNumberGenerator &rng,
-                                       const Particle &particle) const
-{
-  return new SinglePointMoveOutput(this->proposal_kernel->subsample_move(rng,
-                                                                         particle));
-}
-
-void SMCGeneric::subsample_weight_for_adapting_sequence(const Index* index,
-                                                        Particles &current_particles)
-{
-  this->the_worker->subsample_smcadaptive_given_smcfixed_weight(this->index.get(),
-                                                                current_particles);
+  this->run_steps(current_state, &conditioned_on_parameters);
 }
 
 void SMCGeneric::subsample_simulate_smc(SMCOutput* current_state)
 {
-  if (current_state->number_of_smc_iterations()==0)
-  {
-    // Simulate from the proposal.
-    this->simulate_proposal(current_state);
-    
-    // Different at first step?
-    this->sequencer.subsample_find_desired_criterion(current_state);
-    
-    // at some point this one might need to be changed to bisection on the ESS
-    this->sequencer.subsample_find_next_target_bisection(current_state,
-                                                         this->index.get());
-
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-  }
-  else
-  {
-    // update proposals
-    this->proposal_kernel->smc_adapt(current_state);
-    
-    current_state->normalise_and_resample_weights();
-    
-    // Different at first step?
-    this->sequencer.subsample_find_desired_criterion(current_state);
-    this->sequencer.subsample_find_next_target_quantile(current_state,
-                                                        this->index.get());
-    
-    // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
-    Particles* current_particles = &current_state->back();
-    Particles* next_particles = current_state->add_particles(current_particles);
-    this->the_worker->subsample_move(next_particles,
-                                     current_particles);
-    
-    this->subsample_evaluate_smcfixed_part_smc(current_state);
-    
-    current_state->increment_smc_iteration();
-    // involves complete evaluation of weights using current adaptive param
-  }
-  
-}
-
-void SMCGeneric::subsample_simulate_smc(SMCOutput* current_state,
-                                        const Parameters &conditioned_on_parameters)
-{
-  if (current_state->number_of_smc_iterations()==0)
-  {
-    // Simulate from the proposal.
-    this->simulate_proposal(current_state, conditioned_on_parameters);
-    
-    // Different at first step?
-    this->sequencer.subsample_find_desired_criterion(current_state);
-    
-    // at some point this one might need to be changed to bisection on the ESS
-    this->sequencer.subsample_find_next_target_bisection(current_state,
-                                                         this->index.get());
-    
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-  }
-  else
-  {
-    // update proposals
-    this->proposal_kernel->smc_adapt(current_state);
-    
-    current_state->normalise_and_resample_weights();
-    
-    // Different at first step?
-    this->sequencer.subsample_find_desired_criterion(current_state);
-    this->sequencer.subsample_find_next_target_quantile(current_state,
-                                                        this->index.get());
-    
-    // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
-    Particles* current_particles = &current_state->back();
-    Particles* next_particles = current_state->add_particles(current_particles);
-    this->the_worker->subsample_move(next_particles,
-                                     current_particles);
-    
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-    
-    this->subsample_evaluate_smcfixed_part_smc(current_state,
-                                               conditioned_on_parameters);
-    
-    current_state->increment_smc_iteration();
-    // involves complete evaluation of weights using current adaptive param
-  }
-  
+  generic_not_written(this->who(), "subsampling");
 }
 
 void SMCGeneric::subsample_evaluate_smc(SMCOutput* current_state)
 {
-  this->subsample_evaluate_smcfixed_part_smc(current_state);
-  this->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(current_state);
-}
-
-void SMCGeneric::subsample_evaluate_smc(SMCOutput* current_state,
-                                        const Parameters &conditioned_on_parameters)
-{
-  this->subsample_evaluate_smcfixed_part_smc(current_state,
-                                             conditioned_on_parameters);
-  this->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(current_state,
-                                                               conditioned_on_parameters);
+  generic_not_written(this->who(), "subsampling");
 }
 
 void SMCGeneric::subsample_evaluate_smcfixed_part_smc(SMCOutput* current_state)
 {
-  
-  this->the_worker->subsample_smcfixed_weight(this->index.get(),
-                                              current_state->back());
-}
-
-void SMCGeneric::subsample_evaluate_smcfixed_part_smc(SMCOutput* current_state,
-                                                      const Parameters &conditioned_on_parameters)
-{
-  
-  this->the_worker->subsample_smcfixed_weight(this->index.get(),
-                                              current_state->back());
+  generic_not_written(this->who(), "subsampling");
 }
 
 void SMCGeneric::subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state)
 {
-  // set sequencer to have values from conditioned_on_parameters
-  
-  // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
-  
-  // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
-  {
-    
-    if (current_state->number_of_smc_iterations()==1)
-    {
-      this->the_worker->subsample_weight(this->index.get(),
-                                         current_state->back());
-    }
-    else
-    {
-      this->L_kernel->smc_adapt(current_state);
-      
-      this->the_worker->subsample_generic_weight(this->index.get(),
-                                                 current_state->back(),
-                                                 *(current_state->end()-2),
-                                                 this->proposal_kernel.get(),
-                                                 this->L_kernel.get());
-    }
-    
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
-    current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
+  generic_not_written(this->who(), "subsampling");
+}
 
-    current_state->set_llhd(current_state->subsample_log_likelihood);
-    current_state->set_time_and_reset_start();
-    
-    // check termination, using sequencer
-    if (this->sequencer.check_termination())
-    {
-      current_state->terminate();
-      break;
-    }
-    
-    this->subsample_simulate_smc(current_state);
-    
-  }
+void SMCGeneric::subsample_simulate_smc(SMCOutput* current_state,
+                                         const Parameters &conditioned_on_parameters)
+{
+  generic_not_written(this->who(), "subsampling");
+}
+
+void SMCGeneric::subsample_evaluate_smc(SMCOutput* current_state,
+                                         const Parameters &conditioned_on_parameters)
+{
+  generic_not_written(this->who(), "subsampling");
+}
+
+void SMCGeneric::subsample_evaluate_smcfixed_part_smc(SMCOutput* current_state,
+                                                       const Parameters &conditioned_on_parameters)
+{
+  generic_not_written(this->who(), "subsampling");
 }
 
 void SMCGeneric::subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state,
-                                                                        const Parameters &conditioned_on_parameters)
+                                                                         const Parameters &conditioned_on_parameters)
 {
-  // set sequencer to have values from conditioned_on_parameters
-  if (!this->sequencer_limit_is_fixed)
-    this->sequencer.set_next_with_parameter(conditioned_on_parameters);
-  else
-    this->sequencer.reset();
-  
-  // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
-  
-  // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
-  {
-    
-    if (current_state->number_of_smc_iterations()==1)
-    {
-      this->the_worker->subsample_weight(this->index.get(),
-                                         current_state->back());
-    }
-    else
-    {
-      this->L_kernel->smc_adapt(current_state);
-      
-      this->the_worker->subsample_generic_weight(this->index.get(),
-                                                 current_state->back(),
-                                                 *(current_state->end()-2),
-                                                 this->proposal_kernel.get(),
-                                                 this->L_kernel.get());
-    }
-    
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
-    current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
-
-    current_state->set_llhd(current_state->subsample_log_likelihood);
-    current_state->set_time_and_reset_start();
-    
-    // check termination, using sequencer
-    if (this->sequencer.check_termination())
-    {
-      current_state->terminate();
-      break;
-    }
-    
-    this->subsample_simulate_smc(current_state, conditioned_on_parameters);
-    
-  }
+  generic_not_written(this->who(), "subsampling");
 }
 
+MoveOutput* SMCGeneric::subsample_move(RandomNumberGenerator &rng,
+                                        const Particle &particle) const
+{
+  generic_not_written(this->who(), "subsampling");
+  return NULL;
+}
+
+void SMCGeneric::subsample_weight_for_adapting_sequence(const Index* index,
+                                                         Particles &current_particles)
+{
+  generic_not_written(this->who(), "subsampling");
+}
+
+
+void SMCGeneric::set_rejuvenation(MCMC* mcmc_in)
+{
+  this->rejuvenation.reset(mcmc_in);
+}
+
+// --- (TW-S3) controlled SMC for static targets --------------------------------
+
+void SMCGeneric::set_controlled(const ControlledSettings &settings, size_t moves)
+{
+  if ((this->L_kernel != NULL) || (this->policy != nullptr))
+    Rcpp::stop(this->who() + ": twisting needs weighting = backward(reverse) (internal error).");
+  if (this->rejuvenation != NULL)
+    Rcpp::stop(this->who() + ": twisting with moves beside the kernel (rejuvenation) is not written yet: the look-ahead would "
+               "have to be at the rejuvenated particles, and the moves invariant for the twisted target.");
+  if (settings.direct)
+    Rcpp::stop(this->who() + ": twisting = controlled(refine = \"direct\") is for particle filters; an SMC sampler refines incrementally.");
+  if (settings.rule == ControlledSettings::Rule::iapf)
+    Rcpp::stop(this->who() + ": twisting = iapf(…) is for particle filters (its rule doubles the particles); use controlled(…).");
+  if (moves == 0)
+    Rcpp::stop(this->who() + ": twisting needs at least one move (a schedule of at least three values).");
+  // the policy's variables and dimension are set at the first particle
+  this->policy = std::make_shared<QuadraticPolicy>(std::vector<std::string>(), std::string(""), 0, moves, 0);
+  // the untwisted kernel stays, as the backward kernel (L = K reversed, and
+  // the proposal lists keep pointing at it); the forward kernel is it twisted
+  this->L_kernel.reset(this->proposal_kernel.release());
+  this->proposal_kernel.reset(new TwistedKernel(this->L_kernel->proposal_kernel_duplicate(), this->policy));
+  this->proposal_kernel->set_proposal_parameters(&this->algorithm_parameters);
+  this->use_own_proposals(this->proposal_kernel->get_proposals(), !this->proposals_to_transform_for.empty());
+  this->controlled = true;
+  this->controlled_runs = ControlledRuns(settings, this->number_of_particles);
+}
+
+void SMCGeneric::start_twisted_run()
+{
+  this->twist_step = 0;
+  this->lookahead_values.reset();
+  this->twist_records.assign(this->policy->number_of_steps(), ControlledStep());
+}
+
+// after the next target is chosen, before resampling: H(x) = K(psi_k)(x) at
+// each particle of the newest generation (the kernel at the new target), added
+// to its weight and, as log sum_i W_i H(x_i), to the evidence; the kernel's
+// moments are the previous record's next-step moments
+void SMCGeneric::add_twisting_lookahead(SMCOutput* current_state)
+{
+  Particles &generation = current_state->back();
+  const size_t N = generation.size();
+  const size_t k = this->twist_step;
+  if (k >= this->policy->number_of_steps())
+    Rcpp::stop(this->who() + ": more moves than the policy has steps: twisting needs a fixed schedule (internal error).");
+  this->policy->set_current_step(k);
+  std::vector<std::string> variables;
+  arma::colvec m;
+  arma::mat S;
+  arma::colvec H(N);
+  for (size_t i = 0; i < N; ++i)
+  {
+    if (!this->L_kernel->gaussian_moments(generation[i]->back(), variables, m, S))
+      Rcpp::stop(this->who() + ": twisting needs a kernel with Gaussian moments: langevin(…) with an exact gradient, or a Gaussian random walk "
+                 "(norm_rw, mvnorm_rw), without a transform.");
+    if (this->policy->dimension() == 0)
+      this->policy->set_state(variables, m.n_elem);
+    if (i == 0)
+      this->twist_records[k].check_covariance = S;
+    if (k > 0)
+    {
+      ControlledStep &previous = this->twist_records[k - 1];
+      if (previous.next_mean.size() != N)
+      {
+        previous.next_mean.resize(N);
+        previous.next_covariance.resize(N);
+      }
+      previous.next_mean[i] = m;
+      previous.next_covariance[i] = S;
+    }
+    H(i) = this->policy->log_integral(k, m, S);
+  }
+  arma::colvec &w = generation.unnormalised_log_weights;
+  const double before = log_sum_exp(w);
+  w = w + H;
+  current_state->log_likelihood = current_state->log_likelihood + log_sum_exp(w) - before;
+  if (k > 0)
+  {
+    ControlledStep &previous = this->twist_records[k - 1];
+    previous.log_potential = previous.log_potential + generation.incremental_log_weights + H;
+  }
+  this->lookahead_values = H;
+}
+
+SMCOutput* SMCGeneric::controlled_pilot_run(const Parameters* conditioned_on_parameters)
+{
+  // (WS) the fit reads every generation of a pilot run: a filter or
+  // sampler used as a factor compacts its runs, so not its pilot runs
+  struct KeepRich { bool &flag; bool saved; KeepRich(bool &f) : flag(f), saved(f) { flag = false; } ~KeepRich() { flag = saved; } }
+    keep_rich(this->compact_stored_output);
+  std::unique_ptr<SMCOutput> run(new SMCOutput(this, this->lag, this->lag_proposed, ""));
+  this->sequencer.reset();
+  if (conditioned_on_parameters == NULL)
+  {
+    this->simulate_smc(run.get());
+    this->evaluate_smc(run.get());
+  }
+  else
+  {
+    // (TW-S4) given the caller's parameters
+    this->simulate_smc(run.get(), *conditioned_on_parameters);
+    this->evaluate_smc(run.get(), *conditioned_on_parameters);
+  }
+  return run.release();
+}
+
+std::vector<ControlledStep> SMCGeneric::controlled_records(const SMCOutput &run, bool direct)
+{
+  if (direct)
+    Rcpp::stop(this->who() + ": refine = \"direct\" is for particle filters (internal error).");
+  return this->twist_records;
+}
+
+void SMCGeneric::controlled_set_number_of_particles(size_t n)
+{
+  if (n != this->number_of_particles)
+    Rcpp::stop(this->who() + ": the number of particles cannot change between the iterations (internal error).");
+}
+
+void SMCGeneric::controlled_after_iterations()
+{
+  this->sequencer.reset();
+}
 }
