@@ -1163,7 +1163,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
         // attributes list each kind's variables
         if (!this->all_particles[deque_index].is_flat())
         {
-          std::vector<std::string> names, skeleton_variables, gradient_variables;
+          std::vector<std::string> names, skeleton_variables, gradient_variables, tgradient_variables;
           for (auto &p : particles)
             p->record_names(names);
           for (const std::string &name : names)
@@ -1172,6 +1172,8 @@ void SMCOutput::write_to_file(const std::string &dir_name,
               skeleton_variables.push_back(name.substr(9));
             else if (name.compare(0, 9, "gradient_") == 0)
               gradient_variables.push_back(name.substr(9));
+            else if (name.compare(0, 10, "tgradient_") == 0) // (C597) on a transformed scale
+              tgradient_variables.push_back(name.substr(10));
             std::vector<double> all;
             size_t width = 0;
             for (size_t i=0; i<particles.size(); ++i)
@@ -1198,6 +1200,8 @@ void SMCOutput::write_to_file(const std::string &dir_name,
             h5_set_str_attr(root, "skeleton_variables", skeleton_variables);
           if (!gradient_variables.empty())
             h5_set_str_attr(root, "gradient_variables", gradient_variables);
+          if (!tgradient_variables.empty())
+            h5_set_str_attr(root, "tgradient_variables", tgradient_variables);
         }
       }
 

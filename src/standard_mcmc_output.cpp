@@ -168,7 +168,8 @@ void StandardMCMCOutput::record(const Particle &particle_in)
             rows.push_back(values(r, c));
         }
       };
-      const std::string &skeleton = skeleton_state_prefix(), &gradient = gradient_state_prefix();
+      const std::string &skeleton = skeleton_state_prefix(), &gradient = gradient_state_prefix(),
+                        &transformed = transformed_gradient_state_prefix();
       for (const std::string &name : particle_in.move_state->get_vector_variables())
       {
         if (name.compare(0, skeleton.size(), skeleton) == 0)
@@ -178,6 +179,12 @@ void StandardMCMCOutput::record(const Particle &particle_in)
           // (one row: count, point, gradient)
           const arma::mat &value = (*particle_in.move_state)[name];
           add("gradient_" + name.substr(gradient.size()), arma::mat(arma::vectorise(value).t()), 1);
+        }
+        else if (name.compare(0, transformed.size(), transformed) == 0)
+        {
+          // (C597) one row: count, d_x, x, z, g
+          const arma::mat &value = (*particle_in.move_state)[name];
+          add("tgradient_" + name.substr(transformed.size()), arma::mat(arma::vectorise(value).t()), 1);
         }
       }
     }

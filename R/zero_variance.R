@@ -19,7 +19,10 @@
 #' and the gradient it used there, minibatch or control-variate estimates
 #' included; free, and what stochastic gradient methods need for large data).
 #' With stored gradients the points are those start points, and f is a function
-#' of the move's variable only.
+#' of the move's variable only. When the move has a transform (\code{transform =
+#' [log(s)]}, say), the control variates are made on the move's scale, where
+#' the chain samples and the target's tails vanish, from the gradient it used
+#' there, while f is evaluated at the variable itself.
 #'
 #' @param results_directory The folder in which the results of an MCMC run are stored.
 #' @param f (optional) A function of a point (a named list of the parameters' values) returning a number or a numeric vector (default: every element of the variables used).
@@ -92,6 +95,7 @@ zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "e
     theta = t(sapply(points, function(p) unlist(p[variables], use.names = FALSE)))
     if (length(variables) == 1 && length(points[[1]][[variables]]) == 1)
       theta = matrix(theta, ncol = 1)
+    x = theta
     element_names = unlist(lapply(variables, function(v) if (length(points[[1]][[v]]) == 1) v else paste0(v, "[", seq_along(points[[1]][[v]]), "]")))
   }
   else
@@ -101,22 +105,43 @@ zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "e
       stop(paste("HDF5 output file not found:", h5_path))
     h5f = hdf5r::H5File$new(h5_path, mode = "r")
     on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-    if (!("gradient_variables" %in% hdf5r::h5attr_names(h5f)))
+    # (C597) records on a transformed scale are tgradient_<v>: (x, z, g), the
+    # control variates made on z (where the chain samples, and the tails
+    # vanish), f evaluated at the model-scale point x
+    attributes = hdf5r::h5attr_names(h5f)
+    plain = if ("gradient_variables" %in% attributes) h5f$attr_open("gradient_variables")$read() else character(0)
+    transformed = if ("tgradient_variables" %in% attributes) h5f$attr_open("tgradient_variables")$read() else character(0)
+    recorded = c(plain, transformed)
+    if (length(recorded) == 0)
       stop("zero_variance: the output holds no stored gradients (give the langevin or adaptive_langevin move zero_variance = true).")
-    recorded = h5f$attr_open("gradient_variables")$read()
     if (is.null(variables))
       variables = recorded[1]
     if ((length(variables) != 1) || !(variables %in% recorded))
       stop("zero_variance: with stored gradients, variables is one recorded variable (recorded: ", paste(recorded, collapse = ", "), ").")
+    on_transformed = variables %in% transformed
     targets = sort(as.integer(names(h5f[["iteration"]])))
-    raw = h5f[[paste0("iteration/", max(targets), "/gradient_", variables)]]$read()
+    raw = h5f[[paste0("iteration/", max(targets), if (on_transformed) "/tgradient_" else "/gradient_", variables)]]$read()
     values = if (is.matrix(raw)) t(raw) else matrix(raw, nrow = 1)
     values = values[values[, 2] > burn_in, , drop = FALSE]
-    d = (ncol(values) - 2)/2
-    theta = values[, 2 + seq_len(d), drop = FALSE]
-    G = values[, 2 + d + seq_len(d), drop = FALSE]
-    points = lapply(seq_len(nrow(theta)), function(i) stats::setNames(list(theta[i, ]), variables))
-    element_names = if (d == 1) variables else paste0(variables, "[", seq_len(d), "]")
+    if (on_transformed)
+    {
+      # (chain, iteration, d_x, x, z, g)
+      dx = values[1, 3]
+      d = (ncol(values) - 3 - dx)/2
+      x = values[, 3 + seq_len(dx), drop = FALSE]
+      theta = values[, 3 + dx + seq_len(d), drop = FALSE]
+      G = values[, 3 + dx + d + seq_len(d), drop = FALSE]
+    }
+    else
+    {
+      d = (ncol(values) - 2)/2
+      theta = values[, 2 + seq_len(d), drop = FALSE]
+      G = values[, 2 + d + seq_len(d), drop = FALSE]
+      x = theta
+      dx = d
+    }
+    points = lapply(seq_len(nrow(x)), function(i) stats::setNames(list(x[i, ]), variables))
+    element_names = if (dx == 1) variables else paste0(variables, "[", seq_len(dx), "]")
   }
   if (nrow(G) < 3)
     stop("zero_variance: too few points.")
@@ -134,7 +159,7 @@ zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "e
   # f at the points
   if (is.null(f))
   {
-    Fv = theta
+    Fv = x
     f_names = element_names
   }
   else

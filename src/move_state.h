@@ -49,6 +49,16 @@ inline const std::string &gradient_state_prefix()
   return prefix;
 }
 
+// (C597) on a transformed scale: the value is (count, d_x, x, z, g), x the
+// model-scale point (d_x values), z the point on the move's scale and g the
+// gradient used there (of log pi(x(z)) + log|dx/dz|); written as the record
+// tgradient_<variable>, so that the outputs without a transform are unchanged
+inline const std::string &transformed_gradient_state_prefix()
+{
+  static const std::string prefix = "ilike_tgradient:";
+  return prefix;
+}
+
 // keep value under key (a new state object: the old one may be shared by
 // copies of the particle)
 inline void keep_move_state(Particle &particle, const std::string &key, const arma::mat &value)

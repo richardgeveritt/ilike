@@ -168,3 +168,4 @@ version,date,note
 0.0.39.1,2026-12-14,"fix: the joint (several variables) sparse Laplace route read a dead stack object when computing its Hessian products (AddressSanitizer)"
 0.0.40.0,2026-12-14,"adam(..., amsgrad = true): AMSGrad, the running maximum of the second moment in the denominator (with zeroth_order gradients, ZO-AdaMM)"
 0.0.41.0,2026-12-14,"minibatches (subsample = m) and zeroth-order gradients on a transformed scale: langevin, adaptive_langevin, sghmc and the optimisers take subsample with the built-in transforms; langevin, barker and hmc take zeroth_order or spsa with a transform (the exact gradient of log|dx/dz| added)"
+0.0.41.1,2026-12-14,"zero_variance = true with a transform: the point and gradient recorded on the move's scale (record tgradient_<v>) and the control variates made there, f at the variable itself; sghmc and adaptive_langevin had recorded the transformed point as the variable"

@@ -85,3 +85,37 @@ test_that("zero-variance estimates from SMC output: exact on a normal posterior"
   expect_equal(z2$ZeroVariance, zv_m^2 + zv_v, tolerance = 1e-8)
   expect_error(ilike::zero_variance("zv_smc", gradients = "stored", sampler = "smc"), "no stored gradients")
 })
+
+# (C597) a move with a transform: the control variates on the move's scale z (record tgradient_<v>), f at the variable
+# itself. With s ~ lnorm(0, 1) and y[j] ~ N(log s, 1), the target on z = log s is Gaussian, N(m, v) with v = 1/11 and
+# m = v sum(y), so degree 1 on z gives E[log s] exactly, from any chain
+test_that("stored gradients on a transformed scale: exact for a Gaussian target on z; f sees the variable itself", {
+  on.exit(unlink("zv_transformed", recursive = TRUE), add = TRUE)
+  lines = c(paste0("data { y = [", paste(zv_y, collapse = ", "), "] }"), "model {", "  s ~ lnorm(0, 1)",
+            "  for (j in 1:10) y[j] ~ norm(log(s), 1)", "}")
+  zv_run(lines, "unadjusted(langevin(s, [[1]], 0.05, zero_variance = true), transform = [log(s)])", "zv_transformed", 500, list(s = 1))
+  z = ilike::zero_variance("zv_transformed", f = function(p) log(p$s), gradients = "stored")
+  expect_equal(z$ZeroVariance, sum(zv_y)/11, tolerance = 1e-8)
+  expect_lt(z$Reduction, 1e-10)
+  # the default f is s itself (not log s), named s
+  d = ilike::zero_variance("zv_transformed", gradients = "stored")
+  expect_equal(d$Element, "s")
+  expect_gt(d$Mean, 1)
+})
+
+test_that("stored gradients on a transformed scale: ULA and SGHMC on log(s) against the posterior", {
+  skip_on_cran()
+  # y[j] ~ N(0, s), s ~ gamma(2, 1): E[s] = 1.7954 by quadrature. Measured with degree 2 (50,000 iterations, 1000 left out):
+  # ULA 1.7954 (reduction 0.0065), SGHMC 1.7955 (0.0067). Before C597, SGHMC recorded z = log s as if it were s.
+  y = local({ set.seed(3); round(rnorm(10, 1.5, 1), 4) })
+  lines = c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  s ~ gamma(2, 1)", "  for (j in 1:10) y[j] ~ norm(0, s)", "}")
+  on.exit(unlink("zv_scale", recursive = TRUE), add = TRUE)
+  for (move in c("unadjusted(langevin(s, [[1]], 0.002, zero_variance = true), transform = [log(s)])",
+                 "unadjusted(sghmc(s, step = 0.02, friction = 1, zero_variance = true), transform = [log(s)])"))
+  {
+    zv_run(lines, move, "zv_scale", 50000, list(s = 1))
+    z = ilike::zero_variance("zv_scale", degree = 2, gradients = "stored", burn_in = 1000)
+    expect_lt(abs(z$ZeroVariance - 1.7954), 0.003)
+    expect_lt(z$Reduction, 0.02)
+  }
+})

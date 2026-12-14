@@ -44,4 +44,8 @@ model as \code{recipe}), or those a Langevin move recorded during the run
 records the point each step started from and the gradient it used there,
 minibatch or control-variate estimates included). With stored gradients the
 points are those start points, and f is a function of the move's variable only.
+When the move has a transform (\code{transform = [log(s)]}, say), the control
+variates are made on the move's scale, where the chain samples and the target's
+tails vanish, from the gradient it used there, while f is evaluated at the
+variable itself.
 }

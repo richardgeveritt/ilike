@@ -411,8 +411,6 @@ Particle LangevinProposalKernel::move(RandomNumberGenerator &rng,
 {
   if (!this->record_gradient)
     return ProposalKernel::move(rng, particle, new_outputs_index);
-  if (this->get_transform() != NULL)
-    Rcpp::stop("ilike::langevin: zero_variance = true with a transform is not available yet.");
   Parameters output;
   std::vector<std::pair<std::string, std::pair<arma::colvec, arma::colvec>>> used;
   for (auto i=this->proposal_info.begin(); i!=this->proposal_info.end(); ++i)
@@ -454,12 +452,22 @@ void LangevinProposalKernel::fill_diagnostics(const Particle &moved, double* row
   const std::vector<std::string> names = moved.move_state->get_vector_variables();
   for (auto i=this->proposal_info.begin(); i!=this->proposal_info.end(); ++i)
   {
-    const std::string key = gradient_state_prefix() + i->first;
-    if (std::find(names.begin(), names.end(), key) == names.end())
+    const std::string key = gradient_state_prefix() + i->first, transformed = transformed_gradient_state_prefix() + i->first;
+    arma::colvec g;
+    if (std::find(names.begin(), names.end(), key) != names.end())
+    {
+      const arma::colvec value = arma::vectorise((*moved.move_state)[key]);
+      g = value.tail((value.n_elem - 1)/2);
+    }
+    else if (std::find(names.begin(), names.end(), transformed) != names.end())
+    {
+      // (C597) (count, d_x, x, z, g)
+      const arma::colvec value = arma::vectorise((*moved.move_state)[transformed]);
+      g = value.tail((value.n_elem - 2 - arma::uword(value(1)))/2);
+    }
+    else
       return;
-    const arma::colvec value = arma::vectorise((*moved.move_state)[key]);
-    const arma::uword d = (value.n_elem - 1)/2;
-    sum = sum + arma::dot(value.tail(d), value.tail(d));
+    sum = sum + arma::dot(g, g);
   }
   row[0] = std::sqrt(sum);
 }
@@ -467,6 +475,30 @@ void LangevinProposalKernel::fill_diagnostics(const Particle &moved, double* row
 void LangevinProposalKernel::keep_gradient(Particle &moved, const Particle &from, const std::string &variable,
                                            const arma::colvec &point, const arma::colvec &gradient) const
 {
+  const Transform* transform = this->get_transform();
+  if (transform != NULL)
+  {
+    // (C597) the control variates are made on the move's scale z (where
+    // the chain samples and the tails vanish); f is a function of x, so the
+    // model-scale point is kept too
+    std::string model_variable = variable;
+    transform->model_variable_of(variable, model_variable);
+    const arma::colvec x = from.parameters.get_colvec(model_variable);
+    const std::string key = transformed_gradient_state_prefix() + variable;
+    const arma::uword size = 2 + x.n_elem + 2*point.n_elem;
+    arma::colvec kept;
+    double count = 0.0;
+    if ((from.move_state != NULL) && find_move_state(from, key, size, kept))
+      count = kept(0);
+    arma::colvec value(size);
+    value(0) = count + 1.0;
+    value(1) = double(x.n_elem);
+    value.subvec(2, 1 + x.n_elem) = x;
+    value.subvec(2 + x.n_elem, 1 + x.n_elem + point.n_elem) = point;
+    value.subvec(2 + x.n_elem + point.n_elem, size - 1) = gradient;
+    keep_move_state(moved, key, value);
+    return;
+  }
   const std::string key = gradient_state_prefix() + variable;
   arma::colvec kept;
   double count = 0.0;
