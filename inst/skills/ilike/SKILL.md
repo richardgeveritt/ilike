@@ -183,11 +183,13 @@ compile and see.
   `y ~ whittle(ar_spectrum(phi, s2))` or `whittle(arma_spectrum(phi, theta, s2))`
   (phi, theta numbers or vectors, s2 the innovation variance; the mean of y
   is ignored). For any other spectral density, give the periodogram as data
-  (`periodogram(y)` and `fourier_frequencies(n)` in R) and write the density
-  f at those frequencies on (-pi, pi] (integral = variance):
-  `S ~ whittle(f)`, or `whittle(f, w)` to multiply the log-likelihood by w.
-  The language has no `pi`: write 6.283185307179586 for 2 pi.
-  Gradients are available; second derivatives are not (`lang_whittle_ar.ilike`).
+  (`periodogram(y)` and `fourier_frequencies(n)` in R) and give the density
+  f at those frequencies on (-pi, pi] (integral = variance): `S ~ whittle(f)`,
+  or `whittle(f, w)` to multiply the log-likelihood by w. f is a vector
+  expression (+, -, *, division by a number; has gradients) or a C++ node
+  `f <- cpp::spec(phi, s2, w)` returning the vector (no gradient); a node
+  written element by element in a loop cannot be read whole.
+  The series form has gradients; no form has second derivatives (`lang_whittle_ar.ilike`).
 - Inference functions write their results to files (in `results_path`,
   folder `results_name`) and return nothing useful; load results with the
   `load_*_output()` functions.

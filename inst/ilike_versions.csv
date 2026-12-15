@@ -186,3 +186,4 @@ version,date,note
 0.0.52.2,2026-12-14,"a look-ahead with exact observations of an SDE is refused with a clear message (it was accepted without a check); twisting is supported with them"
 0.0.53.0,2026-12-14,"controlled(…, warm_start = ""none"" | ""fixed"" | ""previous""): reuse the policy across the runs of a filter in PMMH; a twisted filter now works as a factor inside MCMC (its fitting runs kept the particles they need)"
 0.0.53.1,2026-12-14,"the Metropolis-type moves now share one accept step (no change to any chain)"
+0.0.54.0,2026-12-14,"the Whittle likelihood: y ~ whittle(ar_spectrum(phi, s2)) or whittle(arma_spectrum(phi, theta, s2)) for a stationary series, and S ~ whittle(f) for periodogram ordinates; the R functions periodogram() and fourier_frequencies()"
