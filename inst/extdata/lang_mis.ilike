@@ -1,0 +1,165 @@
+// Multiple importance sampling: an importance proposal made of several
+// components, proposal = mixture(…).
+//
+// The target has two modes: theta ~ N(0, 10^2), times the density of the
+// mixture 0.5 N(-4, 0.5^2) + 0.5 N(4, 0.5^2) at theta. Its normalising
+// constant is exact: Z = N(4; 0, 100.25), the normal density with mean 0 and
+// variance 100.25 at 4, so log Z = -0.5 log(2 pi 100.25) - 16 / 200.5.
+// One broad proposal wastes most of its points between and beyond the modes;
+// a mixture with a component at each mode does not.
+constants {
+  vector centres = [-4, 4]
+  vector betas = [0, 1]
+}
+model {
+  theta ~ norm(0, 10)
+  factor modes += log(0.5 * exp(-0.5 * ((theta + 4) / 0.5)^2) + 0.5 * exp(-0.5 * ((theta - 4) / 0.5)^2)) - 0.2257913526447274
+}
+// one broad proposal
+algorithm single {
+  proposal = norm(theta, 0, 5)
+}
+// the balance heuristic (the default): labels allocated systematically,
+// weight target / (sum over components of share x density)
+algorithm balance {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)])
+}
+// independent labels: plain importance sampling from the mixture
+algorithm independent {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], allocation = multinomial)
+}
+// the standard multiple importance sampling estimator: each point weighted by
+// its own component only
+algorithm own_component {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], heuristic = none)
+}
+algorithm power {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], heuristic = power(2))
+}
+algorithm maximum {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], heuristic = maximum)
+}
+// an indexed family of components, with the label named
+algorithm indexed {
+  proposal = mixture(k in 1:2, norm(theta, centres[k], 2.5), weights = [1, 1], label = l)
+}
+// a mixture of one component is importance sampling with that component
+algorithm one_component {
+  proposal = mixture([norm(theta, 0, 5)])
+}
+// SMC from a mixture: the first generation is drawn from the mixture, and the
+// annealing starts there, at psi(theta) (the balance heuristic's mixture),
+// towards the target: psi^(1 - power) x target^power
+algorithm annealed {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)])
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+}
+// the same from one broad proposal
+algorithm annealed_broad {
+  proposal = norm(theta, 0, 5)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+}
+// Naming the label (label = …) anneals on the point and its component
+// together (Medina-Aguayo and Everitt, 2025): each particle keeps the
+// component that drew it, and its target at power b is
+// (c_l q_l(theta))^(1 - b) (target(theta) w_l(theta))^b, where w_l is the
+// component's share of theta under the heuristic (for balance,
+// c_l q_l / psi). The moves leave the component alone, so each particle is
+// annealed from its own proposal towards the part of the target that its
+// component covers; the evidence is still that of the whole target.
+algorithm conditional {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.99)
+  resampling = ess(0.5)
+}
+// the same with a fixed schedule and no resampling: annealed importance
+// sampling from each particle's own component
+algorithm conditional_ais {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 0.01, 0.03, 0.1, 0.3, 0.6, 1])
+  resampling = ess(0)
+}
+// Population Monte Carlo (run with SMC_marginal, or SMC(weighting = marginal)):
+// five generations at the target itself. Each particle is moved by the
+// kernel from a resampled particle and weighted target / (sum over the
+// previous generation of w_j K(theta | theta_j)), the deterministic mixture
+// of the kernels; each generation's estimate of the evidence is unbiased, and
+// the run returns their average (attribute iterations: each one)
+algorithm pmc {
+  kernel = norm_rw(theta, 1)
+  sequence = repeat(5)
+}
+// the same, the first generation drawn from a mixture of proposals
+algorithm pmc_mixture {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)])
+  kernel = norm_rw(theta, 1)
+  sequence = repeat(5)
+}
+// Adaptive importance sampling: five runs of IS, the proposal adapted
+// between them (run with IS())
+// - adapt = means (adaptive population importance sampling): each
+//   component's mean moves to the weighted mean of the points it drew; the
+//   estimate is the average of the runs' estimates
+algorithm apis {
+  proposal = mixture([norm(theta, -2, 2.5), norm(theta, 2, 2.5)])
+  iterations = 5
+  adapt = means
+}
+// - adapt = amis (adaptive multiple importance sampling): after each run a
+//   Gaussian fitted to all the weighted points so far is the next proposal,
+//   and every point is reweighted by the mixture of all the proposals used
+algorithm amis {
+  proposal = norm(theta, 0, 5)
+  iterations = 5
+  adapt = amis
+}
+// Gradient-based moves on both paths from a mixture: Langevin moves read the
+// gradient of the mixture's density, and on the path on the point and its
+// component, of the component's share
+algorithm annealed_langevin {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)])
+  move m = metropolis_hastings(langevin(theta, 1, 0.3))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+}
+algorithm conditional_langevin {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
+  move m = metropolis_hastings(langevin(theta, 1, 0.3))
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.99)
+}
+// A Gibbs move on the component (not in the paper; valid, since the
+// component given the point is drawn from its conditional at each target)
+algorithm conditional_gibbs {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
+  move m = metropolis(norm_rw(theta, 0.5))
+  move g = gibbs(component, values = [1, 2])
+  termination = iterations(5)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.99)
+}
+// Annealed importance sampling on another run's schedule (the paper's AIS
+// on adaptive SMC's targets):
+//   run = SMC_with_MCMC(file, algorithm = "conditional", number_of_particles = 500, record_schedule = TRUE)
+//   SMC_with_MCMC(file, algorithm = "conditional_ais_given", number_of_particles = 500,
+//                 model_parameter_list = list(betas = attr(run, "schedule")))
+algorithm conditional_ais_given {
+  proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
+  move m = metropolis(norm_rw(theta, 0.5))
+  termination = iterations(5)
+  sequence = annealing(power, betas)
+  resampling = ess(0)
+}

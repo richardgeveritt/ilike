@@ -8,6 +8,7 @@ using namespace Rcpp;
 #include <string>
 #include <vector>
 #include "likelihood_factor.h"
+#include "finite_state_recursions.h"
 
 namespace ilike
 {
@@ -61,6 +62,9 @@ public:
   // default); its gradient is refused. true only when the user chooses
   // differences explicitly (the option's syntax is not decided yet)
   void set_block_differences(bool allowed) { this->block_differences = allowed; }
+  // (FS5) K, the number of values of a finite state whose transition is not
+  // categorical(matrix = P) (a path written as model statements); 0: from P
+  void set_finite_states(size_t states_in) { this->finite_states = states_in; }
   bool has_missing(const Parameters &parameters) const;
   void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const;
 
@@ -72,6 +76,12 @@ public:
   std::vector<Parameters> states_of(const arma::mat &path) const;
   Parameters conditioned_on(const Parameters &input) const;
   void write_path(const SMCOutput &run, const std::vector<size_t> &chosen, Parameters &target, const std::string &who) const;
+  // (FS2) ffbs(x): when the state takes the values 1..K (transition
+  // categorical(matrix = P)), a path drawn exactly from p(x | y, theta) at
+  // input's parameters by forward filtering, backward sampling
+  arma::colvec draw_finite_state_path(RandomNumberGenerator &rng, const Parameters &input) const;
+  // (FS3) forward_backward() at input's parameters (the path itself is not read)
+  void smooth_finite_state(const Parameters &input, bool pairwise, FiniteStateSmoothing &out) const;
 
 protected:
 
@@ -84,6 +94,7 @@ protected:
   mutable bool state_checked = false; // (the inner states are called as the path variables: checked at the first evaluation)
   size_t start_particles = 0; // (B2: 0 when no number is known)
   bool block_differences = false; // (C402: only when chosen explicitly)
+  size_t finite_states = 0;       // (FS5)
   void check_state(const Parameters &conditioned) const;
 public:
   void check_state_once(const Parameters &conditioned) const { if (!this->state_checked) this->check_state(conditioned); }

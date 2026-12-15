@@ -1,0 +1,29 @@
+// SAEM: the most probable values of parameters when the model has latent variables that are not observed.
+// Here a two-component normal mixture: each y[i] comes from component z[i] + 1, with probability p of the
+// second; mu holds the components' means. The allocations z are latent. saem([mu, p], …) replaces the
+// parameters, after each round of moves on z, by the maximiser of the stochastically averaged
+// complete-data log density (Delyon, Lavielle & Moulines 1999), in closed form: mu's full conditional is
+// normal and p's is beta, as gibbs needs. The particles are a population of chains on z that share mu and p.
+// Run with maximise(r, algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5))): the result's
+// optimum is the last value, average the mean of the second half of the steps after the burn-in, path
+// the values at every step, and standard_errors those of the average (from Louis' identity, over 10 more
+// rounds of moves with the parameters held at the average). With the priors below, the answer is the
+// posterior mode of mu and p.
+data {
+  y = [-2.104, -1.938, -0.321, -2.577, -1.87, 2.485, -1.186, 0.546, 1.389, -1.348, -2.637, -0.98, 2.892, 1.127,
+       2.89, -1.344, -3.187, -0.12, -0.276, -0.78, -0.21, -1.23, -1.819, -0.5, -0.841, -0.457, -1.157, -0.561,
+       0.488, -0.94, -1.849, 1.34, -1.121, -2.95, 2.539, 0.694, -1.791, -2.075, -1.608, -0.246, -0.547, -1.123,
+       -1.763, -0.772, 0.119, 2.157, -1.689, -0.547, -2.068, 2.402, -1.065, -0.685, -1.606, -1.908, 1.262,
+       -1.603, -2.298, 2.506, -1.853, -2.506]
+}
+model {
+  p ~ beta(2, 2)
+  for (k in 1:2) mu[k] ~ norm(0, 10)
+  for (i in 1:60) z[i] ~ bern(p)
+  for (i in 1:60) y[i] ~ norm(mu[z[i] + 1], 1)
+}
+algorithm fit {
+  for (i in 1:60) move m = gibbs(z[i])
+  move t = saem([mu, p], iterations = 200, burnin = 40)
+  particles = 20
+}

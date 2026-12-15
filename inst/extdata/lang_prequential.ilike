@@ -1,0 +1,27 @@
+// A prequential scoring-rule posterior: an AR(1) model, y[t] = phi y[t - 1]
+// + noise, fitted by how well its one-step-ahead forecasts score, the energy
+// score of 50 forecasts of each y[t] summed over t = 2, ..., 30 (no
+// likelihood is used, only simulations of the forecasts). SMC over the data
+// takes the times in in order, in four episodes, annealing each in.
+data { y = [0, 0.37, 0.893, 0.098, -1.087, 0.276, 0.565, 2.163, 1.297, 0.39,
+            1.122, -0.394, 0.282, 0.548, -0.297, 0.86, 1.611, 0.393, 0.722, 0.919,
+            0.183, 0.684, 0.163, 0.987, 0.231, -1.044, -0.373, 0.316, 0.584, -0.138] }
+model {
+  phi ~ norm(0, 1)
+  factor s = sbi(energy_score(50), forecast = cpp::forecast_y, data = y, from = 2)
+}
+algorithm smc {
+  move m = metropolis(norm_rw(phi, 0.1), smc_adapt = gaussian())
+  sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [s], order = given)
+  target = cess(0.9)
+  particles = 500
+}
+cpp {
+// one forecast of y[t] (t numbered from 1) from the rows before it
+Data forecast_y(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
+{
+  arma::colvec y(1);
+  y(0) = parameters["phi"][0] * data["y"](t - 2) + rnorm(rng, 0.0, 1.0);
+  return Data("y", y);
+}
+}

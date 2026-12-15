@@ -67,6 +67,7 @@ public:
                         arma::colvec &mean, arma::mat &covariance) const;
   
   double evaluate_independent_kernel(const Parameters &proposed_particle) const;
+  bool independent_gradient_available(const std::string &variable) const;
   double subsample_evaluate_independent_kernel(const Parameters &proposed_particle) const;
   
   Parameters independent_simulate(RandomNumberGenerator &rng) const;

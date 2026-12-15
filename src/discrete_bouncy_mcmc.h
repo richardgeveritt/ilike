@@ -66,6 +66,13 @@ protected:
 class DiscreteBouncyMCMC : public MetropolisHastingsMCMC
 {
 public:
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "the bouncy move's lifted accept step (a rejection reverses the direction) is built on the Metropolis rule";
+    return false;
+  }
   DiscreteBouncyMCMC();
   DiscreteBouncyMCMC(size_t number_of_iterations_in, DiscreteBouncyProposalKernel* proposal_in);
   DiscreteBouncyMCMC(MCMCTermination* termination_in, DiscreteBouncyProposalKernel* proposal_in);

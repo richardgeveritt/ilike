@@ -6,6 +6,8 @@
 #'   \item \code{"backward"}: the sampler of Del Moral, Doucet and Jasra: each particle is drawn from a forward kernel K (given in the algorithm section by kernel = …) around a resampled particle, and weighted by the target times a backward kernel over the previous target times K; the backward kernel is K evaluated backwards (weighting = backward(reverse)), so that for a symmetric kernel no kernel density is evaluated. Any kernel with a density can be used, an unadjusted Langevin step (kernel = langevin(…)) among them.
 #'   \item \code{"marginal"}: marginal SMC (as \code{\link{SMC_marginal}}): drawn from K, weighted by the target over the mixture of K around the whole previous generation.
 #' }
+#' A section with tree = node(…) (or tree = automatic, built from the model's statements; see \code{\link{dc_tree}}) is run by divide-and-conquer SMC (Lindsten et al., 2017): a tree of nodes, each holding some of the variables, each an SMC with MCMC moves on its part of the model, started from its children's populations; the root's target is the posterior. Its result has an attribute nodes, a data frame with each node's parent, variables and log evidence.
+#'
 #' Without \code{weighting} (here or in the section), a section with kernel = … is run with "marginal" weighting and one with moves with "invariant" weighting. The other arguments are those of \code{\link{SMC_with_MCMC}} (invariant) or \code{\link{SMC_marginal}} (backward, marginal), given through \code{...}.
 #'
 #' @param recipe A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.
@@ -37,6 +39,15 @@ SMC = function(recipe,
     weighting = prepared$settings$weighting
     if (is.null(weighting))
       weighting = if (!is.null(prepared$recipe$smc_kernel)) "marginal" else "invariant"
+  }
+  # (divide-and-conquer SMC) a tree's nodes are SMC with MCMC moves
+  if (!identical(weighting, "invariant"))
+  {
+    prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+    if (!is.null(dc_tree_of(prepared$recipe)))
+      stop(paste("SMC: with tree = …, the weighting is each node's: node(…, weighting = ", weighting,
+                 ", kernel = k), k a move of the section of the form metropolis_hastings(…) (the others are SMC with MCMC moves).",
+                 sep = ""), call. = FALSE)
   }
   if (identical(weighting, "invariant"))
     return(SMC_with_MCMC(recipe, algorithm = algorithm, model_parameter_list = model_parameter_list,

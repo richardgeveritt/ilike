@@ -1,3 +1,4 @@
+#include "bernoulli_factory.h"
 #include "given_prior_proposal_kernel.h"
 #include "pcn_langevin_proposal_kernel.h"
 #include "subspace_basis.h"
@@ -41,6 +42,16 @@
 #include "langevin_proposal_kernel.h"
 #include "proximal_langevin_proposal_kernel.h"
 #include "discrete_gradient_proposal_kernel.h"
+#include "mixture_proposal_kernel.h"
+
+// (MIS-4) a mixture's groups, 0-based (empty: none)
+static std::vector<size_t> mixture_groups(const RecipeValue &node) {
+  std::vector<size_t> groups;
+  if (node.contains("groups"))
+    for (double g : node["groups"].as_doubles())
+      groups.push_back(size_t(g));
+  return groups;
+}
 
 IndependentProposalKernel *
 get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data *data) {
@@ -53,7 +64,31 @@ get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data
     for (size_t i = 0; i < is_proposals.size(); ++i) {
       if ((is_proposals[i]).is_list()) {
         RecipeValue current_proposal = is_proposals[i];
-        if (current_proposal.contains("is_proposal")) {
+        if (current_proposal.contains("is_mixture")) {
+          // (dev/algorithms/smc.md MIS-1) proposal = mixture([...], ...)
+          const RecipeValue &node = current_proposal["is_mixture"];
+          std::vector<IndependentProposalKernel *> components;
+          const RecipeValue &items = node["components"];
+          for (size_t k = 0; k < items.size(); ++k)
+            components.push_back(make_builtin_independent_proposal(items[k], BuiltinRole::ISProposal, model_parameters));
+          std::string heuristic_name = node["heuristic"].as_string();
+          MixtureProposalKernel::Heuristic heuristic = MixtureProposalKernel::Heuristic::balance;
+          if (heuristic_name == "power")
+            heuristic = MixtureProposalKernel::Heuristic::power;
+          else if (heuristic_name == "maximum")
+            heuristic = MixtureProposalKernel::Heuristic::maximum;
+          else if (heuristic_name == "none")
+            heuristic = MixtureProposalKernel::Heuristic::none;
+          proposal = new MixtureProposalKernel(components,
+                                               node["weights"].as_doubles(),
+                                               resampling_scheme_from_name(node["allocation"].as_string(), "mixture"),
+                                               heuristic,
+                                               node.contains("power") ? node["power"].as_double() : 1.0,
+                                               node["label"].as_string(),
+                                               node.contains("label_given") && node["label_given"].as_bool(),
+                                               mixture_groups(node),
+                                               !(model.contains("mixture_gaussian") && !model["mixture_gaussian"].as_bool()));
+        } else if (current_proposal.contains("is_proposal")) {
           RecipeValue proposal_info = current_proposal["is_proposal"];
 
           if ((proposal_info).is_list()) {
@@ -546,12 +581,83 @@ MCMCTermination *make_mcmc_termination(const RecipeValue &model_parameters,
   return make_builtin_mcmc_termination(mcmc_termination_method, model_parameters);
 }
 
+// (mcmc-kernels.md BA-1) accept = barker on a move: its entry's "acceptance"
+// (rule = "barker"); the move refuses a rule other than Metropolis if its
+// accept step cannot take one
+static void set_move_acceptance(MCMC *mcmc, const RecipeValue &proposal_info) {
+  if (!proposal_info.is_list() || !proposal_info.contains("acceptance"))
+    return;
+  const RecipeValue &acceptance = proposal_info["acceptance"];
+  const std::string rule = acceptance["rule"].as_string();
+  if (rule == "barker")
+    mcmc->set_acceptance(AcceptanceTest(AcceptanceRule::barker));
+  else if (rule == "portkey") // (BA-2)
+  {
+    const double beta = acceptance["beta"].as_double();
+    if (!(beta > 0.0) || !(beta <= 1.0))
+      stop("accept = portkey(beta = …): beta is in (0, 1].");
+    mcmc->set_acceptance(AcceptanceTest(AcceptanceRule::portkey, beta));
+  }
+  else if (rule != "metropolis")
+    stop("accept = " + rule + ": the acceptance rules are metropolis, barker and portkey(beta = …).");
+}
+
+// (BA-2) every move whose factors include bernoulli_factory factors gets
+// their coins (the factor's recipe entry, model$factor[[k]]$bernoulli_factory,
+// holds its flip and which bound it is); the move refuses them unless it has
+// Barker's rule or portkey and is a Metropolis or Metropolis-Hastings move
+static void set_move_bernoulli_factories(const std::vector<MCMC*> &moves, const std::vector<MoveFactors> &move_factors,
+                                         const RecipeValue &model, const Data *data) {
+  if (!model.contains("factor") || !model["factor"].is_list())
+    return;
+  const RecipeValue &factors = model["factor"];
+  bool any = false;
+  for (size_t k = 0; k < factors.size(); ++k)
+    if (factors[k].is_list() && factors[k].contains("bernoulli_factory"))
+      any = true;
+  if (!any)
+    return;
+  if (moves.size() != move_factors.size())
+    stop("bernoulli_factory: the moves' factors are not known (moves on elements cannot use bernoulli_factory factors).");
+  for (size_t m = 0; m < moves.size(); ++m) {
+    std::vector<std::shared_ptr<const BernoulliCoin>> coins;
+    size_t lower = 0;
+    for (size_t k : move_factors[m].used) {
+      if ((k >= factors.size()) || !factors[k].is_list() || !factors[k].contains("bernoulli_factory"))
+        continue;
+      const RecipeValue &coin = factors[k]["bernoulli_factory"];
+      if (coin.contains("flip")) {
+        coins.push_back(std::make_shared<FunctionCoin>(coin["flip"].function_pointer<BernoulliFactoryFlipPtr>(), data));
+      } else {
+        // (BA-3) bernoulli_factory(sbi(…)): the coin get_likelihood_estimators made
+        BuildingCoins *built = get_building_coins();
+        if ((built == NULL) || (built->find(k) == built->end()))
+          stop(move_factors[m].label + ": the coin of factor " + std::to_string(k + 1) + " was not made.");
+        coins.push_back(built->at(k));
+      }
+      if (coin["bound"].as_string() == "lower")
+        lower = lower + 1;
+    }
+    for (size_t k : move_factors[m].cut)
+      if ((k < factors.size()) && factors[k].is_list() && factors[k].contains("bernoulli_factory"))
+        stop(move_factors[m].label + ": a bernoulli_factory factor cannot be a cut factor (its value is only a bound).");
+    if (coins.empty())
+      continue;
+    if ((lower != 0) && (lower != coins.size()))
+      stop(move_factors[m].label + ": the move's bernoulli_factory factors mix upper and lower bounds; one move's "
+           "factors must all have bound = upper or all bound = lower.");
+    moves[m]->set_bernoulli_factory(std::make_shared<const BernoulliFactory>(coins, lower != 0));
+  }
+}
+
 static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &proposal_info,
                                            const std::string &prefix,
                                            const Index *full_index,
                                            bool check_factor_index,
                                            size_t block_number,
                                            const std::vector<size_t> &appended) {
+  // every move built from a block passes here, so its acceptance rule is set here too
+  set_move_acceptance(mcmc, proposal_info);
   MoveFactors move_factors;
   move_factors.label = prefix + "_proposal " + std::to_string(block_number);
   move_factors.unadjusted = (prefix == "unadjusted");
@@ -651,7 +757,7 @@ static bool recipe_factor_is_estimate(const RecipeValue &factor) {
   if (factor.contains("algorithmic_likelihood") && factor["algorithmic_likelihood"].is_list() &&
       factor["algorithmic_likelihood"].contains("type")) {
     const std::string type = find_builtin(factor["algorithmic_likelihood"]["type"], BuiltinRole::AlgorithmicLikelihood).name;
-    return !iequals(type, "kf") && !iequals(type, "ssm");
+    return !iequals(type, "kf") && !iequals(type, "ssm") && !iequals(type, "forward");
   }
   return false;
 }
@@ -745,6 +851,13 @@ static void attach_transform(ProposalKernel *proposal, const RecipeValue &propos
     proposal->set_transform(transform);
 }
 
+// (BA-1) whether a move's block asks for Barker's acceptance rule (accept = barker)
+static bool barker_acceptance(const RecipeValue &proposal_info) {
+  return proposal_info.is_list() && proposal_info.contains("acceptance") &&
+         ((proposal_info["acceptance"]["rule"].as_string() == "barker") ||
+          (proposal_info["acceptance"]["rule"].as_string() == "portkey"));
+}
+
 void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_info,
                          const std::string &prefix,
                          const RecipeValue &model_parameters) {
@@ -800,6 +913,7 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
     MCMCAdaptorContext context;
     context.block = adaptor_name;
     context.proposal_type = proposal_type;
+    context.barker = barker_acceptance(proposal_info);
     CompositeMCMCAdaptor* composite = new CompositeMCMCAdaptor();
     const RecipeValue &items = proposal_info[list_name];
     for (size_t k = 0; k < items.size(); ++k) {
@@ -826,6 +940,7 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
   MCMCAdaptorContext context;
   context.block = adaptor_name;
   context.proposal_type = proposal_type;
+  context.barker = barker_acceptance(proposal_info);
   MCMCAdaptor* adaptor = make_builtin_mcmc_adaptor(adaptor_info, context, model_parameters);
   // when to stop adapting (until = …, dev/plan.md 3.18 item 10)
   if (proposal_info.contains((adaptor_name + "_until").c_str()))
@@ -843,6 +958,17 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
 // componentwise and principal-components proposals).
 // (R2a) the subspaces of the SMC whose moves are being built
 static thread_local const std::map<std::string, std::shared_ptr<SubspaceBasis>> *building_subspaces = NULL;
+
+// (DC-a) the divide-and-conquer node being built
+static const DCNodeTarget *building_dc_node = NULL;
+void set_building_dc_node(const DCNodeTarget *node) {
+  building_dc_node = node;
+}
+const DCNodeTarget *take_building_dc_node() {
+  const DCNodeTarget *node = building_dc_node;
+  building_dc_node = NULL;
+  return node;
+}
 
 void set_building_subspaces(const std::map<std::string, std::shared_ptr<SubspaceBasis>> *subspaces) {
   building_subspaces = subspaces;
@@ -1989,6 +2115,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
 
     check_unadjusted_compatibility(move_factors);
     check_shared_streams(move_factors, model);
+    set_move_bernoulli_factories(moves, move_factors, model, data); // (BA-2)
 
     if (symmetric) {
       if (mcmc_weights_method.contains("func"))

@@ -1,0 +1,40 @@
+// ABC as a coin: theta ~ N(0, 3), y_i ~ N(theta, 1), with the mean of y as the summary and a uniform kernel
+// of tolerance 0.5 (the model of lang_abc_smc.ilike). Wrapped in bernoulli_factory(…), the ABC likelihood is
+// flipped as a coin: one simulation, heads if its summary is within the tolerance. Barker's rule then makes
+// the chain target the ABC posterior with no simulations kept in its state, unlike ABC-MCMC with the plain
+// sbi(…) factor, which sticks where hits are rare. Run
+//   MCMC(recipe, initial_values = list(list(theta = 1)))
+// and load_mcmc_diagnostics(results) for the number of loops of each decision (factory_loops).
+
+data {
+  y = [1.3, 0.2, 0.9, 1.7, 0.4]
+}
+
+model {
+  theta ~ norm(0, 3)
+  factor sim = bernoulli_factory(sbi(euclidean_uniform_abc(number_of_points = 1, tolerance_variable = epsilon,
+                                                           tolerance = 0.5),
+                                     simulate = cpp::simulate_y, data = y, summaries = cpp::summaries))
+}
+
+cpp {
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(5);
+  for (arma::uword i = 0; i < 5; ++i)
+    y[i] = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("y", y);
+}
+
+Data summaries(const Data &data)
+{
+  arma::colvec s(1);
+  s[0] = arma::mean(arma::vectorise(data["y"]));
+  return Data("y", s);
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.5), accept = barker)
+  termination = iterations(10000)
+}

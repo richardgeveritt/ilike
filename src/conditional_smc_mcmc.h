@@ -70,6 +70,13 @@ class CompleteDataSSMFactor;
 class ConditionalSMCMCMC : public MetropolisHastingsMCMC
 {
 public:
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "a conditional SMC move has no accept step";
+    return false;
+  }
   // (C366) the conditional runs' resampling scheme, when the move gives one
   void set_resampling_scheme(ResamplingScheme scheme_in)
   {

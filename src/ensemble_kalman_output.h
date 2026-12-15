@@ -129,6 +129,9 @@ public:
   // output's member seeds (refresh_members of them then replaced)
   bool simulation_pending() const { return this->pending; }
   void simulate_when_needed(const Parameters &parameters);
+  // (QM-6) early rejection: a deferred run stops once it cannot reach the
+  // threshold (EnsembleKalmanFilter::run_with_threshold)
+  double evaluate_with_threshold(const Parameters &parameters, double threshold, bool &below);
   bool carries_over() const;
   void carry_over_from(const LikelihoodEstimatorOutput &previous,
                        const Parameters &previous_parameters,

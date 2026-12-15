@@ -60,8 +60,8 @@ void TwistedKernel::moments(const Particle &from, arma::colvec &mean, arma::mat 
   std::vector<std::string> variables;
   arma::colvec m;
   arma::mat S;
-  if (!this->base->gaussian_moments(from, variables, m, S))
-    Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, without a transform).");
+  if (!this->base->coordinate_moments(from, variables, m, S))
+    Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
   if (variables != this->policy->get_variables())
     Rcpp::stop("twisting: the transition's variables are not the policy's (internal error).");
   this->policy->twisted_moments(this->policy->step_of(from.parameters), m, S, mean, covariance);
@@ -113,12 +113,13 @@ Parameters TwistedKernel::simulate(RandomNumberGenerator &rng,
       this->policy->twisted_moments_given(this->policy->step_of(particle.parameters), fixed, free, y, m, S, mean, covariance);
       x.elem(free) = source_rmvnorm_using_lower_chol(rng, mean, arma::chol(covariance, "lower"), 1.0);
     }
-    return this->policy->unstack(x, particle.parameters);
+    // (FN1b) x holds the step's coordinates w; the state is to_state(w)
+    return this->policy->unstack(this->base->to_state(x, particle.parameters), particle.parameters);
   }
   this->moments(particle, mean, covariance);
   arma::mat lower = arma::chol(covariance, "lower");
-  arma::colvec x = source_rmvnorm_using_lower_chol(rng, mean, lower, 1.0);
-  return this->policy->unstack(x, particle.parameters);
+  arma::colvec w = source_rmvnorm_using_lower_chol(rng, mean, lower, 1.0);
+  return this->policy->unstack(this->base->to_state(w, particle.parameters), particle.parameters);
 }
 
 double TwistedKernel::specific_evaluate_kernel(const Particle &proposed_particle,
@@ -131,16 +132,18 @@ double TwistedKernel::specific_evaluate_kernel(const Particle &proposed_particle
   arma::mat S;
   if (this->base->observed_step(old_particle, fixed, free, y, m, S))
   {
-    const arma::colvec x = this->policy->stack(proposed_particle.parameters);
+    // (FN1b) in the step's coordinates w (y holds the fixed ones' values there)
+    const arma::colvec x = this->base->to_coordinates(this->policy->stack(proposed_particle.parameters), old_particle.parameters);
     if (arma::any(arma::abs(arma::colvec(x.elem(fixed)) - y) > 1e-10*(1.0 + arma::abs(y))))
       return -arma::datum::inf;
     if (free.n_elem == 0)
       return 0.0;
     this->policy->twisted_moments_given(this->policy->step_of(old_particle.parameters), fixed, free, y, m, S, mean, covariance);
-    return dmvnorm(arma::colvec(x.elem(free)), mean, covariance);
+    return dmvnorm(arma::colvec(x.elem(free)), mean, covariance) - this->base->coordinates_log_jacobian(x, old_particle.parameters, true);
   }
   this->moments(old_particle, mean, covariance);
-  return dmvnorm(this->policy->stack(proposed_particle.parameters), mean, covariance);
+  const arma::colvec w = this->base->to_coordinates(this->policy->stack(proposed_particle.parameters), old_particle.parameters);
+  return dmvnorm(w, mean, covariance) - this->base->coordinates_log_jacobian(w, old_particle.parameters, false);
 }
 
 double TwistedKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,

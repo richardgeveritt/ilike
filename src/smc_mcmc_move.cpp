@@ -13,6 +13,7 @@
 #include "single_point_move_output.h"
 #include "adaptive_iterations_mcmc_termination.h"
 #include "esjd_adaptor.h"
+#include "score_fit_adaptor.h"
 #include "filesystem.h"
 #include <fstream>
 #include "ensemble_factor_variables.h"
@@ -1296,6 +1297,7 @@ void SMCMCMCMove::transform_before_weighting(SMCOutput* current_state, const Par
 
 void SMCMCMCMove::make_copy(const SMCMCMCMove &another)
 {
+  this->starting_log_evidence = another.starting_log_evidence;
   // (AS7: the transformations shared by the copies)
   this->transformations = another.transformations;
   this->prior_points_subspaces = another.prior_points_subspaces;
@@ -1334,6 +1336,28 @@ void SMCMCMCMove::make_copy(const SMCMCMCMove &another)
   this->tuners.clear();
   this->tuners_found = false;
   this->particle_tunings.clear();
+  if (another.held_update)
+    this->held_update.reset(another.held_update->duplicate());
+  else
+    this->held_update.reset();
+}
+
+// (ML) SAEM and the score step: theta's start in the schedule parameters
+// (before the first generation is simulated, so that every particle shares
+// it); rich generations, since the update reads each particle
+void SMCMCMCMove::set_held_update(HeldParameterUpdate* update_in, const Parameters &start_values, bool hold_sequence_at_end)
+{
+  this->held_update.reset(update_in);
+  if (update_in == NULL)
+    return;
+  update_in->start(this->sequencer.schedule_parameters, start_values);
+  this->force_rich_generations = true;
+  // (ML4) with ratio weights and the section's own sequence (annealing),
+  // the sequence stays at its end once there, and the update ends the run
+  if (update_in->reweights() && hold_sequence_at_end)
+    this->sequencer.set_hold_at_end(true);
+  if (update_in->reweights())
+    update_in->set_weighting_index(this->index.get());
 }
 
 // (L4) the generation just reweighted from power p0 to p (p0 >= 1): each
@@ -1553,6 +1577,7 @@ SMCOutput* SMCMCMCMove::specific_run()
 SMCOutput* SMCMCMCMove::specific_initialise_smc()
 {
   SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
+  output->log_likelihood = this->starting_log_evidence; // (DC-a)
   return output;
 }
 
@@ -2231,6 +2256,8 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
     for (size_t s = 0; s < P; ++s)
       current_particles->ancestor_variables[m*P + s] = plan.ancestors[m];
   current_particles->resampled_flag = true;
+  // (LW) the next generation is M chains: M units in the variance estimate
+  next_particles->chains = M;
   // every step resamples: the new particles start with equal weights
   // (add_particles copied the current weights if the resampling criterion
   // had not resampled)
@@ -2430,12 +2457,103 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
   worker->set_seed(worker->get_seed() + N);
 }
 
+// (dev/algorithms/smc.md OA2a) a flat copy of a generation: its points and
+// unnormalised log weights, which is what the population adaptors read
+// (population_points and population_weights, covariance_tools.cpp)
+static Particles adaptor_population(const Particles &generation)
+{
+  Particles population;
+  population.flat = true;
+  if (generation.is_flat())
+    population.flat_points = generation.flat_points;
+  else
+    for (const auto &particle : generation.particles)
+      population.flat_points.append(particle->back().parameters);
+  population.flat_size = population.flat_points.size();
+  population.unnormalised_log_weights = generation.unnormalised_log_weights;
+  return population;
+}
+
+void SMCMCMCMove::adapt_moves(SMCOutput* current_state)
+{
+  const size_t call = this->adaptation_calls++;
+  if (this->adaptation_record)
+  {
+    this->adaptation_record->populations.push_back(adaptor_population(current_state->back()));
+    this->adaptation_record->schedule.push_back(this->sequencer.has_schedule() ? this->sequencer.last_value() : arma::datum::nan);
+  }
+  if (this->adaptation_source == NULL)
+  {
+    this->mcmc->smc_adapt(current_state);
+    return;
+  }
+  // the previous round's population for this step (chosen in R, by the
+  // nearest position on the path's barrier scale)
+  if (call >= this->adaptation_map.size())
+    Rcpp::stop("SMC_with_MCMC with rounds: this round has more steps than the previous round's populations were matched to.");
+  const size_t entry = this->adaptation_map[call];
+  if (entry >= this->adaptation_source->populations.size())
+    Rcpp::stop("SMC_with_MCMC with rounds: a step is matched to a population the previous round did not record.");
+  SMCOutput stand_in;
+  stand_in.hold_generation(this->adaptation_source->populations[entry]);
+  this->mcmc->smc_adapt(&stand_in);
+}
+
+std::string SMCMCMCMove::adaptation_obstacle() const
+{
+  if (this->waste_free_chains > 0)
+    return "waste_free_chains is used";
+  if ((this->mcmc != NULL) && this->mcmc->adapts())
+    return "a move adapts within each step (adapt = ...)";
+  if (!this->subspaces.empty() || !this->prior_points_subspaces.empty())
+    return "subspaces are estimated from each step's particles";
+  if (!this->transformations.empty())
+    return "transformations are estimated from each step's particles";
+  if (this->held_update)
+    return "parameters are updated from each step's particles (saem or pgd)";
+  if (this->factors && this->factors->adapts_from_population())
+    return "a factor adapts to each step's particles (at = adaptive)";
+  if (this->mcmc != NULL)
+    for (const ProposalKernel* kernel : this->mcmc->get_proposals())
+    {
+      SMCAdaptor* adaptor = kernel->get_smc_adaptor();
+      std::vector<SMCAdaptor*> adaptors;
+      if (CompositeSMCAdaptor* composite = dynamic_cast<CompositeSMCAdaptor*>(adaptor))
+        adaptors = composite->get_parts();
+      else if (adaptor != NULL)
+        adaptors.push_back(adaptor);
+      for (SMCAdaptor* a : adaptors)
+      {
+        if (dynamic_cast<ESJDAdaptor*>(a) != NULL)
+          return "smc_adapt = esjd(...) is used (it tunes on trial moves of the current particles)";
+        if (dynamic_cast<ScoreFitSMCAdaptor*>(a) != NULL)
+          return "smc_adapt = score_fit(...) is used (it needs the current particles' scores)";
+      }
+    }
+  return "";
+}
+
 void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
 {
   if (current_state->number_of_smc_iterations()==0)
   {
     if (this->estimator_record)
       this->estimator_record->reset();
+    if (this->schedule_history)
+      *this->schedule_history = ScheduleHistory();
+    // (dev/algorithms/smc.md OA2a) the adaptor populations: recorded afresh,
+    // or given from another run's record, only where nothing else in a step
+    // depends on its own particles
+    this->adaptation_calls = 0;
+    if (this->adaptation_record)
+      *this->adaptation_record = AdaptationRecord();
+    if (this->adaptation_record || this->adaptation_source)
+    {
+      const std::string obstacle = this->adaptation_obstacle();
+      if (!obstacle.empty())
+        Rcpp::stop("SMC_with_MCMC with rounds: not available when " + obstacle +
+                   " (each round takes its moves' tuning from the previous round's particles).");
+    }
     // Simulate from the proposal: in chunks, kept flat with each point's
     // adaptive summary, when the moves that follow can start from a flat
     // generation (dev/plan.md 2.6a; the points are kept to be moved)
@@ -2481,8 +2599,8 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     // (L4) the best particle so far, by this step's weights
     if (!this->best_power_variable.empty())
       this->track_best(current_state->back());
-    // update MCMC proposals
-    this->mcmc->smc_adapt(current_state);
+    // update MCMC proposals (OA2a: or from another run's recorded population)
+    this->adapt_moves(current_state);
     
     current_state->normalise_and_resample_weights();
     // (c2') no move at a step without resampling, if asked
@@ -2577,9 +2695,35 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
     // weights: the start of the schedule at the first step (where the initial
     // particles are), else the target the schedule now holds
     Parameters previous_schedule = first_step ? this->sequencer.start_target_schedule() : this->sequencer.schedule_parameters.deep_copy();
+    // (ML) SAEM or the score step: theta's update from the generation just
+    // moved, before the weighting at the next target re-evaluates every factor
+    // at the new theta
+    const bool held_step = this->held_update && !first_step;
+    if (held_step && !this->held_update->reweights())
+      this->held_update->update(*this->rng, current_state->back(), this->sequencer.schedule_parameters);
     first_step = false;
     // (involves evaluating adaptive weights, using Sequencer)
     this->sequencer.find_next_target_bisection(current_state,this->index.get());
+    // (ML4) with ratio weights (SMCs-LVM), theta's step after the next
+    // target's power is chosen (with theta fixed), shortened to keep the
+    // conditional ESS of the whole increment; then the generation is
+    // weighted again, at the new theta
+    if (held_step && this->held_update->reweights())
+    {
+      this->held_update->update(*this->rng, current_state->back(), this->sequencer.schedule_parameters);
+      // (the factors that do not read the sequence's variable are cached as
+      // SMC-fixed parts, evaluated after each move: theta's priors among
+      // them, so they are evaluated again at the new theta)
+      this->the_worker->smcfixed_weight(this->index.get(), current_state->back());
+      this->weight_for_adapting_sequence(this->index.get(), current_state->back());
+      // (the change of theta's factors that the weights leave out: the
+      // prior's, when the prior is the first proposal)
+      arma::colvec weights = this->the_worker->get_unnormalised_log_incremental_weights();
+      const arma::colvec &left_out = this->held_update->unweighted_change();
+      if (left_out.n_elem == weights.n_elem)
+        weights = weights + left_out;
+      current_state->back().update_weights(weights);
+    }
     this->transform_before_weighting(current_state, previous_schedule);
     this->finish_weighting_from_summaries(this->index.get(), current_state->back());
     // (C463) TSMC: the end of a transition to a smaller model (the map,
@@ -2603,9 +2747,24 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
     
     const double previous_log_normalising_constant = current_state->log_likelihood;
     current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
+    // (ML4) the running estimate, at this generation's theta
+    if (this->held_update && this->held_update->reweights())
+      this->held_update->record_generation(current_state->log_likelihood,
+                                           this->sequencer.has_schedule() ? this->sequencer.last_value() : arma::datum::nan);
     // (NS-H) an extra estimator: this step's reweighted generation
     if (this->estimator_record)
       this->estimator_record->after_weighting(current_state->back(), previous_log_normalising_constant, previous_schedule, this->sequencer.schedule_parameters);
+    // (OA1) this step's conditional ESS, kept with the generation (and so
+    // written with it) and, when asked for, in the run's schedule history
+    current_state->back().calculate_cess();
+    if (this->schedule_history && this->sequencer.has_schedule())
+    {
+      if (this->schedule_history->schedule.empty())
+        this->schedule_history->schedule.push_back(this->sequencer.first_point());
+      this->schedule_history->schedule.push_back(this->sequencer.last_value());
+      this->schedule_history->cess.push_back(current_state->back().cess);
+      this->schedule_history->particles.push_back(double(current_state->back().incremental_log_weights.n_elem));
+    }
     // One log-likelihood and one time per stored particle set: recorded here,
     // before the termination check, so that the particle set written out by
     // the final MCMC move below has both.
@@ -2616,9 +2775,12 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
 
     // check termination, using sequencer (NS-H: remaining(eps) reads the
     // record's score)
-    if ((this->termination_reads_record && this->estimator_record) ?
-        this->sequencer.check_termination(this->estimator_record->termination_score()) :
-        this->sequencer.check_termination())
+    // (ML3) or SAEM's or the score step's own end (its steps stopped by
+    // converged(score = …), and the generations held at the average done)
+    if (((this->termination_reads_record && this->estimator_record) ?
+         this->sequencer.check_termination(this->estimator_record->termination_score()) :
+         this->sequencer.check_termination()) ||
+        (this->held_update && this->held_update->finished()))
     {
       
       if (this->mcmc_at_last_step)
@@ -2729,6 +2891,7 @@ SMCOutput* SMCMCMCMove::specific_run(const Parameters &conditioned_on_parameters
 SMCOutput* SMCMCMCMove::specific_initialise_smc(const Parameters &conditioned_on_parameters)
 {
   SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
+  output->log_likelihood = this->starting_log_evidence; // (DC-a, DC-d: the root of a tree inside a factor)
   return output;
 }
 
@@ -2748,6 +2911,8 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     this->advance_inner_states(current_state); // (dev/plan.md 3.21 (c2))
 
     // update MCMC proposals
+    if (this->adaptation_record || this->adaptation_source)
+      Rcpp::stop("SMC_with_MCMC with rounds: not available with fixed parameters or subsampling.");
     this->mcmc->smc_adapt(current_state);
     
     current_state->normalise_and_resample_weights();
@@ -2928,6 +3093,8 @@ void SMCMCMCMove::subsample_simulate_smc(SMCOutput* current_state)
   else
   {
     // update MCMC proposals
+    if (this->adaptation_record || this->adaptation_source)
+      Rcpp::stop("SMC_with_MCMC with rounds: not available with fixed parameters or subsampling.");
     this->mcmc->smc_adapt(current_state);
     
     current_state->normalise_and_resample_weights();
@@ -2955,6 +3122,8 @@ void SMCMCMCMove::subsample_simulate_smc(SMCOutput* current_state,
   else
   {
     // update MCMC proposals
+    if (this->adaptation_record || this->adaptation_source)
+      Rcpp::stop("SMC_with_MCMC with rounds: not available with fixed parameters or subsampling.");
     this->mcmc->smc_adapt(current_state);
     
     current_state->normalise_and_resample_weights();
@@ -3110,6 +3279,11 @@ void SMCMCMCMove::weight_for_adapting_sequence(const Index* index,
   // 2.6a, G2; the bisection calls this once per trial target)
   this->weight_from_summaries_if_possible(this->index.get(),
                                           current_particles);
+  // (ML) the held-parameter updates' generations are not reweighted: the
+  // factors were evaluated at the new target (their cached values, for the
+  // moves), with no weight; (ML4) unless weights = ratio
+  if (this->held_update && !this->held_update->reweights())
+    this->the_worker->set_unnormalised_log_incremental_weights(arma::colvec(current_particles.size(), arma::fill::zeros));
 }
 
 MoveOutput* SMCMCMCMove::subsample_move(RandomNumberGenerator &rng,
@@ -3494,6 +3668,7 @@ void SMCMCMCMove::carry_generation(SMCOutput* current_state)
 {
   Particles* current_particles = &current_state->back();
   Particles* next_particles = current_state->add_particles(current_particles);
+  next_particles->chains = current_particles->chains; // (LW) its units are the current generation's
   size_t N = current_particles->size();
   for (size_t i = 0; i < N; ++i)
   {

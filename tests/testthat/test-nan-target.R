@@ -17,7 +17,7 @@ test_that("IS gives points where the target is NaN weight zero, and warns", {
   expect_warning(z <- ilike::IS(recipe, number_of_importance_points = 2000, seed = 1),
                  "target was NaN at some weighted points")
   expect_true(is.finite(z))
-  expect_equal(z, nan_exact_log_z(), tolerance = 0.02)
+  expect_equal(as.numeric(z), nan_exact_log_z(), tolerance = 0.02)
 })
 
 test_that("SMC with MCMC moves drops points where the target is NaN", {
@@ -29,7 +29,7 @@ test_that("SMC with MCMC moves drops points where the target is NaN", {
                                               number_of_particles = 500, seed = 1),
                  "target was NaN at some weighted points")
   expect_true(is.finite(z))
-  expect_equal(z, nan_exact_log_z(), tolerance = 0.02)
+  expect_equal(as.numeric(z), nan_exact_log_z(), tolerance = 0.02)
   o = ilike::load_smc_output(d)
   s = o[(o$ParameterName == "sigma") & (o$Target == max(o$Target)) & (o$Iteration == max(o$Iteration[o$Target == max(o$Target)])), ]
   expect_false(any(is.nan(s$LogWeight)))

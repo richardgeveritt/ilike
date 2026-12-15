@@ -126,7 +126,7 @@ test_that("SMC with MCMC moves runs without writing results", {
   recipe = ilike::compile(system.file("extdata", c("test_gaussian_posterior.ilike", "test_smc_annealing.ilike"),
                                       package = "ilike"))
   z = ilike::SMC_with_MCMC(recipe, number_of_particles = 2000, seed = 1)
-  expect_equal(z, annealed_log_evidence(1), tolerance = 0.05)
+  expect_equal(as.numeric(z), annealed_log_evidence(1), tolerance = 0.05)
 })
 
 # (C241, dev/plan.md 3.20 S2) data tempering: the data points of a factor
@@ -263,7 +263,7 @@ test_that("annealing from an importance proposal, with moves on some of the para
                "Parameters draw(RandomNumberGenerator &rng) { Parameters p; p[\"theta\"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, 1.0, 1.0))); p[\"phi\"] = arma::mat(1, 1, arma::fill::value(rnorm(rng, 1.0, 1.0))); return p; }",
                "double log_draw(const Parameters &p) { return dnorm(p[\"theta\"][0], 1.0, 1.0) + dnorm(p[\"phi\"][0], 1.0, 1.0); }", "}"), f)
   z = suppressMessages(ilike::SMC_with_MCMC(suppressMessages(ilike::compile(f)), results_name = "smc_proposal_moves", seed = 1))
-  expect_equal(z, 2*dnorm(1, 0, sqrt(2), log = TRUE), tolerance = 0.02)
+  expect_equal(as.numeric(z), 2*dnorm(1, 0, sqrt(2), log = TRUE), tolerance = 0.02)
   o = ilike::load_smc_output("smc_proposal_moves")
   o = o[o$ParameterName == "theta", ]
   half = o[o$TargetParameters == "power=0.5;", ]

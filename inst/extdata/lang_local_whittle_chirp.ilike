@@ -1,0 +1,78 @@
+// Tracking a time-varying spectrum (Everitt, Andrieu & Davy, "Online
+// Bayesian inference in time-frequency representations"): the state theta_t
+// gives the spectral density of the signal near time t, and the
+// measurement compares it with a local estimate of the spectrum, through
+// the local Whittle term
+//   -w sum_k [log(2 pi f(w_k)) + I_t(w_k)/f(w_k)],   w_k = pi k/M, k = 1..M.
+//
+// factor obs = local_whittle(data = y, spectrum = …, estimate = …,
+//                            frequencies = M, hop = h, weight = w):
+// - y: the signal (all of it; the estimate is made from it once);
+// - spectrum: ar_spectrum(phi, s2), arma_spectrum(phi, theta, s2),
+//   lorentzian(a, mu, v) or lorentzian(a, mu, v, c) (peaks a_j/(1 + (w -
+//   mu_j)^2/v_j), plus a floor c), or cpp::f, a C++ function
+//   arma::colvec f(const arma::colvec &omega, const Parameters &parameters);
+// - estimate: recursive(forgetting = 0.97, lag_window = 0.97) (the paper's
+//   recursive estimate, the default; the two factors set its memory in time
+//   and its smoothing in frequency) or short_time(window = L, taper = hann |
+//   none) (the periodogram of the last L samples);
+// - frequencies: M, the size of the grid (default 64);
+// - hop: the samples between the filter's times (default 1). The filter's
+//   time i uses the estimate after sample (i + 1) hop for recursive, and the
+//   window ending at sample L + i hop for short_time, so the last index of
+//   ssm(…) is at most n/hop - 1 (recursive) or (n - L)/hop (short_time);
+// - weight: w, 0.5 by default (the paper's).
+//
+// Here: a tone whose frequency rises from 0.5 to 2 radians per sample over
+// 400 samples, in noise of standard deviation 0.5. One Lorentzian peak at
+// mu, on a noise floor, with a constant-velocity prior on (mu, its change
+// per filter time); a filter time every 4 samples.
+
+data {
+  y = [0.564, 0.629, -0.358, 0.361, -0.658, -1.407, -0.662, -0.201, 0.211, 0.288, 1.594, 1.194,
+       0.562, -0.618, 0.522, -0.585, -0.924, -0.517, -0.342, 0.019, 0.749, 1.157, 1.031, -0.104,
+       0.798, -0.113, -0.709, -1.694, -1.189, -0.391, 0.649, 0.502, 1.128, 0.94, -0.057, -0.156,
+       -0.748, -0.97, -0.407, -0.207, -0.062, 0.498, 1.32, 1.19, 0.119, -0.54, -0.576, -0.615,
+       -0.854, 0.203, 0.632, 0.603, 1.136, 0.006, 0.621, 0.271, -1.182, -1.314, 0.09, 0.434,
+       2.15, 0.898, 0.76, -0.29, -1.239, -0.881, -1.467, 0.885, 0.865, 2.082, 0.89, -0.411,
+       -0.43, -1.467, -1.317, 0.165, 0.499, 1, 0.721, -0.338, -1.032, -1.065, -0.043, -0.635,
+       1.106, 1.148, 1.059, -0.42, -0.707, -0.8, -0.629, 1.062, 1.549, 1.175, 0.91, -0.395,
+       -1.638, -0.912, -0.421, 0.638, 0.622, 0.337, -0.989, -0.914, -1.045, 0.977, 1.196, 1.403,
+       0.527, 0.303, -1.314, -0.907, 0.894, 0.568, 0.792, -0.02, -0.848, -1.131, -0.232, 0.345,
+       0.732, 1.38, -0.278, -0.996, -0.913, 0.285, 0.748, 0.934, -0.064, -0.809, -0.962, -0.735,
+       0.78, 0.24, 0.716, -1.166, -1.139, -0.913, -0.018, 0.944, -0.254, 0.341, -1.792, -0.963,
+       -0.338, 0.579, 1.779, -0.216, -1.602, -1.537, 0.487, 0.963, 0.513, -0.796, -1.732, -1.136,
+       0.93, 0.689, -0.202, 0.382, -0.781, -0.462, 1.218, 1.398, -0.157, 0.28, -0.995, -0.635,
+       0.863, 0.819, 0.819, -0.943, -0.26, 0.559, 0.808, 0.171, -0.432, 0.194, 0.678, 1.577,
+       -0.029, -0.034, -0.876, -0.948, 1.089, 0.745, 0.505, -1.373, -0.697, 0.187, 0.85, 0.202,
+       -1.305, -0.226, -0.095, 0.457, 0.858, -1.4, -0.508, 0.248, 1.196, 1.024, -0.088, -0.882,
+       -0.692, 2.235, 0.462, -0.642, -0.659, 0.799, 0.875, 0.194, -1.167, -1.188, 1.195, 1.63,
+       -0.407, -1.627, 0.073, 0.856, -0.191, -0.555, -1.254, -0.05, 0.416, 1.229, -1.016, -1.5,
+       0.651, 1.062, -0.661, -2.444, -0.55, 1.196, 0.549, -0.742, -0.555, -0.202, 1.523, -0.057,
+       -0.64, 0.241, 1.016, 0.123, -0.15, -1.784, 0.228, 0.8, -0.324, -0.484, 0.046, 1.192,
+       0.235, -1.048, -0.139, 1.387, -0.535, -0.386, -0.617, 0.301, 1.378, -0.543, -1.106, 0.616,
+       1.854, 0.1, -1.21, -0.697, 0.821, -0.247, -1.09, -0.13, 0.502, 1.738, -0.815, 0.083,
+       -0.285, 0.907, -1.488, -0.116, 1.006, 0.398, -0.13, -0.967, 0.495, 0.117, -1.123, -0.136,
+       1.018, 1.089, -1.017, -0.363, 0.971, -0.211, 0.008, -0.371, 1.299, 0.835, -0.976, -0.413,
+       1.426, -0.379, -0.011, -0.204, 1.825, 0.621, -0.935, 0.578, 0.414, -0.297, -0.319, 0.67,
+       0.49, -1.097, -0.569, 1.426, 0.103, -1.034, -0.754, 1.247, 0.501, -0.21, 0.824, -0.094,
+       -0.418, -0.416, 0.678, 0.462, -1.407, 0.281, 0.83, -1.066, -1.079, 1.282, 0.509, -0.484,
+       0.12, 0.989, -0.211, -1.237, 0.801, 0.26, -0.642, -0.607, -0.166, -0.673, -0.522, 0.323,
+       1.186, 0.154, 0.334, 1.325, 0.104, -1.038, 1.356, 0.946, -1.493, -0.243, 0.035, -0.476,
+       -2.08, 1.474, 0, -1.215, 0.18, 1.148, -0.428, -0.094, 0.711, -0.921, -1.041, 0.913,
+       -0.062, -1.034, -0.279, 0.793, -0.772, -0.304, 0.911, 0.428, -0.295, 1.484, -0.446, -0.856,
+       1.242, 0.422, -2.061, 0.465, -0.178, -1.286, 0.563, 1.263, -0.101, -0.292, 0.944, -0.818,
+       0.086, 0.956, -0.415, -0.451]
+}
+
+model {
+  theta ~ mvnorm([1, 0], [[0.5, 0], [0, 0.001]])
+  transition theta = linear_gaussian(matrix = [[1, 1], [0, 1]], covariance = [[0.00003, 0.00005], [0.00005, 0.0001]])
+  factor obs = local_whittle(data = y, spectrum = lorentzian(0.8, theta[1], 0.01, 0.04), frequencies = 64, hop = 4)
+  time = ssm(index = i, first_index = 0, last_index = 99, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm filter {
+  particles = 500
+}

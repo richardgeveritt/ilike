@@ -421,8 +421,11 @@ bool ExactLikelihoodEstimator::gradient_available(const std::string &variable) c
   for (const auto &factor : this->numerator_likelihood_factors)
     if (!factor->gradient_available(variable))
       return false;
-  if (!this->numerator_proposals.empty())
-    return false;
+  // (MIS-3 extras) a proposal as a factor (the annealed path's q^(1 - p)):
+  // when it has its gradient written
+  for (const IndependentProposalKernel* proposal : this->numerator_proposals)
+    if (!proposal->independent_gradient_available(variable))
+      return false;
   for (const ProposalKernel* kernel : this->numerator_likelihood_proposals)
     if (!kernel->has_parameter_gradient(variable))
       return false;

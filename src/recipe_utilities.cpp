@@ -1,3 +1,5 @@
+#include "chunk_parallel.h"
+#include <thread>
 #include "recipe_internal.h"
 
 // Start-of-run notes (dev/plan.md 3.11): each printed once per run, as a
@@ -10,8 +12,23 @@ static std::set<std::string>& informed_notes()
   return notes;
 }
 
+// (FS1) while above zero, notes are neither printed nor recorded: set by
+// QuietNotes while a filter is built only as a model (forward(inner)), whose
+// particle-filter notes would not apply
+int& quiet_notes()
+{
+  static int depth = 0;
+  return depth;
+}
+
 void inform_once(const std::string &note)
 {
+  if (quiet_notes() > 0)
+    return;
+  // (dev/algorithms/smc.md DC-c) R's message only from its main thread,
+  // outside parallel regions (the note is dropped elsewhere)
+  if ((std::this_thread::get_id() != ilike_main_thread()) || (ilike_parallel_depth() > 0))
+    return;
   if (informed_notes().insert(note).second)
   {
     Rcpp::Function message("message");
@@ -62,6 +79,28 @@ bool isNumericMatrixInList(const RecipeValue &list, const std::string &name) {
   return (var).is_matrix() && (var).is_numeric();
 }
 
+// (GB2b, dev/algorithms/generalised-bayes.md) recipe$data_override, a named
+// list of numbers set from R (tune_rate's train/test split, bootstrap
+// resamples): each variable replaces (or adds) the data variable of its name.
+// A vector is a column (one observation per row); a matrix keeps its shape.
+// Sizes compiled into model statements (loop bounds from constants) are not
+// changed by it.
+void apply_data_override(const RecipeValue &model, Data &data) {
+  if (!model.contains("data_override"))
+    return;
+  const RecipeValue &override = model["data_override"];
+  if (!override.is_list())
+    stop("data_override is a named list of numbers.");
+  std::vector<std::string> names = override.names();
+  for (size_t k = 0; k < override.size(); ++k) {
+    if ((k >= names.size()) || names[k].empty())
+      stop("data_override: every element is named after a data variable.");
+    if (!override[k].is_numeric())
+      stop("data_override: " + names[k] + " is not numeric.");
+    data[names[k]] = override[k].as_matrix();
+  }
+}
+
 Data get_data(const RecipeValue &model) {
   if (model.contains("data")) {
     RecipeValue data_list = model["data"];
@@ -69,10 +108,13 @@ Data get_data(const RecipeValue &model) {
     RecipeValue data_value = data_list0["data"];
 
     Data output = (data_value).function_pointer<DataPtr>()();
+    apply_data_override(model, output);
     return output;
 
   } else {
-    return Data();
+    Data output;
+    apply_data_override(model, output);
+    return output;
   }
 }
 
@@ -146,6 +188,35 @@ RecipeValue get_sl_parameter_info(const RecipeValue &model_parameters,
                             int(a.integer("grain_size"))});
 }
 
+// (GB1) energy_score, kernel_score, mmd: {points, kind (0 energy, 1 kernel,
+// 2 mmd), beta, bandwidth (-1: the median heuristic), V-statistic, rate,
+// store_output, parallel, grain_size}
+RecipeValue get_scoring_rule_parameter_info(const RecipeValue &model_parameters,
+                                            const RecipeValue &current_sbi,
+                                            const std::string &sbi_name) {
+  BuiltinArguments a = bind_builtin(current_sbi, BuiltinRole::SBILikelihood, model_parameters);
+  int kind = (sbi_name == "energy_score") ? 0 : ((sbi_name == "kernel_score") ? 1 : 2);
+  double beta = (kind == 0) ? a.real("beta") : 1.0;
+  if (!(beta > 0.0))
+    stop("energy_score: beta is in (0, 2] (beta = 1 by default).");
+  double bandwidth = -1.0;
+  if ((kind != 0) && a.has("bandwidth")) {
+    bandwidth = a.real("bandwidth");
+    if (!(bandwidth > 0.0))
+      stop(sbi_name + ": the bandwidth is positive.");
+  }
+  bool v_statistic = false;
+  if (kind == 2) {
+    std::string statistic = a.string("statistic");
+    if ((statistic != "u") && (statistic != "v"))
+      stop("mmd: statistic is u (unbiased) or v.");
+    v_statistic = (statistic == "v");
+  }
+  return RecipeValue::list({int(a.integer("number_of_points")), kind, beta, bandwidth, v_statistic,
+                            a.real("rate"), a.logical("store_output"), a.logical("parallel"),
+                            int(a.integer("grain_size"))});
+}
+
 // an algorithmic likelihood's call, with the inner model's file (kept by
 // the parser as model_file) as its first argument
 static BuiltinArguments bind_algorithmic_likelihood(const RecipeValue &current_likelihood,
@@ -165,6 +236,12 @@ RecipeValue get_kf_info(const RecipeValue &model_parameters, const RecipeValue &
   return RecipeValue::list({int(a.integer("iterations_to_store")), a.real("steady_state")});
 }
 
+// (FS1, dev/algorithms/state-space.md FS) forward(inner, states = K): K, or 0
+size_t get_forward_states(const RecipeValue &model_parameters, const RecipeValue &current_likelihood) {
+  BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
+  return size_t(a.integer("states"));
+}
+
 RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood,
                    const std::string &likelihood_name) {
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
@@ -177,7 +254,19 @@ RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue
                             int(a.integer("iterations_to_store")), a.logical("parallel"),
                             size_t(a.integer("grain_size")), below, multiply, maximum,
                             a.logical("correlated"), size_t(a.integer("refresh")),
-                            a.given("crank_nicolson_sd") ? a.real("crank_nicolson_sd") : 0.0});
+                            a.given("crank_nicolson_sd") ? a.real("crank_nicolson_sd") : 0.0,
+                            a.string("estimator")});
+}
+
+// (dev/algorithms/kalman.md QM-5) an ensemble Kalman filter's estimator
+// (enkf(…, estimator = …), EnKF()'s estimator): true for unbiased_gaussian
+bool enkf_unbiased_density(const std::string &name)
+{
+  if (name == "gaussian")
+    return false;
+  if (name == "unbiased_gaussian")
+    return true;
+  Rcpp::stop("The ensemble Kalman filter's estimator is gaussian (the default) or unbiased_gaussian, not '" + name + "'.");
 }
 
 // integrate u with smc(particles = N, …) (dev/plan.md 3.21, (c1))

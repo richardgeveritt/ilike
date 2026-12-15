@@ -83,6 +83,10 @@ void PlateLikelihoodEstimator::make_copy(const PlateLikelihoodEstimator &another
   this->tempering_anneal = another.tempering_anneal;
   this->tempering_random = another.tempering_random;
   this->tempering_seed = another.tempering_seed;
+  this->subset_given = another.subset_given;
+  this->term_subset = another.term_subset;
+  this->reads_unpermuted = another.reads_unpermuted;
+  this->terms_unpermuted = another.terms_unpermuted;
   this->current_plate_data = another.current_plate_data;
   this->structure_built = another.structure_built;
   this->structure_version = another.structure_version;
@@ -244,9 +248,47 @@ void PlateLikelihoodEstimator::set_data_tempering(const std::string &variable_in
     this->build_structure();
 }
 
+// (DC-a) the factor restricted to chosen terms: they are put first when the
+// structure is built, and the target is always the first of them whole
+void PlateLikelihoodEstimator::set_term_subset(const std::vector<size_t> &terms_in)
+{
+  if (this->grouped)
+    Rcpp::stop("The factor " + this->name + " is a closed form over groups, which cannot be divided between the nodes of a tree.");
+  if (this->tempered && !this->subset_given)
+    Rcpp::stop("The factor " + this->name + ": data tempering and a tree of targets cannot be combined.");
+  this->tempered = true;
+  this->subset_given = true;
+  this->tempering_random = false;
+  this->term_subset = terms_in;
+  std::sort(this->term_subset.begin(), this->term_subset.end());
+  this->term_subset.erase(std::unique(this->term_subset.begin(), this->term_subset.end()), this->term_subset.end());
+  if (this->structure_built)
+    this->build_structure();
+}
+
+const arma::mat &PlateLikelihoodEstimator::unpermuted_reads()
+{
+  if (!this->structure_built)
+    this->build_structure();
+  return this->reads_unpermuted;
+}
+
+size_t PlateLikelihoodEstimator::number_of_unpermuted_terms()
+{
+  if (!this->structure_built)
+    this->build_structure();
+  return this->terms_unpermuted;
+}
+
 void PlateLikelihoodEstimator::tempering_point(const Parameters &parameters, size_t &k, double &r) const
 {
   size_t n = this->number_of_terms();
+  if (this->subset_given)
+  {
+    k = std::min(this->term_subset.size(), n);
+    r = 0.0;
+    return;
+  }
   double phi = parameters[this->tempering_variable](0);
   if (!(phi > 0.0))
     phi = 0.0;
@@ -298,11 +340,31 @@ void PlateLikelihoodEstimator::build_structure()
   this->terms = structure_data["terms"];
   arma::mat reads = structure_data["reads"];
   size_t n_terms = this->terms.n_rows;
-  if (this->tempered && this->tempering_random && (n_terms > 1))
+  this->reads_unpermuted = reads;
+  this->terms_unpermuted = n_terms;
+  const bool subset_order = this->subset_given && (n_terms > 1);
+  if ((this->tempered && this->tempering_random && (n_terms > 1)) || subset_order)
   {
     // (data tempering) term j of the plate is term order[j] of the
     // statements: the terms' rows, and the term numbers in the reads, follow
-    std::vector<size_t> order = tempering_permutation(n_terms, this->tempering_seed);
+    // ((DC-a) a restriction: the chosen terms first, in their order)
+    std::vector<size_t> order;
+    if (subset_order)
+    {
+      std::vector<bool> chosen(n_terms, false);
+      for (size_t t : this->term_subset)
+      {
+        if (t >= n_terms)
+          Rcpp::stop("The factor " + this->name + ": internal error in the terms of a node.");
+        chosen[t] = true;
+        order.push_back(t);
+      }
+      for (size_t t = 0; t < n_terms; ++t)
+        if (!chosen[t])
+          order.push_back(t);
+    }
+    else
+      order = tempering_permutation(n_terms, this->tempering_seed);
     std::vector<size_t> position(n_terms);
     arma::mat permuted(this->terms.n_rows, this->terms.n_cols);
     for (size_t j = 0; j < n_terms; ++j)

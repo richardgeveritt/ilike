@@ -1,0 +1,19 @@
+// Barker's acceptance rule: the move accepts its proposal with probability
+// r/(1 + r) instead of min(1, r). With a target that can be evaluated it is
+// never better than the default (accept = metropolis); it matters when the
+// likelihood can only be simulated as coin flips. The adaptor targets an
+// acceptance rate of 0.158, the optimum for a random walk under Barker's rule.
+
+data {
+  y = [0.8, -0.4, 1.5]
+}
+
+model {
+  for (j in 1:3) theta[j] ~ norm(0, 1)
+  for (j in 1:3) y[j] ~ norm(theta[j], 0.5)
+}
+
+algorithm mcmc {
+  move m = metropolis(mvnorm_rw(theta, [[0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5]]), adapt = scale(), accept = barker)
+  termination = iterations(10000)
+}

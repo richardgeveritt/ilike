@@ -98,7 +98,16 @@ namespace ilike
     // setting it (with a path's parameters following)
     double last_value() const { return this->schedule_parameters[this->variable_names.back()][0]; }
     double first_point() const { return this->schedules.back().front(); }
+    // (OA1) a sequence variable with a schedule (last_value and first_point
+    // may be called)
+    bool has_schedule() const { return !this->variable_names.empty() && !this->schedules.empty() && !this->schedules.back().empty(); }
     void set_last_value(double value) { this->set_schedule_value(this->variable_names.back(), value); }
+    // (ML4) after the schedule's last point, stay there (each later target
+    // is the last point again) and never end the run by the schedule: for
+    // an SMC whose run is ended by something else (SMCs-LVM's parameter
+    // steps, which go on at power 1 after the annealing)
+    void set_hold_at_end(bool hold) { this->hold_at_end = hold; }
+    bool is_held_at_end() const { return this->held_at_end; }
 
   protected:
     void set_schedule_value(const std::string &name, double value);
@@ -158,6 +167,9 @@ namespace ilike
     std::unique_ptr<SMCTermination> termination;
     // (C581) the bisection found no next target (see find_next_target_bisection)
     bool stuck = false;
+    // (ML4) see set_hold_at_end
+    bool hold_at_end = false;
+    bool held_at_end = false;
   };
 }
 

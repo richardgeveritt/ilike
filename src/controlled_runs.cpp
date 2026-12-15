@@ -49,7 +49,11 @@ double relative_sd(const std::vector<double> &z)
 // change (no twist) at that step, as P5's implementation does.
 void ControlledRuns::fit(QuadraticPolicy &policy, const std::vector<ControlledStep> &records)
 {
-  const bool direct = this->settings.direct;
+  this->fit(policy, records, this->settings.direct);
+}
+
+void ControlledRuns::fit(QuadraticPolicy &policy, const std::vector<ControlledStep> &records, bool direct)
+{
   const size_t steps = policy.number_of_steps();
   const size_t d = policy.dimension();
   if (records.size() != steps)
@@ -58,6 +62,11 @@ void ControlledRuns::fit(QuadraticPolicy &policy, const std::vector<ControlledSt
   std::vector<arma::mat> A(steps, arma::mat(d, d, arma::fill::zeros));
   std::vector<arma::colvec> b(steps, arma::colvec(d, arma::fill::zeros));
   std::vector<double> c(steps, 0.0);
+  // (C616) steps whose fit has fewer points than coefficients
+  this->too_few_steps = 0;
+  this->too_few_points = 0;
+  this->too_few_coefficients = 0;
+  this->too_few_variables = 0;
   arma::colvec mt;
   arma::mat St;
   for (size_t kk = steps; kk > 0; --kk)
@@ -116,6 +125,21 @@ void ControlledRuns::fit(QuadraticPolicy &policy, const std::vector<ControlledSt
     // left out of the fit, their coefficients zero
     const bool some_fixed = !record.fixed.is_empty();
     const arma::uvec free = some_fixed ? record.free : arma::regspace<arma::uvec>(0, d - 1);
+    {
+      const size_t df = free.n_elem;
+      const size_t q = this->settings.diagonal ? 2*df + 1 : df*(df + 1)/2 + df + 1;
+      if (rows.n_elem < q)
+      {
+        if ((this->too_few_steps == 0) || (rows.n_elem < this->too_few_points))
+          this->too_few_points = rows.n_elem;
+        if (q > this->too_few_coefficients)
+        {
+          this->too_few_coefficients = q;
+          this->too_few_variables = df;
+        }
+        this->too_few_steps = this->too_few_steps + 1;
+      }
+    }
     bool fitted;
     if (some_fixed)
     {
@@ -170,9 +194,13 @@ void ControlledRuns::iterate(ControlledTarget* target, QuadraticPolicy &policy, 
     target->controlled_after_iterations();
     return;
   }
-  if (!((settings.warm_start == ControlledSettings::WarmStart::previous) && this->fitted_once))
+  const bool from_scratch = !((settings.warm_start == ControlledSettings::WarmStart::previous) && this->fitted_once);
+  if (from_scratch)
     policy.reset();
   target->controlled_set_number_of_particles(this->particles);
+  // (FN2) a start other than psi = 1
+  if (from_scratch && (settings.start == ControlledSettings::Start::coarse))
+    target->controlled_start(policy, conditioned_on_parameters);
   this->pilot_log_estimates.clear();
   this->rejected_fits = 0;
   std::vector<size_t> sizes;
@@ -221,8 +249,30 @@ void ControlledRuns::iterate(ControlledTarget* target, QuadraticPolicy &policy, 
       }
     }
   }
+  // (C616) the final policy left steps untwisted for want of points
+  if ((this->too_few_steps > 0) && !this->warned_too_few)
+  {
+    this->warn_too_few(policy.number_of_steps());
+    this->warned_too_few = true;
+  }
   this->fitted_once = true;
   target->controlled_after_iterations();
+}
+
+void ControlledRuns::warn_too_few(size_t steps) const
+{
+  const size_t dv = this->too_few_variables;
+  std::string message = "twisting: at " + std::to_string(this->too_few_steps) + " of the " + std::to_string(steps) +
+    " steps the policy was not fitted, because the fit had fewer points (as few as " + std::to_string(this->too_few_points) +
+    ") than coefficients, so those steps were not twisted. ";
+  if (this->settings.diagonal)
+    message = message + "With diagonal = true, a policy in " + std::to_string(dv) + " variables has 2d + 1 = " +
+      std::to_string(this->too_few_coefficients) + " coefficients: use at least that many particles.";
+  else
+    message = message + "A log-quadratic policy in " + std::to_string(dv) + " variables has d(d + 1)/2 + d + 1 = " +
+      std::to_string(this->too_few_coefficients) + " coefficients: use at least that many particles, or controlled(..., diagonal = true), "
+      "whose policy has 2d + 1 = " + std::to_string(2*dv + 1) + ".";
+  Rcpp::warning(message);
 }
 
 }

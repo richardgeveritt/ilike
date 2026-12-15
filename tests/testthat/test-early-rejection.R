@@ -96,3 +96,61 @@ test_that("ABC-MCMC with early stopping moves from a start whose estimate is zer
   expect_gt(sum(theta != 4), 0)
   expect_lt(abs(tail(theta, 1) - 0.9), 2)
 })
+
+# Early rejection in ensemble MCMC: each step's Gaussian density is at most
+# N(0; 0, R), so the filter stops once the estimate cannot reach the
+# threshold. The bound is known when the observation's covariance is numbers
+# or an expression (covariance = 1 here); not for a C++ function (cpp::r).
+early_rejection_enkf = function(dir, covariance, n = 50, members = 20, step = 0.5, iterations = 200)
+{
+  set.seed(4); x = numeric(n); x[1] = rnorm(1)
+  for (t in 2:n) x[t] = 0.7*x[t-1] + rnorm(1, 0, sqrt(0.5))
+  y = round(x + rnorm(n), 3)
+  writeLines(c("model {", "  x ~ norm(0, 1)",
+               "  transition x = linear_gaussian(matrix = cpp::transition_matrix, covariance = 0.5)",
+               paste0("  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = ", covariance, ")"),
+               paste0("  time = ssm(index = i, first_index = 0, last_index = ", n - 1, ", time = t, initial_time = 0,"),
+               "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}", "cpp {",
+               "static double enkf_transition_count = 0.0;",
+               "// [[Rcpp::export]]", "double enkf_transitions() { return enkf_transition_count; }",
+               "arma::mat transition_matrix(const Parameters &parameters) { enkf_transition_count += 1.0; arma::mat A(1, 1); A(0, 0) = parameters[\"a\"][0]; return A; }",
+               "arma::mat r(const Parameters &parameters) { return arma::mat(1, 1, arma::fill::ones); }",
+               "}"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "enkf.ilike")
+  writeLines(c("import \"inner.ilike\" as inner", paste0("data { y = [", paste(y, collapse = ", "), "] }"),
+               "model {", "  a ~ unif(-1, 1)", paste0("  factor filter = enkf(inner, ensemble_members = ", members, ")"), "}",
+               "algorithm mcmc {", paste0("  move m = metropolis(norm_rw(a, ", step, "))"),
+               paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+
+test_that("ensemble MCMC stops the filter for proposals that are certain to be rejected", {
+  d1 = tempfile(); d2 = tempfile(); dir.create(d1); dir.create(d2)
+  on.exit(unlink(c(d1, d2), recursive = TRUE), add = TRUE)
+  m = ilike::compile(early_rejection_enkf(d1, "1"))
+  before = enkf_transitions()
+  ilike::MCMC(m, seed = 1, initial_values = list(list(a = 0.5)))
+  stopping = enkf_transitions() - before
+  # the same model with the covariance as a C++ function: no bound, full runs
+  m = ilike::compile(early_rejection_enkf(d2, "cpp::r"))
+  before = enkf_transitions()
+  ilike::MCMC(m, seed = 1, initial_values = list(list(a = 0.5)))
+  full = enkf_transitions() - before
+  expect_gt(full, 0)
+  expect_lt(stopping, 0.85 * full)
+})
+
+test_that("ensemble MCMC with early rejection targets the same posterior as the Kalman filter", {
+  skip_on_cran()
+  d = tempfile(); dir.create(d)
+  on.exit(unlink(c(d, "early_rejection_enkf", "early_rejection_enkf_kf"), recursive = TRUE), add = TRUE)
+  f = early_rejection_enkf(d, "1", members = 100, step = 0.3, iterations = 4000)
+  ilike::MCMC(ilike::compile(f), results_name = "early_rejection_enkf", seed = 1, initial_values = list(list(a = 0.5)))
+  writeLines(sub("enkf\\(inner, ensemble_members = 100\\)", "kf(inner)", readLines(f)), file.path(d, "kf.ilike"))
+  writeLines(c(readLines(file.path(d, "inner.ilike")), "algorithm kalman {", "}"), file.path(d, "inner.ilike"))
+  ilike::MCMC(ilike::compile(file.path(d, "kf.ilike")), results_name = "early_rejection_enkf_kf", seed = 1, initial_values = list(list(a = 0.5)))
+  a_enkf = ilike::load_mcmc_output("early_rejection_enkf"); a_enkf = a_enkf$Value[a_enkf$ParameterName == "a"][-(1:200)]
+  a_kf = ilike::load_mcmc_output("early_rejection_enkf_kf"); a_kf = a_kf$Value[a_kf$ParameterName == "a"][-(1:200)]
+  expect_equal(mean(a_enkf), mean(a_kf), tolerance = 0.05)
+  expect_equal(sd(a_enkf), sd(a_kf), tolerance = 0.15)
+})

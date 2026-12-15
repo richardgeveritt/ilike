@@ -1,0 +1,102 @@
+# pgd(…, weights = ratio) (ML4, dev/algorithms/optimisation.md; SMCs-LVM, arXiv-2501.15896v2): the population is
+# reweighted by p_theta'(x, y)/p_theta(x, y) when theta moves, each step shortened so that the conditional ESS of
+# the whole increment stays at least cess (default 0.5), optionally with the likelihood annealed alongside
+# (sequence = annealing(power, …), held at power 1 once there). The SMC's running normalising-constant estimate is
+# then log p(y | theta) + log p(theta) at each step's theta, up to a constant the same for every row (the first
+# particles come from the whole prior, theta drawn too, not from p(x | theta_0)).
+
+# x[j] ~ N(mu, 1), y[j] ~ N(x[j], 1), mu ~ N(0, 10^2): y[j] ~ N(mu, 2)
+ratio_y = c(0.5, -1.2, 2.3, 0.1, 1.7)
+ratio_exact = sum(ratio_y)/2/(length(ratio_y)/2 + 1/100)
+ratio_log_objective = function(mu) sum(dnorm(ratio_y, mu, sqrt(2), log = TRUE)) + dnorm(mu, 0, 10, log = TRUE)
+ratio_file = function(section_lines)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.5, -1.2, 2.3, 0.1, 1.7] }", "model {", "  mu ~ norm(0, 10)", "  for (j in 1:5) x[j] ~ norm(mu, 1)",
+               "  for (j in 1:5) y[j] ~ norm(x[j], 1)", "}", "algorithm fit {", section_lines, "}"), f)
+  f
+}
+
+test_that("pgd weights = ratio: short runs, with and without annealing; refusals", {
+  gibbs = "  for (j in 1:5) move m = gibbs(x[j])"
+  r = ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 15, weights = ratio)", "  particles = 20")))
+  expect_equal(r$algorithms$fit$pgd$weights, "ratio")
+  expect_equal(r$algorithms$fit$pgd$cess, 0.5)
+  a = ilike::maximise(r, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
+  expect_equal(names(a$path), c("step", "gain", "mu", "log_evidence"))
+  expect_equal(nrow(a$path), 16)
+  # each step is at most the gain's (rate 1), shortened by the cap
+  expect_true(all(a$path$gain[-1] <= 1 & a$path$gain[-1] >= 0))
+  # from mu = -3 the first step (EM's size) would leave the conditional ESS below half: it is shortened
+  expect_lt(a$path$gain[2], 1)
+  expect_true(all(is.finite(a$path$log_evidence)))
+  expect_true(is.na(a$objective))
+  expect_identical(ilike::maximise(r, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)$path, a$path)
+
+  # annealed alongside: the power column, reaching 1 and staying there
+  s = ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 15, weights = ratio(cess = 0.3), information = 0)",
+                                  "  sequence = annealing(power, [0, 1])", "  target = cess(0.9)", "  particles = 20")))
+  expect_true(isTRUE(s$algorithms$fit$pgd$own_sequence))
+  b = ilike::maximise(s, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
+  expect_equal(names(b$path), c("step", "gain", "mu", "log_evidence", "power"))
+  expect_equal(nrow(b$path), 16)
+  expect_true(all(diff(b$path$power) >= 0))
+  expect_equal(b$path$power[16], 1)
+  expect_null(b$standard_errors)
+  # too few steps for the annealing to reach power 1: a warning
+  w = ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 2, weights = ratio, information = 0)",
+                                  "  sequence = annealing(power, [0, 1])", "  target = cess(0.999)", "  particles = 20")))
+  expect_warning(ilike::maximise(w, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1), "tempered likelihood")
+
+  # the example file compiles
+  example = ilike::compile(system.file("extdata", "lang_pgd_ratio.ilike", package = "ilike"))
+  expect_equal(example$algorithms$continuation$pgd$weights, "ratio")
+  expect_equal(example$algorithms$local$pgd$weights, "none")
+
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 5, weights = ratio, noise = true)"))),
+               "noise = true is not available with weights = ratio")
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 5, weights = ratio(cess = 1))"))),
+               "c is a number between 0 and 1")
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 5, weights = all)"))),
+               "weights = none")
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 5)", "  sequence = annealing(power, [0, 1])"))),
+               "with weights = ratio, sequence = annealing")
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 5, weights = ratio)", "  target = cess(0.9)"))),
+               "which is not given")
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = saem(mu, iterations = 5, weights = ratio)"))), "weights")
+})
+
+test_that("pgd weights = ratio: the mode, and the log objective along the path", {
+  skip_on_cran()
+  gibbs = "  for (j in 1:5) move m = gibbs(x[j])"
+  r = ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 300, decay = 0.3, weights = ratio)",
+                                  "  sequence = annealing(power, [0, 1])", "  target = cess(0.9)", "  particles = 200")))
+  a = ilike::maximise(r, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
+  expect_lt(abs(a$average[[1]]$mu - ratio_exact), 0.03)
+  expect_lt(abs(a$standard_errors[["mu"]] - 1/sqrt(length(ratio_y)/2 + 1/100)), 0.05)
+  # without annealing, from mu = -3: the running estimate minus log p(y | mu) + log p(mu) is the same constant at
+  # every row (each step's increment is the change of the log objective; the constant comes from the start). The
+  # log objective rises by about 17 along the path; the gap's Monte Carlo error, summed over the steps, was 0.06 to
+  # 0.23 over seeds 1-5 (from the third row: the first particles are not yet drawn at mu = -3)
+  u = ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 40, decay = 0.3, weights = ratio, information = 0)",
+                                  "  particles = 200")))
+  b = ilike::maximise(u, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
+  gap = b$path$log_evidence - sapply(b$path$mu, ratio_log_objective)
+  expect_gt(diff(range(b$path$mu)), 3)
+  expect_lt(diff(range(gap[-(1:2)])), 0.4)
+})
+
+test_that("pgd weights = ratio with annealing finds the highest of several maxima (Gaetan & Yao's example)", {
+  skip_on_cran()
+  file = system.file("extdata", "lang_pgd_ratio.ilike", package = "ilike")
+  y = c(-20, 1, 2, 3)
+  log_objective = function(theta) sum(-(0.525 + 0.5)*log(0.025 + (y - theta)^2/2)) + dnorm(theta, 0, 100, log = TRUE)
+  best = optimize(log_objective, c(1.5, 2.5), maximum = TRUE, tol = 1e-10)$maximum
+  local = optimize(log_objective, c(0.8, 1.4), maximum = TRUE, tol = 1e-10)$maximum
+  r = ilike::compile(file)
+  a = ilike::maximise(r, algorithm = "continuation", initial_values = list(list(theta = 0)), seed = 1)
+  expect_lt(abs(a$average[[1]]$theta - best), 0.02)
+  # without the reweighting and the annealing (as EM) the steps end at the local maximum
+  b = ilike::maximise(r, algorithm = "local", initial_values = list(list(theta = 0)), seed = 1)
+  expect_lt(abs(b$average[[1]]$theta - local), 0.05)
+})

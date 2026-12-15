@@ -22,7 +22,8 @@ EnKF(
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
   grain_size = 1e+05,
-  algorithm = NULL
+  algorithm = NULL,
+  estimator = "gaussian"
 )
 }
 \arguments{
@@ -61,6 +62,8 @@ EnKF(
 \item{grain_size}{(optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+
+\item{estimator}{(optional) The density of each observation given the past: "gaussian" (default; the Gaussian density with the ensemble's mean and covariance) or "unbiased_gaussian" (Ghurye and Olkin's unbiased estimate of that Gaussian density, from the predicted measurements with their noise; it needs more ensemble members than the measurement's size plus 3, and makes the estimate depend less on the number of members). Set in a section with estimator = unbiased_gaussian.}
 }
 \value{
 Estimate of the marginal likelihood.

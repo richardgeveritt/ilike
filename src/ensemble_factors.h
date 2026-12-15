@@ -29,6 +29,11 @@ public:
   // the default for every other use)
   virtual size_t number_of_measurement_factors() const { return 1; }
   virtual void set_active_measurement_factor(int factor) {}
+  // (QM-6) whether every measurement factor's density estimate has an upper
+  // bound known before the run, and the sum of their logs at a step (the
+  // step's data and index set; see MeasurementCovarianceEstimator)
+  virtual bool measurement_maximum_known() const { return false; }
+  virtual double log_measurement_maximum(const Parameters &parameters) const { return arma::datum::inf; }
   // (C279) compact ensembles: whether every measurement factor supports them,
   // and factor j's predicted measurement and noise (see
   // MeasurementCovarianceEstimator)

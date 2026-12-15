@@ -1,0 +1,19 @@
+// The inner model of lang_finite_state.ilike: a hidden Markov chain whose state x
+// takes the values 1, 2 and 3. x starts from categorical([0.5, 0.3, 0.2]); at each
+// step it stays where it is with probability 1 - p and otherwise moves to one of the
+// other two values with equal chance; each observation is y_t ~ N(mu[x_t], 1) with
+// mu = (-1, 0.5, 2). p is a parameter of the importing model.
+model {
+  x ~ categorical([0.5, 0.3, 0.2])
+  transition x = categorical(matrix = [[1 - p, p / 2, p / 2], [p / 2, 1 - p, p / 2], [p / 2, p / 2, 1 - p]])
+  factor obs = cpp::log_emission
+  time = ssm(i, 0, 5, t, 0, dt, 1, 1)
+}
+cpp {
+double log_emission(const Parameters &parameters, const Data &data)
+{
+  const double mu[3] = {-1.0, 0.5, 2.0};
+  const int x = int(parameters["x"][0]);
+  return dnorm(data["y"][0], mu[x - 1], 1.0);
+}
+}

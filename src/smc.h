@@ -26,12 +26,18 @@ class SMCCriterion;
 class MCMC;
 class MoveOutput;
 class ParticleSimulator;
+class IndependentProposalKernel;
 struct ParticleTuning;
 
 class SMC : public LikelihoodEstimator
 {
 public:
   bool is_estimate() const { return true; } // (dev/plan.md 3.21 (c3))
+  // (dev/algorithms/smc.md MIS-1) the importance proposal the first
+  // generation is drawn from, or NULL (for the results of a mixture)
+  const IndependentProposalKernel* get_importance_proposal() const;
+  // (MIS-5) a new importance proposal (owned from now on) between runs
+  void replace_importance_proposal(const IndependentProposalKernel* proposal_in);
   // (C3) its runs follow an outer algorithm's targets (an inner estimator
   // reweighted, or advanced, at each of the caller's targets)
   virtual bool follows_caller() const { return false; }
@@ -63,6 +69,7 @@ public:
     this->progress_counts_iterations = progress_counts_iterations_in;
   }
   void set_waste_free_chains(size_t waste_free_chains_in) { this->waste_free_chains = waste_free_chains_in; }
+  size_t get_waste_free_chains() const { return this->waste_free_chains; }
   // (dev/plan.md 3.22 U4) the particles the next run starts from (as many as
   // the number of particles; used once). With from_first_target they are
   // draws from the first target, so the first weights are its ratio to the

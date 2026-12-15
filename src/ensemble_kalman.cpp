@@ -152,6 +152,15 @@ void EnsembleKalman::make_copy(const EnsembleKalman &another)
   this->cn_normals = NULL;
 }
 
+double EnsembleKalman::run_with_threshold(EnsembleKalmanOutput* simulation,
+                                          const Parameters &conditioned_on_parameters,
+                                          double threshold,
+                                          bool &below)
+{
+  below = false;
+  return simulation->evaluate(conditioned_on_parameters);
+}
+
 EnsembleKalmanOutput* EnsembleKalman::run()
 {
   this->setup();

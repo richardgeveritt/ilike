@@ -229,6 +229,85 @@ void ParameterParticleSimulator::simulate_into(RandomNumberGenerator &rng,
                 &sequencer_parameters);
 }
 
+// (MIS-5) a new proposal, owned from now on
+void ParameterParticleSimulator::replace_proposal(const IndependentProposalKernel* proposal_in)
+{
+  this->proposal.reset(proposal_in);
+}
+
+bool ParameterParticleSimulator::draws_by_position() const
+{
+  return this->proposal->draws_by_position();
+}
+
+void ParameterParticleSimulator::prepare_positions(size_t seed, size_t number_of_points) const
+{
+  this->proposal->prepare_positions(seed, number_of_points);
+}
+
+// (MIS-1) as simulate / simulate_into, the proposal drawing point `position`
+Particle ParameterParticleSimulator::simulate_at(size_t position,
+                                                 RandomNumberGenerator &rng,
+                                                 const Factors* factors,
+                                                 const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                                                 const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                                                 const Parameters &sequencer_parameters) const
+{
+  return Particle(this->proposal->independent_simulate_at(rng, position),
+                  factors,
+                  proposals_to_transform_for,
+                  proposals_to_find_gradient_for,
+                  sequencer_parameters);
+}
+
+Particle ParameterParticleSimulator::simulate_at(size_t position,
+                                                 RandomNumberGenerator &rng,
+                                                 const Factors* factors,
+                                                 const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                                                 const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                                                 const Parameters &conditioned_on_parameters,
+                                                 const Parameters &sequencer_parameters) const
+{
+  return Particle(this->proposal->independent_simulate_at(rng, position, conditioned_on_parameters),
+                  factors,
+                  proposals_to_transform_for,
+                  proposals_to_find_gradient_for,
+                  conditioned_on_parameters,
+                  sequencer_parameters);
+}
+
+void ParameterParticleSimulator::simulate_into_at(size_t position,
+                                                  RandomNumberGenerator &rng,
+                                                  Particle &target,
+                                                  const Factors* factors,
+                                                  const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                                                  const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                                                  const Parameters &sequencer_parameters) const
+{
+  target.refill(this->proposal->independent_simulate_at(rng, position),
+                factors,
+                proposals_to_transform_for,
+                proposals_to_find_gradient_for,
+                sequencer_parameters);
+}
+
+void ParameterParticleSimulator::simulate_into_at(size_t position,
+                                                  RandomNumberGenerator &rng,
+                                                  Particle &target,
+                                                  const Factors* factors,
+                                                  const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                                                  const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                                                  const Parameters &conditioned_on_parameters,
+                                                  const Parameters &sequencer_parameters) const
+{
+  target.refill(this->proposal->independent_simulate_at(rng, position, conditioned_on_parameters),
+                factors,
+                proposals_to_transform_for,
+                proposals_to_find_gradient_for,
+                conditioned_on_parameters,
+                &sequencer_parameters);
+}
+
 double ParameterParticleSimulator::evaluate(const Particle &input) const
 {
   // could generalise to evaluating the proposals for the likelihoodestimators

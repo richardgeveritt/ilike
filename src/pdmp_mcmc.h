@@ -284,6 +284,13 @@ public:
 class PDMPMCMC : public MetropolisHastingsMCMC
 {
 public:
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "a piecewise deterministic move has no accept step";
+    return false;
+  }
   PDMPMCMC();
   PDMPMCMC(size_t number_of_iterations_in, PDMPProposalKernel* proposal_in);
   PDMPMCMC(MCMCTermination* termination_in, PDMPProposalKernel* proposal_in);

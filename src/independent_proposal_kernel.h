@@ -82,11 +82,32 @@ public:
                                                     const std::string &variable,
                                                     const Parameters &conditioned_on_parameters) const=0;
 
+  // (dev/algorithms/smc.md MIS-1) a proposal that draws the points of a
+  // generation by their position (a mixture's stratified labels): before a
+  // generation is drawn, prepare_positions(seed, N) is called once, then
+  // point i is drawn by independent_simulate_at(rng, i). Other proposals
+  // answer false and are never called this way.
+  virtual bool draws_by_position() const { return false; }
+  virtual void prepare_positions(size_t seed, size_t number_of_points) const {}
+  virtual Parameters independent_simulate_at(RandomNumberGenerator &rng, size_t position) const
+  {
+    return this->independent_simulate(rng);
+  }
+  virtual Parameters independent_simulate_at(RandomNumberGenerator &rng, size_t position,
+                                             const Parameters &conditioned_on_parameters) const
+  {
+    return this->independent_simulate(rng, conditioned_on_parameters);
+  }
+
   virtual double evaluate_independent_kernel(const Parameters &proposed_particle) const=0;
   virtual double subsample_evaluate_independent_kernel(const Parameters &proposed_particle) const=0;
   
   virtual arma::mat independent_gradient_of_log(const std::string &variable,
                                                 const Parameters &proposed_particle)=0;
+  // (MIS-3 extras) whether independent_gradient_of_log is written for this
+  // proposal and variable (a factor that is a proposal, as the annealed
+  // path's q^(1 - p), asks before giving gradients to a move)
+  virtual bool independent_gradient_available(const std::string &variable) const { return false; }
   virtual arma::mat subsample_independent_gradient_of_log(const std::string &variable,
                                                           const Parameters &proposed_particle)=0;
   

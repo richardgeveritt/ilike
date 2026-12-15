@@ -27,6 +27,13 @@ class SliceMCMC : public MetropolisHastingsMCMC
 {
 public:
 
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "a slice move has no accept step";
+    return false;
+  }
   SliceMCMC();
   SliceMCMC(size_t number_of_iterations_in, SlicePointProposalKernel* proposal_in);
   SliceMCMC(MCMCTermination* termination_in, SlicePointProposalKernel* proposal_in);

@@ -1,0 +1,27 @@
+// The score step for the most probable value of a parameter with latent variables: x[j] are random effects,
+// y[j] their noisy observations, mu their mean. pgd(mu, …) moves mu along the particles' mean gradient of the
+// log joint density in mu (an estimate of the gradient of log p(y | mu)), preconditioned by the inverse of
+// their mean complete-data information (precondition = fisher, the default; rate = 1 is then a step of EM's
+// size). em: exact draws of x by gibbs. langevin: particle gradient descent (Kuntz, Lim & Johansen 2023),
+// unadjusted Langevin steps on x and the plain gradient (precondition = none, so the rate must suit the
+// scale); noise = true would make it the interacting particle Langevin algorithm.
+// Run with maximise(r, algorithm = "em", initial_values = list(list(mu = -3))); average is the estimate and
+// standard_errors its standard error. In em, stop = converged(score = 1, window = 20) ends the steps once the
+// particles' mean gradient, averaged over 20 steps, is within its standard error of 0 (400 is then a cap).
+// The mode here is sum(y)/2/(5/2 + 1/100), since y[j] ~ N(mu, 2).
+data { y = [0.5, -1.2, 2.3, 0.1, 1.7] }
+model {
+  mu ~ norm(0, 10)
+  for (j in 1:5) x[j] ~ norm(mu, 1)
+  for (j in 1:5) y[j] ~ norm(x[j], 1)
+}
+algorithm em {
+  for (j in 1:5) move m = gibbs(x[j])
+  move t = pgd(mu, iterations = 400, stop = converged(score = 1, window = 20))
+  particles = 50
+}
+algorithm langevin {
+  move m = unadjusted(langevin(x, diag(5), 0.5))
+  move t = pgd(mu, iterations = 1000, rate = 0.1, precondition = none)
+  particles = 50
+}

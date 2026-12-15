@@ -47,6 +47,33 @@ void DirectGaussianMeasurementCovarianceEstimator::operator=(const DirectGaussia
 void DirectGaussianMeasurementCovarianceEstimator::make_copy(const DirectGaussianMeasurementCovarianceEstimator &another)
 {
   this->kernel = another.kernel;
+  this->noise_reads_parameters_only = another.noise_reads_parameters_only;
+}
+
+arma::mat DirectGaussianMeasurementCovarianceEstimator::noise_covariance_at(size_t i, const Parameters &parameters) const
+{
+  return this->kernel.get_covariance(this->measurement_variables[i]);
+}
+
+// (QM-6) the factor's increment is N(y; m, C + R) with C the ensemble's
+// covariance of the predicted measurement (positive semi-definite), and
+// det(C + R) >= det R, so the density is at most N(0; 0, R); summed over the
+// measurement variables. A covariance that is not positive definite gives no
+// bound (+inf), so the filter is never stopped on a wrong one.
+double DirectGaussianMeasurementCovarianceEstimator::log_noise_density_maximum(const Parameters &parameters) const
+{
+  if (!this->noise_reads_parameters_only)
+    return arma::datum::inf;
+  double result = 0.0;
+  for (size_t i = 0; i < this->measurement_variables.size(); ++i)
+  {
+    arma::mat R = this->noise_covariance_at(i, parameters);
+    double log_det = 0.0;
+    if (R.n_rows == 0 || !arma::log_det_sympd(log_det, arma::symmatu(2.0 * M_PI * R)))
+      return arma::datum::inf;
+    result = result - 0.5 * log_det;
+  }
+  return result;
 }
 
 MeasurementCovarianceEstimatorOutput* DirectGaussianMeasurementCovarianceEstimator::initialise_measurement_covariance_estimator()

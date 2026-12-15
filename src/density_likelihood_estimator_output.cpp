@@ -5,6 +5,8 @@
 #include "filesystem.h"
 #include "independent_proposal_kernel.h"
 #include "density_estimator_output.h"
+#include "scoring_rule_density_estimator_output.h"
+#include "scoring_rule_density_estimator.h"
 #include "ilike_hdf5_utils.h"
 
 namespace ilike
@@ -117,6 +119,18 @@ void DensityLikelihoodEstimatorOutput::evaluate_smcfixed_part(const Parameters &
 
 void DensityLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
+  // (GB4) a prequential scoring rule under data tempering: its active terms at this target
+  if (this->estimator->is_data_tempered())
+    if (ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get()))
+    {
+      const ScoringRuleDensityEstimator* estimator =
+          dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
+      long k;
+      double r;
+      this->estimator->tempering_point(parameters, estimator->number_of_terms(*this->estimator->data), k, r);
+      rule->active_terms = k;
+      rule->active_share = r;
+    }
   if (this->estimator->smcfixed_flag)
     this->log_likelihood = this->log_likelihood_smcfixed_part;
   else
@@ -166,9 +180,15 @@ LikelihoodEstimator* DensityLikelihoodEstimatorOutput::get_likelihood_estimator(
 arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::string &variable,
                                                                 const Parameters &x)
 {
-  // need to use chain rule
-  // need differential of llhd wrt parameters (easy) and differential of parameters wrt to theta (not easy)
-  Rcpp::stop("DensityLikelihoodEstimatorOutput::get_gradient_of_log - not yet implemented.");
+  // (GB3) a scoring rule whose simulator is a generator x = h(theta, u): the
+  // exact gradient of its estimate, by the chain rule through h (the
+  // simulations and their noise are this output's, made at x)
+  if (const ScoringRuleDensityEstimatorOutput* rule =
+        dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get()))
+    return rule->gradient_of_log(variable, x, *this->estimator->data);
+  Rcpp::stop("the gradient of a simulation-based likelihood is available for a scoring rule whose simulator is a "
+             "generator (sbi(energy_score(…), generator = cpp::h, noise = cpp::draw_u, …)); for the others, use "
+             "gradient = zeroth_order(…) on the move.");
 }
 
 arma::mat DensityLikelihoodEstimatorOutput::subsample_get_gradient_of_log(const std::string &variable,

@@ -49,6 +49,12 @@ public:
   arma::colvec compact_noise();
 
   arma::mat get_measurement_covariance() const;
+
+  // (QM-6) see MeasurementCovarianceEstimator; set from the recipe when the
+  // noise covariance is numbers or an expression (which cannot read the state)
+  void set_noise_reads_parameters_only() { this->noise_reads_parameters_only = true; }
+  bool noise_density_bounded() const { return this->noise_reads_parameters_only; }
+  double log_noise_density_maximum(const Parameters &parameters) const;
   
   void setup();
   void setup(const Parameters &parameters);
@@ -64,6 +70,12 @@ protected:
   MeasurementCovarianceEstimatorOutput* initialise_measurement_covariance_estimator(const Parameters &conditioned_on_parameters);
 
   void make_copy(const DirectGaussianMeasurementCovarianceEstimator &another);
+
+  // (QM-6) the noise covariance of measurement variable i at these
+  // parameters: the constant one by default; the subclasses with functions
+  // evaluate them (without changing the kernel)
+  virtual arma::mat noise_covariance_at(size_t i, const Parameters &parameters) const;
+  bool noise_reads_parameters_only = false;
 
   // mean of zero
   //GaussianIndependentProposalKernel kernel;

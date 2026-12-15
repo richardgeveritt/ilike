@@ -1,5 +1,8 @@
+#include "plate_likelihood_estimator.h"
+#include "density_likelihood_estimator.h"
 #include "custom_independent_proposal_kernel.h"
 #include "sde_kernel.h"
+#include "data_transform.h"
 #include "subspace_basis.h"
 #include "importance_sampler.h"
 #include "nan_weights.h"
@@ -7,14 +10,21 @@
 #include <set>
 #include "vector_factor_variables.h"
 #include "recipe_internal.h"
+#include "dc_smc.h"
 #include "quadratic_policy.h"
 #include "recipe_from_r.h"
 #include "smc_marginal.h"
 #include "laplace_approximation.h"
+#include "held_parameter_update.h"
+#include "conjugate_fit.h"
 #include "laplace_likelihood_estimator.h"
 #include "transform.h"
 #include "unnormalised_normaliser_estimator.h"
 #include "ess_smc_criterion.h"
+#include "mixture_proposal_kernel.h"
+#include "iterated_importance_sampling.h"
+#include "finite_state_filter_factor.h"
+#include "complete_data_ssm_factor.h"
 
 // R binding (dev/plan.md 3.14, I1): R lists of values for the state
 // (initial values, algorithm parameters) become Parameters here; Parameters
@@ -356,6 +366,130 @@ static Rcpp::NumericVector evidence_result(const SMCOutput* output)
   return result;
 }
 
+// (LW, dev/algorithms/smc.md) Lee & Whiteley's estimate of var(Zhat)/Z^2
+// from the run (SMCOutput::terminate), as attributes: "relative_variance",
+// "distinct_ancestors" (the distinct first-generation ancestors of the final
+// particles) and, where it applies, a short "variance_note". The estimate is
+// exact under multinomial resampling (Lee & Whiteley 2018, Thm 1; checked
+// also with ESS-triggered resampling and waste-free chains), but far too
+// small under the lower-variance schemes, which rarely give two particles
+// one parent (LW "Checks on implementing"): after any resampling by another
+// scheme it is NA, with a note (owner, LW-Q5 (a)). Signed runs are left out
+// (their estimate would carry the signs).
+static void add_variance_results(Rcpp::NumericVector &result, const SMC* alg, const SMCOutput* output)
+{
+  double value = arma::datum::nan;
+  size_t distinct = 0;
+  if (result.hasAttribute("sign") || !output->relative_variance(value, distinct))
+    return;
+  bool multinomial = (alg->get_resampling_scheme() == ResamplingScheme::multinomial);
+  // (waste-free chains draw their starting points multinomially unless a
+  // scheme is given; correlated filters resample systematically)
+  if ((alg->get_waste_free_chains() > 0) && !alg->is_resampling_scheme_given())
+    multinomial = true;
+  if (alg->crank_nicolson_sd > 0.0)
+    multinomial = false;
+  std::vector<std::string> notes;
+  if ((output->resamplings > 0) && !multinomial)
+  {
+    value = NA_REAL;
+    notes.push_back("relative_variance is NA: it is valid only with multinomial resampling (resampling_scheme = multinomial), "
+                    "and much too small with other schemes");
+  }
+  else
+  {
+    if ((output->resamplings > 0) && (output->resamplings < output->eves_of))
+      notes.push_back("the particles were resampled at some steps only: the estimate's theory assumes resampling at every step "
+                      "(it was accurate in checks with resampling = ess(...))");
+    if (distinct == 1)
+      notes.push_back("every final particle descends from one initial particle, so relative_variance is 1 whatever the run "
+                      "(use more particles)");
+  }
+  result.attr("relative_variance") = value;
+  result.attr("distinct_ancestors") = double(distinct);
+  if (!notes.empty())
+  {
+    std::string note;
+    for (size_t k = 0; k < notes.size(); ++k)
+      note += ((k > 0) ? "; " : "") + notes[k];
+    result.attr("variance_note") = note + ".";
+  }
+}
+
+// (dev/algorithms/smc.md MIS-1) after a run whose importance proposal is a
+// mixture: attributes "components" (each component's count in the last
+// generation, its share of the normalised weight, and its contribution to
+// the log evidence) and "relative_variance" (an estimate of var(Zhat)/Z^2
+// from the run: with stratified labels the within-component form
+// sum_j n_j var_j(W), else (N sum W^2 - 1)/(N - 1); the iid form also when a
+// component has fewer than two points). Runs with any other proposal get
+// nothing (and pay nothing). (MIS-2) After an SMC run, components only: the
+// last generation's shares by the label each particle carries from its first
+// draw (moves leave the label alone); relative_variance's formulas are those
+// of importance sampling, so it is left out (a run's own estimate after
+// resampling is the separate Lee-Whiteley item).
+static void add_mixture_results(Rcpp::NumericVector &result, const SMC* alg, SMCOutput* output,
+                                bool importance_sampling = true)
+{
+  const MixtureProposalKernel* mixture = dynamic_cast<const MixtureProposalKernel*>(alg->get_importance_proposal());
+  if ((mixture == NULL) || (output->number_of_stored_generations() == 0))
+    return;
+  Particles &generation = output->back();
+  arma::colvec labels;
+  try
+  {
+    // (MIS-2) a generation made by MCMC moves in flat form keeps every
+    // stored chain state; each particle's own point is its chain's final one
+    if (generation.is_flat() && (generation.flat_final_points.size() > 0))
+      labels = generation.flat_final_points.matrix_of({mixture->get_label_name()}).col(0);
+    else
+      labels = generation.get_most_recent_matrix_particles({mixture->get_label_name()}).col(0);
+  }
+  catch (...)
+  {
+    return; // (the label was not kept: store = … left it out)
+  }
+  const size_t N = labels.n_elem;
+  const size_t J = mixture->number_of_components();
+  if ((N == 0) || (generation.normalised_log_weights.n_elem != N))
+    return;
+  arma::colvec W = arma::exp(generation.normalised_log_weights);
+  arma::colvec counts(J, arma::fill::zeros), shares(J, arma::fill::zeros);
+  std::vector<std::vector<double>> by_component(J);
+  for (size_t i = 0; i < N; ++i)
+  {
+    size_t j = size_t(labels[i]) - 1;
+    if (j >= J)
+      continue;
+    counts[j] += 1.0;
+    shares[j] += W[i];
+    by_component[j].push_back(W[i]);
+  }
+  double relative_variance = (double(N)*arma::accu(arma::square(W)) - 1.0)/double(N - 1);
+  bool all_estimable = true;
+  for (size_t j = 0; j < J; ++j)
+    if (counts[j] == 1.0)
+      all_estimable = false;
+  if (mixture->stratified_allocation() && all_estimable && (N > 1))
+  {
+    relative_variance = 0.0;
+    for (size_t j = 0; j < J; ++j)
+      if (counts[j] >= 2.0)
+        relative_variance += counts[j]*arma::var(arma::colvec(by_component[j]));
+  }
+  arma::colvec log_contribution = result[0] + arma::log(shares);
+  Rcpp::IntegerVector component(J);
+  for (size_t j = 0; j < J; ++j)
+    component[j] = int(j + 1);
+  Rcpp::DataFrame components = Rcpp::DataFrame::create(Rcpp::Named("component") = component,
+                                                        Rcpp::Named("count") = Rcpp::NumericVector(counts.begin(), counts.end()),
+                                                        Rcpp::Named("share") = Rcpp::NumericVector(shares.begin(), shares.end()),
+                                                        Rcpp::Named("log_contribution") = Rcpp::NumericVector(log_contribution.begin(), log_contribution.end()));
+  result.attr("components") = components;
+  if (importance_sampling)
+    result.attr("relative_variance") = relative_variance;
+}
+
 // [[Rcpp::export]]
 Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                              const Rcpp::List &algorithm_parameter_list_R,
@@ -385,6 +519,14 @@ Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp:
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
   reset_nan_weight_count();
+  // (dev/algorithms/smc.md MIS-5) iterations = T with adapt = means | amis:
+  // T runs, the proposal adapted between them
+  if (model.contains("is_iterations") && (model["is_iterations"].as_double() > 1.0)) {
+    Rcpp::NumericVector iterated = run_iterated_importance_sampling(alg, model, results_name_in);
+    warn_if_nan_weights();
+    warn_if_parallel_refused(alg);
+    return iterated;
+  }
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -394,7 +536,10 @@ Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp:
   if (strcmp(results_name_in.c_str(), "") != 0)
     output->write(results_name_in.c_str());
 
-  return evidence_result(output);
+  Rcpp::NumericVector result = evidence_result(output);
+  add_variance_results(result, alg, output); // (LW)
+  add_mixture_results(result, alg, output); // (MIS-1)
+  return result;
 }
 
 // [[Rcpp::export]]
@@ -432,7 +577,10 @@ Rcpp::NumericVector do_importance_sampler_with_fixed_params(
   if (strcmp(results_name_in.c_str(), "") != 0)
     output->write(results_name_in.c_str());
 
-  return evidence_result(output);
+  Rcpp::NumericVector result = evidence_result(output);
+  add_variance_results(result, alg, output); // (LW)
+  add_mixture_results(result, alg, output); // (MIS-1)
+  return result;
 }
 
 static std::map<std::string, std::shared_ptr<SubspaceBasis>> make_subspaces(const RecipeValue &model);
@@ -519,6 +667,11 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   std::map<std::string, std::shared_ptr<SubspaceBasis>> subspaces = make_mcmc_subspaces(model);
   struct ClearBuildingSubspaces { ~ClearBuildingSubspaces() { set_building_subspaces(NULL); } } clear_building_subspaces;
   set_building_subspaces(subspaces.empty() ? NULL : &subspaces);
+  // (mcmc-kernels.md BA-3) the coins of bernoulli_factory(sbi(…)) factors,
+  // made with the factors and handed to the moves
+  BuildingCoins building_coins;
+  struct ClearBuildingCoins { ~ClearBuildingCoins() { set_building_coins(NULL); } } clear_building_coins;
+  set_building_coins(&building_coins);
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   likelihood_estimators = get_likelihood_estimators(
       &rng, &seed, &the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
@@ -532,6 +685,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
       make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
                 mcmc_weights_method, full_index);
   set_building_subspaces(NULL);
+  set_building_coins(NULL);
 
   SMCMCMCMove *alg;
 
@@ -1174,6 +1328,103 @@ static Rcpp::DataFrame tsmc_models_table(const RecipeValue &spec, const std::vec
                                  Rcpp::Named("probability") = probability);
 }
 
+// (ML, dev/algorithms/optimisation.md) SAEM (ML2) or the score step (ML1),
+// from the section's entry saem or pgd (written by the language: variables,
+// factors numbered from 1, and the kind's settings) and its start (written
+// by maximise(): a named list): one element per entry of each variable's
+// starting value
+static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const std::string &kind, size_t number_of_factors,
+                               bool parallel_in)
+{
+  if (parallel_in)
+    stop(kind + ": parallel = TRUE is not available yet.");
+  if (!entry.containsElementNamed("start"))
+    stop(kind + ": no starting values: run the algorithm with maximise(…, initial_values = list(list(…))).");
+  Parameters start = list_to_parameters(Rcpp::as<Rcpp::List>(entry["start"]));
+  std::vector<std::string> variables = Rcpp::as<std::vector<std::string>>(entry["variables"]);
+  std::vector<std::string> families = entry.containsElementNamed("families") ? Rcpp::as<std::vector<std::string>>(entry["families"])
+                                                                             : std::vector<std::string>(variables.size(), "normal");
+  if (families.size() != variables.size())
+    stop(kind + ": one family per variable is needed.");
+  std::vector<HeldParameterUpdate::Element> elements;
+  for (size_t v = 0; v < variables.size(); ++v)
+  {
+    const arma::mat* value = start.find_vector(variables[v]);
+    if (value == NULL)
+      stop(kind + ": no starting value for " + variables[v] + " (give it in maximise(…, initial_values = list(list(" + variables[v] + " = …))).");
+    ConjugateFamily family = ConjugateFamily::normal;
+    if (families[v] == "gamma")
+      family = ConjugateFamily::gamma;
+    else if (families[v] == "invgamma")
+      family = ConjugateFamily::invgamma;
+    else if (families[v] == "beta")
+      family = ConjugateFamily::beta;
+    else if (families[v] != "normal")
+      stop(kind + ": unknown family " + families[v] + ".");
+    for (arma::uword c = 0; c < value->n_cols; ++c)
+      for (arma::uword r = 0; r < value->n_rows; ++r)
+      {
+        HeldParameterUpdate::Element e;
+        e.variable = variables[v];
+        e.row = r;
+        e.column = c;
+        e.family = family;
+        if (value->n_elem == 1)
+          e.label = variables[v];
+        else if (value->n_cols == 1)
+          e.label = variables[v] + "[" + std::to_string(r + 1) + "]";
+        else
+          e.label = variables[v] + "[" + std::to_string(r + 1) + ", " + std::to_string(c + 1) + "]";
+        elements.push_back(e);
+      }
+  }
+  std::vector<double> numbers = Rcpp::as<std::vector<double>>(entry["factors"]);
+  std::vector<size_t> positions;
+  for (double number : numbers)
+  {
+    if ((number < 1) || (number != std::floor(number)) || (size_t(number) > number_of_factors))
+      stop(kind + ": " + std::to_string(number) + " is not the number of a factor in the model.");
+    positions.push_back(size_t(number) - 1);
+  }
+  if (positions.empty())
+    stop(kind + ": no factor reads the variables it updates.");
+  HeldParameterUpdate* update = NULL;
+  if (kind == "saem")
+    update = new SAEMUpdate(elements, new VectorIndex(positions), size_t(Rcpp::as<double>(entry["burnin"])),
+                            Rcpp::as<double>(entry["decay"]));
+  else
+  {
+    Gain gain;
+    gain.a = Rcpp::as<double>(entry["rate"]);
+    gain.offset = Rcpp::as<double>(entry["offset"]);
+    gain.decay = Rcpp::as<double>(entry["decay"]);
+    update = new ScoreUpdate(elements, new VectorIndex(positions), gain,
+                             Rcpp::as<std::string>(entry["precondition"]) == "fisher", Rcpp::as<bool>(entry["noise"]));
+  }
+  // (ML3) the steps' cap, the generations held at the average for the
+  // observed information, and converged(score = z, window = m)
+  update->set_maximum_steps(size_t(Rcpp::as<double>(entry["iterations"])));
+  if (entry.containsElementNamed("information"))
+    update->set_information_generations(size_t(Rcpp::as<double>(entry["information"])));
+  if (entry.containsElementNamed("stop_score"))
+    update->set_score_stop(Rcpp::as<double>(entry["stop_score"]), size_t(Rcpp::as<double>(entry["stop_window"])));
+  // (ML4) weights = ratio(cess = c), with the section's own sequence
+  // (annealing) held at its end
+  bool own_sequence = false;
+  if (entry.containsElementNamed("weights") && (Rcpp::as<std::string>(entry["weights"]) == "ratio"))
+  {
+    if (entry.containsElementNamed("noise") && Rcpp::as<bool>(entry["noise"]))
+    {
+      delete update;
+      stop(kind + ": noise = true is not available with weights = ratio (the step is shortened to keep the effective sample size, "
+                  "which would change the noise's scale).");
+    }
+    update->set_ratio_weights(Rcpp::as<double>(entry["cess"]));
+    own_sequence = entry.containsElementNamed("own_sequence") && Rcpp::as<bool>(entry["own_sequence"]);
+  }
+  alg->set_held_update(update, start, own_sequence);
+}
+
 // [[Rcpp::export]]
 Rcpp::NumericVector do_smc_mcmc_move(
     const Rcpp::List &model_R, const Rcpp::List &parameters_R,
@@ -1212,6 +1463,43 @@ Rcpp::NumericVector do_smc_mcmc_move(
   // (L4) maximise(): the best particle of all generations at powers >= 1
   if (model.contains("track_best_variable"))
     alg->set_track_best(model["track_best_variable"].as_string());
+  // (ML) SAEM or the score step
+  for (const char* kind : {"saem", "pgd"})
+    if (model_R.containsElementNamed(kind))
+    {
+      std::unique_ptr<SMC> guard(alg);
+      attach_held_update(alg, Rcpp::as<Rcpp::List>(model_R[kind]), kind, model.contains("factor") ? model["factor"].size() : 0,
+                         parallel_in);
+      guard.release();
+    }
+
+  // (OA1) every step's schedule value and conditional ESS, for the result,
+  // when the recipe asks (record_schedule = TRUE: set by the R code that
+  // runs rounds, OA2); not by default, since attributes on every result
+  // would change what every run returns
+  if (model.contains("record_schedule") && model["record_schedule"].as_bool())
+    alg->record_schedule_history();
+  // (OA2a, dev/algorithms/smc.md) the populations the SMC adaptors are given:
+  // recorded (record_adaptation = TRUE), for the next round; and the previous
+  // round's record (adaptation_source, an external pointer returned by that
+  // round), given in place of this run's population, the k-th adaptation
+  // taking population adaptation_map[k] (1-based). Both set by the R code
+  // that runs rounds.
+  if (model.contains("record_adaptation") && model["record_adaptation"].as_bool())
+    alg->record_adaptation();
+  if (model_R.containsElementNamed("adaptation_source")) {
+    Rcpp::XPtr<AdaptationRecord> source(Rcpp::as<SEXP>(model_R["adaptation_source"]));
+    if (source.get() == NULL)
+      Rcpp::stop("SMC_with_MCMC with rounds: the previous round's populations are no longer available (an external pointer does not survive saving and reloading).");
+    Rcpp::IntegerVector map_R = model_R.containsElementNamed("adaptation_map") ? Rcpp::IntegerVector(model_R["adaptation_map"]) : Rcpp::IntegerVector();
+    std::vector<size_t> map;
+    for (R_xlen_t k = 0; k < map_R.size(); ++k) {
+      if ((map_R[k] == NA_INTEGER) || (map_R[k] < 1))
+        Rcpp::stop("SMC_with_MCMC with rounds: the steps' matching to the previous round's populations must be positive integers.");
+      map.push_back(size_t(map_R[k] - 1));
+    }
+    alg->replay_adaptation(source.get(), map);
+  }
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
@@ -1229,6 +1517,34 @@ Rcpp::NumericVector do_smc_mcmc_move(
   }
 
   Rcpp::NumericVector result = evidence_result(output);
+  // (LW) the estimate is of the product estimator's variance: not for a path or
+  // nested-sampling estimate, which replace it as the value
+  if (alg->get_estimator_record() == NULL)
+    add_variance_results(result, alg, output);
+  // (OA1, dev/algorithms/smc.md) the schedule (the start, then each target's
+  // value of the sequence variable), each step's conditional ESS, and the
+  // estimated global barrier: the sum over steps of sqrt(log N - log CESS)
+  // (Syed et al., arXiv-2408.12057; NA if a step's CESS is not finite)
+  if (const ScheduleHistory* history = alg->get_schedule_history()) {
+    if (!history->cess.empty()) {
+      double barrier = 0.0;
+      for (size_t t = 0; t < history->cess.size(); ++t) {
+        const double d = std::log(history->particles[t]) - std::log(history->cess[t]);
+        barrier += std::isfinite(d) ? std::sqrt(std::max(d, 0.0)) : arma::datum::nan;
+      }
+      result.attr("schedule") = Rcpp::wrap(history->schedule);
+      result.attr("cess") = Rcpp::wrap(history->cess);
+      result.attr("barrier") = std::isnan(barrier) ? NA_REAL : barrier;
+    }
+  }
+  // (OA2a) the populations this run's adaptors were given, for the next round:
+  // an external pointer owning the record, and each population's schedule
+  // value (for matching the next round's steps to them)
+  if (AdaptationRecord* record = alg->release_adaptation_record()) {
+    Rcpp::XPtr<AdaptationRecord> pointer(record, true);
+    result.attr("adaptation_schedule") = Rcpp::wrap(record->schedule);
+    result.attr("adaptation_record") = pointer;
+  }
   // (NS) nested sampling: the evidence is the record's (the run's normalising
   // constant is the prior mass above the last level), with the weighted
   // posterior sample
@@ -1270,7 +1586,92 @@ Rcpp::NumericVector do_smc_mcmc_move(
   // posterior probability
   if (model.contains("tsmc") && !model["tsmc"].is_null())
     result.attr("models") = tsmc_models_table(model["tsmc"], alg->model_log_evidences(output->log_likelihood));
+  // (ML) SAEM or the score step: theta's path (one row per state: the start,
+  // then after each generation's update) and the gains
+  if (const HeldParameterUpdate* saem = alg->get_held_update()) {
+    const std::vector<arma::rowvec> &rows = saem->path();
+    arma::mat path(rows.size(), rows.empty() ? 0 : rows[0].n_elem);
+    for (size_t i = 0; i < rows.size(); ++i)
+      path.row(i) = rows[i];
+    // (ML3) the average (theta's estimate), the Louis estimate of the
+    // observed information at it (NULL if none), and how the steps ended
+    Rcpp::RObject information = R_NilValue;
+    if (saem->information_count() > 0)
+      information = Rcpp::wrap(saem->information());
+    result.attr("held_update") = Rcpp::List::create(Rcpp::Named("path") = path,
+                                             Rcpp::Named("labels") = Rcpp::wrap(saem->labels()),
+                                             Rcpp::Named("gain") = Rcpp::wrap(saem->gains()),
+                                             Rcpp::Named("average") = Rcpp::wrap(arma::rowvec(saem->average())),
+                                             Rcpp::Named("information") = information,
+                                             Rcpp::Named("information_generations") = double(saem->information_count()),
+                                             Rcpp::Named("information_problem") = saem->information_problem(),
+                                             Rcpp::Named("stopped_by_score") = saem->stopped_by_score(),
+                                             Rcpp::Named("log_evidence") = Rcpp::wrap(saem->log_evidences()),
+                                             Rcpp::Named("schedule") = Rcpp::wrap(saem->schedule_points()));
+  }
+  add_mixture_results(result, alg, output, false); // (MIS-2)
   return result;
+}
+
+// (dev/algorithms/smc.md Q2, DC-a) divide-and-conquer SMC: the section's
+// tree = …, each node an SMC with MCMC moves from its children's
+// populations; the root's run is written as an SMC's, with the tree's evidence
+// [[Rcpp::export]]
+Rcpp::NumericVector do_dc_smc(
+    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+    const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
+    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
+    const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
+    size_t smc_iterations_to_store, bool parallel_in, size_t grain_size_in,
+    const std::string &results_name_in, size_t seed) {
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue parameters = recipe_from_R(parameters_R);
+  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
+  RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
+  RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
+  refuse_unknown_normaliser(model, "SMC with tree = …");
+
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Data the_data = get_data(model);
+
+  DCSMC tree(&rng, &seed, &the_data, model, parameters, algorithm_parameters, number_of_particles,
+             mcmc_termination_method, mcmc_weights_method, smc_sequencer_method, adaptive_target_method);
+  tree.prepare();
+  // (DC-c) sibling nodes at the same time; the same results as one at a time
+  tree.set_parallel(parallel_in, model.contains("number_of_threads") ? size_t(model["number_of_threads"].as_double()) : 0,
+                    grain_size_in);
+  tree.run_below_root();
+  // (the root's generations written as it runs, each with the tree's evidence)
+  SMC *root = tree.build_root(results_name_in, smc_iterations_to_store);
+  std::unique_ptr<SMC> root_owner(root);
+  DCSMC::set_starting_log_evidence(root, tree.root_starting_log_evidence());
+  apply_output_options(model, root, results_name_in);
+  reset_nan_weight_count();
+  SMCOutput *output = root->run();
+  std::unique_ptr<SMCOutput> output_owner(output);
+  warn_if_nan_weights();
+  Rcpp::NumericVector result = evidence_result(output);
+  result.attr("nodes") = tree.nodes_table(output->log_likelihood);
+  return result;
+}
+
+// (DC-b) the tree a section with tree = … would use (written or automatic),
+// without running it: each node, its parent, its elements and its number of
+// the model's terms
+// [[Rcpp::export]]
+Rcpp::DataFrame do_dc_tree(const Rcpp::List &model_R, const Rcpp::List &parameters_R, size_t seed) {
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue parameters = recipe_from_R(parameters_R);
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Data the_data = get_data(model);
+  DCSMC tree(&rng, &seed, &the_data, model, parameters, Parameters(), 1, RecipeValue::list(), RecipeValue::list(),
+             RecipeValue::list(), RecipeValue::list());
+  tree.prepare();
+  return tree.nodes_table(NA_REAL);
 }
 
 // (WS, dev/algorithms/state-space.md) controlled(warm_start = …)
@@ -1324,9 +1725,11 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   if (rejuvenate && !backward)
     stop(who + ": moves beside the kernel (rejuvenation) are for weighting = backward; with marginal weighting the mixture would be over the "
                "rejuvenated particles, which is not written yet.");
-  // (M1) not yet written or checked with marginal SMC
-  if (model.contains("is_proposal"))
-    stop(who + ": the first generation is drawn from the prior; an importance proposal (proposal = …) is not written yet.");
+  // (M1) not yet written or checked with marginal SMC. (MIS-5, P3) an
+  // importance proposal is allowed with marginal weighting: nothing then
+  // cancels in the weights, and the correction reads the target's factors
+  if (model.contains("is_proposal") && backward)
+    stop(who + ": the first generation is drawn from the prior; an importance proposal (proposal = …) is not written yet with weighting = backward.");
   if (model.contains("tsmc") && !model["tsmc"].is_null())
     stop(who + ": sequence = models(…) is for SMC_with_MCMC.");
   if (model.contains("subspaces") && !model["subspaces"].is_null())
@@ -1347,14 +1750,18 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   }
 
   // the first generation from the prior, which cancels in the sequence's
-  // weights (SMCMarginal adds it back in its correction)
+  // weights (SMCMarginal adds it back in its correction), or (MIS-5, P3)
+  // from an importance proposal, with nothing cancelled
   VectorIndex *without_cancelled_index = NULL;
   VectorIndex *without_priors_index = NULL;
   VectorIndex *full_index = NULL;
   CancellationPlan plan;
-  IndependentProposalKernel *proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+  const bool from_proposal = model.contains("is_proposal");
+  IndependentProposalKernel *proposal_in = from_proposal ? get_proposal(model, parameters, the_data)
+                                                         : get_prior_as_simulate_only_proposal(model, parameters);
   std::vector<LikelihoodEstimator *> likelihood_estimators = get_likelihood_estimators(
-      rng, seed, the_data, model, parameters, algorithm_parameters, prior_as_proposal(),
+      rng, seed, the_data, model, parameters, algorithm_parameters,
+      from_proposal ? KernelDeclaration() : prior_as_proposal(),
       sequencer_types, sequencer_variables, sequencer_schedules, proposal_in,
       without_cancelled_index, without_priors_index, full_index,
       plan, factors_affected_by_smc_sequence,
@@ -1401,6 +1808,16 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                           proposal_in, without_cancelled_index, full_index,
                           plan.proposal_is_evaluated, results_name_in);
   apply_resampling_scheme(alg, model, who);
+  // (MIS-5, P2) a constant target with a fixed schedule: average the steps
+  {
+    bool constant = (sequencer_schedules.size() == 1) && (sequencer_schedules[0].size() >= 2) &&
+                    (dynamic_cast<PositiveSMCCriterion*>(adaptive_target_criterion) != NULL);
+    if (constant)
+      for (double value : sequencer_schedules[0])
+        if (value != sequencer_schedules[0][0])
+          constant = false;
+    alg->set_average_steps(constant);
+  }
   if (rejuvenate)
   {
     // the moves without the kernel: the recipe without its last move
@@ -1451,6 +1868,8 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
     settings.iterations = size_t(a.integer("iterations"));
     settings.diagonal = a.logical("diagonal");
     settings.warm_start = controlled_warm_start(a);
+    if (a.string("start") != "none")
+      stop(who + ": controlled(start = \"" + a.string("start") + "\"): the coarse start is for particle filters with bridges.");
     if (a.given("ess")) {
       settings.rule = ControlledSettings::Rule::ess;
       settings.ess = a.real("ess");
@@ -1505,7 +1924,17 @@ Rcpp::NumericVector do_smc_marginal(
     if (strcmp(results_name_in.c_str(), "") != 0)
       output->write(results_name_in.c_str());
   }
-  return evidence_result(output);
+  Rcpp::NumericVector result = evidence_result(output);
+  // (dev/algorithms/smc.md MIS-5, P2) a constant target (population Monte
+  // Carlo, sequence = repeat(T)): every step's estimate is of Z, and their
+  // average, also unbiased, is returned, with each step's in "iterations"
+  if (alg->averages_steps() && !alg->get_step_log_estimates().empty() && !result.hasAttribute("sign")) {
+    const std::vector<double> &steps = alg->get_step_log_estimates();
+    result[0] = log_sum_exp(arma::colvec(steps)) - std::log(double(steps.size()));
+    result.attr("iterations") = Rcpp::wrap(steps);
+  }
+  add_mixture_results(result, alg, output, false); // (MIS-5, P3)
+  return result;
 }
 
 // [[Rcpp::export]]
@@ -1559,7 +1988,13 @@ Rcpp::NumericVector do_smc_mcmc_move_with_fixed_params(
       output->write(results_name_in.c_str());
   }
 
-  return evidence_result(output);
+  Rcpp::NumericVector result = evidence_result(output);
+  // (LW) the estimate is of the product estimator's variance: not for a path or
+  // nested-sampling estimate, which replace it as the value
+  if (alg->get_estimator_record() == NULL)
+    add_variance_results(result, alg, output);
+  add_mixture_results(result, alg, output, false); // (MIS-2)
+  return result;
 }
 
 static size_t enk_estimator_type(const RecipeValue &model)
@@ -2097,6 +2532,9 @@ double do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &pa
       write_to_file_at_each_iteration, parallel_in, grain_size_in,
       results_name_in, &seed,
       data_created_in_get_measurement_covariance_estimators);
+  // (dev/algorithms/kalman.md QM-5) EnKF(…, estimator = …)
+  if (model.contains("enk_estimator"))
+    alg->set_unbiased_density(enkf_unbiased_density(model["enk_estimator"].as_string()));
 
   EnsembleKalmanOutput *output = alg->run();
 
@@ -2139,6 +2577,9 @@ double do_ensemble_kalman_filter_with_fixed_params(
       write_to_file_at_each_iteration, parallel_in, grain_size_in,
       results_name_in, &seed,
       data_created_in_get_measurement_covariance_estimators);
+  // (dev/algorithms/kalman.md QM-5) EnKF(…, estimator = …)
+  if (model.contains("enk_estimator"))
+    alg->set_unbiased_density(enkf_unbiased_density(model["enk_estimator"].as_string()));
 
   EnsembleKalmanOutput *output =
       alg->run(list_to_parameters(fixed_parameter_list));
@@ -2314,6 +2755,25 @@ ParticleFilter *get_particle_filter(
         smcfixed_flag, true, false, parallel_in, grain_size_in, "");
   }
   apply_resampling_scheme(filter, model, "particle filter");
+  // (WH stage 2, dev/algorithms/state-space.md Q13) data a measurement reads
+  // whole at every time (a local Whittle factor's signal)
+  if (model.contains("whole_data"))
+    filter->set_whole(model["whole_data"].as_strings());
+  // (WH6) a local Whittle measurement's recursive spectral estimate, carried
+  // by the filter from time to time
+  if (model.contains("data_transforms"))
+  {
+    const RecipeValue &transforms = model["data_transforms"];
+    for (size_t i = 0; i < transforms.size(); ++i)
+    {
+      const RecipeValue &t = transforms[i];
+      if (t["kind"].as_string() != "recursive_spectrum")
+        Rcpp::stop("internal: unknown data transform " + t["kind"].as_string() + ".");
+      filter->add_transform(new RecursiveSpectrumTransform(t["name"].as_string(), t["factor"].as_string(), t["signal"].as_string(),
+                                                           t["forgetting"].as_double(), t["lag_window"].as_double(),
+                                                           t["frequencies"].as_size_t(), t["hop"].as_size_t()));
+    }
+  }
   // (SD2) bridges = B: B filter steps per observation interval (before the
   // look-ahead and twisting, which check it)
   if (model.contains("bridges"))
@@ -2358,6 +2818,13 @@ ParticleFilter *get_particle_filter(
         settings.iterations = size_t(a.integer("iterations"));
         settings.diagonal = a.logical("diagonal");
         settings.warm_start = controlled_warm_start(a);
+        {
+          const std::string start = a.string("start");
+          if (start == "coarse")
+            settings.start = ControlledSettings::Start::coarse;
+          else if (start != "none")
+            stop("controlled(start = \"" + start + "\"): start is \"none\" or \"coarse\".");
+        }
         settings.rule = ControlledSettings::Rule::iterations;
         if (a.given("ess")) {
           settings.rule = ControlledSettings::Rule::ess;
@@ -2423,7 +2890,7 @@ double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::Lis
 }
 
 // [[Rcpp::export]]
-double do_particle_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                           const Rcpp::List &algorithm_parameter_list_R,
                           size_t number_of_particles,
                           size_t smc_iterations_to_store,
@@ -2465,13 +2932,14 @@ double do_particle_filter(const Rcpp::List &model_R, const Rcpp::List &parameter
       output->write(results_name_in.c_str());
   }
 
-  double log_likelihood = output->log_likelihood;
-
-  return log_likelihood;
+  Rcpp::NumericVector result(1);
+  result[0] = output->log_likelihood;
+  add_variance_results(result, alg, output); // (LW)
+  return result;
 }
 
 // [[Rcpp::export]]
-double do_particle_filter_with_fixed_params(
+Rcpp::NumericVector do_particle_filter_with_fixed_params(
     const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list,
     size_t number_of_particles, size_t smc_iterations_to_store,
@@ -2512,9 +2980,10 @@ double do_particle_filter_with_fixed_params(
       output->write(results_name_in.c_str());
   }
 
-  double log_likelihood = output->log_likelihood;
-
-  return log_likelihood;
+  Rcpp::NumericVector result(1);
+  result[0] = output->log_likelihood;
+  add_variance_results(result, alg, output); // (LW)
+  return result;
 }
 
 // Factor numbers given by the user in evaluate_log are 1-based (as in .ilike
@@ -2830,6 +3299,107 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
   return Rcpp::List::create(Rcpp::Named("points") = points_out, Rcpp::Named("gradients") = gradients);
 }
 
+// (FS3, dev/algorithms/state-space.md FS) forward_backward(): at each point
+// (a list of parameter lists), the filtering and smoothing distributions,
+// the pairwise distributions (if asked), the Viterbi path and the
+// log-likelihood of the model's finite-state factor (forward(inner, …) or
+// ssm(inner, path = x) on a state with the values 1..K): factor_in, 1-based,
+// or 0 for the only such factor. The model's factors are made once.
+// [[Rcpp::export]]
+Rcpp::List do_forward_backward(const Rcpp::List &model_R,
+                               const Rcpp::List &model_parameters_R,
+                               const Rcpp::List &algorithm_parameter_list_R,
+                               const Rcpp::List &points,
+                               int factor_in,
+                               bool pairwise,
+                               size_t seed)
+{
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
+  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Data the_data = get_data(model);
+  std::vector<Data> data_created_in_get_likelihood_estimators;
+  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::vector<std::string> sequencer_types;
+  std::vector<std::string> sequencer_variables;
+  std::vector<std::vector<double>> sequencer_schedules;
+  std::vector<int> factors_affected_by_smc_sequence;
+  VectorIndex *without_cancelled_index = NULL;
+  VectorIndex *without_priors_index = NULL;
+  VectorIndex *full_index = NULL;
+  CancellationPlan plan;
+  std::vector<LikelihoodEstimator *> likelihood_estimators = get_likelihood_estimators(
+      &rng, &seed, &the_data, model, model_parameters, algorithm_parameters, KernelDeclaration(),
+      sequencer_types, sequencer_variables, sequencer_schedules, NULL,
+      without_cancelled_index, without_priors_index, full_index, plan,
+      factors_affected_by_smc_sequence,
+      data_created_in_get_likelihood_estimators,
+      data_created_in_get_measurement_covariance_estimators);
+  std::unique_ptr<VectorFactors> factors(new VectorFactors(likelihood_estimators));
+  delete without_cancelled_index;
+  delete without_priors_index;
+  delete full_index;
+  // the finite-state factor
+  const FiniteStateFilterFactor* forward = NULL;
+  const CompleteDataSSMFactor* ssm = NULL;
+  std::vector<size_t> found;
+  for (size_t f = 0; f < likelihood_estimators.size(); ++f)
+  {
+    const ExactLikelihoodEstimator* exact = dynamic_cast<const ExactLikelihoodEstimator*>(likelihood_estimators[f]);
+    if (exact == NULL)
+      continue;
+    for (size_t i = 0; i < exact->number_of_likelihood_factors(); ++i)
+      if ((dynamic_cast<const FiniteStateFilterFactor*>(exact->get_likelihood_factor(i)) != NULL) ||
+          (dynamic_cast<const CompleteDataSSMFactor*>(exact->get_likelihood_factor(i)) != NULL))
+        found.push_back(f);
+  }
+  size_t chosen = 0;
+  if (factor_in > 0)
+  {
+    if (std::find(found.begin(), found.end(), size_t(factor_in - 1)) == found.end())
+      Rcpp::stop("forward_backward: factor " + std::to_string(factor_in) + " is not forward(inner, …) or ssm(inner, path = …).");
+    chosen = size_t(factor_in - 1);
+  }
+  else
+  {
+    if (found.empty())
+      Rcpp::stop("forward_backward: the model has no factor forward(inner, …) or ssm(inner, path = …).");
+    if (found.size() > 1)
+      Rcpp::stop("forward_backward: the model has several factors forward(inner, …) or ssm(inner, path = …); choose one with factor = k.");
+    chosen = found[0];
+  }
+  const ExactLikelihoodEstimator* exact = dynamic_cast<const ExactLikelihoodEstimator*>(likelihood_estimators[chosen]);
+  for (size_t i = 0; i < exact->number_of_likelihood_factors(); ++i)
+  {
+    if (forward == NULL)
+      forward = dynamic_cast<const FiniteStateFilterFactor*>(exact->get_likelihood_factor(i));
+    if (ssm == NULL)
+      ssm = dynamic_cast<const CompleteDataSSMFactor*>(exact->get_likelihood_factor(i));
+  }
+  Rcpp::List results(points.size());
+  for (R_xlen_t m = 0; m < points.size(); ++m)
+  {
+    Parameters at = list_to_parameters(Rcpp::as<Rcpp::List>(points[m]));
+    if (m == 0)
+      factors->setup(at);
+    FiniteStateSmoothing out;
+    if (forward != NULL)
+      forward->smooth(at, pairwise, out);
+    else
+      ssm->smooth_finite_state(at, pairwise, out);
+    Rcpp::List one = Rcpp::List::create(Rcpp::Named("log_likelihood") = out.log_likelihood,
+                                        Rcpp::Named("filtering") = out.filtering,
+                                        Rcpp::Named("smoothing") = out.smoothing,
+                                        Rcpp::Named("viterbi") = Rcpp::NumericVector(out.viterbi.begin(), out.viterbi.end()));
+    if (pairwise)
+      one["pairwise"] = out.pairwise;
+    results[m] = one;
+  }
+  return results;
+}
+
 // [[Rcpp::export]]
 double do_evaluate_log(const Rcpp::List &model_R,
                        const Rcpp::List &model_parameters_R,
@@ -2926,6 +3496,110 @@ double do_evaluate_log(const Rcpp::List &model_R,
   }
 
   return output;
+}
+
+// (GB2b, dev/algorithms/generalised-bayes.md) the loss of a scoring-rule
+// factor (number factor_in, from 1) for the posterior predictive of weighted
+// particles, at the test observations: the score of the mixture
+// sum_k W_k P_{theta_k}, from points_per_particle simulations at each
+// particle. The factor is built from the model (its bandwidth from the
+// model's data); the test data are scored. Smaller is better.
+// [[Rcpp::export]]
+double do_predictive_score(const Rcpp::List &model_R,
+                           const Rcpp::List &model_parameters_R,
+                           const Rcpp::List &particles_in,
+                           const NumericVector &log_weights_in,
+                           int factor_in,
+                           size_t points_per_particle,
+                           const Rcpp::List &test_in,
+                           size_t seed)
+{
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
+  Parameters algorithm_parameters;
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Data the_data = get_data(model);
+  std::vector<Data> data_created_in_get_likelihood_estimators;
+  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::vector<std::string> sequencer_types;
+  std::vector<std::string> sequencer_variables;
+  std::vector<std::vector<double>> sequencer_schedules;
+  std::vector<int> factors_affected_by_smc_sequence;
+  VectorIndex *without_cancelled_index = NULL;
+  VectorIndex *without_priors_index = NULL;
+  VectorIndex *full_index = NULL;
+  CancellationPlan plan;
+  std::vector<LikelihoodEstimator *> likelihood_estimators = get_likelihood_estimators(
+      &rng, &seed, &the_data, model, model_parameters, algorithm_parameters, KernelDeclaration(),
+      sequencer_types, sequencer_variables, sequencer_schedules, NULL,
+      without_cancelled_index, without_priors_index, full_index, plan,
+      factors_affected_by_smc_sequence,
+      data_created_in_get_likelihood_estimators,
+      data_created_in_get_measurement_covariance_estimators);
+  if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
+    Rcpp::stop("predictive score: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
+  const DensityLikelihoodEstimator* estimator =
+      dynamic_cast<const DensityLikelihoodEstimator*>(likelihood_estimators[size_t(factor_in) - 1]);
+  if (estimator == NULL)
+    Rcpp::stop("predictive score: factor " + std::to_string(factor_in) + " is not a scoring rule (sbi(energy_score(…), …), "
+               "kernel_score or mmd).");
+  std::vector<Parameters> particles;
+  particles.reserve(particles_in.size());
+  for (R_xlen_t k = 0; k < particles_in.size(); ++k)
+    particles.push_back(list_to_parameters(Rcpp::as<Rcpp::List>(particles_in[k])));
+  arma::colvec log_weights = Rcpp::as<arma::colvec>(log_weights_in);
+  Data test = list_to_parameters(test_in);
+  return estimator->predictive_loss(particles, log_weights, points_per_particle, rng, test);
+}
+
+// (GB2c, dev/algorithms/generalised-bayes.md) the terms of a factor written
+// as model statements (number factor_in, from 1), each at parameters_in; an
+// empty vector for a factor that is not made of terms
+// [[Rcpp::export]]
+NumericVector do_evaluate_terms(const Rcpp::List &model_R,
+                                const Rcpp::List &model_parameters_R,
+                                const Rcpp::List &parameters_in,
+                                int factor_in,
+                                size_t seed)
+{
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
+  Parameters algorithm_parameters;
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Data the_data = get_data(model);
+  std::vector<Data> data_created_in_get_likelihood_estimators;
+  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::vector<std::string> sequencer_types;
+  std::vector<std::string> sequencer_variables;
+  std::vector<std::vector<double>> sequencer_schedules;
+  std::vector<int> factors_affected_by_smc_sequence;
+  VectorIndex *without_cancelled_index = NULL;
+  VectorIndex *without_priors_index = NULL;
+  VectorIndex *full_index = NULL;
+  CancellationPlan plan;
+  std::vector<LikelihoodEstimator *> likelihood_estimators = get_likelihood_estimators(
+      &rng, &seed, &the_data, model, model_parameters, algorithm_parameters, KernelDeclaration(),
+      sequencer_types, sequencer_variables, sequencer_schedules, NULL,
+      without_cancelled_index, without_priors_index, full_index, plan,
+      factors_affected_by_smc_sequence,
+      data_created_in_get_likelihood_estimators,
+      data_created_in_get_measurement_covariance_estimators);
+  if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
+    Rcpp::stop("terms: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
+  LikelihoodEstimator* estimator = likelihood_estimators[size_t(factor_in) - 1];
+  // (an annealed wrapper, as factors are when there is no sequence too: the plate inside)
+  if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
+    estimator = annealed->get_inner_estimator();
+  PlateLikelihoodEstimator* plate = dynamic_cast<PlateLikelihoodEstimator*>(estimator);
+  if (plate == NULL)
+    return NumericVector(0);
+  Parameters parameters = list_to_parameters(parameters_in);
+  plate->setup(parameters);
+  delete plate->initialise(); // (the plate's terms are built with its first output)
+  std::vector<double> values = plate->term_values(parameters);
+  return NumericVector(values.begin(), values.end());
 }
 
 // [[Rcpp::export]]

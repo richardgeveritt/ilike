@@ -69,10 +69,22 @@ void SequentialSMCWorker::specific_simulate(Particles* next_particles)
 {
   RandomNumberGenerator local_rng(*this->get_rng());
   local_rng.seed(this->get_seed());
+  // (MIS-1) a proposal drawing by position (a mixture's labels): its labels
+  // for this generation first; asked once per generation
+  const bool by_position = this->the_smc->particle_simulator->draws_by_position();
+  if (by_position)
+    this->the_smc->particle_simulator->prepare_positions(this->get_seed(), this->get_number_of_particles());
   
   for (size_t i = 0; i < this->get_number_of_particles(); ++i)
   {
     
+    if (by_position)
+      next_particles->push_back(this->the_smc->particle_simulator->simulate_at(i, local_rng,
+                                                                               this->the_smc->factors.get(),
+                                                                               &this->the_smc->proposals_to_transform_for,
+                                                                               &this->the_smc->proposals_to_find_gradient_for,
+                                                                               this->the_smc->sequencer.schedule_parameters));
+    else
     next_particles->push_back(this->the_smc->particle_simulator->simulate(local_rng,
                                                                           this->the_smc->factors.get(),
                                                                           &this->the_smc->proposals_to_transform_for,
@@ -93,10 +105,22 @@ void SequentialSMCWorker::specific_simulate(Particles* next_particles,
 {
   RandomNumberGenerator local_rng(*this->get_rng());
   local_rng.seed(this->get_seed());
+  // (MIS-1) as above
+  const bool by_position = this->the_smc->particle_simulator->draws_by_position();
+  if (by_position)
+    this->the_smc->particle_simulator->prepare_positions(this->get_seed(), this->get_number_of_particles());
   
   for (size_t i = 0; i < this->get_number_of_particles(); ++i)
   {
     
+    if (by_position)
+      next_particles->push_back(this->the_smc->particle_simulator->simulate_at(i, local_rng,
+                                                                               this->the_smc->factors.get(),
+                                                                               &this->the_smc->proposals_to_transform_for,
+                                                                               &this->the_smc->proposals_to_find_gradient_for,
+                                                                               conditioned_on_parameters,
+                                                                               this->the_smc->sequencer.schedule_parameters));
+    else
     next_particles->push_back(this->the_smc->particle_simulator->simulate(local_rng,
                                                                           this->the_smc->factors.get(),
                                                                           &this->the_smc->proposals_to_transform_for,

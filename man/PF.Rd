@@ -69,7 +69,7 @@ PF(
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
 }
 \value{
-Estimate of the marginal likelihood.
+Estimate of the log marginal likelihood. Also the attributes "relative_variance", an estimate from this single run of the variance of the evidence estimate divided by the evidence squared (Lee and Whiteley, 2018), valid when the particles are resampled multinomially (resampling_scheme = multinomial) and NA, with a note, when another scheme resampled them (it is then much too small); "distinct_ancestors", the number of distinct initial particles the final particles descend from (when it is 1 the estimate is 1 whatever the run); and, where it applies, "variance_note".
 }
 \description{
 Particle filter

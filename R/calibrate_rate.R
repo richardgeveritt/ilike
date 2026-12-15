@@ -1,0 +1,544 @@
+# Calibration of the learning rate of a generalised posterior (GB2,
+# dev/algorithms/generalised-bayes.md GB-2).
+
+#' Choose the learning rate of a generalised posterior.
+#'
+#' A generalised (Gibbs) posterior is \eqn{\pi(\theta) \exp\{-w L(\theta)\}}, with a loss \eqn{L} in place of the
+#' log likelihood (a factor written with \code{loss(…)}, a scoring rule \code{sbi(energy_score(…), …)}, or a
+#' likelihood with \code{rate = w}). The learning rate \eqn{w} sets the posterior's spread. This function proposes a
+#' value of \eqn{w} for the factor \code{factor}, by one of the rules of Bissiri, Holmes and Walker (2016), without
+#' running the posterior:
+#' \describe{
+#' \item{\code{method = "reference"}}{The loss's changes between parameter values are matched with a reference
+#' factor's: \eqn{w} is the median, over pairs \eqn{(\theta, \theta')} drawn from the prior, of
+#' \eqn{\{L_{ref}(\theta) - L_{ref}(\theta')\} / \{L(\theta) - L(\theta')\}}, where \eqn{-L_{ref}} is the log of the
+#' reference factor (e.g. a likelihood, or a synthetic likelihood), so that the two posteriors have about the same
+#' scale (as Pacchiardi, Khoo and Dutta do to compare scoring rules).}
+#' \item{\code{method = "unit_information"}}{The expected loss of one observation is matched with the prior's
+#' information: \eqn{w = E_\pi[\log\{\pi(\hat\theta_\pi) / \pi(\theta)\}] \big/ \{L(\hat\theta) / (n - p)\}}, with
+#' \eqn{\hat\theta_\pi} the prior's mode, \eqn{\hat\theta} the loss's minimiser, \eqn{n} the number of observations and
+#' \eqn{p} the number of parameters. It assumes the loss of each observation is 0 at its own minimum over
+#' \eqn{\theta} (as for \eqn{|y - \theta|} or \eqn{(y - \theta)^2}); a flat prior gives no information, and is refused.}
+#' \item{\code{method = "information"}}{The information matching of Lyddon, Holmes and Walker (2019): the trace of the
+#' generalised posterior's asymptotic precision, \eqn{w J}, is matched with that of the loss-likelihood bootstrap's,
+#' \eqn{J I^{-1} J}: \eqn{w = \mathrm{tr}(J I^{-1} J^T) / \mathrm{tr}(J)}, with \eqn{J = n^{-1} \sum_i \nabla^2
+#' \ell_i(\hat\theta)} and \eqn{I = n^{-1} \sum_i \nabla \ell_i(\hat\theta) \nabla \ell_i(\hat\theta)^T} at the loss's
+#' minimiser, \eqn{\ell_i} the loss of observation \eqn{i}. For a loss written as model statements, each term is one
+#' observation's loss; for a loss written as a function or a scoring rule, give the data (\code{data}): the factor is
+#' evaluated at one row at a time (its data must not have sizes compiled into the model). The derivatives are by
+#' central differences (\code{step}); for an estimated loss (evaluated with common random numbers), a larger step
+#' than the default smooths over the estimate's kinks.}
+#' \item{\code{method = "coverage"}}{The general posterior calibration of Syring and Martin (2019): \eqn{w} is the rate
+#' at which the posterior's credible regions of level \code{level} have that coverage. For each of \code{bootstraps}
+#' resamples of the data's rows (\code{data}, drawn with replacement), the posteriors at every rate in \code{rates} come
+#' from one run of the SMC section \code{algorithm} (which anneals the loss alone, as for \code{\link{tune_rate}}); a
+#' rate's coverage is the share of resamples whose credible region contains the loss's minimiser on the whole data.
+#' The region is the posterior's ellipsoid: the points whose Mahalanobis distance from the posterior mean (with the
+#' posterior covariance) is within the \code{level} quantile of the particles' own distances. The coverage falls as the
+#' rate grows, and \eqn{w} is where it crosses \code{level}, by linear interpolation in \eqn{\log w} between the rates
+#' (in place of the paper's stochastic approximation, which needs a new run per step). Each rate's coverage is an
+#' estimate from \code{bootstraps} resamples.}
+#' }
+#' The factor's value at \eqn{\theta} is taken to be \eqn{-w_0 L(\theta)}, where \eqn{w_0} is the rate it was compiled
+#' with (\code{current_rate}). An estimated loss (a scoring rule) is evaluated with new simulations at each point for
+#' \code{"reference"}, and with the same seed at every point (common random numbers, a fixed function of
+#' \eqn{\theta}) for the minimisations of \code{"unit_information"}.
+#'
+#' @param recipe A compiled ilike recipe (in the ilike language), or the name of an ilike file.
+#' @param factor The loss factor: its name in the model (e.g. \code{"score"}) or its number (from 1).
+#' @param method \code{"reference"}, \code{"unit_information"}, \code{"information"} or \code{"coverage"}.
+#' @param reference (\code{"reference"} only) The reference factor: its name or number, in \code{reference_recipe}.
+#' @param reference_recipe (optional) The recipe holding the reference factor (default: \code{recipe}); it must have
+#' the same parameters.
+#' @param current_rate (optional) The rate the loss factor was compiled with (default 1).
+#' @param pairs (optional) The number of pairs of prior draws (\code{"reference"}) or of prior draws
+#' (\code{"unit_information"}); default 200.
+#' @param observations (\code{"unit_information"} only) The number of observations \eqn{n}.
+#' @param data (\code{"information"}, for a loss not written as model statements, and \code{"coverage"}) The data, a
+#' named list of the data variables with one observation per row (vectors are columns).
+#' @param algorithm (\code{"coverage"}) The name of an SMC section annealing the loss alone.
+#' @param rates (\code{"coverage"}) The rates at which the coverage is estimated (positive; a grid wide enough for the
+#' coverage to cross \code{level}).
+#' @param level (optional, \code{"coverage"}) The credible regions' level, \eqn{1 - \alpha} (default 0.95).
+#' @param bootstraps (optional, \code{"coverage"}) The number of bootstrap resamples (default 100).
+#' @param step (optional, \code{"information"}) The central differences' step, relative to \code{max(1, |x|)}
+#' (default \code{1e-4}).
+#' @param minimiser (optional, \code{"unit_information"}, \code{"information"} and \code{"coverage"}) The loss's minimiser, a named list (e.g. from
+#' \code{\link{maximise}} on the loss factor); by default it is found with \code{optim}.
+#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param seed (optional) The seed of the random numbers (default 1).
+#' @return A list: \code{rate}, the proposed learning rate; \code{method}; and, for \code{"reference"},
+#' \code{ratios} (one per pair); for \code{"unit_information"}, \code{prior_information} (the numerator),
+#' \code{unit_loss} (the denominator), \code{prior_mode} and \code{minimiser}; for \code{"information"}, \code{J},
+#' \code{I}, \code{observations} and \code{minimiser}; for \code{"coverage"}, \code{coverage} (a data frame of the rates
+#' and their estimated coverages), \code{level} and \code{minimiser}.
+#' @export
+calibrate_rate = function(recipe,
+                          factor,
+                          method = c("reference", "unit_information", "information", "coverage"),
+                          reference = NULL,
+                          reference_recipe = NULL,
+                          current_rate = 1,
+                          pairs = 200,
+                          observations = NULL,
+                          minimiser = NULL,
+                          data = NULL,
+                          step = 1e-4,
+                          algorithm = NULL,
+                          rates = NULL,
+                          level = 0.95,
+                          bootstraps = 100,
+                          model_parameter_list = list(),
+                          seed = 1)
+{
+  method = match.arg(method)
+  if (is.character(recipe))
+    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+  if (!is.numeric(current_rate) || length(current_rate) != 1 || !(current_rate > 0))
+    stop("calibrate_rate: current_rate is the positive rate the loss factor was compiled with.", call. = FALSE)
+  number = rate_factor_number(recipe, factor, "factor")
+  draws = rate_prior_draws(recipe, if (method == "reference") 2 * pairs else pairs, seed, model_parameter_list)
+  # (the recipe prepared once: its algorithm section's settings are not an evaluation's)
+  prepare = function(r) { r$algorithms = list(); prepare_recipe(r, NULL, model_parameter_list) }
+  prepared = prepare(recipe)
+  value = function(r, point, index, s) do_evaluate_log(r$recipe, r$model_parameter_list, list(), point, index, "", s)
+  if (method == "reference")
+  {
+    if (is.null(reference))
+      stop("calibrate_rate(method = \"reference\"): give the reference factor (reference = \"lik\").", call. = FALSE)
+    if (is.null(reference_recipe))
+      reference_recipe = recipe
+    else if (is.character(reference_recipe))
+      reference_recipe = compile(filenames = reference_recipe, model_parameter_list = model_parameter_list)
+    reference_number = rate_factor_number(reference_recipe, reference, "reference")
+    reference_prepared = prepare(reference_recipe)
+    ratios = numeric(pairs)
+    for (k in seq_len(pairs))
+    {
+      a = draws[[2 * k - 1]]; b = draws[[2 * k]]
+      s = seed + 4 * k
+      loss_change = value(prepared, a, number, s) - value(prepared, b, number, s + 1)
+      reference_change = value(reference_prepared, a, reference_number, s + 2) - value(reference_prepared, b, reference_number, s + 3)
+      ratios[k] = reference_change / loss_change
+    }
+    usable = ratios[is.finite(ratios)]
+    if (length(usable) == 0)
+      stop("calibrate_rate: the loss does not change between the prior draws, so no rate can be matched.", call. = FALSE)
+    return(list(rate = current_rate * stats::median(usable), method = method, ratios = ratios))
+  }
+
+  template = draws[[1]]
+  p = length(unlist(template))
+  # the loss, at a fixed seed (common random numbers: an estimated loss is a fixed function of theta)
+  loss = function(point) -value(prepared, point, number, seed) / current_rate
+  find_minimiser = function() {
+    losses = sapply(draws, loss)
+    start = unlist(draws[[which.min(losses)]])
+    found = stats::optim(start, function(x) { v = loss(rate_unflatten(x, template)); if (is.finite(v)) v else 1e300 },
+                         method = if (p == 1) "BFGS" else "Nelder-Mead")
+    rate_unflatten(found$par, template)
+  }
+  if (method == "coverage")
+  {
+    if (is.null(data) || !is.list(data) || is.null(names(data)))
+      stop("calibrate_rate(method = \"coverage\"): give the data to resample, one observation per row (data = list(y = y)).",
+           call. = FALSE)
+    if (is.null(rates) || !is.numeric(rates) || length(rates) < 2 || any(!(rates > 0)))
+      stop("calibrate_rate(method = \"coverage\"): give two or more positive rates (rates = c(0.1, 0.3, 1, 3)).", call. = FALSE)
+    if (!is.numeric(level) || length(level) != 1 || !(level > 0 && level < 1))
+      stop("calibrate_rate(method = \"coverage\"): level is between 0 and 1.", call. = FALSE)
+    rates = sort(unique(rates))
+    path = rate_path_recipe(recipe, algorithm, number, rates, current_rate, "calibrate_rate")
+    # the minimiser on the whole data, as given
+    prepared$recipe$data_override = data
+    if (is.null(minimiser))
+      minimiser = find_minimiser()
+    centre = unlist(minimiser)
+    n = NROW(data[[1]])
+    inside = matrix(FALSE, bootstraps, length(rates))
+    # (the resamples by R's generator, seeded here; the caller's state is put back)
+    saved = if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL
+    on.exit(if (!is.null(saved)) assign(".Random.seed", saved, envir = globalenv()), add = TRUE)
+    for (b in seq_len(bootstraps))
+    {
+      set.seed(seed + b)
+      rows = sample.int(n, n, replace = TRUE)
+      resampled = path$recipe
+      resampled$data_override = lapply(data, function(v) if (is.matrix(v)) v[rows, , drop = FALSE] else v[rows])
+      posteriors = rate_path_run(resampled, algorithm, path, rates, model_parameter_list, seed + b, "calibrate_rate")
+      for (j in seq_along(rates))
+        inside[b, j] = rate_in_region(posteriors[[j]], centre, level)
+    }
+    coverage = colMeans(inside)
+    above = which(coverage >= level)
+    below = which(coverage < level)
+    if (length(below) == 0)
+    {
+      warning("calibrate_rate(method = \"coverage\"): the coverage is at least the level at every rate: try larger rates.",
+              call. = FALSE)
+      rate = max(rates)
+    }
+    else if (length(above) == 0)
+    {
+      warning("calibrate_rate(method = \"coverage\"): the coverage is below the level at every rate: try smaller rates.",
+              call. = FALSE)
+      rate = min(rates)
+    }
+    else
+    {
+      # the first rate whose coverage is below the level after one at or above it
+      crossings = which(coverage[-1] < level & coverage[-length(rates)] >= level) + 1
+      j = if (length(crossings) > 0) crossings[1] else max(2, min(below))
+      lower = log(rates[j - 1]); upper = log(rates[j])
+      rate = exp(lower + (coverage[j - 1] - level) / (coverage[j - 1] - coverage[j]) * (upper - lower))
+    }
+    return(list(rate = rate, method = method, coverage = data.frame(rate = rates, coverage = coverage), level = level,
+                minimiser = minimiser))
+  }
+  if (method == "information")
+  {
+    if (is.null(minimiser))
+      minimiser = find_minimiser()
+    return(rate_information(prepared, number, minimiser, template, data, step, current_rate, seed))
+  }
+
+  # unit information
+  if (is.null(observations) || !is.numeric(observations) || length(observations) != 1 || observations < 1)
+    stop("calibrate_rate(method = \"unit_information\"): give the number of observations (observations = n).", call. = FALSE)
+  priors = rate_prior_numbers(recipe)
+  if (length(priors) == 0)
+    stop("calibrate_rate(method = \"unit_information\"): the model has no prior factor.", call. = FALSE)
+  if (observations <= p)
+    stop("calibrate_rate(method = \"unit_information\"): it needs more observations than parameters (n - p > 0).", call. = FALSE)
+  log_prior = sapply(draws, function(point) value(prepared, point, priors, seed))
+  # the prior's mode: optimised from the best draw
+  objective = function(x) {
+    v = value(prepared, rate_unflatten(x, template), priors, seed)
+    if (is.finite(v)) -v else 1e300
+  }
+  start = unlist(draws[[which.max(log_prior)]])
+  found = stats::optim(start, objective, method = if (p == 1) "BFGS" else "Nelder-Mead")
+  mode_log_prior = max(-found$value, max(log_prior))
+  prior_mode = if (-found$value >= max(log_prior)) rate_unflatten(found$par, template) else draws[[which.max(log_prior)]]
+  prior_information = mean(mode_log_prior - log_prior)
+  if (!(prior_information > 1e-12))
+    stop("calibrate_rate(method = \"unit_information\"): the prior is flat (its log density does not change over its draws), ",
+         "so it has no information to match; choose another method.", call. = FALSE)
+  if (is.null(minimiser))
+    minimiser = find_minimiser()
+  unit_loss = loss(minimiser) / (observations - p)
+  if (!(unit_loss > 0))
+    stop("calibrate_rate(method = \"unit_information\"): the loss at its minimiser is not positive, so the rule does not apply.", call. = FALSE)
+  list(rate = prior_information / unit_loss, method = method, prior_information = prior_information,
+       unit_loss = unit_loss, prior_mode = prior_mode, minimiser = minimiser)
+}
+
+# (GB2c) Lyddon, Holmes and Walker's information matching at the minimiser:
+# w = tr(J I^-1 J') / tr(J), J the mean Hessian and I the mean outer product of
+# the gradients of the observations' losses, by central differences
+rate_information = function(prepared, number, minimiser, template, data, step, current_rate, seed)
+{
+  # the observations' losses at a point: the plate's terms, or the factor at one data row at a time
+  terms_at = function(point) {
+    terms = do_evaluate_terms(prepared$recipe, prepared$model_parameter_list, point, number, seed)
+    if (length(terms) > 0)
+      return(-terms / current_rate)
+    if (is.null(data))
+      stop("calibrate_rate(method = \"information\"): the loss is not written as model statements, so give its data, one ",
+           "observation per row (data = list(y = y)), to evaluate it at one observation at a time.", call. = FALSE)
+    n = NROW(data[[1]])
+    sapply(seq_len(n), function(i) {
+      one = prepared$recipe
+      one$data_override = lapply(data, function(v) if (is.matrix(v)) v[i, , drop = FALSE] else v[i])
+      -do_evaluate_log(one, prepared$model_parameter_list, list(), point, number, "", seed) / current_rate
+    })
+  }
+  x = unlist(minimiser)
+  p = length(x)
+  h = step * pmax(1, abs(x))
+  at = function(shift) rate_unflatten(x + shift, template)
+  centre = terms_at(at(rep(0, p)))
+  n = length(centre)
+  if (n <= p)
+    stop("calibrate_rate(method = \"information\"): it needs more observations than parameters.", call. = FALSE)
+  # each observation's gradient (n x p), and the Hessian of their sum
+  G = matrix(0, n, p)
+  plus = vector("list", p); minus = vector("list", p)
+  for (k in seq_len(p))
+  {
+    e = rep(0, p); e[k] = h[k]
+    plus[[k]] = terms_at(at(e)); minus[[k]] = terms_at(at(-e))
+    G[, k] = (plus[[k]] - minus[[k]]) / (2 * h[k])
+  }
+  total = sum(centre)
+  H = matrix(0, p, p)
+  for (k in seq_len(p))
+  {
+    H[k, k] = (sum(plus[[k]]) - 2 * total + sum(minus[[k]])) / h[k]^2
+    for (l in seq_len(k - 1))
+    {
+      e = rep(0, p); e[k] = h[k]; f = rep(0, p); f[l] = h[l]
+      H[k, l] = H[l, k] = (sum(terms_at(at(e + f))) - sum(terms_at(at(e - f))) -
+                           sum(terms_at(at(-e + f))) + sum(terms_at(at(-e - f)))) / (4 * h[k] * h[l])
+    }
+  }
+  J = H / n
+  I = crossprod(G) / n
+  if (!(sum(diag(J)) > 0))
+    stop("calibrate_rate(method = \"information\"): the loss's curvature at the minimiser is not positive (is it a minimum?).",
+         call. = FALSE)
+  inverse = tryCatch(solve(I), error = function(e)
+    stop("calibrate_rate(method = \"information\"): the observations' gradients are degenerate (I is singular).", call. = FALSE))
+  list(rate = sum(diag(J %*% inverse %*% t(J))) / sum(diag(J)), method = "information", J = J, I = I,
+       observations = n, minimiser = minimiser)
+}
+
+# (GB2d) whether point lies in the weighted posterior's credible ellipsoid of
+# the given level: Mahalanobis distance from the posterior mean (posterior
+# covariance) within the level quantile of the particles' own distances
+rate_in_region = function(posterior, point, level)
+{
+  w = exp(posterior$log_weights); w = w / sum(w)
+  X = do.call(rbind, lapply(posterior$points, unlist))
+  m = colSums(X * w)
+  centred = sweep(X, 2, m)
+  S = crossprod(centred * sqrt(w))
+  inverse = tryCatch(solve(S), error = function(e) MASS_ginv(S))
+  d = rowSums((centred %*% inverse) * centred)
+  o = order(d)
+  threshold = d[o][which(cumsum(w[o]) >= level)[1]]
+  x = point - m
+  as.numeric(t(x) %*% inverse %*% x) <= threshold
+}
+
+# a pseudo-inverse, for a degenerate posterior covariance
+MASS_ginv = function(S)
+{
+  e = eigen(S, symmetric = TRUE)
+  keep = e$values > max(e$values) * 1e-12
+  e$vectors[, keep, drop = FALSE] %*% (t(e$vectors[, keep, drop = FALSE]) / e$values[keep])
+}
+
+# a factor's number (from 1), from its name or number
+rate_factor_number = function(recipe, factor, what)
+{
+  names = recipe$factor_names
+  if (is.numeric(factor))
+  {
+    if (length(factor) != 1 || factor < 1 || factor > length(recipe$factor))
+      stop(paste("calibrate_rate: ", what, " is a factor's number, from 1 to ", length(recipe$factor), ".", sep = ""), call. = FALSE)
+    return(as.integer(factor))
+  }
+  if (is.null(names))
+    stop(paste("calibrate_rate: this recipe has no factor names (compile it again with this version of ilike), ",
+               "so give the ", what, " by its number.", sep = ""), call. = FALSE)
+  number = match(factor, names)
+  if (is.na(number))
+    stop(paste("calibrate_rate: no factor called ", factor, " (the factors are ",
+               paste(names[names != ""], collapse = ", "), ").", sep = ""), call. = FALSE)
+  number
+}
+
+# the prior factors' numbers (from 1)
+rate_prior_numbers = function(recipe)
+{
+  which(sapply(recipe$factor, function(f) is.list(f) && any(grepl("prior", names(f)))))
+}
+
+# draws from the prior, by importance sampling with the prior as proposal: a
+# list of points (named lists)
+rate_prior_draws = function(recipe, n, seed, model_parameter_list)
+{
+  recipe$algorithms = list() # (the prior's draws, whatever the recipe's sections)
+  folder = tempfile("ilike_rate_")
+  on.exit(unlink(folder, recursive = TRUE), add = TRUE)
+  suppressMessages(utils::capture.output(
+    IS(recipe, results_path = dirname(folder), results_name = basename(folder), number_of_importance_points = n,
+       model_parameter_list = model_parameter_list, seed = seed, progress = FALSE)))
+  output = load_smc_output(folder)
+  output = output[output$Iteration == max(output$Iteration), ]
+  lapply(split(output, output$Particle), function(particle) {
+    point = lapply(split(particle, factor(particle$ParameterName, levels = unique(particle$ParameterName))),
+                   function(v) v$Value[order(v$Dimension)])
+    point
+  })
+}
+
+# a point from a vector, in the shape of a template point
+rate_unflatten = function(x, template)
+{
+  out = template
+  at = 0
+  for (name in names(template))
+  {
+    k = length(template[[name]])
+    out[[name]] = unname(x[at + seq_len(k)])
+    at = at + k
+  }
+  out
+}
+
+#' Tune the learning rate of a generalised posterior by its predictions.
+#'
+#' For each candidate learning rate \eqn{w}, the posterior \eqn{\pi_w(\theta) \propto \pi(\theta) \exp\{-w L(\theta)\}}
+#' is found on training data, and its posterior predictive, the mixture \eqn{\sum_k W_k P_{\theta_k}} of the model
+#' over the weighted particles, is scored on held-out test data; the best rate has the smallest score. One run of
+#' SMC finds every posterior: the algorithm section \code{algorithm} anneals the loss factor alone
+#' (\code{sequence = annealing(power, …, factors = [g])}), and its schedule is replaced by \eqn{0} and the rates, so
+#' that each rate is one of its targets. The SMC's own settings (moves, particles, adaptive targets) are used.
+#'
+#' The score is \code{"factor"}, the loss factor's own scoring rule (a factor \code{sbi(energy_score(…) |
+#' kernel_score(…) | mmd(…), …)}): the sum over the test observations of the score of the predictive, from
+#' \code{points} simulations at each particle pooled with the particles' weights (for \code{mmd}, \eqn{n} times the
+#' squared MMD between the predictive and the test observations); or \code{"log"}, for a loss that is minus a log
+#' likelihood (a likelihood with \code{rate = w}, or the log score): minus the log predictive density of the test
+#' observations, \eqn{-\sum_i \log \sum_k W_k p(y_i \mid \theta_k)}, with \eqn{\log p(y_i \mid \theta)} the loss
+#' factor's value at one test observation divided by \code{current_rate} (so the factor's data must not have sizes
+#' compiled into the model: a function reading the data's length, not a loop to a constant). Each score is a Monte Carlo estimate: compare rates by more than its error (\code{repeats > 1} runs the
+#' whole tuning again with other seeds and reports the scores' standard deviation).
+#'
+#' @param recipe A compiled ilike recipe (in the ilike language), or the name of an ilike file.
+#' @param factor The loss factor: its name in the model or its number (from 1).
+#' @param rates The candidate learning rates (positive).
+#' @param test The test data: a named list with the data variables (one observation per row; vectors are columns).
+#' @param algorithm The name of an SMC section annealing the loss factor alone.
+#' @param train (optional) The training data, in the same form (default: the model's data).
+#' @param score (optional) \code{"factor"} (default) or \code{"log"}.
+#' @param points (optional) The simulations per particle for \code{score = "factor"} (default 100).
+#' @param current_rate (optional) The rate the loss factor was compiled with (default 1).
+#' @param repeats (optional) The number of runs (default 1).
+#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param seed (optional) The seed of the random numbers (default 1).
+#' @return A list: \code{scores}, a data frame with a row per rate (\code{rate}, \code{score}, its standard deviation
+#' \code{score_sd} over the repeats, and each parameter's posterior mean and standard deviation, \code{mean_theta},
+#' \code{sd_theta}, … for the first run); \code{rate}, the rate with the smallest mean score; and \code{posteriors},
+#' for each rate, the first run's particles (\code{points}, a list of named lists) and their normalised
+#' \code{log_weights}.
+#' @export
+tune_rate = function(recipe,
+                     factor,
+                     rates,
+                     test,
+                     algorithm,
+                     train = NULL,
+                     score = c("factor", "log"),
+                     points = 100,
+                     current_rate = 1,
+                     repeats = 1,
+                     model_parameter_list = list(),
+                     seed = 1)
+{
+  score = match.arg(score)
+  if (is.character(recipe))
+    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+  if (!is.numeric(rates) || length(rates) < 1 || any(!(rates > 0)))
+    stop("tune_rate: rates are positive numbers.", call. = FALSE)
+  if (!is.list(test) || is.null(names(test)) || any(names(test) == ""))
+    stop("tune_rate: test is a named list of the test data's variables (e.g. test = list(y = c(...))).", call. = FALSE)
+  rates = sort(unique(rates))
+  number = rate_factor_number(recipe, factor, "factor")
+  path = rate_path_recipe(recipe, algorithm, number, rates, current_rate, "tune_rate")
+  recipe = path$recipe
+  if (!is.null(train))
+    recipe$data_override = train
+  run_one = function(run_seed) rate_path_run(recipe, algorithm, path, rates, model_parameter_list, run_seed, "tune_rate")
+  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  score_one = function(posterior, run_seed)
+  {
+    if (score == "factor")
+      return(do_predictive_score(prepared$recipe, prepared$model_parameter_list, unname(posterior$points),
+                                 posterior$log_weights, number, points, test, run_seed))
+    n_test = NROW(test[[1]])
+    total = 0
+    for (i in seq_len(n_test))
+    {
+      row = lapply(test, function(v) if (is.matrix(v)) v[i, , drop = FALSE] else v[i])
+      one = prepared$recipe
+      one$data_override = row
+      l = sapply(posterior$points, function(p) do_evaluate_log(one, prepared$model_parameter_list, list(), p, number, "",
+                                                               run_seed)) / current_rate
+      a = posterior$log_weights + l
+      total = total - (max(a) + log(sum(exp(a - max(a)))))
+    }
+    total
+  }
+  scores = matrix(NA, length(rates), repeats)
+  first = NULL
+  for (r in seq_len(repeats))
+  {
+    posteriors = run_one(seed + 1000 * (r - 1))
+    if (r == 1)
+      first = posteriors
+    for (j in seq_along(rates))
+      scores[j, r] = score_one(posteriors[[j]], seed + 1000 * (r - 1) + j)
+  }
+  table = data.frame(rate = rates, score = rowMeans(scores),
+                     score_sd = if (repeats > 1) apply(scores, 1, stats::sd) else NA_real_)
+  for (j in seq_along(rates))
+  {
+    w = exp(first[[j]]$log_weights)
+    values = do.call(rbind, lapply(first[[j]]$points, unlist))
+    m = colSums(values * w)
+    s = sqrt(colSums(sweep(values, 2, m)^2 * w))
+    for (k in seq_along(m))
+    {
+      table[j, paste("mean", names(m)[k], sep = "_")] = m[k]
+      table[j, paste("sd", names(m)[k], sep = "_")] = s[k]
+    }
+  }
+  list(scores = table, rate = rates[which.min(table$score)], posteriors = first)
+}
+
+# (GB2b, GB2d) the SMC section `algorithm`, which anneals the loss factor
+# `number` alone, with its schedule replaced by 0 and rates / current_rate,
+# so that each rate is one of its targets
+rate_path_recipe = function(recipe, algorithm, number, rates, current_rate, who)
+{
+  section = recipe$algorithms[[algorithm]]
+  if (is.null(algorithm) || is.null(section))
+    stop(paste(who, ": no algorithm section called ", algorithm, ".", sep = ""), call. = FALSE)
+  at = which(sapply(section$method, function(m) is.list(m) && !is.null(m$smc_sequence) &&
+                                                  identical(m$smc_sequence$type, "annealing")))
+  if (length(at) != 1)
+    stop(paste(who, ": the section anneals the loss factor: sequence = annealing(power, [0, 1], factors = [g]).", sep = ""),
+         call. = FALSE)
+  sequence = section$method[[at]]$smc_sequence
+  annealed = sequence$parameters$factors
+  if (is.null(annealed) || !identical(as.integer(annealed), as.integer(number)))
+    stop(paste(who, ": the section's annealing must raise the loss factor alone to the power: factors = [",
+               if (!is.null(recipe$factor_names)) recipe$factor_names[number] else number, "].", sep = ""), call. = FALSE)
+  powers = rates / current_rate
+  recipe$algorithms[[algorithm]]$method[[at]]$smc_sequence$parameters[[1]] = c(0, powers)
+  list(recipe = recipe, variable = sequence$variables, powers = powers)
+}
+
+# one SMC run through the rates: for each rate, its weighted particles
+# (points, a list of named lists, and normalised log_weights)
+rate_path_run = function(recipe, algorithm, path, rates, model_parameter_list, run_seed, who)
+{
+  folder = tempfile("ilike_rates_")
+  on.exit(unlink(folder, recursive = TRUE), add = TRUE)
+  suppressMessages(utils::capture.output(
+    SMC_with_MCMC(recipe, algorithm = algorithm, results_path = dirname(folder), results_name = basename(folder),
+                  model_parameter_list = model_parameter_list, seed = run_seed, progress = FALSE)))
+  output = load_smc_output(folder)
+  power = as.numeric(sub(paste("^.*", path$variable, "=([^;]*);.*$", sep = ""), "\\1", output$TargetParameters))
+  lapply(seq_along(path$powers), function(j) {
+    targets = unique(output$Target[abs(power - path$powers[j]) <= 1e-9 * max(1, path$powers[j])])
+    if (length(targets) == 0)
+      stop(paste(who, ": the SMC did not reach the rate ", rates[j], ".", sep = ""), call. = FALSE)
+    rows = output[output$Target == max(targets), ]
+    particles = split(rows, rows$Particle)
+    log_weights = sapply(particles, function(p) p$LogWeight[1])
+    log_weights = log_weights - max(log_weights)
+    log_weights = log_weights - log(sum(exp(log_weights)))
+    list(points = lapply(particles, rate_point), log_weights = unname(log_weights))
+  })
+}
+
+# a particle's point (a named list), from its rows of an SMC output
+rate_point = function(particle)
+{
+  lapply(split(particle, factor(particle$ParameterName, levels = unique(particle$ParameterName))),
+         function(v) v$Value[order(v$Dimension)])
+}

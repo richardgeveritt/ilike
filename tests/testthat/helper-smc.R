@@ -5,8 +5,8 @@ test_smc_z <- function(algorithm_file, results_name, seed = 1,
   filename_model = system.file("extdata", model_file, package = "ilike")
   filename_algorithm = system.file("extdata", algorithm_file, package = "ilike")
   recipe = ilike::compile(c(filename_model, filename_algorithm))
-  ilike::SMC_with_MCMC(recipe, results_name = results_name, number_of_particles = 2000,
-                       smc_iterations_to_store = 100, seed = seed)
+  as.numeric(ilike::SMC_with_MCMC(recipe, results_name = results_name, number_of_particles = 2000,
+                                  smc_iterations_to_store = 100, seed = seed))
 }
 
 test_smc_annealing_z <- function(results_name, seed = 1)

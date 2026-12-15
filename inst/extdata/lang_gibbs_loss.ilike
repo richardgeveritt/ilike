@@ -1,0 +1,17 @@
+// A generalised (Gibbs) posterior with a loss: the median theta of the data,
+// with the absolute loss sum_i |y_i - theta| in place of a likelihood. The
+// factor is exp(-w * loss); loss(…) marks each term as a loss (smaller is
+// better) and "rate med = w" gives the learning rate w (1 if omitted).
+// A loss written as a C++ function is a factor too:
+//   factor med = loss(cpp::absolute_loss, rate = w)
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+constants { int n = 10; real w = 2 }
+model {
+  theta ~ norm(0, 3)
+  for (i in 1:n) factor med += loss(abs(y[i] - theta))
+  rate med = w
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.4))
+  termination = iterations(10000)
+}

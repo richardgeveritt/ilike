@@ -1,0 +1,103 @@
+// The stochastic FitzHugh–Nagumo model (Huang, Everitt, Tamborrino and
+// Johansen, 2025), observed exactly in its voltage v:
+//   dv = (v - v^3 - u)/eps dt,  du = (gamma v - u + beta) dt + sigma dW.
+// The noise acts on u only (hypoelliptic). The drift is split into a linear
+// part A x and a nonlinear part ((v - v^3)/eps, beta), whose flow acts on v
+// and on u separately, so it is given per variable, in the state's order:
+// flow = [cpp::flow_v, cpp::flow_u], and likewise its inverse and the log of
+// its Jacobian's determinant. That lets the Strang scheme condition its step
+// on the observed v. With lie_trotter() (the default) the inverse and
+// log-Jacobian are not needed.
+
+data {
+  v = [0.0, -0.0063, -0.0201, -0.0393, -0.0553, -0.0734, -0.0950, -0.1241, -0.1651, -0.2101, -0.2637]
+}
+
+model {
+  u ~ norm(0, 1)
+  [v, u] ~ sde(linear = cpp::A, nonlinear = cpp::nonlinear, diffusion = cpp::Sigma,
+               flow = [cpp::flow_v, cpp::flow_u], inverse_flow = [cpp::inverse_v, cpp::inverse_u],
+               log_jacobian = [cpp::log_jacobian_v, cpp::log_jacobian_u])
+  time = ssm(index = i, first_index = 0, last_index = 10, time = t, initial_time = 0,
+             time_difference = dt, time_step = 0.02, predictions_per_update = 1)
+}
+
+// the Strang scheme: at each observation, u is drawn given v
+algorithm strang {
+  particles = 500
+  scheme = strang()
+}
+
+// controlled SMC with the Strang scheme: its step is Gaussian in
+// w = flow^{-1}(x'), so the policy is a function of w. Given the observed v,
+// this model is linear and Gaussian in u, so one fit gives the optimal policy
+// and every run the same estimate
+algorithm controlled {
+  particles = 10
+  scheme = strang()
+  twisting = controlled(iterations = 1)
+}
+
+// four Strang steps per observation interval (bridges = 4). Between
+// observations v is free, and a path that ends its interval far from the
+// observed v gets a large jump in u, so a first pilot run from psi = 1 (the
+// bootstrap filter) can collapse. start = "coarse" fits the first policy on
+// points from the filter without bridges instead
+algorithm bridged {
+  particles = 10
+  scheme = strang()
+  bridges = 4
+  twisting = controlled(iterations = 1, start = "coarse")
+}
+
+// the Lie–Trotter scheme (the default), which needs only the flow
+algorithm lie_trotter {
+  particles = 10
+  twisting = controlled(iterations = 1)
+}
+
+cpp {
+const double eps_ = 0.1, gamma_ = 1.5, beta_ = 0.8, sigma_ = 0.3;
+
+arma::mat A(const Parameters &parameters)
+{
+  arma::mat a = {{0.0, -1.0/eps_}, {gamma_, -1.0}};
+  return a;
+}
+
+arma::mat Sigma(const Parameters &parameters)
+{
+  arma::mat s = {{0.0, 0.0}, {0.0, sigma_}};
+  return s;
+}
+
+arma::colvec nonlinear(const arma::colvec &x, const Parameters &parameters)
+{
+  arma::colvec g = {(x(0) - x(0)*x(0)*x(0))/eps_, beta_};
+  return g;
+}
+
+// the flow of dv/dt = (v - v^3)/eps for a time h, its inverse, and log|dflow/dv|
+arma::colvec flow_v(const arma::colvec &v, double h, const Parameters &parameters)
+{
+  double e = exp(-2.0*h/eps_);
+  return v/arma::sqrt(e + v % v*(1.0 - e));
+}
+
+arma::colvec inverse_v(const arma::colvec &v, double h, const Parameters &parameters)
+{
+  double e = exp(-2.0*h/eps_);
+  return arma::sign(v) % arma::sqrt(e*v % v/(1.0 - (1.0 - e)*v % v));
+}
+
+double log_jacobian_v(const arma::colvec &v, double h, const Parameters &parameters)
+{
+  double e = exp(-2.0*h/eps_);
+  return log(e) - 1.5*log(e + v(0)*v(0)*(1.0 - e));
+}
+
+// the flow of du/dt = beta_: a shift
+arma::colvec flow_u(const arma::colvec &u, double h, const Parameters &parameters) { return u + beta_*h; }
+arma::colvec inverse_u(const arma::colvec &u, double h, const Parameters &parameters) { return u - beta_*h; }
+double log_jacobian_u(const arma::colvec &u, double h, const Parameters &parameters) { return 0.0; }
+}

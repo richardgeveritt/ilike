@@ -12,7 +12,7 @@ load_mcmc_diagnostics(results_directory, target = NULL)
 \item{target}{(optional) The stored SMC iteration to read (default: the last one, which for MCMC holds the chains).}
 }
 \value{
-A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), tree_depth, leapfrog_steps, divergent (logical) and accept_stat.
+A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), then the moves' diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical) and accept_stat; for a Bernoulli factory factory_loops).
 }
 \description{
 A \code{nuts} move records, at every stored iteration of each chain, the depth
@@ -24,4 +24,10 @@ large for the curvature of the target there), and the acceptance statistic
 adaptors drive towards their target). Many divergences after warm-up mean
 the chain may miss part of the target; a tree depth often at max_depth
 means the step is too small or the target poorly scaled.
+
+A move with \code{bernoulli_factory} factors, or with
+\code{accept = portkey(...)}, records \code{factory_loops}: the number of
+loops of the Bernoulli factory that made each accept decision (each loop
+flips the factors' coins once). A long tail of loops means the bounds are
+loose; \code{portkey} with \code{beta} below 1 limits it.
 }

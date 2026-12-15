@@ -506,6 +506,12 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
 
     RandomNumberGenerator first_stream(*worker->get_rng());
     first_stream.seed(worker->get_seed());
+    // (MIS-1) a proposal drawing by position (a mixture's labels): its labels
+    // for the generation, from the seed the per-particle path uses, so that
+    // the points are the same; asked once per generation
+    const bool by_position = this->particle_simulator->draws_by_position();
+    if (by_position)
+      this->particle_simulator->prepare_positions(worker->get_seed(), N);
     current_state->drawn_chunk_size = B; // (C2: a replay of this estimate uses the same chunks, hence the same streams)
     std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
 
@@ -562,7 +568,22 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
           w.seed = size_t(local_rng());
           w.rng.seed(w.seed); // (C270: as in SMCMCMCMove::move_rich_in_chunks)
         }
-        if (conditioned_on_parameters == NULL)
+        if (by_position && (conditioned_on_parameters == NULL))
+          this->particle_simulator->simulate_into_at(first + j, local_rng,
+                                                     slots[j],
+                                                     w.factors,
+                                                     &this->proposals_to_transform_for,
+                                                     &this->proposals_to_find_gradient_for,
+                                                     this->sequencer.schedule_parameters);
+        else if (by_position)
+          this->particle_simulator->simulate_into_at(first + j, local_rng,
+                                                     slots[j],
+                                                     w.factors,
+                                                     &this->proposals_to_transform_for,
+                                                     &this->proposals_to_find_gradient_for,
+                                                     *conditioned_on_parameters,
+                                                     this->sequencer.schedule_parameters);
+        else if (conditioned_on_parameters == NULL)
           this->particle_simulator->simulate_into(local_rng,
                                                   slots[j],
                                                   w.factors,
@@ -1097,6 +1118,20 @@ static void draw_given_resampling_variables(Particles &particles, const RandomNu
   RandomNumberGenerator stream(*rng);
   stream.seed(z ^ (z >> 31));
   particles.simulate_resampling_variables(stream);
+}
+
+const IndependentProposalKernel* SMC::get_importance_proposal() const
+{
+  const ParameterParticleSimulator* simulator = dynamic_cast<const ParameterParticleSimulator*>(this->particle_simulator.get());
+  return (simulator != NULL) ? simulator->get_proposal() : NULL;
+}
+
+void SMC::replace_importance_proposal(const IndependentProposalKernel* proposal_in)
+{
+  ParameterParticleSimulator* simulator = dynamic_cast<ParameterParticleSimulator*>(this->particle_simulator.get());
+  if (simulator == NULL)
+    Rcpp::stop("this algorithm does not draw its first generation from an importance proposal (internal error).");
+  simulator->replace_proposal(proposal_in);
 }
 
 void SMC::simulate_proposal(SMCOutput* current_state)

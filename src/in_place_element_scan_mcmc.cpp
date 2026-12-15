@@ -1,5 +1,6 @@
 #include <cmath>
 #include "in_place_element_scan_mcmc.h"
+#include "conjugate_fit.h"
 #include "zero_target.h"
 #include "accept_step.h"
 #include "esjd_adaptor.h"
@@ -441,7 +442,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       replaced.clear();
       const double log_Zy = neighbours(reverse);
       AcceptUniforms uniforms(rng);
-      if (AcceptanceTest::passes(metropolis_acceptance().draw_threshold(uniforms), log_Zx - log_Zy))
+      if (AcceptanceTest::passes(draw_threshold(this->acceptance, uniforms), log_Zx - log_Zy))
         any_accepted = true;
       else
       {
@@ -627,39 +628,24 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         restore();
         return value;
       };
-      double centre = denominator;
-      double h = std::max(1.0, std::abs(old_value))*1e-2;
-      double mean = 0.0, sd = 0.0;
-      bool zero_target = false;
-      for (int pass = 0; pass < 2; ++pass)
-      {
-        double below = target_at(old_value - h), above = target_at(old_value + h);
-        if (zero_everywhere(centre, below, above))
-        {
-          zero_target = true;
-          break;
-        }
-        double A = (above - 2.0*centre + below)/(2.0*h*h);
-        double slope = (above - below)/(2.0*h); // f'(old) = 2 A old + B
-        if (!(A < 0.0) || !std::isfinite(A) || !std::isfinite(slope))
-          Rcpp::stop("gibbs(" + this->variable + "[…]): the log density of " + this->variable + "[" +
-                     std::to_string(row + 1) + (x.n_cols > 1 ? ", " + std::to_string(column + 1) : std::string("")) +
-                     "] given the rest is not a concave quadratic at its current value, so its full conditional is not normal "
-                     "(is every factor reading it normal in it?).");
-        sd = std::sqrt(-1.0/(2.0*A));
-        mean = old_value - slope/(2.0*A);
-        if ((sd < 10.0*h) && (sd > 0.1*h))
-          break;
-        h = sd;
-      }
+      // (the fit is shared with SAEM: conjugate_fit.h)
+      double A = 0.0, slope = 0.0;
+      int fitted = fit_normal_conditional(target_at, old_value, denominator, A, slope);
+      if (fitted == 2)
+        Rcpp::stop("gibbs(" + this->variable + "[…]): the log density of " + this->variable + "[" +
+                   std::to_string(row + 1) + (x.n_cols > 1 ? ", " + std::to_string(column + 1) : std::string("")) +
+                   "] given the rest is not a concave quadratic at its current value, so its full conditional is not normal "
+                   "(is every factor reading it normal in it?).");
       x(row, column) = old_value;
-      if (zero_target)
+      if (fitted == 1)
         continue;
+      double sd = std::sqrt(-1.0/(2.0*A));
+      double mean = old_value - slope/(2.0*A);
       double proposed = rnorm(rng, mean, sd);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
       AcceptUniforms uniforms(rng);
-      double threshold = metropolis_acceptance().draw_threshold(uniforms);
+      double threshold = draw_threshold(this->acceptance, uniforms);
       for (auto &r : replaced)
         if (std::find(move_index->begin(), move_index->end(), r.first) != move_index->end())
           factor_variables->get_output(r.first)->evaluate(particle.parameters);
@@ -697,10 +683,9 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       // on the log or logit scale), a and b by a 2 x 2 solve
       bool beta = (this->step_kind == ElementStep::beta_conditional);
       bool inverse = (this->step_kind == ElementStep::invgamma_conditional);
-      auto phi = [&](double v, double &p1, double &p2) {
-        p1 = std::log(v);
-        p2 = beta ? std::log1p(-v) : (inverse ? 1.0/v : v);
-      };
+      // (the fit is shared with SAEM: conjugate_fit.h)
+      const ConjugateFamily family_kind = beta ? ConjugateFamily::beta : (inverse ? ConjugateFamily::invgamma : ConjugateFamily::gamma);
+      auto phi = [&](double v, double &p1, double &p2) { conjugate_phi(family_kind, v, p1, p2); };
       auto target_at = [&](double v) {
         x(row, column) = v;
         set_new_outputs(move_index, true);
@@ -708,21 +693,9 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         restore();
         return value;
       };
-      bool inside = beta ? ((old_value > 0.0) && (old_value < 1.0)) : (old_value > 0.0);
+      bool inside = conjugate_inside(family_kind, old_value);
       double v[3], f[3];
-      const double h = 0.5;
-      if (beta)
-      {
-        double centre = inside ? std::log(old_value) - std::log1p(-old_value) : 0.0;
-        for (int k = 0; k < 3; ++k)
-          v[k] = 1.0/(1.0 + std::exp(-(centre + double(k - 1)*h)));
-      }
-      else
-      {
-        double centre = inside ? old_value : 1.0;
-        for (int k = 0; k < 3; ++k)
-          v[k] = centre*std::exp(double(k - 1)*h);
-      }
+      conjugate_trial_points(family_kind, old_value, v);
       for (int k = 0; k < 3; ++k)
         f[k] = ((k == 1) && inside) ? denominator : target_at(v[k]);
       if (zero_everywhere(f[0], f[1], f[2]))
@@ -730,13 +703,8 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         x(row, column) = old_value;
         continue;
       }
-      double p[3][2];
-      for (int k = 0; k < 3; ++k)
-        phi(v[k], p[k][0], p[k][1]);
-      double m00 = p[0][0] - p[1][0], m01 = p[0][1] - p[1][1], m10 = p[2][0] - p[1][0], m11 = p[2][1] - p[1][1];
-      double r0 = f[0] - f[1], r1 = f[2] - f[1];
-      double determinant = m00*m11 - m01*m10;
-      double a = (r0*m11 - m01*r1)/determinant, b = (m00*r1 - r0*m10)/determinant;
+      double a, b;
+      conjugate_coefficients(family_kind, v, f, a, b);
       // the conditional's parameters
       double first, second;
       const char* family = beta ? "beta" : (inverse ? "inverse gamma" : "gamma");
@@ -774,7 +742,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
       AcceptUniforms uniforms(rng);
-      double threshold = metropolis_acceptance().draw_threshold(uniforms);
+      double threshold = draw_threshold(this->acceptance, uniforms);
       for (auto &r : replaced)
         if (std::find(move_index->begin(), move_index->end(), r.first) != move_index->end())
           factor_variables->get_output(r.first)->evaluate(particle.parameters);
@@ -824,8 +792,8 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
     x(row, column) = proposed;
     set_new_outputs(new_outputs_index, false);
     AcceptUniforms uniforms(rng);
-    const AcceptanceTest &test = metropolis_acceptance();
-    double threshold = test.draw_threshold(uniforms);
+    const AcceptanceTest &test = this->acceptance;
+    double threshold = draw_threshold(test, uniforms);
 
     // the numerator: the new outputs in the move's index evaluated (the
     // plates already hold their new values)

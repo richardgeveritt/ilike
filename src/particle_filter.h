@@ -4,6 +4,7 @@
 #include "smc.h"
 #include "controlled_runs.h"
 #include "sde_kernel.h"
+#include "finite_state_recursions.h"
 
 namespace ilike
 {
@@ -14,6 +15,7 @@ class IndependentProposalKernel;
 class HMMIndex;
 class VectorIndex;
 class QuadraticPolicy;
+class DataTransform;
 
 class ParticleFilter : public SMC, public ControlledTarget
 {
@@ -142,6 +144,42 @@ public:
   void set_lagged(const std::vector<size_t> &factors, const std::vector<std::string> &states);
   double log_lagged_density(const Particle &next, const Particle &current) const;
   double complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states);
+  // (FS1, dev/algorithms/state-space.md FS) the forward algorithm: the exact
+  // log p(y | theta) of a model whose state takes the values 1..K, summed
+  // over every path. K is the size of a transition categorical(matrix = P),
+  // or states_given (forward(inner, states = K)) for another transition.
+  // filtering, if not NULL, receives p(x_t | y_1..t) for each time.
+  // (FS2) transitions, if not NULL, receives each time's transition matrix
+  // (entry t takes x_{t-1} to x_t; entry 0 is empty); who names the caller
+  double finite_state_log_likelihood(const Parameters &conditioned_on_parameters, size_t states_given,
+                                     std::vector<arma::colvec>* filtering = NULL,
+                                     std::vector<arma::mat>* transitions = NULL,
+                                     const std::string &who = "forward(inner)",
+                                     std::vector<arma::colvec>* log_terms = NULL);
+  // (FS4) the exact gradient of the forward algorithm's log-likelihood in a
+  // parameter, by Fisher's identity: each block's exact gradient (the
+  // state's prior, the measurements, the transition) weighted by the
+  // smoothing and pairwise distributions; refused when a block has none
+  arma::mat finite_state_gradient(const std::string &variable, const Parameters &conditioned_on_parameters,
+                                  size_t states_given, const std::string &who);
+  // (FS7) the exact second derivatives d^2 log p(y) / d variable1 d variable2,
+  // by Louis' identity: E[sum of the blocks' second derivatives] + Cov(the
+  // complete-data scores in the two variables), both under the smoothing law
+  arma::mat finite_state_hessian(const std::string &variable1, const std::string &variable2,
+                                 const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who);
+  // (FS3) filtering, smoothing, pairwise (if asked) distributions, the
+  // Viterbi path and the log-likelihood at these parameters
+  void finite_state_smooth(const Parameters &conditioned_on_parameters, size_t states_given, bool pairwise,
+                           FiniteStateSmoothing &out, const std::string &who);
+  // (FS2) a path x_1..T (values 1..K, one row per time) drawn exactly from
+  // p(x | y, theta) by forward filtering, backward sampling
+  arma::colvec finite_state_draw_path(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters,
+                                      size_t states_given, const std::string &who);
+  // (FS-E1) the transition does not read the previous state (integrate z with
+  // enumeration): its matrix has equal rows, made from K evaluations, not K^2
+  void set_finite_state_independent(bool independent) { this->finite_state_independent = independent; }
+  // the checks finite_state_log_likelihood makes before running (who: for messages)
+  void check_finite_state(const std::string &who) const;
   // (C375, dev/algorithms/conditional-smc.md E (b)) its gradient in a
   // parameter, block by block: the state's prior at the first time, each
   // measurement factor at each time, the transition at each later time. A
@@ -157,6 +195,9 @@ public:
 
   // (C401) the data its measurements read by the time's row (Route B names them)
   void set_series(const std::vector<std::string> &series);
+  void set_whole(const std::vector<std::string> &whole);
+  // (WH6) a stateful data transform for the measurements (takes ownership)
+  void add_transform(DataTransform* transform);
   // (U8, MHAAR-RB for SSM) the terms of the complete-data density at the
   // parameters `at` on a stored run's points: state[t](i) = the measurement
   // factors' log density at point i of time t (with the prior factors' at the
@@ -213,9 +254,16 @@ public:
   size_t controlled_number_of_particles() const { return this->number_of_particles; }
   void controlled_set_number_of_particles(size_t n) { this->set_number_of_particles(n); }
   void controlled_after_iterations();
+  // (FN2) start = coarse: the policy fitted on points from this filter without bridges
+  void controlled_start(QuadraticPolicy &policy, const Parameters* conditioned_on_parameters);
 protected:
+  // (FN2) the records of the points of each generation (a pilot run's
+  // particles, or the coarse start's points); run: for the incremental
+  // weights (NULL when direct)
+  std::vector<ControlledStep> records_of(const std::vector<std::vector<const Particle*>> &generations, const SMCOutput* run, bool direct);
   std::vector<size_t> prior_factors;      // (CS2) the factors evaluated only at the first time (the prior of the state)
   std::vector<size_t> measurement_factors; // (CS2) the factors evaluated at every time
+  bool finite_state_independent = false;    // (FS-E1) the transition does not read the previous state
 
   void correlated_simulate_smc(SMCOutput* current_state, const Parameters &conditioned_on_parameters);
   void correlated_resample(SMCOutput* current_state);

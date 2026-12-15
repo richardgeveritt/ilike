@@ -38,6 +38,8 @@ public:
   void set_active_measurement_factor(int factor) { this->active_measurement_factor = factor; }
   const std::vector<size_t>& active_measurement_factors() const;
   bool supports_compact_members() const; // (C279)
+  bool measurement_maximum_known() const; // (QM-6)
+  double log_measurement_maximum(const Parameters &parameters) const;
   std::vector<size_t> active_measurement_factor_indices() const { return this->active_measurement_factors(); }
   arma::colvec compact_measurement_state(size_t j, const Parameters &parameters);
   arma::colvec compact_noise(size_t j);

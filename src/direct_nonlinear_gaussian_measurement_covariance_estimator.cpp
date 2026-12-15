@@ -184,6 +184,13 @@ void DirectNonLinearGaussianMeasurementCovarianceEstimator::setup_measurement_va
   
 }
 
+arma::mat DirectNonLinearGaussianMeasurementCovarianceEstimator::noise_covariance_at(size_t i, const Parameters &parameters) const
+{
+  if (this->set_using_parameters && (i < this->measurement_noise_functions.size()))
+    return this->measurement_noise_functions[i](parameters);
+  return DirectGaussianMeasurementCovarianceEstimator::noise_covariance_at(i, parameters);
+}
+
 void DirectNonLinearGaussianMeasurementCovarianceEstimator::set_parameters(const Parameters &conditioned_on_parameters_in)
 {
   if (this->set_using_parameters)

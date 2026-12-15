@@ -57,7 +57,7 @@ test_that("chunked IS gives the right evidence and posterior for chunk sizes tha
   {
     z = ilike::IS(recipe, results_name = "chunk_sizes", number_of_importance_points = 2000,
                   seed = 2, grain_size = grain_size)
-    expect_equal(z, dnorm(1, 1, sqrt(2), log = TRUE), tolerance = 0.05)
+    expect_equal(as.numeric(z), dnorm(1, 1, sqrt(2), log = TRUE), tolerance = 0.05)
     moments = weighted_moments(ilike::load_smc_output("chunk_sizes"))
     expect_equal(unname(moments["mean"]), 1, tolerance = 0.1)
     expect_equal(unname(moments["var"]), 0.5, tolerance = 0.1)
@@ -254,7 +254,7 @@ test_that("waste-free SMC targets the posterior and gives the evidence, the same
   recipe = compile_old(c(system.file("extdata", "test_gaussian_posterior.ilike", package = "ilike"), algorithm))
   z = ilike::SMC_with_MCMC(recipe, results_name = "wf_s", number_of_particles = 2000, waste_free_chains = 200,
                            smc_iterations_to_store = 100, seed = 2, grain_size = 16)
-  expect_equal(z, dnorm(1, 1, sqrt(2), log = TRUE), tolerance = 0.02)
+  expect_equal(as.numeric(z), dnorm(1, 1, sqrt(2), log = TRUE), tolerance = 0.02)
   o = ilike::load_smc_output("wf_s")
   final = o[o$Target == max(o$Target), ]
   expect_equal(nrow(final), 2000)

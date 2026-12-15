@@ -1,0 +1,131 @@
+#ifndef SCORINGRULEDENSITYESTIMATOR_H
+#define SCORINGRULEDENSITYESTIMATOR_H
+
+#include <RcppArmadillo.h>
+#include <functional>
+using namespace Rcpp;
+
+#include "density_estimator.h"
+
+namespace ilike
+{
+
+// (GB1, dev/algorithms/generalised-bayes.md GB-1, GB-8) A scoring rule (or a
+// discrepancy) between the simulations x_1:m of a model at theta and the
+// observations y_1:n, used by DensityLikelihoodEstimator in place of a
+// density: its "log density at the data" is -rate * loss, so the factor is
+// exp(-w * loss), a generalised (Gibbs) posterior's factor. The observations
+// are the rows of the data variables (columns joined across variables); each
+// simulation is one observation (its variables flattened, as many elements as
+// an observation's row).
+//   energy_score: loss = sum_i [2/m sum_j |x_j - y_i|^beta
+//                               - 1/(m(m-1)) sum_{j != k} |x_j - x_k|^beta]
+//   kernel_score: loss = sum_i [1/(m(m-1)) sum_{j != k} k(x_j, x_k)
+//                               - 2/m sum_j k(x_j, y_i)]
+//   mmd:          loss = n * MMD^2(x_1:m, y_1:n) (U- or V-statistic), which is
+//                 the kernel score's plus a constant (for the U-statistic), so
+//                 rate = 1 means the same in both
+// with the Gaussian kernel k(a, b) = exp(-|a - b|^2 / (2 bandwidth^2)). The
+// energy and kernel scores' estimates (and the U-statistic MMD^2) are
+// unbiased for the score; exp(-rate * estimate) is not unbiased for
+// exp(-rate * score), so pseudo-marginal methods target an approximation that
+// improves as m grows (as for synthetic likelihood).
+enum class ScoringRuleKind { energy = 0, kernel = 1, mmd = 2 };
+
+// (GB3) a reparameterised simulator's Jacobian: d x / d variable (rows the
+// observation's elements, columns the variable's elements) at the noise u,
+// for x = h(theta, u); generated from the user's templated h by forward-mode
+// automatic differentiation
+typedef arma::mat (*GeneratorJacobianPtr)(const std::string &variable, const Parameters &parameters, const arma::colvec &u);
+
+class ScoringRuleDensityEstimator : public DensityEstimator
+{
+
+public:
+
+  ScoringRuleDensityEstimator();
+  ScoringRuleDensityEstimator(const std::vector<std::string> &variables_in,
+                              ScoringRuleKind kind_in,
+                              double beta_in,
+                              double bandwidth_in,
+                              bool v_statistic_in,
+                              double rate_in);
+  virtual ~ScoringRuleDensityEstimator();
+
+  ScoringRuleDensityEstimator(const ScoringRuleDensityEstimator &another);
+  void operator=(const ScoringRuleDensityEstimator &another);
+  DensityEstimator* duplicate() const;
+
+  DensityEstimatorOutput* initialise();
+
+  // the bandwidth by the median heuristic (when none was given) and the MMD's
+  // observation term, from the observations
+  void prepare(const Parameters &data);
+
+  // the observations as rows (n x d)
+  arma::mat observation_rows(const Parameters &data) const;
+  // the loss times the rate, for simulations x (m x d) and observations y (n x d)
+  double rated_loss(const arma::mat &x, const arma::mat &y) const;
+  // (GB2b) the loss (without the rate) of weighted simulations: the
+  // simulations x_a with weights v_a (summing to 1) stand for the mixture
+  // sum_a v_a delta_{x_a}, and the pairwise terms are the weighted
+  // U-statistic sum_{a != b} v_a v_b f(x_a, x_b) / (1 - sum_a v_a^2) (the
+  // V-statistic, for mmd with statistic = v, includes a = b); empty weights:
+  // equal weights, as loss_of
+  double loss_of(const arma::mat &x, const arma::colvec &weights, const arma::mat &y) const;
+  double get_rate() const { return this->rate; }
+
+  // (GB3) the gradient of -rate * loss with respect to variable, for
+  // simulations x (m x d) made from the noise rows (m x q) at parameters, by
+  // the chain rule through the generator's Jacobian
+  void set_generator_jacobian(GeneratorJacobianPtr jacobian_in) { this->generator_jacobian = jacobian_in; }
+  bool has_gradient() const { return this->generator_jacobian != NULL; }
+  arma::mat gradient_of_log(const std::string &variable, const Parameters &parameters,
+                            const arma::mat &x, const arma::mat &noise, const arma::mat &y) const;
+  // d loss / d x_a for each simulation a (m x d), equal weights
+  arma::mat loss_gradient_in_simulations(const arma::mat &x, const arma::mat &y) const;
+
+  // (GB4) prequential: each simulation is a forecast of every row from
+  // `from` (numbered from 1) to the last, stacked as rows (flattened, column
+  // by column); the loss is the sum over rows t of the score of row t's
+  // forecasts at row t, of which the first k count fully and row k + 1 with
+  // the share r (data tempering); k beyond the terms: all of them
+  void set_prequential(size_t from_in) { this->prequential_from = from_in; }
+  // (GB5) pro(…): the simulations are `copies` blocks of equal size, one per
+  // copy (in order), and the pairwise term is the mixture's, estimated
+  // without bias: within-copy pairs averaged over M(M - 1), between-copy
+  // pairs over M^2, each weighted 1/copies^2 (one copy: the usual U-statistic)
+  void set_copies(size_t copies_in) { this->copies = (copies_in > 0) ? copies_in : 1; }
+  bool is_prequential() const { return this->prequential_from > 0; }
+  size_t number_of_terms(const Parameters &data) const { return this->observation_rows(data).n_rows; }
+  double prequential_rated_loss(const arma::mat &x, const arma::mat &y, size_t k, double r) const;
+  // (GB4) term t's rated loss alone (t from 0)
+  double prequential_term(const arma::mat &x, const arma::mat &y, arma::uword t) const;
+
+  // the pairwise term's mean, 1/(m(m-1)) sum_{j != k} f(x_j, x_k), or its
+  // stratified form over copies (GB5)
+  double pair_mean(const arma::mat &x, const std::function<double(const arma::rowvec &, const arma::rowvec &)> &f) const;
+
+  ScoringRuleKind get_kind() const { return this->kind; }
+  double get_bandwidth() const { return this->bandwidth; }
+
+protected:
+
+  void make_copy(const ScoringRuleDensityEstimator &another);
+
+  ScoringRuleKind kind;
+  double beta;
+  double bandwidth;          // <= 0: not yet set (median heuristic in prepare)
+  bool v_statistic;
+  double rate;
+  double observation_term;   // (mmd) the y-y average, fixed by the data
+  bool prepared;
+  GeneratorJacobianPtr generator_jacobian = NULL; // (GB3)
+  size_t prequential_from = 0;                     // (GB4) 0: not prequential
+  size_t copies = 1;                               // (GB5)
+
+};
+
+}
+
+#endif

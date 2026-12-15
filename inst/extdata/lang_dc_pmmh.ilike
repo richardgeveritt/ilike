@@ -1,0 +1,29 @@
+// Divide-and-conquer SMC as the likelihood estimator of pseudo-marginal MCMC:
+// the group means mu[j] are integrated out by a tree with one leaf per group
+// (each leaf's SMC uses only its group's data, given mu0 and tau), and the
+// chain moves the overall mean mu0 and the group-level sd tau. The estimate
+// of p(y | mu0, tau) is unbiased, so the chain's target is the exact
+// posterior (by a grid: tau mean 1.400, sd 0.511; mu0 mean -2.450, sd 0.766).
+// tree = automatic gives the same tree here (the mu[j] are independent given
+// mu0 and tau, so the root holds nothing and joins the leaves). tau moves on
+// the log scale (transform = auto), so it is never proposed outside its support.
+
+data {
+  y = [-2.68, -0.42, -1.12, -1.79, -2.75, -4.12, -3.64, -4.83, -3.55, -4.44,
+       -3.12, -3.36, -2.25, -3.73, -3.79, -1.28, -0.61, -1.04, -0.24, -0.52]
+  group = [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4]
+}
+
+model {
+  tau ~ gamma(2, 2)
+  mu0 ~ norm(0, 10)
+  integrate mu with smc(particles = 200, tree = node(nodes(mu)), sequence = annealing(power, [0, 1]))
+  for (j in 1:4) mu[j] ~ norm(mu0, tau)
+  for (i in 1:20) y[i] ~ norm(mu[group[i]], 1)
+}
+
+algorithm pmmh {
+  move m1 = metropolis(norm_rw(tau, 0.6), transform = auto)
+  move m2 = metropolis(norm_rw(mu0, 0.6))
+  termination = iterations(6000)
+}

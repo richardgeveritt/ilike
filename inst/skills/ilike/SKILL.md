@@ -91,9 +91,45 @@ compile and see.
   (or, for a spiked likelihood where annealing fails, nested sampling: `sequence = nested_sampling(l)`,
   `target = ess(0.37)`, `termination = remaining(1e-4)`, random-walk moves; `nested_sampling_weights()` gives
   the weighted posterior sample, `lang_nested_sampling.ilike`; `estimator = path` picks path sampling, the
-  same names as IENKI's);
+  same names as IENKI's; a hierarchical model by divide-and-conquer SMC: `tree = node(mu0, nodes(mu))` in the
+  `smc` section, every element of every variable in exactly one node, each node annealing its own terms in
+  with the moves on its subtree's variables, run by `SMC()` with `weighting = invariant`; a node's settings
+  `prior = norm(0, 10)` (numbers; not at the root), `proposal = norm(sum(j in 1:4, mu[j]) / 4, 0.5)` (may read
+  the children's variables), `moves = [m1]`, `particles = n`, `schedule = [0, …, 1]`, `mixture = k` (the merge weighs k·N tuples at the schedule's first point after 0 and keeps N), `weighting = backward |
+  marginal` with `kernel = k` (`move k = metropolis_hastings(langevin(mu0, 1, 0.3))`, on the node's subtree only;
+  a section-level weighting or kernel is refused with a tree), and `node g = nodes(…)`
+  used by name; `tree = automatic` builds the tree from the model statements (top-level parameters at the root,
+  a subtree per group) and `dc_tree(recipe, algorithm)` shows a section's tree without running it; `parallel = TRUE`
+  runs sibling nodes at the same time (same results); `integrate u with smc(…, tree = node(nodes(u)))` (or
+  `tree = automatic`) makes the tree the unbiased estimate of p(y | θ) for pseudo-marginal MCMC on θ
+  (`lang_dc_pmmh.ilike`; move a positive θ with `transform = auto`); the result's
+  attribute `nodes` has each node's log evidence, `lang_dc_smc.ilike`);
   parameters of a state-space model: PMMH, `pf(inner, correlated = crank_nicolson(sd = 0.2))`
-  (`lang_algorithmic_pf.ilike`), states by `KF` (linear-Gaussian) or `PF`; a better filter:
+  (`lang_algorithmic_pf.ilike`), states by `KF` (linear-Gaussian) or `PF`; a state taking the values 1..K (a hidden
+  Markov model): `x ~ categorical(p0)`, `transition x = categorical(matrix = P)` (row i: the next value's distribution
+  from i, rows summing to 1; numbers, an expression of the parameters or `cpp::P`), and `factor lik = forward(inner)`,
+  the exact likelihood by the forward algorithm (O(T K^2); `lang_finite_state.ilike`); its gradient in θ is exact (Fisher's identity) when every term has one: P as
+  numbers/an expression, measurements as templates with `gradient = autodiff`, state read by `int(value_of(parameters["x"][0]))`;
+  its maximum likelihood estimate: `move a = lbfgs(θ, factors = [lik])` run with `maximise()` (no Baum–Welch, no Hessian yet);
+  exact paths of such a state: `forward(inner, path = x)` with `move s = sample_path(x)` (θ moves on the summed-out
+  likelihood, `lang_finite_state_paths.ilike`), or `ssm(inner, path = x)` with `move f = ffbs(x)` (an exact Gibbs
+  draw of the whole path; prefer it to `conditional_smc` for a finite state);
+  or with no inner file, as statements `x[1] ~ categorical(p0)`, `for (t in 2:T) x[t] ~ categorical(P[x[t - 1], ])`,
+  `y[t] ~ …(x[t])` and `integrate x with forward` (K from p0, known when compiling; P data or a node written by rows, `P[k, ] <- …`; exact gradients;
+  `lang_finite_state_statements.ilike`),
+  or `ffbs(x)` on the same statements without `integrate`;
+  independent discrete variables (a mixture's allocations): one statement `for (i in 1:n) z[i] ~ categorical(q)` and
+  `integrate z with enumeration` sum each z[i] out exactly (gradients too; `sample_path(z)` draws them;
+  `forward_backward()` gives p(z_i = k | y); `lang_mixture_enumeration.ilike`);
+  `forward_backward(recipe, parameters = list(…))` gives the exact filtering/smoothing probabilities (T x K), the
+  Viterbi path and the log-likelihood (`pairwise = TRUE` for p(x_t, x_{t+1} | y)); `forward_backward(recipe,
+  results_directory = …, burn_in = …)` averages the smoothing over an MCMC run's points (no drawn paths needed);
+  with Gaussian measurements, faster
+  but approximate: ensemble MCMC, `enkf(inner, ensemble_members = 20, shifter = "stochastic",
+  estimator = "unbiased_gaussian", correlated = crank_nicolson(sd = 0.2))` (`lang_algorithmic_enkf.ilike`;
+  unbiased_gaussian needs more members than the measurement's size plus 3; with the default estimator,
+  a measurement covariance written as numbers or an expression, not `cpp::f`, lets MCMC stop the filter
+  early for proposals it will reject); a better filter:
   `transition_proposal = density(…)` and the auxiliary particle filter's `lookahead = predictive_mean()` (Gaussian transitions) or `lookahead = cpp::f`
   (log of an approximation to p(y_{t+1} | x_t), a measurement's arguments, given the *next* time's data;
   unbiased for any f; not with `correlated`, SMC² or particle Gibbs; `lang_ssm_apf.ilike`); much better still, for
@@ -102,6 +138,8 @@ compile and see.
   estimate returned (still unbiased; no transition_proposal or lookahead with it; `lang_ssm_csmc.ilike`); in PMMH
   (`pf(inner)`), `controlled(…, warm_start = "fixed")` fits once at the first value and keeps the policy (exact, cheap;
   "previous" refits from the last policy: not exact); the bootstrap filter is often as good unless it needs many particles;
+  a state of d variables needs at least d(d+1)/2 + d + 1 particles for the fit (fewer: untwisted, with a warning), or
+  `controlled(…, diagonal = true)` with 2d + 1 (approximate, much cheaper in high dimension);
   a state following an SDE: `x ~ sde(linear = A, nonlinear = cpp::gamma, diffusion = Sigma, flow = cpp::flow)` beside
   `x ~ norm(…)` (γ: `arma::colvec f(const arma::colvec &x, const Parameters&)`; flow and inverse_flow add `double h`),
   the step h = time_step/predictions_per_update, `scheme = lie_trotter()` (default; RK4 flow without `flow`),
@@ -109,7 +147,12 @@ compile and see.
   makes each of B steps per observation interval a filter generation (measurements only at observation times), so
   `twisting = controlled(…)` fits a policy at every step (no lookahead with bridges; `lang_ssm_sde.ilike`); exact
   observations: `[y, u] ~ sde(…)` with y a data name (u latent; no prior on y, no measurement factor; `y ~ sde(…)` observes
-  all; with `twisting = controlled(…)` (one latent variable), not with strang or lookahead; `lang_ssm_sde_exact.ilike`); a simulator:
+  all; with `twisting = controlled(…)` (one latent variable), not with lookahead; `lang_ssm_sde_exact.ilike`); `strang()` with
+  exact observations needs a nonlinear part acting on each variable separately, with `flow = [cpp::f_y, cpp::f_u]`,
+  `inverse_flow = […]`, `log_jacobian = […]` one per variable in the state's order (twisting with strang works, the
+  policy in w = flow^{-1}(x'); `lang_ssm_sde_fhn.ilike`, FitzHugh–Nagumo); with bridges and noise on the latent
+  variable only, the first pilot run (psi = 1) can collapse: `controlled(…, start = "coarse")` fits the first policy on
+  points from the filter without bridges (needs bridges; particle filters only); a simulator:
   ABC-SMC, `sequence = parameter(epsilon, [Inf, e])` (`lang_abc_smc.ilike`); Ising/Potts:
   `exchange(…)`; discrete: `gibbs(…)`; many observations: SGLD with control variates
   (`lang_sgld.ilike`; with momentum: `unadjusted(adaptive_langevin(…, subsample = m))`, which learns the friction, or
@@ -117,6 +160,90 @@ compile and see.
   minibatches and zeroth-order gradients also work on a transformed scale, `unadjusted(langevin(s, 1, h, subsample = m),
   transform = [log(s)])`, with the built-in transforms); latent Gaussian field: `integrate x with laplace()` and `INLA`.
   ilike has no parallel tempering.
+- Several importance proposals (multiple importance sampling): `proposal = mixture([norm(theta, -4, 1),
+  norm(theta, 4, 1)])` or `mixture(k in 1:K, mvnorm(theta, centres[k, ], S))` (K known when compiling),
+  with `weights`, `allocation = systematic` (default; or `stratified`, `residual`, `multinomial`),
+  `heuristic = balance` (default, the deterministic-mixture weight; or `power(2)`, `maximum`, `none`) and
+  `label = name` (default `component`, a variable written with the points; not a model variable's name), and
+  `groups = P` or `[g1, …]` (partial balance heuristic: each point weighted over its own group, cost/P; each
+  group must cover the target; more variance). All-Gaussian components are evaluated together (fast); for a
+  grid of centres pass a matrix constant at compile time (`lang_mis_grid.ilike`).
+  Components are built-in proposals of the same variables. `IS()` then returns attributes `components`
+  and `relative_variance`; `IS("file.ilike", proposal = "mixture(…)")` replaces the section's proposal
+  (files only, not a compiled recipe); `SMC_with_MCMC()` likewise draws its first generation from it, and
+  `sequence = annealing(…)` then starts the path at the mixture (balance heuristic only; result attribute
+  `components`). Naming the label (`label = component`) with annealing instead anneals each particle from
+  its own component, the label fixed (Medina-Aguayo and Everitt's balance-heuristic SMC; any heuristic;
+  gradient-based moves allowed, as on the path from the mixture; `move g = gibbs(component, values = [1, …, J])`
+  moves the label); `resampling = ess(0)` with a fixed schedule is its AIS version, e.g. on an adaptive run's
+  schedule: `SMC_with_MCMC(…, record_schedule = TRUE)` gives attribute `schedule`, then `annealing(power, betas)`
+  with `betas` in `model_parameter_list` (`lang_mis.ilike`).
+  Population Monte Carlo: `SMC_marginal()` with `kernel = norm_rw(…)` and `sequence = repeat(T)` (T generations
+  at the target, deterministic-mixture weights; returns the average of the generations' estimates, attribute
+  `iterations`; a `proposal = …` is allowed for the first generation). Adaptive IS: `IS()` with `iterations = T`
+  and `adapt = means` (APIS: a Gaussian mixture's means move; average of the runs; attribute `component_means`)
+  or `adapt = amis` (a fitted Gaussian each run, all points reweighted; consistent; attribute `weighted_sample`);
+  proposals Gaussian of one variable or a balance mixture of them. LAIS: MCMC chains' states as centres,
+  `mixture_centres(load_mcmc_output(dir), "theta", burn_in, thin)`, given to `compile(…, model_parameter_list =
+  list(centres = …, K = …))` for `mixture(k in 1:K, mvnorm(theta, centres[k, ], S))` (`lang_mis_grid.ilike`).
+- The variance of an evidence estimate from one run: `IS()`, `SMC_with_MCMC()` and `PF()` return the
+  attribute `relative_variance` (var(Zhat)/Z^2, Lee and Whiteley) and `distinct_ancestors`. It needs
+  `resampling_scheme = multinomial` in the algorithm section (a filter's: the inner file's); with the
+  default, stratified, it is `NA` (other schemes make it far too small). `resampling = ess(p)` is fine
+  (attribute `variance_note` says it is outside the paper's theory). `distinct_ancestors = 1` means it is
+  uninformative (exactly 1): use more particles. Compare results with `as.numeric()`.
+- `accept = barker` on a move (`metropolis(q, accept = barker)`) accepts with probability
+  r/(1 + r), Barker's rule, instead of min(1, r). It never beats the default when the target
+  can be evaluated; it is for likelihoods that can only be simulated as coin flips. It is not
+  the `barker(…)` proposal. Random-walk adaptors then target 0.158 by default. Not with
+  `delayed_rejection`, `hmc(…, chances > 0)`, `bouncy`, or moves with no accept step.
+  A likelihood known only as coin flips: `factor f = bernoulli_factory(flip = cpp::f,
+  log_bound = cpp::b, bound = upper)`, with `bool f(RandomNumberGenerator &rng, const Parameters
+  &parameters, const Data &data)` heads with probability L/b (`bound = lower`: b <= L, heads with
+  probability b/L) and `double b(const Parameters&, const Data&)` the log bound. Its moves need
+  `accept = barker` or `accept = portkey(beta = 0.99)` (portkey bounds the factory's loops),
+  must be metropolis, metropolis_hastings or independent_mh without gradients, and run with `MCMC()`
+  only; `load_mcmc_diagnostics()` gives `factory_loops` (`lang_bernoulli_factory.ilike`).
+  An ABC likelihood is such a coin: `factor f = bernoulli_factory(sbi(euclidean_uniform_abc(
+  number_of_points = 1, tolerance_variable = epsilon, tolerance = 0.5), simulate = …, data = …,
+  summaries = …))` (also `lp_uniform_abc`, `gaussian_abc`; fixed tolerance) gives the ABC
+  posterior with no simulations kept in the state (`lang_abc_coin.ilike`).
+- Generalised (Gibbs) posteriors, exp(-w * loss) in place of the likelihood: a loss in
+  statements wraps each term, `for (i in 1:n) factor g += loss(abs(y[i] - theta))`, with
+  the learning rate on its own line, `rate g = 2` (default 1; every term of g must be `loss(…)`);
+  a loss function: `factor g = loss(cpp::f, gradient = …, rate = 2)` (f returns the loss,
+  smaller is better); a power posterior: `factor lik = density(log = cpp::ll, rate = 0.5)`.
+  `rate` multiplies the loss summed over the observations. Not on priors, nor (yet) on `~`
+  likelihoods. Scoring-rule posteriors for a simulator: `factor s = sbi(energy_score(200),
+  simulate = cpp::sim, data = y, rate = 1)` (or `kernel_score(number_of_points, bandwidth)`,
+  `mmd(number_of_points, bandwidth, statistic = u | v)`; bandwidth defaults to the median distance between
+  observations); unlike `sl`/ABC, each simulation is ONE observation (a row of the data), and
+  the observations are the data's rows. Pseudo-marginal runs target an approximation that
+  improves as number_of_points grows (`lang_energy_score.ilike`, `lang_gibbs_loss.ilike`).
+  Gradients of a scoring rule (Langevin, SGLD): write the simulator as a generator,
+  `sbi(energy_score(200), generator = cpp::h, noise = cpp::draw_u, data = y)` with
+  `template <class T> std::vector<T> h(const ParametersT<T> &parameters, const arma::colvec &u)`
+  (one observation) and `arma::colvec draw_u(RandomNumberGenerator &rng)` (`lang_energy_score_gradient.ilike`);
+  otherwise `gradient = zeroth_order(mu = 0.1, directions = coordinates)` on the move.
+  Prequential (time series): `sbi(energy_score(50), forecast = cpp::f, data = y, from = 2)` with
+  `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)` drawing
+  row t (from 1) from the rows before it; SMC over the data needs `order = given`:
+  `sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [s], order = given)` (`lang_prequential.ilike`).
+  Predictively oriented (PrO) posteriors: `factor f = pro(y, copies = 4, rate = w)` wrapping a likelihood
+  written as statements (log score) or an sbi scoring rule; every parameter must be a scalar with a
+  statement prior (`mu ~ norm(0, 3)`, nothing in a parameters section): it becomes `copies` elements
+  (give initial values of that length; pool them for the PrO sample); paper's lambda_n is
+  rate = copies * lambda_n / n (`lang_pro.ilike`).
+  Choosing w: `calibrate_rate(recipe, "g", method = "reference", reference = "lik")` (match a
+  likelihood's scale), `method = "unit_information", observations = n` (Bissiri et al.) or
+  `method = "information"` (Lyddon et al.; a loss not written as statements needs
+  `data = list(y = y)`, a scoring rule `step = 0.05`) or `method = "coverage", data = …,
+  algorithm = "smc", rates = c(…)` (Syring & Martin: credible sets with frequentist coverage,
+  one SMC run per bootstrap resample; the section anneals the loss alone); the
+  factor is named as in the model; `current_rate` is the rate it was compiled with. By held-out
+  predictions: `tune_rate(recipe, "g", rates = c(0.25, 1, 4), test = list(y = …), train = list(y = …),
+  algorithm = "smc")` (the section anneals g alone: `annealing(power, [0, 1], factors = [g])`;
+  `score = "log"` for a power posterior; `repeats = 2` gives score_sd: compare rates by more than it).
 - MCMC needs at least one `move` and a `termination` in its algorithm section;
   `MCMC` also needs `initial_values` unless the prior can be simulated from.
 - To find a mode or a maximum likelihood, use an optimiser move, which is a
@@ -133,6 +260,21 @@ compile and see.
   `adapt = control_variate(centre = start)`.
   `adapt = precondition(until = iterations(n))` learns a diagonal mass for langevin and
   adaptive_langevin (then give a step of about 0.5; `dense = true` for a full mass); `adapt = [a, b]` combines adaptors.
+  With latent variables (a mixture's allocations, random effects), SAEM: moves on the latent
+  variables plus `move t = saem([mu, p], iterations = 200, burnin = 40)` and `particles = 20`,
+  run with `maximise(r, algorithm = …, initial_values = list(list(mu = …, p = …)))` (one start).
+  Each variable's full conditional must be normal, gamma, inverse gamma or beta (as for
+  `gibbs`); no `sequence` or `target` in that section; the moves must not change saem's variables.
+  It is local, as EM is: try several starts.
+  `move t = pgd(theta, iterations = K)` instead takes gradient steps (any continuous theta with
+  gradients; preconditioned by the complete-data information by default, so rate = 1 is EM-sized;
+  `precondition = none, rate = h` is particle gradient descent, `noise = true` IPLA). No transform:
+  use saem for bounded parameters. Both give `standard_errors` (and `hessian`) from Louis' identity,
+  over `information = 10` extra generations at the average (0 for none), and take
+  `stop = converged(score = 1, window = 20)` to end the steps early (iterations is then a cap).
+  For several local maxima: `pgd(theta, iterations = 200, decay = 0.3, weights = ratio)` with
+  `sequence = annealing(power, [0, 1])` and `target = cess(0.9)` in the same section reweights the
+  particles as theta moves and anneals the likelihood alongside (see `lang_pgd_ratio.ilike`); not with `noise`.
   A zero of a (possibly noisy) C++ function h: `move m = robbins_monro(theta, h = cpp::h,
   rate = a, decay = 0.602)` run with `find_root()`; to minimise f, maximise -f written as a factor.
   `factors = [likelihood names]` leaves the prior out (maximum likelihood);
@@ -186,10 +328,43 @@ compile and see.
   (`periodogram(y)` and `fourier_frequencies(n)` in R) and give the density
   f at those frequencies on (-pi, pi] (integral = variance): `S ~ whittle(f)`,
   or `whittle(f, w)` to multiply the log-likelihood by w. f is a vector
-  expression (+, -, *, division by a number; has gradients) or a C++ node
-  `f <- cpp::spec(phi, s2, w)` returning the vector (no gradient); a node
-  written element by element in a loop cannot be read whole.
+  expression (+, -, *, division by a number; has gradients), a node written
+  element by element `for (k in 1:K) f[k] <- …` with K a number or constant
+  (read whole; has gradients), or a C++ node `f <- cpp::spec(phi, s2, w)`
+  returning the vector (no gradient).
   The series form has gradients; no form has second derivatives (`lang_whittle_ar.ilike`).
+- A linear SDE dx = A x dt + Sigma dW observed every dt as y = H x + N(0, R):
+  `y ~ whittle(sde_spectrum(linear = A, diffusion = Sigma, observe = H, noise = R,
+  time_step = dt))` (exact sampled spectrum; zero likelihood if A is not stable;
+  exact gradients). Several series: Y a matrix (one row per time, one column
+  per series), observe = H with one row per series, noise a number, one
+  variance per series or a covariance matrix, mean one per series; for a nonlinear SDE near a stable equilibrium, A is
+  the drift's Jacobian there (`lang_whittle_sde.ilike`; with the equilibrium as a
+  parameter: `lang_whittle_fitzhugh_nagumo.ilike`). The series forms ignore the
+  mean unless given: `y ~ whittle(spectrum, mean = mu)` keeps the zero frequency. Check the
+  approximation in R with `whittle_diagnostic(sde_spectrum(A, Sigma, H, R, dt), n)`
+  (also `ar_spectrum`, `arma_spectrum`: R functions of the frequency).
+- A time-varying spectrum, tracked by a particle filter: the state gives the
+  spectrum, and the measurement is `factor obs = local_whittle(data = y,
+  spectrum = ar_spectrum(…) | arma_spectrum(…) | lorentzian(a, mu, v, c) | cpp::f,
+  estimate = recursive(forgetting = 0.97, lag_window = 0.97) | short_time(window = L),
+  frequencies = 64, hop = 1, weight = 0.5)` with `time = ssm(…)`; y is the whole
+  signal (not one row per time). Filter time i uses the estimate after sample
+  (i + 1) hop (recursive, updated as the filter advances, so hop = 1 on a long
+  signal is fine), so last_index is at most n/hop - 1; a C++ spectrum is
+  `arma::colvec f(const arma::colvec &omega, const Parameters &parameters)`
+  (`lang_local_whittle_chirp.ilike`). Several series: data = Y (one row per
+  sample, one column per series), recursive or short_time estimate, spectrum =
+  sde_spectrum(…) with observe of one row per series or a C++ function returning
+  `arma::cx_cube` (p x p x M); time_frequency() with a spectrum function returning
+  the p x p x K array (R's sde_spectrum with several rows of observe) gives Row,
+  Column, Mean (real part) and Imaginary per time and frequency. The posterior time-frequency picture:
+  `time_frequency(results_name, function(p) lorentzian(0.8, p$theta[1], 0.01, 0.04))`
+  (R spectra `ar_spectrum`, `arma_spectrum`, `sde_spectrum`, `lorentzian`; store every
+  time with `PF(…, smc_iterations_to_store = T)`). A parameter kept positive or in
+  a range: `transition a = norm_rw(a, 0.05, lower = 0, upper = …)` (truncated
+  random walk; bootstrap filter and PMMH/SMC², not predictive_mean() or twisting),
+  or a Gaussian random walk on log a.
 - Inference functions write their results to files (in `results_path`,
   folder `results_name`) and return nothing useful; load results with the
   `load_*_output()` functions.

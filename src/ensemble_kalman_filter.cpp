@@ -180,6 +180,7 @@ void EnsembleKalmanFilter::make_copy(const EnsembleKalmanFilter &another)
   this->exchange_below = another.exchange_below;
   this->exchange_multiply = another.exchange_multiply;
   this->exchange_max = another.exchange_max;
+  this->unbiased_density = another.unbiased_density;
   this->followed_steps = another.followed_steps; // (the same counter: shared)
   this->lag = another.lag;
 
@@ -650,6 +651,21 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
     
     current_state->start_time = std::chrono::high_resolution_clock::now();
 
+    // (QM-6) stop when the estimate cannot reach the threshold: the log
+    // estimate so far plus the bounds of the steps not yet assimilated (the
+    // output is not a finished estimate: its proposal is rejected)
+    if (this->threshold_active)
+    {
+      size_t done = this->current_index - this->first_index + 1;
+      double remaining = (done < this->stop_remaining.size()) ? this->stop_remaining[done] : 0.0;
+      if (current_state->log_likelihood + remaining < this->stop_threshold)
+      {
+        this->threshold_stopped = true;
+        current_state->terminate();
+        break;
+      }
+    }
+
     // check termination, using sequencer
     if (this->check_termination())
     {
@@ -794,6 +810,78 @@ double EnsembleKalmanFilter::follow_increment(EnsembleKalmanOutput* current_stat
 // repeated) the members are shifted for the later factors' passes and then
 // put back: their packed positions restored and unpacked, and the predicted
 // measurements recomputed from them (the same numbers).
+// (dev/algorithms/kalman.md QM-5) the log density of the current
+// observation given the past: the plug-in N(y; mean, covariance) of the
+// (QM-6, the ensemble MCMC paper's early rejection) the log estimate is the
+// sum over the steps of each step's log density N(y_t; m_t, C_t + R_t), and
+// each is at most -log det(2 pi R_t)/2 whatever the ensemble. So after step t
+// the final log estimate is at most the log estimate so far plus the bounds
+// of the later steps: once that is below the threshold the proposal must be
+// rejected, and the rest of the run is not needed. Only where every factor's
+// R reads parameters only (it can then be found before the run), and not for
+// the unbiased estimate (Ghurye & Olkin's estimate has no such bound) nor a
+// filter that follows a caller's tempering.
+bool EnsembleKalmanFilter::defers_simulation() const
+{
+  return !this->follows_caller_target && this->sequencer_limit_is_fixed && !this->unbiased_density &&
+    (this->ensemble_factors != NULL) && this->ensemble_factors->measurement_maximum_known() &&
+    (this->last_index >= this->first_index);
+}
+
+double EnsembleKalmanFilter::run_with_threshold(EnsembleKalmanOutput* simulation,
+                                                const Parameters &conditioned_on_parameters,
+                                                double threshold,
+                                                bool &below)
+{
+  below = false;
+  if (!this->defers_simulation())
+    return simulation->evaluate(conditioned_on_parameters);
+  // the bound at each step (the factors' data and the step's index and time
+  // set for it), then the sums of the bounds of the steps from k on
+  size_t T = this->last_index - this->first_index + 1;
+  this->stop_remaining.assign(T + 1, 0.0);
+  Parameters at_step = conditioned_on_parameters.deep_copy();
+  double time = this->initial_time;
+  for (size_t k = 0; k < T; ++k)
+  {
+    size_t step = this->first_index + k;
+    this->ensemble_factors->set_data(step, this->last_index);
+    if (!this->index_name.empty())
+      at_step[this->index_name] = arma::mat(1, 1, arma::fill::value(double(step)));
+    if (!this->time_name.empty())
+      at_step[this->time_name] = arma::mat(1, 1, arma::fill::value(time));
+    if (!this->time_diff_name.empty())
+      at_step[this->time_diff_name] = arma::mat(1, 1, arma::fill::value(this->update_time_step/double(this->predictions_per_update)));
+    this->stop_remaining[k] = this->ensemble_factors->log_measurement_maximum(at_step);
+    time = time + this->update_time_step;
+  }
+  this->ensemble_factors->set_data(this->first_index, this->last_index); // (back to the first step)
+  for (size_t k = T; k > 0; --k)
+    this->stop_remaining[k - 1] = this->stop_remaining[k - 1] + this->stop_remaining[k];
+  this->stop_threshold = threshold;
+  this->threshold_stopped = false;
+  this->threshold_active = true;
+  double value = simulation->evaluate(conditioned_on_parameters);
+  this->threshold_active = false;
+  if (this->threshold_stopped)
+  {
+    below = true;
+    return -arma::datum::inf;
+  }
+  return value;
+}
+
+// predicted measurements, or (estimator = unbiased_gaussian) Ghurye & Olkin's
+// unbiased estimate from the same members (the inversion form at an inverse
+// incremental temperature of 1, where its tempering terms vanish). Either way
+// the Kalman gains are the plug-in ones, so the shift is unchanged.
+double EnsembleKalmanFilter::step_log_density(EnsembleKalmanOutput* current_state)
+{
+  if (this->unbiased_density)
+    return current_state->calculate_unbiased_inversion_latest_log_normalising_constant_ratio(1.0);
+  return current_state->calculate_latest_log_normalising_constant_ratio();
+}
+
 double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, bool commit)
 {
   Ensemble* ensemble = &current_state->back();
@@ -802,7 +890,7 @@ double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, boo
   {
     this->the_worker->pack(ensemble);
     this->find_measurement_covariances(current_state);
-    double increment = current_state->calculate_latest_log_normalising_constant_ratio();
+    double increment = this->step_log_density(current_state);
     if (commit)
     {
       this->the_worker->shift(ensemble, 1.0);
@@ -856,7 +944,7 @@ double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, boo
     if ((j == 0) && !commit)
       original_positions = ensemble->partially_packed_members_col;
     this->find_measurement_covariances(current_state);
-    increment += current_state->calculate_latest_log_normalising_constant_ratio();
+    increment += this->step_log_density(current_state);
     this->the_worker->shift(ensemble, 1.0);
   }
   if (commit)

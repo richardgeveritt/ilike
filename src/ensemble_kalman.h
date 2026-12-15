@@ -130,6 +130,12 @@ public:
   // follows the caller's data tempering; by default, nothing
   virtual void advance_at_caller_target_enk(EnsembleKalmanOutput* current_state,
                                             const Parameters &conditioned_on_parameters) {}
+  // (QM-6) a deferred run evaluated against a threshold (early rejection);
+  // by default a full evaluation
+  virtual double run_with_threshold(EnsembleKalmanOutput* simulation,
+                                    const Parameters &conditioned_on_parameters,
+                                    double threshold,
+                                    bool &below);
   virtual MoveOutput* move_reusing(RandomNumberGenerator &rng,
                                    Particle &particle,
                                    MoveOutput* spare);

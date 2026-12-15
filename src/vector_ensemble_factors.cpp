@@ -324,13 +324,11 @@ double VectorEnsembleFactors::get_unbiased_inversion_incremental_likelihood(Ense
     double d = Cygivenx.n_rows;
     ensemble->kalman_gains.push_back(ensemble->Cxys[i]*unconditional_measurement_covariance.i());
     
-    size_t n = ensemble->size();
-    if (n<d+4)
-    {
-      Rcpp::stop("VectorEnsembleFactors::get_unbiased_inversion_incremental_likelihood - to use the unbiased estimator ensemble size needs to be greater than d+3.");
-    }
-    
-    llhd = llhd + (d/2.0)*log(inverse_incremental_temperature) + (d/2.0)*(1.0-(1.0/inverse_incremental_temperature))*log(2.0*M_PI) + (1/2.0)*(1.0-(1.0/inverse_incremental_temperature))*arma::log_det_sympd(Cygivenx) +  dmvnorm_estimated_params(*this->measurement_covariance_estimators[i]->get_measurement_pointer(),ensemble->myys[i],unconditional_measurement_covariance,n);
+    // (dev/algorithms/kalman.md QM-5) Ghurye & Olkin's estimate from the
+    // shift terms, a sample of the predicted measurement with its noise at
+    // this temperature (see Ensemble::log_unbiased_gaussian_density); before,
+    // it was given Cov h + r R, not a sample covariance, which biased it
+    llhd = llhd + (d/2.0)*log(inverse_incremental_temperature) + (d/2.0)*(1.0-(1.0/inverse_incremental_temperature))*log(2.0*M_PI) + (1/2.0)*(1.0-(1.0/inverse_incremental_temperature))*arma::log_det_sympd(Cygivenx) + ensemble->log_unbiased_gaussian_density(i, *this->measurement_covariance_estimators[i]->get_measurement_pointer(), inverse_incremental_temperature);
   }
   
   return llhd;

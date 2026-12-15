@@ -39,6 +39,13 @@ class ConditionalImportanceMCMC : public MetropolisHastingsMCMC
 {
 public:
 
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "a conditional importance sampling move has no accept step";
+    return false;
+  }
   ConditionalImportanceMCMC();
   ConditionalImportanceMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,
                             const LatentCandidates &candidates_in, bool by_element_in);

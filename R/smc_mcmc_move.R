@@ -24,10 +24,12 @@
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.
 #' @param grain_size (optional) The number of particles moved together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and will not depend on whether the run is parallel).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param record_schedule (optional) If TRUE, the result has the attributes "schedule" (the sequence variable's value at the start and after each step: with an adaptive target, the values chosen, which another run can use as a fixed schedule, e.g. sequence = annealing(power, betas) with betas given in model_parameter_list), "cess" (each step's conditional ESS) and "barrier" (an estimate of the global barrier, the sum over steps of sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm section (record_schedule = true).
+#' @param proposal (optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled.
 #' @param weighting (optional) Only "invariant" (the default): SMC with MCMC moves weights each particle at its point before the move, assuming the moves leave the current target invariant. \code{\link{SMC}} runs the other weightings. Set in a section with weighting = invariant.
 #' @param estimator (optional) The estimator of the evidence: "product" (default; the product of the steps' mean incremental weights), "path" (path sampling, Zhou, Johansen & Aston: the trapezoidal rule over the annealing schedule of the expected log likelihood) or "corrected_path" (the same with its variance correction). The names are shared with \code{\link{IENKI}}. With a path estimator the value is its estimate, with the product estimate as the attribute "log_evidence_product". Set in a section with estimator = path.
 #' @param unbiased (optional) With sequence = nested_sampling(...): run the adaptive nested sampler, then nested sampling on its levels (fixed), whose estimate of the evidence is unbiased (Salomone et al.); the adaptive run's estimate is the attribute "log_evidence_adaptive". Default FALSE.
-#' @return Estimate of the marginal likelihood. With sequence = models(k, …) (SMC with transformations), the last model's estimate, with an attribute "models": a data frame with each model's k, log_evidence (the estimate of log p(y | k)) and probability (its posterior probability under k's categorical prior, normalised over the models visited). With sequence = nested_sampling(...), the nested-sampling estimate of the log evidence, with attributes "nested_sample" (the weighted posterior sample: see \code{\link{nested_sampling_weights}}), "levels" (the levels) and "log_prior_mass" (the log prior mass above the last level).
+#' @return Estimate of the marginal likelihood. With sequence = models(k, …) (SMC with transformations), the last model's estimate, with an attribute "models": a data frame with each model's k, log_evidence (the estimate of log p(y | k)) and probability (its posterior probability under k's categorical prior, normalised over the models visited). With sequence = nested_sampling(...), the nested-sampling estimate of the log evidence, with attributes "nested_sample" (the weighted posterior sample: see \code{\link{nested_sampling_weights}}), "levels" (the levels) and "log_prior_mass" (the log prior mass above the last level). With proposal = mixture(…), an attribute "components": each component's count of particles in the last generation and their share of its normalised weight (by the component each particle was first drawn from) and its contribution to the log evidence. Also the attributes "relative_variance", an estimate from this single run of the variance of the evidence estimate divided by the evidence squared (Lee and Whiteley, 2018), valid when the particles are resampled multinomially (resampling_scheme = multinomial) and NA, with a note, when another scheme resampled them (it is then much too small); "distinct_ancestors", the number of distinct initial particles the final particles descend from (when it is 1 the estimate is 1 whatever the run); and, where it applies, "variance_note".
 #' @export
 SMC_with_MCMC = function(recipe,
                          results_name = "",
@@ -55,9 +57,21 @@ SMC_with_MCMC = function(recipe,
                          algorithm = NULL,
                          unbiased = FALSE,
                          estimator = "product",
-                         weighting = NULL)
+                         weighting = NULL,
+                         proposal = NULL,
+                         record_schedule = FALSE)
 {
 
+  # (dev/algorithms/smc.md MIS-2) a proposal given here replaces the section's
+  if (!is.null(proposal))
+    recipe = with_proposal_override(recipe, algorithm, proposal,
+                                    function(files) compile(filenames = files,
+                                                            model_parameter_list = model_parameter_list,
+                                                            external_packages = external_packages,
+                                                            julia_bin_dir = julia_bin_dir,
+                                                            julia_required_libraries = julia_required_libraries,
+                                                            verify_cpp_function_types = verify_cpp_function_types,
+                                                            keep_temporary_recipe_code = keep_temporary_recipe_code))
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
                      model_parameter_list = model_parameter_list,
@@ -79,10 +93,32 @@ SMC_with_MCMC = function(recipe,
   if (!is.null(weighting) && !identical(weighting, "invariant"))
     stop(paste("SMC_with_MCMC: weighting = ", weighting, " is not SMC with MCMC moves (weighting = invariant); run it with SMC().", sep = ""), call. = FALSE)
 
+  # (divide-and-conquer SMC) tree = node(…) in the section: each node an SMC
+  # with MCMC moves, run from its children's populations
+  recipe$dc_tree = dc_tree_of(recipe)
+  if (!is.null(recipe$dc_tree))
+  {
+    if (length(fixed_parameter_list) > 0)
+      stop("SMC with tree = …: fixed_parameter_list is not available with a tree.", call. = FALSE)
+    if (isTRUE(unbiased) || !identical(as.character(estimator), "product"))
+      stop("SMC with tree = …: the evidence is the product of the nodes' estimates (unbiased = TRUE and other estimators are not available).", call. = FALSE)
+    if (waste_free_chains > 0)
+      stop("SMC with tree = …: waste-free SMC is not available with a tree yet.", call. = FALSE)
+    if (isTRUE(move_only_after_resampling))
+      stop("SMC with tree = …: move_only_after_resampling is not available with a tree yet.", call. = FALSE)
+    if (!is.null(get_method(recipe, "smc_termination")))
+      stop("SMC with tree = …: each node runs its annealing to the end; termination = … is not available.", call. = FALSE)
+  }
+
   # parallel = TRUE: refuse models that call R; pass the number of threads
   recipe = prepare_parallel(recipe, parallel)
   # progress bar for this run (read in C++, apply_output_options)
   recipe$show_progress = isTRUE(progress)
+  # (dev/algorithms/smc.md MIS-3 extras) the sequence variable's value at each
+  # step, in the result's "schedule" (with "cess" and "barrier"): another run
+  # can reuse it as a fixed schedule, annealing(power, betas)
+  if (isTRUE(record_schedule))
+    recipe$record_schedule = TRUE
 
   # Read in C++ (apply_output_options).
   recipe$write_factor_output = write_factor_output
@@ -197,6 +233,23 @@ SMC_with_MCMC = function(recipe,
     return(result)
   }
 
+  # (divide-and-conquer SMC) the tree's evidence, with attribute nodes (each
+  # node's log evidence); the root's run written as an SMC's
+  if (!is.null(recipe$dc_tree))
+    return(do_dc_smc(recipe,
+                     model_parameter_list,
+                     algorithm_parameter_list,
+                     number_of_particles,
+                     mcmc_termination_method,
+                     mcmc_weights_method,
+                     smc_sequencer_method,
+                     adaptive_target_method,
+                     smc_iterations_to_store,
+                     parallel,
+                     grain_size,
+                     results_directory,
+                     seed))
+
   if (length(fixed_parameter_list)==0)
   {
     return(do_smc_mcmc_move(recipe,
@@ -282,4 +335,41 @@ nested_sampling_weights = function(result, beta = 1)
   names(log_evidence) = beta
   attr(out, "log_evidence") = log_evidence
   out
+}
+
+# (divide-and-conquer SMC) the section's tree = node(…), as the language
+# wrote it among the section's methods (NULL without one)
+dc_tree_of = function(recipe)
+{
+  for (method in recipe[["method"]])
+    if (is.list(method) && ("dc_tree" %in% names(method)))
+      return(method[["dc_tree"]])
+  NULL
+}
+
+#' The tree of divide-and-conquer SMC
+#'
+#' The tree that SMC() would use for an algorithm section with tree = … (written in the section, or tree = automatic, built from the model's statements), without running it: one row per node, with its parent, the variables or elements it holds and the number of the model's terms it anneals in. A node's target is the model's terms in its subtree; the root's is the posterior.
+#'
+#' @param recipe A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.
+#' @param algorithm (optional) The name of the algorithm section (needed when the recipe has several).
+#' @param model_parameter_list (optional) A list containing parameters for the model.
+#' @param seed (optional) The seed of the draws of the prior that give the variables' sizes.
+#' @return A data frame with columns node, parent (NA for the root), elements and terms.
+#' @export
+dc_tree = function(recipe,
+                   algorithm = NULL,
+                   model_parameter_list = list(),
+                   seed = 1)
+{
+  if (is.character(recipe))
+    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  recipe = prepared$recipe
+  recipe$dc_tree = dc_tree_of(recipe)
+  if (is.null(recipe$dc_tree))
+    stop("dc_tree: the algorithm section has no tree = ….", call. = FALSE)
+  table = do_dc_tree(recipe, prepared$model_parameter_list, seed)
+  table$log_evidence = NULL
+  table
 }

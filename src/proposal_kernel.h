@@ -121,6 +121,21 @@ public:
   virtual bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
                                 arma::colvec &mean, arma::mat &covariance) const { return false; }
 
+  // (FN1b, dev/algorithms/state-space.md) the coordinates w in which the step
+  // is Gaussian, x' = to_state(w) (both stacked); the identity by default,
+  // so these are gaussian_moments. Twisting works in them: a policy at a
+  // step after the first is a function of w (the Strang scheme's
+  // w = flow_{h/2}^{-1}(x')). coordinates_log_jacobian: log|det dx'/dw| at
+  // w, on all elements or on the latent ones only (exact observations)
+  virtual bool coordinate_moments(const Particle &from, std::vector<std::string> &variables,
+                                  arma::colvec &mean, arma::mat &covariance) const
+  {
+    return this->gaussian_moments(from, variables, mean, covariance);
+  }
+  virtual arma::colvec to_coordinates(const arma::colvec &x, const Parameters &like) const { return x; }
+  virtual arma::colvec to_state(const arma::colvec &w, const Parameters &like) const { return w; }
+  virtual double coordinates_log_jacobian(const arma::colvec &w, const Parameters &like, bool latent_only) const { return 0.0; }
+
   virtual Particle move(RandomNumberGenerator &rng,
                         const Particle &particle,
                         const Index* new_outputs_index) const;

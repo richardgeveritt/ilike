@@ -54,6 +54,23 @@ last generation with the largest objective (the factors annealing raises: the li
 (before the local optimisers) and \code{refine_iterations}. With an annealing section, \code{best} and \code{best_objective}: the best point seen, of every generation
 reweighted at powers of 1 or more (each particle's objective read from its incremental weight, with no extra
 evaluations) and of the last generation; \code{refine} starts from it.
+For a section with \code{move t = saem(theta, iterations = K, ...)} beside moves on latent variables (the ilike book,
+section "Latent variables: SAEM"), SAEM: one start in \code{initial_values}; the list has \code{optimum} (theta's last
+value), \code{average} (the mean of the second half of the steps after the burn-in), \code{path} (theta and the gain at
+every step), \code{iterations} (the steps taken), \code{variables}, \code{factors}, \code{method} ("saem") and
+\code{objective} (NA: the marginal likelihood is not computed). After the steps, theta is held at the average for
+\code{information = L} more generations (default 10): from them, Louis' identity estimates the observed information
+I, and the list has \code{hessian} (-I, labelled by theta's elements), \code{standard_errors} (the square roots of the
+diagonal of I's inverse; NA with a warning if I is not positive definite) and \code{information_generations}; with
+\code{information = 0}, \code{hessian} and \code{standard_errors} are NULL. With \code{stop = converged(score = z,
+window = m)} the steps end once the particles' mean score, averaged over the last m steps, is within z of its
+standard error of 0 (\code{stopped_by_score} is then TRUE).
+With \code{move t = pgd(theta, iterations = K, ...)} the same, from gradient steps (\code{method} "pgd"; no burn-in).
+With \code{pgd(..., weights = ratio)} the particles are reweighted when theta changes (each step shortened to keep
+the conditional effective sample size), and \code{path} also has \code{log_evidence}: the running estimate of
+log p(y | theta) + log p(theta) at each step's theta, up to a constant the same for every row (compare rows within a
+run); with \code{sequence = annealing(power, ...)} in the section, the power at each step is beside it, and a warning
+is given if the steps ended before the power reached 1.
 }
 \description{
 Runs an algorithm section whose moves are optimisers (\code{sgd}, \code{adam},

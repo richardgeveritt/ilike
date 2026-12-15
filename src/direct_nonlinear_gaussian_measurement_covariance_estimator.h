@@ -64,6 +64,9 @@ public:
   GaussianMeasurementCovarianceEstimator* gaussian_duplicate() const;
   
   void set_parameters(const Parameters &conditioned_on_parameters_in);
+
+  // (QM-6) the noise covariance's function at these parameters
+  arma::mat noise_covariance_at(size_t i, const Parameters &parameters) const;
   
   Parameters get_measurement_state_parameters(const Parameters &parameters) const;
   

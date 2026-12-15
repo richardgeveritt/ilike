@@ -26,6 +26,15 @@ class DensityLikelihoodEstimator : public LikelihoodEstimator
   
 public:
   bool is_estimate() const { return true; } // (dev/plan.md 3.21 (c3))
+  // (GB3) a scoring rule made from a generator has the exact gradient of its estimate
+  bool gradient_available(const std::string &variable) const;
+  // (GB4) a prequential scoring rule under data tempering: the fraction of
+  // its terms in the target is the sequence variable's value (annealed: the
+  // first k whole, the next in part; else the first ceil(n x) whole); the
+  // value is recomputed from the particle's simulations at each target
+  void set_data_tempering(const std::string &variable_in, bool anneal_in);
+  bool is_data_tempered() const { return !this->tempering_variable.empty(); }
+  void tempering_point(const Parameters &parameters, size_t terms, long &k, double &r) const;
 
   
   DensityLikelihoodEstimator();
@@ -56,6 +65,16 @@ public:
   void setup();
   void setup(const Parameters &parameters);
 
+  // (GB2b, dev/algorithms/generalised-bayes.md) for a scoring rule: its loss
+  // (without the rate) for the posterior predictive sum_k W_k P_{theta_k} at
+  // the observations of test, from points_per_particle simulations at each
+  // particle, pooled with weights W_k / points_per_particle
+  double predictive_loss(const std::vector<Parameters> &particles,
+                         const arma::colvec &normalised_log_weights,
+                         size_t points_per_particle,
+                         RandomNumberGenerator &rng,
+                         const Data &test) const;
+
 protected:
   
   void specific_change_data(Data* new_data);
@@ -73,6 +92,8 @@ protected:
   // stored here
   // owned (dev/plan.md 3.5, CH3)
   std::unique_ptr<IndependentProposalKernel> proposal;
+  std::string tempering_variable; // (GB4)
+  bool tempering_anneal = true;
   // owned (dev/plan.md 3.5, CH3)
   std::unique_ptr<IndependentProposalKernel> subsample_proposal;
 

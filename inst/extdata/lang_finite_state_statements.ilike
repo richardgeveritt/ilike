@@ -1,0 +1,19 @@
+// The hidden Markov model of lang_finite_state.ilike written as model statements, with
+// no inner file. The state x takes the values 1, 2 and 3; integrate x with forward sums
+// it out exactly (the forward algorithm), so moves on p see the likelihood p(y | p), and
+// sample_path(x) draws the whole path x given p at each iteration. Without the
+// integrate statement, move f = ffbs(x) is the Gibbs step for x on the same statements.
+data { y = [-1.2, -0.7, 0.4, 2.1, 1.8, 2.4]; mu = [-1, 0.5, 2]; I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
+model {
+  p ~ unif(0, 1)
+  for (k in 1:3) P[k, ] <- p / 2 + (1 - 1.5 * p) * I3[k, ]
+  x[1] ~ categorical([0.5, 0.3, 0.2])
+  for (t in 2:6) x[t] ~ categorical(P[x[t - 1], ])
+  for (t in 1:6) y[t] ~ norm(mu[x[t]], 1)
+  integrate x with forward
+}
+algorithm mcmc {
+  move m = metropolis(unif_rw(p, 0.3))
+  move s = sample_path(x)
+  termination = iterations(10000)
+}

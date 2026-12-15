@@ -58,7 +58,7 @@ test_that("PF and EnKF on a linear-Gaussian SSM give the log-likelihood and the 
 
   z = ilike::PF(recipe, results_name = "pf_linear_gaussian", number_of_particles = 5000, seed = 1,
                 smc_iterations_to_store = 10)
-  expect_equal(z, truth, tolerance = 0.01)
+  expect_equal(as.numeric(z), truth, tolerance = 0.01)
   o = ilike::load_smc_output("pf_linear_gaussian")
   o = o[o$Target == max(o$Target), ]
   w = exp(o$LogWeight - max(o$LogWeight)); w = w/sum(w)
@@ -79,7 +79,7 @@ test_that("PF and EnKF work with nonlinear-Gaussian transition and data models g
 
   truth = kf_log_likelihood(ssm_y)
   recipe = compile_old(system.file("extdata", "test_ssm_nonlinear.ilike", package = "ilike"))
-  expect_equal(ilike::PF(recipe, results_name = "pf_nonlinear", number_of_particles = 5000, seed = 1), truth, tolerance = 0.01)
+  expect_equal(as.numeric(ilike::PF(recipe, results_name = "pf_nonlinear", number_of_particles = 5000, seed = 1)), truth, tolerance = 0.01)
   expect_equal(ilike::EnKF(recipe, results_name = "enkf_nonlinear", number_of_ensemble_members = 5000, seed = 1), truth, tolerance = 0.01)
 })
 
@@ -520,4 +520,44 @@ test_that("several transition statements: given = [...] and state = [...], and t
   enkf = suppressMessages(ilike::EnKF(recipe, number_of_ensemble_members = 20000, seed = 1))
   expect_lt(abs(enkf - exact), 0.05)
   # (v reading the previous x instead would give -12.48, against -12.63)
+})
+
+test_that("the EnKF's unbiased Gaussian estimate: the default unchanged, the refusals, and in MCMC", {
+  recipe = compile_old(system.file("extdata", "test_kf_linear_gaussian.ilike", package = "ilike"))
+  plain = ilike::EnKF(recipe, number_of_ensemble_members = 50, seed = 1)
+  expect_identical(ilike::EnKF(recipe, number_of_ensemble_members = 50, seed = 1, estimator = "gaussian"), plain)
+  unbiased = ilike::EnKF(recipe, number_of_ensemble_members = 50, seed = 1, estimator = "unbiased_gaussian")
+  expect_true(is.finite(unbiased))
+  expect_false(identical(unbiased, plain))
+  expect_error(ilike::EnKF(recipe, number_of_ensemble_members = 4, seed = 1, estimator = "unbiased_gaussian"),
+               "more than d + 3 ensemble members", fixed = TRUE)
+  expect_error(ilike::EnKF(recipe, number_of_ensemble_members = 50, seed = 1, estimator = "product"),
+               "gaussian (the default) or unbiased_gaussian", fixed = TRUE)
+  m = correlated_enkf_files(20)
+  on.exit(unlink(c(m$d, "correlated_enkf_output"), recursive = TRUE), add = TRUE)
+  chain = m$outer("enkf(inner, ensemble_members = 10, shifter = \"stochastic\", estimator = \"unbiased_gaussian\")", 100)
+  expect_length(chain, 100)
+  expect_true(all(is.finite(chain)))
+})
+
+test_that("the EnKF's unbiased Gaussian estimate is unbiased when the forecast is Gaussian", {
+  skip_on_cran()
+  # one observation y ~ N(x, 1), x ~ N(0, 1): the members' predicted
+  # measurements with their noise are an i.i.d. sample from N(0, 2), so the
+  # estimate of the likelihood (not its log) is exactly unbiased
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = [1.5] }", "model {", "  x ~ norm(0, 1)",
+               "  transition x = linear_gaussian(matrix = 1, covariance = 0.5)",
+               "  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = 1)",
+               "  time = ssm(index = i, first_index = 0, last_index = 0, time = t, initial_time = 0,",
+               "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}"), f)
+  recipe = compile_old(f)
+  truth = ilike::KF(recipe)
+  expect_equal(truth, dnorm(1.5, 0, sqrt(2), log = TRUE), tolerance = 1e-8)
+  # (four standard errors are about 0.05 here; the estimator given the
+  # covariance of h(x) plus R, as before, averaged 1.12 of the truth)
+  r = exp(sapply(1:2000, function(s) ilike::EnKF(recipe, number_of_ensemble_members = 6, seed = s,
+                                                  estimator = "unbiased_gaussian")) - truth)
+  expect_lt(abs(mean(r) - 1), 4*sd(r)/sqrt(length(r)))
 })

@@ -11,7 +11,7 @@ test_that("IS with likelihoods computed by KF, PF and EnKF (algorithmic_likeliho
     name = paste("algorithmic_is_", method, sep = "")
     z = ilike::IS(compile_old(algorithmic_model_file(method)), results_name = name,
                   number_of_importance_points = 1000, seed = 1)
-    expect_equal(z, unname(truth["log_evidence"]), tolerance = 0.02)
+    expect_equal(as.numeric(z), unname(truth["log_evidence"]), tolerance = 0.02)
     o = ilike::load_smc_output(name)
     w = exp(o$LogWeight - max(o$LogWeight)); w = w/sum(w)
     expect_equal(sum(w*o$Value), unname(truth["mean"]), tolerance = 0.1)

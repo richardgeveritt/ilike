@@ -334,6 +334,15 @@ void EnsembleKalmanOutput::simulate_when_needed(const Parameters &parameters)
 {
   if (!this->estimator->correlated)
   {
+    // (QM-6) a filter that can stop early makes its run when evaluated
+    if (this->estimator->defers_simulation())
+    {
+      this->estimate_complete = false;
+      this->drawn_run_seed_known = false;
+      this->drawn_run_stream_known = false;
+      this->pending = true;
+      return;
+    }
     this->simulate(parameters);
     return;
   }
@@ -342,6 +351,14 @@ void EnsembleKalmanOutput::simulate_when_needed(const Parameters &parameters)
   this->cn_normals.clear();
   this->cn_move_pending = false;
   this->pending = true;
+}
+
+double EnsembleKalmanOutput::evaluate_with_threshold(const Parameters &parameters, double threshold, bool &below)
+{
+  below = false;
+  if (!this->pending || !this->estimator->defers_simulation())
+    return this->evaluate(parameters);
+  return this->estimator->run_with_threshold(this, parameters, threshold, below);
 }
 
 bool EnsembleKalmanOutput::carries_over() const

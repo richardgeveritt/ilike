@@ -1,0 +1,48 @@
+// A likelihood known only as coin flips (a Bernoulli factory). The target is
+// a Poisson mixture, pi(theta) = E[Poisson(theta; eta)] with eta ~ Gamma(100, 5),
+// which here is negative binomial (mean 20, variance 24), but is treated as if
+// it could not be evaluated. The Poisson density is at most its value at
+// eta = theta, which bounds it: the factor's value is the log of that bound,
+// and its coin draws eta and is heads with probability Poisson(theta; eta)
+// over the bound. The move's accept step flips the coins and accepts with
+// Barker's probability exactly; portkey(beta = 0.99) keeps the number of
+// loops of each decision small (see load_mcmc_diagnostics(), factory_loops).
+
+model {
+  prior p = density(log = cpp::nonnegative)
+  factor f = bernoulli_factory(flip = cpp::flip, log_bound = cpp::log_bound, bound = upper)
+}
+
+cpp {
+double nonnegative(const Parameters &parameters)
+{
+  return (parameters["theta"][0] >= 0.0) ? 0.0 : -arma::datum::inf;
+}
+
+// the log of the bound: the Poisson log density at eta = theta
+double log_bound(const Parameters &parameters, const Data &data)
+{
+  double t = parameters["theta"][0];
+  return (t > 0.0) ? (-t + t*std::log(t) - std::lgamma(t + 1.0)) : 0.0;
+}
+
+// one flip: heads with probability pi(theta) over the bound
+bool flip(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
+{
+  double eta = rgamma(rng, 100.0, 5.0);
+  return std::log(runif(rng)) <= dpois(parameters["theta"][0], eta) - log_bound(parameters, data);
+}
+
+// an integer random walk: a step of -6, ..., -1, 1, ..., 6
+Parameters step(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  int k = (int)std::floor(runif(rng)*12.0);
+  double jump = (k < 6) ? double(k - 6) : double(k - 5);
+  return Parameters("theta", parameters["theta"][0] + jump);
+}
+}
+
+algorithm mcmc {
+  move m = metropolis(cpp::step, accept = portkey(beta = 0.99))
+  termination = iterations(10000)
+}

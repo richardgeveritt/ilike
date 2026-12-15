@@ -1,0 +1,213 @@
+#ifndef HELDPARAMETERUPDATE_H
+#define HELDPARAMETERUPDATE_H
+
+#include <RcppArmadillo.h>
+#include <memory>
+#include <string>
+#include <vector>
+#include "conjugate_fit.h"
+#include "stochastic_approximation.h"
+#include "parameters.h"
+
+namespace ilike
+{
+
+class Index;
+class Particles;
+
+// (ML, dev/algorithms/optimisation.md) marginal maximum likelihood in
+// latent-variable models: parameters theta held by an SMC with MCMC moves,
+// updated from the population after each generation's moves. theta is held
+// in the sequencer's schedule parameters, whose matrices every particle
+// shares, so the particles' factors read it and the moves (on the latent
+// variables) are invariant for p_theta(x | y). The kinds differ only in the
+// direction of the update: SAEM (ML2: the mode of stochastically averaged
+// conjugate coefficients) and the score (ML1: particle gradient descent and
+// its preconditioned and noisy versions). The generations are not
+// reweighted (the SMC zeroes the incremental weights).
+class HeldParameterUpdate
+{
+public:
+
+  struct Element
+  {
+    std::string variable;
+    arma::uword row = 0;
+    arma::uword column = 0;
+    ConjugateFamily family = ConjugateFamily::normal; // (SAEM's)
+    std::string label; // e.g. "mu[2]", for messages and the output
+  };
+
+  HeldParameterUpdate(const std::vector<Element> &elements_in, Index* index_in);
+
+  // (ML3) after the steps, theta held at the average for this many
+  // generations, each giving a Louis estimate of the observed information
+  // (0: none, and the run ends after the steps); and the stopping test
+  // converged(score = z, window = m) (z <= 0: none)
+  void set_information_generations(size_t generations_in) { this->information_generations = generations_in; }
+  void set_score_stop(double z_in, size_t window_in) { this->stop_z = z_in; this->stop_window = window_in; }
+  void set_maximum_steps(size_t steps_in) { this->maximum_steps = steps_in; }
+  // (ML4) weights = ratio(cess = c): the generations are reweighted by
+  // p_theta'(x, y)/p_theta(x, y) (not zeroed), and each step is shortened so
+  // that the conditional ESS of the whole increment (the annealing's and
+  // theta's) stays at least c (a fraction of the particles). The update is
+  // then made after the next target's power is chosen (SMCMCMCMove)
+  void set_ratio_weights(double cess_in) { this->ratio = true; this->ratio_cess = cess_in; }
+  bool reweights() const { return this->ratio; }
+  // (ML4) the SMC's weights leave out factors that cancel along its sequence
+  // (the prior, when it is the first proposal); those of the update's
+  // factors that read theta are given here: their change with theta is
+  // added to the weights (unweighted_change, after each step)
+  void set_weighting_index(const Index* weighting);
+  const arma::colvec& unweighted_change() const { return this->left_out_change; }
+  // (ML4) each generation's running log normalising-constant estimate and
+  // schedule value (with ratio weights: at the theta of that generation)
+  void record_generation(double log_evidence, double schedule_value)
+  {
+    this->log_evidence_values.push_back(log_evidence);
+    this->schedule_values.push_back(schedule_value);
+  }
+  const std::vector<double>& log_evidences() const { return this->log_evidence_values; }
+  const std::vector<double>& schedule_points() const { return this->schedule_values; }
+  virtual ~HeldParameterUpdate();
+  HeldParameterUpdate(const HeldParameterUpdate &another);
+  HeldParameterUpdate& operator=(const HeldParameterUpdate &another) = delete;
+  virtual HeldParameterUpdate* duplicate() const=0;
+
+  // theta's starting values put into the schedule parameters (before the
+  // first generation is simulated, so the particles share them)
+  void start(Parameters &schedule_parameters, const Parameters &start_values);
+
+  // one step from the generation (after its moves): theta changed in place in
+  // the schedule parameters
+  void update(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters);
+
+  // (ML3) true once the steps and the held generations are done: the SMC stops
+  bool finished() const { return this->done; }
+  bool stopped_by_score() const { return this->score_stop_hit; }
+  // the Polyak average: the mean of the path's rows after burnin + (steps - burnin)/2
+  arma::rowvec average() const;
+  // the mean Louis estimate (empty if none) and the number of generations in it
+  const arma::mat& information() const { return this->information_sum; }
+  size_t information_count() const { return this->information_estimates; }
+  // why there is no estimate (e.g. a factor without second derivatives in theta)
+  const std::string& information_problem() const { return this->information_message; }
+
+  // the path: one row per state of theta (the start, then after each step)
+  const std::vector<arma::rowvec>& path() const { return this->path_rows; }
+  const std::vector<double>& gains() const { return this->gain_values; }
+  std::vector<std::string> labels() const;
+  const std::vector<std::string>& variables() const { return this->variable_names; }
+
+protected:
+
+  virtual double gain(size_t k) const=0;
+  // theta's new elements, from the generation (weights: its normalised
+  // weights); the particles' cached targets are put back by update
+  virtual arma::rowvec propose(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters,
+                               const arma::colvec &weights, double gamma)=0;
+  virtual void check_start(const Element &e, double value) const {}
+
+  arma::rowvec current(const Parameters &schedule_parameters) const;
+
+  // (ML3) each particle's gradient (scores: n x d, row i particle i) and,
+  // with hessians, the weighted mean Hessian (d x d) of the log of the
+  // update's factors in theta's elements
+  void population_derivatives(Particles &generation, Parameters &schedule_parameters, const arma::colvec &weights,
+                              bool hessians, arma::mat &scores, arma::colvec &mean_score, arma::mat &mean_hessian,
+                              const std::string &who) const;
+  void set_theta(Parameters &schedule_parameters, const arma::rowvec &theta) const;
+  // update's work (with ratio weights, update adds the left-out factors' change)
+  void update_theta(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters);
+  // (ML3) the step's mean score and its squared standard error, added to the
+  // window; true when the window is full and every element's mean over it is
+  // within z of its standard error
+  bool score_test(const arma::mat &scores, const arma::colvec &weights);
+  // (ML4) the fraction t in [0, 1] of the step from theta to proposed that
+  // keeps the conditional ESS of the whole increment at least ratio_cess
+  double step_fraction(Particles &generation, Parameters &schedule_parameters, const arma::rowvec &from,
+                       const arma::rowvec &proposed);
+
+  std::vector<Element> elements;
+  std::vector<std::string> variable_names;
+  std::unique_ptr<Index> index;
+  size_t step = 0;
+  std::vector<arma::rowvec> path_rows;
+  std::vector<double> gain_values;
+  size_t burnin_steps = 0; // (for the average: SAEM's burn-in)
+  // (ML3)
+  size_t maximum_steps = 0; // 0: no cap here (the sequencer's end)
+  size_t information_generations = 0;
+  double stop_z = 0.0;
+  size_t stop_window = 10;
+  std::vector<arma::colvec> window_means;
+  std::vector<arma::colvec> window_variances;
+  bool holding = false;
+  bool done = false;
+  bool score_stop_hit = false;
+  arma::rowvec held_value;
+  arma::mat information_sum;
+  size_t information_estimates = 0;
+  size_t held_calls = 0;
+  std::string information_message;
+  // (ML4)
+  bool ratio = false;
+  double ratio_cess = 0.5;
+  std::vector<double> log_evidence_values;
+  std::vector<double> schedule_values;
+  std::unique_ptr<Index> left_out; // (the update's factors not in the SMC's weights; NULL: none)
+  arma::colvec left_out_change;
+};
+
+// (ML2) SAEM (Delyon, Lavielle & Moulines 1999; with MCMC draws, Kuhn &
+// Lavielle 2004; here a population of N chains). For element j, in its family
+// (conjugate_fit.h), the population's mean log joint as a function of theta_j
+// alone is a phi1 + b phi2 + c, whose (a, b) are the particles' mean
+// coefficients; s_j <- s_j + gamma_k ((a, b) - s_j), and theta_j <- the mode
+// of exp(s_j1 phi1 + s_j2 phi2). gamma_k = 1 for the first burnin
+// generations, then (k - burnin + 1)^-decay. All elements are updated from
+// the same population (with elements no factor couples, exactly SAEM of the
+// sufficient statistics; otherwise a coordinatewise, ECM-like SAEM).
+class SAEMUpdate : public HeldParameterUpdate
+{
+public:
+  SAEMUpdate(const std::vector<Element> &elements_in, Index* index_in, size_t burnin_in, double decay_in);
+  HeldParameterUpdate* duplicate() const { return new SAEMUpdate(*this); }
+protected:
+  double gain(size_t k) const;
+  arma::rowvec propose(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters,
+                       const arma::colvec &weights, double gamma);
+  void check_start(const Element &e, double value) const;
+  size_t burnin;
+  double decay;
+  arma::mat averages; // 2 x (elements): the averaged coefficients
+};
+
+// (ML1) the score direction: the population's mean gradient of the log joint
+// in theta (Fisher's identity: an estimate of grad log p(y | theta)),
+// d = sum_i W_i grad_theta log p_theta(X_i, y), and
+//   theta <- theta + a_k M d [+ sqrt(2 a_k / N) M^(1/2) xi],
+// a_k = rate (k + 1 + offset)^-decay (the SA core's Gain). M = I gives particle
+// gradient descent (Kuntz, Lim & Johansen 2023), with the noise the
+// interacting particle Langevin algorithm (Akyildiz et al.). M = the inverse
+// of the population's mean complete-data information, Ibar = -sum_i W_i
+// grad^2_theta log p_theta(X_i, y) (fisher; through the SA core's
+// curvature_step, shifted to be positive definite), makes rate = 1 an
+// EM-sized step (for a normal mean, exactly EM's).
+class ScoreUpdate : public HeldParameterUpdate
+{
+public:
+  ScoreUpdate(const std::vector<Element> &elements_in, Index* index_in, const Gain &gain_in, bool fisher_in, bool noise_in);
+  HeldParameterUpdate* duplicate() const { return new ScoreUpdate(*this); }
+protected:
+  double gain(size_t k) const;
+  arma::rowvec propose(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters,
+                       const arma::colvec &weights, double gamma);
+  Gain the_gain;
+  bool fisher;
+  bool noise;
+};
+
+}
+
+#endif

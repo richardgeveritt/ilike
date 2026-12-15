@@ -1,0 +1,30 @@
+// The score step with reweighted particles, for a likelihood with several local maxima (Gaetan & Yao's
+// example: x[i] are latent precisions, y[i] ~ N(theta, 1/x[i]); log p(y | theta) has maxima near -20, 1.09,
+// 2.00 (the highest) and 2.91). With weights = ratio, the particles are reweighted by the ratio of the joint
+// densities when theta changes, and each step is shortened so that the conditional effective sample size stays
+// at least half the particles. The likelihood is annealed alongside (sequence = annealing(power, …)): theta
+// follows the maximum of the tempered likelihood as the power rises to 1 (a continuation, as in sequential
+// Monte Carlo for latent variable models), and the steps go on at power 1. The moves on x are exact (gibbs:
+// each x[i]'s full conditional is gamma, at every power).
+// Run with maximise(r, algorithm = "continuation", initial_values = list(list(theta = 0))): average is the
+// estimate (near 2.00); without weights = ratio and the annealing (algorithm = "local", like EM) the steps end
+// at the local maximum near 1.09. The path's log_evidence column is the running estimate of
+// log p(y | theta) + log p(theta) at each step's theta (at power 1).
+data { y = [-20, 1, 2, 3] }
+model {
+  theta ~ norm(0, 100)
+  for (i in 1:4) x[i] ~ gamma(0.525, 0.025)
+  for (i in 1:4) y[i] ~ norm(theta, 1 / sqrt(x[i]))
+}
+algorithm continuation {
+  for (i in 1:4) move m = gibbs(x[i])
+  move t = pgd(theta, iterations = 200, decay = 0.3, weights = ratio)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 100
+}
+algorithm local {
+  for (i in 1:4) move m = gibbs(x[i])
+  move t = pgd(theta, iterations = 200, decay = 0.3)
+  particles = 100
+}

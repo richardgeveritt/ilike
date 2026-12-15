@@ -90,7 +90,12 @@ protected:
   // stored here
   // these are the likelihood terms for each measurement
   // owned (dev/plan.md 3.5, CH3)
+public:
+  // (FS7) the output of factor i (its second derivatives, for the Hessian of forward(inner))
+  LikelihoodEstimatorOutput* get_output(size_t i) const { return this->likelihood_estimator_outputs[i].get(); }
+protected:
   std::vector<std::unique_ptr<LikelihoodEstimatorOutput>> likelihood_estimator_outputs;
+
   
   // stored here
   // data temporarily used in a likelihood estimator

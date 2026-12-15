@@ -425,6 +425,45 @@ double Ensemble::calculate_inversion_log_normalising_constant(double inverse_inc
   return this->log_normalising_constant_ratio;
 }
 
+// (dev/algorithms/kalman.md QM-5) The estimator assumes the mean and
+// covariance it is given are the sample mean and covariance of N draws from
+// the Gaussian whose density it estimates. The members' shift terms are such
+// draws: h(x_i) + sqrt(r) e_i for a Gaussian data model with noise
+// covariance R (so covariance Cov h + r R), and for a simulated measurement
+// y_i + chol((r - 1) C) z_i (covariance Cov y + (r - 1) C). Before this, the
+// estimator was given Cov h + r R, which is not a sample covariance: with
+// N = 6 and Cov h = R its mean was 12% above the density, more biased than the
+// plug-in density.
+double Ensemble::log_unbiased_gaussian_density(size_t k,
+                                               const arma::colvec &y,
+                                               double inverse_incremental_temperature) const
+{
+  const size_t n = this->size();
+  const size_t d = y.n_elem;
+  if (n < d + 4)
+    Rcpp::stop("The unbiased Gaussian estimate (estimator = unbiased_gaussian) needs more than d + 3 ensemble members, d being the "
+               "size of the measurement: here d = " + std::to_string(d) + " and there are " + std::to_string(n) + " members.");
+  arma::mat sample(n, d);
+  if (this->compact)
+  {
+    const size_t j = this->ensemble_factors->active_measurement_factor_indices()[k];
+    for (size_t i = 0; i < n; ++i)
+      sample.row(i) = this->ensemble_factors->compact_shift(j,
+                                                            arma::colvec(this->compact_measurement_states[j].row(i).t()),
+                                                            arma::colvec(this->compact_noise[j].row(i).t()),
+                                                            inverse_incremental_temperature).t();
+  }
+  else
+  {
+    for (size_t i = 0; i < n; ++i)
+      sample.row(i) = this->members[i]->back().ensemble_factor_variables->get_shifts(inverse_incremental_temperature)[k].t();
+  }
+  arma::colvec mean = arma::mean(sample, 0).t();
+  arma::mat covariance = arma::cov(sample);
+  covariance = (covariance + covariance.t()) / 2.0;
+  return dmvnorm_estimated_params(y, mean, covariance, n);
+}
+
 double Ensemble::calculate_unbiased_inversion_log_normalising_constant(double inverse_incremental_temperature)
 {
   this->log_normalising_constant_ratio = this->ensemble_factors->get_unbiased_inversion_incremental_likelihood(this,

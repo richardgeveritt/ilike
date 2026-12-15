@@ -86,6 +86,14 @@ public:
   double calculate_mc_inversion_log_normalising_constant(const arma::colvec &unnormalised_log_weights, double inverse_incremental_temperature);
   double calculate_inversion_log_normalising_constant(double inverse_incremental_temperature);
   double calculate_unbiased_inversion_log_normalising_constant(double inverse_incremental_temperature);
+  // (dev/algorithms/kalman.md QM-5) Ghurye & Olkin's unbiased estimate of
+  // log N(y; mu, Sigma) from the members' shift terms for the k-th active
+  // measurement factor (predicted measurement plus noise, the noise scaled to
+  // the inverse incremental temperature): a sample from N(mu, Sigma) when the
+  // predicted measurements are Gaussian
+  double log_unbiased_gaussian_density(size_t k,
+                                       const arma::colvec &y,
+                                       double inverse_incremental_temperature) const;
   void calculate_path1_inversion_log_normalising_constant(std::vector<double> &log_measurement_likelihood_means,
                                                           double temperature,
                                                           double multiplier);

@@ -88,6 +88,28 @@ void MCMC::make_copy(const MCMC &another)
     this->index_with_cut.reset();
   this->check_factor_index = another.check_factor_index;
   this->move_label = another.move_label;
+  this->acceptance = another.acceptance;
+  this->factory = another.factory;
+}
+
+void MCMC::set_acceptance(const AcceptanceTest &test)
+{
+  std::string why;
+  if (!test.is_metropolis() && !this->takes_acceptance_rule(test, why))
+    Rcpp::stop("accept = " + test.name() + ": " + why + ".");
+  this->acceptance = test;
+}
+
+void MCMC::set_bernoulli_factory(const std::shared_ptr<const BernoulliFactory> &factory_in)
+{
+  std::string why;
+  if (this->acceptance.is_metropolis())
+    Rcpp::stop("a bernoulli_factory factor is used by a move with Metropolis's acceptance rule, which no coin flips can "
+               "simulate: give the move accept = barker or accept = portkey(beta = …), or leave the factor out of it (factors = […]).");
+  if (!this->takes_acceptance_rule(AcceptanceTest(AcceptanceRule::portkey, 1.0), why))
+    Rcpp::stop("a bernoulli_factory factor is used by a move whose accept step cannot flip its coins (" + why +
+               "); it can be used by metropolis, metropolis_hastings and independent_mh moves.");
+  this->factory = factory_in;
 }
 
 bool MCMC::reads_cached_factors() const

@@ -39,6 +39,11 @@ struct ControlledSettings
   // start from the last policy: not exact)
   enum class WarmStart { none, fixed, previous };
   WarmStart warm_start = WarmStart::none;
+  // (FN2, dev/algorithms/state-space.md) the policy a run's iterations start
+  // from: psi = 1, or (a filter with bridges) fitted on points from the
+  // filter without bridges
+  enum class Start { none, coarse };
+  Start start = Start::none;
 };
 
 // one step of a pilot run, for the fit: the points the step's policy psi_k
@@ -77,6 +82,10 @@ public:
   virtual void controlled_set_number_of_particles(size_t n) = 0;
   // after the iterations, before the run itself (the sampler's state at its start)
   virtual void controlled_after_iterations() = 0;
+  // (FN2) the policy the iterations start from, in place of psi = 1
+  // (start = coarse; refused by the builders where not written)
+  virtual void controlled_start(QuadraticPolicy &policy, const Parameters* conditioned_on_parameters)
+  { Rcpp::stop("controlled(start = \"coarse\") is not available here (internal error)."); }
 };
 
 class ControlledRuns
@@ -91,6 +100,8 @@ public:
   void iterate(ControlledTarget* target, QuadraticPolicy &policy, const Parameters* conditioned_on_parameters);
   // the fit backwards over a pilot run's records
   void fit(QuadraticPolicy &policy, const std::vector<ControlledStep> &records);
+  // (FN2) the same, with the refinement given (direct, for a start)
+  void fit(QuadraticPolicy &policy, const std::vector<ControlledStep> &records, bool direct);
 
   const ControlledSettings& get_settings() const { return this->settings; }
   const std::vector<double>& get_pilot_log_estimates() const { return this->pilot_log_estimates; }
@@ -104,6 +115,16 @@ private:
   std::vector<double> pilot_log_estimates;
   size_t rejected_fits = 0;
   bool fitted_once = false; // (WS) a run's iterations have finished
+  // (C616) the last fit's steps refused for having fewer points than the
+  // policy has coefficients: how many, the fewest points, the coefficients
+  // and variables of the largest such fit; warned about once per object
+  // (once per filter call, or per chain when the filter is a factor)
+  size_t too_few_steps = 0;
+  size_t too_few_points = 0;
+  size_t too_few_coefficients = 0;
+  size_t too_few_variables = 0;
+  bool warned_too_few = false;
+  void warn_too_few(size_t steps) const;
 };
 
 // the smallest relative ESS over a run's stored generations

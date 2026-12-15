@@ -26,6 +26,13 @@ class SamplePathMCMC : public MetropolisHastingsMCMC
 {
 public:
 
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "sample_path draws from the inner sampler and has no accept step of its own";
+    return false;
+  }
   SamplePathMCMC();
   // factor_in: the (0-based) factor whose run x is drawn from
   SamplePathMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,

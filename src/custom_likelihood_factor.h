@@ -36,8 +36,16 @@ public:
   void set_maximum(EvaluateLogLikelihoodPtr maximum_in) { this->maximum = maximum_in; }
   double log_maximum(const Parameters &input) const
   {
-    return (this->maximum != NULL) ? this->maximum(input, *this->data) : arma::datum::inf;
+    // (GB1) a scale other than 1 has no maximum from the user's (refused by
+    // the language with a scale; inf, no bound, if it were reached)
+    return ((this->maximum != NULL) && (this->scale == 1.0)) ? this->maximum(input, *this->data) : arma::datum::inf;
   }
+  // (GB1, dev/algorithms/generalised-bayes.md) the factor's log is scale times
+  // the user's function: density(…, rate = w) has scale w (a power of the
+  // density), loss(f, rate = w) has scale -w (the factor exp(-w f)); gradients
+  // are scaled alike
+  void set_scale(double scale_in) { this->scale = scale_in; }
+  double get_scale() const { return this->scale; }
   bool gradient_available(const std::string &variable) const { return this->likelihood_gradient != NULL; } // (C375)
   arma::mat likelihood_evaluate_gradient(const std::string &variable,
                                          const Parameters &input) const;
@@ -63,6 +71,7 @@ protected:
   bool directional_second_gradient = false; // (C559)
   bool third_gradient = false; // (I4)
   EvaluateLogLikelihoodPtr maximum = NULL; // (density(…, maximum = cpp::f), dev/plan.md 3.21)
+  double scale = 1.0; // (GB1)
   
 };
 }

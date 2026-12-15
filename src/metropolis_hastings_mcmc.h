@@ -71,6 +71,10 @@ public:
   bool adapts() const;
   // (U5a) a Metropolis-Hastings move is reversible
   bool reversible_parts(std::string &why) const { return true; }
+  // (BA-1) its accept steps use the move's rule; not with an hmc or hug
+  // proposal with extra chances, whose kernel decides by the Metropolis rule
+  // (BA-2) portkey and coins only in a Metropolis-Hastings move itself
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
 
   // diagnostics of an hmc proposal (C226): leapfrog_steps, accept_stat,
   // energy_error (H* - H, minus the log acceptance ratio) and divergent

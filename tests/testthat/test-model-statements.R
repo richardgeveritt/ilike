@@ -422,7 +422,7 @@ test_that("a smoothing term gives the exact Gaussian posterior, by MCMC and SMC"
                "  sequence = annealing(power, [0, 0.01, 0.03, 0.1, 0.3, 1])", "}"), f)
   on.exit(unlink("smooth_smc", recursive = TRUE), add = TRUE)
   z = ilike::SMC_with_MCMC(ilike::compile(f), results_name = "smooth_smc", number_of_particles = 2000, seed = 1)
-  expect_equal(z, log_z, tolerance = 0.05)
+  expect_equal(as.numeric(z), log_z, tolerance = 0.05)
 })
 
 test_that("terms of a named factor give clear errors", {

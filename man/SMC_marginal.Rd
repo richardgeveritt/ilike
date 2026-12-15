@@ -24,7 +24,8 @@ SMC_marginal(
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
-  weighting = NULL
+  weighting = NULL,
+  proposal = NULL
 )
 }
 \arguments{
@@ -67,9 +68,11 @@ SMC_marginal(
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
 
 \item{weighting}{(optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).}
+
+\item{proposal}{(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal (with weighting = marginal). Needs the recipe given as its file(s), not compiled.}
 }
 \value{
-Estimate of the log marginal likelihood.
+Estimate of the log marginal likelihood. With a constant target (sequence = repeat(T): population Monte Carlo), the log of the average of the generations' estimates, each of which is unbiased, with an attribute "iterations" (each generation's log estimate). With proposal = mixture(…), an attribute "components" (as for \code{\link{SMC_with_MCMC}}).
 }
 \description{
 Marginal SMC (population Monte Carlo along a sequence of targets): at each step every particle is drawn from a kernel K around a particle of the previous generation (chosen by resampling), and weighted by the target over the mixture of K around all of the previous generation's particles, each with its weight (an approximation to the weights with the optimal backward kernel). The kernel is given in the algorithm section by kernel = ..., e.g. kernel = mvnorm_rw(theta, smc_adapt = gaussian()), which tunes its covariance from the weighted particles; the first generation is drawn from the prior. Each step's estimate of the evidence is made afresh from its particles; the last one is returned.

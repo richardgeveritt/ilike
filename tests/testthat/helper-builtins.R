@@ -19,6 +19,6 @@ positive_posterior_moments <- function(prior)
 run_is_fixture <- function(files, results_name, number_of_importance_points = 5000, seed = 1)
 {
   recipe = ilike::compile(system.file("extdata", files, package = "ilike"))
-  ilike::IS(recipe, results_name = results_name,
-            number_of_importance_points = number_of_importance_points, seed = seed)
+  as.numeric(ilike::IS(recipe, results_name = results_name,
+                       number_of_importance_points = number_of_importance_points, seed = seed))
 }

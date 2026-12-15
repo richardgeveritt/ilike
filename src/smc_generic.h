@@ -154,7 +154,19 @@ public:
   void subsample_weight_for_adapting_sequence(const Index* index,
                                               Particles &current_particles);
 
+  // (MIS-5, P2) see step_log_estimates
+  void set_average_steps(bool average_steps_in) { this->average_steps = average_steps_in; }
+  bool averages_steps() const { return this->average_steps; }
+  const std::vector<double> &get_step_log_estimates() const { return this->step_log_estimates; }
+  // (dev/algorithms/smc.md DC-d) a node of divide-and-conquer SMC: the index
+  // its given first particles are weighted with, and (at the root) the log
+  // evidence its run starts from (its children's)
+  const Index* get_weighting_index() const { return this->index.get(); }
+  void set_starting_log_evidence(double value) { this->starting_log_evidence = value; }
+
 protected:
+
+  double starting_log_evidence = 0.0;
 
   // the name used in messages
   virtual std::string who() const { return "SMC (backward kernel)"; }
@@ -205,6 +217,12 @@ protected:
   std::unique_ptr<ProposalKernel> proposal_kernel;
   // L (stored here); NULL: L = reverse (K evaluated backwards)
   std::unique_ptr<ProposalKernel> L_kernel;
+
+  // (dev/algorithms/smc.md MIS-5, P2) each step's estimate of its target's
+  // normalising constant (log); with a constant target (population Monte
+  // Carlo) every one estimates Z, and the run's estimate is their average
+  std::vector<double> step_log_estimates;
+  bool average_steps = false;
 
   // the factors the sequence's weights read (stored here)
   std::unique_ptr<Index> index;

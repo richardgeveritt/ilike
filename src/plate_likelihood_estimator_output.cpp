@@ -574,7 +574,12 @@ std::vector<arma::mat> PlateLikelihoodEstimatorOutput::tempered_gradients(const 
                                                                           const Parameters &x) const
 {
   const PlateLikelihoodEstimator* p = this->plate;
-  if (p->rows_gradients_function == NULL)
+  // (DC-a) a restriction to chosen terms (no partial term) may also use the
+  // generated gradient of chosen terms of a prior's plate (C541)
+  PlateRowsGradientsPtr rows_gradients = p->rows_gradients_function;
+  if ((rows_gradients == NULL) && p->subset_given)
+    rows_gradients = p->term_gradients_function;
+  if (rows_gradients == NULL)
     refuse_tempered_gradient(p, p->name);
   const size_t n = p->terms.n_rows;
   size_t k;
@@ -594,14 +599,14 @@ std::vector<arma::mat> PlateLikelihoodEstimatorOutput::tempered_gradients(const 
     return gradients;
   }
   if (k > 0)
-    p->rows_gradients_function(variables, gradients, x, p->plate_data(), p->terms, arma::regspace<arma::uvec>(0, k - 1));
+    rows_gradients(variables, gradients, x, p->plate_data(), p->terms, arma::regspace<arma::uvec>(0, k - 1));
   else
     for (const std::string &variable : variables)
       gradients.push_back(arma::zeros(arma::size(x[variable])));
   if (r > 0.0)
   {
     std::vector<arma::mat> partial;
-    p->rows_gradients_function(variables, partial, x, p->plate_data(), p->terms, arma::uvec({arma::uword(k)}));
+    rows_gradients(variables, partial, x, p->plate_data(), p->terms, arma::uvec({arma::uword(k)}));
     for (size_t i = 0; i < variables.size(); ++i)
       gradients[i] = gradients[i] + r*partial[i];
   }

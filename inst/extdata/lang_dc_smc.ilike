@@ -1,0 +1,93 @@
+// Divide-and-conquer SMC on a hierarchical Gaussian model: four groups of five
+// points, each group with its own mean mu[j] around an overall mean mu0. The
+// tree has one leaf per group mean and the overall mean at the root: each
+// leaf's SMC uses only its group's data, and the root joins the leaves'
+// populations. The evidence and the posterior are known exactly
+// (log evidence -31.46661; posterior means of mu0, mu[1..4]: -2.45663,
+// -1.86944, -3.83944, -3.11777, -1.02444; sds 0.54690, 0.41830 (each mu[j])).
+
+data {
+  y = [-2.68, -0.42, -1.12, -1.79, -2.75, -4.12, -3.64, -4.83, -3.55, -4.44,
+       -3.12, -3.36, -2.25, -3.73, -3.79, -1.28, -0.61, -1.04, -0.24, -0.52]
+  group = [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4]
+}
+
+model {
+  mu0 ~ norm(0, 10)
+  for (j in 1:4) mu[j] ~ norm(mu0, 1)
+  for (i in 1:20) y[i] ~ norm(mu[group[i]], 1)
+}
+
+// each node anneals its own terms in, with Metropolis moves on the means
+// it holds (a leaf moves its mu[j]; the root moves mu0 and every mu[j])
+algorithm dc_smc {
+  tree = node(mu0, nodes(mu))
+  move m0 = metropolis(norm_rw(mu0, 0.5))
+  for (j in 1:4) move m = metropolis(norm_rw(mu[j], 0.5))
+  sequence = annealing(power, [0, 0.1, 0.25, 0.5, 0.75, 1])
+  termination = iterations(5)
+  particles = 1000
+}
+
+// the basic algorithm: no annealing and no moves (each node's weight is its
+// own terms over the children's artificial priors)
+algorithm dc_sir {
+  tree = node(mu0, nodes(mu))
+  sequence = annealing(power, [0, 1])
+  particles = 1000
+}
+
+// the nodes with settings of their own: each leaf's artificial prior and
+// particles, and the root's proposal for mu0, drawn near its conditional
+// given the leaves' means (a proposal may read the children's variables)
+algorithm dc_nodes {
+  node groups = nodes(mu, prior = norm(0, 10), moves = [m], particles = 500)
+  node top = node(mu0, groups, proposal = norm(sum(j in 1:4, mu[j]) / 4, 0.5), moves = [m0, m],
+                  schedule = [0, 0.25, 0.5, 0.75, 1])
+  tree = top
+  move m0 = metropolis(norm_rw(mu0, 0.5))
+  for (j in 1:4) move m = metropolis(norm_rw(mu[j], 0.5))
+  sequence = annealing(power, [0, 0.5, 1])
+  termination = iterations(5)
+  particles = 1000
+}
+
+// the tree built from the model: the overall mean at the root, a leaf per
+// group mean (the same tree as dc_smc's; dc_tree(recipe, "dc_automatic")
+// shows it)
+algorithm dc_automatic {
+  tree = automatic
+  move m0 = metropolis(norm_rw(mu0, 0.5))
+  for (j in 1:4) move m = metropolis(norm_rw(mu[j], 0.5))
+  sequence = annealing(power, [0, 0.1, 0.25, 0.5, 0.75, 1])
+  termination = iterations(5)
+  particles = 1000
+}
+
+// the root as the backward-kernel sampler (weighting = backward): its kernel
+// k draws mu0 by an unadjusted Langevin step around each resampled particle,
+// weighted with k evaluated backwards; the Metropolis moves on the group
+// means rejuvenate the root's particles after resampling (moves = [m]). The
+// leaves are SMC with MCMC moves, as by default.
+algorithm dc_backward {
+  move k = metropolis_hastings(langevin(mu0, 1, 0.3))
+  for (j in 1:4) move m = metropolis(norm_rw(mu[j], 0.5))
+  tree = node(mu0, nodes(mu), weighting = backward, kernel = k, moves = [m])
+  sequence = annealing(power, [0, 0.1, 0.25, 0.5, 0.75, 1])
+  termination = iterations(5)
+  particles = 1000
+}
+
+// mixture resampling at the root's merge: 4 times its particles are formed
+// from the leaves' populations (each with its own draw of mu0) and weighed by
+// the root's target at the schedule's first point after 0; the particles it
+// keeps are drawn from them by those weights, so tuples whose group means fit
+// together under mu0's prior are kept more often
+algorithm dc_mixture {
+  tree = node(mu0, nodes(mu), mixture = 4)
+  move m0 = metropolis(norm_rw(mu0, 0.5))
+  for (j in 1:4) move m = metropolis(norm_rw(mu[j], 0.5))
+  sequence = annealing(power, [0, 0.1, 0.25, 0.5, 0.75, 1])
+  termination = iterations(5)
+  particles = 1000
+}

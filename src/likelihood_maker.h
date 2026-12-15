@@ -1,6 +1,7 @@
 #ifndef LIKELIHOOD_MAKER
 #define LIKELIHOOD_MAKER
 
+#include "scoring_rule_density_estimator.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -245,6 +246,29 @@ class IndependentProposalKernel; // (L6: the model simulator of an sbi likelihoo
                                                    bool store_output_in,
                                                    bool parallel_in,
                                                    size_t grain_size_in);
+
+    // (GB1) a scoring rule (energy score, kernel score, MMD) from m
+    // simulations: the factor exp(-rate * loss); kind, beta, bandwidth (<= 0:
+    // the median heuristic on the observations) and the V-statistic as in
+    // ScoringRuleDensityEstimator. summary_statistics_in may be null.
+    DensityLikelihoodEstimator *make_scoring_rule_likelihood(RandomNumberGenerator *rng_in,
+                                                             size_t *seed_in,
+                                                             Data *data_in,
+                                                             const std::vector<std::string> &data_variables_in,
+                                                             IndependentProposalKernel *simulate_model_in,
+                                                             std::shared_ptr<Transform> summary_statistics_in,
+                                                             size_t number_of_simulations_in,
+                                                             int kind_in,
+                                                             double beta_in,
+                                                             double bandwidth_in,
+                                                             bool v_statistic_in,
+                                                             double rate_in,
+                                                             bool store_output_in,
+                                                             bool parallel_in,
+                                                             size_t grain_size_in,
+                                                             GeneratorJacobianPtr generator_jacobian_in = NULL,
+                                                             size_t prequential_from_in = 0,
+                                                             size_t copies_in = 1);
 
     // ABC samplers
 

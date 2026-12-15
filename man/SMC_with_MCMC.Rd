@@ -31,7 +31,9 @@ SMC_with_MCMC(
   algorithm = NULL,
   unbiased = FALSE,
   estimator = "product",
-  weighting = NULL
+  weighting = NULL,
+  proposal = NULL,
+  record_schedule = FALSE
 )
 }
 \arguments{
@@ -88,9 +90,13 @@ SMC_with_MCMC(
 \item{estimator}{(optional) The estimator of the evidence: "product" (default; the product of the steps' mean incremental weights), "path" (path sampling, Zhou, Johansen & Aston: the trapezoidal rule over the annealing schedule of the expected log likelihood) or "corrected_path" (the same with its variance correction). The names are shared with \code{\link{IENKI}}. With a path estimator the value is its estimate, with the product estimate as the attribute "log_evidence_product". Set in a section with estimator = path.}
 
 \item{weighting}{(optional) Only "invariant" (the default): SMC with MCMC moves weights each particle at its point before the move, assuming the moves leave the current target invariant. \code{\link{SMC}} runs the other weightings. Set in a section with weighting = invariant.}
+
+\item{proposal}{(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled.}
+
+\item{record_schedule}{(optional) If TRUE, the result has the attributes "schedule" (the sequence variable's value at the start and after each step: with an adaptive target, the values chosen, which another run can use as a fixed schedule, e.g. sequence = annealing(power, betas) with betas given in model_parameter_list), "cess" (each step's conditional ESS) and "barrier" (an estimate of the global barrier, the sum over steps of sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm section (record_schedule = true).}
 }
 \value{
-Estimate of the marginal likelihood. With sequence = models(k, …) (SMC with transformations), the last model's estimate, with an attribute "models": a data frame with each model's k, log_evidence (the estimate of log p(y | k)) and probability (its posterior probability under k's categorical prior, normalised over the models visited). With sequence = nested_sampling(...), the nested-sampling estimate of the log evidence, with attributes "nested_sample" (the weighted posterior sample: see \code{\link{nested_sampling_weights}}), "levels" (the levels) and "log_prior_mass" (the log prior mass above the last level).
+Estimate of the marginal likelihood. With sequence = models(k, …) (SMC with transformations), the last model's estimate, with an attribute "models": a data frame with each model's k, log_evidence (the estimate of log p(y | k)) and probability (its posterior probability under k's categorical prior, normalised over the models visited). With sequence = nested_sampling(...), the nested-sampling estimate of the log evidence, with attributes "nested_sample" (the weighted posterior sample: see \code{\link{nested_sampling_weights}}), "levels" (the levels) and "log_prior_mass" (the log prior mass above the last level). With proposal = mixture(…), an attribute "components": each component's count of particles in the last generation and their share of its normalised weight (by the component each particle was first drawn from) and its contribution to the log evidence. Also the attributes "relative_variance", an estimate from this single run of the variance of the evidence estimate divided by the evidence squared (Lee and Whiteley, 2018), valid when the particles are resampled multinomially (resampling_scheme = multinomial) and NA, with a note, when another scheme resampled them (it is then much too small); "distinct_ancestors", the number of distinct initial particles the final particles descend from (when it is 1 the estimate is 1 whatever the run); and, where it applies, "variance_note".
 }
 \description{
 SMC with an MCMC move

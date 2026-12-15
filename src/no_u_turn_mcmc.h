@@ -37,6 +37,13 @@ class NoUTurnMCMC : public MetropolisHastingsMCMC
 {
 public:
 
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "NUTS has no accept step";
+    return false;
+  }
   NoUTurnMCMC();
   NoUTurnMCMC(size_t number_of_iterations_in,
               HMCProposalKernel* proposal_in);

@@ -68,6 +68,18 @@ public:
   bool adapts() const;
   // (U5a) a Metropolis move is reversible
   bool reversible_parts(std::string &why) const { return true; }
+  // (BA-1) its accept steps use the move's rule; (BA-2) portkey and coins
+  // only in a Metropolis move itself (not the ratio-estimating moves built on it)
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
+
+  // (BA-2) with bernoulli_factory factors or portkey: factory_loops, the
+  // loops of the Bernoulli factory in each decision; none otherwise
+  void diagnostic_names(std::vector<std::string> &names) const;
+  void diagnostic_move_in_place(RandomNumberGenerator &rng,
+                                Particle &particle,
+                                Particle &scratch,
+                                bool adapting,
+                                double* row);
 
   Particle subsample_move(RandomNumberGenerator &rng,
                           const Particle &particle) const;

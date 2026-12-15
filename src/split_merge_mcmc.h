@@ -34,6 +34,13 @@ class SplitMergeMCMC : public MetropolisHastingsMCMC
 {
 public:
 
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "a split-merge move's accept step is its own, written for the Metropolis rule";
+    return false;
+  }
   SplitMergeMCMC();
   // sampler_in (owned): built on the sampler's own copies of the factors
   // reading z; labels_in: K

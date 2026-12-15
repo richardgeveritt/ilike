@@ -1,0 +1,396 @@
+#include <algorithm>
+#include <cmath>
+
+#include "scoring_rule_density_estimator.h"
+#include "scoring_rule_density_estimator_output.h"
+
+namespace ilike
+{
+
+ScoringRuleDensityEstimator::ScoringRuleDensityEstimator()
+:DensityEstimator()
+{
+  this->kind = ScoringRuleKind::energy;
+  this->beta = 1.0;
+  this->bandwidth = -1.0;
+  this->v_statistic = false;
+  this->rate = 1.0;
+  this->observation_term = 0.0;
+  this->prepared = false;
+}
+
+ScoringRuleDensityEstimator::ScoringRuleDensityEstimator(const std::vector<std::string> &variables_in,
+                                                         ScoringRuleKind kind_in,
+                                                         double beta_in,
+                                                         double bandwidth_in,
+                                                         bool v_statistic_in,
+                                                         double rate_in)
+:DensityEstimator(variables_in)
+{
+  this->kind = kind_in;
+  this->beta = beta_in;
+  this->bandwidth = bandwidth_in;
+  this->v_statistic = v_statistic_in;
+  this->rate = rate_in;
+  this->observation_term = 0.0;
+  this->prepared = false;
+}
+
+ScoringRuleDensityEstimator::~ScoringRuleDensityEstimator()
+{
+}
+
+ScoringRuleDensityEstimator::ScoringRuleDensityEstimator(const ScoringRuleDensityEstimator &another)
+:DensityEstimator(another)
+{
+  this->make_copy(another);
+}
+
+void ScoringRuleDensityEstimator::operator=(const ScoringRuleDensityEstimator &another)
+{
+  if (this == &another)
+    return;
+  DensityEstimator::operator=(another);
+  this->make_copy(another);
+}
+
+DensityEstimator* ScoringRuleDensityEstimator::duplicate() const
+{
+  return new ScoringRuleDensityEstimator(*this);
+}
+
+void ScoringRuleDensityEstimator::make_copy(const ScoringRuleDensityEstimator &another)
+{
+  this->kind = another.kind;
+  this->beta = another.beta;
+  this->bandwidth = another.bandwidth;
+  this->v_statistic = another.v_statistic;
+  this->rate = another.rate;
+  this->observation_term = another.observation_term;
+  this->prepared = another.prepared;
+  this->generator_jacobian = another.generator_jacobian;
+  this->prequential_from = another.prequential_from;
+  this->copies = another.copies;
+}
+
+DensityEstimatorOutput* ScoringRuleDensityEstimator::initialise()
+{
+  return new ScoringRuleDensityEstimatorOutput(this);
+}
+
+arma::mat ScoringRuleDensityEstimator::observation_rows(const Parameters &data) const
+{
+  arma::mat rows;
+  for (size_t v = 0; v < this->variables.size(); ++v)
+  {
+    const arma::mat &values = data[this->variables[v]];
+    if (v == 0)
+      rows = values;
+    else
+    {
+      if (values.n_rows != rows.n_rows)
+        Rcpp::stop("a scoring rule's data variables are the columns of the observations, so they have the same number of rows: " +
+                   this->variables[0] + " has " + std::to_string(rows.n_rows) + ", " + this->variables[v] + " has " +
+                   std::to_string(values.n_rows) + ".");
+      rows = arma::join_rows(rows, values);
+    }
+  }
+  // (GB4) prequential: the rows forecast, from `from`
+  if (this->prequential_from > 0)
+  {
+    if (this->prequential_from > rows.n_rows)
+      Rcpp::stop("a prequential scoring rule: from = " + std::to_string(this->prequential_from) + " is beyond the data's " +
+                 std::to_string(rows.n_rows) + " rows.");
+    rows = rows.rows(this->prequential_from - 1, rows.n_rows - 1);
+  }
+  return rows;
+}
+
+// the Gaussian kernel, from a squared distance
+static inline double gaussian_kernel(double squared_distance, double bandwidth)
+{
+  return std::exp(-0.5*squared_distance/(bandwidth*bandwidth));
+}
+
+void ScoringRuleDensityEstimator::prepare(const Parameters &data)
+{
+  if (this->kind == ScoringRuleKind::energy)
+  {
+    this->prepared = true;
+    return;
+  }
+  arma::mat y = this->observation_rows(data);
+  const arma::uword n = y.n_rows;
+  if (this->bandwidth <= 0.0)
+  {
+    // the median heuristic (Gretton et al. 2012): the median distance between
+    // two observations (among the first 1000, for a fixed cost)
+    const arma::uword used = std::min<arma::uword>(n, 1000);
+    if (used < 2)
+      Rcpp::stop("a kernel score or mmd with one observation: give the kernel's bandwidth (bandwidth = …), since the median distance between observations needs two.");
+    std::vector<double> distances;
+    distances.reserve(used*(used - 1)/2);
+    for (arma::uword i = 0; i < used; ++i)
+      for (arma::uword j = i + 1; j < used; ++j)
+        distances.push_back(arma::norm(y.row(i) - y.row(j), 2));
+    // (the usual median: the mean of the two middle values when their number is even)
+    const size_t half = distances.size()/2;
+    std::nth_element(distances.begin(), distances.begin() + half, distances.end());
+    double median = distances[half];
+    if (distances.size() % 2 == 0)
+      median = 0.5*(median + *std::max_element(distances.begin(), distances.begin() + half));
+    if (!(median > 0.0))
+      Rcpp::stop("a kernel score or mmd: the median distance between observations is 0, so the bandwidth cannot be set from it: give it (bandwidth = …).");
+    this->bandwidth = median;
+  }
+  if (this->kind == ScoringRuleKind::mmd)
+  {
+    double total = 0.0;
+    for (arma::uword i = 0; i < n; ++i)
+      for (arma::uword j = i + 1; j < n; ++j)
+        total += 2.0*gaussian_kernel(arma::accu(arma::square(y.row(i) - y.row(j))), this->bandwidth);
+    if (this->v_statistic)
+      this->observation_term = (total + double(n))/(double(n)*double(n));
+    else
+      this->observation_term = (n > 1) ? total/(double(n)*double(n - 1)) : 0.0;
+  }
+  this->prepared = true;
+}
+
+double ScoringRuleDensityEstimator::loss_of(const arma::mat &x, const arma::colvec &weights, const arma::mat &y) const
+{
+  const arma::uword m = x.n_rows;
+  const arma::uword n = y.n_rows;
+  if (m == 0)
+    Rcpp::stop("a scoring rule needs simulations.");
+  if (weights.n_elem == 0)
+    return this->loss_of(x, arma::colvec(m, arma::fill::value(1.0/double(m))), y);
+  if (weights.n_elem != m)
+    Rcpp::stop("a scoring rule from weighted simulations: one weight per simulation is needed.");
+  if (x.n_cols != y.n_cols)
+    Rcpp::stop("a scoring rule: each simulation is one observation, with " + std::to_string(y.n_cols) +
+               " element(s) (a row of the data), but the simulator gave " + std::to_string(x.n_cols) + ".");
+  if ((this->kind != ScoringRuleKind::energy) && !(this->bandwidth > 0.0))
+    Rcpp::stop("a kernel score or mmd: the bandwidth is not set.");
+  arma::colvec v = weights/arma::accu(weights);
+  const double self = arma::accu(arma::square(v));
+  const bool v_statistic = (this->kind == ScoringRuleKind::mmd) && this->v_statistic;
+  if (!v_statistic && !(1.0 - self > 1e-12))
+    Rcpp::stop("a scoring rule needs at least two simulations with weight.");
+  auto pair = [&](const arma::rowvec &a, const arma::rowvec &b) {
+    return (this->kind == ScoringRuleKind::energy) ? std::pow(arma::norm(a - b, 2), this->beta)
+                                                   : gaussian_kernel(arma::accu(arma::square(a - b)), this->bandwidth);
+  };
+  double xx = 0.0;
+  for (arma::uword a = 0; a < m; ++a)
+    for (arma::uword b = a + 1; b < m; ++b)
+      xx += 2.0*v(a)*v(b)*pair(x.row(a), x.row(b));
+  if (v_statistic)
+    xx += self; // (k(x, x) = 1)
+  else
+    xx = xx/(1.0 - self);
+  double xy = 0.0;
+  for (arma::uword i = 0; i < n; ++i)
+    for (arma::uword a = 0; a < m; ++a)
+      xy += v(a)*pair(x.row(a), y.row(i));
+  if (this->kind == ScoringRuleKind::energy)
+    return 2.0*xy - double(n)*xx;
+  if (this->kind == ScoringRuleKind::kernel)
+    return double(n)*xx - 2.0*xy;
+  return double(n)*(xx + this->observation_term - 2.0*xy/double(n));
+}
+
+double ScoringRuleDensityEstimator::rated_loss(const arma::mat &x, const arma::mat &y) const
+{
+  const arma::uword m = x.n_rows;
+  const arma::uword n = y.n_rows;
+  if (x.n_cols != y.n_cols)
+    Rcpp::stop("a scoring rule: each simulation is one observation, with " + std::to_string(y.n_cols) +
+               " element(s) (a row of the data), but the simulator gave " + std::to_string(x.n_cols) +
+               ". Simulate one observation per call; the observations are the rows of the data.");
+  if ((m < 2) && !(this->kind == ScoringRuleKind::mmd && this->v_statistic))
+    Rcpp::stop("a scoring rule needs at least two simulations (points = m with m >= 2).");
+  if ((this->kind != ScoringRuleKind::energy) && !(this->bandwidth > 0.0))
+    Rcpp::stop("a kernel score or mmd: the bandwidth is not set.");
+
+  double loss = 0.0;
+  if (this->kind == ScoringRuleKind::energy)
+  {
+    // the simulations' term: 1/(m(m-1)) sum_{j != k} |x_j - x_k|^beta (the
+    // loop inline for one copy; stratified over copies for pro, GB5)
+    double xx = 0.0;
+    if (this->copies <= 1)
+    {
+      for (arma::uword j = 0; j < m; ++j)
+        for (arma::uword k = j + 1; k < m; ++k)
+          xx += 2.0*std::pow(arma::norm(x.row(j) - x.row(k), 2), this->beta);
+      xx = xx/(double(m)*double(m - 1));
+    }
+    else
+      xx = this->pair_mean(x, [&](const arma::rowvec &a, const arma::rowvec &b) {
+        return std::pow(arma::norm(a - b, 2), this->beta); });
+    double xy = 0.0;
+    for (arma::uword i = 0; i < n; ++i)
+      for (arma::uword j = 0; j < m; ++j)
+        xy += std::pow(arma::norm(x.row(j) - y.row(i), 2), this->beta);
+    loss = 2.0*xy/double(m) - double(n)*xx;
+  }
+  else
+  {
+    double xx = 0.0;
+    for (arma::uword j = 0; j < m; ++j)
+      for (arma::uword k = j + 1; k < m; ++k)
+        xx += 2.0*gaussian_kernel(arma::accu(arma::square(x.row(j) - x.row(k))), this->bandwidth);
+    double xy = 0.0;
+    for (arma::uword i = 0; i < n; ++i)
+      for (arma::uword j = 0; j < m; ++j)
+        xy += gaussian_kernel(arma::accu(arma::square(x.row(j) - y.row(i))), this->bandwidth);
+    // (GB5) the U-statistic's pairwise mean, stratified over copies
+    const double xx_mean = (this->copies > 1)
+      ? this->pair_mean(x, [&](const arma::rowvec &a, const arma::rowvec &b) {
+          return gaussian_kernel(arma::accu(arma::square(a - b)), this->bandwidth); })
+      : xx/(double(m)*double(m - 1));
+    if (this->kind == ScoringRuleKind::kernel)
+    {
+      loss = double(n)*xx_mean - 2.0*xy/double(m);
+    }
+    else
+    {
+      // n * MMD^2
+      double simulation_term = this->v_statistic ? (xx + double(m))/(double(m)*double(m))
+                                                 : xx_mean;
+      double mmd2 = simulation_term + this->observation_term - 2.0*xy/(double(m)*double(n));
+      loss = double(n)*mmd2;
+    }
+  }
+  return this->rate*loss;
+}
+
+arma::mat ScoringRuleDensityEstimator::loss_gradient_in_simulations(const arma::mat &x, const arma::mat &y) const
+{
+  const arma::uword m = x.n_rows;
+  const arma::uword n = y.n_rows;
+  const arma::uword d = x.n_cols;
+  if ((m < 2) || (x.n_cols != y.n_cols))
+    Rcpp::stop("the gradient of a scoring rule needs two or more simulations of one observation each.");
+  arma::mat g(m, d, arma::fill::zeros);
+  if (this->kind == ScoringRuleKind::energy)
+  {
+    // d/da |a - b|^beta = beta |a - b|^(beta - 2) (a - b) (0 where a = b)
+    auto pull = [&](const arma::rowvec &a, const arma::rowvec &b) -> arma::rowvec {
+      arma::rowvec difference = a - b;
+      double r = arma::norm(difference, 2);
+      if (!(r > 0.0))
+        return arma::rowvec(d, arma::fill::zeros);
+      return this->beta*std::pow(r, this->beta - 2.0)*difference;
+    };
+    for (arma::uword a = 0; a < m; ++a)
+    {
+      for (arma::uword i = 0; i < n; ++i)
+        g.row(a) += (2.0/double(m))*pull(x.row(a), y.row(i));
+      for (arma::uword k = 0; k < m; ++k)
+        if (k != a)
+          g.row(a) -= (2.0*double(n)/(double(m)*double(m - 1)))*pull(x.row(a), x.row(k));
+    }
+    return g;
+  }
+  // d/da k(a, b) = -k(a, b) (a - b) / h^2
+  const double h2 = this->bandwidth*this->bandwidth;
+  auto kernel_pull = [&](const arma::rowvec &a, const arma::rowvec &b) -> arma::rowvec {
+    arma::rowvec difference = a - b;
+    return -gaussian_kernel(arma::accu(arma::square(difference)), this->bandwidth)*difference/h2;
+  };
+  const double pair_weight = ((this->kind == ScoringRuleKind::mmd) && this->v_statistic)
+                             ? 2.0*double(n)/(double(m)*double(m))
+                             : 2.0*double(n)/(double(m)*double(m - 1));
+  for (arma::uword a = 0; a < m; ++a)
+  {
+    for (arma::uword k = 0; k < m; ++k)
+      if (k != a)
+        g.row(a) += pair_weight*kernel_pull(x.row(a), x.row(k));
+    for (arma::uword i = 0; i < n; ++i)
+      g.row(a) -= (2.0/double(m))*kernel_pull(x.row(a), y.row(i));
+  }
+  return g;
+}
+
+arma::mat ScoringRuleDensityEstimator::gradient_of_log(const std::string &variable, const Parameters &parameters,
+                                                      const arma::mat &x, const arma::mat &noise, const arma::mat &y) const
+{
+  if (this->generator_jacobian == NULL)
+    Rcpp::stop("the gradient of a scoring rule needs its simulator written as a generator: "
+               "sbi(…, generator = cpp::h, noise = cpp::draw_u, …); otherwise give the move gradient = zeroth_order(…).");
+  if (noise.n_rows != x.n_rows)
+    Rcpp::stop("the gradient of a scoring rule: the simulations' noise was not kept.");
+  arma::mat g = this->loss_gradient_in_simulations(x, y);
+  const arma::mat &value = parameters[variable];
+  arma::rowvec total(value.n_elem, arma::fill::zeros);
+  for (arma::uword a = 0; a < x.n_rows; ++a)
+  {
+    arma::mat jacobian = this->generator_jacobian(variable, parameters, arma::colvec(noise.row(a).t()));
+    if ((jacobian.n_rows != x.n_cols) || (jacobian.n_cols != value.n_elem))
+      Rcpp::stop("the gradient of a scoring rule: the generator's Jacobian has the wrong size.");
+    total += g.row(a)*jacobian;
+  }
+  arma::mat gradient = -this->rate*total;
+  gradient.reshape(value.n_rows, value.n_cols);
+  return gradient;
+}
+
+double ScoringRuleDensityEstimator::prequential_rated_loss(const arma::mat &x, const arma::mat &y, size_t k, double r) const
+{
+  const arma::uword terms = y.n_rows;
+  const arma::uword d = y.n_cols;
+  if (x.n_cols != terms*d)
+    Rcpp::stop("a prequential scoring rule: each simulation forecasts " + std::to_string(x.n_cols) + " elements, but the " +
+               std::to_string(terms) + " rows forecast have " + std::to_string(terms*d) + ".");
+  double total = 0.0;
+  for (arma::uword t = 0; (t < terms) && (t <= k); ++t)
+  {
+    const double share = (t < k) ? 1.0 : r;
+    if (share == 0.0)
+      continue;
+    total += share*this->prequential_term(x, y, t);
+  }
+  return total;
+}
+
+double ScoringRuleDensityEstimator::prequential_term(const arma::mat &x, const arma::mat &y, arma::uword t) const
+{
+  const arma::uword terms = y.n_rows;
+  const arma::uword d = y.n_cols;
+  // row t's forecasts: element (t, c) of each simulation's rows is at t + c * terms
+  arma::mat forecasts(x.n_rows, d);
+  for (arma::uword c = 0; c < d; ++c)
+    forecasts.col(c) = x.col(t + c*terms);
+  return this->rated_loss(forecasts, y.row(t));
+}
+
+double ScoringRuleDensityEstimator::pair_mean(const arma::mat &x, const std::function<double(const arma::rowvec &, const arma::rowvec &)> &f) const
+{
+  const arma::uword m = x.n_rows;
+  if (this->copies <= 1)
+  {
+    double total = 0.0;
+    for (arma::uword j = 0; j < m; ++j)
+      for (arma::uword k = j + 1; k < m; ++k)
+        total += 2.0*f(x.row(j), x.row(k));
+    return total/(double(m)*double(m - 1));
+  }
+  const arma::uword c = this->copies;
+  if ((m % c != 0) || (m/c < 2))
+    Rcpp::stop("pro(…): a scoring rule needs at least two simulations at each copy.");
+  const arma::uword each = m/c;
+  double within = 0.0, between = 0.0;
+  for (arma::uword j = 0; j < m; ++j)
+    for (arma::uword k = j + 1; k < m; ++k)
+    {
+      if (j/each == k/each)
+        within += 2.0*f(x.row(j), x.row(k));
+      else
+        between += 2.0*f(x.row(j), x.row(k));
+    }
+  return (within/(double(each)*double(each - 1)) + between/(double(each)*double(each)))/(double(c)*double(c));
+}
+
+}

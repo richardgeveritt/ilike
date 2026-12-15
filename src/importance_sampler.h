@@ -155,6 +155,13 @@ namespace ilike
     bool supports_parallel_copies() const;
     const Index* get_weighting_index() const { return this->index.get(); }
     bool reweights_at_caller_target() const { return !this->sequencer_limit_is_fixed; }
+    // (mcmc-kernels.md BA-3) the largest the estimate can be: with a fixed
+    // target and the proposal not evaluated (the simulator itself, as in an
+    // ABC likelihood), the estimate is the mean of the points' weights, each
+    // at most the factors' maximum (the kernel's height). +inf otherwise.
+    // (Not log_maximum: that would switch on early rejection and early
+    // stopping for existing ABC runs and change their output.)
+    double coin_log_bound(const Parameters &parameters) const;
 
     // (dev/plan.md 3.21, step (b)) inside a factor that the caller's SMC
     // sequence changes (integrate u with is(…) under an ABC tolerance

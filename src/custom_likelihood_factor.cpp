@@ -64,6 +64,7 @@ void CustomLikelihoodFactor::make_copy(const CustomLikelihoodFactor &another)
   this->likelihood_second_gradient = another.likelihood_second_gradient;
   this->directional_second_gradient = another.directional_second_gradient;
   this->third_gradient = another.third_gradient;
+  this->scale = another.scale;
 }
 
 arma::mat CustomLikelihoodFactor::evaluate_second_gradient(const std::string &variable1,
@@ -72,12 +73,16 @@ arma::mat CustomLikelihoodFactor::evaluate_second_gradient(const std::string &va
 {
   if (this->likelihood_second_gradient == NULL)
     return Factor::evaluate_second_gradient(variable1, variable2, input);
-  return this->likelihood_second_gradient(variable1, variable2, input, *this->data);
+  if (this->scale == 1.0)
+    return this->likelihood_second_gradient(variable1, variable2, input, *this->data);
+  return this->scale*this->likelihood_second_gradient(variable1, variable2, input, *this->data);
 }
 
 double CustomLikelihoodFactor::likelihood_evaluate(const Parameters &input) const
 {
-  return this->likelihood(input,*this->data);
+  if (this->scale == 1.0)
+    return this->likelihood(input,*this->data);
+  return this->scale*this->likelihood(input,*this->data);
 }
 
 arma::mat CustomLikelihoodFactor::likelihood_evaluate_gradient(const std::string &variable,
@@ -85,7 +90,9 @@ arma::mat CustomLikelihoodFactor::likelihood_evaluate_gradient(const std::string
 {
   if (this->likelihood_gradient!=NULL)
   {
-    return this->likelihood_gradient(variable,input,*this->data);
+    if (this->scale == 1.0)
+      return this->likelihood_gradient(variable,input,*this->data);
+    return this->scale*this->likelihood_gradient(variable,input,*this->data);
   }
   else
   {

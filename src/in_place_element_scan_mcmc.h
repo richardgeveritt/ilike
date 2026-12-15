@@ -88,6 +88,13 @@ public:
   // move or a draw from its full conditional) is reversible
   void move_in_place_reversed(RandomNumberGenerator &rng, Particle &particle) const;
   bool reversible_parts(std::string &why) const { return true; }
+  // (BA-1) its accept tests use the scan's rule (set with its element moves');
+  // not portkey, whose decision is the Bernoulli factory's
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "moves on elements take accept = barker only (no portkey, and no bernoulli_factory factors)";
+    return !test.is_portkey();
+  }
 
   // adaptation (dev/plan.md, "adaptation of element moves"): along the chain
   // each element's kernel adapts its step from the element's acceptance

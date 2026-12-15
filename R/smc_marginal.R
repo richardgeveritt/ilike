@@ -22,7 +22,8 @@
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()).
 #' @param weighting (optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
-#' @return Estimate of the log marginal likelihood.
+#' @param proposal (optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal (with weighting = marginal). Needs the recipe given as its file(s), not compiled.
+#' @return Estimate of the log marginal likelihood. With a constant target (sequence = repeat(T): population Monte Carlo), the log of the average of the generations' estimates, each of which is unbiased, with an attribute "iterations" (each generation's log estimate). With proposal = mixture(…), an attribute "components" (as for \code{\link{SMC_with_MCMC}}).
 #' @export
 SMC_marginal = function(recipe,
                         results_name = "",
@@ -43,8 +44,19 @@ SMC_marginal = function(recipe,
                         seed = NULL,
                         progress = getOption("ilike.progress", interactive()),
                         algorithm = NULL,
-                        weighting = NULL)
+                        weighting = NULL,
+                        proposal = NULL)
 {
+  # (dev/algorithms/smc.md MIS-5) a proposal given here replaces the section's
+  if (!is.null(proposal))
+    recipe = with_proposal_override(recipe, algorithm, proposal,
+                                    function(files) compile(filenames = files,
+                                                            model_parameter_list = model_parameter_list,
+                                                            external_packages = external_packages,
+                                                            julia_bin_dir = julia_bin_dir,
+                                                            julia_required_libraries = julia_required_libraries,
+                                                            verify_cpp_function_types = verify_cpp_function_types,
+                                                            keep_temporary_recipe_code = keep_temporary_recipe_code))
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
                      model_parameter_list = model_parameter_list,

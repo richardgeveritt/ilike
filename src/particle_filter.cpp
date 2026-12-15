@@ -18,6 +18,10 @@
 #include "annealed_likelihood_estimator.h"
 #include "utils.h"
 #include "parameter_particle_simulator.h"
+#include "categorical_transition_kernel.h"
+#include "finite_state_recursions.h"
+#include "vector_factor_variables.h"
+#include "hmm_factor_variables.h"
 #include "sequential_smc_worker.h"
 #include "mcmc.h"
 #include "positive_smc_criterion.h"
@@ -202,6 +206,7 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
   this->transition_proposal_is_evaluated = another.transition_proposal_is_evaluated;
   this->prior_factors = another.prior_factors;
   this->measurement_factors = another.measurement_factors;
+  this->finite_state_independent = another.finite_state_independent;
   // (TW1) the copy has its own look-ahead estimator; its output and data are
   // made when it first runs
   if (another.lookahead != nullptr)
@@ -1791,6 +1796,435 @@ double ParticleFilter::complete_data_log_density(const Parameters &conditioned_o
   return result;
 }
 
+// (FS1, dev/algorithms/state-space.md FS) what the forward algorithm cannot
+// take: settings of a particle filter that change what a step is
+void ParticleFilter::check_finite_state(const std::string &who) const
+{
+  if (this->has_lookahead())
+    Rcpp::stop(who + ": the forward algorithm sums over every value of the state exactly, so it takes no look-ahead or "
+               "twisting (they are settings of a particle filter).");
+  if (this->crank_nicolson_sd > 0.0)
+    Rcpp::stop(who + ": correlated = crank_nicolson(…) is a setting of a particle filter; the forward algorithm has no random numbers to correlate.");
+  if (this->follows_caller_target)
+    Rcpp::stop(who + ": taking the observations in one at a time (an outer sequence = data(…)) is not available with the forward algorithm yet.");
+  if (this->predictions_per_update != 1)
+    Rcpp::stop(who + ": predictions_per_update must be 1 (several transitions between observations are not summed over yet).");
+  if (this->bridges != 1)
+    Rcpp::stop(who + ": bridges must be 1 (filter steps between observations are not summed over yet).");
+  if (!this->exact_observed.empty())
+    Rcpp::stop(who + ": a state observed exactly is not available with the forward algorithm.");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  if (hmm == NULL)
+    Rcpp::stop(who + ": the inner file is not a state-space model.");
+  if (hmm->has_lagged())
+    Rcpp::stop(who + ": a measurement reading the previous state is not available with the forward algorithm yet.");
+  if (!this->has_backward_density())
+    Rcpp::stop(who + ": the forward algorithm needs the probabilities of the transition: write it as "
+               "categorical(matrix = P), or give density(…, log = …).");
+  if (this->prior_factors.empty())
+    Rcpp::stop(who + ": the forward algorithm needs the probabilities of the state's first value (its prior is given only "
+               "as a simulator): write it as x ~ categorical(p).");
+}
+
+double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned_on_parameters, size_t states_given,
+                                                   std::vector<arma::colvec>* filtering,
+                                                   std::vector<arma::mat>* transitions,
+                                                   const std::string &who,
+                                                   std::vector<arma::colvec>* log_terms_kept)
+{
+  if (this->initialised == false)
+  {
+    this->setup(conditioned_on_parameters);
+    this->initialised = true;
+  }
+  this->check_finite_state(who);
+  const std::vector<std::string> names = this->state_variables(conditioned_on_parameters);
+  if (names.empty())
+    Rcpp::stop(who + ": the inner file's state was not found (does the outer model have a variable of the same name?).");
+  if (names.size() != 1)
+    Rcpp::stop(who + ": the state is one variable taking the values 1 to K; the inner file's state has " +
+               std::to_string(names.size()) + " variables.");
+  const std::string &state = names[0];
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  const ProposalKernel* transition = hmm->get_transition_kernel();
+  const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(transition);
+  // the state at value j (1..K) at the current time's context
+  auto at_value = [&](size_t j) {
+    Parameters at;
+    at[state] = arma::mat(1, 1, arma::fill::value(double(j)));
+    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+    return at;
+  };
+  // K: the size of the transition's matrix, or the number given
+  size_t K = states_given;
+  if (categorical != NULL)
+  {
+    this->set_generation_context(0);
+    bool valid = true;
+    const size_t from_matrix = categorical->transition_matrix(at_value(1), &valid).n_rows;
+    if ((states_given > 0) && (states_given != from_matrix))
+      Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the transition's matrix is " +
+                 std::to_string(from_matrix) + " x " + std::to_string(from_matrix) + ".");
+    K = from_matrix;
+  }
+  if (K == 0)
+    Rcpp::stop(who + ": the number of values of " + state + " is not known: write the transition as categorical(matrix = P)" +
+               std::string((who.rfind("forward", 0) == 0) ? ", or give forward(inner, states = K)." : "."));
+  VectorIndex priors(this->prior_factors);
+  VectorIndex measurements(this->measurement_factors);
+  ForwardRecursion recursion;
+  std::vector<Particle> previous, current;
+  const size_t T = this->number_of_times();
+  if (filtering != NULL)
+    filtering->clear();
+  if (transitions != NULL)
+  {
+    transitions->clear();
+    transitions->push_back(arma::mat());
+  }
+  if (log_terms_kept != NULL)
+    log_terms_kept->clear();
+  for (size_t t = 0; t < T; ++t)
+  {
+    // the same context, and the same terms in the same order, as the
+    // complete-data density (complete_data_log_density) at each path
+    this->set_generation_context(t);
+    current.clear();
+    current.reserve(K);
+    arma::colvec log_terms(K);
+    for (size_t j = 0; j < K; ++j)
+    {
+      current.emplace_back(at_value(j + 1), this->factors.get(), (const std::vector<const ProposalKernel*>*)nullptr,
+                           (const std::vector<const ProposalKernel*>*)nullptr);
+      double term = 0.0;
+      if (t == 0)
+        term = current[j].evaluate_likelihoods(&priors);
+      if (term != -arma::datum::inf)
+        term = term + current[j].evaluate_likelihoods(&measurements);
+      log_terms(j) = term;
+    }
+    if (log_terms_kept != NULL)
+      log_terms_kept->push_back(log_terms);
+    if (t == 0)
+      recursion.start(log_terms);
+    else
+    {
+      arma::mat P(K, K);
+      if (categorical != NULL)
+      {
+        // (the old side of the step holds what the matrix reads, as in
+        // evaluate_kernel; the matrix does not read the state)
+        bool valid = true;
+        P = categorical->transition_matrix(previous[0].parameters, &valid);
+        if (!valid)
+          return -arma::datum::inf; // (an entry outside [0, 1]: a parameter outside the model's range)
+        if (P.n_rows != K)
+          Rcpp::stop(who + ": the transition's matrix is " + std::to_string(P.n_rows) + " x " + std::to_string(P.n_cols) +
+                     " at time " + std::to_string(t + 1) + ", but " + std::to_string(K) + " x " + std::to_string(K) + " at the first.");
+      }
+      else if (this->finite_state_independent)
+      {
+        // (FS-E1) one row, the same for every previous value
+        for (size_t j = 0; j < K; ++j)
+          P(0, j) = std::exp(transition->evaluate_kernel(current[j], previous[0]));
+        for (size_t i = 1; i < K; ++i)
+          P.row(i) = P.row(0);
+      }
+      else
+      {
+        for (size_t i = 0; i < K; ++i)
+          for (size_t j = 0; j < K; ++j)
+            P(i, j) = std::exp(transition->evaluate_kernel(current[j], previous[i]));
+      }
+      recursion.step(P, log_terms);
+      if (transitions != NULL)
+        transitions->push_back(P);
+    }
+    if (recursion.impossible() || std::isnan(recursion.get_log_likelihood()))
+      return recursion.get_log_likelihood();
+    if (filtering != NULL)
+      filtering->push_back(recursion.filtering());
+    previous.swap(current);
+  }
+  return recursion.get_log_likelihood();
+}
+
+// (FS4, dev/algorithms/state-space.md FS) Fisher's identity: d/dtheta log p(y)
+// = E[d/dtheta log p(x, y) | y], and the complete-data log density is a sum
+// of blocks each reading x at one time (or two), so the expectation needs only
+// the one- and two-time smoothing distributions:
+//   sum_j gamma_1(j) d log mu(j) + sum_t sum_j gamma_t(j) d log g_t(y_t | j)
+//   + sum_t sum_ij xi_t(i, j) d log P_t(i, j).
+// Each block's gradient is the one the complete-data density uses (C375),
+// at the same context (set_generation_context) and with the previous time's
+// parameters on the transition's old side, as complete_data_gradient has them.
+arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, const Parameters &conditioned_on_parameters,
+                                                size_t states_given, const std::string &who)
+{
+  FiniteStateSmoothing smoothed;
+  {
+    std::vector<arma::colvec> filtering;
+    std::vector<arma::mat> transitions;
+    smoothed.log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
+    // (a point of zero likelihood, e.g. a gradient move's proposal outside the
+    // parameters' range: its proposal is rejected whatever the gradient there;
+    // zero, as a uniform prior's gradient is outside its range)
+    if (!std::isfinite(smoothed.log_likelihood) || (filtering.size() != this->number_of_times()))
+    {
+      const arma::mat theta = conditioned_on_parameters[variable];
+      return arma::mat(theta.n_rows, theta.n_cols, arma::fill::zeros);
+    }
+    smooth_finite_state(filtering, transitions, true, smoothed);
+  }
+  const std::vector<std::string> differenced = this->complete_data_differenced_blocks(variable, conditioned_on_parameters);
+  if (!differenced.empty())
+  {
+    std::string list;
+    for (size_t k = 0; k < differenced.size(); ++k)
+      list += (k == 0 ? "" : (k + 1 == differenced.size() ? " and " : ", ")) + differenced[k];
+    Rcpp::stop("the gradient of " + who + " in " + variable + " is not available: in its inner model, " + list + " " +
+               (differenced.size() > 1 ? "have" : "has") + " no exact gradient (give a transition's matrix as numbers, an "
+               "expression of the parameters or a C++ template; a measurement written in C++ with gradient = autodiff), "
+               "or use moves without gradients on " + variable + ".");
+  }
+  const std::string state = this->state_variables(conditioned_on_parameters)[0];
+  if (variable == state)
+    Rcpp::stop(who + ": " + variable + " takes the values 1 to K, so the likelihood has no gradient in it.");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  const ProposalKernel* transition = hmm->get_transition_kernel();
+  const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(transition);
+  const size_t T = this->number_of_times();
+  const size_t K = smoothed.smoothing.n_cols;
+  const arma::mat theta = conditioned_on_parameters[variable];
+  arma::mat gradient(theta.n_rows, theta.n_cols, arma::fill::zeros);
+  auto at_value = [&](size_t j) {
+    Parameters at;
+    at[state] = arma::mat(1, 1, arma::fill::value(double(j)));
+    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+    return at;
+  };
+  std::vector<Parameters> previous, current;
+  for (size_t t = 0; t < T; ++t)
+  {
+    this->set_generation_context(t);
+    current.clear();
+    for (size_t j = 0; j < K; ++j)
+      current.push_back(at_value(j + 1));
+    std::vector<size_t> blocks = this->measurement_factors;
+    if (t == 0)
+      blocks.insert(blocks.begin(), this->prior_factors.begin(), this->prior_factors.end());
+    for (size_t j = 0; j < K; ++j)
+    {
+      const double weight = smoothed.smoothing(t, j);
+      if (!(weight > 0.0))
+        continue;
+      for (size_t f : blocks)
+      {
+        VectorIndex one(f);
+        Particle particle(current[j], this->factors.get(), NULL, NULL);
+        particle.evaluate_likelihoods(&one);
+        gradient = gradient + weight*particle.direct_get_gradient_of_log(variable, &one);
+      }
+    }
+    if (t > 0)
+    {
+      const arma::mat &weights = smoothed.pairwise.slice(t - 1);
+      if (categorical != NULL)
+        gradient = gradient + categorical->weighted_parameter_gradient_of_log(variable, weights, previous[0]);
+      else if (this->finite_state_independent)
+      {
+        // (FS-E1) the gradient of log P(i, j) does not depend on i: weighted by sum_i xi(i, j)
+        const arma::rowvec column_sums = arma::sum(weights, 0);
+        for (size_t j = 0; j < K; ++j)
+          if (column_sums(j) > 0.0)
+            gradient = gradient + column_sums(j)*transition->parameter_gradient_of_log(variable, current[j], previous[0]);
+      }
+      else
+        for (size_t i = 0; i < K; ++i)
+          for (size_t j = 0; j < K; ++j)
+            if (weights(i, j) > 0.0)
+              gradient = gradient + weights(i, j)*transition->parameter_gradient_of_log(variable, current[j], previous[i]);
+    }
+    previous.swap(current);
+  }
+  return gradient;
+}
+
+// (FS7, dev/algorithms/state-space.md FS) Louis' identity:
+//   d^2 log p(y) = E[d^2 log p(x, y) | y] + Cov(d log p(x, y) | y),
+// d log p(x, y) = S = sum_t s_t(x_{t-1}, x_t), the score's blocks (the state's
+// prior and measurements at t, reading x_t; the transition, reading x_{t-1}, x_t).
+// The expectation: each block's second derivatives weighted by the smoothing
+// (pairwise for the transition), as FS4 weights the gradients. The covariance:
+// E[S1 S2^T] by a forward recursion of the score's first and second moments
+// given x_t = j and y_1..t (the "forward smoothing" of an additive functional):
+//   m_t(j) = sum_i b_t(i | j) [m_{t-1}(i) + s_t(i, j)],
+//   M_t(j) = sum_i b_t(i | j) [M_{t-1}(i) + m1_{t-1}(i) s2_t(i, j)^T + s1_t(i, j) m2_{t-1}(i)^T + s1_t(i, j) s2_t(i, j)^T],
+// with b_t(i | j) = alpha_{t-1}(i) P_t(i, j) / pred_t(j), the backward kernel;
+// then E[S1 S2^T | y] = sum_j alpha_T(j) M_T(j) and E[S] = sum_j alpha_T(j) m_T(j).
+// O(T K^2 d1 d2). The transition's blocks need categorical(matrix = P).
+arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, const std::string &variable2,
+                                               const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who)
+{
+  const arma::mat theta1 = conditioned_on_parameters[variable1], theta2 = conditioned_on_parameters[variable2];
+  const arma::uword d1 = theta1.n_elem, d2 = theta2.n_elem;
+  std::vector<arma::colvec> filtering;
+  std::vector<arma::mat> transitions;
+  const double log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
+  if (!std::isfinite(log_likelihood) || (filtering.size() != this->number_of_times()))
+    return arma::mat(d1, d2, arma::fill::zeros); // (zero likelihood here: as the gradient, FS4)
+  FiniteStateSmoothing smoothed;
+  smooth_finite_state(filtering, transitions, true, smoothed);
+  for (const std::string &v : {variable1, variable2})
+  {
+    const std::vector<std::string> differenced = this->complete_data_differenced_blocks(v, conditioned_on_parameters);
+    if (!differenced.empty())
+      Rcpp::stop("the second derivatives of " + who + " in " + v + " are not available: in its inner model, " + differenced[0] +
+                 " has no exact gradient.");
+  }
+  const std::string state = this->state_variables(conditioned_on_parameters)[0];
+  if ((variable1 == state) || (variable2 == state))
+    Rcpp::stop(who + ": " + state + " takes the values 1 to K, so the likelihood has no derivatives in it.");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(hmm->get_transition_kernel());
+  if ((categorical == NULL) || !categorical->has_parameter_hessian())
+    Rcpp::stop("the second derivatives of " + who + " need the transition written as categorical(matrix = P), with P as numbers, an "
+               "expression of the parameters or a C++ template on the number type.");
+  const size_t T = this->number_of_times();
+  const size_t K = smoothed.smoothing.n_cols;
+  auto at_value = [&](size_t j) {
+    Parameters at;
+    at[state] = arma::mat(1, 1, arma::fill::value(double(j)));
+    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+    return at;
+  };
+  arma::mat expected(d1, d2, arma::fill::zeros);
+  std::vector<arma::colvec> m1(K), m2(K), next_m1(K), next_m2(K);
+  std::vector<arma::mat> M(K), next_M(K);
+  std::vector<Parameters> previous, current;
+  for (size_t t = 0; t < T; ++t)
+  {
+    this->set_generation_context(t);
+    current.clear();
+    for (size_t j = 0; j < K; ++j)
+      current.push_back(at_value(j + 1));
+    std::vector<size_t> blocks = this->measurement_factors;
+    if (t == 0)
+      blocks.insert(blocks.begin(), this->prior_factors.begin(), this->prior_factors.end());
+    // the blocks reading x_t alone: their scores e1, e2 at each value, and
+    // their second derivatives weighted by the smoothing
+    std::vector<arma::colvec> e1(K, arma::colvec(d1, arma::fill::zeros)), e2(K, arma::colvec(d2, arma::fill::zeros));
+    for (size_t j = 0; j < K; ++j)
+    {
+      for (size_t f : blocks)
+      {
+        VectorIndex one(f);
+        Particle particle(current[j], this->factors.get(), NULL, NULL);
+        particle.evaluate_likelihoods(&one);
+        e1[j] += arma::vectorise(particle.direct_get_gradient_of_log(variable1, &one));
+        e2[j] += (variable2 == variable1) ? arma::vectorise(particle.direct_get_gradient_of_log(variable1, &one))
+                                          : arma::vectorise(particle.direct_get_gradient_of_log(variable2, &one));
+        const double weight = smoothed.smoothing(t, j);
+        if (weight > 0.0)
+        {
+          LikelihoodEstimatorOutput* output = NULL;
+          if (const HMMFactorVariables* hmm_variables = dynamic_cast<const HMMFactorVariables*>(particle.factor_variables.get()))
+            output = hmm_variables->get_output(f);
+          else if (const VectorFactorVariables* vector_variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get()))
+            output = vector_variables->get_output(f);
+          if (output == NULL)
+            Rcpp::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
+          expected += weight*output->get_second_gradient_of_log(variable1, variable2, current[j]);
+        }
+      }
+    }
+    if (t == 0)
+    {
+      for (size_t j = 0; j < K; ++j)
+      {
+        m1[j] = e1[j];
+        m2[j] = e2[j];
+        M[j] = e1[j]*e2[j].t();
+      }
+    }
+    else
+    {
+      const arma::mat &P = transitions[t];
+      // the transition's blocks: second derivatives weighted by the pairwise smoothing; scores per pair
+      expected += categorical->weighted_parameter_hessian_of_log(variable1, variable2, smoothed.pairwise.slice(t - 1), previous[0]);
+      const std::vector<arma::colvec> tau1 = categorical->parameter_gradients_of_log(variable1, previous[0]);
+      const std::vector<arma::colvec> tau2 = (variable2 == variable1) ? tau1 : categorical->parameter_gradients_of_log(variable2, previous[0]);
+      const arma::colvec predicted = P.t()*filtering[t - 1];
+      for (size_t j = 0; j < K; ++j)
+      {
+        next_m1[j].zeros(d1);
+        next_m2[j].zeros(d2);
+        next_M[j].zeros(d1, d2);
+        if (!(predicted(j) > 0.0))
+          continue;
+        for (size_t i = 0; i < K; ++i)
+        {
+          const double b = filtering[t - 1](i)*P(i, j)/predicted(j);
+          if (!(b > 0.0))
+            continue;
+          const arma::uword k = i + j*K; // (column-major, as P(i, j))
+          const arma::colvec s1 = tau1[k] + e1[j], s2 = tau2[k] + e2[j];
+          next_m1[j] += b*(m1[i] + s1);
+          next_m2[j] += b*(m2[i] + s2);
+          next_M[j] += b*(M[i] + m1[i]*s2.t() + s1*m2[i].t() + s1*s2.t());
+        }
+      }
+      m1.swap(next_m1);
+      m2.swap(next_m2);
+      M.swap(next_M);
+    }
+    previous.swap(current);
+  }
+  arma::colvec score1(d1, arma::fill::zeros), score2(d2, arma::fill::zeros);
+  arma::mat second(d1, d2, arma::fill::zeros);
+  for (size_t j = 0; j < K; ++j)
+  {
+    const double a = filtering[T - 1](j);
+    if (!(a > 0.0))
+      continue;
+    score1 += a*m1[j];
+    score2 += a*m2[j];
+    second += a*M[j];
+  }
+  return expected + second - score1*score2.t();
+}
+
+// (FS3) the forward pass keeping everything, then the smoothing (from the
+// filtering distributions and transitions) and the Viterbi path (from the log
+// terms and transitions)
+void ParticleFilter::finite_state_smooth(const Parameters &conditioned_on_parameters, size_t states_given, bool pairwise,
+                                         FiniteStateSmoothing &out, const std::string &who)
+{
+  std::vector<arma::colvec> filtering, log_terms;
+  std::vector<arma::mat> transitions;
+  out.log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who, &log_terms);
+  if (!std::isfinite(out.log_likelihood) || (filtering.size() != this->number_of_times()))
+    Rcpp::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
+               std::to_string(out.log_likelihood) + ").");
+  smooth_finite_state(filtering, transitions, pairwise, out);
+  out.viterbi = viterbi_finite_state(log_terms, transitions);
+}
+
+// (FS2) forward filtering, backward sampling: the forward pass keeping each
+// time's filtering distribution and transition matrix, then the path drawn
+// backwards (backward_sample_finite_state)
+arma::colvec ParticleFilter::finite_state_draw_path(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters,
+                                                    size_t states_given, const std::string &who)
+{
+  std::vector<arma::colvec> filtering;
+  std::vector<arma::mat> transitions;
+  const double log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
+  if (!std::isfinite(log_likelihood) || (filtering.size() != this->number_of_times()))
+    Rcpp::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
+               std::to_string(log_likelihood) + "), so none can be drawn.");
+  return backward_sample_finite_state(rng, filtering, transitions);
+}
+
 // (C375) which blocks of the complete-data density lack an exact gradient in
 // the variable (named for messages)
 std::vector<std::string> ParticleFilter::complete_data_differenced_blocks(const std::string &variable,
@@ -1989,6 +2423,25 @@ void ParticleFilter::set_series(const std::vector<std::string> &series)
   hmm->set_series(series);
 }
 
+void ParticleFilter::set_whole(const std::vector<std::string> &whole)
+{
+  HMMFactors* hmm = dynamic_cast<HMMFactors*>(this->factors.get());
+  if (hmm == NULL)
+    Rcpp::stop("internal: set_whole on a filter without a state-space model's factors.");
+  hmm->set_whole(whole);
+}
+
+void ParticleFilter::add_transform(DataTransform* transform)
+{
+  HMMFactors* hmm = dynamic_cast<HMMFactors*>(this->factors.get());
+  if (hmm == NULL)
+  {
+    delete transform;
+    Rcpp::stop("internal: add_transform on a filter without a state-space model's factors.");
+  }
+  hmm->add_transform(transform);
+}
+
 // --- (TW1) the auxiliary particle filter's look-ahead -------------------------
 
 void ParticleFilter::set_lookahead(LikelihoodEstimator* lookahead_in)
@@ -2089,8 +2542,9 @@ void ParticleFilter::add_lookahead(SMCOutput* current_state, arma::colvec &incre
       else
       for (size_t i = 0; i < N; ++i)
       {
-        if (!transition->gaussian_moments(current[i]->back(), variables, m, S))
-          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, without a transform).");
+        // (FN1b) the moments in the step's coordinates, those of the policy
+        if (!transition->coordinate_moments(current[i]->back(), variables, m, S))
+          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
         here(i) = this->policy->log_integral(k + 1, m, S);
       }
     }
@@ -2332,14 +2786,30 @@ void ParticleFilter::twist_initial_proposal()
 // at the first particle of the previous generation
 std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &run, bool direct)
 {
+  std::vector<std::vector<const Particle*>> generations(run.number_of_stored_generations());
+  for (size_t k = 0; k < generations.size(); ++k)
+  {
+    const Particles &generation = run.stored_generation(k);
+    generations[k].resize(generation.size());
+    for (size_t i = 0; i < generation.size(); ++i)
+      generations[k][i] = &generation[i]->back();
+  }
+  return this->records_of(generations, &run, direct);
+}
+
+std::vector<ControlledStep> ParticleFilter::records_of(const std::vector<std::vector<const Particle*>> &generations,
+                                                       const SMCOutput* run, bool direct)
+{
   if (this->policy == nullptr)
     Rcpp::stop("controlled_records: the filter is not twisted (internal error).");
+  if (!direct && (run == NULL))
+    Rcpp::stop("controlled_records: incremental refinement needs a run's weights (internal error).");
   const HMMFactors* hmm = static_cast<const HMMFactors*>(this->factors.get());
   const ProposalKernel* transition = hmm->get_transition_kernel();
   const size_t steps = this->policy->number_of_steps();
   const size_t d = this->policy->dimension();
-  if (run.number_of_stored_generations() != steps)
-    Rcpp::stop("controlled_records: the run kept " + std::to_string(run.number_of_stored_generations()) + " generations of " +
+  if (generations.size() != steps)
+    Rcpp::stop("controlled_records: the run kept " + std::to_string(generations.size()) + " generations of " +
                std::to_string(steps) + " (internal error).");
   std::vector<size_t> own;
   for (size_t f : this->measurement_factors)
@@ -2353,7 +2823,7 @@ std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &
   for (size_t k = 0; k < steps; ++k)
   {
     ControlledStep &record = records[k];
-    const Particles &generation = run.stored_generation(k);
+    const std::vector<const Particle*> &generation = generations[k];
     const size_t N = generation.size();
     if (direct)
       this->set_generation_context(k);
@@ -2366,8 +2836,13 @@ std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &
     }
     for (size_t i = 0; i < N; ++i)
     {
-      const Particle &particle = generation[i]->back();
-      record.X.row(i) = this->policy->stack(particle.parameters).t();
+      const Particle &particle = *generation[i];
+      // (FN1b) after the first step, the policy is a function of the step's
+      // coordinates w (the state itself, except for the Strang scheme)
+      if (k == 0)
+        record.X.row(i) = this->policy->stack(particle.parameters).t();
+      else
+        record.X.row(i) = transition->to_coordinates(this->policy->stack(particle.parameters), particle.parameters).t();
       if (direct && (k % this->bridges != 0))
         record.log_potential(i) = 0.0; // (SD2) a bridge step: no measurement
       else if (direct)
@@ -2376,11 +2851,11 @@ std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &
         record.log_potential(i) = scratch.evaluate_likelihoods(&measurements);
       }
       else
-        record.log_potential(i) = generation.incremental_log_weights(i);
+        record.log_potential(i) = run->stored_generation(k).incremental_log_weights(i);
       if (k + 1 < steps)
       {
-        if (!transition->gaussian_moments(particle, variables, m, S))
-          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, without a transform).");
+        if (!transition->coordinate_moments(particle, variables, m, S))
+          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
         record.next_mean[i] = m;
         record.next_covariance[i] = S;
       }
@@ -2389,8 +2864,8 @@ std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &
       record.check_covariance = this->initial_covariance;
     else
     {
-      const Particle &previous = run.stored_generation(k - 1)[0]->back();
-      if (!transition->gaussian_moments(previous, variables, m, S))
+      const Particle &previous = *generations[k - 1][0];
+      if (!transition->coordinate_moments(previous, variables, m, S))
         Rcpp::stop("twisting needs a Gaussian transition model (internal error).");
       record.check_covariance = S;
     }
@@ -2411,17 +2886,16 @@ std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &
     for (size_t k = 0; k < steps; ++k)
     {
       ControlledStep &record = records[k];
-      const Particles &generation = run.stored_generation(k);
+      const std::vector<const Particle*> &generation = generations[k];
       const size_t N = generation.size();
       if (this->generation_is_observed(k))
       {
-        sde->observed_split(generation[0]->back().parameters, record.fixed, record.free);
+        sde->observed_split(generation[0]->parameters, record.fixed, record.free);
         if (k > 0)
         {
           // the conditioned step's covariance, at the first particle's ancestor
-          const Particles &previous_generation = run.stored_generation(k - 1);
           const Data values = this->observed_values_at(this->first_index + k/this->bridges);
-          sde->conditioned_step(previous_generation[0]->back().parameters, values, fixed, free, y, m, S, log_marginal);
+          sde->conditioned_step(generations[k - 1][0]->parameters, values, fixed, free, y, m, S, log_marginal);
           record.check_covariance = S;
         }
       }
@@ -2431,7 +2905,7 @@ std::vector<ControlledStep> ParticleFilter::controlled_records(const SMCOutput &
         L[k].set_size(N);
         for (size_t i = 0; i < N; ++i)
         {
-          sde->conditioned_step(generation[i]->back().parameters, values, record.next_fixed, record.next_free, record.next_values,
+          sde->conditioned_step(generation[i]->parameters, values, record.next_fixed, record.next_free, record.next_values,
                                 record.next_mean[i], record.next_covariance[i], log_marginal);
           L[k](i) = log_marginal;
         }
@@ -2458,6 +2932,9 @@ void ParticleFilter::set_controlled(const ControlledSettings &settings, size_t p
 {
   if (this->policy == nullptr)
     Rcpp::stop("twisting: the filter is not built for twisting (internal error).");
+  if ((settings.start == ControlledSettings::Start::coarse) && (this->bridges == 1))
+    Rcpp::stop("controlled(start = \"coarse\"): the coarse start is for a filter with bridges (bridges = B, B > 1); "
+               "it fits the first policy on points from the filter without them.");
   this->controlled = true;
   this->controlled_runs = ControlledRuns(settings, particles);
 }
@@ -2516,5 +2993,85 @@ void ParticleFilter::controlled_after_iterations()
 {
   this->reset_to_first_time();
   this->twist_initial_proposal();
+}
+
+// (FN2, dev/algorithms/state-space.md) the coarse start. With bridges, the
+// first pilot run from psi = 1 is a bootstrap filter over the bridge steps,
+// which can collapse (a hypoelliptic diffusion observed exactly: a path that
+// ends its interval far from the data is given a huge latent jump). Instead:
+// (1) this filter without bridges runs its own controlled iterations, then
+// one twisted run; (2) its particles at observation k are the points of
+// generation kB (with the bridged time step), and B - 1 steps of the
+// untwisted transition from each give the points of the bridge generations;
+// (3) the policy is fitted to their records by direct refinement (no
+// weights, so nothing collapses). The coarse runs draw from this filter's
+// random-number stream, before the pilot runs, so the estimate stays
+// unbiased (any policy is allowed).
+void ParticleFilter::controlled_start(QuadraticPolicy &policy, const Parameters* conditioned_on_parameters)
+{
+  if (&policy != this->policy.get())
+    Rcpp::stop("controlled_start: not the filter's policy (internal error).");
+  const size_t B = this->bridges;
+  if (B == 1)
+    Rcpp::stop("controlled(start = \"coarse\") needs bridges (internal error).");
+  // (1) the filter without bridges, with a policy of its own
+  std::unique_ptr<ParticleFilter> coarse(new ParticleFilter(*this));
+  coarse->bridges = 1;
+  coarse->set_policy(coarse->zero_policy());
+  ControlledSettings settings = this->controlled_runs.get_settings();
+  settings.start = ControlledSettings::Start::none;
+  settings.warm_start = ControlledSettings::WarmStart::none;
+  coarse->set_controlled(settings, this->controlled_number_of_particles());
+  coarse->controlled_iterations(conditioned_on_parameters);
+  std::unique_ptr<SMCOutput> run(coarse->pilot_run(conditioned_on_parameters));
+  // (2) the points: the coarse particles at the observations, and the
+  // untwisted bridged transition from them between
+  const HMMFactors* hmm = static_cast<const HMMFactors*>(this->factors.get());
+  const ProposalKernel* transition = hmm->get_transition_kernel();
+  const std::vector<std::string> &variables = this->policy->get_variables();
+  const size_t G = this->number_of_generations();
+  const size_t K = run->number_of_stored_generations();
+  if ((K - 1)*B + 1 != G)
+    Rcpp::stop("controlled_start: the coarse run has " + std::to_string(K) + " generations (internal error).");
+  // the schedule variables of generation g (a copy each, as a particle holds them)
+  auto schedule = [&](size_t g) { this->set_generation_context(g); return this->sequencer.schedule_parameters.deep_copy(); };
+  std::vector<std::vector<Particle>> points(G);
+  for (size_t k = 0; k < K; ++k)
+  {
+    const Particles &generation = run->stored_generation(k);
+    const size_t N = generation.size();
+    points[k*B].reserve(N);
+    for (size_t i = 0; i < N; ++i)
+    {
+      Parameters at = generation[i]->back().parameters;
+      at.merge_with_fixed(schedule(k*B));
+      points[k*B].push_back(Particle(at));
+    }
+    if (k + 1 == K)
+      break;
+    for (size_t j = 1; j < B; ++j)
+    {
+      const Parameters next_schedule = schedule(k*B + j);
+      points[k*B + j].reserve(N);
+      for (size_t i = 0; i < N; ++i)
+      {
+        const Particle &from = points[k*B + j - 1][i];
+        Parameters state = transition->simulate(*this->rng, from);
+        Parameters at = from.parameters;
+        at.merge_with_fixed(next_schedule);
+        for (const std::string &v : variables)
+          at.overwrite_variable(v, state[v]);
+        points[k*B + j].push_back(Particle(at));
+      }
+    }
+  }
+  // (3) the fit, by direct refinement, from psi = 1
+  std::vector<std::vector<const Particle*>> generations(G);
+  for (size_t g = 0; g < G; ++g)
+    for (const Particle &p : points[g])
+      generations[g].push_back(&p);
+  policy.reset();
+  this->controlled_runs.fit(policy, this->records_of(generations, NULL, true), true);
+  this->reset_to_first_time();
 }
 }

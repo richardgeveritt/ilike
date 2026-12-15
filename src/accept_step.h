@@ -7,6 +7,8 @@
 #include "particle.h"
 #include "index.h"
 #include "early_rejection.h"
+#include "acceptance_test.h"
+#include "bernoulli_factory.h"
 
 namespace ilike
 {
@@ -30,34 +32,18 @@ class AcceptUniforms
 public:
   explicit AcceptUniforms(RandomNumberGenerator &rng_in) : rng(&rng_in) {}
   double next() { return runif(*this->rng); }
+  // (BA-2) the generator of the decision's other draws (the Bernoulli
+  // factory's portkey coin and flips): the move's, by default
+  RandomNumberGenerator& generator() { return *this->rng; }
 private:
   RandomNumberGenerator* rng;
 };
 
-// The test: accept iff threshold(u) < log ratio. For Metropolis the threshold
-// is log u (accept with probability min(1, r)). A NaN ratio is never accepted.
-class AcceptanceTest
+// The test (the rule and its threshold) is in acceptance_test.h. The move's
+// threshold, drawn from the decision's uniforms.
+inline double draw_threshold(const AcceptanceTest &test, AcceptUniforms &uniforms)
 {
-public:
-  double threshold(double u) const { return std::log(u); }
-  double draw_threshold(AcceptUniforms &uniforms) const { return this->threshold(uniforms.next()); }
-  static bool passes(double threshold, double log_ratio) { return threshold < log_ratio; }
-  // the acceptance probability, for adaptors and diagnostics: min(1, r), 0 for NaN
-  double probability(double log_ratio) const
-  {
-    if (log_ratio >= 0.0)
-      return 1.0;
-    if (log_ratio != log_ratio)
-      return 0.0;
-    return std::exp(log_ratio);
-  }
-};
-
-// The rule every move uses until moves hold their own (BA-1).
-inline const AcceptanceTest& metropolis_acceptance()
-{
-  static const AcceptanceTest test;
-  return test;
+  return test.threshold(uniforms.next());
 }
 
 struct AcceptOutcome
@@ -69,6 +55,8 @@ struct AcceptOutcome
   bool ratio_known = true;
   // when ratio_known: the log ratio (-inf when !in_support)
   double log_ratio = -arma::datum::inf;
+  // (BA-2) the loops of the Bernoulli factory that decided (0: no factory)
+  size_t loops = 0;
   // the acceptance probability for adaptors and tuning: the test's
   // probability of log_ratio; the indicator after early rejection; 0 when
   // !in_support. (Computed only when asked for: an exp per decision.)
@@ -90,6 +78,45 @@ struct AcceptOutcome
 // proposal in the support; with early_rejection (factors with deferred draws
 // pending), log_ratio(0, 0) instead gives the terms that are not factors.
 // The uniform is drawn first, before the evaluation, as early rejection needs.
+//
+// (BA-2) With bernoulli_factory factors in the move (factory, NULL if none) or
+// the portkey rule, the decision is the Bernoulli factory's (the two-coin
+// algorithm of Goncalves, Latuszynski & Roberts 2017; portkey and flipped
+// portkey, Vats et al. 2022). The coin factors' values are the logs of their
+// bounds, so log_ratio is log(c_y/c_x) in the two-coin algorithm's notation
+// (log(c~_x/c~_y) with lower bounds), and its first coin, of probability
+// c_y/(c_x + c_y), is Barker's test of that ratio. In each loop: (portkey)
+// reject with probability 1 - beta; then the first coin C; then the product
+// coin of the move's factors, at the proposal when C = 1 and at the current
+// point when C = 0 (the other way round with lower bounds): heads ends the
+// loop, accepting if C = 1 and rejecting if C = 0; tails loops. Without coins
+// the product coin is always heads. Early rejection is not used with it, and
+// the outcome is the indicator (ratio_known false): its probability is not
+// known.
+inline bool factory_decides(const AcceptanceTest &test, AcceptUniforms &uniforms, double threshold, double log_ratio,
+                            const BernoulliFactory* factory, const Particle &current, const Particle &proposed,
+                            size_t &loops)
+{
+  RandomNumberGenerator &rng = uniforms.generator();
+  const bool lower = (factory != NULL) && factory->lower_bounds();
+  const double beta = test.is_portkey() ? test.get_beta() : 1.0;
+  for (loops = 1; ; ++loops)
+  {
+    if (loops > 1)
+      threshold = draw_threshold(test, uniforms);
+    if ((beta < 1.0) && !(runif(rng) < beta))
+      return false;
+    const bool first = AcceptanceTest::passes(threshold, log_ratio);
+    if (factory == NULL)
+      return first;
+    const Particle &at = (first != lower) ? proposed : current;
+    if (factory->all_heads(rng, at.parameters))
+      return first;
+    if ((loops % 65536) == 0)
+      Rcpp::checkUserInterrupt();
+  }
+}
+
 template <class LogRatio>
 inline AcceptOutcome decide_by_factors(const AcceptanceTest &test,
                                        AcceptUniforms &uniforms,
@@ -97,12 +124,14 @@ inline AcceptOutcome decide_by_factors(const AcceptanceTest &test,
                                        Particle &proposed,
                                        const Index* index,
                                        LogRatio log_ratio,
-                                       bool early_rejection)
+                                       bool early_rejection,
+                                       const BernoulliFactory* factory = NULL)
 {
   AcceptOutcome outcome;
-  double threshold = test.draw_threshold(uniforms);
+  double threshold = draw_threshold(test, uniforms);
+  const bool by_factory = (factory != NULL) || test.is_portkey();
   // (dev/plan.md 3.21) factors with deferred draws: early rejection
-  if (early_rejection && proposed.simulation_pending(index))
+  if (early_rejection && !by_factory && proposed.simulation_pending(index))
   {
     double extra = log_ratio(0.0, 0.0);
     outcome.accepted = early_rejection_accepts(threshold, current.get_cached_likelihoods(index), extra, proposed, index);
@@ -119,6 +148,14 @@ inline AcceptOutcome decide_by_factors(const AcceptanceTest &test,
     return outcome;
   }
   outcome.log_ratio = log_ratio(numerator, denominator);
+  if (by_factory)
+  {
+    // (a current point of zero target, log ratio +inf: accepted, as by the tests)
+    outcome.ratio_known = false;
+    outcome.accepted = (outcome.log_ratio == arma::datum::inf) ||
+                       factory_decides(test, uniforms, threshold, outcome.log_ratio, factory, current, proposed, outcome.loops);
+    return outcome;
+  }
   outcome.accepted = AcceptanceTest::passes(threshold, outcome.log_ratio);
   return outcome;
 }

@@ -21,6 +21,14 @@ do_smc_mcmc_move <- function(model_R, parameters_R, algorithm_parameter_list_R, 
     .Call(`_ilike_do_smc_mcmc_move`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
 
+do_dc_smc <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_iterations_to_store, parallel_in, grain_size_in, results_name_in, seed) {
+    .Call(`_ilike_do_dc_smc`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_iterations_to_store, parallel_in, grain_size_in, results_name_in, seed)
+}
+
+do_dc_tree <- function(model_R, parameters_R, seed) {
+    .Call(`_ilike_do_dc_tree`, model_R, parameters_R, seed)
+}
+
 do_smc_marginal <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R) {
     .Call(`_ilike_do_smc_marginal`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R)
 }
@@ -77,8 +85,20 @@ do_evaluate_gradients_at_points <- function(model_R, model_parameters_R, paramet
     .Call(`_ilike_do_evaluate_gradients_at_points`, model_R, model_parameters_R, parameters_in, points, variable, index_in, draws, seed)
 }
 
+do_forward_backward <- function(model_R, model_parameters_R, algorithm_parameter_list_R, points, factor_in, pairwise, seed) {
+    .Call(`_ilike_do_forward_backward`, model_R, model_parameters_R, algorithm_parameter_list_R, points, factor_in, pairwise, seed)
+}
+
 do_evaluate_log <- function(model_R, model_parameters_R, algorithm_parameter_list_R, parameters_in, index_in, results_name_in, seed) {
     .Call(`_ilike_do_evaluate_log`, model_R, model_parameters_R, algorithm_parameter_list_R, parameters_in, index_in, results_name_in, seed)
+}
+
+do_predictive_score <- function(model_R, model_parameters_R, particles_in, log_weights_in, factor_in, points_per_particle, test_in, seed) {
+    .Call(`_ilike_do_predictive_score`, model_R, model_parameters_R, particles_in, log_weights_in, factor_in, points_per_particle, test_in, seed)
+}
+
+do_evaluate_terms <- function(model_R, model_parameters_R, parameters_in, factor_in, seed) {
+    .Call(`_ilike_do_evaluate_terms`, model_R, model_parameters_R, parameters_in, factor_in, seed)
 }
 
 do_evaluate_log_with_fixed_params <- function(model_R, model_parameters_R, algorithm_parameter_list_R, fixed_parameter_list, parameters_in, index_in, results_name_in, seed) {
@@ -159,5 +179,13 @@ reset_informs <- function() {
 
 sample_store_check <- function() {
     .Call(`_ilike_sample_store_check`)
+}
+
+sampled_sde_spectrum_cpp <- function(omega, A, Sigma, H, R, h) {
+    .Call(`_ilike_sampled_sde_spectrum_cpp`, omega, A, Sigma, H, R, h)
+}
+
+sampled_sde_spectrum_matrix_cpp <- function(omega, A, Sigma, H, R, h) {
+    .Call(`_ilike_sampled_sde_spectrum_matrix_cpp`, omega, A, Sigma, H, R, h)
 }
 

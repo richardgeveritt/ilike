@@ -1,0 +1,34 @@
+// Generalised Bayes with a scoring rule: the posterior of the mean theta of a
+// normal model (standard deviation 1), with the likelihood replaced by
+// exp(-w * sum_i S(P_theta, y_i)), S the energy score estimated from 200
+// simulations of the model at theta. The last observation is an outlier: the
+// energy score's posterior is less pulled by it than the usual posterior.
+// The kernel score and the MMD are used the same way:
+//   sbi(kernel_score(200), …) or sbi(mmd(200), …)
+// (the kernel's bandwidth is the median distance between observations unless
+// bandwidth = … is given).
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+constants { real w = 1 }
+model {
+  theta ~ norm(0, 3)
+  factor score = sbi(energy_score(200), simulate = cpp::simulate_y, data = y, rate = w)
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(theta, 0.6))
+  termination = iterations(10000)
+}
+algorithm smc {
+  move m = metropolis(norm_rw(theta, 0.6), smc_adapt = gaussian())
+  sequence = annealing(power, [0, 1], factors = [score])
+  target = cess(0.9)
+  particles = 500
+}
+cpp {
+// one observation from the model at theta
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(1);
+  y(0) = rnorm(rng, parameters["theta"][0], 1.0);
+  return Data("y", y);
+}
+}

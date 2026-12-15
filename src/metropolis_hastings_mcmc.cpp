@@ -1,5 +1,6 @@
 #include "accept_step.h"
 #include <cmath>
+#include <typeinfo>
 #include "distributions.h"
 #include "utils.h"
 #include "metropolis_hastings_mcmc.h"
@@ -150,9 +151,9 @@ Particle MetropolisHastingsMCMC::move(RandomNumberGenerator &rng,
                                                     particle,
                                                     this->get_new_outputs_index(this->index.get()));
   AcceptUniforms uniforms(rng);
-  const AcceptanceTest &test = metropolis_acceptance();
+  const AcceptanceTest &test = this->acceptance;
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, proposed_particle, this->index.get(),
-                                            MHLogRatio{this->proposal.get(), particle, proposed_particle}, true);
+                                            MHLogRatio{this->proposal.get(), particle, proposed_particle}, true, this->factory.get());
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), outcome.acceptance_probability(test)); // (the indicator after early rejection: the ratio is not always known)
   if (outcome.accepted)
@@ -174,9 +175,9 @@ void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
                                                     particle,
                                                     this->get_new_outputs_index(this->index.get()));
   AcceptUniforms uniforms(rng);
-  const AcceptanceTest &test = metropolis_acceptance();
+  const AcceptanceTest &test = this->acceptance;
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, proposed_particle, this->index.get(),
-                                            MHLogRatio{this->proposal.get(), particle, proposed_particle}, true);
+                                            MHLogRatio{this->proposal.get(), particle, proposed_particle}, true, this->factory.get());
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), outcome.acceptance_probability(test));
   if (outcome.accepted)
@@ -191,11 +192,13 @@ void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
 Particle MetropolisHastingsMCMC::subsample_move(RandomNumberGenerator &rng,
                                                 const Particle &particle) const
 {
+  if ((this->factory != NULL) || this->acceptance.is_portkey())
+    Rcpp::stop("A move with bernoulli_factory factors or accept = portkey(…) cannot be run on subsamples.");
   Particle proposed_particle = this->proposal->subsample_move(rng,
                                                               particle);
   
   AcceptUniforms uniforms(rng);
-  double threshold = metropolis_acceptance().draw_threshold(uniforms);
+  double threshold = draw_threshold(this->acceptance, uniforms);
   
   double numerator = proposed_particle.subsample_evaluate_likelihoods(this->index.get());
   double denominator = particle.subsample_target_evaluated;
@@ -294,9 +297,9 @@ void MetropolisHastingsMCMC::move_in_place(RandomNumberGenerator &rng,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
   AcceptUniforms uniforms(rng);
-  const AcceptanceTest &test = metropolis_acceptance();
+  const AcceptanceTest &test = this->acceptance;
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
-                                            MHLogRatio{this->proposal.get(), particle, scratch}, true);
+                                            MHLogRatio{this->proposal.get(), particle, scratch}, true, this->factory.get());
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, scratch, this->proposal.get(), outcome.acceptance_probability(test));
   if (outcome.accepted)
@@ -335,9 +338,9 @@ void MetropolisHastingsMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
   AcceptUniforms uniforms(rng);
-  const AcceptanceTest &test = metropolis_acceptance();
+  const AcceptanceTest &test = this->acceptance;
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
-                                            MHLogRatio{this->proposal.get(), particle, scratch}, false);
+                                            MHLogRatio{this->proposal.get(), particle, scratch}, false, this->factory.get());
   double acceptance_probability = outcome.acceptance_probability(test);
   if (outcome.in_support && (particle.tuning != NULL))
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
@@ -358,6 +361,23 @@ void MetropolisHastingsMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
   this->proposal->mcmc_adapt(step);
 }
 
+bool MetropolisHastingsMCMC::takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+{
+  const HMCProposalKernel* kernel = dynamic_cast<const HMCProposalKernel*>(this->proposal.get());
+  if ((kernel != NULL) && (kernel->get_chances() > 0))
+  {
+    why = "extra chances (chances = c) decide inside the trajectory with the Metropolis rule; "
+          "write chances = 0 to use another rule";
+    return false;
+  }
+  if (test.is_portkey() && (typeid(*this) != typeid(MetropolisHastingsMCMC)))
+  {
+    why = "this move's accept step is not a Metropolis-Hastings move's own";
+    return false;
+  }
+  return true;
+}
+
 // (C226) hmc's diagnostics; not for gibbs on a vector, whose kernel is
 // built on hmc's but makes no trajectory
 static const HMCProposalKernel* diagnosed_hmc(const ProposalKernel* proposal)
@@ -372,6 +392,9 @@ void MetropolisHastingsMCMC::diagnostic_names(std::vector<std::string> &names) c
 {
   if (diagnosed_hmc(this->proposal.get()) != NULL)
     names = {"leapfrog_steps", "accept_stat", "energy_error", "divergent"};
+  // (BA-2) the Bernoulli factory's loops in each decision
+  if ((this->factory != NULL) || this->acceptance.is_portkey())
+    names.push_back("factory_loops");
 }
 
 bool MetropolisHastingsMCMC::warming_up() const
@@ -390,17 +413,21 @@ void MetropolisHastingsMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng
   const HMCProposalKernel* kernel = diagnosed_hmc(this->proposal.get());
   if (adapting)
     this->proposal->prepare_mcmc_adaptation();
-  double steps = double(kernel->get_steps());
-  if (const double* tuning = kernel->tuning_values(particle))
-    steps = std::max(1.0, std::round(tuning[1]));
+  double steps = 0.0;
+  if (kernel != NULL)
+  {
+    steps = double(kernel->get_steps());
+    if (const double* tuning = kernel->tuning_values(particle))
+      steps = std::max(1.0, std::round(tuning[1]));
+  }
   this->proposal->move_into(rng,
                             particle,
                             this->get_new_outputs_index(this->index.get()),
                             scratch);
   AcceptUniforms uniforms(rng);
-  const AcceptanceTest &test = metropolis_acceptance();
+  const AcceptanceTest &test = this->acceptance;
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
-                                            MHLogRatio{this->proposal.get(), particle, scratch}, false);
+                                            MHLogRatio{this->proposal.get(), particle, scratch}, false, this->factory.get());
   double acceptance_probability = outcome.acceptance_probability(test);
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
@@ -411,11 +438,18 @@ void MetropolisHastingsMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng
     this->check_carried_over_factors(scratch, this->index.get());
     particle.swap(scratch);
   }
-  double energy_error = -outcome.log_ratio;
-  row[0] = steps;
-  row[1] = acceptance_probability;
-  row[2] = energy_error;
-  row[3] = (energy_error <= 1000.0) ? 0.0 : 1.0; // (above 1000, or not finite)
+  size_t column = 0;
+  if (kernel != NULL)
+  {
+    double energy_error = -outcome.log_ratio;
+    row[0] = steps;
+    row[1] = acceptance_probability;
+    row[2] = energy_error;
+    row[3] = (energy_error <= 1000.0) ? 0.0 : 1.0; // (above 1000, or not finite)
+    column = 4;
+  }
+  if ((this->factory != NULL) || this->acceptance.is_portkey())
+    row[column] = double(outcome.loops); // (BA-2)
   if (!adapting)
     return;
   AdaptationStep step;

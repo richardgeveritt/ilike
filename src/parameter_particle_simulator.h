@@ -76,8 +76,40 @@ public:
                      const Parameters &conditioned_on_parameters,
                      const Parameters &sequencer_parameters) const;
 
+  // (MIS-1) drawn by position when the proposal is
+  bool draws_by_position() const;
+  void prepare_positions(size_t seed, size_t number_of_points) const;
+  Particle simulate_at(size_t position,
+                       RandomNumberGenerator &rng,
+                       const Factors* factors,
+                       const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                       const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                       const Parameters &sequencer_parameters) const;
+  Particle simulate_at(size_t position,
+                       RandomNumberGenerator &rng,
+                       const Factors* factors,
+                       const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                       const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                       const Parameters &conditioned_on_parameters,
+                       const Parameters &sequencer_parameters) const;
+  void simulate_into_at(size_t position,
+                        RandomNumberGenerator &rng,
+                        Particle &target,
+                        const Factors* factors,
+                        const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                        const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                        const Parameters &sequencer_parameters) const;
+  void simulate_into_at(size_t position,
+                        RandomNumberGenerator &rng,
+                        Particle &target,
+                        const Factors* factors,
+                        const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                        const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                        const Parameters &conditioned_on_parameters,
+                        const Parameters &sequencer_parameters) const;
+
   double evaluate(const Particle &input) const;
-  
+
   double subsample_evaluate(const Particle &input) const;
 
   // (C2) its proposal pointed at `to` where it pointed at `from` (a copied SMC's own parameters)
@@ -89,6 +121,9 @@ public:
   // (TW3) the proposal it draws from (a particle filter twisting its
   // initial distribution resets a Gaussian proposal's moments between runs)
   const IndependentProposalKernel* get_proposal() const { return this->proposal.get(); }
+  // (MIS-5) a new proposal (owned from now on), for iterated importance
+  // sampling between its runs
+  void replace_proposal(const IndependentProposalKernel* proposal_in);
 
 protected:
   

@@ -42,7 +42,7 @@ test_that("a twisted filter: no twist is the bootstrap filter, the optimal twist
   zero = list(A = rep(list(matrix(0)), 5), b = rep(list(0), 5), c = rep(0, 5))
   for (seed in 1:2)
     expect_equal(twisted_pf(zero$A, zero$b, zero$c, 100, seed),
-                 suppressMessages(ilike::PF(recipe, algorithm = "bootstrap", seed = seed)), tolerance = 1e-8)
+                 as.numeric(suppressMessages(ilike::PF(recipe, algorithm = "bootstrap", seed = seed))), tolerance = 1e-8)
   # with psi*, every weight is the same: the estimate is exact whatever the particles
   truth = kf_log_likelihood(y)
   optimal = optimal_policy(y)
@@ -63,7 +63,7 @@ test_that("controlled SMC and the iterated APF: exact after one fit on a linear-
   recipe = ilike::compile(system.file("extdata", "lang_ssm_apf.ilike", package = "ilike"))
   for (algorithm in c("controlled", "controlled_direct", "controlled_ess", "iterated_apf"))
     for (seed in 1:2)
-      expect_equal(suppressMessages(ilike::PF(recipe, algorithm = algorithm, seed = seed)), truth, tolerance = 1e-7,
+      expect_equal(as.numeric(suppressMessages(ilike::PF(recipe, algorithm = algorithm, seed = seed))), truth, tolerance = 1e-7,
                    label = paste(algorithm, seed))
   expect_equal(suppressMessages(ilike::PF(recipe, algorithm = "controlled_none", seed = 1)),
                suppressMessages(ilike::PF(recipe, algorithm = "bootstrap", seed = 1)), tolerance = 1e-8)
@@ -97,4 +97,30 @@ test_that("controlled SMC is unbiased, with less variance than the bootstrap fil
   expect_lt(abs(mean(exp(controlled - reference)) - 1), 0.05)
   # (measured: 0.0018 against 0.040; at equal time, about 7 times less)
   expect_lt(var(controlled), var(bootstrap)/5)
+})
+
+# (C616) a fit with fewer points than the policy's coefficients is refused and
+# that step is not twisted: warned about once, with the number needed. A 2-d
+# linear-Gaussian model: the full policy has 2*3/2 + 2 + 1 = 6 coefficients,
+# the diagonal one 2*2 + 1 = 5.
+test_that("controlled SMC warns when its fits have too few particles", {
+  f = tempfile("csmc_few", fileext = ".ilike")
+  writeLines(c("data { y = [[0.5, -0.2], [1.0, 0.3], [0.2, 0.8], [-0.3, 0.1], [0.8, -0.5]] }",
+               "model {",
+               "  x ~ mvnorm([0, 0], [[1, 0], [0, 1]])",
+               "  transition x = linear_gaussian(matrix = [[0.5, 0.2], [0.1, 0.4]], covariance = [[1, 0], [0, 1]])",
+               "  factor obs = linear_gaussian(y, x, matrix = [[1, 0], [0, 1]], covariance = [[1, 0], [0, 1]])",
+               "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)",
+               "}",
+               "algorithm few { particles = 4",
+               "  twisting = controlled(iterations = 1)", "}",
+               "algorithm few_diagonal { particles = 4",
+               "  twisting = controlled(iterations = 1, diagonal = true)", "}",
+               "algorithm enough { particles = 20",
+               "  twisting = controlled(iterations = 1)", "}"), f)
+  recipe = ilike::compile(f)
+  expect_warning(ilike::PF(recipe, algorithm = "few", seed = 1),
+                 "has d\\(d \\+ 1\\)/2 \\+ d \\+ 1 = 6 coefficients.*diagonal = true")
+  expect_warning(ilike::PF(recipe, algorithm = "few_diagonal", seed = 1), "2d \\+ 1 = 5 coefficients")
+  expect_no_warning(ilike::PF(recipe, algorithm = "enough", seed = 1))
 })

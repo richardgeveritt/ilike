@@ -613,6 +613,17 @@ namespace ilike
     return this->sequencer_limit_is_fixed && !this->proposal_is_evaluated && this->can_run_flat_conditioned();
   }
 
+  double ImportanceSampler::coin_log_bound(const Parameters &parameters) const
+  {
+    // (as simulate_smc_with_threshold's bound below, without its conditions
+    // for running flat, which do not change the estimate: a scale found from
+    // the points (find_scale) changes the kernel, so it has no bound)
+    if (!this->sequencer_limit_is_fixed || this->proposal_is_evaluated || (this->factors == NULL) ||
+        this->sequencer.find_scale)
+      return arma::datum::inf;
+    return this->factors->log_maximum(this->index.get(), this->sequencer.schedule_parameters.merge(parameters));
+  }
+
   // (dev/plan.md 3.21) the estimate is the mean of N weights, each at most
   // M = the sum of the factors' maxima (an ABC kernel's largest value): after
   // n points with weights summing to S it is at most (S + (N - n) e^M)/N, so

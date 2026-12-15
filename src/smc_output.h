@@ -120,6 +120,9 @@ public:
   arma::mat subsample_get_gradient_of_log(const std::string &variable,
                                           const Parameters &x);
   
+  // (dev/algorithms/smc.md OA2a) make this output a stand-in holding one
+  // generation, for giving SMC adaptors another run's population
+  void hold_generation(const Particles &generation) { this->all_particles.clear(); this->all_particles.push_back(generation); }
   Particles* add_particles();
   Particles* add_particles(Particles* most_recent_particles);
   void add_proposed_particles(const Particles &latest_proposals);
@@ -180,6 +183,32 @@ public:
   bool mean_sign_found = false, mean_sign_signed = false;
   double found_mean_sign = 1.0;
   bool compute_weighted_mean_sign(double &mean_sign) const;
+
+  // (LW, dev/algorithms/smc.md) Lee & Whiteley's single-run estimate of
+  // var(Zhat)/Z^2. Each particle's Eve (its ancestor in the first
+  // generation) is carried with the latest generation: eves[i] is the Eve of
+  // particle i of the generation numbered eves_of (in the count
+  // generations_added; empty: every particle its own Eve), and
+  // log_eve_factor the sum of log(u/(u - 1)) over the generations resampled
+  // so far (u their independent units: the particles, or the waste-free
+  // chains). advance_eves() applies a generation's ancestors once the
+  // generation after it exists (they are final then: waste-free chains
+  // redraw them after the resampling criterion); a generation that was not
+  // resampled changes nothing. The estimate is made in terminate(), from the
+  // final weights, while the final particles are here.
+  void advance_eves();
+  void start_or_advance_eves();
+  bool relative_variance(double &value, size_t &distinct_ancestors) const;
+  std::vector<size_t> eves;
+  size_t eves_of = 0;
+  size_t generations_added = 0;
+  double log_eve_factor = 0.0;
+  size_t resamplings = 0; // (the generations resampled, of the eves_of before the latest)
+  bool eves_lost = false;
+  bool relative_variance_found = false;
+  double found_relative_variance = arma::datum::nan;
+  size_t found_distinct_ancestors = 0;
+  bool compute_relative_variance(double &value, size_t &distinct_ancestors) const;
 
   std::vector<arma::mat> cn_normals;
   std::vector<double> cn_resampling;

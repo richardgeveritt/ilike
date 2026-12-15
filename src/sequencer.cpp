@@ -235,6 +235,8 @@ namespace ilike
     this->current_bisect_value = another.current_bisect_value;
     this->previous_bisect_value = another.previous_bisect_value;
     this->stuck = another.stuck;
+    this->hold_at_end = another.hold_at_end;
+    this->held_at_end = another.held_at_end;
     this->the_worker = another.the_worker;
     if (another.criterion != NULL)
       this->criterion.reset(another.criterion->duplicate());
@@ -287,6 +289,8 @@ namespace ilike
     this->current_bisect_value = std::move(another.current_bisect_value);
     this->previous_bisect_value = std::move(another.previous_bisect_value);
     this->stuck = another.stuck;
+    this->hold_at_end = another.hold_at_end;
+    this->held_at_end = another.held_at_end;
     this->number_of_bisections = another.number_of_bisections;
     this->the_worker = std::move(another.the_worker);
     this->criterion = std::move(another.criterion);
@@ -348,6 +352,21 @@ namespace ilike
                                              const Index *index)
   {
 
+    // (ML4, dev/algorithms/optimisation.md) hold_at_end: once the schedule's
+    // last point is reached, every later target is that point again (the
+    // weights then come only from what else changed: parameters held outside
+    // the schedule, as SMCs-LVM's theta)
+    if (this->held_at_end)
+    {
+      this->set_schedule_value(this->variable_names.back(), this->schedules.back().back());
+      this->the_worker->the_smc->weight_for_adapting_sequence(index,
+                                                              current_state->back());
+      current_state->back().update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+      this->current_score = (*this->criterion.get())(current_state->back());
+      this->schedule_difference = 0.0;
+      return;
+    }
+
     // see if we need to do the bisection
 
     this->set_schedule_value(this->variable_names.back(), this->current_bisect_value);
@@ -384,6 +403,8 @@ namespace ilike
         this->previous_bisect_value = this->schedules.back()[this->mileometer.back()];
 
         this->set_schedule_parameters();
+        if (this->hold_at_end && this->mileometer.at_start())
+          this->held_at_end = true;
 
         return;
       }
@@ -502,6 +523,8 @@ namespace ilike
     if ((this->direction * this->current_bisect_value >= this->direction * this->schedules.back()[this->mileometer.back()] - small_value))
     {
       this->mileometer.increment();
+      if (this->hold_at_end && this->mileometer.at_start())
+        this->held_at_end = true;
     }
 
     // Check if we went past the end.
@@ -703,6 +726,9 @@ namespace ilike
 
   bool Sequencer::check_termination()
   {
+    // (ML4) held at the end: the run's end is decided elsewhere
+    if (this->hold_at_end)
+      return this->stuck;
     if (this->mileometer.at_start() || this->stuck)
       return true;
     else
@@ -744,6 +770,7 @@ namespace ilike
   void Sequencer::reset()
   {
     this->stuck = false;
+    this->held_at_end = false;
     if (this->schedules.back().back() >= this->schedules.back().front())
     {
       this->direction = 1.0;

@@ -999,11 +999,30 @@ private:
           node = aggregate;
           continue;
         }
+        // (dev/algorithms/smc.md MIS-1) a mixture of an indexed family of
+        // components: mixture(k in a:b, component, settings…), k a local index
+        bool indexed_mixture = (node["name"].as_string() == "mixture") && node["namespace"].as_string().empty() &&
+                               (this->lexer.peek().type == TokenType::Identifier) &&
+                               (this->lexer.peek(1).type == TokenType::Identifier) && (this->lexer.peek(1).text == "in");
+        std::string mixture_index;
+        RecipeValue mixture_range;
+        if (indexed_mixture)
+        {
+          mixture_index = this->lexer.next().text;
+          this->lexer.next(); // in
+          mixture_range = this->expression();
+          this->expect_symbol(",", "after the range of mixture(k in a:b, …)");
+        }
         RecipeValue call = RecipeValue::list();
         call.push_back(RecipeValue("call"), "expression");
         call.push_back(node["name"], "function");
         call.push_back(node["namespace"], "namespace");
         call.push_back(this->arguments(")"), "arguments");
+        if (indexed_mixture)
+        {
+          call.push_back(RecipeValue(mixture_index), "index");
+          call.push_back(mixture_range, "range");
+        }
         add_position(call, start);
         node = call;
         continue;

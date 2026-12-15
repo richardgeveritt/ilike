@@ -59,6 +59,13 @@ public:
   void set_flow(SDEFlowPtr flow_in) { this->flow = flow_in; }
   void set_inverse_flow(SDEFlowPtr inverse_in) { this->inverse_flow = inverse_in; }
   void set_log_jacobian(SDELogJacobianPtr log_jacobian_in) { this->log_jacobian = log_jacobian_in; }
+  // (FN1) the flow, its inverse and log-Jacobian given per variable, in the
+  // state's order (each a function of that variable alone): the nonlinear
+  // part acts on each variable separately, so with exact observations the
+  // Strang step can be inverted on the observed variables alone
+  void set_flows(const std::vector<SDEFlowPtr> &flows_in) { this->flows = flows_in; }
+  void set_inverse_flows(const std::vector<SDEFlowPtr> &inverse_in) { this->inverse_flows = inverse_in; }
+  void set_log_jacobians(const std::vector<SDELogJacobianPtr> &log_jacobians_in) { this->log_jacobians = log_jacobians_in; }
   void set_flow_steps(size_t steps) { this->flow_steps = steps; }
   // refuses a scheme without what it needs
   void check() const;
@@ -80,11 +87,18 @@ public:
   void conditioned_step(const Parameters &from, const Data &values, arma::uvec &fixed, arma::uvec &free, arma::colvec &y,
                         arma::colvec &mean, arma::mat &covariance, double &log_marginal) const;
   const std::vector<std::string> &get_variables() const { return this->variables; }
+  Scheme get_scheme() const { return this->scheme; }
   // (SD3) the observed elements of the stack and the others, for the shapes of `like`
   void observed_split(const Parameters &like, arma::uvec &o, arma::uvec &l) const;
 
   bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
                         arma::colvec &mean, arma::mat &covariance) const;
+  // (FN1b) Strang: Gaussian in w = flow_{h/2}^{-1}(x')
+  bool coordinate_moments(const Particle &from, std::vector<std::string> &variables,
+                          arma::colvec &mean, arma::mat &covariance) const;
+  arma::colvec to_coordinates(const arma::colvec &x, const Parameters &like) const;
+  arma::colvec to_state(const arma::colvec &w, const Parameters &like) const;
+  double coordinates_log_jacobian(const arma::colvec &w, const Parameters &like, bool latent_only) const;
 
   void set_proposal_parameters(Parameters* proposal_parameters_in);
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
@@ -121,6 +135,16 @@ protected:
   arma::mat Sigma_at(const Parameters &parameters) const;
   arma::colvec gamma_at(const arma::colvec &x, const Parameters &parameters) const;
   arma::colvec flow_at(const arma::colvec &x, double h, const Parameters &parameters) const;
+  // (FN1) the Strang scheme's half flow, its inverse and log|det| of its
+  // Jacobian at w (joint, or per variable); the inverse and log-Jacobian
+  // on some variables only: which = 0 all, 1 the observed, 2 the others
+  bool per_variable() const { return !this->flows.empty(); }
+  arma::colvec strang_flow(const arma::colvec &x, double h, const Parameters &like, int which = 0) const;
+  arma::colvec strang_inverse(const arma::colvec &x, double h, const Parameters &like, int which = 0) const;
+  double strang_log_jacobian(const arma::colvec &w, double h, const Parameters &like, int which = 0) const;
+  // the elements of each variable in the stack (start, number)
+  std::vector<std::pair<arma::uword, arma::uword>> blocks(const Parameters &like) const;
+  bool is_observed(const std::string &variable) const;
   // e^{Ah} and C(h)
   void ou_step(const arma::mat &A, const arma::mat &Sigma, double h, arma::mat &eAh, arma::mat &C) const;
   // the Gaussian step of Euler–Maruyama or Lie–Trotter, or Strang's inner one (from Gamma_{h/2}(x))
@@ -150,6 +174,9 @@ protected:
   SDEFlowPtr flow = NULL;
   SDEFlowPtr inverse_flow = NULL;
   SDELogJacobianPtr log_jacobian = NULL;
+  std::vector<SDEFlowPtr> flows;
+  std::vector<SDEFlowPtr> inverse_flows;
+  std::vector<SDELogJacobianPtr> log_jacobians;
   size_t flow_steps = 10;
   Parameters* proposal_parameters = NULL;
 };

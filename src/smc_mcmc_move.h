@@ -10,6 +10,8 @@
 #include <memory>
 #include "ilike_header.h"
 #include "independent_proposal_kernel.h"
+#include "held_parameter_update.h"
+#include "particles.h"
 
 namespace ilike
 {
@@ -31,6 +33,31 @@ class Index;
 // generation's proposal); NULL if none. The caller owns the result. (Also
 // used by SMCMarginal, M1.)
 Index* make_cancelled_index(const Index* full_index, const Index* used_index);
+
+// (dev/algorithms/smc.md OA1) the run's schedule, one value per target of
+// the (last) sequence variable, starting with the start of the schedule, and
+// each step's conditional ESS and number of particles: the per-step
+// discrepancy is log N - log CESS (Syed et al., arXiv-2408.12057), whose
+// square roots add up to the path's global barrier
+struct ScheduleHistory
+{
+  std::vector<double> schedule;
+  std::vector<double> cess;
+  std::vector<double> particles;
+};
+
+// (dev/algorithms/smc.md OA2a) the populations the SMC adaptors were given:
+// at each step, after the weighting and before resampling, a flat copy of the
+// generation (its points and unnormalised log weights, all a population
+// adaptor reads) and the step's value of the sequence variable. A round of
+// round-based SMC records its own, and the next round gives them to its
+// adaptors in place of its own population, so that its moves' scales are
+// fixed before it starts and its evidence estimate is exactly unbiased.
+struct AdaptationRecord
+{
+  std::vector<Particles> populations;
+  std::vector<double> schedule;
+};
 
 class SMCMCMCMove : public SMC
 {
@@ -365,15 +392,51 @@ protected:
   // score is the record's (remaining(eps)), not the schedule's change
   std::shared_ptr<SMCEstimatorRecord> estimator_record;
   bool termination_reads_record = false;
+  // (dev/algorithms/smc.md OA1) every step's schedule value and conditional
+  // ESS, for the result (the top-level run only: not copied, and NULL, so
+  // nothing is paid, unless asked for)
+  std::unique_ptr<ScheduleHistory> schedule_history;
+  // (dev/algorithms/smc.md OA2a) this run's adaptor populations, recorded when
+  // asked for (NULL otherwise); and another run's, given to the adaptors in
+  // place of this run's (NULL otherwise; not owned), the recorded population
+  // for the k-th adaptation being adaptation_map[k]. None is copied.
+  std::unique_ptr<AdaptationRecord> adaptation_record;
+  const AdaptationRecord* adaptation_source = NULL;
+  std::vector<size_t> adaptation_map;
+  size_t adaptation_calls = 0;
+  // the SMC adaptors' update at a step: from this run's generation, or from
+  // the recorded population (adaptation_source); records it if asked
+  void adapt_moves(SMCOutput* current_state);
+  // why the adaptors' populations cannot be recorded or replaced in this run
+  // ("" if they can): parts of a step that depend on its own particles
+  std::string adaptation_obstacle() const;
+  std::unique_ptr<HeldParameterUpdate> held_update;
+  // (dev/algorithms/smc.md DC-a) the log evidence the run starts from (0;
+  // the root of divide-and-conquer SMC: its children's), so that every
+  // generation's written evidence is the tree's
+  double starting_log_evidence = 0.0;
 public:
+  void set_starting_log_evidence(double value) { this->starting_log_evidence = value; }
   void set_estimator_record(SMCEstimatorRecord* record_in, bool termination_reads_record_in)
   { this->estimator_record.reset(record_in); this->termination_reads_record = termination_reads_record_in;
     // (NS-H) a record reads each particle's factor outputs: rich generations
     if (record_in != NULL) this->force_rich_generations = true; }
   const SMCEstimatorRecord* get_estimator_record() const { return this->estimator_record.get(); }
+  void record_schedule_history() { this->schedule_history.reset(new ScheduleHistory()); }
+  const ScheduleHistory* get_schedule_history() const { return this->schedule_history.get(); }
+  void record_adaptation() { this->adaptation_record.reset(new AdaptationRecord()); }
+  AdaptationRecord* release_adaptation_record() { return this->adaptation_record.release(); }
+  void replay_adaptation(const AdaptationRecord* source_in, const std::vector<size_t> &map_in)
+  { this->adaptation_source = source_in; this->adaptation_map = map_in; }
   void set_track_best(const std::string &power_variable_in) { this->best_power_variable = power_variable_in; }
   double best_objective = -arma::datum::inf;
   Parameters best_parameters;
+  // (ML, dev/algorithms/optimisation.md) SAEM (ML2) and the score step (ML1):
+  // parameters held by the sequencer, updated from each generation after its
+  // moves; the generations are not reweighted (NULL otherwise: no cost to
+  // other runs)
+  void set_held_update(HeldParameterUpdate* update_in, const Parameters &start_values, bool hold_sequence_at_end = false);
+  const HeldParameterUpdate* get_held_update() const { return this->held_update.get(); }
 protected:
   void track_best(const Particles &generation);
   // (dev/efficiency.md W4) the latest waste-free step's acceptance rate (the

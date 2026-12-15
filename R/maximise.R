@@ -37,6 +37,23 @@
 #' (before the local optimisers) and \code{refine_iterations}. With an annealing section, \code{best} and \code{best_objective}: the best point seen, of every generation
 #' reweighted at powers of 1 or more (each particle's objective read from its incremental weight, with no extra
 #' evaluations) and of the last generation; \code{refine} starts from it.
+#' For a section with \code{move t = saem(theta, iterations = K, ...)} beside moves on latent variables (the ilike book,
+#' section "Latent variables: SAEM"), SAEM: one start in \code{initial_values}; the list has \code{optimum} (theta's last
+#' value), \code{average} (the mean of the second half of the steps after the burn-in), \code{path} (theta and the gain at
+#' every step), \code{iterations} (the steps taken), \code{variables}, \code{factors}, \code{method} ("saem") and
+#' \code{objective} (NA: the marginal likelihood is not computed). After the steps, theta is held at the average for
+#' \code{information = L} more generations (default 10): from them, Louis' identity estimates the observed information
+#' I, and the list has \code{hessian} (-I, labelled by theta's elements), \code{standard_errors} (the square roots of the
+#' diagonal of I's inverse; NA with a warning if I is not positive definite) and \code{information_generations}; with
+#' \code{information = 0}, \code{hessian} and \code{standard_errors} are NULL. With \code{stop = converged(score = z,
+#' window = m)} the steps end once the particles' mean score, averaged over the last m steps, is within z of its
+#' standard error of 0 (\code{stopped_by_score} is then TRUE).
+#' With \code{move t = pgd(theta, iterations = K, ...)} the same, from gradient steps (\code{method} "pgd"; no burn-in).
+#' With \code{pgd(..., weights = ratio)} the particles are reweighted when theta changes (each step shortened to keep
+#' the conditional effective sample size), and \code{path} also has \code{log_evidence}: the running estimate of
+#' log p(y | theta) + log p(theta) at each step's theta, up to a constant the same for every row (compare rows within a
+#' run); with \code{sequence = annealing(power, ...)} in the section, the power at each step is beside it, and a warning
+#' is given if the steps ended before the power reached 1.
 #' @export
 maximise = function(recipe,
                     initial_values = list(),
@@ -57,6 +74,16 @@ maximise = function(recipe,
   section = recipe$algorithms[[name]]
   if (is.null(section))
     stop(paste0("maximise: the recipe has no algorithm called ", name, "."))
+  # (ML) a section with saem(...) or pgd(...): SAEM or the score step over its
+  # variables, from a population of the section's moves on the latent variables
+  # (SMC_with_MCMC, not reweighted)
+  for (kind in c("saem", "pgd"))
+    if (!is.null(section[[kind]]))
+    {
+      if (!is.null(refine))
+        stop("maximise: refine = \"section\" follows a global search by annealing, not ", kind, "(...).", call. = FALSE)
+      return(maximise_by_held_update(recipe, name, section, kind, initial_values, results_name, results_path, model_parameter_list, seed, ...))
+    }
   # (G) a section annealing beyond power 1: a global search by annealed SMC (or
   # simulated annealing, with one particle)
   for (m in section$method)
@@ -270,6 +297,133 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
                                                  model_parameter_list = model_parameter_list, algorithm = name),
                             error = function(e) { warning(paste("maximise: no Hessian:", conditionMessage(e)), call. = FALSE); NULL })
   result
+}
+
+# (ML, dev/algorithms/optimisation.md) maximise() on a section with saem(theta, ...)
+# (SAEM: Delyon, Lavielle & Moulines 1999; with MCMC draws, Kuhn & Lavielle 2004)
+# or pgd(theta, ...) (the score step: particle gradient descent, Kuntz, Lim &
+# Johansen 2023; with noise = true the interacting particle Langevin
+# algorithm, Akyildiz et al.), run by SMC_with_MCMC with theta held fixed
+# across the particles and updated after each generation's moves. The answer:
+# theta's last value, the Polyak average of the second half of the steps after
+# the burn-in (SAEM's; none for pgd), and the path. Internal.
+maximise_by_held_update = function(recipe, name, section, kind, initial_values, results_name, results_path, model_parameter_list, seed, ...)
+{
+  saem = section[[kind]]
+  label = if (kind == "saem") "SAEM" else "pgd(...)"
+  variables = as.character(saem$variables)
+  if (length(initial_values) != 1)
+    stop("maximise: algorithm ", name, " is ", label, ": give its starting values as initial_values = list(list(",
+         paste0(variables, " = ...", collapse = ", "), ")) (one start: the particles are one population).", call. = FALSE)
+  start = initial_values[[1]]
+  missing = setdiff(variables, names(start))
+  if (length(missing) > 0)
+    stop("maximise: algorithm ", name, " is ", label, ": initial_values has no starting value for ", paste(missing, collapse = ", "), ".", call. = FALSE)
+  start = start[variables]
+  run_recipe = recipe
+  run_recipe$algorithms[[name]][[kind]]$start = lapply(start, function(v) if (is.matrix(v)) v else as.numeric(v))
+
+  temporary = (results_name == "")
+  if (temporary)
+  {
+    results_name = basename(tempfile("ilike_maximise_"))
+    results_path = tempdir()
+  }
+  directory = file.path(results_path, results_name)
+  if (temporary)
+    on.exit(unlink(directory, recursive = TRUE), add = TRUE)
+  extra = list(...)
+  if (is.null(extra$write_to_file_at_each_iteration))
+    extra$write_to_file_at_each_iteration = FALSE
+  # (the defaults SMC_with_MCMC announces, one move per step, no adaptive target,
+  # are SAEM's own: not announced)
+  run = suppressMessages(do.call(SMC_with_MCMC, c(list(run_recipe, results_name = results_name, results_path = results_path,
+                                                       model_parameter_list = model_parameter_list, seed = seed, algorithm = name), extra)))
+  info = attr(run, "held_update")
+  if (is.null(info))
+    stop("maximise: the run returned no path.", call. = FALSE)
+  values = as.matrix(info$path)
+  labels = as.character(info$labels)
+  steps = nrow(values) - 1
+  # a row of theta's elements as a named list, in each starting value's shape
+  # (the elements are in the order of the variables, each column by column)
+  as_point = function(row)
+  {
+    out = list()
+    position = 0
+    for (v in variables)
+    {
+      n = length(start[[v]])
+      x = row[position + seq_len(n)]
+      if (is.matrix(start[[v]]))
+        x = matrix(x, nrow = nrow(start[[v]]))
+      out[[v]] = x
+      position = position + n
+    }
+    out
+  }
+  path = data.frame(step = 0:steps, gain = as.numeric(info$gain))
+  path = cbind(path, as.data.frame(values))
+  names(path) = c("step", "gain", labels)
+  # (ML4) weights = ratio: generation g (1-based) is weighted at the value of
+  # row g - 1, so each row has the SMC's running estimate of the log
+  # normalising constant at it: at power 1, log p(y | theta) + log p(theta) up
+  # to a constant the same for every row (the first particles are drawn from
+  # the whole prior, theta's included, not at the start's theta, so the
+  # constant is not known: rows are compared within a run). The annealing's
+  # power, when the section has one, beside it.
+  objective = NA_real_
+  ratio = identical(as.character(saem$weights), "ratio")
+  if (ratio)
+  {
+    evidence = as.numeric(info$log_evidence)
+    at_rows = rep(NA_real_, steps + 1)
+    used = seq_len(min(length(evidence), steps + 1))
+    at_rows[used] = evidence[used]
+    path$log_evidence = at_rows
+    if (isTRUE(saem$own_sequence))
+    {
+      power_variable = "power"
+      for (m in section$method)
+        if (!is.null(m$smc_sequence) && !is.null(m$smc_sequence$variables))
+          power_variable = as.character(m$smc_sequence$variables)[1]
+      schedule = as.numeric(info$schedule)
+      powers = rep(NA_real_, steps + 1)
+      powers[used] = schedule[used]
+      path[[power_variable]] = powers
+      if (!isTRUE(powers[steps + 1] >= 1 - 1e-12))
+        warning("maximise: the steps ended before the annealing reached ", power_variable, " = 1 (", signif(powers[steps + 1], 3),
+                "), so the estimate is for a tempered likelihood: more iterations are needed.", call. = FALSE)
+    }
+  }
+  # (ML3) the average is computed in C++ (the mean of the steps after
+  # burnin + (steps - burnin)/2), where theta was then held for the Louis
+  # estimate of the observed information I: hessian = -I, standard errors
+  # sqrt(diag(I^-1))
+  hessian = NULL
+  standard_errors = NULL
+  if (!is.null(info$information))
+  {
+    information = as.matrix(info$information)
+    dimnames(information) = list(labels, labels)
+    hessian = -information
+    inverse = tryCatch(if (all(eigen(information, symmetric = TRUE, only.values = TRUE)$values > 0)) solve(information) else NULL,
+                       error = function(e) NULL)
+    if (is.null(inverse))
+    {
+      warning("maximise: the estimate of the observed information at the average is not positive definite, so there are no ",
+              "standard errors (more particles, or more generations with information = …, may help).", call. = FALSE)
+      standard_errors = stats::setNames(rep(NA_real_, length(labels)), labels)
+    }
+    else
+      standard_errors = stats::setNames(sqrt(diag(inverse)), labels)
+  }
+  else if (nzchar(as.character(info$information_problem)))
+    warning("maximise: no standard errors: ", as.character(info$information_problem), call. = FALSE)
+  list(optimum = list(as_point(values[nrow(values), ])), average = list(as_point(as.numeric(info$average))),
+       objective = objective, hessian = hessian, standard_errors = standard_errors,
+       information_generations = as.integer(info$information_generations), stopped_by_score = isTRUE(info$stopped_by_score),
+       variables = variables, iterations = steps, path = path, factors = as.integer(saem$factors), method = kind)
 }
 
 #' Find a root of a function by stochastic approximation.

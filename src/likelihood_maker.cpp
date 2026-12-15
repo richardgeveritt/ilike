@@ -11,6 +11,7 @@
 #include "always_smc_termination.h"
 #include "density_likelihood_estimator.h"
 #include "gaussian_density_estimator.h"
+#include "scoring_rule_density_estimator.h"
 #include "annealed_likelihood_estimator.h"
 #include "utils.h"
 #include "stable_smc_termination.h"
@@ -696,6 +697,59 @@ namespace ilike
                                           true,
                                           density_estimator,
                                           summary_model_simulator,
+                                          false,
+                                          store_output_in,
+                                          parallel_in,
+                                          grain_size_in);
+  }
+
+  DensityLikelihoodEstimator *make_scoring_rule_likelihood(RandomNumberGenerator *rng_in,
+                                                           size_t *seed_in,
+                                                           Data *data_in,
+                                                           const std::vector<std::string> &data_variables_in,
+                                                           IndependentProposalKernel *simulate_model_in,
+                                                           std::shared_ptr<Transform> summary_statistics_in,
+                                                           size_t number_of_simulations_in,
+                                                           int kind_in,
+                                                           double beta_in,
+                                                           double bandwidth_in,
+                                                           bool v_statistic_in,
+                                                           double rate_in,
+                                                           bool store_output_in,
+                                                           bool parallel_in,
+                                                           size_t grain_size_in,
+                                                           GeneratorJacobianPtr generator_jacobian_in,
+                                                           size_t prequential_from_in,
+                                                           size_t copies_in)
+  {
+    IndependentProposalKernel *model_simulator = simulate_model_in;
+    if (summary_statistics_in != NULL)
+      model_simulator = new TransformedIndependentProposalKernel(simulate_model_in,
+                                                                 summary_statistics_in);
+
+    ScoringRuleDensityEstimator *density_estimator = new ScoringRuleDensityEstimator(data_variables_in,
+                                                                                     ScoringRuleKind(kind_in),
+                                                                                     beta_in,
+                                                                                     bandwidth_in,
+                                                                                     v_statistic_in,
+                                                                                     rate_in);
+    // (GB4) prequential: the rows forecast (before prepare, which reads them)
+    density_estimator->set_prequential(prequential_from_in);
+    // (GB5) pro(…): the simulations' blocks, one per copy
+    density_estimator->set_copies(copies_in);
+    // the bandwidth (median heuristic) and the MMD's observation term
+    density_estimator->prepare(*data_in);
+    // (GB3) a generator's Jacobian, for the gradient
+    density_estimator->set_generator_jacobian(generator_jacobian_in);
+
+    return new DensityLikelihoodEstimator(rng_in,
+                                          seed_in,
+                                          data_in,
+                                          Parameters(),
+                                          number_of_simulations_in,
+                                          true,
+                                          density_estimator,
+                                          model_simulator,
                                           false,
                                           store_output_in,
                                           parallel_in,

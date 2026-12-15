@@ -304,16 +304,44 @@ Parameters GaussianIndependentProposalKernel::subsample_independent_simulate(Ran
   return output;
 }
 
+// (MIS-3 extras) the gradient of the log density in a variable: for its
+// block, -(Sigma/scale)^(-1) (x - mean) (elementwise for a scalar proposal on
+// a block, C205); zero for a variable the proposal does not draw. In the
+// variable's own shape.
 arma::mat GaussianIndependentProposalKernel::independent_gradient_of_log(const std::string &variable,
                                                                          const Parameters &proposed_particle)
 {
-  Rcpp::stop("GaussianIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  const arma::mat &value = proposed_particle[variable];
+  arma::mat gradient(arma::size(value), arma::fill::zeros);
+  auto found = this->proposal_info.find(variable);
+  if (found == this->proposal_info.end())
+    return gradient;
+  const GaussianProposalInfo &info = found->second;
+  const arma::colvec &mean = info.get_mean();
+  const double scale = info.get_double_scale();
+  arma::colvec x = arma::vectorise(value);
+  arma::colvec g;
+  if (x.n_elem == mean.n_elem)
+    g = -(1.0/scale)*(info.get_inv()*(x - mean));
+  else
+  {
+    g.set_size(x.n_elem);
+    for (arma::uword k = 0; k < x.n_elem; ++k)
+      g[k] = -(1.0/scale)*info.get_inv()(0, 0)*(x[k] - mean[0]);
+  }
+  gradient = arma::reshape(arma::mat(g), value.n_rows, value.n_cols);
+  return gradient;
 }
 
 arma::mat GaussianIndependentProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
                                                                                    const Parameters &proposed_particle)
 {
-  Rcpp::stop("GaussianIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  return this->independent_gradient_of_log(variable, proposed_particle);
+}
+
+bool GaussianIndependentProposalKernel::independent_gradient_available(const std::string &variable) const
+{
+  return this->get_transform() == NULL;
 }
 
 void GaussianIndependentProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

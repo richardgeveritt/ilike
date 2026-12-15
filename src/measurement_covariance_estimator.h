@@ -98,6 +98,14 @@ public:
   
   virtual void setup()=0;
   virtual void setup(const Parameters &parameters)=0;
+
+  // (QM-6, early rejection in ensemble MCMC) an upper bound on the log of
+  // this factor's Gaussian density estimate N(y; m, C + R) at a step, whatever
+  // the ensemble: -log det(2 pi R)/2, since det(C + R) >= det R. Known only
+  // when R reads parameters only (not the state), so that it can be found
+  // before the run; +inf otherwise.
+  virtual bool noise_density_bounded() const { return false; }
+  virtual double log_noise_density_maximum(const Parameters &parameters) const { return arma::datum::inf; }
   
   virtual void precompute_gaussian_covariance(double inverse_incremental_temperature,
                                               arma::mat &inv_sigma_precomp,

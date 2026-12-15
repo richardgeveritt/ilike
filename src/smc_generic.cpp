@@ -328,6 +328,9 @@ LikelihoodEstimator* SMCGeneric::duplicate() const
 
 void SMCGeneric::make_copy(const SMCGeneric &another)
 {
+  this->step_log_estimates = another.step_log_estimates;
+  this->starting_log_evidence = another.starting_log_evidence;
+  this->average_steps = another.average_steps;
   if (another.proposal_kernel!=NULL)
     this->proposal_kernel.reset(another.proposal_kernel->proposal_kernel_duplicate());
   else
@@ -447,7 +450,9 @@ SMCOutput* SMCGeneric::specific_run()
 
 SMCOutput* SMCGeneric::specific_initialise_smc()
 {
-  return new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
+  SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
+  output->log_likelihood = this->starting_log_evidence; // (DC-d)
+  return output;
 }
 
 void SMCGeneric::simulate_smc(SMCOutput* current_state)
@@ -577,7 +582,9 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
   // log Σ exp(c): the estimate of the previous target's normalising constant
   // from the newest particles (0 for the first generation: its previous
   // weights are 1/P and its previous target the first, a normalised prior)
-  double log_previous_estimate = 0.0;
+  // ((DC-d) at the root of divide-and-conquer SMC, its children's evidence)
+  double log_previous_estimate = this->starting_log_evidence;
+  this->step_log_estimates.clear();
   while (true)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
@@ -588,6 +595,7 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
     current_state->log_likelihood = log_previous_estimate + current_state->calculate_latest_log_normalising_constant_ratio();
     current_state->set_llhd(current_state->log_likelihood);
     current_state->set_time_and_reset_start();
+    this->step_log_estimates.push_back(current_state->log_likelihood); // (MIS-5, P2)
 
     current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
 
@@ -623,6 +631,7 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
         last.update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
         current_state->log_likelihood = log_previous_estimate + current_state->calculate_latest_log_normalising_constant_ratio();
         current_state->set_llhd(current_state->log_likelihood);
+        this->step_log_estimates.back() = current_state->log_likelihood;
         this->factors->set_final_step(false);
       }
       current_state->terminate();
@@ -699,7 +708,9 @@ SMCOutput* SMCGeneric::specific_run(const Parameters &conditioned_on_parameters)
 
 SMCOutput* SMCGeneric::specific_initialise_smc(const Parameters &conditioned_on_parameters)
 {
-  return new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
+  SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
+  output->log_likelihood = this->starting_log_evidence; // (DC-d)
+  return output;
 }
 
 void SMCGeneric::simulate_smc(SMCOutput* current_state,

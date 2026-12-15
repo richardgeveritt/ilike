@@ -18,6 +18,7 @@
 #' @param seed (optional) The seed for the random number generator.
 #' @param grain_size (optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param estimator (optional) The density of each observation given the past: "gaussian" (default; the Gaussian density with the ensemble's mean and covariance) or "unbiased_gaussian" (Ghurye and Olkin's unbiased estimate of that Gaussian density, from the predicted measurements with their noise; it needs more ensemble members than the measurement's size plus 3, and makes the estimate depend less on the number of members). Set in a section with estimator = unbiased_gaussian.
 #' @return Estimate of the marginal likelihood.
 #' @export
 EnKF = function(recipe,
@@ -37,7 +38,8 @@ EnKF = function(recipe,
                                   keep_temporary_recipe_code=FALSE,
                                   seed = NULL,
                                   grain_size = 100000,
-                                  algorithm = NULL)
+                                  algorithm = NULL,
+                                  estimator = "gaussian")
 {
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
@@ -74,6 +76,9 @@ EnKF = function(recipe,
   set.seed(r_seed(seed))
 
   # Sort filter method.
+  # (dev/algorithms/kalman.md QM-5) each observation's density
+  recipe$enk_estimator = as.character(estimator)
+
   filter_method = get_method(recipe,"ssm")
 
   if (is.null(filter_method))

@@ -138,12 +138,24 @@ public:
   std::vector<size_t> ancestor_variables;
   
   bool resampled_flag;
+
+  // (LW, dev/algorithms/smc.md) a generation made of waste-free chains: the
+  // number of chains M (its particles are M chains of N/M states, which count
+  // as M independent units in the variance estimate of the evidence); 0 for
+  // every other generation (one unit per particle)
+  size_t chains = 0;
   
   // only here for output
   Parameters schedule_parameters;
   
   // NaN until computed (MCMC output used to write uninitialised memory here).
   double ess = arma::datum::nan;
+  // (dev/algorithms/smc.md OA1) the conditional ESS of this generation's
+  // reweighting, N (sum W g)^2 / (sum W)(sum W g^2) from the weights before
+  // the reweighting (W) and the incremental weights (g); NaN when the
+  // generation was not reweighted (no previous weights)
+  double cess = arma::datum::nan;
+  void calculate_cess();
 
   // (AS9) only here for output: each subspace's k at this target, and the
   // median ESS fraction of the ESS rule at it (NaN for the other rules)

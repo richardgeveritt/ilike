@@ -9,6 +9,7 @@ using namespace Rcpp;
 #include <vector>
 #include "factors.h"
 #include "parameters.h"
+#include "data_transform.h"
 
 namespace ilike
 {
@@ -36,10 +37,19 @@ public:
   Factors* duplicate() const;
   
   void set_data(const Index* index, size_t last_index);
+  Data rows_at(const Data &all_data, const arma::uvec &indices, size_t last_index) const;
 
   // (C401) the data read by the time's row, when the model names them
   // (Route B); otherwise the rule by the number of rows (rows_of_series)
   void set_series(const std::vector<std::string> &series_in) { this->series = std::set<std::string>(series_in.begin(), series_in.end()); this->series_given = true; }
+  // (WH stage 2, state-space.md Q13) data passed whole at every time, whatever
+  // their number of rows: a local Whittle measurement reads the whole signal
+  // and its own time's row of the spectral estimate it makes from it
+  void set_whole(const std::vector<std::string> &whole_in) { this->whole = std::set<std::string>(whole_in.begin(), whole_in.end()); }
+  // (WH6, engine item 14) data derived by a recursion over time (a local
+  // Whittle measurement's recursive spectral estimate), added to each
+  // time's data under the transform's name; takes ownership
+  void add_transform(DataTransform* transform) { this->transforms.emplace_back(transform); }
 
   // (C406, dev/algorithms/conditional-smc.md (3) item 4) measurements reading
   // the previous state, g_t(y_t | x_t, x_{t-1}): these factors are evaluated
@@ -105,6 +115,8 @@ protected:
 
   std::set<std::string> series;
   bool series_given = false;
+  std::set<std::string> whole;
+  std::vector<std::unique_ptr<DataTransform>> transforms; // (WH6)
   std::set<size_t> lagged_factors;        // (C406)
   std::vector<std::string> lagged_states; // (C406)
   

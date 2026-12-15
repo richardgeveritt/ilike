@@ -5,6 +5,8 @@
 #include "parameter_particle_simulator.h"
 #include "sequential_density_likelihood_estimator_worker.h"
 #include "independent_proposal_kernel.h"
+#include "scoring_rule_density_estimator.h"
+#include "utils.h"
 
 namespace ilike
 {
@@ -172,4 +174,88 @@ void DensityLikelihoodEstimator::setup(const Parameters &parameters)
 void DensityLikelihoodEstimator::specific_change_data(Data* new_data)
 {
 }
+
+double DensityLikelihoodEstimator::predictive_loss(const std::vector<Parameters> &particles,
+                                                   const arma::colvec &normalised_log_weights,
+                                                   size_t points_per_particle,
+                                                   RandomNumberGenerator &rng,
+                                                   const Data &test) const
+{
+  const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
+  if (rule == NULL)
+    Rcpp::stop("a predictive score is for a factor with a scoring rule (energy_score, kernel_score or mmd).");
+  if (particles.size() != normalised_log_weights.n_elem)
+    Rcpp::stop("a predictive score: one weight per particle is needed.");
+  if (points_per_particle < 1)
+    Rcpp::stop("a predictive score: at least one simulation per particle is needed.");
+  std::vector<Parameters> pooled;
+  pooled.reserve(particles.size()*points_per_particle);
+  std::vector<double> weights;
+  weights.reserve(particles.size()*points_per_particle);
+  const double top = normalised_log_weights.max();
+  for (size_t k = 0; k < particles.size(); ++k)
+  {
+    const double w = std::exp(normalised_log_weights(k) - top);
+    if (!(w > 0.0))
+      continue;
+    std::vector<Parameters> points;
+    this->proposal->independent_simulate_many(rng, particles[k], points_per_particle, points);
+    for (Parameters &point : points)
+    {
+      pooled.push_back(point);
+      weights.push_back(w/double(points_per_particle));
+    }
+  }
+  arma::colvec v(weights);
+  v = v/arma::accu(v);
+  arma::mat x = vector_of_parameters_to_mat(rule->get_variables(), pooled);
+  // the rule with the training data's bandwidth, and (mmd) the test
+  // observations' own term
+  ScoringRuleDensityEstimator on_test(*rule);
+  on_test.prepare(test);
+  return on_test.loss_of(x, v, on_test.observation_rows(test));
+}
+
+bool DensityLikelihoodEstimator::gradient_available(const std::string &variable) const
+{
+  const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
+  return (rule != NULL) && rule->has_gradient();
+}
+
+void DensityLikelihoodEstimator::set_data_tempering(const std::string &variable_in, bool anneal_in)
+{
+  const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
+  if ((rule == NULL) || !rule->is_prequential())
+    Rcpp::stop("data tempering takes in the terms of a prequential scoring rule (sbi(…, forecast = …)), not those of "
+               "another simulation-based likelihood.");
+  this->tempering_variable = variable_in;
+  this->tempering_anneal = anneal_in;
+  this->smcfixed_flag = false; // (the value changes along the sequence, from the same simulations)
+}
+
+void DensityLikelihoodEstimator::tempering_point(const Parameters &parameters, size_t terms, long &k, double &r) const
+{
+  double phi = parameters[this->tempering_variable](0);
+  if (!(phi > 0.0))
+    phi = 0.0;
+  if (phi > 1.0)
+    phi = 1.0;
+  const double x = double(terms)*phi;
+  r = 0.0;
+  if (this->tempering_anneal)
+  {
+    k = long(std::floor(x));
+    if (k >= long(terms))
+      k = long(terms);
+    else
+      r = x - double(k);
+  }
+  else
+  {
+    k = long(std::ceil(x));
+    if (k > long(terms))
+      k = long(terms);
+  }
+}
+
 }

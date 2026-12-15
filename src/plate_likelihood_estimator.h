@@ -106,6 +106,16 @@ public:
   LikelihoodEstimatorOutput* initialise(const Parameters &parameters);
 
   size_t number_of_terms() const { return this->terms.n_rows; }
+  // (GB2c, dev/algorithms/generalised-bayes.md) every term's value at
+  // parameters, in order (for the R functions that need each observation's
+  // loss: calibrate_rate(method = "information"))
+  std::vector<double> term_values(const Parameters &parameters) const
+  {
+    std::vector<double> values(this->terms.n_rows);
+    for (size_t t = 0; t < values.size(); ++t)
+      values[t] = this->term(parameters, t);
+    return values;
+  }
 
   // data tempering (dev/plan.md 3.20, S2): the terms are put in tempering
   // order (a random order fixed by the seed, or the order given) when the
@@ -114,6 +124,17 @@ public:
   // power r (anneal), or the first ceil(n phi) terms
   void set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in, size_t seed_in);
   bool is_tempered() const { return this->tempered; }
+  // (dev/algorithms/smc.md DC-a) the factor restricted to chosen terms (their
+  // numbers in the plate's own order, 0-based): the data-tempering path at a
+  // fixed point, the chosen terms put first and only they evaluated
+  void set_term_subset(const std::vector<size_t> &terms_in);
+  bool has_term_subset() const { return this->subset_given; }
+  // what each term reads, in the plate's own term numbering (rows: term,
+  // variable, row, column; -1 for the whole variable), and the variables'
+  // names; the structure is built if it was not
+  const arma::mat &unpermuted_reads();
+  size_t number_of_unpermuted_terms();
+  const std::vector<std::string> &get_variables() const { return this->variables; }
   void tempering_point(const Parameters &parameters, size_t &k, double &r) const;
   void set_gradient(PlateGradientPtr gradient_in) { this->gradient_function = gradient_in; }
   void set_hessian(PlateHessianPtr hessian_in) { this->hessian_function = hessian_in; } // (C503)
@@ -214,6 +235,11 @@ protected:
   bool tempering_anneal = true;
   bool tempering_random = true;
   size_t tempering_seed = 0;
+  // (DC-a) a restriction to chosen terms (set_term_subset)
+  bool subset_given = false;
+  std::vector<size_t> term_subset;
+  arma::mat reads_unpermuted;
+  size_t terms_unpermuted = 0;
 
   Data* current_plate_data;
   bool structure_built;

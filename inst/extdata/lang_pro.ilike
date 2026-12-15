@@ -1,0 +1,19 @@
+// A predictively oriented (PrO) posterior: a normal location model (sd 1)
+// for data in two clusters, which no single N(mu, 1) fits. The PrO posterior
+// scores the predictive of the posterior itself, the mixture of the model
+// over 4 copies of mu, by the log score, so that its copies can spread over
+// both clusters (the usual posterior concentrates between them). The prior
+// is given to each copy; the copies are the rows of mu in the output, and the
+// PrO posterior's sample is all of them pooled. rate = 4 is the paper's
+// learning rate lambda_n = n (rate = copies * lambda_n / n).
+data { y = [-2.3, -1.8, -2.1, -1.6, -2.4, 1.9, 2.2, 1.7, 2.5, 2.0] }
+constants { int n = 10 }
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:n) y[i] ~ norm(mu, 1)
+  factor f = pro(y, copies = 4, rate = 4)
+}
+algorithm mcmc {
+  move m = metropolis(mvnorm_rw(mu, 0.3 * diag(4)))
+  termination = iterations(20000)
+}

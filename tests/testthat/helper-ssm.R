@@ -23,8 +23,8 @@ kf_log_likelihood <- function(y, a = 0.9, q = 0.5, r = 1, m0 = 0, v0 = 1)
 run_pf_fixture <- function(fixture, results_name, number_of_particles = 5000, seed = 1)
 {
   filename = system.file("extdata", fixture, package = "ilike")
-  ilike::PF(ilike::compile(filename), results_name = results_name,
-            number_of_particles = number_of_particles, seed = seed)
+  as.numeric(ilike::PF(ilike::compile(filename), results_name = results_name,
+                       number_of_particles = number_of_particles, seed = seed))
 }
 
 # Exact final filtering mean and variance for the same model

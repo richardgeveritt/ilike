@@ -132,6 +132,30 @@ arma::colvec HMMEnsembleFactors::compact_noise(size_t j)
   return this->measurement_covariance_estimators[j]->compact_noise();
 }
 
+// (QM-6) early rejection in ensemble MCMC: each factor's increment is at
+// most N(0; 0, R) when its noise covariance R reads parameters only
+bool HMMEnsembleFactors::measurement_maximum_known() const
+{
+  if (this->measurement_covariance_estimators.size()==0)
+    return false;
+  for (const auto &estimator : this->measurement_covariance_estimators)
+    if ((estimator == NULL) || !estimator->noise_density_bounded())
+      return false;
+  return true;
+}
+
+double HMMEnsembleFactors::log_measurement_maximum(const Parameters &parameters) const
+{
+  double result = 0.0;
+  for (const auto &estimator : this->measurement_covariance_estimators)
+  {
+    if (estimator == NULL)
+      return arma::datum::inf;
+    result = result + estimator->log_noise_density_maximum(parameters);
+  }
+  return result;
+}
+
 void HMMEnsembleFactors::set_data(const Index* index, size_t last_index)
 {
   if (this->measurement_covariance_estimators.size()==0)
@@ -339,28 +363,32 @@ double HMMEnsembleFactors::get_inversion_incremental_likelihood(Ensemble* ensemb
 double HMMEnsembleFactors::get_unbiased_inversion_incremental_likelihood(Ensemble* ensemble,
                                                                          double inverse_incremental_temperature) const
 {
+  // (dev/algorithms/kalman.md QM-5) the active factors only (the filter makes
+  // one pass per factor, C278), and Ghurye & Olkin's estimate from the shift
+  // terms, a sample of the predicted measurement with its noise (see
+  // Ensemble::log_unbiased_gaussian_density); the gains as before. At an
+  // inverse incremental temperature of 1 (the filter) the tempering constants
+  // are zero, and are not computed.
   double llhd = 0.0;
   ensemble->kalman_gains.clear();
-  ensemble->kalman_gains.reserve(this->measurement_covariance_estimators.size());
-  
-  for (size_t i=0;
-       i<this->measurement_covariance_estimators.size();
-       ++i)
+  const std::vector<size_t> &active = this->active_measurement_factors();
+  ensemble->kalman_gains.reserve(active.size());
+  const bool tempered = (inverse_incremental_temperature != 1.0);
+  for (size_t k=0; k<active.size(); ++k)
   {
-    arma::mat unconditional_measurement_covariance = this->measurement_covariance_estimators[i]->get_unconditional_measurement_covariance(ensemble->Cyys[i],
+    size_t i = active[k];
+    arma::mat unconditional_measurement_covariance = this->measurement_covariance_estimators[i]->get_unconditional_measurement_covariance(ensemble->Cyys[k],
                                                                                                                                           inverse_incremental_temperature);
-    
-    arma::mat Cygivenx = this->measurement_covariance_estimators[i]->get_Cygivenx();
-    double d = Cygivenx.n_rows;
-    ensemble->kalman_gains.push_back(ensemble->Cxys[i]*unconditional_measurement_covariance.i());
-    
-    size_t n = ensemble->size();
-    if (n<d+4)
+    ensemble->kalman_gains.push_back(ensemble->Cxys[k]*unconditional_measurement_covariance.i());
+    if (tempered)
     {
-      Rcpp::stop("HMMEnsembleFactors::get_unbiased_inversion_incremental_likelihood - to use the unbiased estimator ensemble size needs to be greater than d+3.");
+      arma::mat Cygivenx = this->measurement_covariance_estimators[i]->get_Cygivenx();
+      double d = Cygivenx.n_rows;
+      llhd = llhd + (d/2.0)*log(inverse_incremental_temperature) + (d/2.0)*(1.0-(1.0/inverse_incremental_temperature))*log(2.0*M_PI) + (1/2.0)*(1.0-(1.0/inverse_incremental_temperature))*arma::log_det_sympd(Cygivenx);
     }
-    
-    llhd = llhd + (d/2.0)*log(inverse_incremental_temperature) + (d/2.0)*(1.0-(1.0/inverse_incremental_temperature))*log(2.0*M_PI) + (1/2.0)*(1.0-(1.0/inverse_incremental_temperature))*arma::log_det_sympd(Cygivenx) +  dmvnorm_estimated_params(*this->measurement_covariance_estimators[i]->get_measurement_pointer(),ensemble->myys[i],unconditional_measurement_covariance,n);
+    llhd = llhd + ensemble->log_unbiased_gaussian_density(k,
+                                                          *this->measurement_covariance_estimators[i]->get_measurement_pointer(),
+                                                          inverse_incremental_temperature);
   }
   
   return llhd;

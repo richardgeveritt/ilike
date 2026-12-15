@@ -1,0 +1,17 @@
+// The hidden Markov model of lang_finite_state.ilike, with the paths of its state
+// drawn too: forward(inner, path = x) is the exact likelihood p(y | p) (it does not
+// read x), and sample_path(x) draws the whole path x exactly from p(x | y, p) at each
+// iteration (forward filtering, backward sampling). x has one row per time; a chain
+// started without it draws a first path. The same posterior is reached as a Gibbs
+// sampler with factor latent = ssm(inner, path = x) and move f = ffbs(x).
+import "lang_finite_state_inner.ilike" as inner
+data { y = [-1.2, -0.7, 0.4, 2.1, 1.8, 2.4] }
+model {
+  p ~ unif(0, 1)
+  factor lik = forward(inner, path = x)
+}
+algorithm mcmc {
+  move m = metropolis(unif_rw(p, 0.3))
+  move s = sample_path(x)
+  termination = iterations(10000)
+}

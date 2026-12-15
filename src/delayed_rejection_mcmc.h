@@ -27,6 +27,13 @@ class DelayedRejectionMCMC : public MetropolisHastingsMCMC
 {
 public:
 
+
+  // (mcmc-kernels.md BA-1) Metropolis only
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "delayed rejection's later stages are derived for the Metropolis rule at the earlier ones";
+    return false;
+  }
   DelayedRejectionMCMC();
   // (C542, mcmc-kernels.md L3) later_in: the proposals of stages 2, …, k (owned)
   DelayedRejectionMCMC(size_t number_of_iterations_in, ProposalKernel* first_in, const std::vector<ProposalKernel*> &later_in);

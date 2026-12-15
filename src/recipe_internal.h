@@ -166,18 +166,28 @@ struct MoveFactors {
 };
 
 void inform_once(const std::string &note);
+// (FS1) no notes while one of these exists (a filter built only as a model)
+int& quiet_notes();
+struct QuietNotes
+{
+  QuietNotes() { ++quiet_notes(); }
+  ~QuietNotes() { --quiet_notes(); }
+};
 bool ichar_equals(char a, char b);
 bool iequals(const std::string &a, const std::string &b);
 std::vector<std::string> split(const std::string &str, const char delimiter);
 bool isDoubleInList(const RecipeValue &list, const std::string &name);
 bool isNumericVectorInList(const RecipeValue &list, const std::string &name);
 bool isNumericMatrixInList(const RecipeValue &list, const std::string &name);
+void apply_data_override(const RecipeValue &model, Data &data);
 Data get_data(const RecipeValue &model);
 RecipeValue get_abc_euclidean_uniform_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
 RecipeValue get_abc_lp_uniform_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
 RecipeValue get_abc_enki_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
 RecipeValue get_sl_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
+RecipeValue get_scoring_rule_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
 RecipeValue get_kf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood, const std::string &likelihood_name);
+size_t get_forward_states(const RecipeValue &model_parameters, const RecipeValue &current_likelihood);
 RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood, const std::string &likelihood_name);
 RecipeValue get_pf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood, const std::string &likelihood_name);
 RecipeValue get_laplace_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood); // (C553)
@@ -242,6 +252,19 @@ void set_building_subspaces(const std::map<std::string, std::shared_ptr<ilike::S
 // (AS13 step 3) the subspaces being built (NULL if none): a nested SMC (an
 // annealed or conditional path) keeps its outer algorithm's
 const std::map<std::string, std::shared_ptr<ilike::SubspaceBasis>> *get_building_subspaces();
+// (dev/algorithms/smc.md DC-a) the target of the divide-and-conquer SMC node
+// whose SMC is being built (NULL: none); taken (and cleared) by the first
+// get_likelihood_estimators that follows, the node's own
+namespace ilike { struct DCNodeTarget; }
+void set_building_dc_node(const ilike::DCNodeTarget *node);
+const ilike::DCNodeTarget *take_building_dc_node();
+// (mcmc-kernels.md BA-3) the coins of the bernoulli_factory(sbi(…)) factors,
+// by the factor's index in model$factor: filled by get_likelihood_estimators
+// and read by make_mcmc; set around both by do_mcmc (NULL: none taken)
+namespace ilike { class BernoulliCoin; }
+typedef std::map<size_t, std::shared_ptr<const ilike::BernoulliCoin>> BuildingCoins;
+void set_building_coins(BuildingCoins *coins);
+BuildingCoins *get_building_coins();
 MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, Data *data, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, Index *full_index);
 void apply_resampling_scheme(SMC *smc, const RecipeValue &model, const std::string &who);
 SMCCriterion *get_resampling_method(const RecipeValue &model, const RecipeValue &model_parameters, size_t number_of_particles);
@@ -290,5 +313,6 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data, con
 
 // (NS-E) the estimator names shared by SMC and EnKI, as EnKI's estimator types
 size_t enk_estimator_type_from_name(const std::string &name, const std::string &who);
+bool enkf_unbiased_density(const std::string &name); // (dev/algorithms/kalman.md QM-5)
 
 #endif

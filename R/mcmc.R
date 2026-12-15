@@ -66,6 +66,10 @@ MCMC = function(recipe,
   prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
   recipe = prepared$recipe
   model_parameter_list = prepared$model_parameter_list
+  # (ML) saem(...) and pgd(...) update parameters from a population of chains: maximise() runs them
+  for (kind in c("saem", "pgd"))
+    if (!is.null(recipe[[kind]]))
+      stop("MCMC: this algorithm has ", kind, "(...), which maximises over its variables using a population of particles: run it with maximise(..., initial_values = ...).", call. = FALSE)
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
 
   # parallel = TRUE: refuse models that call R; pass the number of threads
@@ -127,6 +131,9 @@ MCMC = function(recipe,
 
   # Read by make_mcmc in C++.
   recipe$check_factor_index = check_factor_index
+  # (BA-2) bernoulli_factory factors (likelihoods known only as coin flips)
+  # are used by MCMC's moves alone; other algorithms refuse them
+  recipe$ilike_bernoulli_factory_allowed = TRUE
   if ((length(thin) != 1) || !is.numeric(thin) || (thin < 1) || (thin != round(thin)))
     stop("thin must be a positive whole number.")
   recipe$mcmc_thin = as.integer(thin)

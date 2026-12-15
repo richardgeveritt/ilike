@@ -1,0 +1,32 @@
+// The energy-score posterior of lang_energy_score.ilike, sampled with
+// gradients. The simulator is written as a generator: an observation is
+// x = h(theta, u), with the noise u drawn by its own function and h a
+// template on the number type, so that ilike differentiates it and the
+// scoring rule's estimate has its exact gradient. Langevin moves then
+// use that gradient: unadjusted (stochastic-gradient Langevin, no accept
+// step), or with an accept step.
+data { y = [1.2, 2.8, 1.9, 2.4, 0.7, 2.1, 3.3, 1.5, 2.6, 8.0] }
+model {
+  theta ~ norm(0, 3)
+  factor score = sbi(energy_score(200), generator = cpp::generate_y, noise = cpp::draw_u, data = y)
+}
+algorithm sgld {
+  move m = unadjusted(langevin(theta, cov = 1, scale = 0.02))
+  termination = iterations(40000)
+}
+algorithm mala {
+  move m = metropolis_hastings(langevin(theta, cov = 1, scale = 0.3))
+  termination = iterations(10000)
+}
+cpp {
+// x = theta + u, u ~ N(0, 1): one observation
+template <class T>
+std::vector<T> generate_y(const ParametersT<T> &parameters, const arma::colvec &u)
+{
+  return std::vector<T>(1, parameters["theta"][0] + u(0));
+}
+arma::colvec draw_u(RandomNumberGenerator &rng)
+{
+  return arma::colvec(1, arma::fill::value(rnorm(rng, 0.0, 1.0)));
+}
+}

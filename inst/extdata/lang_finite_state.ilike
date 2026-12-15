@@ -1,0 +1,13 @@
+// A hidden Markov model with a finite state: forward(inner) sums the three-valued
+// state of the inner model out at every time (the forward algorithm), so the factor
+// is the exact likelihood p(y | p), and MCMC moves p alone.
+import "lang_finite_state_inner.ilike" as inner
+data { y = [-1.2, -0.7, 0.4, 2.1, 1.8, 2.4] }
+model {
+  p ~ unif(0, 1)
+  factor lik = forward(inner)
+}
+algorithm mcmc {
+  move m = metropolis(unif_rw(p, 0.3))
+  termination = iterations(10000)
+}

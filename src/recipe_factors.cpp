@@ -1,11 +1,18 @@
+#include "pro_factors.h"
+#include "forecast_simulator.h"
+#include "density_likelihood_estimator.h"
 #include "laplace_likelihood_estimator.h"
 #include "engine_model_simulator.h"
 #include "element_importance_estimator.h"
 #include "bridge_likelihood_estimator.h"
 #include "custom_independent_proposal_kernel.h"
+#include "mixture_proposal_kernel.h"
+#include "balance_heuristic_factor.h"
 #include "subspace_points_prior_factor.h"
 #include "subspace_basis.h"
 #include "complete_data_ssm_factor.h"
+#include "finite_state_filter_factor.h"
+#include "categorical_transition_kernel.h"
 #include "sde_kernel.h"
 #include "recipe_internal.h"
 #include "smc_generic.h"
@@ -13,9 +20,12 @@
 #include "stacked_kalman_predictor.h"
 #include "exact_kalman_updater.h"
 #include <set>
+#include "estimator_coin.h"
 #include <algorithm>
 #include "plate_likelihood_estimator.h"
 #include "level_set_likelihood_estimator.h"
+#include "dc_node_target.h"
+#include "dc_likelihood_estimator.h"
 #include <set>
 
 // The target of an algorithm, from the recipe's factors and its SMC sequence
@@ -174,6 +184,10 @@ LikelihoodEstimator *make_model_statement_estimator(
   return estimator;
 }
 
+static BuildingCoins *building_coins = NULL;
+void set_building_coins(BuildingCoins *coins) { building_coins = coins; }
+BuildingCoins *get_building_coins() { return building_coins; }
+
 std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in,
     const RecipeValue &model, const RecipeValue &model_parameters,
@@ -194,11 +208,22 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
   std::vector<size_t> without_priors_index_vector;
   std::vector<size_t> full_index_vector;
 
-  // what cancels (dev/plan.md 3.20, S1)
-  plan = plan_cancellations(
-      target_specification(model, sequencer_types, sequencer_variables,
-                           factors_affected_by_smc_sequence),
-      importance_proposal);
+  // (DC-a) a divide-and-conquer node's SMC: the annealing changes none of the
+  // model's factors (its own annealed factors are appended below)
+  const DCNodeTarget *dc_node = take_building_dc_node();
+  TargetSpecification target = target_specification(model, sequencer_types, sequencer_variables,
+                                                     factors_affected_by_smc_sequence);
+  if (dc_node != NULL) {
+    if (target.data_tempering || target.level_set || !target.annealing)
+      stop("SMC with tree = …: each node's sequence is an annealing from its children to its target (no data tempering or level sets).");
+    target.factors_listed = true;
+    for (size_t i = 0; i < target.listed.size(); ++i)
+      target.listed[i] = false;
+  }
+
+  // what cancels (dev/plan.md 3.20, S1); (DC-d) a node's first generation is
+  // its children's, not the prior's, so nothing cancels with a proposal
+  plan = plan_cancellations(target, (dc_node != NULL) ? KernelDeclaration() : importance_proposal);
   const std::string &annealing_variable = plan.annealing_variable;
 
   // (stage B) an annealed jump's path run from the larger model's side when
@@ -252,7 +277,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       }
       if (factor_plan.data_tempered && (factors[i]).is_list() && factors[i].contains("unnormalised_gradient"))
         stop("smc_sequence data tempering with gradient = estimate(…): not written yet.");
-      if (factor_plan.data_tempered && !tempered_filter && !tempered_normaliser &&
+      // (GB4) and a prequential scoring rule's terms
+      const bool tempered_forecast = factor_plan.data_tempered && (factors[i]).is_list() &&
+        factors[i].contains("forecast_simulate");
+      if (factor_plan.data_tempered && !tempered_filter && !tempered_normaliser && !tempered_forecast &&
           !((factors[i]).is_list() && factors[i].contains("evaluate_log_likelihood") &&
             factors[i].contains("plate")))
         stop("smc_sequence data tempering: factor " + std::to_string(i + 1) +
@@ -263,6 +291,13 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       if ((factors[i]).is_list()) {
 
         RecipeValue current_factor = factors[i];
+        // (mcmc-kernels.md BA-2) a bernoulli_factory factor's value is only a
+        // bound: its likelihood is known only through coin flips, which only
+        // the moves of MCMC() with accept = barker or portkey use (MCMC() sets
+        // ilike_bernoulli_factory_allowed in the recipe)
+        if (current_factor.contains("bernoulli_factory") && !model.contains("ilike_bernoulli_factory_allowed"))
+          stop("factor " + std::to_string(i + 1) + " is a bernoulli_factory: its likelihood cannot be evaluated, only "
+               "flipped as a coin, so it can be used only by MCMC() with moves that have accept = barker or accept = portkey(…).");
         if (current_factor.contains("prior")) {
           DistributionFactor *new_factor;
 
@@ -378,6 +413,9 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           if (current_factor.contains("maximum_log_likelihood"))
             static_cast<CustomLikelihoodFactor*>(new_factor)->set_maximum(
                 current_factor["maximum_log_likelihood"].function_pointer<EvaluateLogLikelihoodPtr>());
+          // (GB1) density(…, rate = w): scale w; loss(f, rate = w): scale -w
+          if (current_factor.contains("likelihood_scale"))
+            static_cast<CustomLikelihoodFactor*>(new_factor)->set_scale(current_factor["likelihood_scale"].as_double());
           LikelihoodEstimator *new_likelihood_estimator;
           if (current_factor.contains("plate")) {
             delete new_factor;
@@ -399,6 +437,19 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   ->set_data_tempering(plan.data_variable, data_tempering.anneal,
                                        data_tempering.random_order,
                                        (seed_in != NULL) ? *seed_in : 0);
+            // (GB5) pro(lik, copies = m, rate = w): the log score of the
+            // mixture over the copies, from the plate's terms at each copy
+            if (current_factor.contains("pro_copies")) {
+              if (factor_plan.data_tempered)
+                stop("pro(…): data tempering of a predictively oriented factor is not available.");
+              new_likelihood_estimator = new ExactLikelihoodEstimator(
+                  rng_in, seed_in, data_in,
+                  new ProLogScoreFactor(static_cast<PlateLikelihoodEstimator *>(new_likelihood_estimator),
+                                        size_t(current_factor["pro_copies"].as_double()),
+                                        current_factor["pro_variables"].as_strings(),
+                                        current_factor["pro_rate"].as_double(), data_in),
+                  factor_is_fixed_in_smc);
+            }
           } else {
             new_likelihood_estimator =
                 new ExactLikelihoodEstimator(rng_in, seed_in, data_in, new_factor,
@@ -426,14 +477,33 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 current_factor["simulate_data_model"];
             simulate_data_model_in =
                 (simulate_data_model_value).function_pointer<SimulateModelPtr>();
-          } else if (!current_factor.contains("sbi_engine")) {
+          } else if (!current_factor.contains("sbi_engine") && !current_factor.contains("forecast_simulate")) {
             stop(
                 "sbi_likelihood factor must also contain simulate_data_model.");
           }
           // (L6) the estimator's model simulator, a new one for each estimator
           // made (it owns it): the function's, or (a distribution written as a
           // block) the general engine's draws
+          // (GB4) a prequential scoring rule's forecasts of each row from `from`
+          size_t prequential_from = 0;
+          if (current_factor.contains("forecast_simulate"))
+            prequential_from = size_t(current_factor["forecast_from"].as_double());
+          // (GB5) pro(…): the simulations of the mixture over the copies
+          const size_t pro_copies = current_factor.contains("pro_copies") ? size_t(current_factor["pro_copies"].as_double()) : 0;
           auto make_model_simulator = [&]() -> IndependentProposalKernel* {
+            if (pro_copies > 0)
+            {
+              IndependentProposalKernel* inner = current_factor.contains("sbi_engine")
+                ? static_cast<IndependentProposalKernel*>(new EngineModelSimulator(
+                    make_smc_path(rng_in, seed_in, data_in, model, model_parameters, current_factor["sbi_engine"].as_string(), "draw", 1, 1,
+                                  size_t(current_factor["sbi_engine_sweeps"].as_double()), 1.0, 0),
+                    current_factor["sbi_engine"].as_string(), size_t(current_factor["sbi_engine_sweeps"].as_double())))
+                : static_cast<IndependentProposalKernel*>(new CustomIndependentProposalKernel(simulate_data_model_in));
+              return new CopiesSimulator(inner, pro_copies, current_factor["pro_variables"].as_strings());
+            }
+            if (current_factor.contains("forecast_simulate"))
+              return new ForecastSimulator(current_factor["forecast_simulate"].function_pointer<ForecastPtr>(), data_in,
+                                           current_factor["data_variable"].function_pointer<StringPtr>()(), prequential_from);
             if (current_factor.contains("sbi_engine"))
               return new EngineModelSimulator(
                 make_smc_path(rng_in, seed_in, data_in, model, model_parameters, current_factor["sbi_engine"].as_string(), "draw", 1, 1,
@@ -826,12 +896,77 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     make_model_simulator(), number_of_points, unbiased,
                     store_output, parallel, grain_size);
               }
+            } else if (iequals(type, "energy_score") || iequals(type, "kernel_score") ||
+                       iequals(type, "mmd")) {
+              // (GB1) a scoring rule: the factor exp(-rate * loss)
+              RecipeValue info = get_scoring_rule_parameter_info(model_parameters, current_sbi, type);
+              size_t number_of_points = info[0];
+              int kind = info[1];
+              double beta = info[2];
+              double bandwidth = info[3];
+              bool v_statistic = info[4];
+              double rate = info[5];
+              bool store_output = info[6];
+              bool parallel = info[7];
+              size_t grain_size = info[8];
+              // (GB5) pro(…): m simulations at each copy, the rate pro's times the rule's
+              if (pro_copies > 0) {
+                if (parallel)
+                  stop("pro(…): a scoring rule's simulations of the mixture are not drawn in parallel yet.");
+                number_of_points *= pro_copies;
+                rate *= current_factor["pro_rate"].as_double();
+              }
+              // (GB3) a generator's Jacobian (sbi(…, generator = cpp::h, noise = …))
+              GeneratorJacobianPtr generator_jacobian = NULL;
+              if (current_factor.contains("generator_jacobian"))
+                generator_jacobian = current_factor["generator_jacobian"].function_pointer<GeneratorJacobianPtr>();
+              if (current_factor.contains("summary_statistics")) {
+                SummaryStatisticsPtr summary_stats =
+                    current_factor["summary_statistics"].function_pointer<SummaryStatisticsPtr>();
+                data_created_in_get_likelihood_estimators.push_back(summary_stats(*data_in));
+                new_likelihood_estimator = make_scoring_rule_likelihood(
+                    rng_in, seed_in, &data_created_in_get_likelihood_estimators.back(),
+                    data_variables_in, make_model_simulator(),
+                    std::make_shared<Transform>(summary_stats), number_of_points, kind,
+                    beta, bandwidth, v_statistic, rate, store_output, parallel, grain_size, generator_jacobian,
+                    prequential_from, (pro_copies > 0) ? pro_copies : 1);
+              } else {
+                new_likelihood_estimator = make_scoring_rule_likelihood(
+                    rng_in, seed_in, data_in, data_variables_in, make_model_simulator(),
+                    std::shared_ptr<Transform>(), number_of_points, kind, beta, bandwidth,
+                    v_statistic, rate, store_output, parallel, grain_size, generator_jacobian, prequential_from,
+                    (pro_copies > 0) ? pro_copies : 1);
+              }
+              // (GB4) data tempering takes in a prequential rule's terms in order
+              if (factor_plan.data_tempered) {
+                if (data_tempering.random_order)
+                  stop("smc_sequence data tempering of a prequential scoring rule: its terms enter in time order "
+                       "(data(…, order = given)).");
+                static_cast<DensityLikelihoodEstimator *>(new_likelihood_estimator)
+                    ->set_data_tempering(plan.data_variable, data_tempering.anneal);
+              }
             } else {
               Rcout << "SBI type " << type;
               stop("SBI type unknown.");
             }
           } else {
             stop("Missing information for SBI in model file.");
+          }
+
+          // (mcmc-kernels.md BA-3) bernoulli_factory(sbi(…)): the estimator
+          // becomes a coin for the moves, and the factor's value in the
+          // target is the estimator's bound
+          if (current_factor.contains("bernoulli_factory")) {
+            const std::string label = "factor " + std::to_string(i + 1);
+            if (factor_is_annealed)
+              stop(label + ": a bernoulli_factory factor cannot be annealed.");
+            if (get_building_coins() == NULL)
+              stop(label + ": a bernoulli_factory factor can be used only by MCMC().");
+            std::shared_ptr<LikelihoodEstimator> inner(new_likelihood_estimator);
+            (*get_building_coins())[i] = std::make_shared<EstimatorCoin>(inner, label);
+            new_likelihood_estimator = new ExactLikelihoodEstimator(rng_in, seed_in, data_in,
+                                                                    new EstimatorBoundFactor(inner, label, data_in),
+                                                                    factor_is_fixed_in_smc);
           }
 
           full_index_vector.push_back(likelihood_estimators.size());
@@ -1071,6 +1206,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 }
                 inner_enkf->set_correlated(true, size_t(enkf_params[9]), crank_nicolson_sd);
               }
+              // (dev/algorithms/kalman.md QM-5) each step's density
+              inner_enkf->set_unbiased_density(enkf_unbiased_density(enkf_params[11].as_string()));
               new_likelihood_estimator = inner_enkf;
             } else if (iequals(llhd_type, "pf")) {
               RecipeValue pf_params =
@@ -1165,6 +1302,42 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 inner_pf->set_hidden_variables(split_path_names(path)); // ((B3) one or several state variables)
               }
               new_likelihood_estimator = inner_pf;
+            } else if (iequals(llhd_type, "forward")) {
+              // (FS1, dev/algorithms/state-space.md FS) the forward algorithm
+              // on the inner model: an exact likelihood, like kf(inner); its
+              // filter (built here, from the inner file's blocks, one
+              // particle) is only the model
+              // ((FS5) a path written as model statements (Route B): the
+              // lowering's own settings, the data read whole, as for ssm)
+              const RecipeValue &forward_parameters = llhd_details["parameters"];
+              const bool from_statements = forward_parameters.contains("series");
+              const size_t states = from_statements ? size_t(forward_parameters["states"].as_double())
+                                                    : get_forward_states(model_parameters, llhd_details);
+              if (factor_plan.data_tempered)
+                stop("forward(inner): taking the observations in one at a time (an outer sequence = data(…)) is not available with the forward algorithm yet.");
+              ParticleFilter *inner_pf = NULL;
+              {
+                QuietNotes quiet; // (its notes are about running it as a particle filter, which forward(inner) never does)
+                inner_pf = get_particle_filter(
+                    rng_in, data_in, llhd_model, inner_constants,
+                    algorithm_parameters, 1, 1, false, false, 1, "", seed_in,
+                    data_created_in_get_likelihood_estimators,
+                    data_created_in_get_measurement_covariance_estimators);
+              }
+              std::unique_ptr<ParticleFilter> owned(inner_pf); // (freed if the checks stop)
+              if (from_statements)
+                inner_pf->set_series((forward_parameters["series"].is_null() || forward_parameters["series"].is_list())
+                                     ? std::vector<std::string>() : forward_parameters["series"].as_strings());
+              // (FS-E1) integrate z with enumeration: the transition does not read the previous value
+              if (from_statements && forward_parameters.contains("independent") && forward_parameters["independent"].as_bool())
+                inner_pf->set_finite_state_independent(true);
+              inner_pf->check_finite_state("forward(inner)");
+              FiniteStateFilterFactor *forward_factor = new FiniteStateFilterFactor(owned.release(), states);
+              // (FS2) path = x: the variable sample_path(x) draws
+              if (llhd_details["parameters"].contains("path") && !llhd_details["parameters"]["path"].is_null())
+                forward_factor->set_path_variable(llhd_details["parameters"]["path"].as_string());
+              new_likelihood_estimator = new ExactLikelihoodEstimator(
+                  rng_in, seed_in, data_in, forward_factor, factor_is_fixed_in_smc);
             } else if (iequals(llhd_type, "ssm")) {
               // (dev/algorithms/conditional-smc.md CS2) the complete-data
               // density of the inner state-space model, its latent path a
@@ -1174,11 +1347,17 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if (!ssm_parameters.contains("path"))
                 stop("ssm(inner, path = x): the variable holding the path is missing.");
               const std::string path = ssm_parameters["path"].as_string();
-              ParticleFilter *inner_pf = get_particle_filter(
-                  rng_in, data_in, llhd_model, inner_constants,
-                  algorithm_parameters, 1, 1, false, false, 1, "", seed_in,
-                  data_created_in_get_likelihood_estimators,
-                  data_created_in_get_measurement_covariance_estimators);
+              ParticleFilter *inner_pf = NULL;
+              {
+                // (FS follow-up) its notes are about running a particle filter with
+                // the inner file's settings, which this one-particle model is not
+                QuietNotes quiet;
+                inner_pf = get_particle_filter(
+                    rng_in, data_in, llhd_model, inner_constants,
+                    algorithm_parameters, 1, 1, false, false, 1, "", seed_in,
+                    data_created_in_get_likelihood_estimators,
+                    data_created_in_get_measurement_covariance_estimators);
+              }
               // ((B3) several state variables: their names joined by commas)
               CompleteDataSSMFactor *ssm_factor = new CompleteDataSSMFactor(inner_pf, split_path_names(path));
               // (B2) the filter that draws a first path for a chain started without one
@@ -1199,6 +1378,9 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               }
               if (ssm_parameters.contains("block_differences"))
                 ssm_factor->set_block_differences(ssm_parameters["block_differences"].as_bool());
+              // (FS5) ffbs(x) on a path written as statements: K, the number of values
+              if (ssm_parameters.contains("states"))
+                ssm_factor->set_finite_states(size_t(ssm_parameters["states"].as_double()));
               new_likelihood_estimator = new ExactLikelihoodEstimator(
                   rng_in, seed_in, data_in, ssm_factor, factor_is_fixed_in_smc);
             } else if (iequals(llhd_type, "laplace")) {
@@ -1410,6 +1592,22 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // sampler (SMCGeneric / SMCMarginal), with its own sequence;
               // the features of SMC with MCMC moves inside a factor are refused
               const std::string weighting = methods.contains("weighting") ? methods["weighting"].as_string() : std::string("invariant");
+              // (dev/algorithms/smc.md DC-d) tree = … in smc(…): divide-and-conquer
+              // SMC over u's elements given the outer parameters
+              if (llhd_model.contains("dc_tree") && !llhd_model["dc_tree"].is_null()) {
+                const std::string who = "integrate " + u_name + " with smc(…, tree = …)";
+                if (!nested.types.empty())
+                  stop(who + ": following an outer SMC's sequence (or anneal = inside) is not available with a tree; "
+                       "the tree runs its own annealing at each node.");
+                if (bool(smc_params[3]))
+                  stop(who + ": keep = true (u's points kept for moves on u) is not available with a tree.");
+                if (weighting != "invariant")
+                  stop(who + ": each node is SMC with MCMC moves (weighting = invariant).");
+                new_likelihood_estimator = new DCLikelihoodEstimator(
+                    rng_in, seed_in, data_in, llhd_model, inner_constants, algorithm_parameters, number_of_particles,
+                    methods["mcmc_termination"], methods["mcmc_weights"], methods["smc_sequence"], methods["adaptive_target"],
+                    parallel, model.contains("number_of_threads") ? size_t(model["number_of_threads"].as_double()) : 0, grain_size);
+              } else
               if ((weighting == "backward") || (weighting == "marginal")) {
                 const std::string who = "integrate " + u_name + " with smc(…, weighting = " + weighting + ")";
                 if (!nested.types.empty())
@@ -1894,6 +2092,27 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
   }
 
   if (plan.add_proposal_path_factor) {
+    // (dev/algorithms/smc.md MIS-2) annealing from a mixture: the path
+    // starts at psi(x) = sum_j c_j q_j(x), which needs the balance heuristic;
+    // the others' weights read the component that drew the point, so they
+    // are not a density of the point alone (MIS-3: the path on the
+    // component and the point together)
+    // (MIS-3) with the label named, the path on the pair (x, l) instead
+    // (Medina-Aguayo & Everitt, section 3): it starts at the pair's density
+    // c_l q_l(x) (the mixture's extended mode) and ends at gamma(x) nu_l(x),
+    // nu_l = omega_l the heuristic's share, a factor appended here and
+    // annealed with the model's. Any heuristic gives sum_l nu_l = 1, so the
+    // end's normalising constant is Z. Moves keep l, so each particle's moves
+    // target its own component's conditional, eta(x | l).
+    MixtureProposalKernel *mixture = dynamic_cast<MixtureProposalKernel *>(proposal_in);
+    const bool extended = (mixture != NULL) && mixture->extended_path_requested();
+    if ((mixture != NULL) && !extended && !mixture->density_of_x_alone())
+      stop("Annealing from proposal = mixture(…) needs heuristic = balance (the default) without groups: the other heuristics, "
+           "and groups, weight a point by the component that drew it, which is not a density of the point that the path could start from. "
+           "Or name the label (label = …), for the path on the point and its component together.");
+    if (extended && (plan.clamp_proposal_path || reversed_path || tsmc))
+      stop("mixture(…, label = …): the path on the point and its component is written for an annealing from the mixture to the target "
+           "(not with this sequence).");
     plan.appended_factors.push_back(likelihood_estimators.size());
     full_index_vector.push_back(likelihood_estimators.size());
     without_cancelled_index_vector.push_back(likelihood_estimators.size());
@@ -1904,6 +2123,17 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     likelihood_estimators.push_back(new AnnealedLikelihoodEstimator(
         rng_in, seed_in, data_in, proposal_for_evaluation, second_power,
         annealing_variable, false));
+
+    if (extended) {
+      mixture->set_extended(true);
+      plan.appended_factors.push_back(likelihood_estimators.size());
+      full_index_vector.push_back(likelihood_estimators.size());
+      without_cancelled_index_vector.push_back(likelihood_estimators.size());
+      likelihood_estimators.push_back(new AnnealedLikelihoodEstimator(
+          rng_in, seed_in, data_in,
+          new ExactLikelihoodEstimator(rng_in, seed_in, data_in, new BalanceHeuristicFactor(mixture), true),
+          power, annealing_variable, false));
+    }
   }
 
   // (dev/algorithms/active-subspaces.md AS7, AS13) the points T of a subspace
@@ -1923,6 +2153,55 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       likelihood_estimators.push_back(new ExactLikelihoodEstimator(rng_in, seed_in, data_in,
           new SubspacePointsPriorFactor(basis, list[k]["variable"].as_string()), true));
     }
+  }
+
+  // (DC-a) a divide-and-conquer node's target: each plate restricted to the
+  // terms whole at the node, a second copy of it with the node's own terms
+  // annealed in, the factors that are not plates the root's, and the
+  // distributions annealed out or kept whole
+  if (dc_node != NULL) {
+    if (!model.contains("factor"))
+      stop("SMC with tree = …: internal error in a node's factors.");
+    const RecipeValue &factors = model["factor"];
+    const size_t n_model = factors.size();
+    if ((likelihood_estimators.size() != n_model) || (dc_node->whole_terms.size() != n_model) ||
+        (dc_node->new_terms.size() != n_model))
+      stop("SMC with tree = …: internal error in a node's factors.");
+    auto append = [&](LikelihoodEstimator *estimator) {
+      plan.appended_factors.push_back(likelihood_estimators.size());
+      full_index_vector.push_back(likelihood_estimators.size());
+      without_cancelled_index_vector.push_back(likelihood_estimators.size());
+      likelihood_estimators.push_back(estimator);
+    };
+    for (size_t i = 0; i < n_model; ++i) {
+      PlateLikelihoodEstimator *plate = dynamic_cast<PlateLikelihoodEstimator *>(likelihood_estimators[i]);
+      if (plate != NULL) {
+        plate->set_term_subset(dc_node->whole_terms[i]);
+        if (!dc_node->new_terms[i].empty()) {
+          PlateLikelihoodEstimator *own = dynamic_cast<PlateLikelihoodEstimator *>(
+              make_model_statement_estimator(factors[i], model, rng_in, seed_in, data_in, true));
+          if (own == NULL)
+            stop("SMC with tree = …: internal error in a node's factors.");
+          own->set_term_subset(dc_node->new_terms[i]);
+          append(new AnnealedLikelihoodEstimator(rng_in, seed_in, data_in, own, annealing_power,
+                                                 dc_node->power_variable, false));
+        }
+      } else if (dc_node->root) {
+        likelihood_estimators[i] = new AnnealedLikelihoodEstimator(rng_in, seed_in, data_in, likelihood_estimators[i],
+                                                                   annealing_power, dc_node->power_variable, false);
+      } else {
+        AnnealedLikelihoodEstimator *absent = new AnnealedLikelihoodEstimator(rng_in, seed_in, data_in, likelihood_estimators[i],
+                                                                              0.0, false);
+        absent->set_skip_at_zero(true);
+        likelihood_estimators[i] = absent;
+      }
+    }
+    for (const std::shared_ptr<DistributionFactor> &factor : dc_node->whole)
+      append(new ExactLikelihoodEstimator(rng_in, seed_in, data_in, factor->distribution_factor_duplicate(), true));
+    for (const std::shared_ptr<DistributionFactor> &factor : dc_node->annealed_out)
+      append(new AnnealedLikelihoodEstimator(rng_in, seed_in, data_in,
+                                             new ExactLikelihoodEstimator(rng_in, seed_in, data_in, factor->distribution_factor_duplicate(), true),
+                                             annealing_one_minus_power, dc_node->power_variable, false));
   }
 
   full_index = new VectorIndex(full_index_vector);
@@ -2017,6 +2296,19 @@ KalmanPredictor *get_kalman_predictor(const RecipeValue &model,
   }
 
   stop("Valid Kalman predictor not found.");
+}
+
+// (QM-6) early rejection in ensemble MCMC: a Gaussian data model whose noise
+// covariance is constant, numbers, or an expression (which reads parameters
+// only) has a density bound known before the filter's run
+static void mark_noise_bound(MeasurementCovarianceEstimator* estimator, const RecipeValue &factor,
+                             const std::string &prefix, size_t type)
+{
+  DirectGaussianMeasurementCovarianceEstimator* direct = dynamic_cast<DirectGaussianMeasurementCovarianceEstimator*>(estimator);
+  if (direct == NULL)
+    return;
+  if ((type == 1) || factor.contains(prefix + "_covariance_numeric") || factor.contains(prefix + "_covariance_parameters_only"))
+    direct->set_noise_reads_parameters_only();
 }
 
 // (C269, PMMH P1) a transition's reads = [...] (what its matrix and covariance
@@ -2258,14 +2550,63 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
         kernel->set_diffusion(sde["diffusion_function"].function_pointer<SDEMatrixPtr>());
       if (sde.contains("nonlinear"))
         kernel->set_drift(sde["nonlinear"].function_pointer<SDEDriftPtr>());
+      // (FN1) each may be one function or a list, one per variable
       if (sde.contains("flow"))
-        kernel->set_flow(sde["flow"].function_pointer<SDEFlowPtr>());
+      {
+        if (sde["flow"].is_list())
+        {
+          std::vector<SDEFlowPtr> f;
+          for (size_t j = 0; j < sde["flow"].size(); ++j)
+            f.push_back(sde["flow"][j].function_pointer<SDEFlowPtr>());
+          kernel->set_flows(f);
+        }
+        else
+          kernel->set_flow(sde["flow"].function_pointer<SDEFlowPtr>());
+      }
       if (sde.contains("inverse_flow"))
-        kernel->set_inverse_flow(sde["inverse_flow"].function_pointer<SDEFlowPtr>());
+      {
+        if (sde["inverse_flow"].is_list())
+        {
+          std::vector<SDEFlowPtr> f;
+          for (size_t j = 0; j < sde["inverse_flow"].size(); ++j)
+            f.push_back(sde["inverse_flow"][j].function_pointer<SDEFlowPtr>());
+          kernel->set_inverse_flows(f);
+        }
+        else
+          kernel->set_inverse_flow(sde["inverse_flow"].function_pointer<SDEFlowPtr>());
+      }
       if (sde.contains("log_jacobian"))
-        kernel->set_log_jacobian(sde["log_jacobian"].function_pointer<SDELogJacobianPtr>());
+      {
+        if (sde["log_jacobian"].is_list())
+        {
+          std::vector<SDELogJacobianPtr> f;
+          for (size_t j = 0; j < sde["log_jacobian"].size(); ++j)
+            f.push_back(sde["log_jacobian"][j].function_pointer<SDELogJacobianPtr>());
+          kernel->set_log_jacobians(f);
+        }
+        else
+          kernel->set_log_jacobian(sde["log_jacobian"].function_pointer<SDELogJacobianPtr>());
+      }
       kernel->set_flow_steps(flow_steps);
       kernel->check();
+      return kernel;
+    }
+
+    // (FS1, dev/algorithms/state-space.md FS) transition x = categorical(matrix = P):
+    // a state with the values 1..K, its next value drawn from row x of P
+    if (current_factor.contains("categorical_transition_matrix")) {
+      if (!current_factor.contains("transition_variable"))
+        stop("categorical(matrix = P): the transition's variable is missing (internal error).");
+      CategoricalTransitionKernel *kernel = new CategoricalTransitionKernel(
+          current_factor["transition_variable"].as_string(),
+          current_factor["categorical_transition_matrix"].function_pointer<GetMatrixPtr>());
+      if (current_factor.contains("categorical_transition_matrix_vjp"))
+        kernel->set_vjp(current_factor["categorical_transition_matrix_vjp"].function_pointer<MatrixVJPPtr>());
+      if (current_factor.contains("categorical_transition_matrix_numeric"))
+        kernel->set_numeric(true);
+      // (FS7) its second derivatives, for the Hessian of forward(inner)
+      if (current_factor.contains("categorical_transition_matrix_hvp"))
+        kernel->set_hvp(current_factor["categorical_transition_matrix_hvp"].function_pointer<MatrixHVPPtr>());
       return kernel;
     }
 
@@ -2763,6 +3104,7 @@ get_measurement_covariance_estimators(
             }
           }
 
+          mark_noise_bound(new_measurement_covariance_estimator, current_factor, "linear_gaussian_data", type);
           measurement_covariance_estimators.push_back(
               new_measurement_covariance_estimator);
         } else if (current_factor.contains(
@@ -2847,6 +3189,7 @@ get_measurement_covariance_estimators(
             }
           }
 
+          mark_noise_bound(new_measurement_covariance_estimator, current_factor, "nonlinear_gaussian_data", type);
           measurement_covariance_estimators.push_back(
               new_measurement_covariance_estimator);
         }

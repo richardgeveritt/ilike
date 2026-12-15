@@ -8,6 +8,7 @@ using namespace Rcpp;
 #include "kernel.h"
 #include "particle.h"
 #include "distributions.h"
+#include "acceptance_test.h"
 
 namespace ilike
 {
@@ -20,6 +21,7 @@ class StochasticScanMCMC;
 class DeterministicScanMCMC;
 class Index;
 class StandardMCMCOutput;
+class BernoulliFactory;
 
 class MCMC : public Kernel
 {
@@ -196,7 +198,33 @@ public:
   MCMCTermination* get_duplicated_termination() const;
   MCMCTermination* get_termination() const { return this->termination.get(); }
 
+  // (mcmc-kernels.md BA-1) the move's acceptance rule (default Metropolis).
+  // Setting another rule stops, with the reason, for a move that does not
+  // take one (takes_acceptance_rule).
+  void set_acceptance(const AcceptanceTest &test);
+  const AcceptanceTest& get_acceptance() const { return this->acceptance; }
+  // whether the move's accept step can use the rule test (other than
+  // Metropolis; why not, in why, if not): moves whose accept steps go
+  // through the shared test say yes to Barker's rule; portkey, whose
+  // decision is the Bernoulli factory's, only Metropolis and
+  // Metropolis-Hastings moves themselves
+  virtual bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "this move has no accept step whose rule can be changed";
+    return false;
+  }
+  // (BA-2) the coins of the move's bernoulli_factory factors (shared between
+  // copies: it is not changed after it is set). Needs Barker's rule or
+  // portkey on the move, and a Metropolis or Metropolis-Hastings move (the
+  // same test as portkey's).
+  void set_bernoulli_factory(const std::shared_ptr<const BernoulliFactory> &factory_in);
+
 protected:
+
+  // (BA-1) the rule of the move's accept step
+  AcceptanceTest acceptance;
+  // (BA-2) its bernoulli_factory factors' coins (NULL: none)
+  std::shared_ptr<const BernoulliFactory> factory;
 
   // Every thin-th iteration of a run is stored.
   size_t thin = 1;

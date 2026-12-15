@@ -94,6 +94,7 @@ void Particles::setup(std::vector<Parameters> &initial_values_in,
   this->incremental_log_weights = arma::colvec(number_of_particles_in);
   this->log_normalising_constant_ratio = 0.0;
   this->resampled_flag = false;
+  this->chains = 0;
   
   size_t counter = 0;
   for (std::vector<Parameters>::iterator i=initial_values_in.begin();
@@ -135,6 +136,7 @@ void Particles::setup(std::vector<Parameters> &initial_values_in,
   this->incremental_log_weights = arma::colvec(number_of_particles_in);
   this->log_normalising_constant_ratio = 0.0;
   this->resampled_flag = false;
+  this->chains = 0;
   
   size_t counter = 0;
   for (std::vector<Parameters>::iterator i=initial_values_in.begin();
@@ -389,8 +391,10 @@ void Particles::make_copy(const Particles &another)
   this->lookahead_log_values = another.lookahead_log_values;
   this->log_normalising_constant_ratio = another.log_normalising_constant_ratio;
   this->resampled_flag = another.resampled_flag;
+  this->chains = another.chains;
   this->schedule_parameters = another.schedule_parameters;
   this->ess = another.ess;
+  this->cess = another.cess;
   this->subspace_names = another.subspace_names;
   this->subspace_dimensions = another.subspace_dimensions;
   this->subspace_median_ess = another.subspace_median_ess;
@@ -451,8 +455,10 @@ void Particles::make_copy(Particles &&another)
   this->lookahead_log_values = std::move(another.lookahead_log_values);
   this->log_normalising_constant_ratio = std::move(another.log_normalising_constant_ratio);
   this->resampled_flag = std::move(another.resampled_flag);
+  this->chains = another.chains;
   this->schedule_parameters = std::move(another.schedule_parameters);
   this->ess = std::move(another.ess);
+  this->cess = std::move(another.cess);
   this->subspace_names = std::move(another.subspace_names);
   this->subspace_dimensions = std::move(another.subspace_dimensions);
   this->subspace_median_ess = std::move(another.subspace_median_ess);
@@ -466,8 +472,10 @@ void Particles::make_copy(Particles &&another)
   another.incremental_log_weights = arma::colvec();
   another.log_normalising_constant_ratio = 0.0;
   another.resampled_flag = false;
+  another.chains = 0;
   another.schedule_parameters = Parameters();
   another.ess = 0.0;
+  another.cess = arma::datum::nan;
   this->clear_flat();
   this->flat = another.flat;
   this->flat_size = another.flat_size;
@@ -605,6 +613,30 @@ double Particles::calculate_log_normalising_constant()
   else
     this->ess = exp(2.0*this->log_normalising_constant_ratio - log_sum_exp(2.0*this->unnormalised_log_weights));
   return this->log_normalising_constant_ratio;
+}
+
+// (dev/algorithms/smc.md OA1) the conditional ESS (Zhou, Johansen & Aston) of
+// this generation's reweighting, as the cess(…) criterion computes it, here
+// with the previous weights' own sum (they are normalised, so log g0 is about
+// 0): log N + 2 log g1 - log g0 - log g2, gi = sum W g^i. All incremental
+// weights zero: 0. Called only where it is wanted (an SMC with MCMC moves,
+// once per generation), not with every normalising constant.
+void Particles::calculate_cess()
+{
+  this->cess = arma::datum::nan;
+  const arma::uword n = this->incremental_log_weights.n_elem;
+  if ((n > 0) && (this->previous_normalised_log_weights.n_elem == n))
+  {
+    const double log_g0 = log_sum_exp(this->previous_normalised_log_weights);
+    const double log_g1 = log_sum_exp(this->previous_normalised_log_weights + this->incremental_log_weights);
+    if (log_g1 == -arma::datum::inf)
+      this->cess = 0.0;
+    else
+    {
+      const double log_g2 = log_sum_exp(this->previous_normalised_log_weights + 2.0*this->incremental_log_weights);
+      this->cess = exp(log(double(n)) + 2.0*log_g1 - log_g0 - log_g2);
+    }
+  }
 }
 
 void Particles::normalise_weights()

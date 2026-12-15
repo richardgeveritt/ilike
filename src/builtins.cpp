@@ -207,7 +207,11 @@ static void add_blocking_arguments(Builtin &b)
 
 // The default target acceptance rate for a proposal (0: by the variable's
 // dimension, for the mirror proposal: mirror_default_target_acceptance).
-static double default_target(const std::string &proposal_type)
+// (mcmc-kernels.md BA-1) Under Barker's acceptance rule the random walks'
+// default is 0.158, the optimum of Agrawal, Vats, Latuszynski & Roberts
+// (2021) in high dimensions; the other defaults (derived for Metropolis, with
+// no Barker counterpart known) are kept.
+static double default_target(const std::string &proposal_type, bool barker)
 {
   std::string p = proposal_type;
   for (char &c : p)
@@ -222,7 +226,7 @@ static double default_target(const std::string &proposal_type)
     return 0.4;
   if ((p == "hmc") || (p == "nuts") || (p == "hug"))
     return 0.8; // (owner's decision, dev/plan.md 3.18; hug: inside Ludkin & Sherlock's 60-85%, C498)
-  return 0.234;
+  return barker ? 0.158 : 0.234;
 }
 
 static bool is_one_of(const std::string &type, const std::vector<std::string> &names)
@@ -270,7 +274,7 @@ static void check_fit(const BuiltinArguments &arguments, const MCMCAdaptorContex
 static void adaptor_settings(const BuiltinArguments &arguments, const MCMCAdaptorContext &context,
                              double &target, double &kappa, double &constant)
 {
-  target = default_target(context.proposal_type);
+  target = default_target(context.proposal_type, context.barker);
   if (arguments.given("target"))
     target = arguments.real("target");
   kappa = arguments.real("kappa");
@@ -304,7 +308,7 @@ gaussian_adaptor(GaussianAdaptationMethod method, AdaptorFit fit)
 static ArgumentSpec adaptor_target()
 {
   return optional("target", T::Real,
-                  "the target acceptance rate (default: 0.234 for random walks and named parameters, "
+                  "the target acceptance rate (default: 0.234 for random walks and named parameters (0.158 with accept = barker), "
                   "0.44 for componentwise and principal-components moves, by dimension for the mirror "
                   "proposal, 0.574 for Langevin, 0.4 for Barker, 0.8 for hmc, nuts and hug, "
                   "0.4 * 2 Phi(-kappa/2) for hop)").between(0.0, 1.0);
@@ -2194,6 +2198,33 @@ static std::vector<Builtin> make_registry()
     b.arguments = {points(), optional("unbiased", T::Logical, RecipeValue(false), "use the unbiased estimator"),
                    store(), parallel(), grain(100000)};
     table.push_back(b);
+
+    // (GB1, dev/algorithms/generalised-bayes.md) scoring rules: the factor is
+    // exp(-rate * loss), the loss estimated from the simulations (built in
+    // recipe_factors.cpp; rate is given to sbi(…) and passed here by the language)
+    auto rate = [] { return optional("rate", T::Real, RecipeValue(1.0),
+                                     "the learning rate w: the factor is exp(-w * loss), the loss summed over the observations").at_least(0.0); };
+    auto bandwidth = [] { return optional("bandwidth", T::Real,
+                                          "the Gaussian kernel's bandwidth (default: the median distance between observations)").at_least(0.0); };
+    b.name = "energy_score";
+    b.description = "generalised Bayes with the energy score, estimated without bias from the simulations (one observation each)";
+    b.arguments = {points(), optional("beta", T::Real, RecipeValue(1.0), "the power of the distances, in (0, 2]").between(0.0, 2.0, false),
+                   rate(), store(), parallel(), grain(100000)};
+    table.push_back(b);
+
+    b.name = "kernel_score";
+    b.description = "generalised Bayes with the kernel score (Gaussian kernel), estimated without bias from the simulations (one observation each)";
+    b.arguments = {points(), bandwidth(), rate(), store(), parallel(), grain(100000)};
+    table.push_back(b);
+
+    b.name = "mmd";
+    b.description = "generalised Bayes with the loss n times the squared maximum mean discrepancy (Gaussian kernel) between the "
+                    "simulations (one observation each) and the observations";
+    b.arguments = {points(), bandwidth(),
+                   optional("statistic", T::String, RecipeValue(std::string("u")),
+                            "the estimate of the squared MMD: u (unbiased, the default) or v (including the diagonal terms)"),
+                   rate(), store(), parallel(), grain(100000)};
+    table.push_back(b);
   }
 
   // algorithmic likelihoods: a filter run on an inner model file (bound only)
@@ -2208,6 +2239,16 @@ static std::vector<Builtin> make_registry()
                    // (C276) off by default
                    optional("steady_state", T::Real, RecipeValue(0.0),
                             "freeze the covariances once the predicted covariance changes by at most this (relative) between steps; 0: never").at_least(0.0)};
+    table.push_back(b);
+
+    // (FS1, dev/algorithms/state-space.md FS) the forward algorithm: the
+    // exact likelihood of an inner model whose state takes the values 1..K
+    b.name = "forward";
+    b.description = "forward algorithm: the exact likelihood of an inner model whose state takes finitely many values";
+    b.arguments = {model(), optional("states", T::Integer, RecipeValue(0.0),
+                                     "the number of values of the state (1 to K); 0: the size of the transition's matrix").at_least(0.0),
+                   // (FS2)
+                   optional("path", T::String, RecipeValue(), "MCMC: the variable sample_path(x) draws exactly (the inner state, one row per time)")};
     table.push_back(b);
 
     b.name = "enkf";
@@ -2227,7 +2268,11 @@ static std::vector<Builtin> make_registry()
                             "MCMC: each member's random numbers from its own seed, and a proposal keeping all but refresh members' (correlated estimates)"),
                    optional("refresh", T::Integer, RecipeValue(1.0), "MCMC with correlated = true: the number of members whose random numbers a proposal replaces").at_least(1.0),
                    // (C306) set by correlated = crank_nicolson(sd = s)
-                   optional("crank_nicolson_sd", T::Real, RecipeValue(), "MCMC: the Crank-Nicolson step on the members' standard normals").at_least(0.0)};
+                   optional("crank_nicolson_sd", T::Real, RecipeValue(), "MCMC: the Crank-Nicolson step on the members' standard normals").at_least(0.0),
+                   // (dev/algorithms/kalman.md QM-5)
+                   optional("estimator", T::String, RecipeValue(std::string("gaussian")),
+                            "each observation's density: gaussian (the Gaussian density with the ensemble's mean and covariance) or "
+                            "unbiased_gaussian (its unbiased estimate, which needs more members than the measurement's size plus 3)")};
     table.push_back(b);
 
     b.name = "pf";
@@ -2351,7 +2396,12 @@ static std::vector<Builtin> make_registry()
                    optional("diagonal", T::Logical, RecipeValue(false), "fit a diagonal quadratic term (fewer coefficients, for high dimensions)"),
                    optional("warm_start", T::String, RecipeValue(std::string("none")),
                             "across runs (one per parameter value in PMMH): none (fit from scratch each run), fixed (keep the first run's policy, "
-                            "no pilot runs after it; exact) or previous (start each run's fits from the last policy; not exact)")};
+                            "no pilot runs after it; exact) or previous (start each run's fits from the last policy; not exact)"),
+                   // (FN2)
+                   optional("start", T::String, RecipeValue(std::string("none")),
+                            "the policy the fits start from: none (psi = 1, so the first pilot run is the bootstrap filter) or coarse "
+                            "(a filter with bridges: fitted on points from the filter without bridges, for when the bootstrap filter "
+                            "fails between observations)")};
     b.roles = {R::Twisting};
     table.push_back(b);
   }

@@ -94,11 +94,11 @@ bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
                           Particle* refreshed,
                           bool* refreshed_made) const
 {
-  const AcceptanceTest &test = metropolis_acceptance();
+  const AcceptanceTest &test = this->acceptance;
   acceptance_probability = 0.0;
   if (this->ratio.changes_state())
   {
-    double threshold = test.draw_threshold(uniforms);
+    double threshold = draw_threshold(test, uniforms);
     // (C311) a state step: it makes the new state and gives the target part
     // of the ratio; the proposal's densities added, the reverse one read
     // from the new state

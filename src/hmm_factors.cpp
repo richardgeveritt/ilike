@@ -68,6 +68,10 @@ void HMMFactors::make_copy(const HMMFactors &another)
   this->smcfixed_flag = another.smcfixed_flag;
   this->series = another.series;
   this->series_given = another.series_given;
+  this->whole = another.whole;
+  this->transforms.clear();
+  for (const auto &t : another.transforms)
+    this->transforms.emplace_back(t->duplicate());
   this->lagged_factors = another.lagged_factors;
   this->lagged_states = another.lagged_states;
 
@@ -98,12 +102,16 @@ void HMMFactors::set_data(const Index* index, size_t last_index)
   
   if (this->likelihood_estimator_temp_data.size()==0)
   {
-    this->likelihood_estimator_temp_data.push_back(std::make_shared<Data>(rows_of_series(*all_data, indices, last_index, this->series_given ? &this->series : NULL)));
+    this->likelihood_estimator_temp_data.push_back(std::make_shared<Data>(this->rows_at(*all_data, indices, last_index)));
   }
   else
   {
-    this->likelihood_estimator_temp_data[0] = std::make_shared<Data>(rows_of_series(*all_data, indices, last_index, this->series_given ? &this->series : NULL));
+    this->likelihood_estimator_temp_data[0] = std::make_shared<Data>(this->rows_at(*all_data, indices, last_index));
   }
+  // (WH6) the transforms advanced to this time
+  if (!this->transforms.empty() && (indices.n_elem > 0))
+    for (auto &t : this->transforms)
+      (*this->likelihood_estimator_temp_data[0])[t->get_name()] = t->at(indices(indices.n_elem - 1), *all_data);
   
   for (auto i=this->likelihood_estimators.begin();
        i!=this->likelihood_estimators.end();
@@ -119,7 +127,28 @@ Data HMMFactors::data_at(size_t index, size_t last_index) const
     return Data();
   arma::uvec indices(1);
   indices(0) = index;
-  return rows_of_series(*this->likelihood_estimators[0]->get_data(), indices, last_index, this->series_given ? &this->series : NULL);
+  const Data &all_data = *this->likelihood_estimators[0]->get_data();
+  Data output = this->rows_at(all_data, indices, last_index);
+  // (WH6) a look-ahead advances copies of the transforms, leaving the
+  // filter's own at the current time
+  for (const auto &t : this->transforms)
+  {
+    std::unique_ptr<DataTransform> copy(t->duplicate());
+    output[t->get_name()] = copy->at(index, all_data);
+  }
+  return output;
+}
+
+// the data a measurement sees at these times: the rows of the series, and
+// the data named whole (WH stage 2) as they are
+Data HMMFactors::rows_at(const Data &all_data, const arma::uvec &indices, size_t last_index) const
+{
+  Data output = rows_of_series(all_data, indices, last_index, this->series_given ? &this->series : NULL);
+  if (!this->whole.empty())
+    for (auto i = all_data.vector_begin(); i != all_data.vector_end(); ++i)
+      if (this->whole.count(i->first))
+        output[i->first] = *i->second.first;
+  return output;
 }
 
 FactorVariables* HMMFactors::simulate_factor_variables(const Parameters &simulated_parameters) const

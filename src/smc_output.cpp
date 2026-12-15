@@ -147,6 +147,15 @@ void SMCOutput::make_copy(const SMCOutput &another)
   this->mean_sign_found = another.mean_sign_found;
   this->mean_sign_signed = another.mean_sign_signed;
   this->found_mean_sign = another.found_mean_sign;
+  this->eves = another.eves;
+  this->eves_of = another.eves_of;
+  this->generations_added = another.generations_added;
+  this->log_eve_factor = another.log_eve_factor;
+  this->resamplings = another.resamplings;
+  this->eves_lost = another.eves_lost;
+  this->relative_variance_found = another.relative_variance_found;
+  this->found_relative_variance = another.found_relative_variance;
+  this->found_distinct_ancestors = another.found_distinct_ancestors;
   this->caught_up = another.caught_up;
   this->committed_log_likelihood = another.committed_log_likelihood;
   this->followed_steps = another.followed_steps;
@@ -538,8 +547,153 @@ arma::mat SMCOutput::path_matrix(const std::vector<size_t> &chosen, const std::s
   return path;
 }
 
+// (LW) before a generation is added: a new run (no generation yet) starts
+// the Eves afresh; otherwise the generation before the latest one has its
+// final ancestors, and they are applied
+void SMCOutput::start_or_advance_eves()
+{
+  if (this->all_particles.empty())
+  {
+    this->eves.clear();
+    this->eves_of = 0;
+    this->generations_added = 0;
+    this->log_eve_factor = 0.0;
+    this->resamplings = 0;
+    this->eves_lost = false;
+    this->relative_variance_found = false;
+    this->found_relative_variance = arma::datum::nan;
+    this->found_distinct_ancestors = 0;
+  }
+  else
+    this->advance_eves();
+  this->generations_added = this->generations_added + 1;
+}
+
+// (LW) bring the Eves up to the latest generation: each generation before it,
+// from the one they describe, that was resampled maps them through its
+// ancestors (eves[i] <- eves[a_i]) and adds log(u/(u - 1)) to the factor, u
+// its independent units. A generation already dropped (never, with the
+// output keeping two) loses them: no estimate is then made.
+void SMCOutput::advance_eves()
+{
+  if (this->eves_lost || (this->generations_added == 0))
+    return;
+  const size_t latest = this->generations_added - 1;
+  while (this->eves_of < latest)
+  {
+    const size_t behind = latest - this->eves_of;
+    if (behind >= this->all_particles.size())
+    {
+      this->eves_lost = true;
+      return;
+    }
+    const Particles &generation = this->all_particles[this->all_particles.size() - 1 - behind];
+    if (generation.resampled_flag)
+    {
+      const size_t n = generation.size();
+      const size_t units = (generation.chains > 0) ? generation.chains : n;
+      const std::vector<size_t> &ancestors = generation.ancestor_variables;
+      if ((units < 2) || ancestors.empty() || (!this->eves.empty() && (this->eves.size() != n)))
+      {
+        this->eves_lost = true;
+        return;
+      }
+      std::vector<size_t> next(ancestors.size());
+      for (size_t i = 0; i < ancestors.size(); ++i)
+      {
+        if (ancestors[i] >= n)
+        {
+          this->eves_lost = true;
+          return;
+        }
+        next[i] = this->eves.empty() ? ancestors[i] : this->eves[ancestors[i]];
+      }
+      this->eves.swap(next);
+      this->log_eve_factor = this->log_eve_factor + std::log(double(units)/double(units - 1));
+      this->resamplings = this->resamplings + 1;
+    }
+    this->eves_of = this->eves_of + 1;
+  }
+}
+
+bool SMCOutput::relative_variance(double &value, size_t &distinct_ancestors) const
+{
+  // (a run that kept its points, without terminate(): made now, if the Eves
+  // are up to date, as for importance sampling's single generation)
+  if (!this->relative_variance_found)
+    return this->compute_relative_variance(value, distinct_ancestors);
+  value = this->found_relative_variance;
+  distinct_ancestors = this->found_distinct_ancestors;
+  return std::isfinite(value);
+}
+
+// (LW) Lee & Whiteley (2018), eq. (3), with phi the final generation's weight
+// (accumulated since the last resampling): var(Zhat)/Z^2 is estimated by
+// V/eta(phi)^2 = 1 - c (N/(N - P)) (1 - sum_e S_e^2), with W the normalised
+// final weights, S_e the sum of W over the particles whose Eve is e, c the
+// product of u/(u - 1) over the resampled generations, and P the states per
+// unit of the final generation (1, or the chains' length). Every particle its
+// own Eve and no resampling: (N sum W^2 - 1)/(N - 1), importance sampling's.
+bool SMCOutput::compute_relative_variance(double &value, size_t &distinct_ancestors) const
+{
+  if (this->eves_lost || this->all_particles.empty() || (this->generations_added == 0) ||
+      (this->eves_of + 1 != this->generations_added))
+    return false;
+  const Particles &last = this->all_particles.back();
+  const size_t N = last.size();
+  if (N < 2)
+    return false;
+  // the weights the final particles carry: the reweighted generation's, or,
+  // for a generation moved after the last weighting, those carried to it
+  arma::colvec w;
+  if (last.unnormalised_log_weights.n_elem == N)
+    w = last.unnormalised_log_weights;
+  else if (last.previous_normalised_log_weights.n_elem == N)
+    w = last.previous_normalised_log_weights;
+  else if (last.normalised_log_weights.n_elem == N)
+    w = last.normalised_log_weights;
+  else if (last.is_flat() && (last.flat_incremental_log_weights.n_elem == N))
+    w = last.flat_incremental_log_weights;
+  else
+    return false;
+  // (an auxiliary filter's look-ahead at the next observation is not part of Zhat)
+  if ((last.lookahead_log_values.n_elem == N) && (last.unnormalised_log_weights.n_elem == N))
+    w = w - last.lookahead_log_values;
+  const double total = log_sum_exp(w);
+  if (!std::isfinite(total))
+    return false;
+  arma::colvec W = arma::exp(w - total);
+  if (!this->eves.empty() && (this->eves.size() != N))
+    return false;
+  size_t largest = 0;
+  for (size_t i = 0; i < N; ++i)
+    largest = std::max(largest, this->eves.empty() ? i : this->eves[i]);
+  std::vector<double> S(largest + 1, 0.0);
+  std::vector<char> present(largest + 1, 0);
+  for (size_t i = 0; i < N; ++i)
+  {
+    const size_t e = this->eves.empty() ? i : this->eves[i];
+    S[e] += W[i];
+    present[e] = 1;
+  }
+  double sum_of_squares = 0.0;
+  distinct_ancestors = 0;
+  for (size_t e = 0; e <= largest; ++e)
+  {
+    sum_of_squares += S[e]*S[e];
+    distinct_ancestors += present[e];
+  }
+  const size_t units = (last.chains > 0) ? last.chains : N;
+  if (units < 2)
+    return false;
+  const double P = double(N)/double(units);
+  value = 1.0 - std::exp(this->log_eve_factor)*(double(N)/(double(N) - P))*(1.0 - sum_of_squares);
+  return std::isfinite(value);
+}
+
 Particles* SMCOutput::add_particles()
 {
+  this->start_or_advance_eves();
   size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag+1);
   // the objects of the dropped generation are kept for the new one to reuse
   // when the algorithm can (SMC::reuses_particle_objects)
@@ -558,6 +712,7 @@ Particles* SMCOutput::add_particles()
 
 Particles* SMCOutput::add_particles(Particles* most_recent_particles)
 {
+  this->start_or_advance_eves();
   size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag+1);
   // the objects of the dropped generation are kept for the new one to reuse
   // when the algorithm can (SMC::reuses_particle_objects)
@@ -748,6 +903,19 @@ bool SMCOutput::stored_nothing() const
 
 void SMCOutput::terminate()
 {
+  // (LW) the variance estimate of the evidence, while the final particles are here
+  if (!this->relative_variance_found)
+  {
+    this->advance_eves();
+    double value = arma::datum::nan;
+    size_t distinct = 0;
+    if (this->compute_relative_variance(value, distinct))
+    {
+      this->found_relative_variance = value;
+      this->found_distinct_ancestors = distinct;
+    }
+    this->relative_variance_found = true;
+  }
   // (U9 R5) the signed runs' weighted mean sign, while the final particles are here
   if (!this->mean_sign_found)
   {
@@ -1022,6 +1190,9 @@ void SMCOutput::write_to_file(const std::string &dir_name,
                            static_cast<int>(this->all_particles[deque_index].resampled_flag));
       h5_write_scalar_double(iter_grp, "ess",
                               this->all_particles[deque_index].ess);
+      // (OA1) the conditional ESS of this generation's reweighting
+      h5_write_scalar_double(iter_grp, "cess",
+                              this->all_particles[deque_index].cess);
       // (AS9) each subspace's k at this target (and the ESS rule's median ESS)
       if (!this->all_particles[deque_index].subspace_names.empty())
       {

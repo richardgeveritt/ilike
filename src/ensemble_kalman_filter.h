@@ -105,6 +105,20 @@ public:
   // (C267) SMC^2's exchange step for the ensemble size (see
   // LikelihoodEstimator::has_exchange)
   void set_exchange(double below, double multiply, size_t maximum);
+  // (dev/algorithms/kalman.md QM-5) estimator = unbiased_gaussian: each
+  // step's density by Ghurye & Olkin's unbiased estimate instead of the
+  // plug-in N(y; mean, covariance)
+  void set_unbiased_density(bool unbiased_density_in) { this->unbiased_density = unbiased_density_in; }
+
+  // (QM-6) early rejection in Metropolis-Hastings: a proposed run is deferred
+  // to its evaluation, which stops once the estimate so far plus the bounds of
+  // the steps left is below the threshold (see EnsembleFactors::
+  // log_measurement_maximum)
+  bool defers_simulation() const;
+  double run_with_threshold(EnsembleKalmanOutput* simulation,
+                            const Parameters &conditioned_on_parameters,
+                            double threshold,
+                            bool &below);
   bool has_exchange() const { return this->exchange_below >= 0.0; }
   size_t exchange_size(double acceptance_rate, const Parameters &caller_parameters) const;
   size_t get_number_of_inner_particles() const { return this->number_of_ensemble_members; }
@@ -182,6 +196,13 @@ protected:
   double exchange_below = -1.0; // (C267: no exchange when negative)
   double exchange_multiply = 2.0;
   size_t exchange_max = 0; // (no limit when 0)
+  bool unbiased_density = false; // (QM-5)
+  double step_log_density(EnsembleKalmanOutput* current_state);
+  // (QM-6) during run_with_threshold only
+  bool threshold_active = false;
+  bool threshold_stopped = false;
+  double stop_threshold = 0.0;
+  std::vector<double> stop_remaining;
   // (the most observations any output has committed; shared by the copies of
   // this filter, since each output owns its own copy of the filter)
   std::shared_ptr<size_t> followed_steps = std::make_shared<size_t>(0);

@@ -23,7 +23,7 @@ test_that("a constant look-ahead gives the bootstrap filter's estimate, and the 
   truth = kf_log_likelihood(c(0.5, 1.0, 0.2, -0.3, 0.8))
   expect_equal(suppressMessages(ilike::KF(recipe, algorithm = "kalman")), truth, tolerance = 1e-8)
   for (seed in 1:2)
-    expect_equal(suppressMessages(ilike::PF(recipe, algorithm = "optimal", seed = seed)), truth, tolerance = 1e-8)
+    expect_equal(as.numeric(suppressMessages(ilike::PF(recipe, algorithm = "optimal", seed = seed))), truth, tolerance = 1e-8)
 })
 
 # (TW2) lookahead = predictive_mean(): the measurement at the transition's

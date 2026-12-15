@@ -147,6 +147,7 @@ struct MCMCAdaptorContext
 {
   std::string block;          // m_adaptor or mh_adaptor
   std::string proposal_type;  // the built-in proposal's name, "" if written by the user
+  bool barker = false;        // (BA-1) the move accepts by Barker's rule (accept = barker)
 };
 
 struct Builtin

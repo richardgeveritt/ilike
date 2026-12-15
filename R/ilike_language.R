@@ -23,8 +23,17 @@ collect_placeholders <- function(x, found = list())
 # Roles of functions the language generates itself (return type, arguments):
 # the plates of model statements (src/plate_likelihood_estimator.h, I4b)
 internal_roles <- list(
+  # (GB3) a scoring rule's generator: the simulator generated around it, and its Jacobian
+  generator_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters"),
+  generator_jacobian = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u"),
+  # (GB4) a prequential scoring rule's one-step-ahead forecast of row t
+  forecast_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t"),
   # (SD1) the functions of x ~ sde(…): A or Sigma, the nonlinear drift, its flow and inverse, the flow's log-Jacobian
   sde_matrix = c("arma::mat", "const Parameters &parameters"),
+  # the matrix of transition probabilities of transition x = categorical(matrix = P)
+  categorical_transition_matrix = c("arma::mat", "const Parameters &parameters"),
+  # (FS7) its second derivatives with an adjoint held fixed
+  categorical_matrix_hvp = c("arma::mat", "const std::string &variable1, const std::string &variable2, const arma::mat &adjoint, const Parameters &parameters"),
   sde_drift = c("arma::colvec", "const arma::colvec &x, const Parameters &parameters"),
   sde_flow = c("arma::colvec", "const arma::colvec &x, double h, const Parameters &parameters"),
   sde_log_jacobian = c("double", "const arma::colvec &x, double h, const Parameters &parameters"),
@@ -64,6 +73,8 @@ internal_roles <- list(
   # (C545) gibbs_with_gradients / discrete_langevin on a categorical: its one-hot gradient, one row per element, one column per category
   onehot_gradient = c("arma::mat", "const Parameters &parameters, const Data &data, arma::uword K"),
   robbins_monro_h = c("Parameters", "RandomNumberGenerator &rng, const Parameters &parameters"),
+  # (BA-2) factor f = bernoulli_factory(flip = cpp::f, …): one flip of the factor's coin at the parameters (true: heads)
+  bernoulli_factory_flip = c("bool", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),
   langevin_prox = c("arma::mat", "const std::string &variable, const arma::mat &y, const arma::mat &lambda, const Parameters &parameters, const Data &data"),
   pdmp_bound_centred = c("double", "const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data, const Parameters &centre"),
   pdmp_bounds_centred = c("arma::mat", "const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data, const Parameters &centre"),
@@ -298,6 +309,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   recipe$compiled_constants = compiled_constants
   # (IF1 (d), (e)) the declared parameters and the constants' types, checked at run time
   recipe$declarations = lowered$declarations
+  recipe$factor_names = lowered$factor_names # (GB2) the factors' names by number
   recipe$constant_types = lowered$constant_types
   recipe$language = "ilike"
   recipe$uses_r_functions = isTRUE(lowered$uses_foreign)
@@ -388,6 +400,8 @@ resolve_integrations <- function(recipe)
                         smc_sequence = if (is.null(smc_sequence)) list() else smc_sequence,
                         adaptive_target = adaptive_target,
                         smc_termination = if (is.null(smc_termination)) list() else smc_termination)
+    # (divide-and-conquer SMC) tree = … in smc(…): the inner algorithm's tree
+    p$dc_tree = dc_tree_of(p)
     node$model = p
     recipe$factor[[k]]$algorithmic_likelihood = node
   }
@@ -424,6 +438,10 @@ prepare_recipe <- function(recipe, algorithm, model_parameter_list, transform_al
 
   prepared = recipe
   prepared$algorithms = NULL
+  # (internal, for tests: options(ilike.mixture_gaussian = FALSE) evaluates
+  # the components of proposal = mixture(…) one by one, not together)
+  if (!isTRUE(getOption("ilike.mixture_gaussian", TRUE)))
+    prepared$mixture_gaussian = FALSE
   # (the engine expects this entry, empty when there are no moves)
   prepared["order_of_mcmc"] = list(NULL)
   settings = list()

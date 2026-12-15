@@ -13,7 +13,7 @@ run_abc_smc <- function(model, algorithm, results_name, model_parameter_list = l
   last = o[o$Target == final & o$Iteration == max(o$Iteration[o$Target == final]), ]
   w = exp(last$LogWeight - max(last$LogWeight)); w = w/sum(w)
   m = sum(w*last$Value)
-  list(log_evidence = z, mean = m, var = sum(w*(last$Value - m)^2),
+  list(log_evidence = as.numeric(z), mean = m, var = sum(w*(last$Value - m)^2),
        tolerances = unique(o$TargetParameters))
 }
 
