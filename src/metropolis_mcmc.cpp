@@ -136,7 +136,7 @@ Particle MetropolisMCMC::move(RandomNumberGenerator &rng,
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, proposed_particle, this->index.get(),
                                             [&](double numerator, double denominator) // (BA-0) the ratio given the factors' sums; (0, 0): the other terms
                                             { return leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-                                                     this->log_ratio(numerator, denominator, particle, proposed_particle); }, true, this->factory.get());
+                                                     this->log_ratio(numerator, denominator, particle, proposed_particle); }, true, this->factory.get(), this->stages.get());
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), outcome.acceptance_probability(test)); // (the indicator after early rejection: the ratio is not always known)
   if (outcome.accepted)
@@ -162,7 +162,7 @@ void MetropolisMCMC::move_in_place(RandomNumberGenerator &rng,
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, proposed_particle, this->index.get(),
                                             [&](double numerator, double denominator) // (BA-0) the ratio given the factors' sums; (0, 0): the other terms
                                             { return leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-                                                     this->log_ratio(numerator, denominator, particle, proposed_particle); }, true, this->factory.get());
+                                                     this->log_ratio(numerator, denominator, particle, proposed_particle); }, true, this->factory.get(), this->stages.get());
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, proposed_particle, this->proposal.get(), outcome.acceptance_probability(test));
   if (outcome.accepted)
@@ -179,6 +179,8 @@ Particle MetropolisMCMC::subsample_move(RandomNumberGenerator &rng,
 {
   if ((this->factory != NULL) || this->acceptance.is_portkey())
     Rcpp::stop("A move with bernoulli_factory factors or accept = portkey(…) cannot be run on subsamples.");
+  if (this->stages != NULL)
+    Rcpp::stop("A move with screen = […] cannot be run on subsamples.");
   Particle proposed_particle = this->proposal->subsample_move(rng,
                                                               particle);
   
@@ -283,7 +285,7 @@ void MetropolisMCMC::move_in_place(RandomNumberGenerator &rng,
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
                                             [&](double numerator, double denominator) // (BA-0) the ratio given the factors' sums; (0, 0): the other terms
                                             { return leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-                                                     this->log_ratio(numerator, denominator, particle, scratch); }, true, this->factory.get());
+                                                     this->log_ratio(numerator, denominator, particle, scratch); }, true, this->factory.get(), this->stages.get());
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, scratch, this->proposal.get(), outcome.acceptance_probability(test));
   if (outcome.accepted)
@@ -298,6 +300,16 @@ void MetropolisMCMC::move_in_place(RandomNumberGenerator &rng,
 bool MetropolisMCMC::takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
 {
   if (test.is_portkey() && (typeid(*this) != typeid(MetropolisMCMC)))
+  {
+    why = "this move's accept step is not a Metropolis move's own";
+    return false;
+  }
+  return true;
+}
+
+bool MetropolisMCMC::takes_acceptance_stages(std::string &why) const
+{
+  if (typeid(*this) != typeid(MetropolisMCMC))
   {
     why = "this move's accept step is not a Metropolis move's own";
     return false;
@@ -336,7 +348,7 @@ void MetropolisMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
                                             [&](double numerator, double denominator) // (BA-0) the ratio given the factors' sums; (0, 0): the other terms
                                             { return leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-                                                     this->log_ratio(numerator, denominator, particle, scratch); }, false, this->factory.get());
+                                                     this->log_ratio(numerator, denominator, particle, scratch); }, false, this->factory.get(), this->stages.get());
   double acceptance_probability = outcome.acceptance_probability(test);
   if (outcome.in_support && (particle.tuning != NULL))
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
@@ -360,6 +372,9 @@ void MetropolisMCMC::diagnostic_names(std::vector<std::string> &names) const
 {
   if ((this->factory != NULL) || this->acceptance.is_portkey())
     names = {"factory_loops"};
+  // (DA1) with screens: the number of stages each proposal passed
+  if (this->stages != NULL)
+    names = {"stages_passed"};
 }
 
 void MetropolisMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
@@ -382,7 +397,7 @@ void MetropolisMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
   AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, scratch, this->index.get(),
                                             [&](double numerator, double denominator)
                                             { return leaves_zero_target(numerator, denominator) ? arma::datum::inf :
-                                                     this->log_ratio(numerator, denominator, particle, scratch); }, false, this->factory.get());
+                                                     this->log_ratio(numerator, denominator, particle, scratch); }, false, this->factory.get(), this->stages.get());
   double acceptance_probability = outcome.acceptance_probability(test);
   if ((particle.tuning != NULL) && (outcome.in_support || !adapting))
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
@@ -393,7 +408,7 @@ void MetropolisMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
     this->check_carried_over_factors(scratch, this->index.get());
     particle.swap(scratch);
   }
-  row[0] = double(outcome.loops);
+  row[0] = (this->stages != NULL) ? double(outcome.stages_passed) : double(outcome.loops);
   if (!adapting)
     return;
   AdaptationStep step;
@@ -410,6 +425,56 @@ void MetropolisMCMC::append_adaptation_state(std::vector<std::string> *names,
                                  const std::string &prefix) const
 {
   this->proposal->append_adaptation_state(names, values, final, prefix);
+}
+
+}
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-2)
+
+bool MetropolisMCMC::can_couple(std::string &why) const
+{
+  if (typeid(*this) != typeid(MetropolisMCMC))
+    return MCMC::can_couple(why);
+  if (this->adapts())
+  {
+    why = "the move adapts as the chain runs; the kernel of a coupled pair must stay the same";
+    return false;
+  }
+  return this->proposal->can_couple(this->coupling, why);
+}
+
+bool MetropolisMCMC::can_meet() const
+{
+  const CouplingKind kind = this->proposal->resolved_coupling(this->coupling);
+  return (kind != CouplingKind::common) && (kind != CouplingKind::none);
+}
+
+void MetropolisMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                          Particle &x,
+                                          Particle &y,
+                                          Particle &scratch_x,
+                                          Particle &scratch_y) const
+{
+  // (UM-8.4) the shared coupled step, with this move's decision (as in
+  // move_in_place) and commit
+  this->coupled_step(rng, x, y, scratch_x, scratch_y, this->proposal.get(), this->get_new_outputs_index(this->index.get()),
+                     [&](RandomNumberGenerator &stream, AcceptUniforms &uniforms, const Particle &current, Particle &proposed)
+                     {
+                       return decide_by_factors(this->acceptance, uniforms, current, proposed, this->index.get(),
+                                                [&](double numerator, double denominator)
+                                                { return leaves_zero_target(numerator, denominator) ? arma::datum::inf :
+                                                         this->log_ratio(numerator, denominator, current, proposed); },
+                                                true, this->factory.get(), this->stages.get()).accepted;
+                     },
+                     [&](Particle &proposed)
+                     {
+                       proposed.set_acceptance(this->proposal.get(),true);
+                       this->refresh_cut_factors(proposed);
+                       this->check_carried_over_factors(proposed, this->index.get());
+                     });
 }
 
 }

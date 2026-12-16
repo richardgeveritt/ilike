@@ -79,8 +79,18 @@ arma::mat ScoringRuleDensityEstimatorOutput::gradient_of_log(const std::string &
 {
   if (this->weights.n_elem != 0)
     Rcpp::stop("the gradient of a scoring rule from weighted simulations is not available.");
-  return this->estimator->gradient_of_log(variable, parameters, this->simulations, this->noise,
-                                          this->estimator->observation_rows(data));
+  const arma::mat y = this->estimator->observation_rows(data);
+  return this->estimator->gradient_of_log(variable, parameters, this->simulations, this->noise, y,
+                                          this->tempering_weights(y.n_rows));
+}
+
+// (GB11) under data tempering (an active count set), the observation weights;
+// otherwise empty (all observations whole)
+arma::colvec ScoringRuleDensityEstimatorOutput::tempering_weights(arma::uword n) const
+{
+  if (this->active_terms < 0)
+    return arma::colvec();
+  return this->estimator->observation_weights(n, this->active_terms, this->active_share);
 }
 
 double ScoringRuleDensityEstimatorOutput::evaluate(const Data &point) const
@@ -105,7 +115,12 @@ double ScoringRuleDensityEstimatorOutput::evaluate(const Data &point) const
     return -total;
   }
   if (this->weights.n_elem == 0)
-    return -this->estimator->rated_loss(this->simulations, this->estimator->observation_rows(point));
+  {
+    const arma::mat y = this->estimator->observation_rows(point);
+    return -this->estimator->rated_loss(this->simulations, y, this->tempering_weights(y.n_rows));
+  }
+  if (this->active_terms >= 0)
+    Rcpp::stop("data tempering of a scoring rule from weighted simulations is not available.");
   return -this->estimator->get_rate()*this->estimator->loss_of(this->simulations, this->weights,
                                                                this->estimator->observation_rows(point));
 }

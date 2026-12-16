@@ -602,6 +602,122 @@ static void set_move_acceptance(MCMC *mcmc, const RecipeValue &proposal_info) {
     stop("accept = " + rule + ": the acceptance rules are metropolis, barker and portkey(beta = …).");
 }
 
+// (unbiased MCMC, unbiased-mcmc.md UM-7 (C)) coupling = … on a move: its
+// entry's "coupling" (kind, and eta for maximal), read only by unbiased MCMC
+static void set_move_coupling(MCMC *mcmc, const RecipeValue &proposal_info) {
+  if (!proposal_info.is_list() || !proposal_info.contains("coupling"))
+    return;
+  const RecipeValue &entry = proposal_info["coupling"];
+  const std::string kind = entry["kind"].as_string();
+  Coupling coupling;
+  if (kind == "automatic")
+    coupling.kind = CouplingKind::automatic;
+  else if (kind == "reflection")
+    coupling.kind = CouplingKind::reflection;
+  else if (kind == "maximal")
+    coupling.kind = CouplingKind::maximal;
+  else if (kind == "common")
+    coupling.kind = CouplingKind::common;
+  else
+    stop("coupling = " + kind + ": the couplings are automatic, reflection, maximal (or maximal(eta = …)) and common.");
+  if (entry.contains("eta"))
+  {
+    coupling.eta = entry["eta"].as_double();
+    if (!(coupling.eta > 0.0) || !(coupling.eta <= 1.0))
+      stop("coupling = maximal(eta = …): eta is in (0, 1].");
+  }
+  mcmc->set_coupling(coupling);
+}
+
+// (DA1, mcmc-kernels.md DA) the stages of delayed acceptance: each move with
+// screen = […] gets its screens (the move's priors joining the first unless
+// screen_prior = false: a screen without the prior would spend the later
+// stages on proposals the prior rejects); the last stage is its own factors.
+// A surrogate (a factor outside the target, model$factor[[k]]$surrogate) is
+// evaluated by nothing else, so (i) a move without it in its screens has it
+// as a cut factor (evaluated again after the move is accepted: the moved
+// variables may be ones it reads), and (ii) the moves' surrogates are
+// evaluated at the start of each chain (returned, for make_mcmc to set on the
+// move it returns: set_chain_start_index)
+static std::vector<size_t> set_move_stages(const std::vector<MCMC*> &moves, std::vector<MoveFactors> &move_factors,
+                                           const RecipeValue &model) {
+  if (!model.contains("factor") || !model["factor"].is_list())
+    return std::vector<size_t>();
+  const RecipeValue &factors = model["factor"];
+  auto is_surrogate = [&factors](size_t k) {
+    return (k < factors.size()) && factors[k].is_list() && factors[k].contains("surrogate");
+  };
+  auto is_prior = [&factors](size_t k) {
+    return (k < factors.size()) && factors[k].is_list() &&
+           (factors[k].contains("prior") || factors[k].contains("evaluate_log_prior"));
+  };
+  std::vector<size_t> surrogates;
+  for (size_t k = 0; k < factors.size(); ++k)
+    if (is_surrogate(k))
+      surrogates.push_back(k);
+  bool any_screen = false;
+  for (const MoveFactors &mf : move_factors)
+    if (!mf.screens.empty())
+      any_screen = true;
+  if (surrogates.empty() && !any_screen)
+    return std::vector<size_t>();
+  if (moves.size() != move_factors.size())
+    stop("screen = […] and surrogate factors: not available with moves on elements (for (…) move …) yet.");
+  for (const MoveFactors &mf : move_factors)
+    if (mf.unadjusted)
+      stop("surrogate factors and screen = […]: not available with unadjusted moves in the same algorithm yet "
+           "(an unadjusted move leaves the surrogates' values out of date).");
+  std::vector<size_t> screened; // the surrogates some move's screens read
+  for (size_t m = 0; m < moves.size(); ++m) {
+    MoveFactors &mf = move_factors[m];
+    for (size_t k : mf.used)
+      if (is_surrogate(k))
+        stop(mf.label + ": factor " + std::to_string(k + 1) + " is a surrogate, which is not part of the target: "
+             "a move uses it only in screen = […].");
+    if (mf.screens.empty())
+      continue;
+    std::vector<std::vector<size_t>> screens = mf.screens;
+    if (mf.screen_prior)
+      for (size_t k : mf.used)
+        if (is_prior(k) && (std::find(screens[0].begin(), screens[0].end(), k) == screens[0].end()))
+          screens[0].push_back(k);
+    for (const std::vector<size_t> &stage : screens) {
+      if (stage.empty())
+        stop(mf.label + ": a stage of screen = […] lists no factors.");
+      for (size_t k : stage) {
+        if (k >= factors.size())
+          stop(mf.label + ": screen = […]: " + std::to_string(k + 1) + " is not the number of a factor in the model.");
+        if (is_surrogate(k) && (std::find(screened.begin(), screened.end(), k) == screened.end()))
+          screened.push_back(k);
+        if (!is_surrogate(k) && (std::find(mf.used.begin(), mf.used.end(), k) == mf.used.end()))
+          stop(mf.label + ": screen = […]: factor " + std::to_string(k + 1) + " is neither a surrogate nor one of the move's factors.");
+      }
+    }
+    moves[m]->set_acceptance_screens(screens);
+  }
+  // (i) the other moves refresh the surrogates they do not screen with
+  for (size_t m = 0; m < moves.size(); ++m) {
+    MoveFactors &mf = move_factors[m];
+    std::vector<size_t> own;
+    for (const std::vector<size_t> &stage : mf.screens)
+      own.insert(own.end(), stage.begin(), stage.end());
+    std::vector<size_t> cut = mf.cut;
+    bool added = false;
+    for (size_t k : screened)
+      if ((std::find(own.begin(), own.end(), k) == own.end()) && (std::find(cut.begin(), cut.end(), k) == cut.end())) {
+        cut.push_back(k);
+        added = true;
+      }
+    if (added) {
+      VectorIndex cut_index(cut);
+      moves[m]->set_cut_index(&cut_index);
+      mf.cut = cut;
+    }
+  }
+  // (ii) evaluated at each chain's start (by make_mcmc, on the move it returns)
+  return screened;
+}
+
 // (BA-2) every move whose factors include bernoulli_factory factors gets
 // their coins (the factor's recipe entry, model$factor[[k]]$bernoulli_factory,
 // holds its flip and which bound it is); the move refuses them unless it has
@@ -663,11 +779,28 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
                                            const std::vector<size_t> &appended) {
   // every move built from a block passes here, so its acceptance rule is set here too
   set_move_acceptance(mcmc, proposal_info);
+  set_move_coupling(mcmc, proposal_info); // (unbiased MCMC)
   MoveFactors move_factors;
   move_factors.label = prefix + "_proposal " + std::to_string(block_number);
   move_factors.unadjusted = (prefix == "unadjusted");
   if (full_index != NULL)
     move_factors.used.assign(full_index->begin(), full_index->end());
+  // (DA1) screen = […]: the stages, numbered from 1 in the recipe (set on the
+  // move by set_move_stages, once every move is built)
+  if (proposal_info.is_list() && proposal_info.contains("screen")) {
+    const RecipeValue &screen = proposal_info["screen"];
+    for (size_t k = 0; k < screen.size(); ++k) {
+      std::vector<size_t> stage;
+      for (double value : screen[k].as_doubles()) {
+        if ((value < 1) || (value != std::floor(value)))
+          stop(move_factors.label + ": screen = […] lists factors by their numbers, from 1.");
+        stage.push_back(size_t(value) - 1);
+      }
+      move_factors.screens.push_back(stage);
+    }
+    if (proposal_info.contains("screen_prior"))
+      move_factors.screen_prior = proposal_info["screen_prior"].as_bool();
+  }
 
   std::string used_name = prefix + "_factor_index";
   std::string cut_name = prefix + "_cut_factor_index";
@@ -1301,9 +1434,28 @@ static AnnealedLatentStep* read_annealed_step(const RecipeValue &info, const std
   return new AnnealedLatentStep(bridges, path, full_index->duplicate(), kernel);
 }
 
+static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_parameters, Data *data,
+                             const RecipeValue &mcmc_termination_method,
+                             const RecipeValue &mcmc_weights_method, Index *full_index,
+                             std::vector<size_t> &chain_start);
+
+// (DA1) the moves, and the surrogates of their screens evaluated at each
+// chain's start
 MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, Data *data,
                 const RecipeValue &mcmc_termination_method,
                 const RecipeValue &mcmc_weights_method, Index *full_index) {
+  std::vector<size_t> chain_start;
+  MCMC *mcmc = make_mcmc_moves(model, model_parameters, data, mcmc_termination_method, mcmc_weights_method,
+                               full_index, chain_start);
+  if ((mcmc != NULL) && !chain_start.empty())
+    mcmc->set_chain_start_index(chain_start);
+  return mcmc;
+}
+
+static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_parameters, Data *data,
+                             const RecipeValue &mcmc_termination_method,
+                             const RecipeValue &mcmc_weights_method, Index *full_index,
+                             std::vector<size_t> &chain_start) {
   // (M1) kernel = … is marginal SMC's kernel, not a move
   if (model.contains("smc_kernel"))
     stop("kernel = … is the kernel of marginal SMC (SMC_marginal); MCMC and SMC with MCMC moves take moves (move = …).");
@@ -2121,6 +2273,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
     check_unadjusted_compatibility(move_factors);
     check_shared_streams(move_factors, model);
     set_move_bernoulli_factories(moves, move_factors, model, data); // (BA-2)
+    chain_start = set_move_stages(moves, move_factors, model); // (DA1)
 
     if (symmetric) {
       if (mcmc_weights_method.contains("func"))

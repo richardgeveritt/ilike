@@ -66,6 +66,9 @@ MCMC = function(recipe,
   prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
   recipe = prepared$recipe
   model_parameter_list = prepared$model_parameter_list
+  # (unbiased MCMC) estimator = unbiased(…): pairs of coupled chains, run by unbiased_MCMC()
+  if (!is.null(prepared$settings$estimator))
+    stop("MCMC: this algorithm has estimator = unbiased(...), for pairs of coupled chains: run it with unbiased_MCMC().", call. = FALSE)
   # (ML) saem(...) and pgd(...) update parameters from a population of chains: maximise() runs them
   for (kind in c("saem", "pgd"))
     if (!is.null(recipe[[kind]]))
@@ -134,6 +137,9 @@ MCMC = function(recipe,
   # (BA-2) bernoulli_factory factors (likelihoods known only as coin flips)
   # are used by MCMC's moves alone; other algorithms refuse them
   recipe$ilike_bernoulli_factory_allowed = TRUE
+  # (DA1) surrogate factors (outside the target) are read only by the moves'
+  # screens (delayed acceptance); other algorithms refuse them for now
+  recipe$ilike_surrogates_allowed = TRUE
   if ((length(thin) != 1) || !is.numeric(thin) || (thin < 1) || (thin != round(thin)))
     stop("thin must be a positive whole number.")
   recipe$mcmc_thin = as.integer(thin)

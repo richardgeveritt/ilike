@@ -15,12 +15,14 @@ class PlateLikelihoodEstimator;
 
 // (GB5, dev/algorithms/generalised-bayes.md GB-5) predictively oriented
 // (PrO) posteriors, factor f = pro(lik, copies = m, rate = w): the model's
-// scalar parameters are replicated m times (the language rewrites each prior
-// v ~ d(…) as v[j] ~ d(…) for j = 1, …, m, so each is an m-vector), and the
+// parameters are replicated m times (the language rewrites each prior v ~
+// d(…) as v[j] ~ d(…) for j = 1, …, m, so a scalar is an m-vector, and a
+// vector's prior v[k] ~ … or v ~ mvnorm(…) as v[j, k] ~ … or v[j, ] ~
+// mvnorm(…), one row per copy), and the
 // factor scores the mixture predictive m^-1 sum_j P_{theta_j}:
 // exp(-w sum_i S(mixture, y_i)).
 
-// the parameters of copy j (from 0): each replicated variable's element j
+// the parameters of copy j (from 0): each replicated variable's row j, as a column
 Parameters pro_copy(const Parameters &parameters, const std::vector<std::string> &variables, arma::uword j);
 
 // the log score: w sum_i log(m^-1 sum_j p(y_i | theta_j)), with log p(y_i |
@@ -38,9 +40,11 @@ public:
   LikelihoodFactor* likelihood_factor_duplicate() const;
   double likelihood_evaluate(const Parameters &input) const;
   arma::mat likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const;
+  std::vector<double> term_values(const Parameters &input) const; // (GB13)
 protected:
   void specific_set_data();
   void make_copy(const ProLogScoreFactor &another);
+  arma::colvec term_weights(const Parameters &input, arma::uword n) const; // (GB11)
   std::shared_ptr<PlateLikelihoodEstimator> plate;
   size_t copies;
   std::vector<std::string> variables;

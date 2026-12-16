@@ -71,10 +71,22 @@ public:
   bool adapts() const;
   // (U5a) a Metropolis-Hastings move is reversible
   bool reversible_parts(std::string &why) const { return true; }
+  // (unbiased MCMC, unbiased-mcmc.md UM-2) the coupled step: coupled proposals,
+  // then each chain decides with the shared accept step and common uniforms
+  bool can_couple(std::string &why) const;
+  bool can_meet() const;
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
   // (BA-1) its accept steps use the move's rule; not with an hmc or hug
   // proposal with extra chances, whose kernel decides by the Metropolis rule
   // (BA-2) portkey and coins only in a Metropolis-Hastings move itself
   bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
+  // (DA1) stages of delayed acceptance: in a Metropolis-Hastings move itself
+  // (not the moves built on it), and not with hmc's extra chances
+  bool takes_acceptance_stages(std::string &why) const;
 
   // diagnostics of an hmc proposal (C226): leapfrog_steps, accept_stat,
   // energy_error (H* - H, minus the log acceptance ratio) and divergent
@@ -102,6 +114,10 @@ public:
   std::vector<const ProposalKernel*> get_proposals() const;
   
 protected:
+
+  // (DA1) the move's own index is the last stage
+  const Index* index_for_stages() const { return this->index.get(); }
+
   
   void specific_mcmc_adapt(const Particle &current_particle,
                            size_t iteration_counter);

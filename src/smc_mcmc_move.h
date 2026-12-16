@@ -510,6 +510,12 @@ public:
   // MCMC(…) runs its chains as one SMC move step: choose has no particles to
   // learn from there (C224)
   void set_chains_only(bool chains_only_in) { this->chains_only = chains_only_in; }
+  // (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.1) the chains are pairs
+  // (particles 2i and 2i + 1: X and Y of pair i), each run as a lagged coupled
+  // pair (MCMC::run_coupled_pair) to time length with the lag; the meeting
+  // times, by pair, after the run
+  void set_coupled_pairs(size_t length, size_t lag);
+  const std::vector<size_t>& get_meeting_times() const;
   // (dev/plan.md 3.21 (c2')) move the particles only at the steps where they
   // are resampled, as in SMC^2 (Chopin et al. 2013): at the other steps they
   // go to the next generation unmoved
@@ -560,6 +566,14 @@ protected:
   // the proposals whose stores the particles make, from this SMC's MCMC
   void take_proposals(bool transform);
   bool chains_only = false;
+  // (UM-8.1) NULL except for unbiased MCMC
+  struct CoupledPairs
+  {
+    size_t length = 0;
+    size_t lag = 1;
+    std::vector<size_t> meeting_times;
+  };
+  std::unique_ptr<CoupledPairs> coupled_pairs;
   bool move_only_after_resampling = false;
   void carry_generation(SMCOutput* current_state);
   std::vector<std::pair<int, ESJDAdaptor*>> tuners;
@@ -591,6 +605,9 @@ protected:
   // group of chunks, each particle's inner runs drawing from a seed counter
   // set from its chunk's stream).
   int rich_chunk_mode() const;
+  // (UM-8.1) the pairs, in chunks of pairs with their own streams
+  void move_coupled_pairs(Particles* next_particles,
+                          Particles* current_particles);
   void move_rich_in_chunks(Particles* next_particles,
                            Particles* current_particles,
                            bool copies);

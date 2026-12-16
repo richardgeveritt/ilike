@@ -44,13 +44,21 @@
 #' \code{"reference"}, and with the same seed at every point (common random numbers, a fixed function of
 #' \eqn{\theta}) for the minimisations of \code{"unit_information"}.
 #'
+#' A predictively oriented factor, \code{pro(lik, copies = m, rate = w)}, is calibrated on its diagonal, where all
+#' copies are equal: there its target is the \eqn{m}-th power of the generalised posterior at rate \eqn{w/m}, so the
+#' rule gives that posterior's rate \eqn{w_G} (returned as \code{gibbs_rate}) and the proposed rate is \eqn{m w_G}
+#' (the scale of Bayes when \eqn{w_G = 1}, as for the log score with its own likelihood as reference). The points are
+#' one copy's parameters, the factor's own rate is read from the recipe (\code{current_rate} is not used), and the
+#' prior factor, which holds every copy's prior, is divided by \eqn{m}. \code{"coverage"} is refused for it: a
+#' predictively oriented posterior is meant not to concentrate on one parameter value.
+#'
 #' @param recipe A compiled ilike recipe (in the ilike language), or the name of an ilike file.
 #' @param factor The loss factor: its name in the model (e.g. \code{"score"}) or its number (from 1).
 #' @param method \code{"reference"}, \code{"unit_information"}, \code{"information"} or \code{"coverage"}.
 #' @param reference (\code{"reference"} only) The reference factor: its name or number, in \code{reference_recipe}.
 #' @param reference_recipe (optional) The recipe holding the reference factor (default: \code{recipe}); it must have
 #' the same parameters.
-#' @param current_rate (optional) The rate the loss factor was compiled with (default 1).
+#' @param current_rate (optional) The rate the loss factor was compiled with (default 1; for a \code{pro(…)} factor, read from the recipe).
 #' @param pairs (optional) The number of pairs of prior draws (\code{"reference"}) or of prior draws
 #' (\code{"unit_information"}); default 200.
 #' @param observations (\code{"unit_information"} only) The number of observations \eqn{n}.
@@ -98,10 +106,47 @@ calibrate_rate = function(recipe,
     stop("calibrate_rate: current_rate is the positive rate the loss factor was compiled with.", call. = FALSE)
   number = rate_factor_number(recipe, factor, "factor")
   draws = rate_prior_draws(recipe, if (method == "reference") 2 * pairs else pairs, seed, model_parameter_list)
+  # (GB13) a pro(…) factor is calibrated on its diagonal, all copies equal: there its target is the m-th power of
+  # the generalised posterior at rate w/m, so the rules give that posterior's rate w_G and pro's rate is m w_G. The
+  # points are one copy's (theta), expanded to the copies for each evaluation.
+  pro = rate_pro_info(recipe, number)
+  if (!is.null(pro))
+  {
+    if (method == "coverage")
+      stop("calibrate_rate(method = \"coverage\") is not for a pro(…) factor: a predictively oriented posterior is meant not to ",
+           "concentrate on one parameter value, which coverage calibration assumes. Use \"reference\", \"unit_information\", ",
+           "\"information\", or tune_rate.", call. = FALSE)
+    current_rate = pro$rate
+    draws = lapply(draws, rate_pro_first_copy, pro)
+  }
   # (the recipe prepared once: its algorithm section's settings are not an evaluation's)
-  prepare = function(r) { r$algorithms = list(); prepare_recipe(r, NULL, model_parameter_list) }
+  prepare = function(r) {
+    r$algorithms = list()
+    out = prepare_recipe(r, NULL, model_parameter_list)
+    copied = rate_pro_info(r, NULL)
+    out$expand = if (is.null(copied)) identity else function(point) rate_pro_diagonal(point, copied)
+    out
+  }
   prepared = prepare(recipe)
-  value = function(r, point, index, s) do_evaluate_log(r$recipe, r$model_parameter_list, list(), point, index, "", s)
+  value = function(r, point, index, s) do_evaluate_log(r$recipe, r$model_parameter_list, list(), r$expand(point), index, "", s)
+  result = rate_calibrate_method(method, recipe, number, draws, prepared, prepare, value, reference, reference_recipe,
+                                 current_rate, pairs, observations, minimiser, data, step, algorithm, rates, level,
+                                 bootstraps, model_parameter_list, seed, if (is.null(pro)) 1 else pro$copies)
+  if (!is.null(pro))
+  {
+    result$gibbs_rate = result$rate
+    result$rate = pro$copies * result$rate
+    result$copies = pro$copies
+  }
+  result
+}
+
+# (GB13) the rules of calibrate_rate for one method (points are one copy's for a pro factor; prior_copies divides
+# the prior factor, which holds every copy's prior)
+rate_calibrate_method = function(method, recipe, number, draws, prepared, prepare, value, reference, reference_recipe,
+                                 current_rate, pairs, observations, minimiser, data, step, algorithm, rates, level,
+                                 bootstraps, model_parameter_list, seed, prior_copies)
+{
   if (method == "reference")
   {
     if (is.null(reference))
@@ -210,10 +255,10 @@ calibrate_rate = function(recipe,
     stop("calibrate_rate(method = \"unit_information\"): the model has no prior factor.", call. = FALSE)
   if (observations <= p)
     stop("calibrate_rate(method = \"unit_information\"): it needs more observations than parameters (n - p > 0).", call. = FALSE)
-  log_prior = sapply(draws, function(point) value(prepared, point, priors, seed))
+  log_prior = sapply(draws, function(point) value(prepared, point, priors, seed)) / prior_copies
   # the prior's mode: optimised from the best draw
   objective = function(x) {
-    v = value(prepared, rate_unflatten(x, template), priors, seed)
+    v = value(prepared, rate_unflatten(x, template), priors, seed) / prior_copies
     if (is.finite(v)) -v else 1e300
   }
   start = unlist(draws[[which.max(log_prior)]])
@@ -240,6 +285,7 @@ rate_information = function(prepared, number, minimiser, template, data, step, c
 {
   # the observations' losses at a point: the plate's terms, or the factor at one data row at a time
   terms_at = function(point) {
+    point = if (is.null(prepared$expand)) point else prepared$expand(point) # (GB13: a pro factor's diagonal)
     terms = do_evaluate_terms(prepared$recipe, prepared$model_parameter_list, point, number, seed)
     if (length(terms) > 0)
       return(-terms / current_rate)
@@ -364,6 +410,43 @@ rate_prior_draws = function(recipe, n, seed, model_parameter_list)
   })
 }
 
+# (GB13) a pro(…) factor's copies (number), its copied variables and its rate; with number NULL, the recipe's pro
+# factor if it has one; NULL if not a pro factor
+rate_pro_info = function(recipe, number)
+{
+  numbers = if (is.null(number)) seq_along(recipe$factor) else number
+  for (k in numbers)
+  {
+    f = recipe$factor[[k]]
+    if (is.list(f) && !is.null(f$pro_copies))
+      return(list(copies = as.integer(f$pro_copies), variables = as.character(unlist(f$pro_variables)), rate = as.numeric(f$pro_rate)))
+  }
+  NULL
+}
+
+# (GB13) one copy (the first) of a point whose copied variables hold one row per copy (stored by columns)
+rate_pro_first_copy = function(point, pro)
+{
+  for (v in intersect(pro$variables, names(point)))
+  {
+    values = as.numeric(point[[v]])
+    d = length(values) / pro$copies
+    point[[v]] = values[seq(1, by = pro$copies, length.out = d)]
+  }
+  point
+}
+
+# (GB13) the point with every copy equal to the one copy given (one row per copy)
+rate_pro_diagonal = function(point, pro)
+{
+  for (v in intersect(pro$variables, names(point)))
+  {
+    one = as.numeric(point[[v]])
+    point[[v]] = if (length(one) == 1) rep(one, pro$copies) else matrix(rep(one, each = pro$copies), nrow = pro$copies)
+  }
+  point
+}
+
 # a point from a vector, in the shape of a template point
 rate_unflatten = function(x, template)
 {
@@ -394,7 +477,7 @@ rate_unflatten = function(x, template)
 #' likelihood (a likelihood with \code{rate = w}, or the log score): minus the log predictive density of the test
 #' observations, \eqn{-\sum_i \log \sum_k W_k p(y_i \mid \theta_k)}, with \eqn{\log p(y_i \mid \theta)} the loss
 #' factor's value at one test observation divided by \code{current_rate} (so the factor's data must not have sizes
-#' compiled into the model: a function reading the data's length, not a loop to a constant). Each score is a Monte Carlo estimate: compare rates by more than its error (\code{repeats > 1} runs the
+#' compiled into the model: a function reading the data's length, not a loop to a constant; a likelihood written as statements must loop over its data's size, \code{for (i in 1:length(y))}, which is read at run time). For a \code{pro(…)} factor the predictive of each particle is the mixture over its copies, so \code{score = "factor"} with a \code{pro} scoring rule tunes the rate of a predictively oriented posterior. Each score is a Monte Carlo estimate: compare rates by more than its error (\code{repeats > 1} runs the
 #' whole tuning again with other seeds and reports the scores' standard deviation).
 #'
 #' @param recipe A compiled ilike recipe (in the ilike language), or the name of an ilike file.
@@ -405,7 +488,7 @@ rate_unflatten = function(x, template)
 #' @param train (optional) The training data, in the same form (default: the model's data).
 #' @param score (optional) \code{"factor"} (default) or \code{"log"}.
 #' @param points (optional) The simulations per particle for \code{score = "factor"} (default 100).
-#' @param current_rate (optional) The rate the loss factor was compiled with (default 1).
+#' @param current_rate (optional) The rate the loss factor was compiled with (default 1; for a \code{pro(…)} factor, read from the recipe).
 #' @param repeats (optional) The number of runs (default 1).
 #' @param model_parameter_list (optional) Values for the constants of the model.
 #' @param seed (optional) The seed of the random numbers (default 1).
@@ -437,6 +520,10 @@ tune_rate = function(recipe,
     stop("tune_rate: test is a named list of the test data's variables (e.g. test = list(y = c(...))).", call. = FALSE)
   rates = sort(unique(rates))
   number = rate_factor_number(recipe, factor, "factor")
+  # (GB13) a pro(…) factor's own rate is the recipe's (its default, copies, is not 1)
+  pro = rate_pro_info(recipe, number)
+  if (!is.null(pro))
+    current_rate = pro$rate
   path = rate_path_recipe(recipe, algorithm, number, rates, current_rate, "tune_rate")
   recipe = path$recipe
   if (!is.null(train))
@@ -455,8 +542,18 @@ tune_rate = function(recipe,
       row = lapply(test, function(v) if (is.matrix(v)) v[i, , drop = FALSE] else v[i])
       one = prepared$recipe
       one$data_override = row
-      l = sapply(posterior$points, function(p) do_evaluate_log(one, prepared$model_parameter_list, list(), p, number, "",
-                                                               run_seed)) / current_rate
+      # (GB12, S2-a) a likelihood written as statements follows the test row only if its loop runs over the data's
+      # size (length(y)), read at run time; a loop to a number or a constant fails here
+      l = tryCatch(sapply(posterior$points, function(p) do_evaluate_log(one, prepared$model_parameter_list, list(), p, number, "",
+                                                                        run_seed)) / current_rate,
+                   error = function(e) {
+                     if (grepl("outside the variable|same size", conditionMessage(e)))
+                       stop(paste("tune_rate: score = \"log\" evaluates the factor at one test observation at a time, so a ",
+                                  "likelihood written as statements must loop over the data's size, for (i in 1:length(y)), ",
+                                  "not over a number or a constant, and its size must not be fixed elsewhere in the model (",
+                                  conditionMessage(e), ")", sep = ""), call. = FALSE)
+                     stop(e)
+                   })
       a = posterior$log_weights + l
       total = total - (max(a) + log(sum(exp(a - max(a)))))
     }

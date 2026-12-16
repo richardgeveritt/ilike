@@ -12,6 +12,7 @@
 #include "density_likelihood_estimator.h"
 #include "gaussian_density_estimator.h"
 #include "scoring_rule_density_estimator.h"
+#include "discrepancy_abc_kernel_factor.h"
 #include "annealed_likelihood_estimator.h"
 #include "utils.h"
 #include "stable_smc_termination.h"
@@ -703,6 +704,40 @@ namespace ilike
                                           grain_size_in);
   }
 
+  ImportanceSampler *make_discrepancy_abc_likelihood(RandomNumberGenerator *rng_in,
+                                                     size_t *seed_in,
+                                                     Data *data_in,
+                                                     const DiscrepancySpec &spec_in,
+                                                     bool gaussian_in,
+                                                     const std::vector<std::string> &data_variables_in,
+                                                     const std::string &epsilon_variable_in,
+                                                     double epsilon_in,
+                                                     bool adaptive_in,
+                                                     IndependentProposalKernel *simulate_model_in,
+                                                     size_t number_of_abc_simulations_in,
+                                                     bool store_output_in,
+                                                     bool parallel_in,
+                                                     size_t grain_size_in)
+  {
+    std::vector<LikelihoodEstimator *> abc_kernel;
+    abc_kernel.push_back(new ABCLikelihoodEstimator(rng_in,
+                                                    seed_in,
+                                                    data_in,
+                                                    new DiscrepancyABCKernelFactor(spec_in, gaussian_in, data_variables_in,
+                                                                                   epsilon_variable_in, data_in),
+                                                    !adaptive_in));
+    if (!adaptive_in)
+      return new ImportanceSampler(rng_in, seed_in, data_in, Parameters(), number_of_abc_simulations_in,
+                                   epsilon_variable_in, epsilon_in, data_variables_in, "", arma::colvec(),
+                                   abc_kernel, simulate_model_in, false, store_output_in, true, true, false,
+                                   parallel_in, grain_size_in, "");
+    return new ImportanceSampler(rng_in, seed_in, data_in, Parameters(), number_of_abc_simulations_in,
+                                 epsilon_variable_in, data_variables_in, "", arma::colvec(),
+                                 abc_kernel, simulate_model_in, false, store_output_in, false,
+                                 false, // sequencer_limit_is_fixed: the tolerance comes from the outer SMC
+                                 false, parallel_in, grain_size_in, "");
+  }
+
   DensityLikelihoodEstimator *make_scoring_rule_likelihood(RandomNumberGenerator *rng_in,
                                                            size_t *seed_in,
                                                            Data *data_in,
@@ -720,7 +755,8 @@ namespace ilike
                                                            size_t grain_size_in,
                                                            GeneratorJacobianPtr generator_jacobian_in,
                                                            size_t prequential_from_in,
-                                                           size_t copies_in)
+                                                           size_t copies_in,
+                                                           const std::vector<std::string> &copy_variables_in)
   {
     IndependentProposalKernel *model_simulator = simulate_model_in;
     if (summary_statistics_in != NULL)
@@ -737,6 +773,7 @@ namespace ilike
     density_estimator->set_prequential(prequential_from_in);
     // (GB5) pro(…): the simulations' blocks, one per copy
     density_estimator->set_copies(copies_in);
+    density_estimator->set_copy_variables(copy_variables_in); // (GB10)
     // the bandwidth (median heuristic) and the MMD's observation term
     density_estimator->prepare(*data_in);
     // (GB3) a generator's Jacobian, for the gradient

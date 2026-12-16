@@ -10,6 +10,9 @@
 #include "index.h"
 #include "vector_index.h"
 #include "factor_variables.h"
+#include "accept_step.h"
+#include "proposal_kernel.h"
+#include "factors.h"
 #include <algorithm>
 
 namespace ilike
@@ -90,6 +93,10 @@ void MCMC::make_copy(const MCMC &another)
   this->move_label = another.move_label;
   this->acceptance = another.acceptance;
   this->factory = another.factory;
+  this->screens = another.screens;
+  this->stages = another.stages;
+  this->chain_start_index = another.chain_start_index;
+  this->coupling = another.coupling;
 }
 
 void MCMC::set_acceptance(const AcceptanceTest &test)
@@ -110,6 +117,25 @@ void MCMC::set_bernoulli_factory(const std::shared_ptr<const BernoulliFactory> &
     Rcpp::stop("a bernoulli_factory factor is used by a move whose accept step cannot flip its coins (" + why +
                "); it can be used by metropolis, metropolis_hastings and independent_mh moves.");
   this->factory = factory_in;
+}
+
+void MCMC::set_acceptance_screens(const std::vector<std::vector<size_t>> &screens_in)
+{
+  std::string why;
+  if (!this->takes_acceptance_stages(why))
+    Rcpp::stop("screen = […]: " + why + "; screens are an option of metropolis, metropolis_hastings and independent_mh moves.");
+  if ((this->factory != NULL) || this->acceptance.is_portkey())
+    Rcpp::stop("screen = […]: not available with bernoulli_factory factors or accept = portkey(…) in the same move.");
+  this->screens = std::make_shared<const std::vector<std::vector<size_t>>>(screens_in);
+  this->update_index_with_cut(this->index_for_stages());
+}
+
+void MCMC::set_chain_start_index(const std::vector<size_t> &factors)
+{
+  if (factors.empty())
+    this->chain_start_index.reset();
+  else
+    this->chain_start_index = std::make_shared<const VectorIndex>(factors);
 }
 
 bool MCMC::reads_cached_factors() const
@@ -157,13 +183,28 @@ void MCMC::update_index_with_cut(const Index* move_index)
     this->index_with_cut.reset();
     this->index_with_cut.reset();
   }
-  if ( (this->cut_index==NULL) || (move_index==NULL) )
+  // (DA1) the stages: the screens, then the move's own index
+  if ((this->screens!=NULL) && (move_index!=NULL))
+    this->stages = std::make_shared<const AcceptanceStages>(*this->screens,
+                                                            std::vector<size_t>(move_index->begin(), move_index->end()));
+  if ( ((this->cut_index==NULL) && (this->stages==NULL)) || (move_index==NULL) )
     return;
   std::vector<size_t> both(move_index->begin(), move_index->end());
-  for (auto i=this->cut_index->begin(); i!=this->cut_index->end(); ++i)
+  if (this->cut_index!=NULL)
   {
-    if (std::find(both.begin(), both.end(), *i)==both.end())
-      both.push_back(*i);
+    for (auto i=this->cut_index->begin(); i!=this->cut_index->end(); ++i)
+    {
+      if (std::find(both.begin(), both.end(), *i)==both.end())
+        both.push_back(*i);
+    }
+  }
+  // (DA1) the screens' factors outside the move's index: new outputs too
+  // (fresh draws at the proposal, for an estimated surrogate)
+  if (this->stages!=NULL)
+  {
+    for (size_t f : this->stages->screen_only_factors())
+      if (std::find(both.begin(), both.end(), f)==both.end())
+        both.push_back(f);
   }
   this->index_with_cut.reset(new VectorIndex(both));
 }
@@ -223,6 +264,10 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
                             StandardMCMCOutput* mcmc_output,
                             Particle &scratch) const
 {
+  // (DA1) the surrogates of the moves' screens at the starting state
+  // (through the factors: the particle's target_evaluated is left as it is)
+  if ((this->chain_start_index != NULL) && (current_particle.factor_variables != NULL))
+    current_particle.factor_variables->evaluate_likelihoods(this->chain_start_index.get());
   mcmc_output->set_thin(this->thin);
   mcmc_output->set_burn_in(this->burn_in);
   bool adapting = this->adapts();
@@ -365,6 +410,240 @@ void link_cycle(const std::vector<std::unique_ptr<MCMC>> &moves)
   for (const auto &m : moves)
     if (m != NULL)
       m->link_kernel(cycle);
+}
+
+}
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-1, UM-2)
+
+void MCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                 Particle &x,
+                                 Particle &y,
+                                 Particle &scratch_x,
+                                 Particle &scratch_y) const
+{
+  std::string why;
+  this->can_couple(why);
+  Rcpp::stop("unbiased MCMC: a move cannot be coupled: " + why + ".");
+}
+
+// the same values of every variable that is not fixed
+static bool parameters_equal(const Particle &x, const Particle &y)
+{
+  const std::vector<std::string> variables = x.parameters.get_nonfixed_vector_variables();
+  for (const std::string &v : variables)
+  {
+    const arma::mat* found = y.parameters.find_vector(v);
+    if (found == NULL)
+      return false;
+    const arma::mat &a = x.parameters[v];
+    const arma::mat &b = *found;
+    if ((a.n_rows != b.n_rows) || (a.n_cols != b.n_cols))
+      return false;
+    for (arma::uword i = 0; i < a.n_elem; ++i)
+      if (a(i) != b(i))
+        return false;
+  }
+
+  return true;
+}
+
+// (UM-8.4) the generators and seed counters of the particle's factors, when
+// one is an estimate: set to two fresh seeds before X's proposal and decision,
+// to the same again before Y's, and to new fresh seeds after, so that the two
+// chains' estimates draw the same random numbers and no chain reuses numbers
+// it used before. The generator objects are set (not redirected), so an
+// output that keeps a pointer to one keeps a valid one.
+struct EstimateStreams
+{
+  std::vector<RandomNumberGenerator*> generators;
+  std::vector<size_t*> seeds;
+  size_t generator_seed = 0;
+  size_t counter = 0;
+  size_t number_of_factors = 0;
+  explicit EstimateStreams(const Particle &particle)
+  {
+    if ((particle.factor_variables != NULL) && (particle.factor_variables->get_factors() != NULL) &&
+        particle.factor_variables->get_factors()->any_estimate())
+      particle.factor_variables->get_factors()->estimate_sources(this->generators, this->seeds, this->number_of_factors);
+  }
+  bool empty() const { return this->generators.empty() && this->seeds.empty(); }
+  void fresh(RandomNumberGenerator &rng)
+  {
+    if (this->empty())
+      return;
+    this->generator_seed = size_t(rng());
+    this->counter = size_t(rng());
+    this->repeat();
+  }
+  void repeat()
+  {
+    for (RandomNumberGenerator* generator : this->generators)
+      generator->seed(this->generator_seed);
+    for (size_t* seed : this->seeds)
+      *seed = this->counter;
+  }
+};
+
+void MCMC::coupled_step(RandomNumberGenerator &rng,
+                        Particle &x,
+                        Particle &y,
+                        Particle &scratch_x,
+                        Particle &scratch_y,
+                        const ProposalKernel* proposal,
+                        const Index* new_outputs_index,
+                        const std::function<bool(RandomNumberGenerator&, AcceptUniforms&, const Particle&, Particle&)> &decide,
+                        const std::function<void(Particle&)> &accept) const
+{
+  CoupledProposals proposals;
+  proposal->coupled_proposals(rng, x, y, this->coupling, proposals);
+  // the decisions' own random numbers: one fresh stream for both chains
+  const size_t decision_seed = size_t(rng());
+  EstimateStreams estimates(x);
+  estimates.fresh(rng);
+  std::vector<double> shared;
+  proposal->build_coupled(proposals, false, x, new_outputs_index, scratch_x);
+  RandomNumberGenerator stream_x;
+  stream_x.seed(decision_seed);
+  AcceptUniforms uniforms_x(rng, &shared);
+  const bool accepted_x = decide(stream_x, uniforms_x, x, scratch_x);
+  estimates.repeat();
+  proposal->build_coupled(proposals, true, y, new_outputs_index, scratch_y);
+  RandomNumberGenerator stream_y;
+  stream_y.seed(decision_seed);
+  AcceptUniforms uniforms_y(rng, &shared);
+  const bool accepted_y = decide(stream_y, uniforms_y, y, scratch_y);
+  estimates.fresh(rng);
+  // both chains accepted the same proposal: with the same random numbers their
+  // estimates are equal; if not, an estimator draws from a source the coupling
+  // cannot reach, and the chains could never meet
+  if (proposals.same && accepted_x && accepted_y && !estimates.empty() && parameters_equal(scratch_x, scratch_y))
+  {
+    std::vector<size_t> all(estimates.number_of_factors);
+    for (size_t k = 0; k < all.size(); ++k)
+      all[k] = k;
+    VectorIndex every(all);
+    const Index* index = (new_outputs_index != NULL) ? new_outputs_index : &every;
+    if (!(scratch_x.get_cached_likelihoods(index) == scratch_y.get_cached_likelihoods(index)))
+      Rcpp::stop("unbiased MCMC: the two chains accepted the same proposal with different likelihood estimates, so an estimate "
+                 "could not be given the same random numbers in both chains (it draws them from a source the coupling cannot "
+                 "reach); its chains could never meet.");
+  }
+  if (accepted_x)
+  {
+    accept(scratch_x);
+    x.swap(scratch_x);
+  }
+  if (accepted_y)
+  {
+    accept(scratch_y);
+    y.swap(scratch_y);
+  }
+}
+
+// whether two chains' states are equal (they have met): the same values of
+// every variable that is not fixed and, when a factor's value is an estimate,
+// the same factor values (UM-8.4)
+static bool chains_have_met(const Particle &x, const Particle &y)
+{
+  if (!parameters_equal(x, y))
+    return false;
+  if ((x.factor_variables != NULL) && (x.factor_variables->get_factors() != NULL) &&
+      x.factor_variables->get_factors()->any_estimate())
+  {
+    std::vector<RandomNumberGenerator*> generators;
+    std::vector<size_t*> seeds;
+    size_t number_of_factors = 0;
+    x.factor_variables->get_factors()->estimate_sources(generators, seeds, number_of_factors);
+    std::vector<size_t> all(number_of_factors);
+    for (size_t k = 0; k < number_of_factors; ++k)
+      all[k] = k;
+    VectorIndex index(all);
+    const double value_x = x.get_cached_likelihoods(&index);
+    const double value_y = y.get_cached_likelihoods(&index);
+    // (equal parameters with different estimates: not met, e.g. two chains
+    // started at the same point, each with its own estimate)
+    if (!(value_x == value_y))
+      return false;
+  }
+  return true;
+}
+
+size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
+                              Particle &&x,
+                              Particle &&y,
+                              size_t length,
+                              size_t lag,
+                              MoveOutput** x_output,
+                              MoveOutput** y_output) const
+{
+  if (lag < 1)
+    Rcpp::stop("unbiased MCMC: the lag is at least 1.");
+  if (!x.parameters.get_nonfixed_any_variables().empty())
+    Rcpp::stop("unbiased MCMC: the model has variables that are not numbers (matrices), whose equality the pair cannot check yet.");
+  std::unique_ptr<StandardMCMCOutput> x_chain(this->initialise_mcmc_output());
+  std::unique_ptr<StandardMCMCOutput> y_chain(this->initialise_mcmc_output());
+  for (StandardMCMCOutput* chain : {x_chain.get(), y_chain.get()})
+  {
+    chain->set_thin(1);
+    chain->set_burn_in(0);
+  }
+  // the move of both chains (one copy: a coupled move does not adapt)
+  MCMC* move = x_chain->get_mcmc();
+  // (DA1) the surrogates of the moves' screens at the starting states
+  if (this->chain_start_index != NULL)
+  {
+    if (x.factor_variables != NULL)
+      x.factor_variables->evaluate_likelihoods(this->chain_start_index.get());
+    if (y.factor_variables != NULL)
+      y.factor_variables->evaluate_likelihoods(this->chain_start_index.get());
+  }
+  Particle scratch_x, scratch_y;
+  x_chain->record(x);
+  y_chain->record(y);
+  size_t t = 0;
+  // X alone for lag steps
+  while (t < lag)
+  {
+    move->move_in_place(rng, x, scratch_x);
+    t = t + 1;
+    x.tell_factors_to_forget_they_were_already_written_to_file();
+    x_chain->record(x);
+    if ((t % 1024) == 0)
+      check_interrupt();
+  }
+  // coupled steps of (X_t, Y_{t - lag}) until X_t = Y_{t - lag}
+  while (!chains_have_met(x, y))
+  {
+    move->coupled_move_in_place(rng, x, y, scratch_x, scratch_y);
+    t = t + 1;
+    x.tell_factors_to_forget_they_were_already_written_to_file();
+    y.tell_factors_to_forget_they_were_already_written_to_file();
+    x_chain->record(x);
+    y_chain->record(y);
+    if ((t % 1024) == 0)
+      check_interrupt();
+  }
+  const size_t tau = t;
+  // after meeting Y is X shifted by the lag (not simulated): X alone until
+  // time length
+  while (t < length)
+  {
+    move->move_in_place(rng, x, scratch_x);
+    t = t + 1;
+    x.tell_factors_to_forget_they_were_already_written_to_file();
+    x_chain->record(x);
+    if ((t % 1024) == 0)
+      check_interrupt();
+  }
+  x_chain->set_current(std::move(x));
+  y_chain->set_current(std::move(y));
+  *x_output = x_chain.release();
+  *y_output = y_chain.release();
+  return tau;
 }
 
 }

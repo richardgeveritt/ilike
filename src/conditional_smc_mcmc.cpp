@@ -1,3 +1,5 @@
+#include "coupled_draws.h"
+#include <typeinfo>
 #include "conditional_smc_mcmc.h"
 #include "complete_data_ssm_factor.h"
 #include "particle_filter.h"
@@ -159,6 +161,17 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
     if (this->resampling_scheme_given)
       this->filter->set_resampling_scheme(this->resampling_scheme);
   }
+  // (unbiased MCMC, UM-8.6) a coupled step: the filter's draws recorded or
+  // coupled; independent (multinomial) ancestors are needed for that
+  if (this->coupled_draws != NULL)
+  {
+    if (!this->ancestor_sampling && (this->filter->get_resampling_scheme() != ResamplingScheme::multinomial))
+      Rcpp::stop(who + ": unbiased MCMC couples conditional SMC with multinomial resampling (each ancestor an independent draw, "
+                 "coupled maximally): give resampling_scheme = multinomial, or use path = ancestor_sampling.");
+    this->filter->set_coupled_draws(this->coupled_draws);
+  }
+  else
+    this->filter->set_coupled_draws(NULL);
   // ((B3) the path: one variable per state variable of the inner file)
   this->filter->set_reference(ssm->states_of(particle.parameters));
   ReferenceGuard guard{this->filter.get()};
@@ -168,7 +181,8 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
     Rcpp::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(this->filter->number_of_times()) + ".");
   Parameters drawn;
-  ssm->write_path(*run, run->select_path(rng, this->backward, conditioned), drawn, who);
+  this->filter->set_coupled_draws(NULL);
+  ssm->write_path(*run, run->select_path(rng, this->backward, conditioned, this->coupled_draws), drawn, who);
   bool same = true;
   for (const std::string &v : ssm->get_path_variables())
   {
@@ -200,6 +214,8 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
 // run is an SMC sampler's (its final points are x's values)
 Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng, const Particle &particle) const
 {
+  if (this->coupled_draws != NULL)
+    Rcpp::stop("unbiased MCMC: conditional SMC on a kept pseudo-marginal run (pf(..., path = ...)) cannot be coupled yet.");
   const std::string who = "conditional_smc(" + LatentCandidates::listed(this->variable) + ", …)";
   // ((B3) pf(…, path = [x, v]): the path's state variables, drawn together)
   const std::vector<std::string> names = LatentCandidates::split_names(this->variable);
@@ -390,3 +406,71 @@ Particle ConditionalSMCMCMC::subsample_move(RandomNumberGenerator &rng,
 }
 
 }
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.6)
+
+bool ConditionalSMCMCMC::can_couple(std::string &why) const
+{
+  if (typeid(*this) != typeid(ConditionalSMCMCMC))
+    return MCMC::can_couple(why);
+  if (this->on_model_variable)
+  {
+    why = "conditional_smc on a model variable (with bridges) cannot be coupled yet";
+    return false;
+  }
+  if (this->resampling_scheme_given && (this->resampling_scheme != ResamplingScheme::multinomial) && !this->ancestor_sampling)
+  {
+    why = "conditional_smc is coupled with multinomial resampling (each ancestor an independent draw, coupled maximally): give "
+          "resampling_scheme = multinomial";
+    return false;
+  }
+  if (this->adapts())
+  {
+    why = "the move adapts as the chain runs; the kernel of a coupled pair must stay the same";
+    return false;
+  }
+  return true;
+}
+
+void ConditionalSMCMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                               Particle &x,
+                                               Particle &y,
+                                               Particle &scratch_x,
+                                               Particle &scratch_y) const
+{
+  const CompleteDataSSMFactor* ssm = this->find_factor(x);
+  RandomNumberGenerator* filter_rng = ssm->get_filter()->get_rng_pointer();
+  size_t* filter_seed = ssm->get_filter()->get_seed_pointer();
+  // the filter's random numbers from the same fresh seeds in both runs (the
+  // particles propagated with common random numbers), the move's own from one
+  // fresh stream
+  const size_t generator_seed = size_t(rng()), counter = size_t(rng()), move_seed = size_t(rng());
+  auto set_sources = [&](size_t a, size_t b) {
+    if (filter_rng != NULL)
+      filter_rng->seed(a);
+    if (filter_seed != NULL)
+      *filter_seed = b;
+  };
+  CoupledCategoricalDraws draws;
+  draws.generator.seed(size_t(rng()));
+  struct Clear { const ConditionalSMCMCMC* move; ~Clear() { move->coupled_draws = NULL; } } clear{this};
+  this->coupled_draws = &draws;
+  set_sources(generator_seed, counter);
+  RandomNumberGenerator stream_x;
+  stream_x.seed(move_seed);
+  Particle moved_x = this->move(stream_x, x);
+  draws.following = true;
+  set_sources(generator_seed, counter);
+  RandomNumberGenerator stream_y;
+  stream_y.seed(move_seed);
+  Particle moved_y = this->move(stream_y, y);
+  set_sources(size_t(rng()), size_t(rng()));
+  x = std::move(moved_x);
+  y = std::move(moved_y);
+}
+
+}
+

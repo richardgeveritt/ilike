@@ -12,7 +12,7 @@ load_mcmc_diagnostics(results_directory, target = NULL)
 \item{target}{(optional) The stored SMC iteration to read (default: the last one, which for MCMC holds the chains).}
 }
 \value{
-A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), then the moves' diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical) and accept_stat; for a Bernoulli factory factory_loops).
+A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), then the moves' diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical) and accept_stat; for a Bernoulli factory factory_loops; with screens stages_passed).
 }
 \description{
 A \code{nuts} move records, at every stored iteration of each chain, the depth
@@ -30,4 +30,9 @@ A move with \code{bernoulli_factory} factors, or with
 loops of the Bernoulli factory that made each accept decision (each loop
 flips the factors' coins once). A long tail of loops means the bounds are
 loose; \code{portkey} with \code{beta} below 1 limits it.
+
+A move with \code{screen = [...]} (delayed acceptance) records
+\code{stages_passed}: the number of stages each proposal passed, from 0
+(rejected by the first screen) to the number of screens plus one
+(accepted).
 }

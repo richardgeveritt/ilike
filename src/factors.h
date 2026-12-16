@@ -6,6 +6,7 @@ using namespace Rcpp;
 
 #include "distributions.h"
 #include "parameters.h"
+#include <vector>
 
 namespace ilike
 {
@@ -76,6 +77,12 @@ public:
 
   // True if every estimator supports_parallel_chunks (G4). Default: false.
   virtual bool supports_parallel_chunks() const { return false; }
+  // (unbiased MCMC, unbiased-mcmc.md UM-8.4) the generators and seed counters
+  // the factors' estimators draw from (distinct), and the number of factors:
+  // false if not known (then estimates cannot be given common random numbers)
+  virtual bool estimate_sources(std::vector<RandomNumberGenerator*> &generators,
+                                std::vector<size_t*> &seeds,
+                                size_t &number_of_factors) const { return false; }
 
   // G5: every estimator supports_parallel_copies; redirect every estimator's
   // random numbers. Defaults: no; nothing.

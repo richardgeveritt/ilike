@@ -66,6 +66,17 @@ public:
   void diagnostic_move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch, bool adapting, double* row);
   // (mcmc-kernels.md BA-5) portkey and coins with exchange, involution and averaged steps
   bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
+  // (unbiased MCMC, unbiased-mcmc.md UM-8.4) without a state step: the shared
+  // coupled step with this move's decision (its auxiliary draws from the
+  // step's common stream); the state is the parameters alone, so the chains
+  // meet when both accept the same proposal
+  bool can_couple(std::string &why) const;
+  bool can_meet() const;
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
 
   Particle subsample_move(RandomNumberGenerator &rng,
                           const Particle &particle) const;

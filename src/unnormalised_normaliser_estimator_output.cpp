@@ -1,3 +1,4 @@
+#include "block_poisson.h"
 #include "unnormalised_normaliser_estimator_output.h"
 #include "unnormalised_normaliser_estimator.h"
 
@@ -144,18 +145,8 @@ double UnnormalisedNormaliserEstimatorOutput::block_poisson_log_estimate(const P
   const size_t L = e.block_poisson_blocks;
   const double m = e.block_poisson_mean, a = e.block_poisson_lower;
   // u: fresh seeds, or the current particle's with one block's replaced
-  if (this->block_seeds.size() != L)
-  {
-    this->block_seeds.resize(L);
-    for (size_t l = 0; l < L; ++l)
-      this->block_seeds[l] = uint64_t((*e.rng)());
-  }
-  else if (this->refresh_one_block)
-  {
-    size_t l = std::min(size_t(runif(*e.rng) * double(L)), L - 1);
-    this->block_seeds[l] = uint64_t((*e.rng)());
-  }
-  this->refresh_one_block = false;
+  // (GB6: the block-Poisson helper shared with the scoring rules)
+  block_poisson_seeds(this->block_seeds, this->refresh_one_block, L, *e.rng);
   // the estimates of log Z, block by block
   std::vector<std::vector<double>> log_z(L);
   std::vector<double> all;
@@ -185,19 +176,12 @@ double UnnormalisedNormaliserEstimatorOutput::block_poisson_log_estimate(const P
   // nu ~ Exp(Zhat_P)
   const double E = rexp(*e.rng, 1.0);
   this->log_nu = std::log(E) - log_z_p;
-  double log_abs = 0.0;
-  sign = 1.0;
+  // the estimates of X = nu Z, block by block
+  std::vector<std::vector<double>> x(L);
   for (size_t l = 0; l < L; ++l)
-  {
-    log_abs += a / double(L) + m;
     for (double lz : log_z[l])
-    {
-      double term = (-std::exp(this->log_nu + lz) - a) / (m * double(L));
-      if (term < 0.0)
-        sign = -sign;
-      log_abs += std::log(std::abs(term));
-    }
-  }
+      x[l].push_back(std::exp(this->log_nu + lz));
+  const double log_abs = block_poisson_log_abs(x, m, a, sign);
   return log_abs - log_z_p + E;
 }
 

@@ -677,3 +677,238 @@ arma::mat ProposalKernel::subsample_gradient_of_log(const std::string &variable,
 }
 
 }
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-2) coupled proposals
+
+CouplingKind ProposalKernel::resolved_coupling(const Coupling &coupling) const
+{
+  const CouplingKind natural = this->natural_coupling();
+  if (natural == CouplingKind::none)
+    return CouplingKind::none;
+  switch (coupling.kind)
+  {
+    case CouplingKind::automatic:
+      return natural;
+    case CouplingKind::reflection:
+      return (natural == CouplingKind::reflection) ? CouplingKind::reflection : CouplingKind::none;
+    case CouplingKind::maximal:
+      // (an independent proposal's maximal coupling is the common draw)
+      if (natural == CouplingKind::common_draw)
+        return CouplingKind::common_draw;
+      // (a kernel whose own coupling is common, such as hmc, proposes by more
+      // than a draw from a density: not maximal)
+      return (((natural == CouplingKind::reflection) || (natural == CouplingKind::maximal)) && this->can_be_evaluated())
+             ? CouplingKind::maximal : CouplingKind::none;
+    case CouplingKind::common:
+      return CouplingKind::common;
+    case CouplingKind::common_draw:
+      return (natural == CouplingKind::common_draw) ? CouplingKind::common_draw : CouplingKind::none;
+    default:
+      return CouplingKind::none;
+  }
+}
+
+bool ProposalKernel::can_couple(const Coupling &coupling, std::string &why) const
+{
+  // (UM-8.3) common random numbers go through the kernel's own move_into, so a
+  // transform or fresh inactive coordinates need nothing more
+  const bool common = (this->resolved_coupling(coupling) == CouplingKind::common);
+  if ((this->transform != NULL) && !common)
+  {
+    why = "its proposal is made on a transformed scale (transform = ...), which unbiased MCMC can couple only with coupling = common yet";
+    return false;
+  }
+  if ((this->fresh_inactive != NULL) && !common)
+  {
+    why = "its proposal draws fresh coordinates of a subspace, which unbiased MCMC cannot couple yet";
+    return false;
+  }
+  if (this->mcmc_adaptor != NULL)
+  {
+    why = "its proposal adapts as the chain runs; the kernel of a coupled pair must stay the same (adapt it in a separate run, then give the tuned values)";
+    return false;
+  }
+  const CouplingKind natural = this->natural_coupling();
+  if (natural == CouplingKind::none)
+  {
+    why = "unbiased MCMC cannot couple its proposal yet (it couples random walks, Langevin and Barker proposals, uniform and "
+          "mirror proposals, independent proposals, proposals written with a density, and hmc)";
+    return false;
+  }
+  if (this->resolved_coupling(coupling) == CouplingKind::none)
+  {
+    if (coupling.kind == CouplingKind::reflection)
+      why = "coupling = reflection needs a Gaussian proposal with a covariance that does not depend on the point (a random walk "
+            "or Langevin proposal); use coupling = maximal";
+    else if (coupling.kind == CouplingKind::maximal)
+      why = "coupling = maximal needs a proposal drawn from a density it gives (hmc and nuts are coupled by common random numbers, coupling = common)";
+    else
+      why = "coupling = " + coupling_name(coupling.kind) + " is not available for its proposal";
+    return false;
+  }
+  if ((this->resolved_coupling(coupling) == CouplingKind::maximal) && !this->can_be_evaluated())
+  {
+    why = "its coupling needs the proposal's density, which this proposal does not give";
+    return false;
+  }
+  return true;
+}
+
+// the stacked vector of variables, as matrices shaped like those of like
+static Parameters unstack_like(const arma::colvec &stacked, const std::vector<std::string> &variables, const Parameters &like)
+{
+  Parameters result;
+  arma::uword position = 0;
+  for (const std::string &v : variables)
+  {
+    const arma::mat shape = like[v];
+    arma::mat value(shape.n_rows, shape.n_cols);
+    for (arma::uword i = 0; i < value.n_elem; ++i)
+      value(i) = stacked(position + i);
+    position = position + value.n_elem;
+    result[v] = value;
+  }
+  if (position != stacked.n_elem)
+    Rcpp::stop("coupled proposals: the Gaussian moments do not match the proposed variables.");
+  return result;
+}
+
+// the reflection-maximal coupling of N(m_x, S) and N(m_y, S) (Jacob, O'Leary &
+// Atchade 2020, section 4.1; Atchade & Jacob 2024, Algorithm 5). False when
+// the kernel does not give the moments at both points, or the covariances
+// differ: then the caller uses the maximal coupling.
+static bool reflection_draw(const ProposalKernel &kernel, RandomNumberGenerator &rng,
+                            const Particle &x, const Particle &y,
+                            Parameters &x_star, Parameters &y_star, bool &same)
+{
+  std::vector<std::string> variables_x, variables_y;
+  arma::colvec mean_x, mean_y;
+  arma::mat covariance_x, covariance_y;
+  if (!kernel.gaussian_moments(x, variables_x, mean_x, covariance_x) ||
+      !kernel.gaussian_moments(y, variables_y, mean_y, covariance_y))
+    return false;
+  if ((variables_x != variables_y) || (mean_x.n_elem != mean_y.n_elem) || (covariance_x.n_rows != covariance_y.n_rows) ||
+      !arma::approx_equal(covariance_x, covariance_y, "reldiff", 1e-12))
+    return false;
+  arma::mat L;
+  if (!arma::chol(L, covariance_x, "lower"))
+    return false;
+  const arma::uword d = mean_x.n_elem;
+  arma::colvec z(d);
+  for (arma::uword i = 0; i < d; ++i)
+    z(i) = rnorm(rng);
+  x_star = unstack_like(mean_x + L*z, variables_x, x.parameters);
+  const arma::colvec delta = arma::solve(arma::trimatl(L), mean_x - mean_y);
+  const double length = arma::norm(delta);
+  if (length == 0.0)
+  {
+    same = true;
+    return true;
+  }
+  // accept the shift with probability min(1, s(z + delta)/s(z)), s the
+  // standard normal density; otherwise reflect z in the hyperplane orthogonal
+  // to delta
+  const double log_w = log(runif(rng));
+  if (log_w - 0.5*arma::dot(z, z) <= -0.5*arma::dot(z + delta, z + delta))
+  {
+    same = true;
+    return true;
+  }
+  const arma::colvec e = delta/length;
+  const arma::colvec reflected = z - 2.0*arma::dot(e, z)*e;
+  y_star = unstack_like(mean_y + L*reflected, variables_y, y.parameters);
+  same = false;
+  return true;
+}
+
+// the eta-coupling of q(x, .) and q(y, .) (Gerber & Lee; Atchade & Jacob 2024,
+// Algorithm 3): maximal when eta = 1. From the kernel's draws and density.
+static void maximal_draw(const ProposalKernel &kernel, RandomNumberGenerator &rng,
+                         const Particle &x, const Particle &y, double eta,
+                         Parameters &x_star, Parameters &y_star, bool &same)
+{
+  const double log_eta = log(eta);
+  x_star = kernel.simulate(rng, x);
+  {
+    Parameters at_x = x.parameters;
+    at_x.deep_overwrite_with_variables_in_argument(x_star);
+    Parameters at_y = y.parameters;
+    at_y.deep_overwrite_with_variables_in_argument(x_star);
+    const double log_q_x = kernel.evaluate_kernel(at_x, x.parameters);
+    const double log_q_y = kernel.evaluate_kernel(at_y, y.parameters);
+    if (log(runif(rng)) <= std::min(log_eta, log_q_y - log_q_x))
+    {
+      same = true;
+      return;
+    }
+  }
+  same = false;
+  for (size_t attempts = 1; ; ++attempts)
+  {
+    y_star = kernel.simulate(rng, y);
+    Parameters at_x = x.parameters;
+    at_x.deep_overwrite_with_variables_in_argument(y_star);
+    Parameters at_y = y.parameters;
+    at_y.deep_overwrite_with_variables_in_argument(y_star);
+    const double log_q_x = kernel.evaluate_kernel(at_x, x.parameters);
+    const double log_q_y = kernel.evaluate_kernel(at_y, y.parameters);
+    if (log(runif(rng)) > log_eta + log_q_x - log_q_y)
+      return;
+    if ((attempts % 100000) == 0)
+      Rcpp::checkUserInterrupt();
+  }
+}
+
+void ProposalKernel::coupled_proposals(RandomNumberGenerator &rng,
+                                       const Particle &x,
+                                       const Particle &y,
+                                       const Coupling &coupling,
+                                       CoupledProposals &proposals) const
+{
+  proposals = CoupledProposals();
+  switch (this->resolved_coupling(coupling))
+  {
+    case CouplingKind::common_draw:
+      proposals.x_star = this->simulate(rng, x);
+      proposals.same = true;
+      break;
+    case CouplingKind::common:
+      // (UM-8.3) both chains' proposals from one fresh stream, seeded from the
+      // chain's generator, through the kernel's own move_into (HMC's
+      // trajectory and energies, a transform): a stream of its own for each
+      // step, so a chain never reuses random numbers it used before
+      proposals.common = true;
+      proposals.seed = size_t(rng());
+      break;
+    case CouplingKind::reflection:
+      if (!reflection_draw(*this, rng, x, y, proposals.x_star, proposals.y_star, proposals.same))
+        maximal_draw(*this, rng, x, y, 1.0, proposals.x_star, proposals.y_star, proposals.same);
+      break;
+    case CouplingKind::maximal:
+      maximal_draw(*this, rng, x, y, coupling.eta, proposals.x_star, proposals.y_star, proposals.same);
+      break;
+    default:
+      Rcpp::stop("unbiased MCMC: a proposal that cannot be coupled was asked for coupled proposals.");
+  }
+}
+
+void ProposalKernel::build_coupled(const CoupledProposals &proposals,
+                                   bool second,
+                                   const Particle &from,
+                                   const Index* new_outputs_index,
+                                   Particle &scratch) const
+{
+  if (proposals.common)
+  {
+    RandomNumberGenerator stream;
+    stream.seed(proposals.seed);
+    this->move_into(stream, from, new_outputs_index, scratch);
+    return;
+  }
+  this->into_from(from, (second && !proposals.same) ? proposals.y_star : proposals.x_star, new_outputs_index, scratch);
+}
+
+}

@@ -21,6 +21,7 @@ class EnsembleKalmanInversion;
 class VectorEnsembleFactors;
 class HMMEnsembleFactors;
 class ESSSMCCriterion;
+class KhatSMCCriterion;
 
 class Ensemble
 {
@@ -171,6 +172,7 @@ protected: // Things that can be accessed in this class and subclasses.
   friend VectorEnsembleFactors;
   friend HMMEnsembleFactors;
   friend ESSSMCCriterion;
+  friend KhatSMCCriterion; // (C921 stage 2: reads the weights, as the ESS criterion does)
   
   std::vector<arma::colvec> partially_packed_members_col;
   std::vector<arma::colvec> partially_packed_predicted_members_col;

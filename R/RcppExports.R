@@ -13,6 +13,10 @@ do_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_v
     invisible(.Call(`_ilike_do_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed))
 }
 
+do_unbiased_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, parallel_in, grain_size_in, results_name_in, seed) {
+    .Call(`_ilike_do_unbiased_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, parallel_in, grain_size_in, results_name_in, seed)
+}
+
 do_mcmc_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed) {
     invisible(.Call(`_ilike_do_mcmc_with_fixed_params`, model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed))
 }
@@ -99,6 +103,18 @@ do_predictive_score <- function(model_R, model_parameters_R, particles_in, log_w
 
 do_evaluate_terms <- function(model_R, model_parameters_R, parameters_in, factor_in, seed) {
     .Call(`_ilike_do_evaluate_terms`, model_R, model_parameters_R, parameters_in, factor_in, seed)
+}
+
+do_get_data <- function(model_R) {
+    .Call(`_ilike_do_get_data`, model_R)
+}
+
+do_plate_functions <- function(model_R, model_parameters_R, factor_in) {
+    .Call(`_ilike_do_plate_functions`, model_R, model_parameters_R, factor_in)
+}
+
+do_discrepancy <- function(x, y, kind, p, method, lags, curve, bandwidth) {
+    .Call(`_ilike_do_discrepancy`, x, y, kind, p, method, lags, curve, bandwidth)
 }
 
 do_evaluate_log_with_fixed_params <- function(model_R, model_parameters_R, algorithm_parameter_list_R, fixed_parameter_list, parameters_in, index_in, results_name_in, seed) {

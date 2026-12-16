@@ -1,3 +1,4 @@
+#include <typeinfo>
 #include "stochastic_scan_mcmc.h"
 #include "distributions.h"
 #include "stochastic_scan_standard_mcmc_output.h"
@@ -332,6 +333,42 @@ void StochasticScanMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
     move->adaptive_move_in_place(rng, particle, scratch);
   else
     move->move_in_place(rng, particle, scratch);
+}
+
+}
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-2) one choice of part
+// for both chains (a mixture of kernels, coupled as the mixture of the
+// coupled kernels): the choice does not depend on the chains
+
+bool StochasticScanMCMC::can_couple(std::string &why) const
+{
+  if (typeid(*this) != typeid(StochasticScanMCMC))
+    return MCMC::can_couple(why);
+  for (const auto &move : this->moves)
+    if (!move->can_couple(why))
+      return false;
+  return true;
+}
+
+bool StochasticScanMCMC::can_meet() const
+{
+  for (size_t i = 0; i < this->moves.size(); ++i)
+    if ((this->probabilities(i) > 0.0) && this->moves[i]->can_meet())
+      return true;
+  return false;
+}
+
+void StochasticScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                               Particle &x,
+                                               Particle &y,
+                                               Particle &scratch_x,
+                                               Particle &scratch_y) const
+{
+  this->moves[rdis(rng, this->probabilities)]->coupled_move_in_place(rng, x, y, scratch_x, scratch_y);
 }
 
 }

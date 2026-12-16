@@ -76,6 +76,16 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
            stop("subsample = m in a section with annealing has no earlier form: before 0.0.123.0 it had no effect there ",
                 "(remove it to convert the file).", call. = FALSE)
          lines
+       }),
+  # 0.0.144.0 (owner, 2026-12-16, GB13, C990): pro(…) without rate = means
+  # rate = copies (the Bayes scale on the diagonal); before, rate = 1
+  list(at = "0.0.144.0", note = "pro(...) without rate = means rate = copies, not 1",
+       up = function(lines) ilike_add_missing_argument(lines, "pro", "rate", "1"),
+       down = function(lines) {
+         if (!identical(ilike_add_missing_argument(lines, "pro", "rate", "1"), lines))
+           stop("pro(...) without rate = (rate = copies, the default since 0.0.144.0) has no earlier form written this way: ",
+                "give rate = the number of copies to convert the file.", call. = FALSE)
+         lines
        })
 )
 

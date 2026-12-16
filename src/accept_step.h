@@ -7,6 +7,9 @@
 #include "particle.h"
 #include "index.h"
 #include "early_rejection.h"
+#include "vector_index.h"
+#include <algorithm>
+#include <vector>
 #include "acceptance_test.h"
 #include "bernoulli_factory.h"
 
@@ -31,12 +34,29 @@ class AcceptUniforms
 {
 public:
   explicit AcceptUniforms(RandomNumberGenerator &rng_in) : rng(&rng_in) {}
-  double next() { return runif(*this->rng); }
+  // (unbiased MCMC, unbiased-mcmc.md UM-2) the shared form: the k-th uniform
+  // of the decision is the k-th of shared, drawn by whichever chain of a
+  // coupled pair asks for it first, so the two chains' decisions use common
+  // uniforms (each chain's uniforms are still independent uniforms, in order)
+  AcceptUniforms(RandomNumberGenerator &rng_in, std::vector<double>* shared_in) : rng(&rng_in), shared(shared_in) {}
+  double next()
+  {
+    if (this->shared == NULL)
+      return runif(*this->rng);
+    if (this->position < this->shared->size())
+      return (*this->shared)[this->position++];
+    const double u = runif(*this->rng);
+    this->shared->push_back(u);
+    this->position = this->position + 1;
+    return u;
+  }
   // (BA-2) the generator of the decision's other draws (the Bernoulli
   // factory's portkey coin and flips): the move's, by default
   RandomNumberGenerator& generator() { return *this->rng; }
 private:
   RandomNumberGenerator* rng;
+  std::vector<double>* shared = NULL;
+  size_t position = 0;
 };
 
 // The test (the rule and its threshold) is in acceptance_test.h. The move's
@@ -57,6 +77,9 @@ struct AcceptOutcome
   double log_ratio = -arma::datum::inf;
   // (BA-2) the loops of the Bernoulli factory that decided (0: no factory)
   size_t loops = 0;
+  // (DA1) with stages of delayed acceptance: the number of stages the
+  // proposal passed (all of them when it is accepted); 0 without stages
+  size_t stages_passed = 0;
   // the acceptance probability for adaptors and tuning: the test's
   // probability of log_ratio; the indicator after early rejection; 0 when
   // !in_support. (Computed only when asked for: an exp per decision.)
@@ -117,6 +140,136 @@ inline bool factory_decides(const AcceptanceTest &test, AcceptUniforms &uniforms
   }
 }
 
+// (DA1, mcmc-kernels.md DA) The stages of delayed acceptance. The move's own
+// factors (its index) are the last stage, F_K; the screens are the earlier
+// ones, F_1, ..., F_{K-1}, sets of factors that may include factors outside
+// the target (surrogates). Stage k accepts with the move's rule applied to
+//   Delta_k = [A_k(x*) - A_k(x)] - [A_{k-1}(x*) - A_{k-1}(x)],
+// A_k the sum of the logs of F_k's factors (A_0 = 0), plus, at stage 1 only,
+// the move's terms that are not factors (the proposal's densities, a
+// transform's Jacobian). Each stage has its own uniform, and the proposal is
+// accepted only if it passes every stage; this is the move with the earlier
+// stages as its proposal (Christen & Fox 2005), invariant for the target.
+// Factors in both F_{k-1} and F_k cancel: stage k evaluates only F_k's new
+// factors at x*, reading the others from the caches.
+class AcceptanceStages
+{
+public:
+  // screens: F_1, ..., F_{K-1}; last: F_K (0-based factor positions)
+  AcceptanceStages(const std::vector<std::vector<size_t>> &screens, const std::vector<size_t> &last)
+  {
+    std::vector<std::vector<size_t>> sets = screens;
+    sets.push_back(last);
+    std::vector<size_t> previous;
+    for (const std::vector<size_t> &set : sets)
+    {
+      std::vector<size_t> fresh, leaving;
+      for (size_t f : set)
+        if (std::find(previous.begin(), previous.end(), f) == previous.end())
+          fresh.push_back(f);
+      for (size_t f : previous)
+        if (std::find(set.begin(), set.end(), f) == set.end())
+          leaving.push_back(f);
+      this->fresh.push_back(VectorIndex(fresh));
+      this->leaving.push_back(VectorIndex(leaving));
+      previous = set;
+    }
+    for (const std::vector<size_t> &set : screens)
+      for (size_t f : set)
+        if ((std::find(last.begin(), last.end(), f) == last.end()) &&
+            (std::find(this->screen_only.begin(), this->screen_only.end(), f) == this->screen_only.end()))
+          this->screen_only.push_back(f);
+  }
+  // K, the number of stages (the screens and the move's own factors)
+  size_t size() const { return this->fresh.size(); }
+  // the factors stage k (0-based) evaluates at the proposal: F_k minus F_{k-1}
+  const Index* new_factors(size_t k) const { return &this->fresh[k]; }
+  // the factors of stage k-1 that stage k leaves: F_{k-1} minus F_k
+  const Index* leaving_factors(size_t k) const { return &this->leaving[k]; }
+  // the factors of the screens that are not the move's own: they too need
+  // new outputs in a proposed particle
+  const std::vector<size_t>& screen_only_factors() const { return this->screen_only; }
+private:
+  std::vector<VectorIndex> fresh;
+  std::vector<VectorIndex> leaving;
+  std::vector<size_t> screen_only;
+};
+
+// (DA1) The decision with stages (decide_by_factors below, when the move has
+// them). Stage 1's uniform is drawn first, as without stages. A later stage
+// draws its uniform before its evaluation when its new factors have deferred
+// draws (early rejection inside the stage: they are evaluated only while the
+// stage can still be passed), else after it, and, with Metropolis's rule,
+// only when Delta_k < 0 (a stage that is certain to be passed needs none).
+// From a current point of zero target (C364) the whole target decides at
+// once, as without stages. The outcome is the decision alone (ratio_known
+// false): the move's acceptance probability is known only when every stage is
+// evaluated, so tuning reads the accept indicator, as after early rejection.
+template <class LogRatio>
+inline AcceptOutcome decide_by_stages(const AcceptanceTest &test,
+                                      AcceptUniforms &uniforms,
+                                      const Particle &current,
+                                      Particle &proposed,
+                                      const Index* index,
+                                      LogRatio log_ratio,
+                                      const AcceptanceStages &stages)
+{
+  AcceptOutcome outcome;
+  outcome.ratio_known = false;
+  const size_t K = stages.size();
+  for (size_t k = 0; k < K; ++k)
+  {
+    const Index* fresh = stages.new_factors(k);
+    const Index* leaving = stages.leaving_factors(k);
+    // the terms of Delta_k already known: the new factors' values at the
+    // current point, and the leaving factors' at both points (the
+    // proposal's evaluated at an earlier stage)
+    double known = - current.get_cached_likelihoods(fresh)
+                   - (proposed.get_cached_likelihoods(leaving) - current.get_cached_likelihoods(leaving));
+    if (k == 0)
+      known = known + log_ratio(0.0, 0.0);
+    const bool pending = proposed.simulation_pending(fresh);
+    double threshold = 0.0;
+    bool drawn = false;
+    if ((k == 0) || pending || !test.is_metropolis())
+    {
+      threshold = draw_threshold(test, uniforms);
+      drawn = true;
+    }
+    double value;
+    if (pending)
+    {
+      bool below = false;
+      value = proposed.evaluate_likelihoods_with_threshold(fresh, threshold - known, below);
+      if (below)
+        return outcome;
+    }
+    else
+      value = proposed.evaluate_likelihoods(fresh);
+    if (value == -arma::datum::inf)
+    {
+      outcome.in_support = false;
+      return outcome;
+    }
+    const double delta = value + known;
+    if (!drawn)
+    {
+      if (delta >= 0.0)
+      {
+        outcome.stages_passed = k + 1;
+        continue;
+      }
+      threshold = draw_threshold(test, uniforms);
+    }
+    if (!AcceptanceTest::passes(threshold, delta))
+      return outcome;
+    outcome.stages_passed = k + 1;
+  }
+  proposed.target_evaluated = proposed.get_cached_likelihoods(index);
+  outcome.accepted = true;
+  return outcome;
+}
+
 template <class LogRatio>
 inline AcceptOutcome decide_by_factors(const AcceptanceTest &test,
                                        AcceptUniforms &uniforms,
@@ -125,8 +278,13 @@ inline AcceptOutcome decide_by_factors(const AcceptanceTest &test,
                                        const Index* index,
                                        LogRatio log_ratio,
                                        bool early_rejection,
-                                       const BernoulliFactory* factory = NULL)
+                                       const BernoulliFactory* factory = NULL,
+                                       const AcceptanceStages* stages = NULL)
 {
+  // (DA1) with stages, except from a current point of zero target (C364),
+  // where the whole target decides as without them
+  if ((stages != NULL) && (current.get_cached_likelihoods(index) != -arma::datum::inf))
+    return decide_by_stages(test, uniforms, current, proposed, index, log_ratio, *stages);
   AcceptOutcome outcome;
   double threshold = draw_threshold(test, uniforms);
   const bool by_factory = (factory != NULL) || test.is_portkey();

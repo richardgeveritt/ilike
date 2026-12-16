@@ -1,3 +1,5 @@
+#include "pro_factors.h"
+#include "discrepancy.h"
 #include "plate_likelihood_estimator.h"
 #include "density_likelihood_estimator.h"
 #include "custom_independent_proposal_kernel.h"
@@ -769,6 +771,115 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   write_mcmc_output(output, model, results_name_in);
 
   delete full_index; // MCMC moves keep their own copies of it
+}
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-1, UM-8.1) pairs of
+// chains, each pair run as a lagged coupled pair to time length; the chains
+// are written as MCMC's (pair i's X as chain 2i - 1 and its Y as chain 2i),
+// with their starting states. Returns the meeting times, by pair.
+// [[Rcpp::export]]
+Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                                     const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_values,
+                                     const Rcpp::List &mcmc_termination_method_R,
+                                     const Rcpp::List &mcmc_weights_method_R, size_t number_of_pairs,
+                                     size_t length, size_t lag,
+                                     bool parallel_in, size_t grain_size_in,
+                                     const std::string &results_name_in, size_t seed) {
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue parameters = recipe_from_R(parameters_R);
+  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
+  RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  if (number_of_pairs < 1)
+    stop("unbiased_MCMC: pairs is at least 1.");
+  if (model.contains("subspaces") && !model["subspaces"].is_null() && (model["subspaces"].size() > 0))
+    stop("unbiased_MCMC: subspaces are not available in unbiased MCMC yet.");
+
+  RandomNumberGenerator rng;
+  Data the_data = get_data(model);
+  std::vector<Data> data_created_in_get_likelihood_estimators;
+  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+
+  RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, RecipeValue::list());
+  std::vector<std::string> sequencer_types = sequencer_info[0];
+  std::vector<std::string> sequencer_variables = sequencer_info[1];
+  std::vector<std::vector<double>> sequencer_schedules = sequencer_info[2];
+  std::vector<int> factors_affected_by_smc_sequence;
+  if (sequencer_info.length() >= 5) {
+    std::vector<int> factors_affected_by_smc_sequence_temp = sequencer_info[4];
+    for (auto &k : factors_affected_by_smc_sequence_temp) k = k - 1;
+    factors_affected_by_smc_sequence = factors_affected_by_smc_sequence_temp;
+  }
+
+  VectorIndex *without_cancelled_index = NULL;
+  VectorIndex *without_priors_index = NULL;
+  VectorIndex *full_index = NULL;
+  CancellationPlan plan;
+
+  BuildingCoins building_coins;
+  struct ClearBuildingCoins { ~ClearBuildingCoins() { set_building_coins(NULL); } } clear_building_coins;
+  set_building_coins(&building_coins);
+  std::vector<LikelihoodEstimator *> likelihood_estimators;
+  likelihood_estimators = get_likelihood_estimators(
+      &rng, &seed, &the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
+      sequencer_types, sequencer_variables, sequencer_schedules, NULL,
+      without_cancelled_index, without_priors_index, full_index, plan,
+      factors_affected_by_smc_sequence,
+      data_created_in_get_likelihood_estimators,
+      data_created_in_get_measurement_covariance_estimators);
+
+  MCMC *the_mcmc =
+      make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
+                mcmc_weights_method, full_index);
+  set_building_coins(NULL);
+
+  const size_t number_of_chains = 2*number_of_pairs;
+  SMCMCMCMove *alg;
+  if (initial_values.size() == 0) {
+    // each chain of each pair starts at an independent draw from the
+    // recipe's is_proposal if it has one, otherwise from the prior
+    IndependentProposalKernel *proposal_in =
+        model.contains("is_proposal")
+            ? get_proposal(model, parameters, &the_data)
+            : get_prior_as_proposal(model, parameters);
+    alg = new SMCMCMCMove(
+        &rng, &seed, &the_data, algorithm_parameters, number_of_chains, 2, 2,
+        the_mcmc, likelihood_estimators, proposal_in, without_cancelled_index,
+        full_index, true, parallel_in, grain_size_in, "");
+  } else {
+    std::vector<Parameters> initial_points = make_initial_points(initial_values);
+    if (initial_points.size() != number_of_chains)
+      stop("unbiased_MCMC: the initial values are one per chain (two per pair).");
+    arma::colvec log_probabilities_of_initial_values(initial_points.size());
+    alg = new SMCMCMCMove(&rng, &seed, &the_data, algorithm_parameters, 2, 2,
+                          the_mcmc, likelihood_estimators, initial_points,
+                          log_probabilities_of_initial_values,
+                          without_cancelled_index, full_index, true,
+                          parallel_in, grain_size_in, "");
+  }
+  // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
+  std::unique_ptr<SMC> alg_owner(alg);
+
+  apply_output_options(model, alg, results_name_in);
+  alg->set_chains_only(true);
+  alg->set_field_starts(read_field_starts(model));
+  alg->set_coupled_pairs(length, lag);
+
+  reset_nan_weight_count();
+  SMCOutput *output = alg->run();
+  std::unique_ptr<SMCOutput> output_owner(output);
+  warn_if_nan_weights();
+  warn_if_parallel_refused(alg);
+
+  if (strcmp(results_name_in.c_str(), "") != 0)
+    output->write(results_name_in.c_str());
+
+  const std::vector<size_t> &meeting_times = alg->get_meeting_times();
+  Rcpp::IntegerVector result(meeting_times.size());
+  for (size_t p = 0; p < meeting_times.size(); ++p)
+    result[p] = int(meeting_times[p]);
+  delete full_index; // MCMC moves keep their own copies of it
+  return result;
 }
 
 // [[Rcpp::export]]
@@ -1610,6 +1721,22 @@ Rcpp::NumericVector do_smc_mcmc_move(
       map.push_back(size_t(map_R[k] - 1));
     }
     alg->replay_adaptation(source.get(), map);
+  }
+
+  // (RL2, continue_SMC) the run starts from given particles (the stored run's
+  // final generation, resampled), at the first point of its sequence over
+  // the data (where the stored run ended)
+  if (model_R.containsElementNamed("continue_particles"))
+    alg->set_initial_particles(make_initial_points(Rcpp::List(model_R["continue_particles"])), true);
+  // (RL2) and the stored prequential terms of the old rows, per factor
+  if (model_R.containsElementNamed("continue_terms"))
+  {
+    Rcpp::List terms = model_R["continue_terms"];
+    for (R_xlen_t k = 0; k < terms.size(); ++k)
+    {
+      Rcpp::List item = terms[k];
+      alg->set_initial_terms(size_t(Rcpp::as<int>(item["factor"]) - 1), Rcpp::as<arma::mat>(item["values"]));
+    }
   }
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
@@ -3761,6 +3888,16 @@ NumericVector do_evaluate_terms(const Rcpp::List &model_R,
   if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
     estimator = annealed->get_inner_estimator();
   PlateLikelihoodEstimator* plate = dynamic_cast<PlateLikelihoodEstimator*>(estimator);
+  // (GB13) a pro(…) factor of a likelihood written as statements: each
+  // observation's rated log mixture over the copies
+  if (plate == NULL)
+    if (ExactLikelihoodEstimator* exact = dynamic_cast<ExactLikelihoodEstimator*>(estimator))
+      if (const ProLogScoreFactor* pro = (exact->number_of_likelihood_factors() == 1) ? dynamic_cast<const ProLogScoreFactor*>(exact->get_likelihood_factor(0)) : NULL)
+      {
+        Parameters parameters = list_to_parameters(parameters_in);
+        std::vector<double> values = pro->term_values(parameters);
+        return NumericVector(values.begin(), values.end());
+      }
   if (plate == NULL)
     return NumericVector(0);
   Parameters parameters = list_to_parameters(parameters_in);
@@ -3768,6 +3905,79 @@ NumericVector do_evaluate_terms(const Rcpp::List &model_R,
   delete plate->initialise(); // (the plate's terms are built with its first output)
   std::vector<double> values = plate->term_values(parameters);
   return NumericVector(values.begin(), values.end());
+}
+
+// (RL2) the model's data (with any data_override applied), as a named list of
+// matrices: continue_SMC appends the new rows to it
+// [[Rcpp::export]]
+Rcpp::List do_get_data(const Rcpp::List &model_R)
+{
+  RecipeValue model = recipe_from_R(model_R);
+  Data data = get_data(model);
+  Rcpp::List out;
+  for (const std::string &name : data.get_vector_variables())
+    out[name] = Rcpp::wrap(arma::mat(data[name]));
+  return out;
+}
+
+// (C960) the generated functions held by factor factor_in (from 1, a plate
+// of model statements) and by a duplicate of it: for the test that a copy
+// keeps them all
+// [[Rcpp::export]]
+Rcpp::List do_plate_functions(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R, int factor_in)
+{
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
+  Parameters algorithm_parameters;
+  RandomNumberGenerator rng;
+  size_t seed = 1;
+  Data the_data = get_data(model);
+  std::vector<Data> data_created_in_get_likelihood_estimators;
+  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::vector<std::string> sequencer_types, sequencer_variables;
+  std::vector<std::vector<double>> sequencer_schedules;
+  std::vector<int> factors_affected_by_smc_sequence;
+  VectorIndex *without_cancelled_index = NULL, *without_priors_index = NULL, *full_index = NULL;
+  CancellationPlan plan;
+  std::vector<LikelihoodEstimator *> likelihood_estimators = get_likelihood_estimators(
+      &rng, &seed, &the_data, model, model_parameters, algorithm_parameters, KernelDeclaration(),
+      sequencer_types, sequencer_variables, sequencer_schedules, NULL,
+      without_cancelled_index, without_priors_index, full_index, plan,
+      factors_affected_by_smc_sequence,
+      data_created_in_get_likelihood_estimators,
+      data_created_in_get_measurement_covariance_estimators);
+  if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
+    Rcpp::stop("plate functions: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
+  LikelihoodEstimator* estimator = likelihood_estimators[size_t(factor_in) - 1];
+  if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
+    estimator = annealed->get_inner_estimator();
+  PlateLikelihoodEstimator* plate = dynamic_cast<PlateLikelihoodEstimator*>(estimator);
+  if (plate == NULL)
+    Rcpp::stop("plate functions: the factor is not made of model statements.");
+  std::unique_ptr<LikelihoodEstimator> copy(plate->duplicate());
+  PlateLikelihoodEstimator* copied = dynamic_cast<PlateLikelihoodEstimator*>(copy.get());
+  Rcpp::List out = Rcpp::List::create(Rcpp::Named("original") = plate->functions_set(),
+                                      Rcpp::Named("copy") = copied->functions_set());
+  for (LikelihoodEstimator* e : likelihood_estimators)
+    delete e;
+  return out;
+}
+
+// (GB7) a discrepancy between two data sets given as rows (for the tests,
+// and for checking a choice of method): kind wasserstein or mmd
+// [[Rcpp::export]]
+double do_discrepancy(const arma::mat &x, const arma::mat &y, const std::string &kind, double p, const std::string &method,
+                      const std::vector<int> &lags, double curve, double bandwidth)
+{
+  DiscrepancySpec spec;
+  spec.kind = kind;
+  spec.p = p;
+  spec.method = method;
+  for (int l : lags)
+    spec.lags.push_back(unsigned(l));
+  spec.curve = curve;
+  spec.bandwidth = bandwidth;
+  return discrepancy(embed_rows(x, spec), embed_rows(y, spec), spec);
 }
 
 // [[Rcpp::export]]

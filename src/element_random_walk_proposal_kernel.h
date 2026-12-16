@@ -50,6 +50,8 @@ public:
   void set_index(Index* index_in);
   void set_index_if_null(Index* index_in);
   bool can_be_evaluated() const;
+  // (unbiased MCMC, UM-8.5) by exact class
+  CouplingKind natural_coupling() const { return (typeid(*this) == typeid(ElementRandomWalkProposalKernel)) ? CouplingKind::maximal : CouplingKind::none; }
   void set_data(Data* data_in);
 
   // the step (a normal sd or a uniform half-width), adapted by an

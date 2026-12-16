@@ -103,3 +103,35 @@ test_that("syntax errors give the file, line and column", {
   expect_error(language_tree("cpp { int f() { return 1; }\n"), "the cpp section has no closing brace")
   expect_error(language_tree("model { theta norm(0, 1) }"), "test.ilike:1:21: expected \"=\" or \"~\"|expected")
 })
+
+# (S2-a, engine.md item 17) sizes read at run time: length(y) in a likelihood's loop follows the data present
+# when the model runs; a size used anywhere else is fixed when compiling, and a data override cannot change it
+test_that("a likelihood's loop over length(y) follows the data at run time; fixed sizes cannot change", {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.3, 1.1, -0.4, 2.0]", "       x = [1, 2, 3, 4] }", "model {", "  a ~ norm(0, 3)", "  b ~ norm(0, 3)",
+               "  for (i in 1:length(y)) m[i] <- a + b * x[i]", "  for (i in 1:length(y)) y[i] ~ norm(m[i], 1)", "}"), f)
+  recipe = ilike::compile(f)
+  expect_null(recipe$fixed_sizes)
+  p = list(a = 0.2, b = 0.5)
+  value = function(r) ilike::evaluate_log(r, parameters = p, index = 2)
+  expect_equal(value(recipe), sum(dnorm(c(0.3, 1.1, -0.4, 2.0), 0.2 + 0.5 * (1:4), 1, log = TRUE)), tolerance = 1e-12)
+  # more and fewer observations than when compiling
+  longer = recipe; longer$data_override = list(y = c(0.3, 1.1, -0.4, 2.0, 2.4, 3.1), x = 1:6)
+  expect_equal(value(longer), sum(dnorm(c(0.3, 1.1, -0.4, 2.0, 2.4, 3.1), 0.2 + 0.5 * (1:6), 1, log = TRUE)), tolerance = 1e-12)
+  shorter = recipe; shorter$data_override = list(y = 0.7, x = 2)
+  expect_equal(value(shorter), dnorm(0.7, 1.2, 1, log = TRUE), tolerance = 1e-12)
+  # its gradient too
+  checked = ilike::check_gradient(longer, p)
+  expect_true(all(checked$error < 1e-5))
+  # a size that also sizes a parameter is fixed
+  g = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.3, 1.1, -0.4] }", "model {", "  for (i in 1:length(y)) theta[i] ~ norm(0, 1)",
+               "  for (i in 1:length(y)) y[i] ~ norm(theta[i], 1)", "}"), g)
+  fixed = ilike::compile(g)
+  expect_identical(fixed$fixed_sizes, "y")
+  fixed$data_override = list(y = c(1, 2))
+  expect_error(ilike::evaluate_log(fixed, parameters = list(theta = c(0, 0, 0))), "same size")
+  fixed$data_override = list(y = c(1, 2, 3)) # (the same size: allowed)
+  expect_equal(ilike::evaluate_log(fixed, parameters = list(theta = c(0, 0, 0)), index = 2), sum(dnorm(1:3, 0, 1, log = TRUE)),
+               tolerance = 1e-12)
+})

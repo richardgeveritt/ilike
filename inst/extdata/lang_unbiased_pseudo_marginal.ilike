@@ -1,0 +1,24 @@
+// Unbiased MCMC with an estimated likelihood (pseudo-marginal). theta ~ N(0, 1), u ~ N(theta, 1), y ~ N(u, 1),
+// with u integrated out by importance sampling: each evaluation of the likelihood is an estimate. In a pair of
+// coupled chains both chains' estimates use the same random numbers, so when their proposals coincide so do their
+// estimates, and the chains can meet. Here y | theta ~ N(theta, 2), so theta | y ~ N(0.4, 2/3). Run
+//   unbiased_MCMC(recipe, results_name = "pm")
+//   unbiased_estimate(load_unbiased_mcmc_output("pm"), "theta")
+// A particle filter as the likelihood (factor f = pf(inner), particle marginal Metropolis-Hastings) works the same way.
+
+data {
+  y = 1.2
+}
+
+model {
+  theta ~ norm(0, 1)
+  u ~ norm(theta, 1)
+  y ~ norm(u, 1)
+  integrate u with is(points = 5)
+}
+
+algorithm unbiased {
+  move m = metropolis(norm_rw(theta, 0.8))
+  estimator = unbiased(burn_in = 20, length = 200, lag = 20)
+  pairs = 100
+}

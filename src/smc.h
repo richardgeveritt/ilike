@@ -18,6 +18,7 @@ using namespace Rcpp;
 
 namespace ilike
 {
+struct CoupledCategoricalDraws;
 
 class SMCOutput;
 class SMCWorker;
@@ -75,6 +76,9 @@ public:
   // draws from the first target, so the first weights are its ratio to the
   // next target (an annealed path from given states: exchange, SAV/MAV).
   void set_initial_particles(const std::vector<Parameters> &points, bool from_first_target);
+  // (RL2, continue_SMC) the stored run's prequential term losses of factor f
+  // (from 0), one row per given particle, put back before the first evaluation
+  void set_initial_terms(size_t factor, const arma::mat &terms) { this->initial_terms[factor] = terms; }
   // (dev/plan.md 3.22 U4) an annealed path: parameters moved with the last
   // schedule variable, from start to end
   void set_path(const std::vector<std::string> &names, const Parameters &start, const Parameters &end, bool geometric = false)
@@ -152,6 +156,8 @@ public:
     this->resampling_scheme = scheme_in;
     this->resampling_scheme_given = given;
   }
+  // (UM-8.6) record or follow the conditional run's ancestor draws (not owned; NULL: none)
+  void set_coupled_draws(CoupledCategoricalDraws* draws_in) { this->coupled_draws = draws_in; }
   ResamplingScheme get_resampling_scheme() const { return this->resampling_scheme; }
   bool is_resampling_scheme_given() const { return this->resampling_scheme_given; }
   bool is_conditional() const { return !this->reference.empty(); }
@@ -467,6 +473,9 @@ protected:
   void conditional_resample(Particles &generation, size_t g);
   bool ancestor_sampling = false;
   ResamplingScheme resampling_scheme = ResamplingScheme::stratified;
+  // (unbiased MCMC, unbiased-mcmc.md UM-8.6) a coupled conditional run's
+  // record of its categorical draws (not owned; NULL for every other run)
+  CoupledCategoricalDraws* coupled_draws = NULL;
   bool resampling_scheme_given = false;
   ResamplingScheme conditional_scheme() const;
 
@@ -499,6 +508,7 @@ protected:
   arma::colvec log_probabilities_of_initial_values;
   bool initial_particles_once = false;      // (U4: set_initial_particles, for the next run only)
   bool initial_from_first_target = false;
+  std::map<size_t, arma::mat> initial_terms; // (RL2)
   // (CS2b-4) the current run's first generation was given (set_initial_particles),
   // and from the first target: install_reference then evaluates particle 0 as
   // finish_initial_particles evaluated the given points, not by the proposal

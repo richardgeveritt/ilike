@@ -44,6 +44,41 @@ class Index;
 // (log v, v), (log v, 1/v) or (log v, log(1 - v)): evaluated at three values
 // inside the support, it gives a and b, hence the gamma, inverse gamma or
 // beta conditional, drawn and accepted in the same way.
+// (unbiased MCMC, unbiased-mcmc.md UM-8.5) the draws of one element scan of
+// chain X, recorded, for chain Y's scan to follow: at each element Y completes
+// the maximal coupling of its own law with X's from X's draw (its second
+// half), and uses X's accept uniforms
+struct CoupledElementDraws
+{
+  // a law: the probabilities over the states, or a family and two parameters
+  enum Family : unsigned char { none, categorical, normal, gamma, invgamma, beta, uniform };
+  struct Record
+  {
+    Family family = none;
+    std::vector<double> probabilities;
+    size_t chosen = 0;
+    double first = 0.0;
+    double second = 0.0;
+    double value = 0.0;
+    std::vector<double> uniforms;
+  };
+  bool following = false;
+  std::vector<Record> records;
+  size_t position = 0;
+  // X: a new record; Y: X's record for the same element
+  Record& next()
+  {
+    if (!this->following)
+    {
+      this->records.emplace_back();
+      return this->records.back();
+    }
+    if (this->position >= this->records.size())
+      Rcpp::stop("unbiased MCMC: the two chains' scans visited different elements.");
+    return this->records[this->position++];
+  }
+};
+
 class InPlaceElementScanMCMC : public DeterministicScanMCMC
 {
 public:
@@ -88,6 +123,15 @@ public:
   // move or a draw from its full conditional) is reversible
   void move_in_place_reversed(RandomNumberGenerator &rng, Particle &particle) const;
   bool reversible_parts(std::string &why) const { return true; }
+  // (unbiased MCMC, unbiased-mcmc.md UM-8.5) X's scan recording its draws,
+  // then Y's following them (maximal couplings of each element's draws)
+  bool can_couple(std::string &why) const;
+  bool can_meet() const { return true; }
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
   // (BA-1) its accept tests use the scan's rule (set with its element moves');
   // not portkey, whose decision is the Bernoulli factory's
   bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
@@ -128,7 +172,8 @@ protected:
   // each element's kernel adapts after its update
   bool scan_in_place(RandomNumberGenerator &rng,
                      Particle &particle,
-                     bool adapt = false) const;
+                     bool adapt = false,
+                     CoupledElementDraws* coupled = NULL) const;
   // element e's kernel (NULL for gibbs scans), and its current step
   ElementRandomWalkProposalKernel* element_kernel(size_t e) const;
   double step_scale(size_t e) const;

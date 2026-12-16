@@ -82,6 +82,10 @@ typedef double (*PlateGroupPtr)(const Parameters &parameters,
 
 class PlateLikelihoodEstimatorOutput;
 
+// a permutation of 0, ..., n - 1 from a seed, the same on every platform: data
+// tempering's random order (plates; scoring rules, GB11)
+std::vector<size_t> tempering_permutation(size_t n, size_t seed);
+
 class PlateLikelihoodEstimator : public ExactLikelihoodEstimator
 {
 public:
@@ -156,7 +160,7 @@ public:
   void kernel_summary(const Parameters &parameters, double *values) const { this->summary_function(parameters, *this->data, values); }
   double kernel_from_summary(const double *values, const Parameters &parameters) const
   {
-    return this->from_summary_function(values, parameters, *this->data);
+    return this->scale*this->from_summary_function(values, parameters, *this->data);
   }
   bool supports_flat_generations() const { return this->smcfixed_flag || this->has_kernel_summary(); }
   // (dev/efficiency.md W5, F2) an output is put back from the kernel's two
@@ -172,9 +176,12 @@ public:
   {
     if (this->maximum_function == NULL)
       return arma::datum::inf;
-    return this->maximum_function(parameters, *this->data);
+    return this->scale*this->maximum_function(parameters, *this->data);
   }
   void set_gradients(PlateGradientsPtr gradients_in) { this->gradients_function = gradients_in; }
+  // (GB9) the learning rate w > 0 of rate y = w
+  void set_scale(double scale_in) { this->scale = scale_in; }
+  double get_scale() const { return this->scale; }
   // (C391) a grouped plate (the structure then also lists the items, what
   // they read and the number of statistics)
   void set_grouped(PlateItemPtr item_in, PlateGroupPtr group_in);
@@ -186,6 +193,13 @@ public:
   // prior's plate's too (unlike rows_gradients, which minibatches use and
   // which a prior, always exact, does not have)
   void set_term_gradients(PlateRowsGradientsPtr term_gradients_in) { this->term_gradients_function = term_gradients_in; }
+  // (GB10, dev/algorithms/generalised-bayes.md GB-10) the gradients of each
+  // term t (in variable's shape, without the scale), for pro's log score;
+  // false if the plate has no generated gradients of chosen terms
+  bool term_gradients_at(const std::string &variable, const Parameters &parameters, std::vector<arma::mat> &gradients) const;
+  // (C960) the names of the generated functions it holds (for a test that
+  // a copy holds the same ones)
+  std::vector<std::string> functions_set() const;
   // (T1 stage b, dev/algorithms/conditional-smc.md) points entering a grouped
   // plate, for split–merge's conditional SMC: the parameter order_variable
   // lists elements of element_variable (1-based, as a vector's positions),
@@ -281,6 +295,10 @@ protected:
   size_t entering_count(const Parameters &parameters) const;
   std::vector<uint64_t> entering_keys(const Parameters &parameters) const;
   bool count_labellings = false;
+  // (GB9, dev/algorithms/generalised-bayes.md GB-9) a learning rate on a
+  // likelihood written with ~ (rate y = w): every value, gradient and second
+  // derivative of the generated functions is multiplied by it; 1 otherwise
+  double scale = 1.0;
   std::vector<uint32_t> label_terms; // (the labelled groups)
   // (T1 stage d) the term in the number of groups with a member: a term with
   // no label whose value the group function gives from (J, K), K the number

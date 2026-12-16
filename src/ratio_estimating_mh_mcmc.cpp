@@ -1,3 +1,4 @@
+#include <typeinfo>
 #include <cmath>
 #include "ratio_estimating_mh_mcmc.h"
 #include "zero_target.h"
@@ -326,3 +327,49 @@ Particle RatioEstimatingMHMCMC::subsample_move(RandomNumberGenerator &rng,
 }
 
 }
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.4)
+
+bool RatioEstimatingMHMCMC::can_couple(std::string &why) const
+{
+  if (typeid(*this) != typeid(RatioEstimatingMHMCMC))
+    return MCMC::can_couple(why);
+  if (this->ratio.changes_state())
+  {
+    why = "its step makes a new state (a latent variable, a jump or a choice among tries), which unbiased MCMC cannot couple yet";
+    return false;
+  }
+  if (this->adapts())
+  {
+    why = "the move adapts as the chain runs; the kernel of a coupled pair must stay the same";
+    return false;
+  }
+  return this->proposal->can_couple(this->coupling, why);
+}
+
+bool RatioEstimatingMHMCMC::can_meet() const
+{
+  const CouplingKind kind = this->proposal->resolved_coupling(this->coupling);
+  return (kind != CouplingKind::common) && (kind != CouplingKind::none);
+}
+
+void RatioEstimatingMHMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                                 Particle &x,
+                                                 Particle &y,
+                                                 Particle &scratch_x,
+                                                 Particle &scratch_y) const
+{
+  this->coupled_step(rng, x, y, scratch_x, scratch_y, this->proposal.get(), this->get_new_outputs_index(this->index.get()),
+                     [&](RandomNumberGenerator &stream, AcceptUniforms &uniforms, const Particle &current, Particle &proposed)
+                     {
+                       double acceptance_probability;
+                       return this->decide(stream, uniforms, current, proposed, acceptance_probability);
+                     },
+                     [&](Particle &proposed) { this->accept(proposed); });
+}
+
+}
+

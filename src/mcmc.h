@@ -8,6 +8,8 @@ using namespace Rcpp;
 #include "kernel.h"
 #include "particle.h"
 #include "distributions.h"
+#include "coupling.h"
+#include <functional>
 #include "acceptance_test.h"
 
 namespace ilike
@@ -21,7 +23,10 @@ class StochasticScanMCMC;
 class DeterministicScanMCMC;
 class Index;
 class StandardMCMCOutput;
+class AcceptUniforms;
+class ProposalKernel;
 class BernoulliFactory;
+class AcceptanceStages;
 
 class MCMC : public Kernel
 {
@@ -219,12 +224,91 @@ public:
   // same test as portkey's).
   void set_bernoulli_factory(const std::shared_ptr<const BernoulliFactory> &factory_in);
 
+  // (DA1, mcmc-kernels.md DA) stages of delayed acceptance before the move's
+  // own factors: the screens F_1, ..., F_{K-1} (0-based factor positions);
+  // the last stage is the move's index, whenever it is set. Stops, with the
+  // reason, for a move whose accept step cannot take them
+  // (takes_acceptance_stages). The screens' factors outside the move's index
+  // get new outputs in a proposed particle, as cut factors do.
+  void set_acceptance_screens(const std::vector<std::vector<size_t>> &screens_in);
+  bool has_acceptance_stages() const { return this->screens != NULL; }
+  virtual bool takes_acceptance_stages(std::string &why) const
+  {
+    why = "this move's accept step has no stages";
+    return false;
+  }
+  // (DA1) factors evaluated at the current state when a chain (a run of this
+  // move) starts: the surrogates that the moves' stages read, which are not
+  // part of the target, so no algorithm evaluates them otherwise
+  void set_chain_start_index(const std::vector<size_t> &factors);
+
+  // (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-2) How this move's proposals are
+  // coupled in a pair of chains (automatic by default: the kernel's own choice).
+  void set_coupling(const Coupling &coupling_in) { this->coupling = coupling_in; }
+  const Coupling& get_coupling() const { return this->coupling; }
+  // whether the move has a coupled step (why not, in why, if not), and whether
+  // that step can make two different chains equal (a common-random-number
+  // step alone brings them closer but cannot); a sweep needs every part to
+  // couple and one part to meet
+  virtual bool can_couple(std::string &why) const
+  {
+    why = "this kind of move cannot be coupled yet (unbiased MCMC couples metropolis, metropolis_hastings and independent_mh moves, "
+          "and sweeps of them)";
+    return false;
+  }
+  virtual bool can_meet() const { return false; }
+  // one coupled step of the chains x and y: each moves by this move's kernel,
+  // jointly (coupled proposals, common uniforms); scratch_x and scratch_y are
+  // the chains' scratch particles, as in move_in_place
+  virtual void coupled_move_in_place(RandomNumberGenerator &rng,
+                                     Particle &x,
+                                     Particle &y,
+                                     Particle &scratch_x,
+                                     Particle &scratch_y) const;
+  // (UM-1) a lagged pair: x alone for lag steps, then coupled steps of
+  // (X_t, Y_{t-lag}) until they meet, then x alone until time length. The
+  // outputs hold X_0, ..., X_{max(length, tau)} and Y_0, ..., Y_{tau - lag}
+  // (the starting states stored); returns the meeting time tau.
+  size_t run_coupled_pair(RandomNumberGenerator &rng,
+                          Particle &&x,
+                          Particle &&y,
+                          size_t length,
+                          size_t lag,
+                          MoveOutput** x_output,
+                          MoveOutput** y_output) const;
+
 protected:
 
   // (BA-1) the rule of the move's accept step
   AcceptanceTest acceptance;
   // (BA-2) its bernoulli_factory factors' coins (NULL: none)
   std::shared_ptr<const BernoulliFactory> factory;
+  // (DA1) its screens (NULL: none), and its stages: the screens and the
+  // move's index, remade with index_with_cut whenever the index changes
+  std::shared_ptr<const std::vector<std::vector<size_t>>> screens;
+  std::shared_ptr<const AcceptanceStages> stages;
+  // (DA1) the move's own index, for its stages (NULL for moves without them)
+  virtual const Index* index_for_stages() const { return NULL; }
+  // (DA1) evaluated at a chain's start (NULL: nothing)
+  std::shared_ptr<const Index> chain_start_index;
+  // (unbiased MCMC, UM-2) how its proposals are coupled in a pair of chains
+  Coupling coupling;
+  // (UM-8.4) the coupled step of the Metropolis-type moves: coupled proposals
+  // (each chain's built in its scratch), then X's decision and Y's, with
+  // common uniforms; decide(stream, uniforms, current, proposed) gives a
+  // chain's decision, its own random numbers (a ratio step's draws) from
+  // stream, one fresh stream per step for both chains; accept commits an
+  // accepted proposal before it is swapped in. With factors whose value is an
+  // estimate, both chains' estimates draw the same fresh random numbers.
+  void coupled_step(RandomNumberGenerator &rng,
+                    Particle &x,
+                    Particle &y,
+                    Particle &scratch_x,
+                    Particle &scratch_y,
+                    const ProposalKernel* proposal,
+                    const Index* new_outputs_index,
+                    const std::function<bool(RandomNumberGenerator&, AcceptUniforms&, const Particle&, Particle&)> &decide,
+                    const std::function<void(Particle&)> &accept) const;
 
   // Every thin-th iteration of a run is stored.
   size_t thin = 1;

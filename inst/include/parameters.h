@@ -1361,9 +1361,15 @@ inline Parameters pow(const Parameters &p, double power)
   return output;
 }
 
+// A function returning a new Parameters must give it matrices of its own:
+// a copy (the copy constructor, operator=, duplicate, merge) shares the
+// original's matrices, so writing into a copy's variables writes into the
+// original's. Build the result from an empty Parameters (as pow does) or from
+// a deep_copy(). (Until 2026-12-16 operator* wrote into a plain copy of p, so
+// that scale * p also scaled p itself.)
 inline Parameters operator*(double scale, const Parameters &p)
 {
-  Parameters output = p;
+  Parameters output = p.deep_copy();
   for (auto it = p.vector_begin(); it != p.vector_end(); ++it)
   {
     output[it->first] = scale * p[it->first];

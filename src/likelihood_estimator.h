@@ -171,6 +171,12 @@ public:
   size_t* get_seed_pointer() const { return this->seed; }
   
   Parameters algorithm_parameters;
+
+  // (DA1) a surrogate (surrogate s = ... in a model): a factor outside the
+  // target, used by moves' screens; its outputs are not written (they are not
+  // part of the target, and the first generation is written before any chain
+  // evaluates them)
+  bool not_written = false;
   
 protected:
   

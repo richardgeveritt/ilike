@@ -1,5 +1,6 @@
 #include <cmath>
 #include "in_place_element_scan_mcmc.h"
+#include "coupled_draws.h"
 #include "conjugate_fit.h"
 #include "zero_target.h"
 #include "accept_step.h"
@@ -265,9 +266,94 @@ void InPlaceElementScanMCMC::move_in_place(RandomNumberGenerator &rng,
   }
 }
 
+// (unbiased MCMC, UM-8.5) the second half of a maximal coupling of two
+// categorical distributions p (X's, which drew `drawn`) and q (Y's): Y keeps
+// X's index with probability min(1, q/p) there, else draws from the residual
+// q - min(p, q), normalised (JOA section 4.1, Algorithm 2)
+static size_t coupled_categorical(RandomNumberGenerator &rng, const std::vector<double> &p, size_t drawn,
+                                  const std::vector<double> &q)
+{
+  // (the shared coupling of coupled_draws.h)
+  return CoupledCategorical(arma::colvec(p), arma::colvec(q)).follow(rng, drawn);
+}
+
+// the normalised log density of a law of the families the scan draws from
+static double family_log_density(CoupledElementDraws::Family family, double first, double second, double v)
+{
+  switch (family)
+  {
+    case CoupledElementDraws::normal:
+      return -0.5*((v - first)/second)*((v - first)/second) - std::log(second);
+    case CoupledElementDraws::uniform:
+      return ((v >= first - second) && (v <= first + second)) ? -std::log(2.0*second) : -arma::datum::inf;
+    case CoupledElementDraws::gamma: // shape, rate
+      return (v > 0.0) ? first*std::log(second) - std::lgamma(first) + (first - 1.0)*std::log(v) - second*v : -arma::datum::inf;
+    case CoupledElementDraws::invgamma: // shape, scale
+      return (v > 0.0) ? first*std::log(second) - std::lgamma(first) - (first + 1.0)*std::log(v) - second/v : -arma::datum::inf;
+    case CoupledElementDraws::beta:
+      return ((v > 0.0) && (v < 1.0)) ? std::lgamma(first + second) - std::lgamma(first) - std::lgamma(second) +
+                                        (first - 1.0)*std::log(v) + (second - 1.0)*std::log(1.0 - v) : -arma::datum::inf;
+    default:
+      return -arma::datum::inf;
+  }
+}
+
+static double family_draw(RandomNumberGenerator &rng, CoupledElementDraws::Family family, double first, double second)
+{
+  switch (family)
+  {
+    case CoupledElementDraws::normal:
+      return rnorm(rng, first, second);
+    case CoupledElementDraws::uniform:
+      return runif(rng, first - second, first + second);
+    case CoupledElementDraws::gamma:
+      return rgamma(rng, first, second);
+    case CoupledElementDraws::invgamma:
+      return 1.0/rgamma(rng, first, second);
+    case CoupledElementDraws::beta:
+    {
+      const double g1 = rgamma(rng, first, 1.0), g2 = rgamma(rng, second, 1.0);
+      return g1/(g1 + g2);
+    }
+    default:
+      Rcpp::stop("unbiased MCMC: an element's law cannot be drawn from.");
+  }
+}
+
+// X: records its law and draw; Y: the second half of the maximal coupling of
+// its law (first, second) with X's (JOA section 4.1, Algorithm 2): X's value
+// with probability min(1, q/p) there, else a draw from q accepted where
+// U q(w) > p(w). Y's own draw (drawn) is used when X did not draw here.
+static double follow_or_record(RandomNumberGenerator &rng, CoupledElementDraws::Record &record, bool following,
+                               CoupledElementDraws::Family family, double first, double second, double drawn)
+{
+  if (!following)
+  {
+    record.family = family;
+    record.first = first;
+    record.second = second;
+    record.value = drawn;
+    return drawn;
+  }
+  if (record.family != family)
+    return drawn;
+  const double v = record.value;
+  if (std::log(runif(rng)) + family_log_density(family, record.first, record.second, v) <= family_log_density(family, first, second, v))
+    return v;
+  for (size_t attempts = 1; ; ++attempts)
+  {
+    const double w = family_draw(rng, family, first, second);
+    if (std::log(runif(rng)) + family_log_density(family, first, second, w) > family_log_density(family, record.first, record.second, w))
+      return w;
+    if ((attempts % 100000) == 0)
+      Rcpp::checkUserInterrupt();
+  }
+}
+
 bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
                                            Particle &particle,
-                                           bool adapt) const
+                                           bool adapt,
+                                           CoupledElementDraws* coupled) const
 {
   VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
   if ((factor_variables == NULL) || (particle.ensemble_factor_variables != NULL) || (this->index == NULL))
@@ -476,6 +562,9 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
                  std::to_string(x.n_cols) + " column(s).");
     double old_value = x(row, column);
     double denominator = particle.get_cached_likelihoods(move_index);
+    // (unbiased MCMC, UM-8.5) this element's record: X writes it, Y follows it
+    CoupledElementDraws::Record* record = (coupled != NULL) ? &coupled->next() : NULL;
+    const bool following = (coupled != NULL) && coupled->following;
 
     // the proposal, and the factors' new outputs, in the order of the moves
     // through proposed particles (so the same random numbers)
@@ -601,6 +690,20 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
           break;
         }
       }
+      if (record != NULL)
+      {
+        std::vector<double> probabilities(this->states.size());
+        for (size_t k = 0; k < this->states.size(); ++k)
+          probabilities[k] = std::exp(log_weights[k] - largest)/total;
+        if (!following)
+        {
+          record->family = CoupledElementDraws::categorical;
+          record->probabilities = probabilities;
+          record->chosen = chosen;
+        }
+        else if ((record->family == CoupledElementDraws::categorical) && (record->probabilities.size() == probabilities.size()))
+          chosen = coupled_categorical(rng, record->probabilities, record->chosen, probabilities);
+      }
       x(row, column) = this->states[chosen];
       set_new_outputs(new_outputs_index, true);
       for (LikelihoodEstimatorOutput* plate : changed_plates)
@@ -642,9 +745,11 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       double sd = std::sqrt(-1.0/(2.0*A));
       double mean = old_value - slope/(2.0*A);
       double proposed = rnorm(rng, mean, sd);
+      if (record != NULL)
+        proposed = follow_or_record(rng, *record, following, CoupledElementDraws::normal, mean, sd, proposed);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
-      AcceptUniforms uniforms(rng);
+      AcceptUniforms uniforms = (record != NULL) ? AcceptUniforms(rng, &record->uniforms) : AcceptUniforms(rng);
       double threshold = draw_threshold(this->acceptance, uniforms);
       for (auto &r : replaced)
         if (std::find(move_index->begin(), move_index->end(), r.first) != move_index->end())
@@ -739,9 +844,13 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         proposed = 1.0/rgamma(rng, first, second);
       else
         proposed = rgamma(rng, first, second);
+      if (record != NULL)
+        proposed = follow_or_record(rng, *record, following,
+                                    beta ? CoupledElementDraws::beta : (inverse ? CoupledElementDraws::invgamma : CoupledElementDraws::gamma),
+                                    first, second, proposed);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
-      AcceptUniforms uniforms(rng);
+      AcceptUniforms uniforms = (record != NULL) ? AcceptUniforms(rng, &record->uniforms) : AcceptUniforms(rng);
       double threshold = draw_threshold(this->acceptance, uniforms);
       for (auto &r : replaced)
         if (std::find(move_index->begin(), move_index->end(), r.first) != move_index->end())
@@ -789,9 +898,13 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
     double proposed = (this->step_kind == ElementStep::normal) ? rnorm(rng, old_value, scale)
                     : (this->step_kind == ElementStep::uniform) ? runif(rng, old_value - scale, old_value + scale)
                     : 1.0 - old_value;
+    if ((record != NULL) && (this->step_kind != ElementStep::flip))
+      proposed = follow_or_record(rng, *record, following,
+                                  (this->step_kind == ElementStep::normal) ? CoupledElementDraws::normal : CoupledElementDraws::uniform,
+                                  old_value, scale, proposed);
     x(row, column) = proposed;
     set_new_outputs(new_outputs_index, false);
-    AcceptUniforms uniforms(rng);
+    AcceptUniforms uniforms = (record != NULL) ? AcceptUniforms(rng, &record->uniforms) : AcceptUniforms(rng);
     const AcceptanceTest &test = this->acceptance;
     double threshold = draw_threshold(test, uniforms);
 
@@ -907,3 +1020,59 @@ void InPlaceElementScanMCMC::scan_moves(RandomNumberGenerator &rng, Particle &pa
 }
 
 }
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.5)
+
+bool InPlaceElementScanMCMC::can_couple(std::string &why) const
+{
+  if (typeid(*this) != typeid(InPlaceElementScanMCMC))
+    return MCMC::can_couple(why);
+  if (this->free_labels)
+  {
+    why = "gibbs moves with free labels cannot be coupled yet";
+    return false;
+  }
+  if (this->step_kind == ElementStep::locally_balanced)
+  {
+    why = "locally balanced moves cannot be coupled yet";
+    return false;
+  }
+  if (!this->active_indicator.empty())
+  {
+    why = "moves on elements limited by a model indicator cannot be coupled yet";
+    return false;
+  }
+  if (this->adapts())
+  {
+    why = "the moves on elements adapt as the chain runs; the kernel of a coupled pair must stay the same";
+    return false;
+  }
+  return true;
+}
+
+void InPlaceElementScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                                   Particle &x,
+                                                   Particle &y,
+                                                   Particle &scratch_x,
+                                                   Particle &scratch_y) const
+{
+  CoupledElementDraws draws;
+  if (this->scan_in_place(rng, x, false, &draws))
+  {
+    draws.following = true;
+    if (!this->scan_in_place(rng, y, false, &draws))
+      Rcpp::stop("unbiased MCMC: the moves on elements ran in place for one chain of a pair but not the other.");
+    return;
+  }
+  // the in-place path does not apply: a random-walk scan's element moves,
+  // each coupled (no gibbs scan has them)
+  if (this->is_gibbs())
+    Rcpp::stop("unbiased MCMC: gibbs moves on elements need factors that can be changed in place.");
+  DeterministicScanMCMC::coupled_move_in_place(rng, x, y, scratch_x, scratch_y);
+}
+
+}
+

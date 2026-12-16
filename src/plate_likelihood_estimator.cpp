@@ -71,6 +71,7 @@ void PlateLikelihoodEstimator::make_copy(const PlateLikelihoodEstimator &another
 {
   this->structure = another.structure;
   this->term_function = another.term_function;
+  this->scale = another.scale;
   this->gradient_function = another.gradient_function;
   this->hessian_function = another.hessian_function;
   this->gradients_function = another.gradients_function;
@@ -112,6 +113,34 @@ void PlateLikelihoodEstimator::make_copy(const PlateLikelihoodEstimator &another
   this->count_labellings = another.count_labellings;
   this->label_terms = another.label_terms;
   this->count_term = another.count_term;
+  // (C960) these were not copied, so a duplicated plate (a parallel group's
+  // copy of the factors) lost its minibatch and per-term gradients, its
+  // maximum (a particle filter's early stopping) and an ABC kernel's summary
+  this->rows_gradients_function = another.rows_gradients_function;
+  this->term_gradients_function = another.term_gradients_function;
+  this->maximum_function = another.maximum_function;
+  this->summary_function = another.summary_function;
+  this->from_summary_function = another.from_summary_function;
+}
+
+std::vector<std::string> PlateLikelihoodEstimator::functions_set() const
+{
+  std::vector<std::string> names;
+  auto add = [&](bool set, const char *name) { if (set) names.push_back(name); };
+  add(this->structure != NULL, "structure");
+  add(this->term_function != NULL, "term");
+  add(this->gradient_function != NULL, "gradient");
+  add(this->hessian_function != NULL, "hessian");
+  add(this->gradients_function != NULL, "gradients");
+  add(this->value_gradients_function != NULL, "value_gradients");
+  add(this->rows_gradients_function != NULL, "rows_gradients");
+  add(this->term_gradients_function != NULL, "term_gradients");
+  add(this->item_function != NULL, "item");
+  add(this->group_function != NULL, "group");
+  add(this->maximum_function != NULL, "maximum");
+  add(this->summary_function != NULL, "summary");
+  add(this->from_summary_function != NULL, "from_summary");
+  return names;
 }
 
 void PlateLikelihoodEstimator::set_entering(const std::string &element_variable_in, const std::string &order_variable_in,
@@ -195,7 +224,7 @@ void PlateLikelihoodEstimator::item(const Parameters &parameters, size_t i, doub
 
 double PlateLikelihoodEstimator::group(const Parameters &parameters, size_t t, const double *statistics) const
 {
-  return this->group_function(parameters, this->plate_data(), this->terms, t, statistics);
+  return this->scale*this->group_function(parameters, this->plate_data(), this->terms, t, statistics);
 }
 
 int64_t PlateLikelihoodEstimator::term_of_label(double label) const
@@ -230,9 +259,28 @@ const Data &PlateLikelihoodEstimator::plate_data() const
   return (this->current_plate_data != NULL) ? *this->current_plate_data : no_data;
 }
 
+bool PlateLikelihoodEstimator::term_gradients_at(const std::string &variable, const Parameters &parameters,
+                                                 std::vector<arma::mat> &gradients) const
+{
+  PlateRowsGradientsPtr f = (this->term_gradients_function != NULL) ? this->term_gradients_function : this->rows_gradients_function;
+  if (f == NULL)
+    return false;
+  const std::vector<std::string> variables(1, variable);
+  gradients.clear();
+  gradients.reserve(this->terms.n_rows);
+  std::vector<arma::mat> one;
+  for (arma::uword t = 0; t < this->terms.n_rows; ++t)
+  {
+    one.clear();
+    f(variables, one, parameters, this->plate_data(), this->terms, arma::uvec({t}));
+    gradients.push_back(one[0]);
+  }
+  return true;
+}
+
 double PlateLikelihoodEstimator::term(const Parameters &parameters, size_t t) const
 {
-  return this->term_function(parameters, this->plate_data(), this->terms, t);
+  return this->scale*this->term_function(parameters, this->plate_data(), this->terms, t);
 }
 
 void PlateLikelihoodEstimator::set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in, size_t seed_in)
@@ -314,7 +362,7 @@ void PlateLikelihoodEstimator::tempering_point(const Parameters &parameters, siz
 
 // a permutation of 0, ..., n - 1 from a seed (Fisher-Yates with splitmix64,
 // so that the order is the same on every platform)
-static std::vector<size_t> tempering_permutation(size_t n, size_t seed)
+std::vector<size_t> tempering_permutation(size_t n, size_t seed)
 {
   std::vector<size_t> order(n);
   for (size_t i = 0; i < n; ++i)

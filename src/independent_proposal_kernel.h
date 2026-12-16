@@ -46,6 +46,10 @@ public:
 
   virtual Parameters independent_simulate(RandomNumberGenerator &rng) const=0;
 
+  // (unbiased MCMC, unbiased-mcmc.md UM-2) the law of an independent proposal does not
+  // depend on the chain, so one draw for both chains is its maximal coupling
+  CouplingKind natural_coupling() const { return CouplingKind::common_draw; }
+
   // A draw for a move from the point `shapes` (C205): the kernels whose
   // parameters are scalars draw one value per element of their block there
   // (a vector variable, or a list); by default, independent_simulate.

@@ -67,6 +67,10 @@ public:
   
   bool can_be_evaluated() const;
   
+  // (unbiased MCMC, unbiased-mcmc.md UM-2) by exact class: a subclass does not inherit it
+  
+  CouplingKind natural_coupling() const { return (typeid(*this) == typeid(MirrorProposalKernel)) ? CouplingKind::maximal : CouplingKind::none; }
+  
   void set_data(Data* data_in);
   
   // Mh has its own parameters.

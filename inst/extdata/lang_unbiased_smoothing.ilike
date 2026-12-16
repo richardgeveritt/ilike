@@ -1,0 +1,26 @@
+// Unbiased MCMC for a state-space model: particle Gibbs with coupled conditional particle filters. The latent path
+// x of the linear-Gaussian model in lang_algorithmic_inner.ilike (x_1 ~ N(0, 1), x_t = a x_(t-1) + N(0, 0.5),
+// y_t ~ N(x_t, 1)) is moved by conditional SMC with backward sampling, and a by a random walk. In each pair the two
+// chains' particle filters use the same random numbers, and their ancestors, final particle and backward draws come
+// from maximal couplings, so the chains meet. Coupling needs multinomial resampling. Run
+//   unbiased_MCMC(recipe, results_name = "s")
+//   output = load_unbiased_mcmc_output("s")
+//   unbiased_estimate(output, "a"); unbiased_estimate(output, "x", 3)   # posterior means of a and of x_3
+
+import "lang_algorithmic_inner.ilike" as inner
+
+data {
+  y = [0.5, 1.0, 0.2, -0.3, 0.8]
+}
+
+model {
+  a ~ unif(0, 1)
+  factor latent = ssm(inner, path = x)
+}
+
+algorithm unbiased {
+  move ma = metropolis(norm_rw(a, 0.2))
+  move mx = conditional_smc(x, particles = 10, path = backward, resampling_scheme = multinomial)
+  estimator = unbiased(burn_in = 20, length = 200, lag = 20)
+  pairs = 100
+}

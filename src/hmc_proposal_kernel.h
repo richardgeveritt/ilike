@@ -69,6 +69,10 @@ public:
   void set_index(Index* index_in);
   void set_index_if_null(Index* index_in);
   bool can_be_evaluated() const;
+  // (unbiased MCMC, unbiased-mcmc.md UM-8.3) a common momentum (Heng & Jacob 2019,
+  // Algorithm 1): common random numbers; by exact class (not the Gibbs blocks
+  // built on this one)
+  CouplingKind natural_coupling() const { return (typeid(*this) == typeid(HMCProposalKernel)) ? CouplingKind::common : CouplingKind::none; }
   void set_data(Data* data_in);
 
   GaussianProposalInfo* get_gaussian_proposal_info(const std::string &variable);

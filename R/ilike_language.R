@@ -312,6 +312,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   # (IF1 (d), (e)) the declared parameters and the constants' types, checked at run time
   recipe$declarations = lowered$declarations
   recipe$factor_names = lowered$factor_names # (GB2) the factors' names by number
+  recipe$fixed_sizes = lowered$fixed_sizes # (S2-a) the data whose size the model fixes when compiling
   recipe$constant_types = lowered$constant_types
   recipe$language = "ilike"
   recipe$uses_r_functions = isTRUE(lowered$uses_foreign)

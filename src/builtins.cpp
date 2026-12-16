@@ -60,6 +60,7 @@
 #include "iterations_mcmc_termination.h"
 #include "ess_smc_criterion.h"
 #include "cess_smc_criterion.h"
+#include "khat_smc_criterion.h"
 #include "positive_smc_criterion.h"
 #include "stable_smc_termination.h"
 #include "always_smc_termination.h"
@@ -1994,6 +1995,23 @@ static std::vector<Builtin> make_registry()
     table.push_back(b);
   }
   {
+    // (dev/algorithms/smc.md P7, stage 2) the Pareto k-hat of the weights
+    Builtin b;
+    b.name = "khat";
+    b.description = "Pareto k-hat: the shape of a generalised Pareto distribution fitted to the largest weights. "
+                    "Resample when it exceeds the threshold (adaptive_resampling), or choose the next target so "
+                    "that it is the threshold (adaptive_target). Weights with k-hat above 0.7 give unreliable "
+                    "estimates (Vehtari et al. 2024)";
+    b.arguments = {optional("threshold", T::Real, RecipeValue(0.7), "the largest k-hat allowed")};
+    b.roles = {R::AdaptiveResampling, R::AdaptiveTarget};
+    b.smc_criterion = [](const BuiltinArguments &a, size_t number_of_particles) -> SMCCriterion* {
+      if (number_of_particles < 25)
+        Rcpp::stop("khat(...) needs at least 25 particles: k-hat is fitted to the largest fifth of the weights, "
+                   "and needs at least 5 of them (" + std::to_string(number_of_particles) + " particles given).");
+      return new KhatSMCCriterion(a.real("threshold")); };
+    table.push_back(b);
+  }
+  {
     Builtin b;
     b.name = "positive";
     b.description = "no adaptation: the next target is the next value of the schedule (the default when none is given)";
@@ -2197,6 +2215,30 @@ static std::vector<Builtin> make_registry()
     b.description = "synthetic likelihood";
     b.arguments = {points(), optional("unbiased", T::Logical, RecipeValue(false), "use the unbiased estimator"),
                    store(), parallel(), grain(100000)};
+    table.push_back(b);
+
+    // (GB7, dev/algorithms/generalised-bayes.md GB-8) ABC on a discrepancy
+    // between whole data sets (built in recipe_factors.cpp)
+    auto lags = [] { return optional("lags", T::Vector,
+                                     "a delay embedding: row t of the data becomes (x_t, x_{t - l} for each lag l), e.g. [0, 1, 2]"); };
+    auto abc_kernel = [] { return optional("kernel", T::String, RecipeValue(std::string("uniform")),
+                                           "the kernel of the discrepancy: uniform (D <= epsilon) or gaussian"); };
+    b.name = "wasserstein_abc";
+    b.description = "ABC with the Wasserstein distance between the simulated and observed data sets (their rows as points)";
+    b.arguments = {points(), tolerance_variable(), required("tolerance", T::Real, "the tolerance (if not adaptive)"),
+                   optional("p", T::Real, RecipeValue(1.0), "the order of the Wasserstein distance").at_least(1.0),
+                   optional("method", T::String, RecipeValue(std::string("exact")),
+                            "exact (the optimal assignment), sort (one dimension), hilbert (along a Hilbert curve) or swapping (hilbert improved by swaps)"),
+                   lags(),
+                   optional("curve", T::Real, "curve matching: lambda, adding lambda |t - s| to the cost between rows t and s").at_least(0.0),
+                   abc_kernel(), store(), parallel(), grain(100000)};
+    table.push_back(b);
+
+    b.name = "mmd_abc";
+    b.description = "ABC with the maximum mean discrepancy (Gaussian kernel) between the simulated and observed data sets";
+    b.arguments = {points(), tolerance_variable(), required("tolerance", T::Real, "the tolerance (if not adaptive)"),
+                   optional("bandwidth", T::Real, "the Gaussian kernel's bandwidth (default: the median distance between observations)").at_least(0.0),
+                   lags(), abc_kernel(), store(), parallel(), grain(100000)};
     table.push_back(b);
 
     // (GB1, dev/algorithms/generalised-bayes.md) scoring rules: the factor is

@@ -1,0 +1,15 @@
+// Delayed acceptance: a particle filter with 500 particles gives the likelihood;
+// a cheap surrogate (the same filter with 50 particles) screens each proposal
+// first, so the expensive filter runs only for proposals that pass the screen.
+// The chain still targets the exact posterior.
+import "lang_algorithmic_inner.ilike" as inner
+data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }
+model {
+  a ~ unif(0, 1)
+  factor filt = pf(inner)                          // particles = 500, from inner's algorithm section
+  surrogate cheap = pf(inner, particles = 50)      // not part of the target: used only by screen = [...]
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(a, 0.3), screen = [cheap])
+  termination = iterations(2000)
+}

@@ -68,9 +68,21 @@ public:
   bool adapts() const;
   // (U5a) a Metropolis move is reversible
   bool reversible_parts(std::string &why) const { return true; }
+  // (unbiased MCMC, unbiased-mcmc.md UM-2) the coupled step: coupled proposals,
+  // then each chain decides with the shared accept step and common uniforms
+  bool can_couple(std::string &why) const;
+  bool can_meet() const;
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
   // (BA-1) its accept steps use the move's rule; (BA-2) portkey and coins
   // only in a Metropolis move itself (not the ratio-estimating moves built on it)
   bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
+  // (DA1) stages of delayed acceptance: in a Metropolis move itself (not the
+  // ratio-estimating moves built on it, whose step's term is not a factor)
+  bool takes_acceptance_stages(std::string &why) const;
 
   // (BA-2) with bernoulli_factory factors or portkey: factory_loops, the
   // loops of the Bernoulli factory in each decision; none otherwise
@@ -98,6 +110,10 @@ public:
   SymmetricProposalKernel* get_symmetric_proposal() const { return this->proposal.get(); }
   
 protected:
+
+  // (DA1) the move's own index is the last stage
+  const Index* index_for_stages() const { return this->index.get(); }
+
 
   double log_ratio(double numerator,
                    double denominator,

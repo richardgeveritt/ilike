@@ -131,3 +131,13 @@ test_that("the version step: older files drop subsample = m and control_variate(
   expect_equal(ilike:::convert_ilike_version_lines(up, "0.0.123.0", "0.0.122.0"), up)
   expect_error(ilike:::convert_ilike_version_lines(old, "0.0.123.0", "0.0.122.0"), "no earlier form")
 })
+
+# (GB13) pro(…) without rate = means rate = copies from 0.0.144.0; older files get rate = 1
+test_that("the version step: older pro(…) factors without a rate get rate = 1", {
+  old = c("model {", "  mu ~ norm(0, 2)", "  for (i in 1:n) y[i] ~ norm(mu, 1)", "  factor f = pro(y, copies = 4) // pro(y, copies = 2)",
+          "  factor g = pro(y, copies = 2, rate = 3)", "}")
+  up = ilike:::convert_ilike_version_lines(old, "0.0.143.0", "0.0.144.0")
+  expect_equal(up, c(old[1:3], "  factor f = pro(y, copies = 4, rate = 1) // pro(y, copies = 2)", old[5:6]))
+  expect_equal(ilike:::convert_ilike_version_lines(up, "0.0.144.0", "0.0.143.0"), up)
+  expect_error(ilike:::convert_ilike_version_lines(old, "0.0.144.0", "0.0.143.0"), "no earlier form")
+})

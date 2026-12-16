@@ -42,6 +42,11 @@ void check_estimate_kind(LikelihoodEstimator* outer, const std::string &named)
   if ((normaliser != NULL) && normaliser->tempered())
     Rcpp::stop(named + "is an estimated normalising constant under data tempering, whose replicates are drawn as they enter "
                "the target; not available with this move yet.");
+  // (GB6) and a scoring rule's correlated block-Poisson estimate
+  const DensityLikelihoodEstimator* debiased = dynamic_cast<const DensityLikelihoodEstimator*>(estimator);
+  if ((debiased != NULL) && debiased->carries_seeds())
+    Rcpp::stop(named + "is a correlated block-Poisson estimate of a scoring rule, which carries its blocks' seeds between "
+               "iterations; not available with this move yet (block_poisson(…, correlated = false) is).");
   if ((normaliser != NULL) && normaliser->carries_seeds())
     Rcpp::stop(named + "is a correlated block-Poisson estimate, which carries its blocks' seeds between iterations; not available "
                "with this move yet (block_poisson(…, correlated = false) is).");

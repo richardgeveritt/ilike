@@ -98,7 +98,20 @@ void apply_data_override(const RecipeValue &model, Data &data) {
       stop("data_override: every element is named after a data variable.");
     if (!override[k].is_numeric())
       stop("data_override: " + names[k] + " is not numeric.");
-    data[names[k]] = override[k].as_matrix();
+    arma::mat value = override[k].as_matrix();
+    // (S2-a) a size the model fixed when compiling cannot change
+    if (model.contains("fixed_sizes") && (data.find_vector(names[k]) != NULL)) {
+      const std::vector<std::string> fixed = model["fixed_sizes"].as_strings();
+      if (std::find(fixed.begin(), fixed.end(), names[k]) != fixed.end()) {
+        const arma::mat &now = data[names[k]];
+        if ((now.n_rows != value.n_rows) || (now.n_cols != value.n_cols))
+          stop("the data " + names[k] + " have " + std::to_string(now.n_rows) + " x " + std::to_string(now.n_cols) +
+               " elements, and the model fixes that size when compiling (length, nrow or ncol of " + names[k] +
+               " is used where it must be known then: a parameter's size, an expression, or a loop that also reads a parameter "
+               "by its index), so the new data must have the same size.");
+      }
+    }
+    data[names[k]] = value;
   }
 }
 
@@ -186,6 +199,44 @@ RecipeValue get_sl_parameter_info(const RecipeValue &model_parameters,
   BuiltinArguments a = bind_builtin(current_sbi, BuiltinRole::SBILikelihood, model_parameters);
   return RecipeValue::list({int(a.integer("number_of_points")), a.logical("unbiased"),
                             a.logical("store_output"), a.logical("parallel"),
+                            int(a.integer("grain_size"))});
+}
+
+// (GB7) wasserstein_abc, mmd_abc: {points, tolerance variable, tolerance,
+// gaussian kernel, store_output, parallel, grain_size} and the discrepancy
+RecipeValue get_discrepancy_abc_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi,
+                                     const std::string &sbi_name, DiscrepancySpec &spec) {
+  BuiltinArguments a = bind_builtin(current_sbi, BuiltinRole::SBILikelihood, model_parameters);
+  spec = DiscrepancySpec();
+  if (sbi_name == "wasserstein_abc") {
+    spec.kind = "wasserstein";
+    spec.p = a.real("p");
+    spec.method = a.string("method");
+    if ((spec.method != "exact") && (spec.method != "sort") && (spec.method != "hilbert") && (spec.method != "swapping"))
+      stop("wasserstein_abc(method = …): exact, sort, hilbert or swapping.");
+    if (a.has("curve"))
+      spec.curve = a.real("curve");
+  } else {
+    spec.kind = "mmd";
+    if (a.has("bandwidth")) {
+      spec.bandwidth = a.real("bandwidth");
+      if (!(spec.bandwidth > 0.0))
+        stop("mmd_abc: the bandwidth is positive.");
+    }
+  }
+  if (a.has("lags")) {
+    arma::colvec lags = a.vector("lags");
+    for (double l : lags) {
+      if (!(l >= 0.0) || (l != std::floor(l)))
+        stop(sbi_name + "(lags = …): the lags are whole numbers, 0 or more.");
+      spec.lags.push_back(unsigned(l));
+    }
+  }
+  std::string kernel = a.string("kernel");
+  if ((kernel != "uniform") && (kernel != "gaussian"))
+    stop(sbi_name + "(kernel = …): uniform or gaussian.");
+  return RecipeValue::list({int(a.integer("number_of_points")), a.variable("tolerance_variable"), a.real("tolerance"),
+                            kernel == "gaussian", a.logical("store_output"), a.logical("parallel"),
                             int(a.integer("grain_size"))});
 }
 

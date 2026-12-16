@@ -1,3 +1,6 @@
+#include "annealed_likelihood_estimator_output.h"
+#include "density_likelihood_estimator_output.h"
+#include "coupled_draws.h"
 #include "vector_factors.h"
 #include <cstdlib>
 #include "latent_candidates.h"
@@ -994,6 +997,24 @@ void SMC::finish_initial_particles(Particles &particles)
     }
     this->sequencer.set_last_value(next);
   }
+  // (RL2) a continuation's prequential terms of the old rows: the stored run's
+  for (const auto &item : this->initial_terms)
+  {
+    if (item.second.n_rows != particles.size())
+      Rcpp::stop("continue_SMC: the stored terms have " + std::to_string(item.second.n_rows) + " rows for " +
+                 std::to_string(particles.size()) + " particles.");
+    for (size_t i = 0; i < particles.size(); ++i)
+    {
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[i]->back().factor_variables.get());
+      LikelihoodEstimatorOutput* output = (variables != NULL) ? variables->get_output(item.first) : NULL;
+      if (AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output))
+        output = annealed->get_inner_output();
+      DensityLikelihoodEstimatorOutput* density = dynamic_cast<DensityLikelihoodEstimatorOutput*>(output);
+      if ((density == NULL) || !density->set_stored_terms(item.second.row(i)))
+        Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a prequential scoring rule, so it has no stored terms.");
+    }
+  }
+  this->initial_terms.clear();
   if (this->initial_from_first_target)
   {
     const Index* index = this->get_weighting_index();
@@ -1267,6 +1288,10 @@ void SMC::conditional_resample(Particles &generation, size_t g)
   // (C366) the run's scheme, conditional on particle 0 keeping ancestor 0
   // (resampling_scheme.cpp; multinomial draws exactly as before)
   conditional_resample_ancestors(this->conditional_scheme(), w / arma::accu(w), *this->rng, generation.ancestor_variables);
+  // (unbiased MCMC, UM-8.6) a coupled run: the ancestors of particles 1, ...,
+  // N - 1 recorded (chain X) or coupled maximally with X's (chain Y)
+  if (this->coupled_draws != NULL)
+    this->coupled_draws->couple("resample " + std::to_string(g), w / arma::accu(w), generation.ancestor_variables, 1);
   // (CS5) ancestor sampling: particle 0's ancestor drawn with probability
   // proportional to w_g^j p(x_{g+1}^ref | x_g^j) (Lindsten, Jordan & Schön
   // 2014), the reference's next state put in a copy of particle 0's variables
@@ -1283,6 +1308,10 @@ void SMC::conditional_resample(Particles &generation, size_t g)
       log_weights[j] = generation.normalised_log_weights[j] + this->log_backward_density(next, generation[j]->back());
     this->set_generation_context(g);
     generation.ancestor_variables[0] = LatentCandidates::draw_from(*this->rng, log_weights);
+    if (this->coupled_draws != NULL)
+      generation.ancestor_variables[0] = this->coupled_draws->couple_one("ancestor " + std::to_string(g),
+                                                                         probabilities_of_log_weights(arma::colvec(log_weights.t())),
+                                                                         generation.ancestor_variables[0]);
   }
 }
 

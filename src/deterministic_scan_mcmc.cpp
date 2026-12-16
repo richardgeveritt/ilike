@@ -1,3 +1,4 @@
+#include <typeinfo>
 #include "deterministic_scan_mcmc.h"
 #include "deterministic_scan_standard_mcmc_output.h"
 
@@ -386,6 +387,47 @@ bool DeterministicScanMCMC::reversible_parts(std::string &why) const
     if (!this->moves[*i]->reversible_parts(why))
       return false;
   return true;
+}
+
+}
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-2) a sweep is coupled
+// part by part, in order
+
+bool DeterministicScanMCMC::can_couple(std::string &why) const
+{
+  // by exact class: the scans built on this one (moves on elements, the
+  // symmetric scan) are not coupled yet
+  if (typeid(*this) != typeid(DeterministicScanMCMC))
+  {
+    why = "moves on elements (for (…) move …) cannot be coupled yet";
+    return false;
+  }
+  for (size_t i : this->order)
+    if (!this->moves[i]->can_couple(why))
+      return false;
+  return true;
+}
+
+bool DeterministicScanMCMC::can_meet() const
+{
+  for (size_t i : this->order)
+    if (this->moves[i]->can_meet())
+      return true;
+  return false;
+}
+
+void DeterministicScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                                  Particle &x,
+                                                  Particle &y,
+                                                  Particle &scratch_x,
+                                                  Particle &scratch_y) const
+{
+  for (size_t i : this->order)
+    this->moves[i]->coupled_move_in_place(rng, x, y, scratch_x, scratch_y);
 }
 
 }

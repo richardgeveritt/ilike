@@ -1,0 +1,33 @@
+// ABC on whole data sets, with no summaries: the coefficient phi of an AR(1)
+// series x[t] = phi x[t - 1] + noise, by the Wasserstein distance between
+// the simulated and observed series. The values alone (their marginal
+// distribution) say little about phi, so the rows compared are the pairs
+// (x[t], x[t - 1]) (lags = [0, 1], a delay embedding); method = swapping
+// approximates the optimal assignment quickly. mmd_abc(…) is used the same
+// way, with the maximum mean discrepancy.
+data { x = [0, 0.37, 0.893, 0.098, -1.087, 0.276, 0.565, 2.163, 1.297, 0.39,
+            1.122, -0.394, 0.282, 0.548, -0.297, 0.86, 1.611, 0.393, 0.722, 0.919] }
+model {
+  phi ~ unif(-1, 1)
+  factor sim = sbi(wasserstein_abc(number_of_points = 1, tolerance_variable = epsilon, tolerance = 0.3,
+                                   lags = [0, 1], method = swapping),
+                   simulate = cpp::simulate_x, data = x)
+}
+algorithm abc_smc {
+  move = metropolis(norm_rw(phi, 0.2), smc_adapt = gaussian(2.38))
+  termination = iterations(5)
+  sequence = parameter(epsilon, [Inf, 0.3])
+  target = ess(0.5)
+  particles = 1000
+}
+cpp {
+// an AR(1) series of the observed length, from 0
+Data simulate_x(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec x(20);
+  x[0] = 0.0;
+  for (arma::uword t = 1; t < 20; ++t)
+    x[t] = parameters["phi"][0] * x[t - 1] + rnorm(rng, 0.0, 1.0);
+  return Data("x", x);
+}
+}

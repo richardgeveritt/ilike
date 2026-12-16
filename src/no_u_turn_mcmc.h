@@ -59,6 +59,16 @@ public:
 
   Particle move(RandomNumberGenerator &rng,
                 const Particle &particle) const;
+  // (unbiased MCMC, unbiased-mcmc.md UM-8.3) a synchronous step: both chains'
+  // NUTS steps from one fresh stream; brings the chains closer, never makes
+  // them meet (a move that can meet must be in the cycle)
+  bool can_couple(std::string &why) const;
+  bool can_meet() const { return false; }
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
   void move_in_place(RandomNumberGenerator &rng,
                      Particle &particle) const;
   void move_in_place(RandomNumberGenerator &rng,

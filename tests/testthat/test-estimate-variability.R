@@ -10,10 +10,10 @@ test_that("estimate_variability: a synthetic likelihood's spread, repeatable, an
   expect_equal(a$sd, sd(a$log_estimates))
   w = exp(a$log_estimates - max(a$log_estimates))
   expect_equal(a$relative_variance, var(w) / mean(w)^2)
-  expect_equal(a$scale, log(1 + a$relative_variance) / log(1.5 + 1))
+  expect_equal(a$scale, max(log(1 + a$relative_variance), a$sd^2) / log(1.5 + 1))
   expect_identical(ilike::estimate_variability(m, parameters = list(theta = 1), replicates = 20, seed = 3), a)
   expect_equal(ilike::estimate_variability(m, parameters = list(theta = 1), replicates = 20, seed = 3, target = 3)$scale,
-               log(1 + a$relative_variance) / log(1 + 3))
+               max(log(1 + a$relative_variance), a$sd^2) / log(1 + 3))
   # the older rule: the standard deviation of the log estimate, target 1.2
   l = ilike::estimate_variability(m, parameters = list(theta = 1), replicates = 20, seed = 3, criterion = "log_sd")
   expect_equal(l$scale, (a$sd / 1.2)^2)
@@ -47,7 +47,7 @@ test_that("estimate_variability's scale brings a particle filter's relative vari
   small = ilike::estimate_variability(outer(8), parameters = list(a = 0.7), replicates = 200, seed = 1)
   expect_gt(small$scale, 1)
   bigger = ilike::estimate_variability(outer(ceiling(8 * small$scale)), parameters = list(a = 0.7), replicates = 200, seed = 1)
-  expect_gt(bigger$relative_variance, 0.75)
+  expect_gt(bigger$relative_variance, 0.5)
   expect_lt(bigger$relative_variance, 3)
   # the older rule brings the standard deviation of the log near its target
   by_sd = ilike::estimate_variability(outer(8), parameters = list(a = 0.7), replicates = 200, seed = 1, criterion = "log_sd")

@@ -1,6 +1,7 @@
 #ifndef LIKELIHOOD_MAKER
 #define LIKELIHOOD_MAKER
 
+#include "discrepancy.h"
 #include "scoring_rule_density_estimator.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
@@ -268,7 +269,25 @@ class IndependentProposalKernel; // (L6: the model simulator of an sbi likelihoo
                                                              size_t grain_size_in,
                                                              GeneratorJacobianPtr generator_jacobian_in = NULL,
                                                              size_t prequential_from_in = 0,
-                                                             size_t copies_in = 1);
+                                                             size_t copies_in = 1,
+                                                           const std::vector<std::string> &copy_variables_in = std::vector<std::string>());
+
+    // (GB7) ABC on a discrepancy between whole data sets (wasserstein_abc,
+    // mmd_abc): a fixed tolerance, or one an SMC sequence sets (adaptive)
+    ImportanceSampler *make_discrepancy_abc_likelihood(RandomNumberGenerator *rng_in,
+                                                       size_t *seed_in,
+                                                       Data *data_in,
+                                                       const DiscrepancySpec &spec_in,
+                                                       bool gaussian_in,
+                                                       const std::vector<std::string> &data_variables_in,
+                                                       const std::string &epsilon_variable_in,
+                                                       double epsilon_in,
+                                                       bool adaptive_in,
+                                                       IndependentProposalKernel *simulate_model_in,
+                                                       size_t number_of_abc_simulations_in,
+                                                       bool store_output_in,
+                                                       bool parallel_in,
+                                                       size_t grain_size_in);
 
     // ABC samplers
 

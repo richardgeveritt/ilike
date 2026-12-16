@@ -12,6 +12,7 @@ using namespace Rcpp;
 #include "distributions.h"
 #include "ilike_header.h"
 #include "proposal_target.h"
+#include "coupling.h"
 
 namespace ilike
 {
@@ -53,6 +54,19 @@ class ProposalKernel;
 // estimator's parameters (from), pointed at the copy's (to); other
 // pointers are left as they are
 void repoint_proposal_parameters(ProposalKernel* kernel, const Parameters* from, Parameters* to);
+
+// (unbiased MCMC, UM-8.4) the coupled proposals of one step of a pair of chains
+struct CoupledProposals
+{
+  Parameters x_star;
+  Parameters y_star;
+  // y's proposal is x's
+  bool same = false;
+  // common random numbers: each chain's proposal made by move_into from a
+  // stream seeded with seed
+  bool common = false;
+  size_t seed = 0;
+};
 
 class ProposalKernel : public Kernel
 {
@@ -302,7 +316,34 @@ public:
                                               const Parameters &old_parameters) const;
   
   virtual void set_data(Data* data_in)=0;
-  
+
+  // (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-2) Coupled proposals
+  // for a pair of chains. natural_coupling: how the kernel's proposals are
+  // coupled when the move asks for automatic (none: the kernel cannot be
+  // coupled; kernels say so by their exact class, so that a subclass with
+  // another simulate does not inherit a coupling that would be wrong for it).
+  virtual CouplingKind natural_coupling() const { return CouplingKind::none; }
+  // whether the coupling asked for can be made (why not, in why, if not), and
+  // the kind that will be made
+  bool can_couple(const Coupling &coupling, std::string &why) const;
+  CouplingKind resolved_coupling(const Coupling &coupling) const;
+  // (UM-8.4) proposals from x and from y, drawn jointly (each from this
+  // kernel's law from its own chain), in two parts: coupled_proposals draws
+  // them (for common random numbers, only the seed of the step's stream), and
+  // build_coupled builds one chain's proposal in its scratch particle as
+  // move_into does (second: y's). When they coincide, y's proposal is x's
+  // (the same values).
+  void coupled_proposals(RandomNumberGenerator &rng,
+                         const Particle &x,
+                         const Particle &y,
+                         const Coupling &coupling,
+                         CoupledProposals &proposals) const;
+  void build_coupled(const CoupledProposals &proposals,
+                     bool second,
+                     const Particle &from,
+                     const Index* new_outputs_index,
+                     Particle &scratch) const;
+
   // Mh has its own parameters.
   // Stochastic has some weights.
   // MH has sim prop and eval prop, take in params. Use current value in acceptance, Set current value if accepted.

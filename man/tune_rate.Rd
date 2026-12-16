@@ -36,7 +36,7 @@ tune_rate(
 
 \item{points}{(optional) The simulations per particle for \code{score = "factor"} (default 100).}
 
-\item{current_rate}{(optional) The rate the loss factor was compiled with (default 1).}
+\item{current_rate}{(optional) The rate the loss factor was compiled with (default 1; for a \code{pro(…)} factor, read from the recipe).}
 
 \item{repeats}{(optional) The number of runs (default 1).}
 
@@ -67,6 +67,6 @@ squared MMD between the predictive and the test observations); or \code{"log"}, 
 likelihood (a likelihood with \code{rate = w}, or the log score): minus the log predictive density of the test
 observations, \eqn{-\sum_i \log \sum_k W_k p(y_i \mid \theta_k)}, with \eqn{\log p(y_i \mid \theta)} the loss
 factor's value at one test observation divided by \code{current_rate} (so the factor's data must not have sizes
-compiled into the model: a function reading the data's length, not a loop to a constant). Each score is a Monte Carlo estimate: compare rates by more than its error (\code{repeats > 1} runs the
+compiled into the model: a function reading the data's length, not a loop to a constant; a likelihood written as statements must loop over its data's size, \code{for (i in 1:length(y))}, which is read at run time). For a \code{pro(…)} factor the predictive of each particle is the mixture over its copies, so \code{score = "factor"} with a \code{pro} scoring rule tunes the rate of a predictively oriented posterior. Each score is a Monte Carlo estimate: compare rates by more than its error (\code{repeats > 1} runs the
 whole tuning again with other seeds and reports the scores' standard deviation).
 }

@@ -70,6 +70,29 @@ BEGIN_RCPP
     return R_NilValue;
 END_RCPP
 }
+// do_unbiased_mcmc
+Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& initial_values, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, size_t number_of_pairs, size_t length, size_t lag, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
+RcppExport SEXP _ilike_do_unbiased_mcmc(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP initial_valuesSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP number_of_pairsSEXP, SEXP lengthSEXP, SEXP lagSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type initial_values(initial_valuesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_termination_method_R(mcmc_termination_method_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_weights_method_R(mcmc_weights_method_RSEXP);
+    Rcpp::traits::input_parameter< size_t >::type number_of_pairs(number_of_pairsSEXP);
+    Rcpp::traits::input_parameter< size_t >::type length(lengthSEXP);
+    Rcpp::traits::input_parameter< size_t >::type lag(lagSEXP);
+    Rcpp::traits::input_parameter< bool >::type parallel_in(parallel_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type grain_size_in(grain_size_inSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_unbiased_mcmc(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, parallel_in, grain_size_in, results_name_in, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
 // do_mcmc_with_fixed_params
 void do_mcmc_with_fixed_params(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& fixed_parameter_list, const Rcpp::List& initial_values, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, size_t number_of_chains, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
 RcppExport SEXP _ilike_do_mcmc_with_fixed_params(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP fixed_parameter_listSEXP, SEXP initial_valuesSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP number_of_chainsSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
@@ -493,6 +516,48 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_get_data
+Rcpp::List do_get_data(const Rcpp::List& model_R);
+RcppExport SEXP _ilike_do_get_data(SEXP model_RSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_get_data(model_R));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_plate_functions
+Rcpp::List do_plate_functions(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, int factor_in);
+RcppExport SEXP _ilike_do_plate_functions(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP factor_inSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_plate_functions(model_R, model_parameters_R, factor_in));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_discrepancy
+double do_discrepancy(const arma::mat& x, const arma::mat& y, const std::string& kind, double p, const std::string& method, const std::vector<int>& lags, double curve, double bandwidth);
+RcppExport SEXP _ilike_do_discrepancy(SEXP xSEXP, SEXP ySEXP, SEXP kindSEXP, SEXP pSEXP, SEXP methodSEXP, SEXP lagsSEXP, SEXP curveSEXP, SEXP bandwidthSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type x(xSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type kind(kindSEXP);
+    Rcpp::traits::input_parameter< double >::type p(pSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type method(methodSEXP);
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type lags(lagsSEXP);
+    Rcpp::traits::input_parameter< double >::type curve(curveSEXP);
+    Rcpp::traits::input_parameter< double >::type bandwidth(bandwidthSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_discrepancy(x, y, kind, p, method, lags, curve, bandwidth));
+    return rcpp_result_gen;
+END_RCPP
+}
 // do_evaluate_log_with_fixed_params
 double do_evaluate_log_with_fixed_params(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& fixed_parameter_list, const Rcpp::List& parameters_in, const IntegerVector& index_in, const std::string& results_name_in, size_t seed);
 RcppExport SEXP _ilike_do_evaluate_log_with_fixed_params(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP fixed_parameter_listSEXP, SEXP parameters_inSEXP, SEXP index_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
@@ -826,6 +891,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_importance_sampler", (DL_FUNC) &_ilike_do_importance_sampler, 8},
     {"_ilike_do_importance_sampler_with_fixed_params", (DL_FUNC) &_ilike_do_importance_sampler_with_fixed_params, 9},
     {"_ilike_do_mcmc", (DL_FUNC) &_ilike_do_mcmc, 11},
+    {"_ilike_do_unbiased_mcmc", (DL_FUNC) &_ilike_do_unbiased_mcmc, 13},
     {"_ilike_do_mcmc_with_fixed_params", (DL_FUNC) &_ilike_do_mcmc_with_fixed_params, 12},
     {"_ilike_do_smc_mcmc_move", (DL_FUNC) &_ilike_do_smc_mcmc_move, 15},
     {"_ilike_do_dc_smc", (DL_FUNC) &_ilike_do_dc_smc, 13},
@@ -848,6 +914,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_evaluate_log", (DL_FUNC) &_ilike_do_evaluate_log, 7},
     {"_ilike_do_predictive_score", (DL_FUNC) &_ilike_do_predictive_score, 8},
     {"_ilike_do_evaluate_terms", (DL_FUNC) &_ilike_do_evaluate_terms, 5},
+    {"_ilike_do_get_data", (DL_FUNC) &_ilike_do_get_data, 1},
+    {"_ilike_do_plate_functions", (DL_FUNC) &_ilike_do_plate_functions, 3},
+    {"_ilike_do_discrepancy", (DL_FUNC) &_ilike_do_discrepancy, 8},
     {"_ilike_do_evaluate_log_with_fixed_params", (DL_FUNC) &_ilike_do_evaluate_log_with_fixed_params, 8},
     {"_ilike_shared_point_weights_check", (DL_FUNC) &_ilike_shared_point_weights_check, 2},
     {"_ilike_copy_audit", (DL_FUNC) &_ilike_copy_audit, 6},

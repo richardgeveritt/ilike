@@ -1,3 +1,4 @@
+#include "plate_likelihood_estimator.h" // (tempering_permutation)
 #include "density_likelihood_estimator.h"
 #include "density_likelihood_estimator_output.h"
 #include "density_likelihood_estimator_worker.h"
@@ -6,6 +7,8 @@
 #include "sequential_density_likelihood_estimator_worker.h"
 #include "independent_proposal_kernel.h"
 #include "scoring_rule_density_estimator.h"
+#include "block_poisson.h"
+#include "density_estimator_output.h"
 #include "utils.h"
 
 namespace ilike
@@ -136,6 +139,15 @@ void DensityLikelihoodEstimator::make_copy(const DensityLikelihoodEstimator &ano
   this->number_of_points = another.number_of_points;
   
   this->variables = another.variables;
+  // (GB4) data tempering of a prequential rule (missing from the copy until GB6)
+  this->tempering_variable = another.tempering_variable;
+  this->tempering_anneal = another.tempering_anneal;
+  // (GB6) the block-Poisson estimate's settings
+  this->block_poisson = another.block_poisson;
+  this->block_poisson_blocks = another.block_poisson_blocks;
+  this->block_poisson_pilots = another.block_poisson_pilots;
+  this->block_poisson_mean = another.block_poisson_mean;
+  this->block_poisson_correlated = another.block_poisson_correlated;
 }
 
 // double DensityLikelihoodEstimator::estimate_log_likelihood(const List &inputs,
@@ -219,15 +231,27 @@ double DensityLikelihoodEstimator::predictive_loss(const std::vector<Parameters>
 bool DensityLikelihoodEstimator::gradient_available(const std::string &variable) const
 {
   const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
-  return (rule != NULL) && rule->has_gradient();
+  return (rule != NULL) && rule->has_gradient() && !this->block_poisson;
 }
 
-void DensityLikelihoodEstimator::set_data_tempering(const std::string &variable_in, bool anneal_in)
+void DensityLikelihoodEstimator::set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in, size_t seed_in)
 {
-  const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
-  if ((rule == NULL) || !rule->is_prequential())
-    Rcpp::stop("data tempering takes in the terms of a prequential scoring rule (sbi(…, forecast = …)), not those of "
-               "another simulation-based likelihood.");
+  ScoringRuleDensityEstimator* rule = dynamic_cast<ScoringRuleDensityEstimator*>(this->density_estimator.get());
+  if (rule == NULL)
+    Rcpp::stop("data tempering takes in the observations of a scoring rule (sbi(energy_score | kernel_score | mmd(…), …)), not "
+               "those of another simulation-based likelihood.");
+  if (this->block_poisson)
+    Rcpp::stop("data tempering of a debiased scoring rule (debias = block_poisson(…)) is not available.");
+  // (GB11) a rule that is not prequential takes in its observations in a
+  // random order (the same permutation as a plate's, from the seed) or as given
+  if (rule->is_prequential())
+  {
+    if (random_order_in)
+      Rcpp::stop("smc_sequence data tempering of a prequential scoring rule: its terms enter in time order "
+                 "(data(…, order = given)).");
+  }
+  else if (random_order_in)
+    rule->set_tempering_order(tempering_permutation(rule->number_of_terms(*this->data), seed_in));
   this->tempering_variable = variable_in;
   this->tempering_anneal = anneal_in;
   this->smcfixed_flag = false; // (the value changes along the sequence, from the same simulations)
@@ -256,6 +280,59 @@ void DensityLikelihoodEstimator::tempering_point(const Parameters &parameters, s
     if (k > long(terms))
       k = long(terms);
   }
+}
+
+void DensityLikelihoodEstimator::set_block_poisson(size_t blocks_in, double mean_in, size_t pilots_in, bool correlated_in)
+{
+  const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
+  if ((rule == NULL) || rule->is_prequential())
+    Rcpp::stop("debias = block_poisson(…) is for a scoring rule (energy_score, kernel_score or mmd) that is not prequential.");
+  if ((blocks_in < 1) || !(mean_in > 0.0) || (pilots_in < 1))
+    Rcpp::stop("debias = block_poisson(blocks, mean, pilots): blocks >= 1, mean > 0 and pilots >= 1.");
+  this->block_poisson = true;
+  this->block_poisson_blocks = blocks_in;
+  this->block_poisson_mean = mean_in;
+  this->block_poisson_pilots = pilots_in;
+  this->block_poisson_correlated = correlated_in;
+}
+
+double DensityLikelihoodEstimator::block_poisson_log_estimate(const Parameters &parameters, std::vector<uint64_t> &seeds,
+                                                              bool &refresh_one, double &sign) const
+{
+  const size_t L = this->block_poisson_blocks;
+  block_poisson_seeds(seeds, refresh_one, L + 1, *this->rng);
+  // one estimate of X = rate * loss, from number_of_points fresh simulations
+  auto estimate = [&](RandomNumberGenerator &generator) -> double {
+    std::vector<Parameters> points;
+    points.reserve(this->number_of_points);
+    this->proposal->independent_simulate_many(generator, parameters, this->number_of_points, points);
+    std::unique_ptr<DensityEstimatorOutput> fitted(this->density_estimator->initialise());
+    fitted->fit(points);
+    return -fitted->evaluate(*this->data);
+  };
+  // the lower point, from the pilots (their own seed)
+  RandomNumberGenerator pilot(*this->rng);
+  pilot.seed(seeds[L]);
+  arma::colvec pilots(this->block_poisson_pilots);
+  for (size_t r = 0; r < this->block_poisson_pilots; ++r)
+    pilots(r) = estimate(pilot);
+  if (!pilots.is_finite())
+  {
+    sign = 1.0;
+    return -arma::datum::inf;
+  }
+  const double lower = -arma::mean(pilots) - this->block_poisson_mean*double(L);
+  // the blocks' estimates
+  std::vector<std::vector<double>> x(L);
+  for (size_t l = 0; l < L; ++l)
+  {
+    RandomNumberGenerator block(*this->rng);
+    block.seed(seeds[l]);
+    int chi = rpois(block, this->block_poisson_mean);
+    for (int h = 0; h < chi; ++h)
+      x[l].push_back(estimate(block));
+  }
+  return block_poisson_log_abs(x, this->block_poisson_mean, lower, sign);
 }
 
 }

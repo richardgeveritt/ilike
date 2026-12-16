@@ -1,0 +1,20 @@
+// A predictively oriented (PrO) posterior with a vector parameter: a
+// straight-line regression, y[i] ~ N(b[1] + b[2] x[i], 1), for data from two
+// lines (slopes 1 and -1), which no single line fits. Each of the 3 copies
+// has its own (intercept, slope): b is then a matrix with one row per copy,
+// and the PrO posterior's sample is the rows pooled. The mean is a
+// deterministic node, computed for each copy. rate = 3 is the paper's
+// learning rate lambda_n = n (rate = copies * lambda_n / n).
+data { y = [-1.9, -1.1, -0.4, 0.1, 1.0, 2.1, 1.8, 1.2, 0.4, -0.2, -1.1, -1.9]
+       x = [-2, -1, 0, 1, 2, 3, -2, -1, 0, 1, 2, 3] }
+constants { int n = 12 }
+model {
+  for (k in 1:2) b[k] ~ norm(0, 3)
+  for (i in 1:n) m[i] <- b[1] + b[2] * x[i]
+  for (i in 1:n) y[i] ~ norm(m[i], 1)
+  factor f = pro(y, copies = 3, rate = 3)
+}
+algorithm mcmc {
+  move m = metropolis(mvnorm_rw(b, 0.05 * diag(6)))
+  termination = iterations(40000)
+}

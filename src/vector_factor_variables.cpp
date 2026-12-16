@@ -1081,6 +1081,15 @@ void VectorFactorVariables::write_compact_values_with_current(const std::string 
   this->write_compact(directory_name, index, values, true);
 }
 
+// (DA1) a surrogate's output is not written (LikelihoodEstimator::not_written)
+static bool not_written(const LikelihoodEstimatorOutput* output)
+{
+  if (output == NULL)
+    return false;
+  const LikelihoodEstimator* estimator = output->get_likelihood_estimator();
+  return (estimator != NULL) && estimator->not_written;
+}
+
 void VectorFactorVariables::write_compact(const std::string &directory_name,
                                           const std::string &index,
                                           const double *values,
@@ -1102,6 +1111,11 @@ void VectorFactorVariables::write_compact(const std::string &directory_name,
   for (size_t i=0; i<this->likelihood_estimator_outputs.size(); ++i)
   {
     LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[i].get();
+    if (not_written(output))
+    {
+      offset += output->compact_size();
+      continue;
+    }
     // (as write_to_file_with_current) a run that follows the caller is
     // written from the current state, which the caller has weighted since
     const SMC* algorithm = with_current ? dynamic_cast<const SMC*>(output->get_likelihood_estimator()) : NULL;
@@ -1120,6 +1134,8 @@ void VectorFactorVariables::write_to_file(const std::string &directory_name,
        i<this->likelihood_estimator_outputs.size();
        ++i)
   {
+    if (not_written(this->likelihood_estimator_outputs[i].get()))
+      continue;
     std::string factor_directory_name = directory_name + "/factor" + std::to_string(i+1);
     this->likelihood_estimator_outputs[i]->write_to_file(factor_directory_name,
                                                          index);
@@ -1141,6 +1157,8 @@ void VectorFactorVariables::write_to_file_with_current(const std::string &direct
   {
     std::string factor_directory_name = directory_name + "/factor" + std::to_string(i+1);
     LikelihoodEstimatorOutput* own = this->likelihood_estimator_outputs[i].get();
+    if (not_written(own))
+      continue;
     LikelihoodEstimatorOutput* written = own;
     if ((now != NULL) && (i < now->likelihood_estimator_outputs.size()) && (now->likelihood_estimator_outputs[i] != NULL))
     {

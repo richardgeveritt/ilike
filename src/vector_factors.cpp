@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "vector_factors.h"
 #include "series_data.h"
 #include "likelihood_estimator.h"
@@ -405,3 +406,29 @@ void VectorFactors::draw_missing(RandomNumberGenerator &rng, Parameters &paramet
 }
 
 }
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.4)
+bool VectorFactors::estimate_sources(std::vector<RandomNumberGenerator*> &generators,
+                                     std::vector<size_t*> &seeds,
+                                     size_t &number_of_factors) const
+{
+  number_of_factors = this->likelihood_estimators.size();
+  for (const auto &estimator : this->likelihood_estimators)
+  {
+    if (estimator == NULL)
+      continue;
+    RandomNumberGenerator* generator = estimator->get_rng_pointer();
+    size_t* seed = estimator->get_seed_pointer();
+    if ((generator != NULL) && (std::find(generators.begin(), generators.end(), generator) == generators.end()))
+      generators.push_back(generator);
+    if ((seed != NULL) && (std::find(seeds.begin(), seeds.end(), seed) == seeds.end()))
+      seeds.push_back(seed);
+  }
+  return true;
+}
+
+}
+

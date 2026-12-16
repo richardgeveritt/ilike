@@ -384,3 +384,22 @@ test_that("a parameter sequence kept through the points (W5, route F) gives the 
   z_wf = suppressMessages(ilike::SMC_with_MCMC(route_f_model(2000, 200, adaptive = TRUE), seed = 1))
   expect_lt(abs(z_wf - exact), 0.15)
 })
+
+# (C960) a copy of a plate (each parallel group's copy of the factors, when a
+# factor has an inner algorithm) keeps all its generated functions: before,
+# the minibatch and per-term gradients, the maximum and an ABC kernel's summary
+# were lost, so a parallel run fell back to exact gradients and lost early stopping
+test_that("a copy of a factor written as statements keeps every generated function", {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.3, 1.1, -0.4, 2.0]", "       z = 0.9 }", "model {", "  theta ~ norm(0, 1)",
+               "  for (i in 1:4) y[i] ~ norm(theta, 1)", "  z ~ abc_uniform(theta, 0.5)", "}"), f)
+  recipe = ilike::compile(f)
+  prepared = ilike:::prepare_recipe(recipe, NULL, list())
+  for (k in 2:3)
+  {
+    held = ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, k)
+    expect_identical(held$copy, held$original)
+  }
+  expect_true(all(c("rows_gradients", "term_gradients") %in% ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, 2)$original))
+  expect_true("summary" %in% ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, 3)$original)
+})

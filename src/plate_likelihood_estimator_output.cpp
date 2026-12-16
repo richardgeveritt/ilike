@@ -570,6 +570,14 @@ static void refuse_tempered_gradient(const PlateLikelihoodEstimator* p, const st
 // whole and term k at power r (tempering_point, as tempered_value), so its
 // gradient is the same weighted sum of the terms' gradients, from the
 // generated gradient of chosen terms (C532): rows 0..k-1, plus r times row k
+// (GB9) the plate's learning rate applied to gradients from its generated functions
+static void scale_gradients(std::vector<arma::mat> &gradients, double scale)
+{
+  if (scale != 1.0)
+    for (arma::mat &g : gradients)
+      g *= scale;
+}
+
 std::vector<arma::mat> PlateLikelihoodEstimatorOutput::tempered_gradients(const std::vector<std::string> &variables,
                                                                           const Parameters &x) const
 {
@@ -596,6 +604,7 @@ std::vector<arma::mat> PlateLikelihoodEstimatorOutput::tempered_gradients(const 
     else
       for (const std::string &variable : variables)
         gradients.push_back(p->gradient_function(variable, x, p->plate_data()));
+    scale_gradients(gradients, p->scale);
     return gradients;
   }
   if (k > 0)
@@ -610,6 +619,7 @@ std::vector<arma::mat> PlateLikelihoodEstimatorOutput::tempered_gradients(const 
     for (size_t i = 0; i < variables.size(); ++i)
       gradients[i] = gradients[i] + r*partial[i];
   }
+  scale_gradients(gradients, p->scale);
   return gradients;
 }
 
@@ -621,7 +631,7 @@ arma::mat PlateLikelihoodEstimatorOutput::get_gradient_of_log(const std::string 
   if (this->plate->gradient_function == NULL)
     Rcpp::stop("Gradients are not available for the factor " + this->plate->name +
                " (written as model statements), so gradient-based proposals cannot be used with it.");
-  return this->plate->gradient_function(variable, x, this->plate->plate_data());
+  return this->plate->scale*this->plate->gradient_function(variable, x, this->plate->plate_data());
 }
 
 // (C532, mcmc-kernels.md Q4 T2) the minibatch estimate: m of the n terms
@@ -669,12 +679,12 @@ arma::mat PlateLikelihoodEstimatorOutput::get_subsampled_gradient_of_log(const s
   std::vector<std::string> variables(1, variable);
   std::vector<arma::mat> gradients;
   this->plate->rows_gradients_function(variables, gradients, x, this->plate->plate_data(), this->plate->terms, rows);
-  arma::mat estimate = gradients[0]*(double(n)/double(m));
+  arma::mat estimate = gradients[0]*(this->plate->scale*double(n)/double(m));
   if (partial > 0.0)
   {
     std::vector<arma::mat> last;
     this->plate->rows_gradients_function(variables, last, x, this->plate->plate_data(), this->plate->terms, arma::uvec({arma::uword(n)}));
-    estimate = estimate + partial*last[0];
+    estimate = estimate + (this->plate->scale*partial)*last[0];
   }
   return estimate;
 }
@@ -722,7 +732,7 @@ arma::mat PlateLikelihoodEstimatorOutput::term_gradient(const std::string &varia
   std::vector<std::string> variables(1, variable);
   std::vector<arma::mat> gradients;
   p->term_gradients_function(variables, gradients, x, p->plate_data(), p->terms, arma::uvec({arma::uword(t)}));
-  return gradients[0];
+  return p->scale*gradients[0];
 }
 
 bool PlateLikelihoodEstimatorOutput::subsamples(size_t m) const
@@ -765,7 +775,7 @@ arma::mat PlateLikelihoodEstimatorOutput::get_control_variate_gradient_of_log(co
   std::vector<arma::mat> at_x, at_centre;
   this->plate->rows_gradients_function(variables, at_x, x, this->plate->plate_data(), this->plate->terms, rows);
   this->plate->rows_gradients_function(variables, at_centre, centre, this->plate->plate_data(), this->plate->terms, rows);
-  return full_at_centre + (at_x[0] - at_centre[0])*(double(n)/double(m));
+  return full_at_centre + (at_x[0] - at_centre[0])*(this->plate->scale*double(n)/double(m));
 }
 
 // (C503) the second derivatives generated from its terms
@@ -779,7 +789,7 @@ arma::mat PlateLikelihoodEstimatorOutput::get_second_gradient_of_log(const std::
     Rcpp::stop("Second derivatives are not available for the factor " + this->plate->name +
                " (written as model statements): they are generated for statements on numbers and elements, not for those through "
                "vectors or matrices (%*%, mvnorm and the other vector distributions, row or matrix nodes), tnorm or vonmises.");
-  return this->plate->hessian_function(variable1, variable2, x, this->plate->plate_data());
+  return this->plate->scale*this->plate->hessian_function(variable1, variable2, x, this->plate->plate_data());
 }
 
 // several variables in one pass over the terms (C204)
@@ -792,6 +802,7 @@ std::vector<arma::mat> PlateLikelihoodEstimatorOutput::get_gradients_of_log(cons
     return LikelihoodEstimatorOutput::get_gradients_of_log(variables, x);
   std::vector<arma::mat> gradients;
   this->plate->gradients_function(variables, gradients, x, this->plate->plate_data());
+  scale_gradients(gradients, this->plate->scale);
   return gradients;
 }
 
@@ -804,7 +815,8 @@ bool PlateLikelihoodEstimatorOutput::evaluate_with_gradients(const Parameters &p
   if ((this->plate->value_gradients_function == NULL) || this->plate->check || this->plate->tempered)
     return false;
   gradients.clear();
-  value = this->plate->value_gradients_function(variables, gradients, parameters, this->plate->plate_data());
+  value = this->plate->scale*this->plate->value_gradients_function(variables, gradients, parameters, this->plate->plate_data());
+  scale_gradients(gradients, this->plate->scale);
   this->undo.clear();
   this->undo_pending = false;
   this->terms_valid = false;

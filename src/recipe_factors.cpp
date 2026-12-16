@@ -163,6 +163,9 @@ LikelihoodEstimator *make_model_statement_estimator(
       plate["structure"].function_pointer<PlateStructurePtr>(),
       plate["term"].function_pointer<PlateTermPtr>(), variables,
       plate["name"].as_string(), check, smcfixed);
+  // (GB9) rate y = w on a likelihood written with ~
+  if (factor.contains("likelihood_scale"))
+    estimator->set_scale(factor["likelihood_scale"].as_double());
   // (C391) a grouped plate: a closed form over groups
   if (plate.contains("item"))
     estimator->set_grouped(plate["item"].function_pointer<PlateItemPtr>(),
@@ -282,7 +285,13 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       // (GB4) and a prequential scoring rule's terms
       const bool tempered_forecast = factor_plan.data_tempered && (factors[i]).is_list() &&
         factors[i].contains("forecast_simulate");
-      if (factor_plan.data_tempered && !tempered_filter && !tempered_normaliser && !tempered_forecast &&
+      // (GB11) and a scoring rule's observations (with or without pro's copies)
+      const bool tempered_rule = factor_plan.data_tempered && (factors[i]).is_list() && factors[i].contains("sbi_likelihood") &&
+        factors[i]["sbi_likelihood"].contains("type") &&
+        (iequals(factors[i]["sbi_likelihood"]["type"].as_string(), "energy_score") ||
+         iequals(factors[i]["sbi_likelihood"]["type"].as_string(), "kernel_score") ||
+         iequals(factors[i]["sbi_likelihood"]["type"].as_string(), "mmd"));
+      if (factor_plan.data_tempered && !tempered_filter && !tempered_normaliser && !tempered_forecast && !tempered_rule &&
           !((factors[i]).is_list() && factors[i].contains("evaluate_log_likelihood") &&
             factors[i].contains("plate")))
         stop("smc_sequence data tempering: factor " + std::to_string(i + 1) +
@@ -445,8 +454,6 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             // (GB5) pro(lik, copies = m, rate = w): the log score of the
             // mixture over the copies, from the plate's terms at each copy
             if (current_factor.contains("pro_copies")) {
-              if (factor_plan.data_tempered)
-                stop("pro(…): data tempering of a predictively oriented factor is not available.");
               new_likelihood_estimator = new ExactLikelihoodEstimator(
                   rng_in, seed_in, data_in,
                   new ProLogScoreFactor(static_cast<PlateLikelihoodEstimator *>(new_likelihood_estimator),
@@ -913,6 +920,26 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     make_model_simulator(), number_of_points, unbiased,
                     store_output, parallel, grain_size);
               }
+            } else if (iequals(type, "wasserstein_abc") || iequals(type, "mmd_abc")) {
+              // (GB7) ABC on a discrepancy between whole data sets
+              if (current_factor.contains("summary_statistics"))
+                stop(type + ": the discrepancy compares whole data sets, so it takes no summaries.");
+              DiscrepancySpec spec;
+              RecipeValue info = get_discrepancy_abc_info(model_parameters, current_sbi, type, spec);
+              size_t number_of_points = info[0];
+              std::string tolerance_variable = info[1];
+              double tolerance = info[2];
+              bool gaussian = info[3];
+              bool store_output = info[4];
+              bool parallel = info[5];
+              size_t grain_size = info[6];
+              bool adaptive = false;
+              for (auto k = sequencer_variables.begin(); k != sequencer_variables.end(); ++k)
+                if (*k == tolerance_variable)
+                  adaptive = true;
+              new_likelihood_estimator = make_discrepancy_abc_likelihood(
+                  rng_in, seed_in, data_in, spec, gaussian, data_variables_in, tolerance_variable, tolerance, adaptive,
+                  make_model_simulator(), number_of_points, store_output, parallel, grain_size);
             } else if (iequals(type, "energy_score") || iequals(type, "kernel_score") ||
                        iequals(type, "mmd")) {
               // (GB1) a scoring rule: the factor exp(-rate * loss)
@@ -946,22 +973,29 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     data_variables_in, make_model_simulator(),
                     std::make_shared<Transform>(summary_stats), number_of_points, kind,
                     beta, bandwidth, v_statistic, rate, store_output, parallel, grain_size, generator_jacobian,
-                    prequential_from, (pro_copies > 0) ? pro_copies : 1);
+                    prequential_from, (pro_copies > 0) ? pro_copies : 1,
+                    (pro_copies > 0) ? current_factor["pro_variables"].as_strings() : std::vector<std::string>());
               } else {
                 new_likelihood_estimator = make_scoring_rule_likelihood(
                     rng_in, seed_in, data_in, data_variables_in, make_model_simulator(),
                     std::shared_ptr<Transform>(), number_of_points, kind, beta, bandwidth,
                     v_statistic, rate, store_output, parallel, grain_size, generator_jacobian, prequential_from,
-                    (pro_copies > 0) ? pro_copies : 1);
+                    (pro_copies > 0) ? pro_copies : 1,
+                    (pro_copies > 0) ? current_factor["pro_variables"].as_strings() : std::vector<std::string>());
               }
-              // (GB4) data tempering takes in a prequential rule's terms in order
-              if (factor_plan.data_tempered) {
-                if (data_tempering.random_order)
-                  stop("smc_sequence data tempering of a prequential scoring rule: its terms enter in time order "
-                       "(data(…, order = given)).");
+              // (GB6) debias = block_poisson(…)
+              if (current_factor.contains("sbi_debias")) {
+                const RecipeValue &bp = current_factor["sbi_debias"];
                 static_cast<DensityLikelihoodEstimator *>(new_likelihood_estimator)
-                    ->set_data_tempering(plan.data_variable, data_tempering.anneal);
+                    ->set_block_poisson(size_t(bp["blocks"].as_double()), bp["mean"].as_double(),
+                                        size_t(bp["pilots"].as_double()), bp["correlated"].as_bool());
               }
+              // (GB4) data tempering takes in a prequential rule's terms in
+              // order; (GB11) another rule's observations as the sequence says
+              if (factor_plan.data_tempered)
+                static_cast<DensityLikelihoodEstimator *>(new_likelihood_estimator)
+                    ->set_data_tempering(plan.data_variable, data_tempering.anneal, data_tempering.random_order,
+                                         (seed_in != NULL) ? *seed_in : 0);
             } else {
               Rcout << "SBI type " << type;
               stop("SBI type unknown.");
@@ -1948,6 +1982,37 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       } else {
         stop("Error in factors section of model file.");
       }
+    }
+
+    // (DA1, mcmc-kernels.md DA) a surrogate (surrogate s = … in the model) is
+    // a factor outside the target: it is built and kept in each particle, but
+    // left out of every index of the target (so of the weights, the evidence
+    // and the moves' default factors); only the moves' screens read it. For
+    // now only MCMC() uses it (MCMC() sets ilike_surrogates_allowed)
+    std::set<size_t> surrogate_positions;
+    for (size_t i = 0; i < factors.size(); ++i)
+      if (factors[i].is_list() && factors[i].contains("surrogate"))
+        surrogate_positions.insert(i);
+    if (!surrogate_positions.empty()) {
+      if (!model.contains("ilike_surrogates_allowed"))
+        stop("factor " + std::to_string(*surrogate_positions.begin() + 1) + " is a surrogate (surrogate … = …), which only "
+             "the moves of MCMC() use (in screen = […]), for now.");
+      if (likelihood_estimators.size() != factors.size())
+        stop("surrogate factors: the model's factors were not built one per entry.");
+      auto drop_surrogates = [&](std::vector<size_t> &index) {
+        std::vector<size_t> kept;
+        for (size_t k : index)
+          if (!surrogate_positions.count(k))
+            kept.push_back(k);
+        index = kept;
+      };
+      drop_surrogates(full_index_vector);
+      drop_surrogates(without_cancelled_index_vector);
+      drop_surrogates(without_priors_index_vector);
+      // nor are their outputs written (LikelihoodEstimator::not_written)
+      for (size_t k : surrogate_positions)
+        if (likelihood_estimators[k] != NULL)
+          likelihood_estimators[k]->not_written = true;
     }
   }
 

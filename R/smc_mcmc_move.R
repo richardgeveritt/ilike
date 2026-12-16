@@ -365,7 +365,7 @@ smc_rounds = function(recipe, model_parameter_list, algorithm_parameter_list, fi
   sequences = smc_sequencer_method$sequences
   if ((length(sequences) != 1) || !(sequences[[1]]$builtin %in% c("annealing", "parameter")) ||
       (length(sequences[[1]]$arguments) < 2) || !is.numeric(sequences[[1]]$arguments[[2]]))
-    stop("SMC_with_MCMC with rounds: needs one sequence, annealing(…) or parameter(…), with its values given.", call. = FALSE)
+    stop("SMC_with_MCMC with rounds: needs one sequence, annealing(...) or parameter(...), with its values given.", call. = FALSE)
   first_values = sequences[[1]]$arguments[[2]]
   if (any(is.infinite(first_values[-1])) || (is.infinite(first_values[1]) && (sequences[[1]]$builtin != "parameter")))
     stop("SMC_with_MCMC with rounds: only the first value of the sequence may be infinite.", call. = FALSE)

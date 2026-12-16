@@ -37,9 +37,14 @@ test_that("Pareto k-hat: the C++ fit agrees with the reference code", {
 
 test_that("Pareto k-hat: the tail index of exact Pareto weights, and the edge cases", {
   set.seed(2)
-  # w = U^(-k) has a Pareto tail with shape k
+  # w = U^(-k) has a Pareto tail with shape k. One fit's standard error is
+  # about (1 + k)/sqrt(M), M = 425 tail weights of 20,000 (0.08 at k = 0.7):
+  # the mean of 20 fits is within 4 standard errors of k
   for (k in c(0.3, 0.7, 1.2))
-    expect_equal(ilike:::do_pareto_k_hat(-k*log(runif(20000))), k, tolerance = 0.15)
+  {
+    fits = replicate(20, ilike:::do_pareto_k_hat(-k*log(runif(20000))))
+    expect_lt(abs(mean(fits) - k), 4*(1 + k)/sqrt(425*20))
+  }
   # bounded weights: a negative shape
   expect_lt(ilike:::do_pareto_k_hat(log(runif(20000))), 0)
   # equal weights have no tail; too few weights, NaN or +inf give NaN
@@ -63,10 +68,60 @@ test_that("Pareto k-hat: load_smc_output's ParetoK column flags a proposal with 
   expect_gt(o$ParetoK[1], 0.7)
   # a bounded likelihood: a light tail
   unlink("pareto_light", recursive = TRUE)
-  ilike::IS(ilike::compile(system.file("extdata", "lang_gaussian_posterior.ilike", package = "ilike")),
-            results_name = "pareto_light", number_of_importance_points = 4000, seed = 1)
+  g = tempfile(fileext = ".ilike")
+  on.exit(unlink(g), add = TRUE)
+  writeLines(c("data {", "  y = 1", "}", "model {", "  x ~ norm(0, 1)", "  y ~ norm(x, 1)", "}"), g)
+  ilike::IS(ilike::compile(g), results_name = "pareto_light", number_of_importance_points = 4000, seed = 1)
   o = ilike::load_smc_output("pareto_light", wide = TRUE)
   expect_lt(o$ParetoK[1], 0.5)
   # the long format keeps it as an index column
   expect_true("ParetoK" %in% names(ilike::ilike_pivot_longer(o)))
+})
+
+# (dev/algorithms/smc.md P7, stage 2) khat(c) as the SMC's criteria
+pareto_smc_model = function(target, resampling, particles)
+{
+  set.seed(3)
+  y = round(rnorm(20, 1.5, 1), 3)
+  c("data {", paste0("  y = [", paste(y, collapse = ", "), "]"), "}",
+    "model {", "  theta ~ norm(0, 10)", "  for (i in 1:20) y[i] ~ norm(theta, 1)", "}",
+    "algorithm smc {", "  move m = metropolis(norm_rw(theta, 0.3), smc_adapt = gaussian(2.38))",
+    "  termination = iterations(5)", "  sequence = annealing(power, [0, 1])",
+    paste0("  target = ", target), paste0("  resampling = ", resampling), paste0("  particles = ", particles), "}")
+}
+
+test_that("khat(c): the next target is where the weights' k-hat is c, and the evidence is right", {
+  # k-hat reads the weights accumulated since the last resampling, so the
+  # target criterion is paired with resampling at every step: without it the
+  # weights already sit at k-hat c after a step and the schedule stalls (the
+  # owner's open question in dev/algorithms/smc.md P7: incremental weights,
+  # as the CESS reads them, instead).
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "pareto_smc"), recursive = TRUE), add = TRUE)
+  lines = pareto_smc_model("khat(0.5)", "ess(1)", 500)
+  writeLines(lines, f)
+  unlink("pareto_smc", recursive = TRUE)
+  log_z = ilike::SMC_with_MCMC(ilike::compile(f), results_name = "pareto_smc", seed = 1)
+  o = ilike::load_smc_output("pareto_smc", wide = TRUE)
+  k = tapply(o$ParetoK, o$Target, function(x) x[1])
+  n = length(k)
+  # (the prior generation is not stored) every target before the last
+  # (power 1) has k-hat 0.5, up to the bisection; at seed 1 there are two
+  # (power 0.17, then 1, whose bounded Gaussian increment has k-hat -1.9)
+  expect_gt(n, 1)
+  expect_lt(max(abs(k[1:(n - 1)] - 0.5)), 0.01)
+  expect_lte(k[n], 0.5 + 0.01)
+  # the exact log evidence: y ~ N(0, I + 100 J); over seeds 1-5 the error
+  # had sd 0.12, so 0.5 is about 4 sd
+  y = as.numeric(strsplit(sub(".*\\[(.*)\\].*", "\\1", lines[2]), ", ")[[1]])
+  S = diag(20) + 100
+  exact = -0.5*(20*log(2*pi) + as.numeric(determinant(S)$modulus) + sum(y*solve(S, y)))
+  expect_lt(abs(as.numeric(log_z) - exact), 0.5)
+})
+
+test_that("khat(c) needs at least 25 particles", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(pareto_smc_model("cess(0.5)", "khat(0.7)", 20), f)
+  expect_error(ilike::SMC_with_MCMC(ilike::compile(f), seed = 1), "khat\\(...\\) needs at least 25 particles")
 })

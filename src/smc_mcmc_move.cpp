@@ -2567,8 +2567,9 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     else
     {
       // ((ML1c) not for saem's or pgd's first draw from the prior, whole
-      // particles: cheap beside the steps, which are in parallel)
-      if (this->parallel && !this->held_update)
+      // particles: cheap beside the steps, which are in parallel; nor for
+      // unbiased MCMC's starting points, cheap beside the pairs)
+      if (this->parallel && !this->held_update && !this->coupled_pairs)
         this->parallel_refused = true;
       this->simulate_proposal(current_state);
     }
@@ -2629,7 +2630,13 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     // (dev/plan.md 3.21 (c3)) adaptive_iterations: a pilot pass of one
     // iteration first
     this->start_adaptive_moves();
-    if (this->waste_free_chains > 0)
+    if (this->coupled_pairs)
+    {
+      // (unbiased MCMC, UM-8.1) the chains are lagged coupled pairs
+      this->move_coupled_pairs(next_particles,
+                               current_particles);
+    }
+    else if (this->waste_free_chains > 0)
     {
       // (dev/efficiency.md W2) flat where the flat move applies, else rich
       this->waste_free_step(next_particles, current_particles, current_state->get_smc_iteration() + 1,
@@ -3685,6 +3692,125 @@ void SMCMCMCMove::carry_generation(SMCOutput* current_state)
   this->rng->seed(this->the_worker->get_seed());
   next_particles->simulate_resampling_variables(*this->rng);
   this->the_worker->set_seed(this->the_worker->get_seed() + this->the_worker->get_number_of_particles());
+}
+
+}
+
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.1)
+
+void SMCMCMCMove::set_coupled_pairs(size_t length, size_t lag)
+{
+  if ((this->number_of_particles % 2) != 0)
+    Rcpp::stop("unbiased MCMC: the chains come in pairs (an even number of chains).");
+  if (lag < 1)
+    Rcpp::stop("unbiased MCMC: the lag is at least 1.");
+  std::string why;
+  if (!this->mcmc->can_couple(why))
+    Rcpp::stop("unbiased MCMC: " + why + ".");
+  if (!this->mcmc->can_meet())
+    Rcpp::stop("unbiased MCMC: the chains would never meet: no move makes the two chains' proposals coincide (coupling = common "
+               "only brings the chains closer). Add a move whose proposals can be coupled to meet, such as a random walk.");
+  // (UM-8.4) estimates: both chains' drawn from the same random numbers, so the
+  // factors must say where their estimators draw them from
+  if ((this->factors != NULL) && this->factors->any_estimate())
+  {
+    std::vector<RandomNumberGenerator*> generators;
+    std::vector<size_t*> seeds;
+    size_t number_of_factors = 0;
+    if (!this->factors->estimate_sources(generators, seeds, number_of_factors))
+      Rcpp::stop("unbiased MCMC: a factor's value is an estimate whose random numbers the coupling cannot reach (the factors of a "
+                 "state-space model); not available yet.");
+    if (this->factors->adapts_from_population() || this->factors->advances_at_caller_target())
+      Rcpp::stop("unbiased MCMC: a factor's estimator changes as the algorithm runs (set from a population, or following an SMC's "
+                 "target); the kernel of a coupled pair must stay the same.");
+  }
+  // the pairs need each chain's particle (not the flat form of a generation)
+  this->force_rich_generations = true;
+  this->coupled_pairs.reset(new CoupledPairs());
+  this->coupled_pairs->length = length;
+  this->coupled_pairs->lag = lag;
+}
+
+const std::vector<size_t>& SMCMCMCMove::get_meeting_times() const
+{
+  if (!this->coupled_pairs)
+    Rcpp::stop("SMCMCMCMove::get_meeting_times: not a run of coupled pairs.");
+  return this->coupled_pairs->meeting_times;
+}
+
+void SMCMCMCMove::move_coupled_pairs(Particles* next_particles,
+                                     Particles* current_particles)
+{
+  // As move_rich_in_chunks, with pairs in place of chains: chunks of
+  // grain_size pairs, each with its own stream, so that a parallel run gives
+  // the sequential run's results.
+  SMCWorker* worker = this->the_worker.get();
+  const size_t N = this->number_of_particles;
+  const size_t P = N/2;
+  const size_t B = ((this->chunk_size == 0) || (this->chunk_size > P)) ? P : this->chunk_size;
+  const size_t K = (P + B - 1)/B;
+  const bool in_parallel = this->parallel && (this->rich_chunk_mode() == 1) && !this->mcmc->adapts();
+  if (this->parallel && !in_parallel)
+    this->parallel_refused = true;
+  next_particles->particles.clear();
+  next_particles->particles.resize(N);
+  std::vector<size_t> &meeting_times = this->coupled_pairs->meeting_times;
+  meeting_times.assign(P, 0);
+  const size_t length = this->coupled_pairs->length;
+  const size_t lag = this->coupled_pairs->lag;
+
+  RandomNumberGenerator first_stream(*worker->get_rng());
+  first_stream.seed(worker->get_seed());
+  std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+
+  run_chunk_groups(0, K, in_parallel, this->number_of_threads,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     for (size_t k = first_chunk; k < end_chunk; ++k)
+                     {
+                       const size_t first = k*B;
+                       const size_t n = std::min(B, P - first);
+                       RandomNumberGenerator local_rng(streams[k]);
+                       for (size_t p = first; p < first + n; ++p)
+                       {
+                         const Particle &ancestor_x = (*current_particles)[current_particles->ancestor_variables[2*p]]->back();
+                         const Particle &ancestor_y = (*current_particles)[current_particles->ancestor_variables[2*p + 1]]->back();
+                         Particle x = ancestor_x;
+                         Particle y = ancestor_y;
+                         // (as SMCMCMCMove::move) the factors the SMC skipped
+                         if (this->cancelled_index != NULL)
+                         {
+                           x.evaluate_likelihoods(this->cancelled_index.get());
+                           y.evaluate_likelihoods(this->cancelled_index.get());
+                         }
+                         MoveOutput* x_output = NULL;
+                         MoveOutput* y_output = NULL;
+                         meeting_times[p] = this->mcmc->run_coupled_pair(local_rng, std::move(x), std::move(y), length, lag,
+                                                                         &x_output, &y_output);
+                         x_output->back().target_evaluated = x_output->back().get_cached_likelihoods(this->index.get());
+                         y_output->back().target_evaluated = y_output->back().get_cached_likelihoods(this->index.get());
+                         x_output->back().previous_self = &ancestor_x;
+                         y_output->back().previous_self = &ancestor_y;
+                         next_particles->particles[2*p].reset(x_output);
+                         next_particles->particles[2*p + 1].reset(y_output);
+                       }
+                     }
+                   },
+                   [&](size_t chunks_done)
+                   {
+                     if (this->progress_counts_iterations)
+                       ProgressReporter::instance().update(double(std::min(P, chunks_done*B))*double(length));
+                   });
+
+  // as SMCWorker::move
+  worker->set_seed(worker->get_seed() + N);
+  this->rng->seed(worker->get_seed());
+  next_particles->simulate_resampling_variables(*this->rng);
+  worker->set_seed(worker->get_seed() + N);
 }
 
 }

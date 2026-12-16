@@ -487,3 +487,36 @@ Particle NoUTurnMCMC::subsample_move(RandomNumberGenerator &rng,
 }
 
 }
+
+namespace ilike
+{
+
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.3)
+
+bool NoUTurnMCMC::can_couple(std::string &why) const
+{
+  if (typeid(*this) != typeid(NoUTurnMCMC))
+    return MCMC::can_couple(why);
+  if (this->adapts())
+  {
+    why = "the move adapts as the chain runs (its step size); the kernel of a coupled pair must stay the same";
+    return false;
+  }
+  return true;
+}
+
+void NoUTurnMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                        Particle &x,
+                                        Particle &y,
+                                        Particle &scratch_x,
+                                        Particle &scratch_y) const
+{
+  const size_t seed = size_t(rng());
+  RandomNumberGenerator stream_x, stream_y;
+  stream_x.seed(seed);
+  stream_y.seed(seed);
+  this->move_in_place(stream_x, x, scratch_x);
+  this->move_in_place(stream_y, y, scratch_y);
+}
+
+}

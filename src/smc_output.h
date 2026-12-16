@@ -13,6 +13,7 @@ using namespace Rcpp;
 
 namespace ilike
 {
+struct CoupledCategoricalDraws;
 
 class SMC;
 class ImportanceSampler;
@@ -35,7 +36,9 @@ public:
   // on rich and on compacted runs (a compacted run's points are rebuilt,
   // with `conditioned` (the caller's parameters, as the algorithm saw them)
   // for the backward density).
-  std::vector<size_t> select_path(RandomNumberGenerator &rng, bool backward, const Parameters &conditioned) const;
+  // (unbiased MCMC, UM-8.6) coupled: the final and backward draws recorded or coupled (NULL: none)
+  std::vector<size_t> select_path(RandomNumberGenerator &rng, bool backward, const Parameters &conditioned,
+                                  CoupledCategoricalDraws* coupled = NULL) const;
   // the algorithm's own variables of particle i at stored generation g (a
   // rich particle's parameters; a compacted point's variables, as columns)
   Parameters stored_point(size_t g, size_t i) const;

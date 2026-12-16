@@ -1229,9 +1229,14 @@ load_smc_inner_particles = function(results_directory)
 #' flips the factors' coins once). A long tail of loops means the bounds are
 #' loose; \code{portkey} with \code{beta} below 1 limits it.
 #'
+#' A move with \code{screen = [...]} (delayed acceptance) records
+#' \code{stages_passed}: the number of stages each proposal passed, from 0
+#' (rejected by the first screen) to the number of screens plus one
+#' (accepted).
+#'
 #' @param results_directory The folder in which the results are stored.
 #' @param target (optional) The stored SMC iteration to read (default: the last one, which for MCMC holds the chains).
-#' @return A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), then the moves' diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical) and accept_stat; for a Bernoulli factory factory_loops).
+#' @return A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), then the moves' diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical) and accept_stat; for a Bernoulli factory factory_loops; with screens stages_passed).
 #' @export
 load_mcmc_diagnostics = function(results_directory,
                                  target = NULL)

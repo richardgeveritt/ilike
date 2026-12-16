@@ -1,3 +1,4 @@
+#include "coupled_draws.h"
 #include "latent_candidates.h"
 #include <algorithm>
 #include <numeric>
@@ -469,7 +470,8 @@ Parameters SMCOutput::stored_point(size_t g, size_t i) const
   return point;
 }
 
-std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool backward, const Parameters &conditioned) const
+std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool backward, const Parameters &conditioned,
+                                           CoupledCategoricalDraws* coupled) const
 {
   const size_t G = this->number_of_stored_generations();
   if (G == 0)
@@ -497,6 +499,8 @@ std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool back
   if (last.n_elem == 0)
     Rcpp::stop("A path through an SMC run needs its last generation's weights.");
   chosen[G - 1] = LatentCandidates::draw_from(rng, arma::rowvec(last.t()));
+  if (coupled != NULL)
+    chosen[G - 1] = coupled->couple_one("final", probabilities_of_log_weights(last), chosen[G - 1]);
   Particle after = backward ? particle_at(G - 1, chosen[G - 1]) : Particle();
   for (size_t g = G - 1; g > 0; --g)
   {
@@ -514,6 +518,9 @@ std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool back
           log_weights[j] = earlier[j] + this->estimator->log_backward_density(after, particle_at(g - 1, j));
       }
       chosen[g - 1] = LatentCandidates::draw_from(rng, log_weights);
+      if (coupled != NULL)
+        chosen[g - 1] = coupled->couple_one("backward " + std::to_string(g - 1), probabilities_of_log_weights(arma::colvec(log_weights.t())),
+                                            chosen[g - 1]);
       after = particle_at(g - 1, chosen[g - 1]);
     }
     else

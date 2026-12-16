@@ -41,6 +41,9 @@ public:
   std::string flat_move_obstacle(const Index* index, const Index* other_index) const;
   bool has_estimated_factor(const Index* index) const;
   bool supports_parallel_chunks() const;
+  bool estimate_sources(std::vector<RandomNumberGenerator*> &generators,
+                        std::vector<size_t*> &seeds,
+                        size_t &number_of_factors) const;
   bool supports_parallel_copies() const;
   void redirect_random_numbers(RandomNumberGenerator* rng_in,
                                size_t* seed_in);

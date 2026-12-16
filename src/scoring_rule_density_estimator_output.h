@@ -48,10 +48,19 @@ public:
   // first k fully, the next with the share r (k = -1: all)
   long active_terms = -1;
   double active_share = 0.0;
+  // (GB11) the same for a rule that is not prequential: weights on its observations
+  arma::colvec tempering_weights(arma::uword n) const;
 protected:
   // (GB4) each term's rated loss, computed once per simulation when first
   // needed (NaN: not yet), so that a target's value is a sum of cached terms
   mutable arma::colvec term_losses;
+public:
+  // (RL2, continue_SMC) the prequential terms' cached rated losses (NaN: not
+  // computed yet), written with the final generation and put back in a
+  // continuation, so that the old rows keep the estimates of the stored run
+  const arma::colvec &get_term_losses() const { return this->term_losses; }
+  void set_term_losses(const arma::colvec &terms) { this->term_losses = terms; }
+protected:
 
 };
 

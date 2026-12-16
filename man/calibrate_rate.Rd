@@ -36,7 +36,7 @@ calibrate_rate(
 \item{reference_recipe}{(optional) The recipe holding the reference factor (default: \code{recipe}); it must have
 the same parameters.}
 
-\item{current_rate}{(optional) The rate the loss factor was compiled with (default 1).}
+\item{current_rate}{(optional) The rate the loss factor was compiled with (default 1; for a \code{pro(…)} factor, read from the recipe).}
 
 \item{pairs}{(optional) The number of pairs of prior draws (\code{"reference"}) or of prior draws
 (\code{"unit_information"}); default 200.}
@@ -113,4 +113,12 @@ The factor's value at \eqn{\theta} is taken to be \eqn{-w_0 L(\theta)}, where \e
 with (\code{current_rate}). An estimated loss (a scoring rule) is evaluated with new simulations at each point for
 \code{"reference"}, and with the same seed at every point (common random numbers, a fixed function of
 \eqn{\theta}) for the minimisations of \code{"unit_information"}.
+
+A predictively oriented factor, \code{pro(lik, copies = m, rate = w)}, is calibrated on its diagonal, where all
+copies are equal: there its target is the \eqn{m}-th power of the generalised posterior at rate \eqn{w/m}, so the
+rule gives that posterior's rate \eqn{w_G} (returned as \code{gibbs_rate}) and the proposed rate is \eqn{m w_G}
+(the scale of Bayes when \eqn{w_G = 1}, as for the log score with its own likelihood as reference). The points are
+one copy's parameters, the factor's own rate is read from the recipe (\code{current_rate} is not used), and the
+prior factor, which holds every copy's prior, is divided by \eqn{m}. \code{"coverage"} is refused for it: a
+predictively oriented posterior is meant not to concentrate on one parameter value.
 }

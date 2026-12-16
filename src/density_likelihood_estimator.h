@@ -32,9 +32,28 @@ public:
   // its terms in the target is the sequence variable's value (annealed: the
   // first k whole, the next in part; else the first ceil(n x) whole); the
   // value is recomputed from the particle's simulations at each target
-  void set_data_tempering(const std::string &variable_in, bool anneal_in);
+  void set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in = false, size_t seed_in = 0);
   bool is_data_tempered() const { return !this->tempering_variable.empty(); }
   void tempering_point(const Parameters &parameters, size_t terms, long &k, double &r) const;
+  // (GB6) debias = block_poisson(blocks = L, mean = m, pilots = R,
+  // correlated): an unbiased (possibly negative) estimate of exp(-rate *
+  // loss), so that signed pseudo-marginal MCMC targets the scoring-rule
+  // posterior itself rather than its approximation for this number of
+  // simulations. Each Xhat = rate * (the rule's loss from number_of_points
+  // fresh simulations). The lower point a = -(mean of R pilot estimates) - m L,
+  // from a seed of its own (so independent of the blocks' estimates): each
+  // term (-Xhat - a)/(m L) is then near 1, and the estimate's relative
+  // variance about exp(Var(Xhat)/(m L) + (pilot error)^2/(m L)) - 1 (the
+  // Poisson estimator's variance is exp((c - mL)^2/(mL) + Var/(mL)) - 1 with
+  // c = -X - a, least at c = mL; a lower point near -X, c near 1, gives
+  // exp(mL) and an estimate far below its mean nearly always)
+  void set_block_poisson(size_t blocks_in, double mean_in, size_t pilots_in, bool correlated_in);
+  bool may_be_negative() const { return this->block_poisson; }
+  bool carries_seeds() const { return this->block_poisson && this->block_poisson_correlated; }
+  // log |estimate| at parameters, its sign in sign, from the blocks' seeds
+  // (L + 1: the last the pilots'), drawn or refreshed here
+  double block_poisson_log_estimate(const Parameters &parameters, std::vector<uint64_t> &seeds, bool &refresh_one,
+                                    double &sign) const;
 
   
   DensityLikelihoodEstimator();
@@ -94,6 +113,10 @@ protected:
   std::unique_ptr<IndependentProposalKernel> proposal;
   std::string tempering_variable; // (GB4)
   bool tempering_anneal = true;
+  bool block_poisson = false; // (GB6)
+  size_t block_poisson_blocks = 20, block_poisson_pilots = 1;
+  double block_poisson_mean = 1.0;
+  bool block_poisson_correlated = true;
   // owned (dev/plan.md 3.5, CH3)
   std::unique_ptr<IndependentProposalKernel> subsample_proposal;
 
@@ -122,6 +145,9 @@ protected:
   std::vector<double> pending_times;
   std::vector<double> pending_points;
   size_t point_columns = 0;
+  // (RL2) a prequential rule's term losses, one row per particle written
+  std::vector<double> pending_terms;
+  size_t term_columns = 0;
   
 };
 }

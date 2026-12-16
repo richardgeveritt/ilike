@@ -64,6 +64,15 @@ public:
   void move_in_place_reversed(RandomNumberGenerator &rng, Particle &particle) const;
   bool reversible_parts(std::string &why) const;
 
+  // (unbiased MCMC, unbiased-mcmc.md UM-2) coupled steps of the parts
+  bool can_couple(std::string &why) const;
+  bool can_meet() const;
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
+
   // the moves' diagnostics (C226), each move's columns prefixed moveK.
   void diagnostic_names(std::vector<std::string> &names) const;
   void diagnostic_move_in_place(RandomNumberGenerator &rng,

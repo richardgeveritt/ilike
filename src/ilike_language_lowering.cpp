@@ -201,6 +201,7 @@ public:
       if (pass == 1)
       {
         this->finish_model_statements();
+        this->finish_likelihood_rates();
         this->finish_pro();
         this->finish_local_whittle();
         this->finish_mfds();
@@ -331,6 +332,9 @@ public:
           names[item.second - 1] = item.first;
       output.push_back(RecipeValue(names), "factor_names");
     }
+    // (S2-a) the data whose size the model fixes when compiling
+    if (!this->fixed_sizes.empty())
+      output.push_back(RecipeValue(std::vector<std::string>(this->fixed_sizes.begin(), this->fixed_sizes.end())), "fixed_sizes");
     output.push_back(RecipeValue(this->user_code), "user_code");
     std::string all_generated = this->constant_matrices_code + this->generated_code;
     if (!this->model_code.empty())
@@ -1357,6 +1361,8 @@ private:
     size_t total = this->factor_entries.size();
     for (size_t n = 1; n <= total; ++n)
     {
+      if (this->surrogate_numbers.count(n))
+        continue; // (DA1: not part of the target)
       auto found = this->generated_factor_reads.find(n);
       bool include = (found == this->generated_factor_reads.end());
       if (!include)
@@ -1366,7 +1372,7 @@ private:
       if (include)
         numbers.push_back(n);
     }
-    if (numbers.size() == total)
+    if (numbers.size() + this->surrogate_numbers.size() == total)
       numbers.clear();
     return numbers;
   }
@@ -1391,6 +1397,8 @@ private:
     std::string numbers;
     for (const std::string &n : names)
     {
+      if (this->surrogate_names.count(n))
+        this->error(names_expression, n + " is a surrogate, which is not part of the target: a move uses it only in screen = […].");
       auto found = this->factor_numbers.find(n);
       if (found == this->factor_numbers.end())
       {
@@ -1417,9 +1425,27 @@ private:
   void add_factor(const RecipeValue &statement, const std::string &name, const RecipeValue &factor)
   {
     this->define(statement, name);
-    this->factor_entries.push_back(factor);
+    if (!this->adding_surrogate.empty() && (name == this->adding_surrogate))
+    {
+      // (DA1) the surrogate's entry, marked: built as a factor, left out of the target
+      if (!factor.is_list() || (factor.size() == 0))
+        this->error(statement, "surrogate " + name + " = …: this kind of factor cannot be a surrogate.");
+      RecipeValue marked = factor;
+      marked.push_back(RecipeValue(true), "surrogate");
+      this->factor_entries.push_back(marked);
+      this->surrogate_names.insert(name);
+      this->surrogate_numbers.insert(this->factor_entries.size());
+    }
+    else
+      this->factor_entries.push_back(factor);
     this->factor_numbers[name] = this->factor_entries.size();
   }
+
+  // (DA1) the surrogates: their names, their numbers (from 1), and the name of
+  // the surrogate statement being lowered (empty otherwise)
+  std::set<std::string> surrogate_names;
+  std::set<size_t> surrogate_numbers;
+  std::string adding_surrogate;
 
   void constants_section(const RecipeValue &section)
   {
@@ -3420,15 +3446,42 @@ private:
   }
 
   // the expression with each replicated variable v read as v[ilike_copy]
-  RecipeValue pro_indexed(const RecipeValue &expression, const std::set<std::string> &variables) const
+  // (GB5, extended GB9 to vectors) a copied variable's reads in the copied
+  // statements: a scalar v becomes v[ilike_copy]; a vector (by its elements,
+  // v[k] ~ …, or whole, v ~ mvnorm(…)) becomes the matrix with one row per
+  // copy, v[k] read as v[ilike_copy, k] and v whole as the row v[ilike_copy, ]
+  RecipeValue pro_indexed(const RecipeValue &expression, const std::map<std::string, bool> &variables) const
   {
     if (!expression.is_list())
       return expression;
+    auto copy_index = [&]() { return lowering_name_node("ilike_copy"); };
+    if ((kind_of(expression) == "index") && (kind_of(expression["target"]) == "name") &&
+        expression["target"]["namespace"].as_string().empty() && variables.count(expression["target"]["name"].as_string()))
+    {
+      const std::string v = expression["target"]["name"].as_string();
+      const RecipeValue &old_indices = expression["indices"];
+      if (old_indices.size() != 1)
+        this->error(expression, "pro(…): " + v + " is copied, so it is read by one index (" + v + "[k]): parameters that are matrices are not copied yet.");
+      RecipeValue indices = RecipeValue::list();
+      indices.push_back(copy_index(), "");
+      indices.push_back(this->pro_indexed(old_indices[0], variables), "");
+      RecipeValue out = RecipeValue::list();
+      std::vector<std::string> keys = expression.names();
+      for (size_t k = 0; k < expression.size(); ++k)
+        out.push_back((keys[k] == "indices") ? indices : expression[k], keys[k]);
+      return out;
+    }
     if ((kind_of(expression) == "name") && expression["namespace"].as_string().empty() &&
         variables.count(expression["name"].as_string()))
     {
       RecipeValue indices = RecipeValue::list();
-      indices.push_back(lowering_name_node("ilike_copy"), "");
+      indices.push_back(copy_index(), "");
+      if (variables.at(expression["name"].as_string()))
+      {
+        RecipeValue empty = RecipeValue::list();
+        empty.push_back(RecipeValue(std::string("empty")), "expression");
+        indices.push_back(empty, "");
+      }
       RecipeValue index = RecipeValue::list();
       index.push_back(RecipeValue(std::string("index")), "expression");
       index.push_back(expression, "target");
@@ -3451,6 +3504,32 @@ private:
       found.insert(expression["name"].as_string());
     for (size_t k = 0; k < expression.size(); ++k)
       pro_names(expression[k], found);
+  }
+
+  // the statements at the leaves of a statement (inside its loops)
+  static void pro_leaves(const RecipeValue &st, std::vector<const RecipeValue*> &leaves)
+  {
+    if (st["keyword"].as_string() == "for")
+    {
+      const RecipeValue &body = st["body"];
+      for (size_t k = 0; k < body.size(); ++k)
+        pro_leaves(body[k], leaves);
+      return;
+    }
+    leaves.push_back(&st);
+  }
+
+  // the variable a statement's target names (with or without indices)
+  static std::string pro_target_name(const RecipeValue &st)
+  {
+    if (!st.contains("target"))
+      return "";
+    const RecipeValue &target = st["target"];
+    if (kind_of(target) == "name")
+      return target["name"].as_string();
+    if ((kind_of(target) == "index") && (kind_of(target["target"]) == "name"))
+      return target["target"]["name"].as_string();
+    return "";
   }
 
   void rewrite_pro_copies()
@@ -3504,10 +3583,17 @@ private:
     this->pro_info.name = statement["target"]["name"].as_string();
     this->pro_info.inner = inner["name"].as_string();
     this->pro_info.copies = copies;
-    this->pro_info.rate = arguments.has("rate") ? this->rate_number(arguments.named["rate"], "pro(…, rate = w)") : 1.0;
+    // (GB13, owner 2026-12-16: "Default to copies") without rate, rate = copies:
+    // on the diagonal (all copies equal) the target is then the m-th power of
+    // the generalised posterior at rate 1, the Bayes scale for the log score
+    this->pro_info.rate = arguments.has("rate") ? this->rate_number(arguments.named["rate"], "pro(…, rate = w)") : copies;
     this->pro_info.node = statement;
-    // the parameters: the targets of v ~ d(…) that are not data
-    std::set<std::string> variables;
+    // the parameters: the targets of v ~ d(…) that are not data, each a
+    // scalar (false) or a vector (true: v[k] ~ … by its elements, or v ~
+    // mvnorm(…) whole)
+    static const std::set<std::string> vector_distributions = {"mvnorm", "mvt", "dirichlet"};
+    std::map<std::string, bool> variables;
+    std::set<std::string> nodes; // the deterministic nodes
     for (size_t t = 0; t < this->trees.size(); ++t)
     {
       const RecipeValue &sections = this->trees[t]["sections"];
@@ -3519,72 +3605,95 @@ private:
         const RecipeValue &statements = sections[s2]["statements"];
         for (size_t i = 0; i < statements.size(); ++i)
         {
-          const RecipeValue &st = statements[i];
-          const std::string keyword = st["keyword"].as_string();
-          const std::string op = st.contains("operator") ? st["operator"].as_string() : "";
           if (kind == "parameters")
-            this->error(st, "pro(…): the copied parameters are made by the copies, so leave them out of the parameters section.");
+            this->error(statements[i], "pro(…): the copied parameters are made by the copies, so leave them out of the parameters section.");
           if (kind != "model")
             continue;
-          if (keyword == "prior")
-            this->error(st, "pro(…): the priors are written as statements (v ~ norm(0, 1)), so that each copy gets its own.");
-          if ((op == "~") && keyword.empty())
+          std::vector<const RecipeValue*> leaves;
+          pro_leaves(statements[i], leaves);
+          for (const RecipeValue *leaf : leaves)
           {
-            if (kind_of(st["target"]) != "name")
-              this->error(st, "pro(…): the parameters are scalars with priors v ~ d(…) (no indices), for now.");
-            const std::string v = st["target"]["name"].as_string();
-            if (!this->data_names.count(v))
-              variables.insert(v);
+            const RecipeValue &st = *leaf;
+            const std::string keyword = st["keyword"].as_string();
+            const std::string op = st.contains("operator") ? st["operator"].as_string() : "";
+            if (keyword == "prior")
+              this->error(st, "pro(…): the priors are written as statements (v ~ norm(0, 1)), so that each copy gets its own.");
+            if ((keyword == "integrate") || (keyword == "transition"))
+              this->error(st, "pro(…): integrate and transition statements are not copied yet.");
+            const std::string v = pro_target_name(st);
+            if ((op == "<-") && keyword.empty() && !v.empty())
+              nodes.insert(v);
+            if (!((op == "~") && keyword.empty()) || v.empty() || this->data_names.count(v))
+              continue;
+            bool vector = false;
+            const RecipeValue &target = st["target"];
+            if (kind_of(target) == "index")
+            {
+              if ((target["indices"].size() != 1) || (kind_of(target["indices"][0]) == "empty"))
+                this->error(st, "pro(…): " + v + " is a matrix parameter (two indices); the copied parameters are scalars or vectors, for now.");
+              vector = true;
+            }
+            else if ((kind_of(st["value"]) == "call") && whole_target(st["value"]["function"].as_string()))
+            {
+              if (!vector_distributions.count(st["value"]["function"].as_string()))
+                this->error(st, "pro(…): " + v + " ~ " + st["value"]["function"].as_string() + "(…) is not copied yet (scalars, "
+                            "vectors by their elements, and mvnorm, mvt or dirichlet vectors are).");
+              vector = true;
+            }
+            if (variables.count(v) && (variables[v] != vector))
+              this->error(st, "pro(…): " + v + " is given a distribution both whole and by its elements.");
+            variables[v] = vector;
           }
-          if ((keyword == "integrate") || (keyword == "transition"))
-            this->error(st, "pro(…): integrate and transition statements are not copied yet.");
         }
-      }
-    }
-    // loops: only the likelihood's (statements y[i] ~ d(…) on data); no
-    // deterministic node may read a copied parameter
-    std::function<void(const RecipeValue &)> check = [&](const RecipeValue &st) {
-      const std::string keyword = st["keyword"].as_string();
-      const std::string op = st.contains("operator") ? st["operator"].as_string() : "";
-      if (keyword == "for")
-      {
-        const RecipeValue &body = st["body"];
-        for (size_t k = 0; k < body.size(); ++k)
-          check(body[k]);
-        return;
-      }
-      if ((op == "~") && keyword.empty())
-      {
-        const RecipeValue &target = st["target"];
-        std::string v = (kind_of(target) == "index") ? target["target"]["name"].as_string() : target["name"].as_string();
-        if ((kind_of(target) == "index") && !this->data_names.count(v))
-          this->error(st, "pro(…): " + v + " is a parameter with indices; the copied parameters are scalars, for now.");
-      }
-      if (op == "<-")
-      {
-        std::set<std::string> read;
-        pro_names(st["value"], read);
-        for (const std::string &v : read)
-          if (variables.count(v))
-            this->error(st, "pro(…): a deterministic node reads the copied parameter " + v + ", which is not available yet.");
-      }
-    };
-    for (size_t t = 0; t < this->trees.size(); ++t)
-    {
-      const RecipeValue &sections = this->trees[t]["sections"];
-      for (size_t s2 = 0; s2 < sections.size(); ++s2)
-      {
-        if (sections[s2]["section"].as_string() != "model")
-          continue;
-        const RecipeValue &statements = sections[s2]["statements"];
-        for (size_t i = 0; i < statements.size(); ++i)
-          check(statements[i]);
       }
     }
     if (variables.empty())
       this->error(call, "pro(…): the model has no parameters with priors (v ~ d(…)) to copy.");
-    this->pro_info.variables.assign(variables.begin(), variables.end());
-    // the rewrite: v ~ d(args) as for (ilike_copy in 1:m) v[ilike_copy] ~ d(args indexed)
+    // the nodes that read a copied parameter, directly or through other
+    // nodes: the likelihood may read them (they are computed at each copy's
+    // parameters), but a copied parameter's distribution may not
+    std::set<std::string> copied_nodes;
+    for (bool changed = true; changed;)
+    {
+      changed = false;
+      for (size_t t = 0; t < this->trees.size(); ++t)
+      {
+        const RecipeValue &sections = this->trees[t]["sections"];
+        for (size_t s2 = 0; s2 < sections.size(); ++s2)
+        {
+          if ((sections[s2]["section"].as_string() != "model") || !sections[s2].contains("statements"))
+            continue;
+          const RecipeValue &statements = sections[s2]["statements"];
+          for (size_t i = 0; i < statements.size(); ++i)
+          {
+            std::vector<const RecipeValue*> leaves;
+            pro_leaves(statements[i], leaves);
+            for (const RecipeValue *leaf : leaves)
+            {
+              const std::string op = leaf->contains("operator") ? (*leaf)["operator"].as_string() : "";
+              const std::string v = pro_target_name(*leaf);
+              if ((op != "<-") || v.empty() || copied_nodes.count(v))
+                continue;
+              std::set<std::string> read;
+              pro_names((*leaf)["value"], read);
+              for (const std::string &r : read)
+                if (variables.count(r) || copied_nodes.count(r))
+                {
+                  copied_nodes.insert(v);
+                  changed = true;
+                  break;
+                }
+            }
+          }
+        }
+      }
+    }
+    this->pro_info.variables.clear();
+    for (const auto &kv : variables)
+      this->pro_info.variables.push_back(kv.first);
+    // the rewrite: each statement holding copied parameters' distributions
+    // (alone or in loops) is put in a loop over the copies, for (ilike_copy
+    // in 1:m), with the copied parameters indexed by the copy
     RecipeValue rewritten = RecipeValue::list();
     std::vector<std::string> tree_names = this->trees.names();
     for (size_t t = 0; t < this->trees.size(); ++t)
@@ -3603,21 +3712,32 @@ private:
           for (size_t i = 0; i < statements.size(); ++i)
           {
             const RecipeValue &st = statements[i];
-            const std::string op = st.contains("operator") ? st["operator"].as_string() : "";
-            if (!((op == "~") && st["keyword"].as_string().empty() && variables.count(st["target"]["name"].as_string())))
+            std::vector<const RecipeValue*> leaves;
+            pro_leaves(st, leaves);
+            size_t copied = 0;
+            for (const RecipeValue *leaf : leaves)
+            {
+              const std::string op = leaf->contains("operator") ? (*leaf)["operator"].as_string() : "";
+              if ((op == "~") && (*leaf)["keyword"].as_string().empty() && variables.count(pro_target_name(*leaf)))
+              {
+                ++copied;
+                std::set<std::string> read;
+                pro_names((*leaf)["value"], read);
+                for (const std::string &r : read)
+                  if (copied_nodes.count(r))
+                    this->error(*leaf, "pro(…): the distribution of " + pro_target_name(*leaf) + " reads the deterministic node " + r +
+                                ", which reads a copied parameter: write the node's expression in the distribution instead.");
+              }
+            }
+            if (copied == 0)
             {
               new_statements.push_back(st, "");
               continue;
             }
-            RecipeValue copied = RecipeValue::list();
-            std::vector<std::string> keys = st.names();
-            for (size_t k = 0; k < st.size(); ++k)
-            {
-              if ((keys[k] == "target") || (keys[k] == "value"))
-                copied.push_back(this->pro_indexed(st[k], variables), keys[k]);
-              else
-                copied.push_back(st[k], keys[k]);
-            }
+            if (copied != leaves.size())
+              this->error(st, "pro(…): a loop holding the distributions of copied parameters holds other statements too: write those "
+                          "distributions in loops of their own.");
+            RecipeValue copied_statement = this->pro_indexed(st, variables);
             RecipeValue range = RecipeValue::list();
             range.push_back(RecipeValue(std::string("binary")), "expression");
             range.push_back(RecipeValue(std::string(":")), "operator");
@@ -3630,12 +3750,13 @@ private:
             range.push_back(one, "left");
             range.push_back(last, "right");
             RecipeValue body = RecipeValue::list();
-            body.push_back(copied, "");
+            body.push_back(copied_statement, "");
             RecipeValue loop = RecipeValue::list();
             loop.push_back(RecipeValue(std::string("for")), "keyword");
             loop.push_back(RecipeValue(std::string("ilike_copy")), "index");
             loop.push_back(range, "range");
             loop.push_back(body, "body");
+            std::vector<std::string> keys = st.names();
             for (size_t k = 0; k < st.size(); ++k)
               if ((keys[k] == "line") || (keys[k] == "column") || (keys[k] == "file"))
                 loop.push_back(st[k], keys[k]);
@@ -3676,8 +3797,11 @@ private:
         if ((st.variable == info.inner) && (st.op != "~"))
           this->error(info.node, "pro(" + info.inner + ", …): for the log score, the factor is a likelihood y[i] ~ d(…) (its terms log "
                       "densities, one per observation), not terms added with +=.");
-    if (rule && (entry.contains("generator_jacobian") || entry.contains("forecast_simulate") || entry.contains("summary_statistics")))
-      this->error(info.node, "pro(" + info.inner + ", …): a scoring rule with a generator, a forecast or summaries is not available with pro yet.");
+    if (entry.is_list() && entry.contains("likelihood_scale"))
+      this->error(info.node, "pro(" + info.inner + ", …): give the learning rate to pro (pro(…, rate = w)), not to " + info.inner + ".");
+    // (GB10) a generator is allowed: its Jacobian is taken at each copy
+    if (rule && (entry.contains("forecast_simulate") || entry.contains("summary_statistics")))
+      this->error(info.node, "pro(" + info.inner + ", …): a scoring rule with a forecast or summaries is not available with pro yet.");
     entry.push_back(RecipeValue(info.copies), "pro_copies");
     entry.push_back(RecipeValue(info.variables), "pro_variables");
     entry.push_back(RecipeValue(info.rate), "pro_rate");
@@ -3719,6 +3843,16 @@ private:
       const RecipeValue &statement = statements[i];
       std::string keyword = statement["keyword"].as_string();
       std::string op = statement.contains("operator") ? statement["operator"].as_string() : "";
+      // (DA1, mcmc-kernels.md DA) surrogate s = …: lowered as a factor and
+      // marked as outside the target (add_factor), for the moves' screens
+      this->adding_surrogate.clear();
+      if (keyword == "surrogate")
+      {
+        if ((op != "=") || (kind_of(statement["target"]) != "name"))
+          this->error(statement, "a surrogate is written \"surrogate name = …\", with what a factor would be (e.g. surrogate s = cpp::cheap_log_likelihood).");
+        this->adding_surrogate = statement["target"]["name"].as_string();
+        keyword = "factor";
+      }
       // (IF1) what the declarations are checked against
       if ((keyword == "prior" || keyword == "factor") && (op == "="))
         this->user_written_factors = true;
@@ -6995,7 +7129,15 @@ private:
   // loop bounds (for (t in 2:length(y))) and expressions read them as numbers
   // known when compiling. Data given by a function have no size until run
   // time, so they are refused.
-  RecipeValue fold_sizes(const RecipeValue &e) const
+  // (S2-a, engine.md item 17; owner 2026-12-16: "Yes, build it") the data
+  // variables whose size is folded to a plain number somewhere: a data
+  // override or a continuation may not change their size (recipe
+  // "fixed_sizes", checked in apply_data_override)
+  mutable std::set<std::string> fixed_sizes;
+  // (S2-a) runtime: in a likelihood loop's range, length(y) of data stays the
+  // number it is now (every compile-time reader sees it) and also records the
+  // call, so that the generated code reads the size from the data at run time
+  RecipeValue fold_sizes(const RecipeValue &e, bool runtime = false) const
   {
     if (!e.is_list())
       return e;
@@ -7038,19 +7180,167 @@ private:
                       "not known when compiling.");
         }
         const double n = (f == "length") ? (double)value.n_elem : ((f == "nrow") ? (double)value.n_rows : (double)value.n_cols);
-        return number_element(n, e);
+        RecipeValue number = number_element(n, e);
+        const bool is_data = this->data_names.count(name) > 0;
+        if (runtime && is_data)
+        {
+          RecipeValue size = RecipeValue::list();
+          size.push_back(RecipeValue(f), "function");
+          size.push_back(RecipeValue(name), "name");
+          number.push_back(size, "runtime_size");
+        }
+        else if (is_data)
+          this->fixed_sizes.insert(name);
+        return number;
       }
     }
     RecipeValue copy = RecipeValue::list();
     std::vector<std::string> names = e.names();
     for (size_t k = 0; k < e.size(); ++k)
-      copy.push_back(this->fold_sizes(e[k]), (k < names.size()) ? names[k] : std::string());
+      copy.push_back(this->fold_sizes(e[k], runtime), (k < names.size()) ? names[k] : std::string());
     return copy;
+  }
+
+  // (S2-a) a loop nest's ranges take run-time sizes when every statement in it
+  // is a likelihood term (y[i] ~ … with y data, factor g += …) or a node
+  // (m[i] <- …) and none indexes a parameter by one of the nest's indices
+  // (a parameter's size is fixed when compiling); its bodies are folded as
+  // before
+  RecipeValue fold_statement_sizes(const RecipeValue &statement) const
+  {
+    if ((statement["keyword"].as_string() != "for") || !this->runtime_size_nest(statement))
+      return this->fold_sizes(statement);
+    return this->fold_nest_ranges(statement);
+  }
+  RecipeValue fold_nest_ranges(const RecipeValue &statement) const
+  {
+    if (statement["keyword"].as_string() != "for")
+      return this->fold_sizes(statement);
+    RecipeValue copy = RecipeValue::list();
+    std::vector<std::string> names = statement.names();
+    for (size_t k = 0; k < statement.size(); ++k)
+    {
+      const std::string key = (k < names.size()) ? names[k] : std::string();
+      if (key == "range")
+        copy.push_back(this->fold_sizes(statement[k], true), key);
+      else if (key == "body")
+      {
+        RecipeValue body = RecipeValue::list();
+        for (size_t b = 0; b < statement[k].size(); ++b)
+          body.push_back(this->fold_nest_ranges(statement[k][b]), "");
+        copy.push_back(body, key);
+      }
+      else
+        copy.push_back(statement[k], key);
+    }
+    return copy;
+  }
+  bool runtime_size_nest(const RecipeValue &statement) const
+  {
+    std::set<std::string> indices;
+    std::vector<const RecipeValue*> leaves;
+    std::function<void(const RecipeValue &)> walk = [&](const RecipeValue &st) {
+      if (st["keyword"].as_string() == "for")
+      {
+        indices.insert(st["index"].as_string());
+        for (size_t k = 0; k < st["body"].size(); ++k)
+          walk(st["body"][k]);
+      }
+      else
+        leaves.push_back(&st);
+    };
+    walk(statement);
+    for (const RecipeValue *leaf : leaves)
+    {
+      const std::string keyword = (*leaf)["keyword"].as_string();
+      const std::string op = leaf->contains("operator") ? (*leaf)["operator"].as_string() : "";
+      std::string target;
+      if (leaf->contains("target"))
+      {
+        const RecipeValue &t = (*leaf)["target"];
+        target = (kind_of(t) == "name") ? t["name"].as_string()
+               : (((kind_of(t) == "index") && (kind_of(t["target"]) == "name")) ? t["target"]["name"].as_string() : std::string());
+      }
+      const bool likelihood = keyword.empty() && (op == "~") && this->data_names.count(target);
+      const bool term = (keyword == "factor") && (op == "+=");
+      const bool node = keyword.empty() && (op == "<-");
+      if (!likelihood && !term && !node)
+        return false;
+      if (this->indexes_parameter_by(*leaf, indices))
+        return false;
+    }
+    return true;
+  }
+  // whether an expression has x[…] with x a parameter (not data, a constant,
+  // a node or a loop index) and an index reading one of the given indices
+  bool indexes_parameter_by(const RecipeValue &e, const std::set<std::string> &indices) const
+  {
+    if (!e.is_list())
+      return false;
+    if ((kind_of(e) == "index") && (kind_of(e["target"]) == "name") && e["target"]["namespace"].as_string().empty())
+    {
+      const std::string x = e["target"]["name"].as_string();
+      if (!this->data_names.count(x) && !this->constant_names.count(x) && !this->model_node_names().count(x) && !indices.count(x))
+      {
+        std::set<std::string> read;
+        size_names_in(e["indices"], read);
+        for (const std::string &i : indices)
+          if (read.count(i))
+            return true;
+      }
+    }
+    for (size_t k = 0; k < e.size(); ++k)
+      if (this->indexes_parameter_by(e[k], indices))
+        return true;
+    return false;
+  }
+  static void size_names_in(const RecipeValue &e, std::set<std::string> &found)
+  {
+    if (!e.is_list())
+      return;
+    if ((kind_of(e) == "name") && e["namespace"].as_string().empty())
+      found.insert(e["name"].as_string());
+    for (size_t k = 0; k < e.size(); ++k)
+      size_names_in(e[k], found);
+  }
+  // the targets of the model sections' nodes (x <- …, x[i] <- …), from the files' trees
+  mutable std::set<std::string> node_names_cache;
+  mutable bool node_names_found = false;
+  const std::set<std::string> &model_node_names() const
+  {
+    if (this->node_names_found)
+      return this->node_names_cache;
+    std::function<void(const RecipeValue &)> walk = [&](const RecipeValue &st) {
+      if (st["keyword"].as_string() == "for")
+      {
+        for (size_t k = 0; k < st["body"].size(); ++k)
+          walk(st["body"][k]);
+        return;
+      }
+      if (st.contains("operator") && (st["operator"].as_string() == "<-") && st.contains("target"))
+      {
+        const RecipeValue &t = st["target"];
+        if (kind_of(t) == "name")
+          this->node_names_cache.insert(t["name"].as_string());
+        else if ((kind_of(t) == "index") && (kind_of(t["target"]) == "name"))
+          this->node_names_cache.insert(t["target"]["name"].as_string());
+      }
+    };
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      const RecipeValue &sections = this->trees[t]["sections"];
+      for (size_t s2 = 0; s2 < sections.size(); ++s2)
+        if ((sections[s2]["section"].as_string() == "model") && sections[s2].contains("statements"))
+          for (size_t i = 0; i < sections[s2]["statements"].size(); ++i)
+            walk(sections[s2]["statements"][i]);
+    }
+    this->node_names_found = true;
+    return this->node_names_cache;
   }
 
   void collect_model_statement(const RecipeValue &statement, std::vector<ModelLoop> loops)
   {
-    this->collect_folded_statement(this->fold_sizes(statement), loops);
+    this->collect_folded_statement(this->fold_statement_sizes(statement), loops);
   }
 
   void collect_folded_statement(const RecipeValue &statement, std::vector<ModelLoop> loops)
@@ -7667,6 +7957,16 @@ private:
     }
     if (kind == "number")
     {
+      // (S2-a) a likelihood loop's size, read from the data at run time where
+      // the data are in scope (not in the prior's functions or a simulation of
+      // the data, which make data of the size compiled)
+      if (expression.contains("runtime_size") && !context.prior && (context.data == "data"))
+      {
+        const RecipeValue &size = expression["runtime_size"];
+        const std::string f = size["function"].as_string();
+        return "((double)ilike_model_data_size(data, " + quoted(size["name"].as_string()) + ", " +
+               std::string((f == "length") ? "0" : ((f == "nrow") ? "1" : "2")) + "))";
+      }
       // a double literal (C231): 1/2 in a statement is 0.5, not C++'s
       // integer division (whole numbers were written as integer literals)
       std::string text = number_text(expression["value"].as_double());
@@ -8688,15 +8988,38 @@ private:
   }
 
   // loops around a body: for (int i = from; i <= to; ++i) { … }
+  static bool has_runtime_size(const RecipeValue &e)
+  {
+    if (!e.is_list())
+      return false;
+    if ((kind_of(e) == "number") && e.contains("runtime_size"))
+      return true;
+    for (size_t k = 0; k < e.size(); ++k)
+      if (has_runtime_size(e[k]))
+        return true;
+    return false;
+  }
+
   std::string loops_code(const ModelStatement &st, CodeContext &context, const std::string &body, const std::string &indent)
   {
     std::string open, close, pad = indent;
     for (const ModelLoop &loop : st.loops)
     {
       std::string from = this->scalar_code(loop.from, context), to = this->scalar_code(loop.to, context);
-      open += pad + "for (int " + loop.index + " = (int)" + from + "; " + loop.index + " <= (int)" + to + "; ++" + loop.index + ")\n" + pad + "{\n";
+      // (S2-a) a bound read from the data at run time is computed once, before
+      // the loop (a fixed bound is written as before: the same code)
+      if (has_runtime_size(loop.to) && !context.prior && (context.data == "data"))
+      {
+        open += pad + "{\n" + pad + "const int ilike_last_" + loop.index + " = (int)" + to + ";\n";
+        open += pad + "for (int " + loop.index + " = (int)" + from + "; " + loop.index + " <= ilike_last_" + loop.index + "; ++" + loop.index + ")\n" + pad + "{\n";
+        close = pad + "}\n" + pad + "}\n" + close;
+      }
+      else
+      {
+        open += pad + "for (int " + loop.index + " = (int)" + from + "; " + loop.index + " <= (int)" + to + "; ++" + loop.index + ")\n" + pad + "{\n";
+        close = pad + "}\n" + close;
+      }
       context.indices.insert(loop.index);
-      close = pad + "}\n" + close;
       pad += "  ";
     }
     std::string inner;
@@ -10972,6 +11295,31 @@ private:
 
   // (GB1, dev/algorithms/generalised-bayes.md) rate g = w statements, by factor name
   std::map<std::string, RecipeValue> statement_rates;
+  // (GB9) the learning rates of likelihoods written with ~, rate y = w
+  std::map<std::string, double> likelihood_rates;
+  void finish_likelihood_rates()
+  {
+    for (const auto &kv : this->likelihood_rates)
+    {
+      const std::string &y = kv.first;
+      const RecipeValue &where = this->statement_rates.at(y);
+      if (!this->factor_numbers.count(y))
+        this->error(where, "rate " + y + " = w: the statements of " + y + " do not make a likelihood factor of their own here (they "
+                    "are taken by a move or a closed form), so the learning rate cannot be applied.");
+      RecipeValue &entry = this->factor_entries[this->factor_numbers.at(y) - 1];
+      if (!entry.is_list() || !entry.contains("evaluate_log_likelihood") || entry.contains("sbi_likelihood"))
+        this->error(where, "rate " + y + " = w: the likelihood of " + y + " is not one the learning rate can be applied to.");
+      if (entry.contains("likelihood_scale"))
+        entry.set("likelihood_scale", RecipeValue(kv.second*entry["likelihood_scale"].as_double()));
+      else
+        entry.push_back(RecipeValue(kv.second), "likelihood_scale");
+    }
+  }
+  // (GB9) a likelihood written with ~ that has a learning rate, rate y = w
+  bool rated_likelihood(const std::string &y) const
+  {
+    return this->statement_rates.count(y) && this->data_names.count(y);
+  }
 
   static bool loss_term(const RecipeValue &value)
   {
@@ -11017,12 +11365,24 @@ private:
       for (const ModelStatement &st : this->model_statements)
         if ((st.op == "~") && st.observed && (st.variable == name))
           tilde = true;
+      // (GB9) a likelihood written with ~: its factor (named after the data
+      // variable) scaled by w, in finish_likelihood_rates
+      if (tilde && !kinds.count(name))
+      {
+        static const std::set<std::string> refused = {"abc_uniform", "abc_gaussian", "whittle", "sde", "dirichlet_process", "pitman_yor"};
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.op == "~") && st.observed && (st.variable == name) && (kind_of(st.value) == "call") &&
+              refused.count(st.value["function"].as_string()))
+            this->error(statement, "rate " + name + " = w: the likelihood of " + name + " is " + st.value["function"].as_string() +
+                        "(…), which a learning rate cannot take" +
+                        ((st.value["function"].as_string() == "whittle") ? std::string(" (whittle(f, w) has its own weight w)") : std::string()) + ".");
+        this->likelihood_rates[name] = this->rate_number(statement["value"], "rate " + name + " = w");
+        continue;
+      }
       if (!kinds.count(name))
-        this->error(statement, tilde
-                    ? "rate " + name + " = w: a learning rate on a likelihood written with ~ is not available yet; "
-                      "write the factor as a function, factor " + name + " = density(log = cpp::f, rate = w)."
-                    : "rate " + name + " = w: " + name + " is not a factor made of model statements (factor " + name +
-                      " += …). For factor name = density(…), loss(…) or sbi(…), give the rate as their argument, rate = w.");
+        this->error(statement, "rate " + name + " = w: " + name + " is not a factor made of model statements (factor " + name +
+                    " += …) or a likelihood written with ~ (" + name + " ~ … with " + name + " data). For factor name = "
+                    "density(…), loss(…) or sbi(…), give the rate as their argument, rate = w.");
       if (with_cpp.count(name))
         this->error(statement, "rate " + name + " = w: the factor has terms written in C++ (cpp::f(…)), which a learning rate "
                     "cannot reach yet; multiply them in the C++ function.");
@@ -11124,6 +11484,12 @@ private:
                         " }): its values then come from the data of the file that runs the filter.");
       }
     std::string code = R"ILIKE(// model statements (generated by the ilike language, I4a)
+// (S2-a) the size of a data variable at run time: 0 its length, 1 its rows, 2 its columns
+inline double ilike_model_data_size(const Data &data, const char *name, int which)
+{
+  const arma::mat &value = data[name];
+  return (which == 0) ? (double)value.n_elem : ((which == 1) ? (double)value.n_rows : (double)value.n_cols);
+}
 inline double ilike_model_dbeta(double x, double a, double b)
 {
   if (x <= 0.0 || x >= 1.0) return -std::numeric_limits<double>::infinity();
@@ -13551,6 +13917,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       term.problem = "it is not a datum (" + forms + ", y data)";
       return term;
     }
+    if (this->rated_likelihood(st.variable)) // (GB9)
+    {
+      term.problem = "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w)";
+      return term;
+    }
     for (size_t k = 0; k < arguments.size(); ++k)
       if ((k != term.which) && this->reads_name(arguments[k], u))
       {
@@ -13835,7 +14206,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           const RecipeValue &arguments = other.value["arguments"];
           const std::string g = other.value["function"].as_string();
           const RecipeValue* p = NULL;
-          bool ok = (other.op == "~") && other.observed;
+          bool ok = (other.op == "~") && other.observed && !this->rated_likelihood(other.variable) /* (GB9) */;
           CodeContext loops;
           for (const ModelLoop &loop : other.loops)
             loops.indices.insert(loop.index);
@@ -13890,7 +14261,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         {
           const ModelStatement &other = this->model_statements[k];
           const RecipeValue &arguments = other.value["arguments"];
-          bool ok = (other.op == "~") && other.observed && (other.value["function"].as_string() == "norm") && (arguments.size() == 2) &&
+          bool ok = (other.op == "~") && other.observed && !this->rated_likelihood(other.variable) /* (GB9) */ && (other.value["function"].as_string() == "norm") && (arguments.size() == 2) &&
                     !reads(arguments[1], u) && !reads(other.indices, u);
           std::string problem;
           if (ok)
@@ -13936,7 +14307,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         {
           const ModelStatement &other = this->model_statements[k];
           const RecipeValue &arguments = other.value["arguments"];
-          bool ok = (other.op == "~") && other.observed && (other.value["function"].as_string() == "mvnorm") && (arguments.size() == 2) &&
+          bool ok = (other.op == "~") && other.observed && !this->rated_likelihood(other.variable) /* (GB9) */ && (other.value["function"].as_string() == "mvnorm") && (arguments.size() == 2) &&
                     (row_target(other) || (other.indices.size() == 0)) && !reads(other.indices, u) && !reads(arguments[1], u) &&
                     (rows ? (is_row(arguments[0]) && is_name_node(arguments[0]["target"], u) && !reads(arguments[0]["indices"][0], u))
                           : is_name_node(arguments[0], u));
@@ -14020,7 +14391,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             if (&other == &ms)
               continue;
             const RecipeValue &arguments = other.value["arguments"];
-            bool ok = (other.op == "~") && other.observed && (other.value["function"].as_string() == "norm") && (arguments.size() == 2) &&
+            bool ok = (other.op == "~") && other.observed && !this->rated_likelihood(other.variable) /* (GB9) */ && (other.value["function"].as_string() == "norm") && (arguments.size() == 2) &&
                       !reads(arguments[0], u) && !reads(arguments[1], mu) && !reads(other.indices, u) && !reads(other.indices, mu);
             RecipeValue mean_index, sd_index;
             if (ok)
@@ -16431,6 +16802,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         if (!st.observed)
           this->error(st.node, who + ": " + st.variable + " ~ … reads " + listed + " but " + st.variable + " is not data, so it is not a "
                       "measurement (only data may depend on the path).");
+        if (this->rated_likelihood(st.variable)) // (GB9)
+          this->error(st.node, who + ": the measurement " + st.variable + " has a learning rate (rate " + st.variable + " = w), which the "
+                      "path's filter does not apply: leave out the rate, or use moves on the path's elements.");
         const std::string m_who = who + " (the measurement of " + st.variable + ")";
         const std::string shape = "a measurement reading " + names[0] + " is for (t in a:b) " + st.variable + "[t] ~ … reading " + names[0] +
                                   "[t] (1 ≤ a ≤ b ≤ " + std::to_string(m.T) + ", numbers or constants), and " + names[0] + "[t - 1] too when a ≥ 2, or for (j in 1:M) " +
@@ -19077,13 +19451,66 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     factor.push_back(this->placeholder(jacobian, "generator_jacobian"), "generator_jacobian");
   }
 
+  // (GB6) block_poisson(blocks = L, mean = m, pilots = R, correlated = true)
+  // for a scoring rule: {L, m, R, correlated}
+  RecipeValue sbi_block_poisson(const RecipeValue &debias)
+  {
+    if ((kind_of(debias) != "call") || (debias["function"].as_string() != "block_poisson"))
+      this->error(debias, "debias = block_poisson(blocks = L, mean = m, pilots = R, correlated = true).");
+    Arguments bp = this->split_arguments(debias);
+    this->allow_only(debias, bp, {"blocks", "mean", "pilots", "correlated"}, 0);
+    double blocks = 20.0, mean = 1.0, pilots = 1.0;
+    bool correlated = true;
+    arma::mat number;
+    if (bp.has("blocks"))
+    {
+      if (!this->numeric(bp.named["blocks"], number) || (number.n_elem != 1) || (number(0) < 1.0) || (number(0) != std::floor(number(0))))
+        this->error(bp.named["blocks"], "block_poisson(blocks = L): L, the number of blocks, is a whole number of at least 1.");
+      blocks = number(0);
+    }
+    if (bp.has("mean"))
+    {
+      if (!this->numeric(bp.named["mean"], number) || (number.n_elem != 1) || !(number(0) > 0.0))
+        this->error(bp.named["mean"], "block_poisson(mean = m): m, the mean number of estimates of the loss in each block, is positive.");
+      mean = number(0);
+    }
+    if (bp.has("pilots"))
+    {
+      if (!this->numeric(bp.named["pilots"], number) || (number.n_elem != 1) || (number(0) < 1.0) || (number(0) != std::floor(number(0))))
+        this->error(bp.named["pilots"], "block_poisson(pilots = R): R, the number of pilot estimates, is a whole number of at least 1.");
+      pilots = number(0);
+    }
+    if (bp.has("correlated"))
+    {
+      const RecipeValue &c = bp.named["correlated"];
+      if (kind_of(c) != "logical")
+        this->error(c, "block_poisson(correlated = true | false): whether a proposal keeps all blocks but one of the current estimate's random numbers.");
+      correlated = c["value"].as_bool();
+    }
+    RecipeValue out = RecipeValue::list();
+    out.push_back(RecipeValue(blocks), "blocks");
+    out.push_back(RecipeValue(mean), "mean");
+    out.push_back(RecipeValue(pilots), "pilots");
+    out.push_back(RecipeValue(correlated), "correlated");
+    return out;
+  }
+
   // sbi(method(…), simulate = cpp::f, data = y, summaries = cpp::g)
   RecipeValue sbi_factor(const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"method", "simulate", "data", "summaries", "rate", "generator", "noise", "forecast", "from"}, 1);
+    this->allow_only(call, arguments, {"method", "simulate", "data", "summaries", "rate", "generator", "noise", "forecast", "from", "debias"}, 1);
     RecipeValue method = arguments.positional.empty() ? (arguments.has("method") ? arguments.named["method"] : RecipeValue())
                                                       : arguments.positional[0];
+    // (GB6) debias = block_poisson(…): a scoring rule's unbiased estimate of exp(-rate * loss)
+    if (arguments.has("debias"))
+    {
+      std::string rule = method.is_null() ? std::string() : this->builtin_name(method);
+      if ((rule != "energy_score") && (rule != "kernel_score") && (rule != "mmd"))
+        this->error(arguments.named["debias"], "sbi(…, debias = block_poisson(…)): debiasing is for a scoring rule (energy_score, kernel_score or mmd).");
+      if (arguments.has("forecast"))
+        this->error(arguments.named["debias"], "sbi(…, forecast = …, debias = …): a prequential scoring rule cannot be debiased yet.");
+    }
     // (GB1) sbi(scoring rule, …, rate = w): the learning rate, given to the
     // scoring rule's call (where the registry reads it, constants included)
     if (arguments.has("rate"))
@@ -19168,6 +19595,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                        "simulate_data_model");
     if (!method.is_null())
       factor.push_back(this->builtin_node(method, false), "sbi_likelihood");
+    if (arguments.has("debias"))
+      factor.push_back(this->sbi_block_poisson(arguments.named["debias"]), "sbi_debias");
     const RecipeValue &data_variable = arguments.named["data"];
     std::string variables;
     if (kind_of(data_variable) == "name")
@@ -19343,6 +19772,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + x};
+      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
+        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -19491,6 +19922,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + x};
+      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
+        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -19582,6 +20015,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + x};
+      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
+        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -19627,6 +20062,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + mu + " or " + v};
+      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
+        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -23640,6 +24077,120 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     this->refuse_gradient_with_coins(call);
     if ((kind_of(call) != "call") || !call.contains("arguments"))
       return this->lower_move_kind(statement, name, call);
+    {
+      // (unbiased MCMC, unbiased-mcmc.md UM-7 (C)) coupling = automatic |
+      // reflection | maximal | maximal(eta = e) | common: how the move's
+      // proposals are coupled in unbiased MCMC's pairs of chains. Taken off the
+      // call; the move is lowered as before, with ("coupling", kind, eta) in
+      // its entry, which only unbiased MCMC reads.
+      const RecipeValue &arguments = call["arguments"];
+      const std::vector<std::string> keys = arguments.names();
+      RecipeValue rest = RecipeValue::list(), coupling;
+      for (size_t i = 0; i < arguments.size(); ++i)
+      {
+        const std::string key = (i < keys.size()) ? keys[i] : "";
+        if (key == "coupling")
+        {
+          if (!coupling.is_null())
+            this->error(arguments[i], "coupling = … is given twice.");
+          coupling = arguments[i];
+        }
+        else
+          rest.push_back(arguments[i], key);
+      }
+      if (!coupling.is_null())
+      {
+        const std::string usage = "coupling = automatic (the default: the proposal's own choice), reflection (Gaussian "
+                                  "proposals), maximal, maximal(eta = e) with 0 < e <= 1, or common (the same random numbers "
+                                  "for both chains)";
+        const std::string function = call["function"].as_string();
+        static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh"};
+        if (!call["namespace"].as_string().empty() || !takes.count(function))
+          this->error(coupling, "coupling = … is an option of metropolis, metropolis_hastings and independent_mh moves (unbiased "
+                                "MCMC cannot couple " + function + "(…) yet).");
+        RecipeValue entry = RecipeValue::list();
+        if ((kind_of(coupling) == "call") && coupling["namespace"].as_string().empty() &&
+            (coupling["function"].as_string() == "maximal"))
+        {
+          Arguments given = this->split_arguments(coupling);
+          this->allow_only(coupling, given, {"eta"}, 1);
+          RecipeValue eta = !given.positional.empty() ? given.positional[0] : (given.has("eta") ? given.named["eta"] : RecipeValue());
+          arma::mat number;
+          if (eta.is_null() || !this->numeric(eta, number) || (number.n_elem != 1) || !(number(0) > 0.0) || !(number(0) <= 1.0))
+            this->error(coupling, usage + ".");
+          entry.push_back(RecipeValue(std::string("maximal")), "kind");
+          entry.push_back(RecipeValue(number(0)), "eta");
+        }
+        else
+        {
+          if ((kind_of(coupling) != "name") || !coupling["namespace"].as_string().empty())
+            this->error(coupling, usage + ".");
+          const std::string kind = coupling["name"].as_string();
+          if ((kind != "automatic") && (kind != "reflection") && (kind != "maximal") && (kind != "common"))
+            this->error(coupling, usage + ".");
+          entry.push_back(RecipeValue(kind), "kind");
+        }
+        Move move = this->lower_move(statement, name, call_with(call, function, rest));
+        move.entry.push_back(entry, "coupling");
+        return move;
+      }
+    }
+    {
+      // (DA1, mcmc-kernels.md DA) screen = [s] (one stage) or [[a], [b]]
+      // (several), screen_prior = false: delayed acceptance, the stages
+      // before the move's own factors
+      const RecipeValue &arguments = call["arguments"];
+      const std::vector<std::string> keys = arguments.names();
+      RecipeValue rest = RecipeValue::list(), screen, screen_prior;
+      for (size_t i = 0; i < arguments.size(); ++i)
+      {
+        const std::string key = (i < keys.size()) ? keys[i] : "";
+        if (key == "screen")
+          screen = arguments[i];
+        else if (key == "screen_prior")
+          screen_prior = arguments[i];
+        else
+          rest.push_back(arguments[i], key);
+      }
+      if (!screen.is_null() || !screen_prior.is_null())
+      {
+        const std::string function = call["function"].as_string();
+        static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh"};
+        if (!call["namespace"].as_string().empty() || !takes.count(function))
+          this->error(call, "screen = […] (delayed acceptance) is an option of metropolis, metropolis_hastings and "
+                            "independent_mh moves, for now (" + function + "(…) has no stages).");
+        if (screen.is_null())
+          this->error(call, "screen_prior = … goes with screen = […].");
+        // [s, t]: one stage; [[s], [t, u]]: one stage per inner list
+        std::vector<RecipeValue> stages;
+        bool nested = (kind_of(screen) == "vector") && (screen["elements"].size() > 0);
+        if (nested)
+          for (size_t k = 0; k < screen["elements"].size(); ++k)
+            if (kind_of(screen["elements"][k]) != "vector")
+              nested = false;
+        if (nested)
+          for (size_t k = 0; k < screen["elements"].size(); ++k)
+            stages.push_back(screen["elements"][k]);
+        else
+          stages.push_back(screen);
+        RecipeValue numbers = RecipeValue::list();
+        for (const RecipeValue &stage : stages)
+        {
+          if ((kind_of(stage) == "vector") && (stage["elements"].size() == 0))
+            this->error(screen, "screen = […]: a stage lists no factors.");
+          numbers.push_back(this->factor_numbers_of(stage), "");
+        }
+        Move move = this->lower_move(statement, name, call_with(call, function, rest));
+        move.entry.push_back(numbers, "screen");
+        if (!screen_prior.is_null())
+        {
+          if (kind_of(screen_prior) != "logical")
+            this->error(screen_prior, "screen_prior = true (the default: the move's priors join the first stage) or false.");
+          move.entry.push_back(RecipeValue(screen_prior["value"].as_bool()), "screen_prior");
+        }
+        return move;
+      }
+    }
     const RecipeValue &arguments = call["arguments"];
     const std::vector<std::string> keys = arguments.names();
     RecipeValue rest = RecipeValue::list(), acceptance;
@@ -26539,6 +27090,34 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         if (settings.contains(target))
           this->error(statement, "\"weighting\" is set more than once.");
         settings.push_back(RecipeValue(word), target);
+      }
+      else if (target == "estimator")
+      {
+        // (unbiased MCMC, unbiased-mcmc.md UM-7 (A)) estimator = unbiased(burn_in
+        // = k, length = l, lag = L): the section is run by unbiased_MCMC(),
+        // which reads the three numbers (a setting, as a list)
+        const std::string usage = "estimator = unbiased(burn_in = k, length = l, lag = L): the burn-in k, the length l >= k and "
+                                  "the lag L >= 1 of unbiased MCMC's pairs of chains";
+        if ((kind_of(value) != "call") || !value["namespace"].as_string().empty() || (value["function"].as_string() != "unbiased"))
+          this->error(value, usage + ".");
+        Arguments given = this->split_arguments(value);
+        this->allow_only(value, given, {"burn_in", "length", "lag"}, 3);
+        const std::vector<std::string> names = {"burn_in", "length", "lag"};
+        RecipeValue entry = RecipeValue::list();
+        entry.push_back(RecipeValue(std::string("unbiased")), "type");
+        for (size_t k = 0; k < names.size(); ++k)
+        {
+          RecipeValue v = (k < given.positional.size()) ? given.positional[k] : (given.has(names[k]) ? given.named[names[k]] : RecipeValue());
+          if (v.is_null())
+            continue;
+          arma::mat number;
+          if (!this->numeric(v, number) || (number.n_elem != 1) || !(number(0) >= 0.0) || (number(0) != std::floor(number(0))))
+            this->error(v, usage + " (whole numbers).");
+          entry.push_back(RecipeValue(number(0)), names[k]);
+        }
+        if (settings.contains(target))
+          this->error(statement, "\"estimator\" is set more than once.");
+        settings.push_back(entry, target);
       }
       else
       {

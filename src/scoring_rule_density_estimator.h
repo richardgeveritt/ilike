@@ -65,7 +65,15 @@ public:
   // the observations as rows (n x d)
   arma::mat observation_rows(const Parameters &data) const;
   // the loss times the rate, for simulations x (m x d) and observations y (n x d)
-  double rated_loss(const arma::mat &x, const arma::mat &y) const;
+  // (GB11) with observation weights c (one per row of y; empty: all 1), the
+  // loss sum_i c_i S(x, y_i): the observation terms weighted, the
+  // simulations' pairwise term counted sum_i c_i times (data tempering: c is
+  // 1 for the rows taken in, r for the next, 0 for the rest)
+  double rated_loss(const arma::mat &x, const arma::mat &y, const arma::colvec &c = arma::colvec()) const;
+  // (GB11) the observation weights at k rows taken in and the share r of the
+  // next, in the tempering order (the rows' own, or a permutation)
+  arma::colvec observation_weights(arma::uword n, long k, double r) const;
+  void set_tempering_order(const std::vector<size_t> &order_in) { this->tempering_order = order_in; }
   // (GB2b) the loss (without the rate) of weighted simulations: the
   // simulations x_a with weights v_a (summing to 1) stand for the mixture
   // sum_a v_a delta_{x_a}, and the pairwise terms are the weighted
@@ -81,9 +89,10 @@ public:
   void set_generator_jacobian(GeneratorJacobianPtr jacobian_in) { this->generator_jacobian = jacobian_in; }
   bool has_gradient() const { return this->generator_jacobian != NULL; }
   arma::mat gradient_of_log(const std::string &variable, const Parameters &parameters,
-                            const arma::mat &x, const arma::mat &noise, const arma::mat &y) const;
+                            const arma::mat &x, const arma::mat &noise, const arma::mat &y,
+                            const arma::colvec &c = arma::colvec()) const;
   // d loss / d x_a for each simulation a (m x d), equal weights
-  arma::mat loss_gradient_in_simulations(const arma::mat &x, const arma::mat &y) const;
+  arma::mat loss_gradient_in_simulations(const arma::mat &x, const arma::mat &y, const arma::colvec &c = arma::colvec()) const;
 
   // (GB4) prequential: each simulation is a forecast of every row from
   // `from` (numbered from 1) to the last, stacked as rows (flattened, column
@@ -96,6 +105,9 @@ public:
   // without bias: within-copy pairs averaged over M(M - 1), between-copy
   // pairs over M^2, each weighted 1/copies^2 (one copy: the usual U-statistic)
   void set_copies(size_t copies_in) { this->copies = (copies_in > 0) ? copies_in : 1; }
+  // (GB10) the copied variables, for the gradient: simulation a, of copy
+  // j, has its Jacobian at copy j's parameters, and adds to row j
+  void set_copy_variables(const std::vector<std::string> &variables_in) { this->copy_variables = variables_in; }
   bool is_prequential() const { return this->prequential_from > 0; }
   size_t number_of_terms(const Parameters &data) const { return this->observation_rows(data).n_rows; }
   double prequential_rated_loss(const arma::mat &x, const arma::mat &y, size_t k, double r) const;
@@ -123,6 +135,8 @@ protected:
   GeneratorJacobianPtr generator_jacobian = NULL; // (GB3)
   size_t prequential_from = 0;                     // (GB4) 0: not prequential
   size_t copies = 1;                               // (GB5)
+  std::vector<std::string> copy_variables;         // (GB10)
+  std::vector<size_t> tempering_order;             // (GB11) empty: the rows' order
 
 };
 

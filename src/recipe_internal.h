@@ -8,6 +8,7 @@
 // SMC settings) and algorithm_interface.cpp (algorithms and the functions
 // exported to R). dev/plan.md 3.5, CH4.
 
+#include "discrepancy.h"
 #include <set>
 #include <algorithm> // std::equal
 #include <cctype>    // std::tolower
@@ -163,6 +164,10 @@ struct MoveFactors {
   bool reads_cached = true;
   // (C387) a jump with streams = shared (another move must refresh its estimates)
   bool shared_streams = false;
+  // (DA1) screen = […]: the stages before the move's own factors (0-based),
+  // and whether the move's priors join the first (screen_prior, default true)
+  std::vector<std::vector<size_t>> screens;
+  bool screen_prior = true;
 };
 
 void inform_once(const std::string &note);
@@ -186,6 +191,7 @@ RecipeValue get_abc_lp_uniform_parameter_info(const RecipeValue &model_parameter
 RecipeValue get_abc_enki_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
 RecipeValue get_sl_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
 RecipeValue get_scoring_rule_parameter_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name);
+RecipeValue get_discrepancy_abc_info(const RecipeValue &model_parameters, const RecipeValue &current_sbi, const std::string &sbi_name, DiscrepancySpec &spec);
 RecipeValue get_kf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood, const std::string &likelihood_name);
 size_t get_forward_states(const RecipeValue &model_parameters, const RecipeValue &current_likelihood);
 RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood, const std::string &likelihood_name);

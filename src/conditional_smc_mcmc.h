@@ -13,6 +13,7 @@ using namespace Rcpp;
 
 namespace ilike
 {
+struct CoupledCategoricalDraws;
 
 class ParticleFilter;
 class CompleteDataSSMFactor;
@@ -126,6 +127,17 @@ public:
   // (U8) as the kernel of an annealed path (AIS-cSMC): conditional SMC with
   // or without backward sampling is reversible (Chopin & Singh 2015); with
   // ancestor sampling it is not claimed here
+  // (unbiased MCMC, unbiased-mcmc.md UM-8.6) the coupled conditional particle
+  // filter (Jacob, Lindsten & Schon; with backward sampling, Lee, Singh &
+  // Vihola): common random numbers, and maximal couplings of the ancestor,
+  // final and backward draws, by X's run recording and Y's following
+  bool can_couple(std::string &why) const;
+  bool can_meet() const { return true; }
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
   bool reversible_parts(std::string &why) const
   {
     if (this->ancestor_sampling)
@@ -167,6 +179,8 @@ protected:
   bool resampling_scheme_given = false;
   // (made at the first move from the factor's filter; a run changes it)
   mutable std::unique_ptr<ParticleFilter> filter;
+  // (UM-8.6) during a coupled step: its draws (not owned; NULL otherwise)
+  mutable CoupledCategoricalDraws* coupled_draws = NULL;
   // (CS2b-4)
   bool on_model_variable = false;
   LatentCandidates candidates;
