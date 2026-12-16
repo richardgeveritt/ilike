@@ -262,3 +262,5 @@ version,date,note
 0.0.120.1,2026-12-16,"internal support in SMC with MCMC moves for tuning the moves from another run's particles (groundwork for SMC run in rounds; nothing changes for users)"
 0.0.121.0,2026-12-16,"ensemble MCMC (enkf) stops the filter early for proposals that are certain to be rejected, when each observation is linear_gaussian or nonlinear_gaussian with its covariance written as numbers or an expression of the parameters (not a C++ or R function) and the default estimator; such chains change, with the same target"
 0.0.121.1,2026-12-16,"error messages in R code use plain dots instead of the ellipsis character, and the forward_backward help page writes x_(t+1), so the package passes R CMD check"
+0.0.121.2,2026-12-16,"SMC^2 uses much less memory: each MCMC state an outer particle keeps stores its particle filter's written generation as numbers instead of a copy of the filter (results unchanged)"
+0.0.121.3,2026-12-16,"SMC^2 with an ensemble Kalman filter: a generation written before it is weighted has incremental log-likelihood 0 and ESS NaN, instead of unset numbers that changed from run to run"

@@ -106,6 +106,10 @@ public:
   void write_to_file_with_current(const std::string &directory_name,
                                   const std::string &index,
                                   const FactorVariables* current) const;
+  // see FactorVariables::write_compact_values_with_current
+  void write_compact_values_with_current(const std::string &directory_name,
+                                         const std::string &index,
+                                         const double *values) const;
 
   void redo_carry_over(const FactorVariables* source,
                        const Parameters &new_parameters,
@@ -200,6 +204,11 @@ protected:
     std::vector<std::string> names;
   };
   mutable std::unique_ptr<FactorDirectories> factor_directories;
+  // write_compact_values, and with with_current its _with_current form
+  void write_compact(const std::string &directory_name,
+                     const std::string &index,
+                     const double *values,
+                     bool with_current) const;
 
 };
 }

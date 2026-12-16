@@ -999,6 +999,16 @@ void SMCOutput::fill_compact_generations(size_t first, size_t last, bool renorma
 
 void SMCOutput::write_compact_nested(const std::string &dir_name)
 {
+  this->write_compact_nested(dir_name, this->log_likelihood,
+                             this->times.empty() ? 0.0 : this->times.back(),
+                             this->compact_generations);
+}
+
+void SMCOutput::write_compact_nested(const std::string &dir_name,
+                                     double log_likelihood_in,
+                                     double time_in,
+                                     const std::vector<CompactGeneration> &generations)
+{
   // One file per outer iteration (directory dir_name + "_smc"), shared by the
   // outer points written one after another: each stored inner generation's
   // points, weights, ancestors and output lengths are appended, so they are
@@ -1027,9 +1037,9 @@ void SMCOutput::write_compact_nested(const std::string &dir_name)
   // most of a PMMH run with a kept path went there); groups and strings are
   // made at once, as before
   H5AppendBuffer &buffer = this->estimator->h5_buffer;
-  buffer.value("log_likelihood", this->log_likelihood);
-  buffer.value("time", this->times.empty() ? 0.0 : this->times.back());
-  for (auto &generation : this->compact_generations)
+  buffer.value("log_likelihood", log_likelihood_in);
+  buffer.value("time", time_in);
+  for (auto &generation : generations)
   {
     std::string group = "iteration/" + std::to_string(generation.iteration + 1);
     HighFive::Group grp = h5_ensure_group(hf, group);
@@ -1053,6 +1063,104 @@ void SMCOutput::write_compact_nested(const std::string &dir_name)
     buffer.flush(hf);
 }
 
+// The generation a run that follows its caller writes (write_to_file): its
+// latest; for a particle filter whose latest is only propagated (not yet
+// weighted by an observation), the one before
+bool SMCOutput::following_written_generation(size_t &g) const
+{
+  if (this->all_particles.empty())
+    return false;
+  g = this->all_particles.size() - 1;
+  bool filter = (dynamic_cast<const ParticleFilter*>(this->estimator) != NULL);
+  if (filter && !this->latest_generation_weighted && (g > 0))
+    g = g - 1;
+  return true;
+}
+
+// (SMC² memory, dev/efficiency.md, 2026-12-16) The compact record of a
+// particle filter that follows its caller: what write_to_file writes for it,
+// as numbers, so that the caller's MCMC chain can store numbers instead of a
+// copy of the filter for each state it keeps. Layout: [0] 1 if there is a
+// generation to write (0: nothing is written), [1] the log-likelihood,
+// [2] the time, [3] the generation's incremental log-likelihood, [4] its ESS,
+// [5] whether it was resampled, then N unnormalised log weights, N normalised
+// log weights (recomputed from the unnormalised, as write_to_file does), and
+// the N points (d numbers each, as write_to_file's columns). The record must
+// have the same size for every state of a chain, so only without the exchange
+// step (which changes N); other runs have no record (0) and are stored whole.
+size_t SMCOutput::compact_size() const
+{
+  const ParticleFilter* filter = dynamic_cast<const ParticleFilter*>(this->estimator);
+  if ((filter == NULL) || !this->estimator->written_while_following || filter->has_exchange())
+    return 0;
+  size_t d = 0;
+  for (auto v : this->estimator->vector_variable_sizes)
+    d += v;
+  return 6 + this->estimator->number_of_particles*(d + 2);
+}
+
+void SMCOutput::compact_values(double *values) const
+{
+  const size_t size = this->compact_size();
+  std::fill(values, values + size, 0.0);
+  size_t g = 0;
+  if (!this->following_written_generation(g))
+    return;
+  const size_t N = this->estimator->number_of_particles;
+  const size_t d = (size - 6)/N - 2;
+  // (MoveOutput::back() gives a reference only from a non-const output; it is
+  // only read here)
+  Particles &particles = const_cast<SMCOutput*>(this)->all_particles[g];
+  if (particles.is_flat() || (particles.particles.size() != N) || (particles.unnormalised_log_weights.n_elem != N))
+    Rcpp::stop("SMCOutput::compact_values: the generation to record does not have the filter's number of points (internal error).");
+  values[0] = 1.0;
+  values[1] = this->log_likelihood;
+  values[2] = this->times.empty() ? 0.0 : this->times.back();
+  values[3] = particles.log_normalising_constant_ratio;
+  values[4] = particles.ess;
+  values[5] = static_cast<double>(static_cast<int>(particles.resampled_flag));
+  double* unnormalised = values + 6;
+  double* normalised = unnormalised + N;
+  double* points = normalised + N;
+  const double log_total = log_sum_exp(particles.unnormalised_log_weights);
+  for (size_t i = 0; i < N; ++i)
+  {
+    unnormalised[i] = particles.unnormalised_log_weights[i];
+    normalised[i] = particles.unnormalised_log_weights[i] - log_total;
+  }
+  for (size_t i = 0; i < N; ++i)
+  {
+    arma::rowvec point = particles.particles[i]->back().get_rowvec(this->estimator->vector_variables);
+    if (point.n_elem != d)
+      Rcpp::stop("SMCOutput::compact_values: a point does not have the filter's dimension (internal error).");
+    std::copy(point.begin(), point.end(), points + i*d);
+  }
+}
+
+void SMCOutput::write_compact_values(const std::string &directory_name,
+                                     const std::string &index,
+                                     const double *values)
+{
+  // as write_to_file for a filter that follows its caller, from the record
+  if (values[0] == 0.0)
+    return;
+  const size_t N = this->estimator->number_of_particles;
+  const size_t d = (this->compact_size() - 6)/N - 2;
+  CompactGeneration generation;
+  generation.iteration = 0;
+  generation.incremental_log_likelihood = values[3];
+  generation.ess = values[4];
+  generation.resampled = static_cast<int>(values[5]);
+  generation.unnormalised_log_weights = arma::colvec(values + 6, N);
+  generation.normalised_log_weights = arma::colvec(values + 6 + N, N);
+  generation.points_transposed = arma::mat(values + 6 + 2*N, d, N);
+  generation.output_lengths.assign(N, 1.0);
+  generation.schedule_parameters = "";
+  std::vector<CompactGeneration> generations;
+  generations.push_back(std::move(generation));
+  this->write_compact_nested(directory_name, values[1], values[2], generations);
+}
+
 void SMCOutput::write_to_file(const std::string &dir_name,
                               const std::string &index)
 {
@@ -1074,12 +1182,10 @@ void SMCOutput::write_to_file(const std::string &dir_name,
   // propagated, predictive one), with its normalised weights recomputed
   if (this->estimator->written_while_following)
   {
-    if (!this->all_particles.empty())
+    size_t g = 0;
+    if (this->following_written_generation(g))
     {
-      size_t g = this->all_particles.size() - 1;
       bool filter = (dynamic_cast<const ParticleFilter*>(this->estimator) != NULL);
-      if (filter && !this->latest_generation_weighted && (g > 0))
-        g = g - 1;
       this->fill_compact_generations(g, g + 1, filter);
       // one record per run, all in the same group: the nested layout puts
       // each outer state's run at the same place in every group it has, so

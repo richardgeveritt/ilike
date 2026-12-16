@@ -274,7 +274,19 @@ public:
   {
     Rcpp::stop("FactorVariables::write_compact_values: no compact records.");
   }
-  
+  // (SMC² memory, 2026-12-16) a chain's last stored state, when it is the
+  // current one, called on the current state's factor variables: as
+  // write_compact_values, except that the outputs of runs that follow the
+  // caller are written from this (the current) state, as
+  // write_to_file_with_current does for a stored copy. Default:
+  // write_compact_values.
+  virtual void write_compact_values_with_current(const std::string &directory_name,
+                                                 const std::string &index,
+                                                 const double *values) const
+  {
+    this->write_compact_values(directory_name, index, values);
+  }
+
   virtual void close_ofstreams()=0;
 
 protected:

@@ -246,6 +246,15 @@ protected:
   bool compacted = false;
   void compact();
   void write_compact_nested(const std::string &dir_name);
+  // (SMC² memory, 2026-12-16) the same, for a run's log-likelihood, time and
+  // generations given (write_compact_values writes a stored state's record)
+  void write_compact_nested(const std::string &dir_name,
+                            double log_likelihood_in,
+                            double time_in,
+                            const std::vector<CompactGeneration> &generations);
+  // the generation write_to_file writes for a filter that follows its caller;
+  // false if there is none
+  bool following_written_generation(size_t &g) const;
   // (AS6) the compact records of the stored generations from first on, the
   // particles kept
   void fill_compact_generations(size_t first, size_t last = size_t(-1), bool renormalise = false);
@@ -274,6 +283,17 @@ protected:
 
   bool pending = false;
 public:
+  // (SMC² memory, dev/efficiency.md, 2026-12-16) a compact record of what
+  // write_to_file writes (see LikelihoodEstimatorOutput::compact_size), for a
+  // particle filter that follows its caller (SMC²) and keeps its number of
+  // particles (no exchange step): the generation it writes, as numbers. A
+  // stored MCMC state of the caller then keeps these numbers rather than a
+  // copy of the whole filter. 0 (no record) otherwise.
+  size_t compact_size() const;
+  void compact_values(double *values) const;
+  void write_compact_values(const std::string &directory_name,
+                            const std::string &index,
+                            const double *values);
   // (C2) an importance sampler's estimate whose run has ended (terminate():
   // its points are gone): evaluating it again would read them, so it keeps
   // its value (a new run, simulate, clears this): estimate_complete, and the

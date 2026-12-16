@@ -230,6 +230,9 @@ void StandardMCMCOutput::record(const Particle &particle_in)
     {
       this->store.append(particle_in.parameters);
     }
+    // (as in the rich branch: write_factors writes the last stored state, when
+    // it is the current one, with the current state's following runs)
+    this->last_iteration_stored = true;
   }
 }
 
@@ -383,9 +386,17 @@ void StandardMCMCOutput::write_factors(const std::string &directory_name,
   size_t n = this->store.size();
   // Every stored iteration is written with the values it had when it was
   // stored (the current state's factor outputs are only used to reach the
-  // estimators that write them).
+  // estimators that write them); except, as in the rich branch above, the
+  // last stored state when it is the current one: there the outputs of runs
+  // that follow the caller (SMC²'s filters) are written from the current
+  // state, which the caller has weighted since at its latest target
   for (size_t i=0; i<n; ++i)
-    this->current.factor_variables->write_compact_values(directory_name, index, this->store.extras_of(i));
+  {
+    if (this->last_iteration_stored && (i + 1 == n))
+      this->current.factor_variables->write_compact_values_with_current(directory_name, index, this->store.extras_of(i));
+    else
+      this->current.factor_variables->write_compact_values(directory_name, index, this->store.extras_of(i));
+  }
 }
 
 void StandardMCMCOutput::write_ensemble_factors(const std::string &directory_name,

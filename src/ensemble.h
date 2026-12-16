@@ -109,7 +109,11 @@ public:
   
   arma::mat get_packed_members() const;
   
-  double log_normalising_constant_ratio;
+  // (set when the ensemble is weighted; until then, as a new ensemble is
+  // written when its caller follows it (SMC²: predicted, not yet weighted by
+  // its observation), 0 and NaN, as Particles starts, rather than unset
+  // memory: found 2026-12-16, values of 1e-312 that changed run to run)
+  double log_normalising_constant_ratio = 0.0;
   
   // stored here
   std::vector<std::unique_ptr<MoveOutput>> members;
@@ -123,7 +127,7 @@ public:
   // only here for output
   Parameters schedule_parameters;
   
-  double ess;
+  double ess = arma::datum::nan;
   
   // used in path sampling, otherwise empty
   std::vector<double> log_measurement_likelihood_means;

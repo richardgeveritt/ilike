@@ -1070,6 +1070,21 @@ void VectorFactorVariables::write_compact_values(const std::string &directory_na
                                                  const std::string &index,
                                                  const double *values) const
 {
+  this->write_compact(directory_name, index, values, false);
+}
+
+void VectorFactorVariables::write_compact_values_with_current(const std::string &directory_name,
+                                                              const std::string &index,
+                                                              const double *values) const
+{
+  this->write_compact(directory_name, index, values, true);
+}
+
+void VectorFactorVariables::write_compact(const std::string &directory_name,
+                                          const std::string &index,
+                                          const double *values,
+                                          bool with_current) const
+{
   // the same directories as write_to_file, built once per directory
   if (!this->factor_directories)
     this->factor_directories.reset(new FactorDirectories());
@@ -1085,8 +1100,15 @@ void VectorFactorVariables::write_compact_values(const std::string &directory_na
   size_t offset = 0;
   for (size_t i=0; i<this->likelihood_estimator_outputs.size(); ++i)
   {
-    this->likelihood_estimator_outputs[i]->write_compact_values(cache.names[i], index, values + offset);
-    offset += this->likelihood_estimator_outputs[i]->compact_size();
+    LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[i].get();
+    // (as write_to_file_with_current) a run that follows the caller is
+    // written from the current state, which the caller has weighted since
+    const SMC* algorithm = with_current ? dynamic_cast<const SMC*>(output->get_likelihood_estimator()) : NULL;
+    if ((algorithm != NULL) && algorithm->is_written_while_following())
+      output->write_to_file(cache.names[i], index);
+    else
+      output->write_compact_values(cache.names[i], index, values + offset);
+    offset += output->compact_size();
   }
 }
 
