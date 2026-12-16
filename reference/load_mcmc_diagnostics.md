@@ -16,6 +16,11 @@ the Bernoulli factory that made each accept decision (each loop flips
 the factors' coins once). A long tail of loops means the bounds are
 loose; `portkey` with `beta` below 1 limits it.
 
+A move with `screen = [...]` (delayed acceptance) records
+`stages_passed`: the number of stages each proposal passed, from 0
+(rejected by the first screen) to the number of screens plus one
+(accepted).
+
 ## Usage
 
 ``` r
@@ -38,4 +43,5 @@ load_mcmc_diagnostics(results_directory, target = NULL)
 A data frame with one row per stored iteration: Chain, Iteration
 (counting stored iterations, as in load_mcmc_output), then the moves'
 diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical)
-and accept_stat; for a Bernoulli factory factory_loops).
+and accept_stat; for a Bernoulli factory factory_loops; with screens
+stages_passed).

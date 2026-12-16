@@ -189,6 +189,9 @@ the package has:
   10000 points simulated from a constant velocity linear-Gaussian
   dynamic model (process noise standard deviation = 1).
 
+- [`continue_SMC()`](https://richardgeveritt.github.io/ilike/reference/continue_SMC.md)
+  : Continue an SMC run over the data when new observations arrive.
+
 - [`convert_bugs_model()`](https://richardgeveritt.github.io/ilike/reference/convert_bugs_model.md)
   : Convert a BUGS, JAGS or NIMBLE model to the ilike language
 
@@ -200,6 +203,9 @@ the package has:
 
 - [`convert_stan_model()`](https://richardgeveritt.github.io/ilike/reference/convert_stan_model.md)
   : Convert a Stan program to the ilike language
+
+- [`coupling_bounds()`](https://richardgeveritt.github.io/ilike/reference/coupling_bounds.md)
+  : Convergence bounds from unbiased MCMC's meeting times
 
 - [`dc_tree()`](https://richardgeveritt.github.io/ilike/reference/dc_tree.md)
   : The tree of divide-and-conquer SMC
@@ -278,8 +284,14 @@ the package has:
 - [`load_smc_tuning()`](https://richardgeveritt.github.io/ilike/reference/load_smc_tuning.md)
   : Load the tuning values of an SMC run with esjd adaptation.
 
+- [`load_unbiased_mcmc_output()`](https://richardgeveritt.github.io/ilike/reference/load_unbiased_mcmc_output.md)
+  : Load the output of unbiased MCMC
+
 - [`maximise()`](https://richardgeveritt.github.io/ilike/reference/maximise.md)
   : Find a mode or a maximum likelihood with optimiser moves.
+
+- [`meeting_times()`](https://richardgeveritt.github.io/ilike/reference/meeting_times.md)
+  : Meeting times of unbiased MCMC
 
 - [`mixture_centres()`](https://richardgeveritt.github.io/ilike/reference/mixture_centres.md)
   : The states of MCMC chains, as the centres of a mixture of proposals.
@@ -324,6 +336,15 @@ the package has:
 - [`tune_rate()`](https://richardgeveritt.github.io/ilike/reference/tune_rate.md)
   : Tune the learning rate of a generalised posterior by its
   predictions.
+
+- [`tune_unbiased_MCMC()`](https://richardgeveritt.github.io/ilike/reference/tune_unbiased_MCMC.md)
+  : Choose the settings of unbiased MCMC from a pilot run
+
+- [`unbiased_MCMC()`](https://richardgeveritt.github.io/ilike/reference/unbiased_MCMC.md)
+  : Unbiased MCMC with coupled chains
+
+- [`unbiased_estimate()`](https://richardgeveritt.github.io/ilike/reference/unbiased_estimate.md)
+  : Unbiased estimates from unbiased MCMC
 
 - [`whittle_diagnostic()`](https://richardgeveritt.github.io/ilike/reference/whittle_diagnostic.md)
   : Whether the Whittle approximation is accurate for a model

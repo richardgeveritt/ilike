@@ -26,10 +26,12 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/compile.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/constant_velocity_x.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/constant_velocity_y.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/continue_SMC.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_bugs_model.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_ilike_file.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_ilike_version.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_stan_model.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/coupling_bounds.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/dc_tree.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/estimate_variability.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/evaluate_log.html</loc></url>
@@ -53,7 +55,9 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/load_smc_output.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/load_smc_skeleton.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/load_smc_tuning.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/load_unbiased_mcmc_output.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/maximise.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/meeting_times.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/mixture_centres.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/nested_sampling_weights.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/periodogram.html</loc></url>
@@ -66,6 +70,9 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/toy_model_rwm_ggmcmc.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/toy_model_rwm_ilike.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/tune_rate.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/tune_unbiased_MCMC.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/unbiased_MCMC.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/unbiased_estimate.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/whittle_diagnostic.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/zero_variance.html</loc></url>
 </urlset>

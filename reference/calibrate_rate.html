@@ -45,7 +45,14 @@ estimate from bootstraps resamples.
 The factor's value at \(\theta\) is taken to be \(-w_0 L(\theta)\), where \(w_0\) is the rate it was compiled
 with (current_rate). An estimated loss (a scoring rule) is evaluated with new simulations at each point for
 &quot;reference&quot;, and with the same seed at every point (common random numbers, a fixed function of
-\(\theta\)) for the minimisations of &quot;unit_information&quot;."><meta property="og:description" content="A generalised (Gibbs) posterior is \(\pi(\theta) \exp\{-w L(\theta)\}\), with a loss \(L\) in place of the
+\(\theta\)) for the minimisations of &quot;unit_information&quot;.
+A predictively oriented factor, pro(lik, copies = m, rate = w), is calibrated on its diagonal, where all
+copies are equal: there its target is the \(m\)-th power of the generalised posterior at rate \(w/m\), so the
+rule gives that posterior's rate \(w_G\) (returned as gibbs_rate) and the proposed rate is \(m w_G\)
+(the scale of Bayes when \(w_G = 1\), as for the log score with its own likelihood as reference). The points are
+one copy's parameters, the factor's own rate is read from the recipe (current_rate is not used), and the
+prior factor, which holds every copy's prior, is divided by \(m\). &quot;coverage&quot; is refused for it: a
+predictively oriented posterior is meant not to concentrate on one parameter value."><meta property="og:description" content="A generalised (Gibbs) posterior is \(\pi(\theta) \exp\{-w L(\theta)\}\), with a loss \(L\) in place of the
 log likelihood (a factor written with loss(…), a scoring rule sbi(energy_score(…), …), or a
 likelihood with rate = w). The learning rate \(w\) sets the posterior's spread. This function proposes a
 value of \(w\) for the factor factor, by one of the rules of Bissiri, Holmes and Walker (2016), without
@@ -91,7 +98,14 @@ estimate from bootstraps resamples.
 The factor's value at \(\theta\) is taken to be \(-w_0 L(\theta)\), where \(w_0\) is the rate it was compiled
 with (current_rate). An estimated loss (a scoring rule) is evaluated with new simulations at each point for
 &quot;reference&quot;, and with the same seed at every point (common random numbers, a fixed function of
-\(\theta\)) for the minimisations of &quot;unit_information&quot;."></head><body>
+\(\theta\)) for the minimisations of &quot;unit_information&quot;.
+A predictively oriented factor, pro(lik, copies = m, rate = w), is calibrated on its diagonal, where all
+copies are equal: there its target is the \(m\)-th power of the generalised posterior at rate \(w/m\), so the
+rule gives that posterior's rate \(w_G\) (returned as gibbs_rate) and the proposed rate is \(m w_G\)
+(the scale of Bayes when \(w_G = 1\), as for the log score with its own likelihood as reference). The points are
+one copy's parameters, the factor's own rate is read from the recipe (current_rate is not used), and the
+prior factor, which holds every copy's prior, is divided by \(m\). &quot;coverage&quot; is refused for it: a
+predictively oriented posterior is meant not to concentrate on one parameter value."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -99,7 +113,7 @@ with (current_rate). An estimated loss (a scoring rule) is evaluated with new si
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.132.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.150.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -175,6 +189,13 @@ estimate from <code>bootstraps</code> resamples.</p></dd>
 with (<code>current_rate</code>). An estimated loss (a scoring rule) is evaluated with new simulations at each point for
 <code>"reference"</code>, and with the same seed at every point (common random numbers, a fixed function of
 \(\theta\)) for the minimisations of <code>"unit_information"</code>.</p>
+<p>A predictively oriented factor, <code>pro(lik, copies = m, rate = w)</code>, is calibrated on its diagonal, where all
+copies are equal: there its target is the \(m\)-th power of the generalised posterior at rate \(w/m\), so the
+rule gives that posterior's rate \(w_G\) (returned as <code>gibbs_rate</code>) and the proposed rate is \(m w_G\)
+(the scale of Bayes when \(w_G = 1\), as for the log score with its own likelihood as reference). The points are
+one copy's parameters, the factor's own rate is read from the recipe (<code>current_rate</code> is not used), and the
+prior factor, which holds every copy's prior, is divided by \(m\). <code>"coverage"</code> is refused for it: a
+predictively oriented posterior is meant not to concentrate on one parameter value.</p>
     </div>
 
     <div class="section level2">
@@ -226,7 +247,7 @@ the same parameters.</p></dd>
 
 
 <dt id="arg-current-rate">current_rate<a class="anchor" aria-label="anchor" href="#arg-current-rate"></a></dt>
-<dd><p>(optional) The rate the loss factor was compiled with (default 1).</p></dd>
+<dd><p>(optional) The rate the loss factor was compiled with (default 1; for a <code>pro(…)</code> factor, read from the recipe).</p></dd>
 
 
 <dt id="arg-pairs">pairs<a class="anchor" aria-label="anchor" href="#arg-pairs"></a></dt>

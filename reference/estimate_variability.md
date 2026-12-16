@@ -100,13 +100,20 @@ the size of the factor (number of particles, members or simulations), so
 multiplying the size by `scale` brings the criterion to about `target`:
 `scale` is log(1 + relative_variance) / log(1 + target) for the relative
 variance (exact when the log estimate is normal), and (sd / target)^2
-for the standard deviation of the log. Check the result by running again
-at the new size. A warning is given when the largest estimate holds more
-than a fifth of the total of all of them: the relative variance then
-rests on a few estimates and is uncertain. If more replicates do not
-settle it, the estimate may have heavy tails (an infinite relative
-variance, whatever the size of the factor), and a chain using it can
-behave badly even when the variance of the log estimate looks moderate;
-correlated estimates (`correlated = ...`) or a better proposal in the
-filter may help. For a synthetic likelihood, whose estimate is not
-unbiased, the same rule is a reasonable guide.
+for the standard deviation of the log. A large relative variance cannot
+be measured from a modest number of replicates: it comes from rare large
+estimates that the replicates seldom contain, so the sample relative
+variance falls far short of it (with 200 replicates and a variance of
+the log of 5, it is typically 3 to 9, where the lognormal value is about
+150). So for the relative variance, `scale` uses the larger of log(1 +
+relative_variance) and the variance of the log estimates; the two agree
+near the target, where the relative variance decides. Check the result
+by running again at the new size. A warning is given when the largest
+estimate holds more than a fifth of the total of all of them: the
+relative variance then rests on a few estimates and is uncertain. If
+more replicates do not settle it, the estimate may have heavy tails (an
+infinite relative variance, whatever the size of the factor), and a
+chain using it can behave badly even when the variance of the log
+estimate looks moderate; correlated estimates (`correlated = ...`) or a
+better proposal in the filter may help. For a synthetic likelihood,
+whose estimate is not unbiased, the same rule is a reasonable guide.

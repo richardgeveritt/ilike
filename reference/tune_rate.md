@@ -70,7 +70,8 @@ tune_rate(
 
 - current_rate:
 
-  (optional) The rate the loss factor was compiled with (default 1).
+  (optional) The rate the loss factor was compiled with (default 1; for
+  a `pro(…)` factor, read from the recipe).
 
 - repeats:
 
@@ -106,7 +107,11 @@ density of the test observations, \\-\sum_i \log \sum_k W_k p(y_i \mid
 \theta_k)\\, with \\\log p(y_i \mid \theta)\\ the loss factor's value at
 one test observation divided by `current_rate` (so the factor's data
 must not have sizes compiled into the model: a function reading the
-data's length, not a loop to a constant). Each score is a Monte Carlo
-estimate: compare rates by more than its error (`repeats > 1` runs the
-whole tuning again with other seeds and reports the scores' standard
-deviation).
+data's length, not a loop to a constant; a likelihood written as
+statements must loop over its data's size, `for (i in 1:length(y))`,
+which is read at run time). For a `pro(…)` factor the predictive of each
+particle is the mixture over its copies, so `score = "factor"` with a
+`pro` scoring rule tunes the rate of a predictively oriented posterior.
+Each score is a Monte Carlo estimate: compare rates by more than its
+error (`repeats > 1` runs the whole tuning again with other seeds and
+reports the scores' standard deviation).

@@ -17,7 +17,7 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.132.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.150.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -110,7 +110,7 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 
 
 <dt id="arg-current-rate">current_rate<a class="anchor" aria-label="anchor" href="#arg-current-rate"></a></dt>
-<dd><p>(optional) The rate the loss factor was compiled with (default 1).</p></dd>
+<dd><p>(optional) The rate the loss factor was compiled with (default 1; for a <code>pro(…)</code> factor, read from the recipe).</p></dd>
 
 
 <dt id="arg-repeats">repeats<a class="anchor" aria-label="anchor" href="#arg-repeats"></a></dt>
@@ -142,7 +142,7 @@ squared MMD between the predictive and the test observations); or <code>"log"</c
 likelihood (a likelihood with <code>rate = w</code>, or the log score): minus the log predictive density of the test
 observations, \(-\sum_i \log \sum_k W_k p(y_i \mid \theta_k)\), with \(\log p(y_i \mid \theta)\) the loss
 factor's value at one test observation divided by <code>current_rate</code> (so the factor's data must not have sizes
-compiled into the model: a function reading the data's length, not a loop to a constant). Each score is a Monte Carlo estimate: compare rates by more than its error (<code>repeats &gt; 1</code> runs the
+compiled into the model: a function reading the data's length, not a loop to a constant; a likelihood written as statements must loop over its data's size, <code>for (i in 1:length(y))</code>, which is read at run time). For a <code>pro(…)</code> factor the predictive of each particle is the mixture over its copies, so <code>score = "factor"</code> with a <code>pro</code> scoring rule tunes the rate of a predictively oriented posterior. Each score is a Monte Carlo estimate: compare rates by more than its error (<code>repeats &gt; 1</code> runs the
 whole tuning again with other seeds and reports the scores' standard deviation).</p>
     </div>
 
