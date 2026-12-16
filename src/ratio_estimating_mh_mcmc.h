@@ -60,8 +60,12 @@ public:
                               Particle &particle,
                               Particle &scratch);
 
-  // (no per-iteration diagnostics: those of hmc describe its own accept step)
-  void diagnostic_names(std::vector<std::string> &names) const { names.clear(); }
+  // (no per-iteration diagnostics but the Bernoulli factory's loops: those
+  // of hmc describe its own accept step)
+  void diagnostic_names(std::vector<std::string> &names) const;
+  void diagnostic_move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch, bool adapting, double* row);
+  // (mcmc-kernels.md BA-5) portkey and coins with exchange, involution and averaged steps
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
 
   Particle subsample_move(RandomNumberGenerator &rng,
                           const Particle &particle) const;
@@ -84,7 +88,8 @@ protected:
               Particle &proposed_particle,
               double &acceptance_probability,
               Particle* refreshed = NULL,
-              bool* refreshed_made = NULL) const;
+              bool* refreshed_made = NULL,
+              size_t* loops = NULL) const;
 
   void accept(Particle &proposed_particle) const;
 

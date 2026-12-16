@@ -1358,6 +1358,9 @@ void SMCMCMCMove::set_held_update(HeldParameterUpdate* update_in, const Paramete
     this->sequencer.set_hold_at_end(true);
   if (update_in->reweights())
     update_in->set_weighting_index(this->index.get());
+  // (ML1c) the update's evaluations in parallel when the moves' are (the
+  // factors evaluated by several threads at once: rich_chunk_mode 1)
+  update_in->set_parallel(this->parallel && (this->rich_chunk_mode() == 1), this->number_of_threads);
 }
 
 // (L4) the generation just reweighted from power p0 to p (p0 >= 1): each
@@ -2563,7 +2566,9 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     }
     else
     {
-      if (this->parallel)
+      // ((ML1c) not for saem's or pgd's first draw from the prior, whole
+      // particles: cheap beside the steps, which are in parallel)
+      if (this->parallel && !this->held_update)
         this->parallel_refused = true;
       this->simulate_proposal(current_state);
     }

@@ -45,8 +45,8 @@ SMC = function(recipe,
   {
     prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
     if (!is.null(dc_tree_of(prepared$recipe)))
-      stop(paste("SMC: with tree = …, the weighting is each node's: node(…, weighting = ", weighting,
-                 ", kernel = k), k a move of the section of the form metropolis_hastings(…) (the others are SMC with MCMC moves).",
+      stop(paste("SMC: with tree = ..., the weighting is each node's: node(..., weighting = ", weighting,
+                 ", kernel = k), k a move of the section of the form metropolis_hastings(...) (the others are SMC with MCMC moves).",
                  sep = ""), call. = FALSE)
   }
   if (identical(weighting, "invariant"))

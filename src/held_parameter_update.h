@@ -3,6 +3,7 @@
 
 #include <RcppArmadillo.h>
 #include <memory>
+#include <functional>
 #include <string>
 #include <vector>
 #include "conjugate_fit.h"
@@ -14,6 +15,7 @@ namespace ilike
 
 class Index;
 class Particles;
+class Transform;
 
 // (ML, dev/algorithms/optimisation.md) marginal maximum likelihood in
 // latent-variable models: parameters theta held by an SMC with MCMC moves,
@@ -45,6 +47,14 @@ public:
   // (0: none, and the run ends after the steps); and the stopping test
   // converged(score = z, window = m) (z <= 0: none)
   void set_information_generations(size_t generations_in) { this->information_generations = generations_in; }
+  // (ML3b) information = averaged: Louis' two terms averaged through the steps
+  // (no generations held after them)
+  void set_averaged_information() { this->averaged_information = true; this->information_generations = 0; }
+  bool information_is_averaged() const { return this->averaged_information; }
+  // (ML3c) the Monte Carlo standard deviations of I's elements and of the
+  // standard errors (empty if not estimated)
+  const arma::mat& information_monte_carlo_error() const { return this->information_error; }
+  const arma::colvec& standard_errors_monte_carlo_error() const { return this->standard_error_error; }
   void set_score_stop(double z_in, size_t window_in) { this->stop_z = z_in; this->stop_window = window_in; }
   void set_maximum_steps(size_t steps_in) { this->maximum_steps = steps_in; }
   // (ML4) weights = ratio(cess = c): the generations are reweighted by
@@ -68,6 +78,12 @@ public:
     this->schedule_values.push_back(schedule_value);
   }
   const std::vector<double>& log_evidences() const { return this->log_evidence_values; }
+  // (ML4c) each step's fraction t of the proposed step taken (ratio weights)
+  const std::vector<double>& fractions() const { return this->fraction_values; }
+  // (ML4b) log p(theta_0) (NaN: not known, or the first particles were not
+  // drawn at theta_0), the running estimate's constant
+  void set_start_log_prior(double value) { this->start_prior = value; }
+  double start_log_prior() const { return this->start_prior; }
   const std::vector<double>& schedule_points() const { return this->schedule_values; }
   virtual ~HeldParameterUpdate();
   HeldParameterUpdate(const HeldParameterUpdate &another);
@@ -87,6 +103,12 @@ public:
   bool stopped_by_score() const { return this->score_stop_hit; }
   // the Polyak average: the mean of the path's rows after burnin + (steps - burnin)/2
   arma::rowvec average() const;
+  // (ML1b) the score step on a transformed scale (transform = [log(s)], …):
+  // owned
+  void set_transform(Transform* transform_in);
+  // (ML1c) the update's per-particle evaluations in parallel chunks (only
+  // when the SMC's factors may be evaluated by several threads at once)
+  void set_parallel(bool parallel_in, size_t threads_in) { this->parallel_population = parallel_in; this->threads = threads_in; }
   // the mean Louis estimate (empty if none) and the number of generations in it
   const arma::mat& information() const { return this->information_sum; }
   size_t information_count() const { return this->information_estimates; }
@@ -107,6 +129,9 @@ protected:
   virtual arma::rowvec propose(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters,
                                const arma::colvec &weights, double gamma)=0;
   virtual void check_start(const Element &e, double value) const {}
+  // (ML4c) whether the gain scales the step (the score step) or the
+  // averaging of the statistics (SAEM)
+  virtual bool gain_is_step() const { return true; }
 
   arma::rowvec current(const Parameters &schedule_parameters) const;
 
@@ -115,7 +140,8 @@ protected:
   // update's factors in theta's elements
   void population_derivatives(Particles &generation, Parameters &schedule_parameters, const arma::colvec &weights,
                               bool hessians, arma::mat &scores, arma::colvec &mean_score, arma::mat &mean_hessian,
-                              const std::string &who) const;
+                              const std::string &who, bool with_gradients = true) const;
+  std::vector<arma::uword> element_positions(Parameters &schedule_parameters, arma::uword &total) const;
   void set_theta(Parameters &schedule_parameters, const arma::rowvec &theta) const;
   // update's work (with ratio weights, update adds the left-out factors' change)
   void update_theta(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters);
@@ -155,8 +181,34 @@ protected:
   double ratio_cess = 0.5;
   std::vector<double> log_evidence_values;
   std::vector<double> schedule_values;
+  std::vector<double> fraction_values;
+  // (ML3b)
+  bool averaged_information = false;
+  std::vector<arma::mat> louis_second;
+  std::vector<arma::colvec> louis_first;
+  std::vector<size_t> louis_rows;
+  void finish_averaged_information();
+  // (ML3c) the Monte Carlo error of I and of the standard errors
+  std::vector<arma::mat> information_terms; // (the held pass's per-generation estimates)
+  arma::mat information_error;
+  arma::colvec standard_error_error;
+  void monte_carlo_error(const std::vector<arma::mat> &deviations, const arma::colvec &weights);
+  // (ML1c)
+  bool parallel_population = false;
+  size_t threads = 1;
+  void for_particles(size_t n, const std::function<void(size_t)> &body) const;
+  // (ML1b)
+  std::unique_ptr<Transform> transform;
+  std::string stacked_name;
+  std::vector<std::pair<arma::uword, arma::uword>> shapes;
+  Parameters as_parameters(const arma::rowvec &theta) const;
+  arma::rowvec as_row(const Parameters &parameters) const;
+  arma::rowvec to_transformed(const arma::rowvec &theta) const;
+  arma::rowvec from_transformed(const arma::rowvec &z) const;
+  arma::rowvec point_along(const arma::rowvec &from, const arma::rowvec &to, double t) const;
   std::unique_ptr<Index> left_out; // (the update's factors not in the SMC's weights; NULL: none)
   arma::colvec left_out_change;
+  double start_prior = arma::datum::nan;
 };
 
 // (ML2) SAEM (Delyon, Lavielle & Moulines 1999; with MCMC draws, Kuhn &
@@ -178,6 +230,7 @@ protected:
   arma::rowvec propose(RandomNumberGenerator &rng, Particles &generation, Parameters &schedule_parameters,
                        const arma::colvec &weights, double gamma);
   void check_start(const Element &e, double value) const;
+  bool gain_is_step() const { return false; }
   size_t burnin;
   double decay;
   arma::mat averages; // 2 x (elements): the averaged coefficients
@@ -198,6 +251,8 @@ class ScoreUpdate : public HeldParameterUpdate
 {
 public:
   ScoreUpdate(const std::vector<Element> &elements_in, Index* index_in, const Gain &gain_in, bool fisher_in, bool noise_in);
+  // (ML1d) subsample = m: the score from minibatches of m terms of each likelihood plate
+  void set_subsample(size_t m) { this->subsample = m; }
   HeldParameterUpdate* duplicate() const { return new ScoreUpdate(*this); }
 protected:
   double gain(size_t k) const;
@@ -206,6 +261,7 @@ protected:
   Gain the_gain;
   bool fisher;
   bool noise;
+  size_t subsample = 0;
 };
 
 }

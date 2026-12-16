@@ -19,6 +19,8 @@
 #include "utils.h"
 #include "parameter_particle_simulator.h"
 #include "categorical_transition_kernel.h"
+#include "composite_proposal_kernel.h"
+#include "custom_no_params_proposal_kernel.h"
 #include "finite_state_recursions.h"
 #include "vector_factor_variables.h"
 #include "hmm_factor_variables.h"
@@ -207,6 +209,9 @@ void ParticleFilter::make_copy(const ParticleFilter &another)
   this->prior_factors = another.prior_factors;
   this->measurement_factors = another.measurement_factors;
   this->finite_state_independent = another.finite_state_independent;
+  this->finite_state_names = another.finite_state_names;
+  this->finite_state_lengths = another.finite_state_lengths;
+  this->finite_state_sizes = another.finite_state_sizes;
   // (TW1) the copy has its own look-ahead estimator; its output and data are
   // made when it first runs
   if (another.lookahead != nullptr)
@@ -1796,6 +1801,157 @@ double ParticleFilter::complete_data_log_density(const Parameters &conditioned_o
   return result;
 }
 
+FiniteStateLayout ParticleFilter::finite_state_layout(const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who)
+{
+  FiniteStateLayout layout;
+  const std::vector<std::string> names = this->state_variables(conditioned_on_parameters);
+  if (names.empty())
+    Rcpp::stop(who + ": the inner file's state was not found (does the outer model have a variable of the same name?).");
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  const ProposalKernel* transition = hmm->get_transition_kernel();
+  // (FS16) declared by the lowering: as declared (the transition evaluated
+  // pair by pair, the generic route)
+  if (!this->finite_state_names.empty())
+  {
+    for (const std::string &v : names)
+      if (std::find(this->finite_state_names.begin(), this->finite_state_names.end(), v) == this->finite_state_names.end())
+        Rcpp::stop(who + ": " + v + " is a variable of the state but not of the declared finite state (internal error).");
+    layout.variables = this->finite_state_names;
+    layout.lengths = this->finite_state_lengths;
+    layout.sizes = this->finite_state_sizes;
+    layout.K = 1;
+    for (size_t v = 0; v < layout.variables.size(); ++v)
+      for (size_t d = 0; d < layout.lengths[v]; ++d)
+        layout.K = layout.K*layout.sizes[v];
+    if ((states_given > 0) && (states_given != layout.K))
+      Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the state has " + std::to_string(layout.K) + " joint values.");
+    return layout;
+  }
+  this->set_generation_context(0);
+  // every variable at 1, for a matrix that reads another variable (given)
+  Parameters ones;
+  for (const std::string &v : names)
+    ones[v] = arma::mat(1, 1, arma::fill::value(1.0));
+  ones.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+  if (names.size() == 1)
+  {
+    layout.variables = names;
+    size_t K = states_given;
+    if (const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(transition))
+    {
+      bool valid = true;
+      const size_t from_matrix = categorical->transition_matrix(ones, &valid).n_rows;
+      if ((states_given > 0) && (states_given != from_matrix))
+        Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the transition's matrix is " +
+                   std::to_string(from_matrix) + " x " + std::to_string(from_matrix) + ".");
+      K = from_matrix;
+    }
+    if (K == 0)
+      Rcpp::stop(who + ": the number of values of " + names[0] + " is not known: write the transition as categorical(matrix = P)" +
+                 std::string((who.rfind("forward", 0) == 0) ? ", or give forward(inner, states = K)." : "."));
+    layout.sizes.push_back(K);
+    layout.lengths.push_back(1);
+    layout.K = K;
+    return layout;
+  }
+  // several variables: one transition statement each, categorical(matrix = …)
+  const CompositeProposalKernel* composite = dynamic_cast<const CompositeProposalKernel*>(transition);
+  const std::string requirement = who + ": a state of several variables (" + std::to_string(names.size()) + " here) takes one "
+                                  "transition statement per variable, each categorical(matrix = P).";
+  if (composite == NULL)
+    Rcpp::stop(requirement);
+  const std::vector<std::string> &variables = composite->get_variables();
+  std::vector<const ProposalKernel*> kernels;
+  for (size_t k = 0; k < composite->number_of_kernels(); ++k)
+    kernels.push_back(composite->get_kernel(k));
+  if ((variables.size() != names.size()) || (kernels.size() != variables.size()))
+    Rcpp::stop(requirement);
+  for (const std::string &v : names)
+    if (std::find(variables.begin(), variables.end(), v) == variables.end())
+      Rcpp::stop(requirement + " " + v + " has none.");
+  layout.variables = variables;
+  layout.K = 1;
+  for (size_t k = 0; k < kernels.size(); ++k)
+  {
+    const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(kernels[k]);
+    if (categorical == NULL)
+      Rcpp::stop(requirement + " The transition of " + variables[k] + " is not.");
+    bool valid = true;
+    const size_t size = categorical->transition_matrix(ones, &valid).n_rows;
+    layout.sizes.push_back(size);
+    layout.lengths.push_back(1);
+    layout.K = layout.K*size;
+  }
+  if ((states_given > 0) && (states_given != layout.K))
+    Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the state's variables have " + std::to_string(layout.K) +
+               " joint values.");
+  return layout;
+}
+
+Parameters ParticleFilter::finite_state_at(const FiniteStateLayout &layout, size_t j, const Parameters &conditioned_on_parameters) const
+{
+  Parameters at;
+  size_t rest = j - 1;
+  for (size_t v = 0; v < layout.variables.size(); ++v)
+  {
+    arma::mat value(layout.lengths[v], 1);
+    for (size_t d = 0; d < layout.lengths[v]; ++d)
+    {
+      value(d) = double(rest % layout.sizes[v] + 1);
+      rest = rest/layout.sizes[v];
+    }
+    at[layout.variables[v]] = value;
+  }
+  at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
+  return at;
+}
+
+std::map<std::string, arma::mat> ParticleFilter::finite_state_decode(const FiniteStateLayout &layout, const arma::colvec &joint) const
+{
+  std::map<std::string, arma::mat> out;
+  for (size_t v = 0; v < layout.variables.size(); ++v)
+    out[layout.variables[v]] = arma::mat(joint.n_elem, layout.lengths[v]);
+  for (arma::uword t = 0; t < joint.n_elem; ++t)
+  {
+    size_t rest = size_t(joint(t)) - 1;
+    for (size_t v = 0; v < layout.variables.size(); ++v)
+      for (size_t d = 0; d < layout.lengths[v]; ++d)
+      {
+        out[layout.variables[v]](t, d) = double(rest % layout.sizes[v] + 1);
+        rest = rest/layout.sizes[v];
+      }
+  }
+  return out;
+}
+
+bool ParticleFilter::finite_state_collapsed() const
+{
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  return (this->predictions_per_update > 1) && (hmm != NULL) && hmm->has_lagged();
+}
+
+std::vector<std::pair<size_t, bool>> ParticleFilter::finite_state_steps() const
+{
+  std::vector<std::pair<size_t, bool>> steps;
+  steps.push_back(std::make_pair(size_t(0), true));
+  const size_t G = this->number_of_generations();
+  const size_t m = this->finite_state_collapsed() ? 1 : this->predictions_per_update;
+  for (size_t g = 1; g < G; ++g)
+    for (size_t k = 0; k < m; ++k)
+      steps.push_back(std::make_pair(g, (k + 1 == m) && this->generation_is_observed(g)));
+  return steps;
+}
+
+std::vector<size_t> ParticleFilter::finite_state_observed_steps() const
+{
+  const std::vector<std::pair<size_t, bool>> steps = this->finite_state_steps();
+  std::vector<size_t> observed;
+  for (size_t s = 0; s < steps.size(); ++s)
+    if (steps[s].second)
+      observed.push_back(s);
+  return observed;
+}
+
 // (FS1, dev/algorithms/state-space.md FS) what the forward algorithm cannot
 // take: settings of a particle filter that change what a step is
 void ParticleFilter::check_finite_state(const std::string &who) const
@@ -1807,17 +1963,11 @@ void ParticleFilter::check_finite_state(const std::string &who) const
     Rcpp::stop(who + ": correlated = crank_nicolson(…) is a setting of a particle filter; the forward algorithm has no random numbers to correlate.");
   if (this->follows_caller_target)
     Rcpp::stop(who + ": taking the observations in one at a time (an outer sequence = data(…)) is not available with the forward algorithm yet.");
-  if (this->predictions_per_update != 1)
-    Rcpp::stop(who + ": predictions_per_update must be 1 (several transitions between observations are not summed over yet).");
-  if (this->bridges != 1)
-    Rcpp::stop(who + ": bridges must be 1 (filter steps between observations are not summed over yet).");
   if (!this->exact_observed.empty())
     Rcpp::stop(who + ": a state observed exactly is not available with the forward algorithm.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   if (hmm == NULL)
     Rcpp::stop(who + ": the inner file is not a state-space model.");
-  if (hmm->has_lagged())
-    Rcpp::stop(who + ": a measurement reading the previous state is not available with the forward algorithm yet.");
   if (!this->has_backward_density())
     Rcpp::stop(who + ": the forward algorithm needs the probabilities of the transition: write it as "
                "categorical(matrix = P), or give density(…, log = …).");
@@ -1830,7 +1980,9 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
                                                    std::vector<arma::colvec>* filtering,
                                                    std::vector<arma::mat>* transitions,
                                                    const std::string &who,
-                                                   std::vector<arma::colvec>* log_terms_kept)
+                                                   std::vector<arma::colvec>* log_terms_kept,
+                                                   size_t observed_limit,
+                                                   double share)
 {
   if (this->initialised == false)
   {
@@ -1838,43 +1990,28 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
     this->initialised = true;
   }
   this->check_finite_state(who);
-  const std::vector<std::string> names = this->state_variables(conditioned_on_parameters);
-  if (names.empty())
-    Rcpp::stop(who + ": the inner file's state was not found (does the outer model have a variable of the same name?).");
-  if (names.size() != 1)
-    Rcpp::stop(who + ": the state is one variable taking the values 1 to K; the inner file's state has " +
-               std::to_string(names.size()) + " variables.");
-  const std::string &state = names[0];
+  // (FS11) the state's layout: one variable, or several (joint values)
+  const FiniteStateLayout layout = this->finite_state_layout(conditioned_on_parameters, states_given, who);
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   const ProposalKernel* transition = hmm->get_transition_kernel();
-  const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(transition);
-  // the state at value j (1..K) at the current time's context
-  auto at_value = [&](size_t j) {
-    Parameters at;
-    at[state] = arma::mat(1, 1, arma::fill::value(double(j)));
-    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
-    return at;
-  };
-  // K: the size of the transition's matrix, or the number given
-  size_t K = states_given;
-  if (categorical != NULL)
-  {
-    this->set_generation_context(0);
-    bool valid = true;
-    const size_t from_matrix = categorical->transition_matrix(at_value(1), &valid).n_rows;
-    if ((states_given > 0) && (states_given != from_matrix))
-      Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the transition's matrix is " +
-                 std::to_string(from_matrix) + " x " + std::to_string(from_matrix) + ".");
-    K = from_matrix;
-  }
-  if (K == 0)
-    Rcpp::stop(who + ": the number of values of " + state + " is not known: write the transition as categorical(matrix = P)" +
-               std::string((who.rfind("forward", 0) == 0) ? ", or give forward(inner, states = K)." : "."));
+  const CategoricalTransitionKernel* categorical = (layout.variables.size() == 1) ? dynamic_cast<const CategoricalTransitionKernel*>(transition) : NULL;
+  // the state at joint value j (1..K) at the current time's context
+  auto at_value = [&](size_t j) { return this->finite_state_at(layout, j, conditioned_on_parameters); };
+  const size_t K = layout.K;
   VectorIndex priors(this->prior_factors);
   VectorIndex measurements(this->measurement_factors);
+  // (FS8) measurements reading the previous state (C406): a term L_t(i, j) for
+  // each pair, folded into the step's matrix W_t(i, j) = P_t(i, j) exp(L_t(i, j) - m_t)
+  std::vector<size_t> plain_factors, lagged_factors;
+  for (size_t f : this->measurement_factors)
+    (hmm->is_lagged(f) ? lagged_factors : plain_factors).push_back(f);
+  VectorIndex plain(plain_factors);
+  VectorIndex lagged(lagged_factors);
   ForwardRecursion recursion;
   std::vector<Particle> previous, current;
-  const size_t T = this->number_of_times();
+  // (FS9) the steps: one per observation time, or with steps between them
+  const std::vector<std::pair<size_t, bool>> steps = this->finite_state_steps();
+  const size_t T = steps.size();
   if (filtering != NULL)
     filtering->clear();
   if (transitions != NULL)
@@ -1884,11 +2021,22 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
   }
   if (log_terms_kept != NULL)
     log_terms_kept->clear();
+  size_t observed_done = 0; // (FS10)
   for (size_t t = 0; t < T; ++t)
   {
+    // (FS10) the caller's data tempering: stop after observed_limit
+    // observations, or take a share of the next one's measurements
+    bool partial = false;
+    if (steps[t].second && (observed_done == observed_limit))
+    {
+      if (!(share > 0.0))
+        return (t == 0) ? 0.0 : recursion.get_log_likelihood();
+      partial = true;
+    }
     // the same context, and the same terms in the same order, as the
     // complete-data density (complete_data_log_density) at each path
-    this->set_generation_context(t);
+    if ((t == 0) || (steps[t].first != steps[t - 1].first))
+      this->set_generation_context(steps[t].first);
     current.clear();
     current.reserve(K);
     arma::colvec log_terms(K);
@@ -1899,8 +2047,8 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
       double term = 0.0;
       if (t == 0)
         term = current[j].evaluate_likelihoods(&priors);
-      if (term != -arma::datum::inf)
-        term = term + current[j].evaluate_likelihoods(&measurements);
+      if ((term != -arma::datum::inf) && steps[t].second)
+        term = term + (partial ? share : 1.0)*current[j].evaluate_likelihoods(lagged_factors.empty() ? &measurements : &plain);
       log_terms(j) = term;
     }
     if (log_terms_kept != NULL)
@@ -1936,11 +2084,49 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
           for (size_t j = 0; j < K; ++j)
             P(i, j) = std::exp(transition->evaluate_kernel(current[j], previous[i]));
       }
+      // (FS13) a generation's m transitions as one step
+      if (this->finite_state_collapsed())
+      {
+        arma::mat power = P;
+        for (size_t k = 1; k < this->predictions_per_update; ++k)
+          power = power*P;
+        P = power;
+      }
+      double lagged_constant = 0.0;
+      if (!lagged_factors.empty() && steps[t].second)
+      {
+        arma::mat L(K, K);
+        for (size_t i = 0; i < K; ++i)
+          for (size_t j = 0; j < K; ++j)
+          {
+            Particle pair(current[j].parameters, this->factors.get(), (const std::vector<const ProposalKernel*>*)nullptr,
+                          (const std::vector<const ProposalKernel*>*)nullptr);
+            pair.previous_self = &previous[i];
+            L(i, j) = (partial ? share : 1.0)*pair.evaluate_likelihoods(&lagged);
+          }
+        double m = -arma::datum::inf;
+        for (arma::uword k = 0; k < L.n_elem; ++k)
+          if ((P(k) > 0.0) && (L(k) > m))
+            m = L(k);
+        if (std::isfinite(m))
+        {
+          for (arma::uword k = 0; k < L.n_elem; ++k)
+            P(k) = (P(k) > 0.0) ? P(k)*std::exp(L(k) - m) : 0.0;
+          lagged_constant = m;
+        }
+        else
+          P.zeros(); // (no pair with positive probability: the likelihood is zero)
+      }
       recursion.step(P, log_terms);
+      recursion.add_log_constant(lagged_constant);
       if (transitions != NULL)
         transitions->push_back(P);
     }
     if (recursion.impossible() || std::isnan(recursion.get_log_likelihood()))
+      return recursion.get_log_likelihood();
+    if (steps[t].second)
+      observed_done = observed_done + 1;
+    if (partial)
       return recursion.get_log_likelihood();
     if (filtering != NULL)
       filtering->push_back(recursion.filtering());
@@ -1969,7 +2155,7 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
     // (a point of zero likelihood, e.g. a gradient move's proposal outside the
     // parameters' range: its proposal is rejected whatever the gradient there;
     // zero, as a uniform prior's gradient is outside its range)
-    if (!std::isfinite(smoothed.log_likelihood) || (filtering.size() != this->number_of_times()))
+    if (!std::isfinite(smoothed.log_likelihood) || (filtering.size() != this->finite_state_steps().size()))
     {
       const arma::mat theta = conditioned_on_parameters[variable];
       return arma::mat(theta.n_rows, theta.n_cols, arma::fill::zeros);
@@ -1987,32 +2173,54 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
                "expression of the parameters or a C++ template; a measurement written in C++ with gradient = autodiff), "
                "or use moves without gradients on " + variable + ".");
   }
-  const std::string state = this->state_variables(conditioned_on_parameters)[0];
-  if (variable == state)
+  const FiniteStateLayout layout = this->finite_state_layout(conditioned_on_parameters, states_given, who);
+  if (std::find(layout.variables.begin(), layout.variables.end(), variable) != layout.variables.end())
     Rcpp::stop(who + ": " + variable + " takes the values 1 to K, so the likelihood has no gradient in it.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   const ProposalKernel* transition = hmm->get_transition_kernel();
-  const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(transition);
-  const size_t T = this->number_of_times();
+  const CategoricalTransitionKernel* categorical = (layout.variables.size() == 1) ? dynamic_cast<const CategoricalTransitionKernel*>(transition) : NULL;
+  // (FS9) the steps (one per observation time, or with steps between them)
+  const std::vector<std::pair<size_t, bool>> steps = this->finite_state_steps();
+  const size_t T = steps.size();
   const size_t K = smoothed.smoothing.n_cols;
   const arma::mat theta = conditioned_on_parameters[variable];
   arma::mat gradient(theta.n_rows, theta.n_cols, arma::fill::zeros);
-  auto at_value = [&](size_t j) {
-    Parameters at;
-    at[state] = arma::mat(1, 1, arma::fill::value(double(j)));
-    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
-    return at;
-  };
+  auto at_value = [&](size_t j) { return this->finite_state_at(layout, j, conditioned_on_parameters); };
   std::vector<Parameters> previous, current;
   for (size_t t = 0; t < T; ++t)
   {
-    this->set_generation_context(t);
+    if ((t == 0) || (steps[t].first != steps[t - 1].first))
+      this->set_generation_context(steps[t].first);
     current.clear();
     for (size_t j = 0; j < K; ++j)
       current.push_back(at_value(j + 1));
-    std::vector<size_t> blocks = this->measurement_factors;
+    std::vector<size_t> blocks, lagged_blocks;
+    if (steps[t].second)
+      for (size_t f : this->measurement_factors)
+        (hmm->is_lagged(f) ? lagged_blocks : blocks).push_back(f);
     if (t == 0)
       blocks.insert(blocks.begin(), this->prior_factors.begin(), this->prior_factors.end());
+    // (FS8) a measurement reading the previous state: its gradient at each
+    // pair, weighted by the pairwise smoothing
+    if ((t > 0) && !lagged_blocks.empty())
+      for (size_t i = 0; i < K; ++i)
+      {
+        Particle before(previous[i], this->factors.get(), NULL, NULL);
+        for (size_t j = 0; j < K; ++j)
+        {
+          const double weight = smoothed.pairwise(i, j, t - 1);
+          if (!(weight > 0.0))
+            continue;
+          for (size_t f : lagged_blocks)
+          {
+            VectorIndex one(f);
+            Particle pair(current[j], this->factors.get(), NULL, NULL);
+            pair.previous_self = &before;
+            pair.evaluate_likelihoods(&one);
+            gradient = gradient + weight*pair.direct_get_gradient_of_log(variable, &one);
+          }
+        }
+      }
     for (size_t j = 0; j < K; ++j)
     {
       const double weight = smoothed.smoothing(t, j);
@@ -2029,7 +2237,31 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
     if (t > 0)
     {
       const arma::mat &weights = smoothed.pairwise.slice(t - 1);
-      if (categorical != NULL)
+      if (this->finite_state_collapsed())
+      {
+        // (FS13) the step's matrix is M = P^m: sum_ij (xi/M)_ij dM_ij, with
+        // dM = sum_k P^k dP P^(m-1-k), is one vector-Jacobian product of P
+        // with the adjoint sum_k (P^k)^T (xi/M) (P^(m-1-k))^T
+        if (categorical == NULL)
+          Rcpp::stop("the gradient of " + who + " with measurements reading the previous state and predictions_per_update > 1 needs "
+                     "the transition written as categorical(matrix = P).");
+        const arma::mat P = categorical->transition_matrix(previous[0]);
+        const size_t m = this->predictions_per_update;
+        std::vector<arma::mat> powers(m);
+        powers[0] = arma::eye(P.n_rows, P.n_cols);
+        for (size_t k = 1; k < m; ++k)
+          powers[k] = powers[k - 1]*P;
+        const arma::mat M = powers[m - 1]*P;
+        arma::mat A(M.n_rows, M.n_cols, arma::fill::zeros);
+        for (arma::uword k = 0; k < M.n_elem; ++k)
+          if (M(k) > 0.0)
+            A(k) = weights(k)/M(k);
+        arma::mat adjoint(P.n_rows, P.n_cols, arma::fill::zeros);
+        for (size_t k = 0; k < m; ++k)
+          adjoint += powers[k].t()*A*powers[m - 1 - k].t();
+        gradient = gradient + categorical->adjoint_gradient(variable, adjoint, previous[0]);
+      }
+      else if (categorical != NULL)
         gradient = gradient + categorical->weighted_parameter_gradient_of_log(variable, weights, previous[0]);
       else if (this->finite_state_independent)
       {
@@ -2071,7 +2303,7 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
   std::vector<arma::colvec> filtering;
   std::vector<arma::mat> transitions;
   const double log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
-  if (!std::isfinite(log_likelihood) || (filtering.size() != this->number_of_times()))
+  if (!std::isfinite(log_likelihood) || (filtering.size() != this->finite_state_steps().size()))
     return arma::mat(d1, d2, arma::fill::zeros); // (zero likelihood here: as the gradient, FS4)
   FiniteStateSmoothing smoothed;
   smooth_finite_state(filtering, transitions, true, smoothed);
@@ -2082,35 +2314,110 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
       Rcpp::stop("the second derivatives of " + who + " in " + v + " are not available: in its inner model, " + differenced[0] +
                  " has no exact gradient.");
   }
-  const std::string state = this->state_variables(conditioned_on_parameters)[0];
-  if ((variable1 == state) || (variable2 == state))
-    Rcpp::stop(who + ": " + state + " takes the values 1 to K, so the likelihood has no derivatives in it.");
+  const FiniteStateLayout layout = this->finite_state_layout(conditioned_on_parameters, states_given, who);
+  for (const std::string &v : layout.variables)
+    if ((variable1 == v) || (variable2 == v))
+      Rcpp::stop(who + ": " + v + " takes the values 1 to K, so the likelihood has no derivatives in it.");
+  if (this->finite_state_collapsed())
+    Rcpp::stop("the second derivatives of " + who + " are not available with measurements reading the previous state and "
+               "predictions_per_update > 1 yet.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
-  const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(hmm->get_transition_kernel());
-  if ((categorical == NULL) || !categorical->has_parameter_hessian())
-    Rcpp::stop("the second derivatives of " + who + " need the transition written as categorical(matrix = P), with P as numbers, an "
-               "expression of the parameters or a C++ template on the number type.");
-  const size_t T = this->number_of_times();
-  const size_t K = smoothed.smoothing.n_cols;
-  auto at_value = [&](size_t j) {
-    Parameters at;
-    at[state] = arma::mat(1, 1, arma::fill::value(double(j)));
-    at.merge_with_fixed(conditioned_on_parameters, this->sequencer.schedule_parameters);
-    return at;
+  const std::string requirement = "the second derivatives of " + who + " need the transition written as categorical(matrix = P) (one "
+                                  "per variable for several), with P as numbers, an expression of the parameters or a C++ template on "
+                                  "the number type.";
+  const CategoricalTransitionKernel* categorical = NULL;
+  // (FS14) several variables: each variable's categorical(matrix = P_v), in the layout's order
+  std::vector<const CategoricalTransitionKernel*> parts;
+  // (FS15) a transition written as model statements (one density for every
+  // variable of the state), with its generated second derivatives
+  const CustomNoParamsProposalKernel* custom = dynamic_cast<const CustomNoParamsProposalKernel*>(hmm->get_transition_kernel());
+  if ((custom != NULL) && custom->has_parameter_hessian())
+  {
+  }
+  else if (layout.variables.size() == 1)
+  {
+    custom = NULL;
+    categorical = dynamic_cast<const CategoricalTransitionKernel*>(hmm->get_transition_kernel());
+    if ((categorical == NULL) || !categorical->has_parameter_hessian())
+      Rcpp::stop(requirement);
+  }
+  else
+  {
+    custom = NULL;
+    const CompositeProposalKernel* composite = dynamic_cast<const CompositeProposalKernel*>(hmm->get_transition_kernel());
+    if (composite == NULL)
+      Rcpp::stop(requirement);
+    for (size_t k = 0; k < composite->number_of_kernels(); ++k)
+    {
+      const CategoricalTransitionKernel* part = dynamic_cast<const CategoricalTransitionKernel*>(composite->get_kernel(k));
+      if ((part == NULL) || !part->has_parameter_hessian())
+        Rcpp::stop(requirement);
+      parts.push_back(part);
+    }
+  }
+  // a joint value (0-based) as each variable's value (0-based)
+  auto values_of = [&](size_t joint) {
+    std::vector<size_t> values(layout.variables.size());
+    for (size_t v = 0; v < layout.variables.size(); ++v)
+    {
+      values[v] = joint % layout.sizes[v];
+      joint = joint/layout.sizes[v];
+    }
+    return values;
   };
+  // (FS9) the steps (one per observation time, or with steps between them)
+  const std::vector<std::pair<size_t, bool>> steps = this->finite_state_steps();
+  const size_t T = steps.size();
+  const size_t K = smoothed.smoothing.n_cols;
+  auto at_value = [&](size_t j) { return this->finite_state_at(layout, j, conditioned_on_parameters); };
   arma::mat expected(d1, d2, arma::fill::zeros);
   std::vector<arma::colvec> m1(K), m2(K), next_m1(K), next_m2(K);
   std::vector<arma::mat> M(K), next_M(K);
   std::vector<Parameters> previous, current;
   for (size_t t = 0; t < T; ++t)
   {
-    this->set_generation_context(t);
+    if ((t == 0) || (steps[t].first != steps[t - 1].first))
+      this->set_generation_context(steps[t].first);
     current.clear();
     for (size_t j = 0; j < K; ++j)
       current.push_back(at_value(j + 1));
-    std::vector<size_t> blocks = this->measurement_factors;
+    std::vector<size_t> blocks, lagged_blocks;
+    if (steps[t].second)
+      for (size_t f : this->measurement_factors)
+        (hmm->is_lagged(f) ? lagged_blocks : blocks).push_back(f);
     if (t == 0)
       blocks.insert(blocks.begin(), this->prior_factors.begin(), this->prior_factors.end());
+    // (FS8) the blocks reading x_{t-1} and x_t (measurements reading the
+    // previous state): their scores per pair, and second derivatives weighted
+    // by the pairwise smoothing
+    std::vector<arma::colvec> l1(K*K, arma::colvec(d1, arma::fill::zeros)), l2(K*K, arma::colvec(d2, arma::fill::zeros));
+    if ((t > 0) && !lagged_blocks.empty())
+      for (size_t i = 0; i < K; ++i)
+      {
+        Particle before(previous[i], this->factors.get(), NULL, NULL);
+        for (size_t j = 0; j < K; ++j)
+          for (size_t f : lagged_blocks)
+          {
+            VectorIndex one(f);
+            Particle pair(current[j], this->factors.get(), NULL, NULL);
+            pair.previous_self = &before;
+            pair.evaluate_likelihoods(&one);
+            const arma::uword k = i + j*K;
+            l1[k] += arma::vectorise(pair.direct_get_gradient_of_log(variable1, &one));
+            l2[k] += (variable2 == variable1) ? arma::vectorise(pair.direct_get_gradient_of_log(variable1, &one))
+                                              : arma::vectorise(pair.direct_get_gradient_of_log(variable2, &one));
+            const double weight = smoothed.pairwise(i, j, t - 1);
+            if (weight > 0.0)
+            {
+              LikelihoodEstimatorOutput* output = NULL;
+              if (const HMMFactorVariables* hmm_variables = dynamic_cast<const HMMFactorVariables*>(pair.factor_variables.get()))
+                output = hmm_variables->get_output(f);
+              if (output == NULL)
+                Rcpp::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
+              expected += weight*output->get_second_gradient_of_log(variable1, variable2, hmm->with_previous(current[j], previous[i]));
+            }
+          }
+      }
     // the blocks reading x_t alone: their scores e1, e2 at each value, and
     // their second derivatives weighted by the smoothing
     std::vector<arma::colvec> e1(K, arma::colvec(d1, arma::fill::zeros)), e2(K, arma::colvec(d2, arma::fill::zeros));
@@ -2151,9 +2458,61 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
     {
       const arma::mat &P = transitions[t];
       // the transition's blocks: second derivatives weighted by the pairwise smoothing; scores per pair
-      expected += categorical->weighted_parameter_hessian_of_log(variable1, variable2, smoothed.pairwise.slice(t - 1), previous[0]);
-      const std::vector<arma::colvec> tau1 = categorical->parameter_gradients_of_log(variable1, previous[0]);
-      const std::vector<arma::colvec> tau2 = (variable2 == variable1) ? tau1 : categorical->parameter_gradients_of_log(variable2, previous[0]);
+      std::vector<arma::colvec> tau1, tau2;
+      if (categorical != NULL)
+      {
+        expected += categorical->weighted_parameter_hessian_of_log(variable1, variable2, smoothed.pairwise.slice(t - 1), previous[0]);
+        tau1 = categorical->parameter_gradients_of_log(variable1, previous[0]);
+        tau2 = (variable2 == variable1) ? tau1 : categorical->parameter_gradients_of_log(variable2, previous[0]);
+      }
+      else if (custom != NULL)
+      {
+        // (FS15) the generated transition density, pair by pair: its scores
+        // and its second derivatives weighted by xi
+        const arma::mat &xi = smoothed.pairwise.slice(t - 1);
+        tau1.assign(K*K, arma::colvec(d1, arma::fill::zeros));
+        tau2.assign(K*K, arma::colvec(d2, arma::fill::zeros));
+        for (size_t J = 0; J < K; ++J)
+          for (size_t I = 0; I < K; ++I)
+          {
+            tau1[I + J*K] = arma::vectorise(custom->parameter_gradient_of_log(variable1, current[J], previous[I]));
+            tau2[I + J*K] = (variable2 == variable1) ? tau1[I + J*K]
+                                                     : arma::vectorise(custom->parameter_gradient_of_log(variable2, current[J], previous[I]));
+            if (xi(I, J) > 0.0)
+              expected += xi(I, J)*custom->parameter_hessian_of_log(variable1, variable2, current[J], previous[I]);
+          }
+      }
+      else
+      {
+        // (FS14) log K(J | I) = sum_v log P_v(I_v, J_v), each P_v read at the
+        // new values of the variables it is given (the composite's rule; it
+        // reads no other state): at each joint value J, each variable's pairs
+        // weighted by xi summed over the joint pairs, and the pair's score the
+        // sum of the variables'
+        const arma::mat &xi = smoothed.pairwise.slice(t - 1);
+        tau1.assign(K*K, arma::colvec(d1, arma::fill::zeros));
+        tau2.assign(K*K, arma::colvec(d2, arma::fill::zeros));
+        for (size_t J = 0; J < K; ++J)
+        {
+          const std::vector<size_t> jv = values_of(J);
+          for (size_t v = 0; v < parts.size(); ++v)
+          {
+            const size_t Kv = layout.sizes[v];
+            arma::mat W(Kv, Kv, arma::fill::zeros);
+            for (size_t I = 0; I < K; ++I)
+              W(values_of(I)[v], jv[v]) += xi(I, J);
+            expected += parts[v]->weighted_parameter_hessian_of_log(variable1, variable2, W, current[J]);
+            const std::vector<arma::colvec> g1 = parts[v]->parameter_gradients_of_log(variable1, current[J]);
+            const std::vector<arma::colvec> g2 = (variable2 == variable1) ? g1 : parts[v]->parameter_gradients_of_log(variable2, current[J]);
+            for (size_t I = 0; I < K; ++I)
+            {
+              const size_t pair = values_of(I)[v] + jv[v]*Kv;
+              tau1[I + J*K] += g1[pair];
+              tau2[I + J*K] += g2[pair];
+            }
+          }
+        }
+      }
       const arma::colvec predicted = P.t()*filtering[t - 1];
       for (size_t j = 0; j < K; ++j)
       {
@@ -2168,7 +2527,7 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
           if (!(b > 0.0))
             continue;
           const arma::uword k = i + j*K; // (column-major, as P(i, j))
-          const arma::colvec s1 = tau1[k] + e1[j], s2 = tau2[k] + e2[j];
+          const arma::colvec s1 = tau1[k] + e1[j] + l1[k], s2 = tau2[k] + e2[j] + l2[k];
           next_m1[j] += b*(m1[i] + s1);
           next_m2[j] += b*(m2[i] + s2);
           next_M[j] += b*(M[i] + m1[i]*s2.t() + s1*m2[i].t() + s1*s2.t());
@@ -2203,11 +2562,64 @@ void ParticleFilter::finite_state_smooth(const Parameters &conditioned_on_parame
   std::vector<arma::colvec> filtering, log_terms;
   std::vector<arma::mat> transitions;
   out.log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who, &log_terms);
-  if (!std::isfinite(out.log_likelihood) || (filtering.size() != this->number_of_times()))
+  const std::vector<size_t> observed = this->finite_state_observed_steps();
+  const size_t steps = this->finite_state_steps().size();
+  if (!std::isfinite(out.log_likelihood) || (filtering.size() != steps))
     Rcpp::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
                std::to_string(out.log_likelihood) + ").");
-  smooth_finite_state(filtering, transitions, pairwise, out);
+  // (FS12) with steps between the observations, the pairwise distributions
+  // of consecutive observation times a, b sum over the states between them:
+  // with no measurement there, p(x_a = i, x_b = j | y) = alpha_a(i) M(i, j)
+  // gamma_b(j) / (alpha_a^T M)(j), M the product of the steps' matrices from a to b
+  const bool steps_between = (steps != observed.size());
+  smooth_finite_state(filtering, transitions, pairwise && !steps_between, out);
+  if (pairwise && steps_between)
+  {
+    const size_t K = out.smoothing.n_cols;
+    out.pairwise.zeros(K, K, observed.size() - 1);
+    for (size_t o = 0; o + 1 < observed.size(); ++o)
+    {
+      const size_t a = observed[o], b = observed[o + 1];
+      arma::mat M = transitions[a + 1];
+      for (size_t s = a + 2; s <= b; ++s)
+        M = M*transitions[s];
+      const arma::colvec predicted = M.t()*filtering[a];
+      arma::colvec ratio(K, arma::fill::zeros);
+      for (size_t j = 0; j < K; ++j)
+        if (predicted(j) > 0.0)
+          ratio(j) = out.smoothing(b, j)/predicted(j);
+      out.pairwise.slice(o) = arma::diagmat(filtering[a])*M*arma::diagmat(ratio);
+    }
+  }
   out.viterbi = viterbi_finite_state(log_terms, transitions);
+  if (steps != observed.size())
+  {
+    // the observation times' rows (Viterbi: the observation times' values on
+    // the most probable path over every step)
+    const arma::uvec rows = arma::conv_to<arma::uvec>::from(observed);
+    out.filtering = arma::mat(out.filtering.rows(rows));
+    out.smoothing = arma::mat(out.smoothing.rows(rows));
+    out.viterbi = arma::colvec(out.viterbi.elem(rows));
+  }
+  // (FS11) several variables: the Viterbi path in each one's values
+  const FiniteStateLayout layout = this->finite_state_layout(conditioned_on_parameters, states_given, who);
+  size_t columns = 0;
+  for (size_t length : layout.lengths)
+    columns += length;
+  if (columns > 1)
+  {
+    // (FS16) one column per variable, or per element of a row (named x[d])
+    const std::map<std::string, arma::mat> decoded = this->finite_state_decode(layout, out.viterbi);
+    out.viterbi_values.set_size(out.viterbi.n_elem, columns);
+    size_t c = 0;
+    for (size_t v = 0; v < layout.variables.size(); ++v)
+      for (size_t d = 0; d < layout.lengths[v]; ++d)
+      {
+        out.viterbi_values.col(c) = decoded.at(layout.variables[v]).col(d);
+        out.variables.push_back((layout.lengths[v] == 1) ? layout.variables[v] : layout.variables[v] + "[" + std::to_string(d + 1) + "]");
+        c = c + 1;
+      }
+  }
 }
 
 // (FS2) forward filtering, backward sampling: the forward pass keeping each
@@ -2219,10 +2631,15 @@ arma::colvec ParticleFilter::finite_state_draw_path(RandomNumberGenerator &rng, 
   std::vector<arma::colvec> filtering;
   std::vector<arma::mat> transitions;
   const double log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
-  if (!std::isfinite(log_likelihood) || (filtering.size() != this->number_of_times()))
+  const std::vector<size_t> observed = this->finite_state_observed_steps();
+  if (!std::isfinite(log_likelihood) || (filtering.size() != this->finite_state_steps().size()))
     Rcpp::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
                std::to_string(log_likelihood) + "), so none can be drawn.");
-  return backward_sample_finite_state(rng, filtering, transitions);
+  const arma::colvec path = backward_sample_finite_state(rng, filtering, transitions);
+  // (FS9) the observation times' values of a path over every step
+  if (path.n_elem == observed.size())
+    return path;
+  return arma::colvec(path.elem(arma::conv_to<arma::uvec>::from(observed)));
 }
 
 // (C375) which blocks of the complete-data density lack an exact gradient in

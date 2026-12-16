@@ -4,6 +4,7 @@
 #include <RcppArmadillo.h>
 #include "custom_independent_proposal_kernel.h"
 #include "ilike_header.h"
+#include <memory>
 
 namespace ilike
 {
@@ -32,6 +33,42 @@ public:
 
 private:
   EvaluateLogDistributionPtr density;
+};
+
+// (ML4b, dev/algorithms/optimisation.md) the first proposal of an SMC whose
+// parameters theta are held (pgd(…, weights = ratio)): the prior drawn with
+// theta given (its start, kept here), and the density of the proposal it
+// replaces (the model's prior, read at the full point), so that the weights
+// are formed as before, now with x drawn from p(x | theta_0)
+class HeldStartProposalKernel : public CustomIndependentProposalKernel
+{
+public:
+  HeldStartProposalKernel(SimulateIndependentProposalPtr simulate_in, const IndependentProposalKernel* density_in,
+                          const Parameters &given_in)
+    : CustomIndependentProposalKernel(simulate_in), density(density_in->independent_proposal_kernel_duplicate()),
+      given(given_in.deep_copy())
+  {
+    this->set_proposal_parameters(&this->given);
+  }
+  HeldStartProposalKernel(const HeldStartProposalKernel &another)
+    : CustomIndependentProposalKernel(another), density(another.density->independent_proposal_kernel_duplicate()),
+      given(another.given.deep_copy())
+  {
+    this->set_proposal_parameters(&this->given);
+  }
+  HeldStartProposalKernel& operator=(const HeldStartProposalKernel &another) = delete;
+
+  Kernel* duplicate() const { return new HeldStartProposalKernel(*this); }
+  ProposalKernel* proposal_kernel_duplicate() const { return new HeldStartProposalKernel(*this); }
+  IndependentProposalKernel* independent_proposal_kernel_duplicate() const { return new HeldStartProposalKernel(*this); }
+
+  double evaluate_independent_kernel(const Parameters &proposed_particle) const { return this->density->evaluate_independent_kernel(proposed_particle); }
+  double subsample_evaluate_independent_kernel(const Parameters &proposed_particle) const { return this->density->subsample_evaluate_independent_kernel(proposed_particle); }
+  bool can_be_evaluated() const { return true; }
+
+private:
+  std::unique_ptr<IndependentProposalKernel> density;
+  Parameters given;
 };
 
 }

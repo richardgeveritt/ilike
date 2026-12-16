@@ -148,7 +148,7 @@ IS = function(recipe,
 with_proposal_override = function(recipe, algorithm, proposal, compile_files)
 {
   if (!is.character(recipe))
-    stop("proposal = \"…\" replaces the proposal of an algorithm section, so give the recipe as its file(s), not compiled.", call. = FALSE)
+    stop("proposal = \"...\" replaces the proposal of an algorithm section, so give the recipe as its file(s), not compiled.", call. = FALSE)
   if (!is.character(proposal) || length(proposal) != 1)
     stop("proposal is one string, written as in an algorithm section, e.g. \"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])\".", call. = FALSE)
   extra = tempfile(fileext = ".ilike")
@@ -156,7 +156,7 @@ with_proposal_override = function(recipe, algorithm, proposal, compile_files)
   writeLines(c("algorithm ilike_given_proposal {", paste("  proposal =", proposal), "}"), extra)
   compiled = compile_files(c(recipe, extra))
   if (!identical(compiled$language, "ilike"))
-    stop("proposal = \"…\" is for recipes in the ilike language.", call. = FALSE)
+    stop("proposal = \"...\" is for recipes in the ilike language.", call. = FALSE)
   given = compiled$algorithms[["ilike_given_proposal"]]
   compiled$algorithms[["ilike_given_proposal"]] = NULL
   available = names(compiled$algorithms)

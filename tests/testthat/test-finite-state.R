@@ -539,3 +539,297 @@ test_that("follow-ups: no filter notes from ssm(inner, path = x); gradients of d
   expect_equal(as.numeric(ilike:::evaluate_gradient_log(rg, at, "q")),
                (logp(1.3, 0.6 + h, at$w) - logp(1.3, 0.6 - h, at$w))/(2*h), tolerance = 1e-6)
 })
+
+# (FS8) measurements reading the previous state: y_t ~ N(mu[x_t] + 0.5 mu[x_{t-1}], 1) for t >= 2
+fs_lagged_files = function(path_line = "  integrate x with forward", moves = "  move m = metropolis(unif_rw(p, 0.3))", iterations = 200) {
+  f = tempfile("finite_state_lagged", fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(fs_y, collapse = ", "), "]; mu = [-1, 0.5, 2]; I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }"),
+               "model {", "  p ~ unif(0, 1)", "  for (k in 1:3) P[k, ] <- p / 2 + (1 - 1.5 * p) * I3[k, ]",
+               "  x[1] ~ categorical([0.5, 0.3, 0.2])", "  for (t in 2:6) x[t] ~ categorical(P[x[t - 1], ])",
+               "  for (t in 1:1) y[t] ~ norm(mu[x[t]], 1)", "  for (t in 2:6) y[t] ~ norm(mu[x[t]] + 0.5 * mu[x[t - 1]], 1)",
+               path_line, "}", "algorithm mcmc {", moves, paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+fs_lagged_paths = function(p) {
+  paths = as.matrix(expand.grid(rep(list(1:3), length(fs_y))))
+  P = fs_P(p)
+  l = apply(paths, 1, function(x) log(fs_p0[x[1]]) + sum(log(P[cbind(x[-6], x[-1])])) + dnorm(fs_y[1], fs_mu[x[1]], 1, log = TRUE) +
+                                 sum(dnorm(fs_y[-1], fs_mu[x[-1]] + 0.5*fs_mu[x[-6]], 1, log = TRUE)))
+  list(paths = paths, l = l)
+}
+fs_lagged_brute = function(p) { e = fs_lagged_paths(p); m = max(e$l); m + log(sum(exp(e$l - m))) }
+
+test_that("forward on statements with a measurement reading the previous state (likelihood, gradient, smoothing, Viterbi, paths)", {
+  on.exit(unlink("finite_state_output", recursive = TRUE), add = TRUE)
+  r = suppressMessages(ilike::compile(fs_lagged_files()))
+  for (p in c(0.1, 0.4, 0.8))
+    expect_equal(fs_log(r, p), fs_lagged_brute(p), tolerance = 1e-10)
+  h = 1e-5
+  expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(p = 0.4), "p")), (fs_lagged_brute(0.4 + h) - fs_lagged_brute(0.4 - h))/(2*h),
+               tolerance = 1e-6)
+  e = fs_lagged_paths(0.4)
+  w = exp(e$l - max(e$l)); w = w/sum(w)
+  gamma = sapply(1:6, function(t) sapply(1:3, function(k) sum(w[e$paths[, t] == k])))
+  fb = ilike::forward_backward(r, parameters = list(p = 0.4), pairwise = TRUE)
+  expect_equal(t(fb$smoothing), gamma, tolerance = 1e-10)
+  expect_equal(fb$pairwise[, , 2], outer(1:3, 1:3, Vectorize(function(i, j) sum(w[e$paths[, 2] == i & e$paths[, 3] == j]))), tolerance = 1e-10)
+  expect_equal(fb$viterbi, as.numeric(e$paths[which.max(e$l), ]))
+  x = fs_paths(fs_statements_run(fs_lagged_files(moves = "  move s = sample_path(x)", iterations = 4000), list(p = 0.4)))
+  for (t in 1:6)
+    expect_lt(max(abs(as.numeric(table(factor(x[, t], levels = 1:3)))/nrow(x) - gamma[, t])), 0.03)
+})
+
+# (FS9) steps between observations: with P not reading time, two predictions
+# per update, or two bridges, make the transition between observation times P^2
+fs_steps_files = function(kind) {
+  dir = tempfile("finite_state_steps")
+  dir.create(dir)
+  inner = readLines(fs_gradient_files(TRUE) |> dirname() |> file.path("inner.ilike"))
+  if (kind == "predictions")
+    inner = sub("time = ssm\\(i, 0, 5, t, 0, dt, 1, 1\\)", "time = ssm(i, 0, 5, t, 0, dt, 1, 2)", inner)
+  else
+    inner = c(inner, "algorithm filter { bridges = 2 }")
+  writeLines(inner, file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  writeLines(c('import "inner.ilike" as inner', paste0("data { y = [", paste(fs_y, collapse = ", "), "] }"), "model {",
+               "  p ~ unif(0, 1)", "  for (k in 1:3) mu[k] ~ norm(0, 3)", "  factor lik = forward(inner)", "}"), f)
+  f
+}
+fs_squared_paths = function(p, mu) {
+  paths = as.matrix(expand.grid(rep(list(1:3), length(fs_y))))
+  P2 = fs_P(p) %*% fs_P(p)
+  l = apply(paths, 1, function(x) log(fs_p0[x[1]]) + sum(log(P2[cbind(x[-6], x[-1])])) + sum(dnorm(fs_y, mu[x], 1, log = TRUE)))
+  list(paths = paths, l = l)
+}
+
+test_that("forward with predictions_per_update = 2 or bridges = 2: the transition between observations is P^2 (likelihood, gradient, smoothing, pairwise)", {
+  mu = c(-0.8, 0.4, 1.7); h = 1e-5
+  brute = function(p) { e = fs_squared_paths(p, mu); m = max(e$l); m + log(sum(exp(e$l - m))) }
+  e = fs_squared_paths(0.3, mu)
+  w = exp(e$l - max(e$l)); w = w/sum(w)
+  gamma = sapply(1:6, function(t) sapply(1:3, function(k) sum(w[e$paths[, t] == k])))
+  prior = sum(dnorm(mu, 0, 3, log = TRUE))
+  for (kind in c("predictions", "bridges"))
+  {
+    r = suppressMessages(ilike::compile(fs_steps_files(kind)))
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(p = 0.3, mu = mu))), brute(0.3) + prior, tolerance = 1e-10)
+    expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(p = 0.3, mu = mu), "p")), (brute(0.3 + h) - brute(0.3 - h))/(2*h),
+                 tolerance = 1e-6)
+    fb = ilike::forward_backward(r, parameters = list(p = 0.3, mu = mu), pairwise = TRUE)
+    expect_equal(t(fb$smoothing), gamma, tolerance = 1e-10)
+    # (FS12) the pairwise distributions of consecutive observation times, summed over the step between them
+    for (t in 1:5)
+      expect_equal(fb$pairwise[, , t], outer(1:3, 1:3, Vectorize(function(i, j) sum(w[e$paths[, t] == i & e$paths[, t + 1] == j]))),
+                   tolerance = 1e-10)
+  }
+})
+
+# (FS10) SMC^2: an outer SMC whose sequence = data(…) takes in the observations
+# of forward(inner) one at a time (whole, or annealed in by shares)
+test_that("SMC^2 with forward(inner): the evidence, observations whole and annealed", {
+  skip_on_cran()
+  on.exit(unlink("finite_state_smc2", recursive = TRUE), add = TRUE)
+  grid = seq(0.00025, 0.99975, by = 0.0005)
+  l = sapply(grid, fs_brute, y = fs_y)
+  m = max(l)
+  exact_log_z = m + log(sum(exp(l - m))*0.0005)
+  run = function(sequence_lines) {
+    f = fs_files()
+    outer = readLines(f)
+    start = grep("^algorithm mcmc \\{", outer)
+    writeLines(c(outer[1:(start - 1)], "algorithm smc {", "  move m = metropolis(unif_rw(p, 0.2))", "  termination = iterations(3)",
+                 sequence_lines, "  particles = 2000", "}"), f)
+    unlink("finite_state_smc2", recursive = TRUE)
+    suppressMessages(ilike::SMC_with_MCMC(suppressMessages(ilike::compile(f)), results_name = "finite_state_smc2", seed = 1))
+  }
+  z = run(paste0("  sequence = data(fraction, [", paste(format((0:6)/6, digits = 15), collapse = ", "), "], factors = [lik], anneal = false)"))
+  expect_lt(abs(z - exact_log_z), 0.1)
+  z = run(c("  sequence = data(fraction, [0, 1], factors = [lik], anneal = true)", "  target = cess(0.9)"))
+  expect_lt(abs(z - exact_log_z), 0.1)
+})
+
+# (FS11) a state of two variables, x and v, each with values 1 and 2 and its own
+# transition; y_t ~ N(m[x_t] + c[v_t], 1), m = (-1, 1), c = (0, 1.5)
+two_y = c(-0.6, 1.9, 2.8, 0.1, -1.2)
+two_files = function(factor = "forward(inner)", moves = "  move s = metropolis(unif_rw(a, 0.3))", iterations = 200, second = FALSE) {
+  dir = tempfile("finite_state_two")
+  dir.create(dir)
+  writeLines(c("model {", "  x ~ categorical([0.6, 0.4])", "  v ~ categorical([0.5, 0.5])",
+               "  transition x = categorical(matrix = [[1 - a, a], [a, 1 - a]])",
+               "  transition v = categorical(matrix = [[0.8, 0.2], [0.3, 0.7]])",
+               paste0("  factor obs = density(log = cpp::log_emission, gradient = autodiff", if (second) ", second_gradient = autodiff", ")"),
+               "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}", "cpp {",
+               "template <class T> T log_emission(const ParametersT<T> &parameters, const Data &data)",
+               "{", "  const double m[2] = {-1.0, 1.0}, c[2] = {0.0, 1.5};",
+               "  const int x = int(value_of(parameters[\"x\"][0])), v = int(value_of(parameters[\"v\"][0]));",
+               "  return dnorm(data[\"y\"][0], T(m[x - 1] + c[v - 1]), 1.0);", "}", "}"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  writeLines(c('import "inner.ilike" as inner', paste0("data { y = [", paste(two_y, collapse = ", "), "] }"), "model {",
+               "  a ~ unif(0, 1)", paste0("  factor lik = ", factor), "}", "algorithm mcmc {", moves,
+               paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+two_paths = function(a) {
+  X = as.matrix(expand.grid(rep(list(1:2), 5))); V = as.matrix(expand.grid(rep(list(1:2), 5)))
+  ix = rep(seq_len(nrow(X)), each = nrow(V)); iv = rep(seq_len(nrow(V)), times = nrow(X))
+  Px = matrix(c(1 - a, a, a, 1 - a), 2, 2, byrow = TRUE); Pv = matrix(c(0.8, 0.2, 0.3, 0.7), 2, 2, byrow = TRUE)
+  m = c(-1, 1); cc = c(0, 1.5)
+  l = sapply(seq_along(ix), function(k) {
+    x = X[ix[k], ]; v = V[iv[k], ]
+    log(c(0.6, 0.4)[x[1]]) + log(0.5) + sum(log(Px[cbind(x[-5], x[-1])])) + sum(log(Pv[cbind(v[-5], v[-1])])) +
+      sum(dnorm(two_y, m[x] + cc[v], 1, log = TRUE))
+  })
+  list(x = X[ix, ], v = V[iv, ], l = l)
+}
+two_brute = function(a) { e = two_paths(a); mm = max(e$l); mm + log(sum(exp(e$l - mm))) }
+
+test_that("forward(inner) on a state of two variables: likelihood, gradient, smoothing, Viterbi, paths", {
+  on.exit(unlink("finite_state_output", recursive = TRUE), add = TRUE)
+  r = suppressMessages(ilike::compile(two_files()))
+  for (a in c(0.2, 0.6))
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(a = a))), two_brute(a), tolerance = 1e-10)
+  h = 1e-5
+  expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(a = 0.2), "a")), (two_brute(0.2 + h) - two_brute(0.2 - h))/(2*h),
+               tolerance = 1e-6)
+  e = two_paths(0.2)
+  w = exp(e$l - max(e$l)); w = w/sum(w)
+  fb = ilike::forward_backward(r, parameters = list(a = 0.2))
+  best = which.max(e$l)
+  expect_equal(unname(fb$viterbi[, "x"]), as.numeric(e$x[best, ]))
+  expect_equal(unname(fb$viterbi[, "v"]), as.numeric(e$v[best, ]))
+  expect_equal(fb$variables, c("x", "v"))
+  # the joint values: x varies fastest, (1, 1), (2, 1), (1, 2), (2, 2)
+  joint = sapply(1:5, function(t) sapply(1:4, function(j) sum(w[e$x[, t] == ((j - 1) %% 2 + 1) & e$v[, t] == ((j - 1) %/% 2 + 1)])))
+  expect_equal(t(fb$smoothing), joint, tolerance = 1e-10)
+  # paths of both variables, drawn exactly (a fixed)
+  unlink("finite_state_output", recursive = TRUE)
+  ilike::MCMC(suppressMessages(ilike::compile(two_files(factor = "forward(inner, path = [x, v])", moves = "  move s = sample_path([x, v])",
+                                                        iterations = 4000))),
+              results_name = "finite_state_output", seed = 1, initial_values = list(list(a = 0.2)))
+  o = ilike::load_mcmc_output("finite_state_output")
+  for (name in c("x", "v"))
+  {
+    d = o[o$ParameterName == name, ]
+    z = matrix(d$Value[order(d$Iteration, d$Dimension)], ncol = 5, byrow = TRUE)
+    exact = sapply(1:5, function(t) sum(w[e[[name]][, t] == 2]))
+    expect_lt(max(abs(colMeans(z == 2) - exact)), 0.03)
+  }
+})
+
+# (FS14) the Hessian for a state of several variables (inner file, one categorical transition each)
+test_that("forward(inner) on two state variables: the exact second derivatives", {
+  r = suppressMessages(ilike::compile(two_files(second = TRUE)))
+  for (a in c(0.2, 0.55))
+  {
+    h = 1e-4
+    numerical = (two_brute(a + h) - 2*two_brute(a) + two_brute(a - h))/h^2
+    expect_equal(as.numeric(ilike:::evaluate_hessian_log(r, parameters = list(a = a), variables = "a")), numerical, tolerance = 1e-5)
+  }
+})
+
+# (FS15) the Hessian on the statements route (the generated transition's second derivatives)
+# (FS17) the statements route's second derivatives: the generated transition
+# categorical(P[x[t - 1], ]), P a node written by rows, differentiated through
+# its elements by the dual code
+test_that("integrate x with forward on statements: the exact second derivatives", {
+  r = suppressMessages(ilike::compile(fs_statements()))
+  for (p in c(0.2, 0.5))
+  {
+    h = 1e-4
+    numerical = (fs_brute(p + h, fs_y) - 2*fs_brute(p, fs_y) + fs_brute(p - h, fs_y))/h^2
+    expect_equal(as.numeric(ilike:::evaluate_hessian_log(r, parameters = list(p = p), variables = "p")), numerical, tolerance = 1e-5)
+  }
+})
+
+# (FS17) second derivatives through dirichlet's concentrations and multinom's
+# probabilities written as expressions (the generated code's scalar elements)
+test_that("second derivatives of dirichlet and multinom statements whose vectors are expressions", {
+  f = tempfile("expression_hessians", fileext = ".ilike")
+  writeLines(c("data { n = [3, 5, 2] }", "model {", "  a ~ gamma(2, 1)", "  q ~ beta(2, 2)",
+               "  w ~ dirichlet([a, 2 * a, 1])", "  n ~ multinom(10, [q * w[1], q * w[2], 1 - q * w[1] - q * w[2]])", "}"), f)
+  r = suppressMessages(ilike::compile(f))
+  w = c(0.2, 0.5, 0.3)
+  logp = function(v) {
+    a = v[1]; q = v[2]; alpha = c(a, 2*a, 1); pr = c(q*w[1], q*w[2], 1 - q*w[1] - q*w[2])
+    dgamma(a, 2, 1, log = TRUE) + dbeta(q, 2, 2, log = TRUE) + lgamma(sum(alpha)) - sum(lgamma(alpha)) + sum((alpha - 1)*log(w)) +
+      dmultinom(c(3, 5, 2), 10, pr, log = TRUE)
+  }
+  H = ilike:::evaluate_hessian_log(r, parameters = list(a = 1.3, q = 0.6, w = w), variables = c("a", "q"))
+  expect_equal(unname(as.matrix(H)), fs_numerical_hessian(logp, c(1.3, 0.6)), tolerance = 1e-5)
+})
+
+# (FS16) several variables and a row on the statements route: the two-variable
+# model of FS11 written as statements, as two variables and as a row of two
+two_statements = function(state = c("two", "row"), path_line = "  integrate [x, v] with forward", moves = "  move s = metropolis(unif_rw(a, 0.3))",
+                          iterations = 200) {
+  state = match.arg(state)
+  f = tempfile("finite_state_two_statements", fileext = ".ilike")
+  lines = if (state == "two")
+    c("  x[1] ~ categorical([0.6, 0.4])", "  v[1] ~ categorical([0.5, 0.5])",
+      "  for (t in 2:5) x[t] ~ categorical(Px[x[t - 1], ])", "  for (t in 2:5) v[t] ~ categorical(Pv[v[t - 1], ])",
+      "  for (t in 1:5) y[t] ~ norm(m[x[t]] + cc[v[t]], 1)")
+  else
+    c("  for (d in 1:2) x[1, d] ~ categorical([0.6, 0.4])", "  for (t in 2:5) for (d in 1:2) x[t, d] ~ categorical(Px[x[t - 1, d], ])",
+      "  for (t in 1:5) y[t] ~ norm(m[x[t, 1]] + cc[x[t, 2]], 1)")
+  writeLines(c(paste0("data { y = [", paste(two_y, collapse = ", "), "]; m = [-1, 1]; cc = [0, 1.5]; I2 = [[1, 0], [0, 1]]; ",
+                      "Pv = [[0.8, 0.2], [0.3, 0.7]] }"),
+               "model {", "  a ~ unif(0, 1)", "  for (k in 1:2) Px[k, ] <- a + (1 - 2 * a) * I2[k, ]", lines, path_line, "}",
+               "algorithm mcmc {", moves, paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+# the row's model: both elements start from (0.6, 0.4) and move by Px
+row_paths = function(a) {
+  X = as.matrix(expand.grid(rep(list(1:2), 5)))
+  ix = rep(seq_len(nrow(X)), each = nrow(X)); iv = rep(seq_len(nrow(X)), times = nrow(X))
+  Px = matrix(c(1 - a, a, a, 1 - a), 2, 2, byrow = TRUE)
+  m = c(-1, 1); cc = c(0, 1.5)
+  l = sapply(seq_along(ix), function(k) {
+    x = X[ix[k], ]; v = X[iv[k], ]
+    log(c(0.6, 0.4)[x[1]]) + log(c(0.6, 0.4)[v[1]]) + sum(log(Px[cbind(x[-5], x[-1])])) + sum(log(Px[cbind(v[-5], v[-1])])) +
+      sum(dnorm(two_y, m[x] + cc[v], 1, log = TRUE))
+  })
+  list(x = X[ix, ], v = X[iv, ], l = l)
+}
+
+test_that("several variables and a row on the statements route: likelihood, gradient, paths by sample_path and by ffbs", {
+  on.exit(unlink("finite_state_output", recursive = TRUE), add = TRUE)
+  h = 1e-5
+  r = suppressMessages(ilike::compile(two_statements("two")))
+  for (a in c(0.2, 0.6))
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(a = a))), two_brute(a), tolerance = 1e-10)
+  expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(a = 0.2), "a")), (two_brute(0.2 + h) - two_brute(0.2 - h))/(2*h), tolerance = 1e-6)
+  e = two_paths(0.2)
+  w = exp(e$l - max(e$l)); w = w/sum(w)
+  marginals = function(o, name, columns = 5) {
+    d = o[o$ParameterName == name, ]
+    z = matrix(d$Value[order(d$Iteration, d$Dimension)], ncol = columns, byrow = TRUE)
+    colMeans(z == 2)
+  }
+  run = function(f, initial) {
+    unlink("finite_state_output", recursive = TRUE)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "finite_state_output", seed = 1, initial_values = list(initial))
+    ilike::load_mcmc_output("finite_state_output")
+  }
+  o = run(two_statements("two", moves = "  move s = sample_path([x, v])", iterations = 4000), list(a = 0.2))
+  for (name in c("x", "v"))
+    expect_lt(max(abs(marginals(o, name) - sapply(1:5, function(t) sum(w[e[[name]][, t] == 2])))), 0.03)
+  o = run(two_statements("two", path_line = NULL, moves = "  move f = ffbs([x, v])", iterations = 4000),
+          list(a = 0.2, x = rep(1, 5), v = rep(1, 5)))
+  for (name in c("x", "v"))
+    expect_lt(max(abs(marginals(o, name) - sapply(1:5, function(t) sum(w[e[[name]][, t] == 2])))), 0.03)
+  # a row x[t, ] of two elements
+  rr = suppressMessages(ilike::compile(two_statements("row", path_line = "  integrate x with forward")))
+  er = row_paths(0.3)
+  expect_equal(suppressMessages(ilike::evaluate_log(rr, parameters = list(a = 0.3))), max(er$l) + log(sum(exp(er$l - max(er$l)))),
+               tolerance = 1e-10)
+  wr = exp(er$l - max(er$l)); wr = wr/sum(wr)
+  fb = ilike::forward_backward(rr, parameters = list(a = 0.3))
+  best = which.max(er$l)
+  expect_equal(unname(fb$viterbi[, "x[1]"]), as.numeric(er$x[best, ]))
+  expect_equal(unname(fb$viterbi[, "x[2]"]), as.numeric(er$v[best, ]))
+  o = run(two_statements("row", path_line = "  integrate x with forward", moves = "  move s = sample_path(x)", iterations = 4000), list(a = 0.3))
+  d = o[o$ParameterName == "x", ]
+  z = matrix(d$Value[order(d$Iteration, d$Dimension)], ncol = 10, byrow = TRUE)  # (x is 5 x 2, column-major)
+  expect_lt(max(abs(colMeans(z[, 1:5] == 2) - sapply(1:5, function(t) sum(wr[er$x[, t] == 2])))), 0.03)
+  expect_lt(max(abs(colMeans(z[, 6:10] == 2) - sapply(1:5, function(t) sum(wr[er$v[, t] == 2])))), 0.03)
+})

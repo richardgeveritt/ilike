@@ -30,7 +30,7 @@ forward_backward(
 \item{model_parameter_list}{(optional) Values of the model's constants.}
 }
 \value{
-At one point, a list: \code{log_likelihood}; \code{filtering} and \code{smoothing}, T x K matrices (row t, column k: the probability that x_t = k); \code{viterbi}, the most probable path (values 1 to K); and with \code{pairwise = TRUE}, \code{pairwise}, a K x K x (T - 1) array whose slice t is the joint distribution of (x_t, x_{t+1}). For an MCMC run, a list with \code{smoothing} (and \code{pairwise}) averaged over its points, and \code{points}, the number of points used.
+At one point, a list: \code{log_likelihood}; \code{filtering} and \code{smoothing}, T x K matrices (row t, column k: the probability that x_t = k); \code{viterbi}, the most probable path (values 1 to K); and with \code{pairwise = TRUE}, \code{pairwise}, a K x K x (T - 1) array whose slice t is the joint distribution of (x_t, x_(t+1)). For an MCMC run, a list with \code{smoothing} (and \code{pairwise}) averaged over its points, and \code{points}, the number of points used.
 }
 \description{
 For a model whose likelihood is \code{forward(inner, …)} or whose latent path
@@ -39,7 +39,7 @@ K (\code{transition x = categorical(matrix = P)}), runs the forward
 algorithm and its backward pass at given values of the parameters. It gives,
 exactly, the filtering distributions p(x_t | y_1..t), the smoothing
 distributions p(x_t | y_1..T), optionally the pairwise distributions
-p(x_t = i, x_{t+1} = j | y_1..T), the most probable path (Viterbi) and the
+p(x_t = i, x_(t+1) = j | y_1..T), the most probable path (Viterbi) and the
 log-likelihood.
 }
 \details{

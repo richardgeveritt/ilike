@@ -21,6 +21,7 @@
 #include "exact_kalman_updater.h"
 #include <set>
 #include "estimator_coin.h"
+#include "coin_estimate.h"
 #include <algorithm>
 #include "plate_likelihood_estimator.h"
 #include "level_set_likelihood_estimator.h"
@@ -262,6 +263,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         factors[i].contains("algorithmic_likelihood") && factors[i]["algorithmic_likelihood"].contains("type") &&
         (iequals(factors[i]["algorithmic_likelihood"]["type"].as_string(), "pf") ||
          iequals(factors[i]["algorithmic_likelihood"]["type"].as_string(), "kf") ||
+         iequals(factors[i]["algorithmic_likelihood"]["type"].as_string(), "forward") ||
          iequals(factors[i]["algorithmic_likelihood"]["type"].as_string(), "enkf"));
       // (dev/plan.md 3.22 U3b) and the estimate of 1/Z for replicated fields,
       // whose replicates enter one at a time as random weights
@@ -295,7 +297,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         // bound: its likelihood is known only through coin flips, which only
         // the moves of MCMC() with accept = barker or portkey use (MCMC() sets
         // ilike_bernoulli_factory_allowed in the recipe)
-        if (current_factor.contains("bernoulli_factory") && !model.contains("ilike_bernoulli_factory_allowed"))
+        // (BA-4) with points = m it is an estimate instead, for every algorithm
+        const bool coin_estimate = current_factor.contains("bernoulli_factory") &&
+                                   current_factor["bernoulli_factory"].contains("points");
+        if (current_factor.contains("bernoulli_factory") && !coin_estimate && !model.contains("ilike_bernoulli_factory_allowed"))
           stop("factor " + std::to_string(i + 1) + " is a bernoulli_factory: its likelihood cannot be evaluated, only "
                "flipped as a coin, so it can be used only by MCMC() with moves that have accept = barker or accept = portkey(…).");
         if (current_factor.contains("prior")) {
@@ -454,6 +459,18 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             new_likelihood_estimator =
                 new ExactLikelihoodEstimator(rng_in, seed_in, data_in, new_factor,
                                              factor_is_fixed_in_smc);
+          }
+
+          // (mcmc-kernels.md BA-4) bernoulli_factory(…, points = m): not the
+          // bound but an unbiased estimate of the likelihood from m draws of
+          // the coin (coin_estimate.h); the bound's function is its weight's
+          if (coin_estimate) {
+            const RecipeValue &coin = current_factor["bernoulli_factory"];
+            delete new_likelihood_estimator;
+            new_likelihood_estimator = make_coin_likelihood_estimator(
+                rng_in, seed_in, data_in, coin["flip"].function_pointer<BernoulliFactoryFlipPtr>(),
+                evaluate_log_likelihood_value.function_pointer<EvaluateLogLikelihoodPtr>(),
+                coin["bound"].as_string() == "lower", size_t(coin["points"].as_double()));
           }
 
           full_index_vector.push_back(likelihood_estimators.size());
@@ -1313,8 +1330,6 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               const bool from_statements = forward_parameters.contains("series");
               const size_t states = from_statements ? size_t(forward_parameters["states"].as_double())
                                                     : get_forward_states(model_parameters, llhd_details);
-              if (factor_plan.data_tempered)
-                stop("forward(inner): taking the observations in one at a time (an outer sequence = data(…)) is not available with the forward algorithm yet.");
               ParticleFilter *inner_pf = NULL;
               {
                 QuietNotes quiet; // (its notes are about running it as a particle filter, which forward(inner) never does)
@@ -1328,6 +1343,22 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if (from_statements)
                 inner_pf->set_series((forward_parameters["series"].is_null() || forward_parameters["series"].is_list())
                                      ? std::vector<std::string>() : forward_parameters["series"].as_strings());
+              // (FS8) measurements reading the previous state (C406), as for ssm
+              if (from_statements && forward_parameters.contains("lagged") && !forward_parameters["lagged"].is_null())
+              {
+                std::vector<size_t> lagged;
+                for (double f : forward_parameters["lagged"].as_doubles())
+                  lagged.push_back(size_t(f) - 1);
+                inner_pf->set_lagged(lagged, forward_parameters["lagged_states"].as_strings());
+              }
+              // (FS16) the finite state declared by the lowering (several variables, rows)
+              if (from_statements && forward_parameters.contains("finite_names"))
+              {
+                std::vector<size_t> lengths, sizes;
+                for (double d : forward_parameters["finite_lengths"].as_doubles()) lengths.push_back(size_t(d));
+                for (double d : forward_parameters["finite_sizes"].as_doubles()) sizes.push_back(size_t(d));
+                inner_pf->set_finite_state_declared(forward_parameters["finite_names"].as_strings(), lengths, sizes);
+              }
               // (FS-E1) integrate z with enumeration: the transition does not read the previous value
               if (from_statements && forward_parameters.contains("independent") && forward_parameters["independent"].as_bool())
                 inner_pf->set_finite_state_independent(true);
@@ -1336,6 +1367,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // (FS2) path = x: the variable sample_path(x) draws
               if (llhd_details["parameters"].contains("path") && !llhd_details["parameters"]["path"].is_null())
                 forward_factor->set_path_variable(llhd_details["parameters"]["path"].as_string());
+              // (FS10) SMC^2: the caller's data tempering takes in its observations one at a time
+              if (factor_plan.data_tempered)
+              {
+                forward_factor->set_follows_caller(plan.data_variable, data_tempering.anneal);
+                plan.followed_observations.push_back(forward_factor->observations());
+              }
               new_likelihood_estimator = new ExactLikelihoodEstimator(
                   rng_in, seed_in, data_in, forward_factor, factor_is_fixed_in_smc);
             } else if (iequals(llhd_type, "ssm")) {
@@ -1381,6 +1418,14 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // (FS5) ffbs(x) on a path written as statements: K, the number of values
               if (ssm_parameters.contains("states"))
                 ssm_factor->set_finite_states(size_t(ssm_parameters["states"].as_double()));
+              // (FS16) and its declared layout (several variables, rows)
+              if (ssm_parameters.contains("finite_names"))
+              {
+                std::vector<size_t> lengths, sizes;
+                for (double d : ssm_parameters["finite_lengths"].as_doubles()) lengths.push_back(size_t(d));
+                for (double d : ssm_parameters["finite_sizes"].as_doubles()) sizes.push_back(size_t(d));
+                inner_pf->set_finite_state_declared(ssm_parameters["finite_names"].as_strings(), lengths, sizes);
+              }
               new_likelihood_estimator = new ExactLikelihoodEstimator(
                   rng_in, seed_in, data_in, ssm_factor, factor_is_fixed_in_smc);
             } else if (iequals(llhd_type, "laplace")) {
@@ -2718,6 +2763,10 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
         if (current_factor.contains("evaluate_gradient_log_transition_model"))
           kernel->set_parameter_gradient(current_factor["evaluate_gradient_log_transition_model"]
                                              .function_pointer<EvaluateGradientLogNoParamsMCMCProposalPtr>());
+        // (FS15) and its second derivatives (generated for statements)
+        if (current_factor.contains("evaluate_second_gradient_log_transition_model"))
+          kernel->set_parameter_hessian(current_factor["evaluate_second_gradient_log_transition_model"]
+                                            .function_pointer<EvaluateHessianLogNoParamsMCMCProposalPtr>());
         return kernel;
       } else {
         return new CustomNoParamsProposalKernel(

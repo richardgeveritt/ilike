@@ -9,6 +9,9 @@
 #include "factor_variables.h"
 #include "local_metric.h"
 #include "distributions.h"
+#include "transform.h"
+#include "chunk_parallel.h"
+#include "subsampled_gradient.h"
 
 namespace ilike
 {
@@ -38,7 +41,14 @@ HeldParameterUpdate::HeldParameterUpdate(const HeldParameterUpdate &another)
     information_estimates(another.information_estimates), held_calls(another.held_calls),
     information_message(another.information_message), ratio(another.ratio), ratio_cess(another.ratio_cess),
     log_evidence_values(another.log_evidence_values), schedule_values(another.schedule_values),
-    left_out(another.left_out ? another.left_out->duplicate() : NULL), left_out_change(another.left_out_change)
+    fraction_values(another.fraction_values), averaged_information(another.averaged_information),
+    louis_second(another.louis_second), louis_first(another.louis_first), louis_rows(another.louis_rows),
+    information_terms(another.information_terms), information_error(another.information_error),
+    standard_error_error(another.standard_error_error),
+    transform(another.transform ? another.transform->duplicate() : NULL),
+    parallel_population(another.parallel_population), threads(another.threads), stacked_name(another.stacked_name), shapes(another.shapes),
+    left_out(another.left_out ? another.left_out->duplicate() : NULL), left_out_change(another.left_out_change),
+    start_prior(another.start_prior)
 {
 }
 
@@ -62,48 +72,153 @@ arma::rowvec HeldParameterUpdate::average() const
   const double from = double(this->burnin_steps) + (steps - double(this->burnin_steps))/2.0;
   arma::rowvec total(this->path_rows[0].n_elem, arma::fill::zeros);
   size_t count = 0;
+  // ((ML1b) with a transform, the mean on the transformed scale, mapped back)
   for (size_t r = 0; r < rows; ++r)
     if (double(r) > from)
     {
-      total = total + this->path_rows[r];
+      total = total + (this->transform ? this->to_transformed(this->path_rows[r]) : this->path_rows[r]);
       count = count + 1;
     }
   if (count == 0)
     return this->path_rows.back();
-  return total/double(count);
+  return this->transform ? this->from_transformed(total/double(count)) : arma::rowvec(total/double(count));
 }
 
-void HeldParameterUpdate::population_derivatives(Particles &generation, Parameters &schedule_parameters, const arma::colvec &weights,
-                                                 bool hessians, arma::mat &scores, arma::colvec &mean_score, arma::mat &mean_hessian,
-                                                 const std::string &who) const
+// --- (ML1b) theta's elements on the transformed scale ------------------------
+
+void HeldParameterUpdate::for_particles(size_t n, const std::function<void(size_t)> &body) const
 {
-  const size_t n = generation.size();
-  const arma::uword d = this->elements.size();
+  // (ML1c) body(i) for each particle: in chunks run in parallel when the
+  // SMC's factors may be evaluated by several threads at once (set by
+  // set_parallel); each i writes only its own results, so the order does not
+  // matter
+  if (!this->parallel_population || (n < 2))
+  {
+    for (size_t i = 0; i < n; ++i)
+      body(i);
+    return;
+  }
+  const size_t B = std::max<size_t>(1, std::min<size_t>(64, n/(4*std::max<size_t>(1, this->threads)) + 1));
+  const size_t K = (n + B - 1)/B;
+  run_chunk_groups(0, K, true, this->threads, [&](size_t group, size_t first_chunk, size_t end_chunk)
+  {
+    for (size_t k = first_chunk; k < end_chunk; ++k)
+      for (size_t i = k*B; i < std::min(n, (k + 1)*B); ++i)
+        body(i);
+  });
+}
+
+void HeldParameterUpdate::set_transform(Transform* transform_in)
+{
+  this->transform.reset(transform_in);
+  this->stacked_name.clear();
+  for (const std::string &v : this->variable_names)
+    this->stacked_name = this->stacked_name + (this->stacked_name.empty() ? "" : ";") + v;
+}
+
+Parameters HeldParameterUpdate::as_parameters(const arma::rowvec &theta) const
+{
+  // (the elements are every element of each variable, the variables in
+  // order, each column by column: the shapes kept at the start)
+  Parameters out;
+  arma::uword at = 0;
+  for (size_t v = 0; v < this->variable_names.size(); ++v)
+  {
+    const arma::uword rows = this->shapes[v].first, cols = this->shapes[v].second;
+    arma::mat value(rows, cols);
+    for (arma::uword k = 0; k < rows*cols; ++k)
+      value(k) = theta(at + k);
+    at = at + rows*cols;
+    out[this->variable_names[v]] = value;
+  }
+  return out;
+}
+
+arma::rowvec HeldParameterUpdate::as_row(const Parameters &parameters) const
+{
+  arma::rowvec out(this->elements.size());
+  arma::uword at = 0;
+  for (const std::string &v : this->variable_names)
+  {
+    const arma::mat* value = parameters.find_vector(v);
+    for (arma::uword k = 0; k < value->n_elem; ++k)
+      out(at + k) = (*value)(k);
+    at = at + value->n_elem;
+  }
+  return out;
+}
+
+arma::rowvec HeldParameterUpdate::to_transformed(const arma::rowvec &theta) const
+{
+  return this->as_row(this->transform->transform(this->as_parameters(theta)));
+}
+
+arma::rowvec HeldParameterUpdate::from_transformed(const arma::rowvec &z) const
+{
+  return this->as_row(this->transform->inverse_transform(this->as_parameters(z)));
+}
+
+arma::rowvec HeldParameterUpdate::point_along(const arma::rowvec &from, const arma::rowvec &to, double t) const
+{
+  // (ML4) the ratio cap's path: a straight line, on the transformed scale
+  // with a transform (so that it stays inside the support)
+  if (!this->transform)
+    return from + t*(to - from);
+  const arma::rowvec a = this->to_transformed(from);
+  return this->from_transformed(a + t*(this->to_transformed(to) - a));
+}
+
+std::vector<arma::uword> HeldParameterUpdate::element_positions(Parameters &schedule_parameters, arma::uword &total) const
+{
   // the stacked gradient (each variable column-major, in the variables'
-  // order) of particle i, and the elements' positions in it
+  // order) of a particle, and the elements' positions in it
   std::vector<arma::uword> offsets;
-  arma::uword total = 0;
+  total = 0;
   for (const std::string &name : this->variable_names)
   {
     offsets.push_back(total);
     total = total + schedule_parameters[name].n_elem;
   }
-  std::vector<arma::uword> position(d);
-  for (arma::uword j = 0; j < d; ++j)
+  std::vector<arma::uword> position(this->elements.size());
+  for (arma::uword j = 0; j < this->elements.size(); ++j)
   {
     const Element &e = this->elements[j];
     size_t v = std::find(this->variable_names.begin(), this->variable_names.end(), e.variable) - this->variable_names.begin();
     const arma::mat &value = schedule_parameters[e.variable];
     position[j] = offsets[v] + e.column*value.n_rows + e.row;
   }
-  scores = arma::mat(n, d);
+  return position;
+}
+
+void HeldParameterUpdate::population_derivatives(Particles &generation, Parameters &schedule_parameters, const arma::colvec &weights,
+                                                 bool hessians, arma::mat &scores, arma::colvec &mean_score, arma::mat &mean_hessian,
+                                                 const std::string &who, bool with_gradients) const
+{
+  const size_t n = generation.size();
+  const arma::uword d = this->elements.size();
+  arma::uword total = 0;
+  std::vector<arma::uword> position = this->element_positions(schedule_parameters, total);
+  scores = arma::mat(n, d, arma::fill::zeros);
   mean_score = arma::colvec(d, arma::fill::zeros);
   mean_hessian = arma::mat(d, d, arma::fill::zeros);
   for (size_t i = 0; i < n; ++i)
+    if (!generation[i]->back().factor_variables)
+      Rcpp::stop(who + ": a particle has no factors.");
+  // (ML1c) each particle's gradient (and Hessian) evaluated, in parallel when
+  // allowed; the weighted sums made afterwards in the particles' order, so
+  // that the results do not depend on it
+  std::vector<arma::mat> particle_hessians(hessians ? n : 0);
+  this->for_particles(n, [&](size_t i)
   {
     Particle &particle = generation[i]->back();
-    if (!particle.factor_variables)
-      Rcpp::stop(who + ": a particle has no factors.");
+    if (!with_gradients)
+    {
+      // ((ML1d) the Hessians only)
+      if (hessians)
+        particle_hessians[i] = particle.factor_variables->direct_get_hessian_of_log_at(this->index.get(), this->variable_names,
+                                                                                       particle.parameters);
+      return;
+    }
     std::vector<arma::mat> gradients = particle.factor_variables->direct_get_gradients_of_log_at(this->index.get(), this->variable_names,
                                                                                                 particle.parameters);
     arma::colvec stacked(total);
@@ -114,14 +229,18 @@ void HeldParameterUpdate::population_derivatives(Particles &generation, Paramete
       at = at + g.n_elem;
     }
     for (arma::uword j = 0; j < d; ++j)
-    {
       scores(i, j) = stacked(position[j]);
-      mean_score(j) = mean_score(j) + weights(i)*stacked(position[j]);
-    }
+    if (hessians)
+      particle_hessians[i] = particle.factor_variables->direct_get_hessian_of_log_at(this->index.get(), this->variable_names,
+                                                                                     particle.parameters);
+  });
+  for (size_t i = 0; i < n; ++i)
+  {
+    for (arma::uword j = 0; j < d; ++j)
+      mean_score(j) = mean_score(j) + weights(i)*scores(i, j);
     if (hessians)
     {
-      arma::mat h = particle.factor_variables->direct_get_hessian_of_log_at(this->index.get(), this->variable_names,
-                                                                            particle.parameters);
+      const arma::mat &h = particle_hessians[i];
       for (arma::uword j = 0; j < d; ++j)
         for (arma::uword k = 0; k < d; ++k)
           mean_hessian(j, k) = mean_hessian(j, k) + weights(i)*h(position[j], position[k]);
@@ -220,13 +339,14 @@ double HeldParameterUpdate::step_fraction(Particles &generation, Parameters &sch
     previous = previous - (largest + std::log(arma::accu(arma::exp(previous - largest))));
   }
   arma::colvec base(n);
-  for (size_t i = 0; i < n; ++i)
-    base(i) = generation[i]->back().evaluate_likelihoods(this->index.get());
+  this->for_particles(n, [&](size_t i) { base(i) = generation[i]->back().evaluate_likelihoods(this->index.get()); });
   auto cess_at = [&](double t) {
-    this->set_theta(schedule_parameters, from + t*(proposed - from));
+    this->set_theta(schedule_parameters, this->point_along(from, proposed, t));
     arma::colvec log_w(n);
-    for (size_t i = 0; i < n; ++i)
+    this->for_particles(n, [&](size_t i)
+    {
       log_w(i) = increment(i) + generation[i]->back().evaluate_likelihoods(this->index.get()) - base(i);
+    });
     this->set_theta(schedule_parameters, from);
     // (non-finite: -inf for a particle the step leaves outside the support)
     for (size_t i = 0; i < n; ++i)
@@ -265,6 +385,160 @@ double HeldParameterUpdate::step_fraction(Particles &generation, Parameters &sch
   return low;
 }
 
+void HeldParameterUpdate::finish_averaged_information()
+{
+  // (ML3b) I = -G + Delta Delta^T, from the steps' terms G_k = sum W (H + psi
+  // psi^T) and Delta_k = psibar. SAEM (its gain averages): Delyon, Lavielle &
+  // Moulines' recursion, G <- G + gamma_k (G_k - G), with SAEM's gains. The
+  // score step (its gain is a step size): the plain mean over the rows of
+  // theta's average (those after burnin + (steps - burnin)/2), or the last
+  // row's terms if none is there.
+  const size_t n = this->louis_rows.size();
+  if (n == 0)
+  {
+    if (this->information_message.empty())
+      this->information_message = "information = averaged: no step's particles were recorded.";
+    return;
+  }
+  arma::mat G;
+  arma::colvec Delta;
+  size_t used = 0;
+  arma::colvec weights(n, arma::fill::zeros); // (ML3c) each recorded step's weight in the estimate
+  if (!this->gain_is_step())
+  {
+    for (size_t k = 0; k < n; ++k)
+    {
+      const double gamma = (k == 0) ? 1.0 : this->gain(this->louis_rows[k]);
+      weights = (1.0 - gamma)*weights;
+      weights(k) = gamma;
+      if (k == 0)
+      {
+        G = this->louis_second[k];
+        Delta = this->louis_first[k];
+      }
+      else
+      {
+        G = G + gamma*(this->louis_second[k] - G);
+        Delta = Delta + gamma*(this->louis_first[k] - Delta);
+      }
+    }
+    used = n;
+  }
+  else
+  {
+    const double steps = double(this->path_rows.size() - 1);
+    const double from = double(this->burnin_steps) + (steps - double(this->burnin_steps))/2.0;
+    for (size_t k = 0; k < n; ++k)
+      if (double(this->louis_rows[k]) > from)
+      {
+        weights(k) = 1.0;
+        if (used == 0)
+        {
+          G = this->louis_second[k];
+          Delta = this->louis_first[k];
+        }
+        else
+        {
+          G = G + this->louis_second[k];
+          Delta = Delta + this->louis_first[k];
+        }
+        used = used + 1;
+      }
+    if (used == 0)
+    {
+      G = this->louis_second.back();
+      Delta = this->louis_first.back();
+      weights(n - 1) = 1.0;
+      used = 1;
+    }
+    else
+    {
+      G = G/double(used);
+      Delta = Delta/double(used);
+    }
+    weights = weights/arma::accu(weights);
+  }
+  this->information_sum = -G + Delta*Delta.t();
+  this->information_estimates = used;
+  // (ML3c) the estimate linearised in each step's terms: dI_k = -(G_k - G) +
+  // (Delta_k - Delta) Delta^T + Delta (Delta_k - Delta)^T, for the steps with
+  // weight (SAEM's: none in the burn-in, where the gain 1 restarts the
+  // average)
+  std::vector<arma::mat> deviations;
+  std::vector<double> kept;
+  for (size_t k = 0; k < n; ++k)
+    if (weights(k) > 0.0)
+    {
+      const arma::colvec d = this->louis_first[k] - Delta;
+      deviations.push_back(-(this->louis_second[k] - G) + d*Delta.t() + Delta*d.t());
+      kept.push_back(weights(k));
+    }
+  this->monte_carlo_error(deviations, arma::colvec(kept));
+}
+
+void HeldParameterUpdate::monte_carlo_error(const std::vector<arma::mat> &deviations, const arma::colvec &weights)
+{
+  // (ML3c) an estimate sum_k w_k z_k of a sequence z_k (here deviations,
+  // linear in the terms): Var = sigma^2 sum w_k^2, sigma^2 the sequence's
+  // long-run variance by batch means (batches of floor(sqrt(n)) terms when n
+  // >= 16, else single terms, taken as independent): m times the variance of
+  // the batch means. For I's elements, and, through I^-1 (when positive
+  // definite), for the standard errors: d se_j = -(A dI A)_jj / (2 se_j), A =
+  // I^-1. Empty when fewer than two batches.
+  this->information_error.reset();
+  this->standard_error_error.reset();
+  const size_t n = deviations.size();
+  if (n < 2)
+    return;
+  const size_t m = (n >= 16) ? size_t(std::floor(std::sqrt(double(n)))) : 1;
+  const size_t B = n/m;
+  if (B < 2)
+    return;
+  const double sum_w2 = arma::accu(arma::square(weights));
+  auto long_run = [&](const std::vector<double> &z) {
+    std::vector<double> means(B, 0.0);
+    double all = 0.0;
+    for (size_t b = 0; b < B; ++b)
+    {
+      for (size_t k = b*m; k < (b + 1)*m; ++k)
+        means[b] = means[b] + z[k];
+      means[b] = means[b]/double(m);
+      all = all + means[b];
+    }
+    all = all/double(B);
+    double v = 0.0;
+    for (size_t b = 0; b < B; ++b)
+      v = v + (means[b] - all)*(means[b] - all);
+    return double(m)*v/double(B - 1);
+  };
+  const arma::uword d = this->information_sum.n_rows;
+  this->information_error = arma::mat(d, d);
+  std::vector<double> z(n);
+  for (arma::uword i = 0; i < d; ++i)
+    for (arma::uword j = 0; j < d; ++j)
+    {
+      for (size_t k = 0; k < n; ++k)
+        z[k] = deviations[k](i, j);
+      this->information_error(i, j) = std::sqrt(long_run(z)*sum_w2);
+    }
+  arma::mat A;
+  const arma::mat symmetric = 0.5*(this->information_sum + this->information_sum.t());
+  arma::colvec eigenvalues = arma::eig_sym(symmetric);
+  if (!eigenvalues.is_finite() || (eigenvalues.min() <= 0.0) || !arma::inv_sympd(A, symmetric))
+    return;
+  this->standard_error_error = arma::colvec(d);
+  for (arma::uword j = 0; j < d; ++j)
+  {
+    const double se = std::sqrt(A(j, j));
+    for (size_t k = 0; k < n; ++k)
+    {
+      const arma::mat change = A*deviations[k]*A;
+      z[k] = -change(j, j)/(2.0*se);
+    }
+    this->standard_error_error(j) = std::sqrt(long_run(z)*sum_w2);
+  }
+}
+
 std::vector<std::string> HeldParameterUpdate::labels() const
 {
   std::vector<std::string> out;
@@ -301,6 +575,15 @@ void HeldParameterUpdate::start(Parameters &schedule_parameters, const Parameter
       Rcpp::stop("the starting value of " + e.variable + " has too few elements for " + e.label + ".");
     this->check_start(e, value(e.row, e.column));
   }
+  this->shapes.clear();
+  for (const std::string &name : this->variable_names)
+    this->shapes.emplace_back(schedule_parameters[name].n_rows, schedule_parameters[name].n_cols);
+  if (this->transform)
+  {
+    const arma::rowvec z = this->to_transformed(this->current(schedule_parameters));
+    if (!z.is_finite())
+      Rcpp::stop("pgd: the starting values are outside the support the transform maps from (e.g. 0 or below for log).");
+  }
   this->step = 0;
   this->path_rows.clear();
   this->gain_values.clear();
@@ -326,17 +609,17 @@ void HeldParameterUpdate::update(RandomNumberGenerator &rng, Particles &generati
   if (!this->left_out || arma::all(after == before))
     return;
   std::vector<double> kept(n);
-  for (size_t i = 0; i < n; ++i)
+  this->for_particles(n, [&](size_t i)
   {
     kept[i] = generation[i]->back().target_evaluated;
     this->left_out_change(i) = generation[i]->back().evaluate_likelihoods(this->left_out.get());
-  }
+  });
   this->set_theta(schedule_parameters, before);
-  for (size_t i = 0; i < n; ++i)
+  this->for_particles(n, [&](size_t i)
   {
     this->left_out_change(i) = this->left_out_change(i) - generation[i]->back().evaluate_likelihoods(this->left_out.get());
     generation[i]->back().target_evaluated = kept[i];
-  }
+  });
   this->set_theta(schedule_parameters, after);
 }
 
@@ -403,6 +686,7 @@ void HeldParameterUpdate::update_theta(RandomNumberGenerator &rng, Particles &ge
         // I = -sum W H - [sum W psi psi^T - psibar psibar^T]
         arma::mat second = scores.t()*(scores.each_col() % weights) - mean_score*mean_score.t();
         arma::mat estimate = -mean_hessian - second;
+        this->information_terms.push_back(estimate);
         if (this->information_estimates == 0)
           this->information_sum = estimate;
         else
@@ -417,12 +701,40 @@ void HeldParameterUpdate::update_theta(RandomNumberGenerator &rng, Particles &ge
     {
       this->information_sum = this->information_sum/double(this->information_estimates);
       this->done = true;
+      // (ML3c) each generation's deviation from the mean, equal weights
+      std::vector<arma::mat> deviations;
+      for (const arma::mat &term : this->information_terms)
+        deviations.push_back(term - this->information_sum);
+      this->monte_carlo_error(deviations, arma::colvec(deviations.size(), arma::fill::value(1.0/double(deviations.size()))));
     }
     return;
   }
 
   // (ML3) converged(score = z, window = m): the test at the current theta,
   // from the population moved there (after SAEM's burn-in)
+  // (ML3b) information = averaged: the two Louis terms of this population
+  // (at the current theta, path row `step`), kept for the estimate at the end
+  if (this->averaged_information && this->information_message.empty())
+  {
+    arma::mat scores, mean_hessian;
+    arma::colvec mean_score;
+    try
+    {
+      this->population_derivatives(generation, schedule_parameters, weights, true, scores, mean_score, mean_hessian,
+                                   "the observed information");
+      // sum W (H + psi psi^T) and psibar
+      this->louis_second.push_back(mean_hessian + scores.t()*(scores.each_col() % weights));
+      this->louis_first.push_back(mean_score);
+      this->louis_rows.push_back(this->step);
+    }
+    catch (std::exception &problem)
+    {
+      this->information_message = problem.what();
+      this->louis_second.clear();
+      this->louis_first.clear();
+      this->louis_rows.clear();
+    }
+  }
   bool stop_now = false;
   if ((this->stop_z > 0.0) && (this->step >= this->burnin_steps))
   {
@@ -445,8 +757,12 @@ void HeldParameterUpdate::update_theta(RandomNumberGenerator &rng, Particles &ge
     {
       const arma::rowvec from = this->current(schedule_parameters);
       const double t = this->step_fraction(generation, schedule_parameters, from, proposed);
-      proposed = from + t*(proposed - from);
-      gamma = t*gamma;
+      proposed = this->point_along(from, proposed, t);
+      // (the score step's gain is the step's scale; SAEM's is the averaging's,
+      // which the cap does not change: theta only lags the averaged mode)
+      if (this->gain_is_step())
+        gamma = t*gamma;
+      this->fraction_values.push_back(t);
     }
     // all elements at once, from the same population
     this->set_theta(schedule_parameters, proposed);
@@ -460,7 +776,12 @@ void HeldParameterUpdate::update_theta(RandomNumberGenerator &rng, Particles &ge
   // (ML3) the end of the steps: the run ends, or theta is held at the average
   if (stop_now || ((this->maximum_steps > 0) && (this->step >= this->maximum_steps)))
   {
-    if (this->information_generations == 0)
+    if (this->averaged_information)
+    {
+      this->finish_averaged_information();
+      this->done = true;
+    }
+    else if (this->information_generations == 0)
       this->done = true;
     else
     {
@@ -507,9 +828,11 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
     // the population's mean log joint over the update's factors, at theta_j = v
     auto average_at = [&](double v) {
       x(e.row, e.column) = v;
+      std::vector<double> values(n);
+      this->for_particles(n, [&](size_t i) { values[i] = generation[i]->back().evaluate_likelihoods(this->index.get()); });
       double total = 0.0;
       for (size_t i = 0; i < n; ++i)
-        total = total + weights(i)*generation[i]->back().evaluate_likelihoods(this->index.get());
+        total = total + weights(i)*values[i];
       x(e.row, e.column) = old_value;
       return total;
     };
@@ -574,7 +897,78 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
   const arma::uword d = this->elements.size();
   arma::mat scores, hessian;
   arma::colvec score;
-  this->population_derivatives(generation, schedule_parameters, weights, this->fisher, scores, score, hessian, "pgd");
+  if (this->subsample == 0)
+    this->population_derivatives(generation, schedule_parameters, weights, this->fisher, scores, score, hessian, "pgd");
+  else
+  {
+    // (ML1d) subsample = m: each particle's score from a minibatch of m terms
+    // of each likelihood plate (the shared SubsampledGradient, as SGLD's and
+    // the optimisers'; priors exact), with its own generator, seeded in the
+    // particles' order (so a parallel run gives the same); the Hessian, with
+    // precondition = fisher, exact
+    if (this->fisher)
+      this->population_derivatives(generation, schedule_parameters, weights, true, scores, score, hessian, "pgd", false);
+    std::vector<size_t> seeds(n);
+    for (size_t i = 0; i < n; ++i)
+      seeds[i] = size_t(rng());
+    SubsampledGradient minibatch;
+    minibatch.subsample = this->subsample;
+    arma::uword total = 0;
+    std::vector<arma::uword> position = this->element_positions(schedule_parameters, total);
+    scores = arma::mat(n, d);
+    this->for_particles(n, [&](size_t i)
+    {
+      Particle &particle = generation[i]->back();
+      RandomNumberGenerator local(rng);
+      local.seed(seeds[i]);
+      arma::colvec stacked(total);
+      arma::uword at = 0;
+      for (const std::string &v : this->variable_names)
+      {
+        const arma::colvec g = minibatch.at(local, particle.factor_variables.get(), this->index.get(), v, particle.parameters);
+        stacked.subvec(at, at + g.n_elem - 1) = g;
+        at = at + g.n_elem;
+      }
+      for (arma::uword j = 0; j < d; ++j)
+        scores(i, j) = stacked(position[j]);
+    });
+    score = arma::colvec(d, arma::fill::zeros);
+    for (size_t i = 0; i < n; ++i)
+      for (arma::uword j = 0; j < d; ++j)
+        score(j) = score(j) + weights(i)*scores(i, j);
+    if (!score.is_finite())
+      Rcpp::stop("pgd: the particles' minibatch gradient of the log density is not finite.");
+  }
+  // (ML1b) with a transform, the step is on z = g(theta): the population's
+  // mean score and Hessian carried to z by the chain rule, D score and D H D +
+  // diag(score d^2x/dz^2) (D = dx/dz), without log|dx/dz|'s terms (the
+  // objective has no Jacobian: the images of a zero gradient and Hessian are
+  // subtracted, as the optimisers do)
+  arma::rowvec z;
+  if (this->transform)
+  {
+    z = this->to_transformed(this->current(schedule_parameters));
+    const Parameters at = this->as_parameters(z);
+    const bool single = (this->variable_names.size() == 1);
+    auto shaped = [&](const arma::colvec &v) {
+      return single ? arma::mat(arma::reshape(arma::mat(v), this->shapes[0].first, this->shapes[0].second)) : arma::mat(v);
+    };
+    arma::mat g = shaped(score), zero = shaped(arma::colvec(d, arma::fill::zeros));
+    if (!this->transform->gradient_to_transformed(this->stacked_name, at, g) ||
+        !this->transform->gradient_to_transformed(this->stacked_name, at, zero))
+      Rcpp::stop("pgd: this transform does not give gradients on its scale (the built-in log, logit, lower, upper, simplex, cov and corr do).");
+    score = arma::vectorise(g) - arma::vectorise(zero);
+    if (this->fisher)
+    {
+      arma::mat jacobian_part(d, d, arma::fill::zeros);
+      arma::colvec model_score = arma::vectorise(arma::mat(scores.t()*weights));
+      if (!this->transform->hessian_to_transformed(this->stacked_name, at, model_score, hessian) ||
+          !this->transform->hessian_to_transformed(this->stacked_name, at, arma::colvec(d, arma::fill::zeros), jacobian_part))
+        Rcpp::stop("pgd(…, precondition = fisher) on a transformed scale is available for the transforms log, logit, lower and upper "
+                   "(not simplex, cov or corr; use precondition = none there).");
+      hessian = hessian - jacobian_part;
+    }
+  }
   arma::colvec step;
   LocalMetric metric;
   if (this->fisher)
@@ -598,6 +992,8 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
     double scale = std::sqrt(2.0*gamma/double(n));
     step = step + scale*(this->fisher ? metric.root_times(z) : z);
   }
+  if (this->transform)
+    return this->from_transformed(z + step.t());
   return this->current(schedule_parameters) + step.t();
 }
 

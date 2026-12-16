@@ -118,7 +118,7 @@ early_rejection_enkf = function(dir, covariance, n = 50, members = 20, step = 0.
                "}"), file.path(dir, "inner.ilike"))
   f = file.path(dir, "enkf.ilike")
   writeLines(c("import \"inner.ilike\" as inner", paste0("data { y = [", paste(y, collapse = ", "), "] }"),
-               "model {", "  a ~ unif(-1, 1)", paste0("  factor filter = enkf(inner, ensemble_members = ", members, ")"), "}",
+               "model {", "  a ~ unif(-1, 1)", paste0("  factor filter = enkf(inner, ensemble_members = ", members, ", shifter = \"stochastic\")"), "}",
                "algorithm mcmc {", paste0("  move m = metropolis(norm_rw(a, ", step, "))"),
                paste0("  termination = iterations(", iterations, ")"), "}"), f)
   f
@@ -146,11 +146,12 @@ test_that("ensemble MCMC with early rejection targets the same posterior as the 
   on.exit(unlink(c(d, "early_rejection_enkf", "early_rejection_enkf_kf"), recursive = TRUE), add = TRUE)
   f = early_rejection_enkf(d, "1", members = 100, step = 0.3, iterations = 4000)
   ilike::MCMC(ilike::compile(f), results_name = "early_rejection_enkf", seed = 1, initial_values = list(list(a = 0.5)))
-  writeLines(sub("enkf\\(inner, ensemble_members = 100\\)", "kf(inner)", readLines(f)), file.path(d, "kf.ilike"))
+  writeLines(sub("enkf\\(inner, [^)]*\\)", "kf(inner)", readLines(f)), file.path(d, "kf.ilike"))
   writeLines(c(readLines(file.path(d, "inner.ilike")), "algorithm kalman {", "}"), file.path(d, "inner.ilike"))
   ilike::MCMC(ilike::compile(file.path(d, "kf.ilike")), results_name = "early_rejection_enkf_kf", seed = 1, initial_values = list(list(a = 0.5)))
   a_enkf = ilike::load_mcmc_output("early_rejection_enkf"); a_enkf = a_enkf$Value[a_enkf$ParameterName == "a"][-(1:200)]
   a_kf = ilike::load_mcmc_output("early_rejection_enkf_kf"); a_kf = a_kf$Value[a_kf$ParameterName == "a"][-(1:200)]
+  expect_false(identical(a_enkf, a_kf))
   expect_equal(mean(a_enkf), mean(a_kf), tolerance = 0.05)
   expect_equal(sd(a_enkf), sd(a_kf), tolerance = 0.15)
 })

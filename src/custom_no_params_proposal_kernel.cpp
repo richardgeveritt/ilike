@@ -59,6 +59,7 @@ void CustomNoParamsProposalKernel::make_copy(const CustomNoParamsProposalKernel 
   this->proposal_evaluate = another.proposal_evaluate;
   this->proposal_simulate = another.proposal_simulate;
   this->parameter_gradient = another.parameter_gradient;
+  this->parameter_hessian = another.parameter_hessian;
 }
 
 double CustomNoParamsProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,

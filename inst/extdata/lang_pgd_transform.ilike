@@ -1,0 +1,17 @@
+// The score step for a scale parameter near its boundary: x[j] are random effects with standard deviation s,
+// y[j] their noisy observations, so y[j] ~ N(0, s^2 + 1); with these data the most probable s is about 0.33.
+// transform = [log(s)] takes pgd's steps on log(s) (the score and the preconditioner carried there by the chain
+// rule), so s stays positive; on s itself, the first step from s = 2 (EM's size) goes below 0.
+// Run with maximise(r, algorithm = "fit", initial_values = list(list(s = 2))): average is the estimate (the mean of
+// the second half of the steps, taken on log(s)) and standard_errors its standard error (on s).
+data { y = [0.9, -0.8, 1.1, 0.2, -1.2, 0.7, -0.3, 0.6] }
+model {
+  s ~ gamma(2, 2)
+  for (j in 1:8) x[j] ~ norm(0, s)
+  for (j in 1:8) y[j] ~ norm(x[j], 1)
+}
+algorithm fit {
+  for (j in 1:8) move m = gibbs(x[j])
+  move t = pgd(s, iterations = 300, transform = [log(s)])
+  particles = 50
+}

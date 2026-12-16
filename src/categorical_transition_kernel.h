@@ -68,6 +68,8 @@ public:
   // product with adjoint W / P (zero when P is numbers)
   arma::mat weighted_parameter_gradient_of_log(const std::string &variable, const arma::mat &weights,
                                                const Parameters &old_parameters) const;
+  // (FS13) sum_ij adjoint(i, j) dP(i, j)/d variable (the vector-Jacobian product; zero for numbers)
+  arma::mat adjoint_gradient(const std::string &variable, const arma::mat &adjoint, const Parameters &old_parameters) const;
   // (FS7) sum_ij W(i, j) d^2/d variable1 d variable2 log P(i, j) =
   // hvp(W / P) - sum_ij W_ij / P_ij^2 dP_ij/d variable1 dP_ij/d variable2^T
   // (zero when P is numbers; refused without P's second derivatives)

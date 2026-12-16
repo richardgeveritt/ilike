@@ -33,6 +33,8 @@ internal_roles <- list(
   # the matrix of transition probabilities of transition x = categorical(matrix = P)
   categorical_transition_matrix = c("arma::mat", "const Parameters &parameters"),
   # (FS7) its second derivatives with an adjoint held fixed
+  # (FS15) a transition written as statements: its second derivatives in two parameters
+  transition_hessian = c("arma::mat", "const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters"),
   categorical_matrix_hvp = c("arma::mat", "const std::string &variable1, const std::string &variable2, const arma::mat &adjoint, const Parameters &parameters"),
   sde_drift = c("arma::colvec", "const arma::colvec &x, const Parameters &parameters"),
   sde_flow = c("arma::colvec", "const arma::colvec &x, double h, const Parameters &parameters"),

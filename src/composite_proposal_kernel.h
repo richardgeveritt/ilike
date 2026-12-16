@@ -32,6 +32,9 @@ public:
                           const std::vector<std::string> &variables_in,
                           const std::vector<std::vector<std::string>> &given_in);
   const std::vector<std::string>& get_variables() const { return this->variables; }
+  // (FS11) the kernel of statement k (in the order of get_variables())
+  size_t number_of_kernels() const { return this->all_kernels.size(); }
+  const ProposalKernel* get_kernel(size_t k) const { return this->all_kernels[k].get(); }
   
   CompositeProposalKernel(const CompositeProposalKernel &another);
   

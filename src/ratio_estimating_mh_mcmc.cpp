@@ -92,7 +92,8 @@ bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
                           Particle &proposed_particle,
                           double &acceptance_probability,
                           Particle* refreshed,
-                          bool* refreshed_made) const
+                          bool* refreshed_made,
+                          size_t* loops) const
 {
   const AcceptanceTest &test = this->acceptance;
   acceptance_probability = 0.0;
@@ -109,6 +110,20 @@ bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
                        : target + this->proposal->evaluate_kernel(particle, proposed_particle) - this->proposal->evaluate_kernel(proposed_particle, particle);
     if (target == arma::datum::inf)
       log_ratio = arma::datum::inf; // (the step left a point of zero target: accepted whatever the proposal's densities)
+    // (mcmc-kernels.md BA-5) a Bernoulli factory (or portkey) decides: the
+    // step's ratio is the target's, with each coin's bound in place of its
+    // likelihood, times terms without it; the coins are flipped at the two
+    // states
+    if ((this->factory != NULL) || test.is_portkey())
+    {
+      size_t made = 0;
+      bool accepted = (log_ratio == arma::datum::inf) ||
+                      factory_decides(test, uniforms, threshold, log_ratio, this->factory.get(), particle, proposed_particle, made);
+      if (loops != NULL)
+        *loops = made;
+      acceptance_probability = accepted ? 1.0 : 0.0; // (only the decision is known)
+      return accepted;
+    }
     acceptance_probability = test.probability(log_ratio);
     return AcceptanceTest::passes(threshold, log_ratio);
   }
@@ -125,9 +140,69 @@ bool RatioEstimatingMHMCMC::decide(RandomNumberGenerator &rng,
                                               if (leaves_zero_target(numerator, denominator))
                                                 log_ratio = arma::datum::inf; // (C364; the ratio's own random numbers drawn as before)
                                               return log_ratio;
-                                            }, false);
+                                            }, false, this->factory.get());
   acceptance_probability = outcome.acceptance_probability(test);
+  if (loops != NULL)
+    *loops = outcome.loops;
   return outcome.accepted;
+}
+
+bool RatioEstimatingMHMCMC::takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+{
+  // the base move's own conditions (as for Barker's rule), then the step's
+  if (!MetropolisHastingsMCMC::takes_acceptance_rule(AcceptanceTest(AcceptanceRule::barker), why))
+    return false;
+  if (test.is_portkey())
+    return ratio_step_takes_coins(this->ratio.get_step(), why);
+  return true;
+}
+
+void RatioEstimatingMHMCMC::diagnostic_names(std::vector<std::string> &names) const
+{
+  names.clear();
+  if ((this->factory != NULL) || this->acceptance.is_portkey())
+    names = {"factory_loops"};
+}
+
+void RatioEstimatingMHMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
+                                            Particle &particle,
+                                            Particle &scratch,
+                                            bool adapting,
+                                            double* row)
+{
+  // as move_in_place(rng, particle, scratch), or adaptive_move_in_place when
+  // adapting, recording the factory's loops
+  if (adapting)
+    this->proposal->prepare_mcmc_adaptation();
+  this->proposal->move_into(rng,
+                            particle,
+                            this->get_new_outputs_index(this->index.get()),
+                            scratch);
+  AcceptUniforms uniforms(rng);
+  double acceptance_probability;
+  Particle refreshed;
+  bool refreshed_made = false;
+  size_t loops = 0;
+  bool accepted = this->decide(rng, uniforms, particle, scratch, acceptance_probability,
+                               this->ratio.refreshes() ? &refreshed : NULL, &refreshed_made, &loops);
+  if (particle.tuning != NULL)
+    observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
+  if (accepted)
+  {
+    this->accept(scratch);
+    particle.swap(scratch);
+  }
+  else if (refreshed_made)
+    particle = std::move(refreshed); // (C312)
+  row[0] = double(loops);
+  if (!adapting)
+    return;
+  AdaptationStep step;
+  step.previous = accepted ? &scratch : &particle;
+  step.proposed = accepted ? &particle : &scratch;
+  step.current = &particle;
+  step.acceptance_probability = acceptance_probability;
+  this->proposal->mcmc_adapt(step);
 }
 
 void RatioEstimatingMHMCMC::accept(Particle &proposed_particle) const

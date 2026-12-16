@@ -53,8 +53,13 @@ jobs:
       _R_CHECK_ELAPSED_TIMEOUT_: 16200
       # test files run in parallel (Config/testthat/parallel in DESCRIPTION),
       # each worker its own R process: one per core (GitHub's ubuntu and
-      # Windows runners have 4, its macOS runners 3)
-      TESTTHAT_CPUS: ${{ startsWith(matrix.config.os, 'macos') && '3' || '4' }}
+      # Windows runners have 4, its macOS runners 3). Ubuntu now uses 3: on
+      # 2026-12-15 (logs_134252019440) both ubuntu jobs were stopped by the
+      # runner at the same point of the tests, most likely out of its 16 GB.
+      # A worker keeps the memory it has grown to, and a few test files peak
+      # at 3-6 GB (dev/efficiency.md, "Memory of the test suite"). The
+      # memory log below shows whether 3 is enough.
+      TESTTHAT_CPUS: ${{ matrix.config.os == 'windows-latest' && '4' || '3' }}
       # R's limit on loaded DLLs (default 614). The tests run in one R
       # session and every model compiled there stays loaded, so by
       # test-unnormalised.R the nightly run reached the limit on every
@@ -152,6 +157,20 @@ jobs:
           extra-packages: any::rcmdcheck
           needs: check
 
+      # A record of the runner's memory during the check (Linux): every 30 s,
+      # the used and available memory and the five processes using most.
+      # It runs in the background until the job ends, and is summarised and
+      # uploaded after the check. If the runner itself is stopped, as on
+      # 2026-12-15, nothing after the check runs and the log is lost.
+      - name: Start memory log (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          nohup bash -c 'while true; do
+            echo "== $(date -u +%H:%M:%S)"; free -m | sed -n 1,3p
+            ps -eo rss,etimes,args --sort=-rss | head -6 | cut -c1-160
+            sleep 30
+          done' > "$RUNNER_TEMP/memory.log" 2>&1 &
+
       - uses: r-lib/actions/check-r-package@v2
         # (installing the package takes 10-30 minutes before the tests' own
         # limit of 270, _R_CHECK_ELAPSED_TIMEOUT_; the job as a whole is
@@ -169,6 +188,23 @@ jobs:
         with:
           name: rcmdcheck-${{ matrix.config.os }}-${{ matrix.config.r }}
           path: check/**/*
+
+      - name: Memory log summary (Linux)
+        if: always() && runner.os == 'Linux'
+        run: |
+          f="$RUNNER_TEMP/memory.log"
+          [ -f "$f" ] || { echo "no memory log"; exit 0; }
+          awk '/^Mem:/ { n++; if ($3 > used) { used = $3; when = t }; if (min == "" || $7 < min) min = $7 }
+               /^== / { t = $2 }
+               END { printf "samples %d; most memory used %d MB (at %s); least available %d MB\n", n, used, when, min }' "$f"
+          tail -n 40 "$f"
+
+      - name: Upload memory log (Linux)
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-${{ matrix.config.os }}-${{ matrix.config.r }}
+          path: ${{ runner.temp }}/memory.log
 
       - name: Save ilike compile cache
         if: always() && steps.cache-restore.outputs.cache-hit != 'true'

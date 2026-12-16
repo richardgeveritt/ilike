@@ -6,7 +6,7 @@
 #' algorithm and its backward pass at given values of the parameters. It gives,
 #' exactly, the filtering distributions p(x_t | y_1..t), the smoothing
 #' distributions p(x_t | y_1..T), optionally the pairwise distributions
-#' p(x_t = i, x_{t+1} = j | y_1..T), the most probable path (Viterbi) and the
+#' p(x_t = i, x_(t+1) = j | y_1..T), the most probable path (Viterbi) and the
 #' log-likelihood.
 #'
 #' Given an MCMC run instead (\code{results_directory}), it averages the
@@ -23,7 +23,7 @@
 #' @param factor (optional) The position of the finite-state factor among the model's factors, counting from 1; needed only when there are several.
 #' @param pairwise (optional) TRUE to compute the pairwise distributions too (K x K x (T - 1) numbers; default FALSE).
 #' @param model_parameter_list (optional) Values of the model's constants.
-#' @return At one point, a list: \code{log_likelihood}; \code{filtering} and \code{smoothing}, T x K matrices (row t, column k: the probability that x_t = k); \code{viterbi}, the most probable path (values 1 to K); and with \code{pairwise = TRUE}, \code{pairwise}, a K x K x (T - 1) array whose slice t is the joint distribution of (x_t, x_{t+1}). For an MCMC run, a list with \code{smoothing} (and \code{pairwise}) averaged over its points, and \code{points}, the number of points used.
+#' @return At one point, a list: \code{log_likelihood}; \code{filtering} and \code{smoothing}, T x K matrices (row t, column k: the probability that x_t = k); \code{viterbi}, the most probable path (values 1 to K); and with \code{pairwise = TRUE}, \code{pairwise}, a K x K x (T - 1) array whose slice t is the joint distribution of (x_t, x_(t+1)). For an MCMC run, a list with \code{smoothing} (and \code{pairwise}) averaged over its points, and \code{points}, the number of points used.
 #' @export
 forward_backward = function(recipe, parameters = NULL, results_directory = NULL, burn_in = 0, factor = NULL,
                             pairwise = FALSE, model_parameter_list = list())

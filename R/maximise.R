@@ -45,15 +45,21 @@
 #' \code{information = L} more generations (default 10): from them, Louis' identity estimates the observed information
 #' I, and the list has \code{hessian} (-I, labelled by theta's elements), \code{standard_errors} (the square roots of the
 #' diagonal of I's inverse; NA with a warning if I is not positive definite) and \code{information_generations}; with
-#' \code{information = 0}, \code{hessian} and \code{standard_errors} are NULL. With \code{stop = converged(score = z,
+#' \code{information = 0}, \code{hessian} and \code{standard_errors} are NULL. With \code{information = averaged}
+#' no generations are held: Louis' two terms are averaged through the steps (saem with its gains, pgd over the steps of
+#' the average), and \code{information_averaged} is TRUE. \code{information_mc_error} and
+#' \code{standard_errors_mc_error} are the Monte Carlo standard deviations of I's elements and of the standard errors
+#' (from the spread of the generations' or steps' estimates, with batch means for correlated steps). With \code{stop = converged(score = z,
 #' window = m)} the steps end once the particles' mean score, averaged over the last m steps, is within z of its
 #' standard error of 0 (\code{stopped_by_score} is then TRUE).
 #' With \code{move t = pgd(theta, iterations = K, ...)} the same, from gradient steps (\code{method} "pgd"; no burn-in).
-#' With \code{pgd(..., weights = ratio)} the particles are reweighted when theta changes (each step shortened to keep
+#' With \code{pgd(..., weights = ratio)} or \code{saem(..., weights = ratio)} the particles are reweighted when theta changes (each step shortened to keep
 #' the conditional effective sample size), and \code{path} also has \code{log_evidence}: the running estimate of
-#' log p(y | theta) + log p(theta) at each step's theta, up to a constant the same for every row (compare rows within a
-#' run); with \code{sequence = annealing(power, ...)} in the section, the power at each step is beside it, and a warning
-#' is given if the steps ended before the power reached 1.
+#' log p(y | theta) + log p(theta) at each step's theta (the first particles are drawn with theta at its start), and
+#' \code{objective} is its value at the last step (reliable with an annealed section: without one, the first step is
+#' a single importance step and the estimate can be far too low); with \code{sequence = annealing(power, ...)} in the section, the power at each step is beside it, and a warning
+#' is given if the steps ended before the power reached 1 (for saem, also if it reached 1 after the burn-in); the
+#' \code{fraction} column is the part of each proposed step taken.
 #' @export
 maximise = function(recipe,
                     initial_values = list(),
@@ -367,11 +373,13 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
   names(path) = c("step", "gain", labels)
   # (ML4) weights = ratio: generation g (1-based) is weighted at the value of
   # row g - 1, so each row has the SMC's running estimate of the log
-  # normalising constant at it: at power 1, log p(y | theta) + log p(theta) up
-  # to a constant the same for every row (the first particles are drawn from
-  # the whole prior, theta's included, not at the start's theta, so the
-  # constant is not known: rows are compared within a run). The annealing's
-  # power, when the section has one, beside it.
+  # normalising constant at it: at power 1, log p(y | theta) + log p(theta).
+  # (ML4b) The first particles are drawn at the start theta_0, and the SMC's
+  # estimate lacks only log p(theta_0) (the prior cancels with the first
+  # proposal), added here; when it is not known (theta's prior reads other
+  # parameters, or the first proposal is not the model's prior alone) the
+  # column is right up to a constant the same for every row, and objective
+  # stays NA. The annealing's power, when the section has one, beside it.
   objective = NA_real_
   ratio = identical(as.character(saem$weights), "ratio")
   if (ratio)
@@ -380,7 +388,15 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
     at_rows = rep(NA_real_, steps + 1)
     used = seq_len(min(length(evidence), steps + 1))
     at_rows[used] = evidence[used]
+    constant = as.numeric(info$start_log_prior)
+    absolute = (length(constant) == 1) && is.finite(constant)
+    if (absolute)
+      at_rows = at_rows + constant
     path$log_evidence = at_rows
+    # (ML4c) the fraction of each proposed step taken (1: not shortened)
+    fraction = as.numeric(info$fraction)
+    path$fraction = c(NA_real_, fraction[seq_len(steps)])[seq_len(steps + 1)]
+    at_one = TRUE
     if (isTRUE(saem$own_sequence))
     {
       power_variable = "power"
@@ -391,10 +407,23 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
       powers = rep(NA_real_, steps + 1)
       powers[used] = schedule[used]
       path[[power_variable]] = powers
-      if (!isTRUE(powers[steps + 1] >= 1 - 1e-12))
+      at_one = isTRUE(powers[steps + 1] >= 1 - 1e-12)
+      # (ML4c) SAEM's averaged statistics should be at power 1 after the
+      # burn-in: those averaged while the power rose stay in the average
+      if ((kind == "saem") && at_one)
+      {
+        reached = which(powers >= 1 - 1e-12)[1] - 1
+        if (reached > as.numeric(saem$burnin))
+          warning("maximise: the annealing reached ", power_variable, " = 1 at step ", reached, ", after the burn-in (", saem$burnin,
+                  " steps), so the averaged statistics include some from the tempered likelihood: a longer burnin is safer.",
+                  call. = FALSE)
+      }
+      if (!at_one)
         warning("maximise: the steps ended before the annealing reached ", power_variable, " = 1 (", signif(powers[steps + 1], 3),
                 "), so the estimate is for a tempered likelihood: more iterations are needed.", call. = FALSE)
     }
+    if (absolute && at_one)
+      objective = at_rows[steps + 1]
   }
   # (ML3) the average is computed in C++ (the mean of the steps after
   # burnin + (steps - burnin)/2), where theta was then held for the Louis
@@ -402,6 +431,8 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
   # sqrt(diag(I^-1))
   hessian = NULL
   standard_errors = NULL
+  information_mc_error = NULL
+  standard_errors_mc_error = NULL
   if (!is.null(info$information))
   {
     information = as.matrix(info$information)
@@ -412,17 +443,28 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
     if (is.null(inverse))
     {
       warning("maximise: the estimate of the observed information at the average is not positive definite, so there are no ",
-              "standard errors (more particles, or more generations with information = …, may help).", call. = FALSE)
+              "standard errors (more particles, or more generations with information = ..., may help).", call. = FALSE)
       standard_errors = stats::setNames(rep(NA_real_, length(labels)), labels)
     }
     else
       standard_errors = stats::setNames(sqrt(diag(inverse)), labels)
+    # (ML3c) the Monte Carlo standard deviations of I's elements and of the
+    # standard errors (from the generations' or steps' spread, by batch means)
+    if (!is.null(info$information_mc_error))
+    {
+      information_mc_error = as.matrix(info$information_mc_error)
+      dimnames(information_mc_error) = list(labels, labels)
+    }
+    if (!is.null(info$standard_errors_mc_error) && !is.null(inverse))
+      standard_errors_mc_error = stats::setNames(as.numeric(info$standard_errors_mc_error), labels)
   }
   else if (nzchar(as.character(info$information_problem)))
     warning("maximise: no standard errors: ", as.character(info$information_problem), call. = FALSE)
   list(optimum = list(as_point(values[nrow(values), ])), average = list(as_point(as.numeric(info$average))),
        objective = objective, hessian = hessian, standard_errors = standard_errors,
-       information_generations = as.integer(info$information_generations), stopped_by_score = isTRUE(info$stopped_by_score),
+       information_mc_error = information_mc_error, standard_errors_mc_error = standard_errors_mc_error,
+       information_generations = as.integer(info$information_generations), information_averaged = isTRUE(info$information_averaged),
+       stopped_by_score = isTRUE(info$stopped_by_score),
        variables = variables, iterations = steps, path = path, factors = as.integer(saem$factors), method = kind)
 }
 

@@ -18,7 +18,7 @@ mixture_centres = function(output, variable, burn_in = 0, thin = 1)
   if (is.character(output))
     output = load_mcmc_output(output)
   if (!is.data.frame(output) || !all(c("Iteration", "Chain", "ParameterName", "Dimension", "Value") %in% names(output)))
-    stop("output is the output of an MCMC run (load_mcmc_output(…)) or the directory of its results.", call. = FALSE)
+    stop("output is the output of an MCMC run (load_mcmc_output(...)) or the directory of its results.", call. = FALSE)
   if (!is.numeric(burn_in) || burn_in < 0 || !is.numeric(thin) || thin < 1 || thin != round(thin))
     stop("burn_in is at least 0 and thin a whole number of at least 1.", call. = FALSE)
   states = output[output$ParameterName == variable, , drop = FALSE]

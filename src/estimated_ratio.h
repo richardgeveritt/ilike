@@ -26,6 +26,13 @@ namespace ilike
 // use their own streams (one seed from the chain's generator, jumped i times
 // for draw i), so the result does not depend on whether they are made in
 // parallel.
+// (mcmc-kernels.md BA-5) whether a move with this step can decide with
+// portkey or a Bernoulli factory's coins: its acceptance ratio must be its
+// target's ratio, L(y)/L(x) for each coin's likelihood L, times terms that do
+// not involve L (true of exchange, involution and averaged steps). Otherwise
+// false, with the reason in why.
+bool ratio_step_takes_coins(const RatioStep* step, std::string &why);
+
 class EstimatedRatio
 {
 public:

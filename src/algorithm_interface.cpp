@@ -16,6 +16,8 @@
 #include "smc_marginal.h"
 #include "laplace_approximation.h"
 #include "held_parameter_update.h"
+#include "given_prior_proposal_kernel.h"
+#include "custom_distribution_proposal_kernel.h"
 #include "conjugate_fit.h"
 #include "laplace_likelihood_estimator.h"
 #include "transform.h"
@@ -1334,10 +1336,8 @@ static Rcpp::DataFrame tsmc_models_table(const RecipeValue &spec, const std::vec
 // by maximise(): a named list): one element per entry of each variable's
 // starting value
 static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const std::string &kind, size_t number_of_factors,
-                               bool parallel_in)
+                               bool parallel_in, const RecipeValue &recipe_entry)
 {
-  if (parallel_in)
-    stop(kind + ": parallel = TRUE is not available yet.");
   if (!entry.containsElementNamed("start"))
     stop(kind + ": no starting values: run the algorithm with maximise(…, initial_values = list(list(…))).");
   Parameters start = list_to_parameters(Rcpp::as<Rcpp::List>(entry["start"]));
@@ -1400,12 +1400,20 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
     gain.decay = Rcpp::as<double>(entry["decay"]);
     update = new ScoreUpdate(elements, new VectorIndex(positions), gain,
                              Rcpp::as<std::string>(entry["precondition"]) == "fisher", Rcpp::as<bool>(entry["noise"]));
+    // (ML1d) minibatch scores
+    if (entry.containsElementNamed("subsample"))
+      static_cast<ScoreUpdate*>(update)->set_subsample(size_t(Rcpp::as<double>(entry["subsample"])));
   }
+  // (ML1b) the step on a transformed scale
+  if (recipe_entry.contains("transform"))
+    update->set_transform(transform_from_recipe(recipe_entry["transform"]));
   // (ML3) the steps' cap, the generations held at the average for the
   // observed information, and converged(score = z, window = m)
   update->set_maximum_steps(size_t(Rcpp::as<double>(entry["iterations"])));
   if (entry.containsElementNamed("information"))
     update->set_information_generations(size_t(Rcpp::as<double>(entry["information"])));
+  if (entry.containsElementNamed("information_averaged") && Rcpp::as<bool>(entry["information_averaged"]))
+    update->set_averaged_information();
   if (entry.containsElementNamed("stop_score"))
     update->set_score_stop(Rcpp::as<double>(entry["stop_score"]), size_t(Rcpp::as<double>(entry["stop_window"])));
   // (ML4) weights = ratio(cess = c), with the section's own sequence
@@ -1421,6 +1429,30 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
     }
     update->set_ratio_weights(Rcpp::as<double>(entry["cess"]));
     own_sequence = entry.containsElementNamed("own_sequence") && Rcpp::as<bool>(entry["own_sequence"]);
+    // (ML4b) the first particles drawn at theta_0: the prior with theta given
+    // replaces the prior as the first proposal (only where the first
+    // proposal is the model statements' prior alone), with that prior's
+    // density; and log p(theta_0), the running estimate's constant
+    const IndependentProposalKernel* first = alg->get_importance_proposal();
+    if (recipe_entry.contains("start_simulate") && (dynamic_cast<const CustomDistributionProposalKernel*>(first) != NULL))
+    {
+      SimulateIndependentProposalPtr simulate = recipe_entry["start_simulate"].function_pointer<SimulateIndependentProposalPtr>();
+      alg->replace_importance_proposal(new HeldStartProposalKernel(simulate, first, start));
+      double log_prior = arma::datum::nan;
+      if (recipe_entry.contains("start_log_prior"))
+      {
+        EvaluateLogDistributionPtr density = recipe_entry["start_log_prior"].function_pointer<EvaluateLogDistributionPtr>();
+        try
+        {
+          log_prior = density(start);
+        }
+        catch (std::exception &)
+        {
+          log_prior = arma::datum::nan; // (theta's prior reads other parameters: no constant)
+        }
+      }
+      update->set_start_log_prior(log_prior);
+    }
   }
   alg->set_held_update(update, start, own_sequence);
 }
@@ -1469,7 +1501,7 @@ Rcpp::NumericVector do_smc_mcmc_move(
     {
       std::unique_ptr<SMC> guard(alg);
       attach_held_update(alg, Rcpp::as<Rcpp::List>(model_R[kind]), kind, model.contains("factor") ? model["factor"].size() : 0,
-                         parallel_in);
+                         parallel_in, model[kind]);
       guard.release();
     }
 
@@ -1607,7 +1639,15 @@ Rcpp::NumericVector do_smc_mcmc_move(
                                              Rcpp::Named("information_problem") = saem->information_problem(),
                                              Rcpp::Named("stopped_by_score") = saem->stopped_by_score(),
                                              Rcpp::Named("log_evidence") = Rcpp::wrap(saem->log_evidences()),
-                                             Rcpp::Named("schedule") = Rcpp::wrap(saem->schedule_points()));
+                                             Rcpp::Named("schedule") = Rcpp::wrap(saem->schedule_points()),
+                                             Rcpp::Named("start_log_prior") = saem->start_log_prior(),
+                                             Rcpp::Named("fraction") = Rcpp::wrap(saem->fractions()),
+                                             Rcpp::Named("information_averaged") = saem->information_is_averaged(),
+                                             Rcpp::Named("information_mc_error") = (saem->information_monte_carlo_error().n_elem > 0) ?
+                                               Rcpp::RObject(Rcpp::wrap(saem->information_monte_carlo_error())) : Rcpp::RObject(R_NilValue),
+                                             Rcpp::Named("standard_errors_mc_error") = (saem->standard_errors_monte_carlo_error().n_elem > 0) ?
+                                               Rcpp::RObject(Rcpp::wrap(arma::colvec(saem->standard_errors_monte_carlo_error()))) :
+                                               Rcpp::RObject(R_NilValue));
   }
   add_mixture_results(result, alg, output, false); // (MIS-2)
   return result;
@@ -3395,6 +3435,14 @@ Rcpp::List do_forward_backward(const Rcpp::List &model_R,
                                         Rcpp::Named("viterbi") = Rcpp::NumericVector(out.viterbi.begin(), out.viterbi.end()));
     if (pairwise)
       one["pairwise"] = out.pairwise;
+    // (FS11) several state variables: the Viterbi path in each one's values
+    if (out.variables.size() > 1)
+    {
+      Rcpp::NumericMatrix values = Rcpp::wrap(out.viterbi_values);
+      Rcpp::colnames(values) = Rcpp::wrap(out.variables);
+      one["viterbi"] = values;
+      one["variables"] = Rcpp::wrap(out.variables);
+    }
     results[m] = one;
   }
   return results;

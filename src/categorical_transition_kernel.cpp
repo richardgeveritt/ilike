@@ -221,6 +221,17 @@ arma::mat CategoricalTransitionKernel::weighted_parameter_gradient_of_log(const 
   return this->vjp(variable_in, adjoint, old_parameters);
 }
 
+arma::mat CategoricalTransitionKernel::adjoint_gradient(const std::string &variable_in, const arma::mat &adjoint,
+                                                        const Parameters &old_parameters) const
+{
+  const arma::mat theta = old_parameters[variable_in];
+  if (this->numeric)
+    return arma::mat(theta.n_rows, theta.n_cols, arma::fill::zeros);
+  if (this->vjp == NULL)
+    Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact gradient in " + variable_in + ".");
+  return this->vjp(variable_in, adjoint, old_parameters);
+}
+
 std::vector<arma::colvec> CategoricalTransitionKernel::parameter_gradients_of_log(const std::string &variable_in,
                                                                                 const Parameters &old_parameters) const
 {

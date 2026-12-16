@@ -256,3 +256,174 @@ test_that("the ABC coin has the exact ABC posterior, with the uniform and the Ga
   exact = abc_coin_quantiles(function(t) dnorm(0.9, t, sqrt(1/5 + 0.25), log = TRUE), probs)
   expect_lt(max(abs(quantile(gaussian, probs) - exact)), 0.1)
 })
+
+# (mcmc-kernels.md BA-4) points = m: the coin as an unbiased estimate of its likelihood, for every algorithm.
+# theta ~ N(0, 1) and a coin heads with probability p(theta) = (1 + exp(-theta^2))/2, in [1/2, 1]. With bound = upper
+# and log_bound 0 the factor is L = p (estimate: the fraction of heads); with bound = lower it is L = 1/p (estimate:
+# the mean number of flips up to the first heads). Evidences: 1/2 + 1/(2 sqrt(3)), and by quadrature.
+coin_estimate = function(bound, points, run, name, move = "metropolis(norm_rw(theta, 1))", extra = FALSE)
+{
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  writeLines(c("model {",
+               "  theta ~ norm(0, 1)",
+               paste0("  factor c = bernoulli_factory(flip = cpp::flip, log_bound = cpp::zero, bound = ", bound,
+                      if (is.null(points)) "" else paste0(", points = ", points), ")"),
+               if (extra) "  prior g = density(log = cpp::g, gradient = cpp::dg)",
+               "}",
+               "cpp {",
+               "double zero(const Parameters &parameters, const Data &data) { return 0.0; }",
+               "double g(const Parameters &parameters) { return 0.0; }",
+               "arma::mat dg(const std::string &variable, const Parameters &parameters) { return arma::zeros(1, 1); }",
+               "bool flip(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)",
+               "{",
+               "  double t = parameters[\"theta\"][0];",
+               "  return runif(rng) < 0.5*(1.0 + std::exp(-t*t));",
+               "}",
+               "}",
+               "algorithm mcmc {",
+               paste0("  move m = ", move),
+               "  termination = iterations(30000)",
+               "}"), f)
+  unlink(name, recursive = TRUE)
+  run(ilike::compile(f), name)
+}
+
+coin_estimate_quadrature = function(lower)
+{
+  e = seq(-9, 9, by = 0.0005)
+  p = 0.5*(1 + exp(-e^2))
+  w = dnorm(e)*(if (lower) 1/p else p)
+  list(log_evidence = log(sum(w)*0.0005), quantiles = sapply(c(0.1, 0.25, 0.5, 0.75, 0.9), function(q) e[which(cumsum(w/sum(w)) >= q)[1]]))
+}
+
+test_that("points = m is refused on the ABC coin and must be a whole number", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = [1.3, 0.2] }", "model {", "  theta ~ norm(0, 3)",
+               "  factor sim = bernoulli_factory(sbi(euclidean_uniform_abc(number_of_points = 1, tolerance_variable = epsilon,",
+               "                                  tolerance = 0.5), simulate = cpp::s, data = y), points = 3)",
+               "}", "cpp {", "Data s(RandomNumberGenerator &rng, const Parameters &parameters) { return Data(\"y\", arma::colvec(2)); }", "}"), f)
+  expect_error(ilike::compile(f), "already an estimate")
+  expect_error(coin_estimate("upper", "0", function(m, name) m, "coin_points_zero"), "whole number")
+})
+
+test_that("a move that uses gradients is refused when its factors include a bernoulli_factory factor", {
+  compiled = function(m, name) m
+  langevin = "metropolis_hastings(langevin(theta, 0.5), accept = barker)"
+  expect_error(coin_estimate("upper", NULL, compiled, "coin_langevin", move = langevin), "has none")
+  expect_error(coin_estimate("upper", 3, compiled, "estimate_langevin", move = "metropolis_hastings(langevin(theta, 0.5))"), "has none")
+  # the factor left out of the move: no refusal
+  expect_no_error(coin_estimate("upper", 3, compiled, "estimate_langevin_without",
+                                move = "metropolis_hastings(langevin(theta, 0.5), factors = [g])", extra = TRUE))
+})
+
+test_that("points = m makes a coin an unbiased estimate: importance sampling and pseudo-marginal Metropolis", {
+  skip_on_cran()
+  is_run = function(m, name) as.numeric(ilike::IS(m, results_name = name, number_of_importance_points = 5000, seed = 1))
+  upper = coin_estimate_quadrature(FALSE)
+  expect_equal(upper$log_evidence, log(0.5 + 0.5/sqrt(3)), tolerance = 1e-6)
+  expect_lt(abs(coin_estimate("upper", 3, is_run, "coin_is_upper") - upper$log_evidence), 0.03)
+  lower = coin_estimate_quadrature(TRUE)
+  expect_lt(abs(coin_estimate("lower", 3, is_run, "coin_is_lower") - lower$log_evidence), 0.03)
+  # pseudo-marginal Metropolis (the move's default rule) keeps the estimate at the current point
+  mcmc_run = function(m, name)
+  {
+    ilike::MCMC(m, results_name = name, seed = 1, initial_values = list(list(theta = 0)))
+    ilike::load_mcmc_output(name)$Value[-(1:1000)]
+  }
+  probs = c(0.1, 0.25, 0.5, 0.75, 0.9)
+  expect_lt(max(abs(quantile(coin_estimate("upper", 5, mcmc_run, "coin_pm_upper"), probs) - upper$quantiles)), 0.1)
+  expect_lt(max(abs(quantile(coin_estimate("lower", 5, mcmc_run, "coin_pm_lower"), probs) - lower$quantiles)), 0.1)
+})
+
+# (mcmc-kernels.md BA-5) coins on exchange, involution and averaged moves: their acceptance ratios are the target's
+# ratio times terms without the coin's likelihood, so the two-coin algorithm decides them exactly. Multiple-try is
+# refused: its ratio sums the target over its tries. Each case adds a coin heads with probability p to a model whose
+# posterior is known, so the posterior with the coin is the known one times p, by quadrature on a grid.
+coin_lines = function(variable, p)
+  c("cpp {",
+    "double zero(const Parameters &parameters, const Data &data) { return 0.0; }",
+    paste0("bool flip(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data) { double t = parameters[\"",
+           variable, "\"][0]; return runif(rng) < ", p, "; }"))
+
+coin_move_chain = function(lines, name, initial, variable)
+{
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  writeLines(lines, f)
+  unlink(name, recursive = TRUE)
+  ilike::MCMC(ilike::compile(f), results_name = name, seed = 1, initial_values = list(initial))
+  o = ilike::load_mcmc_output(name)
+  o$Value[o$ParameterName == variable][-(1:1000)]
+}
+
+grid_quantiles = function(grid, log_density, probs = c(0.1, 0.25, 0.5, 0.75, 0.9))
+{
+  w = exp(log_density - max(log_density))
+  sapply(probs, function(q) grid[which(cumsum(w/sum(w)) >= q)[1]])
+}
+
+# the averaged-move model of test-averaged-mcmc.R (T = 10), with the coin on theta
+averaged_coin_model = function()
+{
+  set.seed(1); z = rnorm(10, 1.5, 1); y = round(rnorm(10, z, 1), 3)
+  prec = 1/100 + 10/2
+  list(lines = c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  theta ~ norm(0, 10)",
+                 "  for (t in 1:10) z[t] ~ norm(theta, 1)", "  for (t in 1:10) y[t] ~ norm(z[t], 1)",
+                 "  factor c = bernoulli_factory(flip = cpp::flip, log_bound = cpp::zero)", "}",
+                 coin_lines("theta", "0.5*(1.0 + std::exp(-t*t))"), "}", "algorithm mcmc {",
+                 "  move m = averaged(norm_rw(theta, 0.3), latent = z, points = 3, accept = barker)",
+                 "  termination = iterations(20000)", "}"),
+       mean = (sum(y)/2)/prec, var = 1/prec)
+}
+
+test_that("multiple-try moves refuse coins and portkey", {
+  lines = c("model {", "  theta ~ norm(0, 1)", "  factor c = bernoulli_factory(flip = cpp::flip, log_bound = cpp::zero)", "}",
+            coin_lines("theta", "0.5*(1.0 + std::exp(-t*t))"), "}",
+            "algorithm mcmc {", "  move m = multiple_try(norm_rw(theta, 1), tries = 3, accept = barker)", "  termination = iterations(5)", "}")
+  expect_error(coin_move_chain(lines, "coin_mtm", list(theta = 0), "theta"), "sums the target")
+  lines[grepl("multiple_try", lines)] = "  move m = multiple_try(norm_rw(theta, 1), tries = 3, accept = portkey(beta = 0.9))"
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(lines, f)
+  expect_error(ilike::compile(f), "not available for multiple_try")
+})
+
+test_that("coins on involution, averaged and exchange moves give the exact posterior", {
+  skip_on_cran()
+  probs = c(0.1, 0.25, 0.5, 0.75, 0.9)
+  # an involution: theta ~ N(0, 1), the random walk (theta, v) -> (theta + v, -v) with v ~ N(0, 1)
+  lines = c("model {", "  theta ~ norm(0, 1)", "  factor c = bernoulli_factory(flip = cpp::flip, log_bound = cpp::zero)", "}",
+            coin_lines("theta", "0.5*(1.0 + std::exp(-t*t))"),
+            "Parameters draw_v(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data) { return Parameters(\"v\", rnorm(rng, 0.0, 1.0)); }",
+            "double log_v(const Parameters &parameters, const Data &data) { return dnorm(parameters[\"v\"][0], 0.0, 1.0); }",
+            "Parameters walk(const Parameters &parameters, const Data &data) { double t = parameters[\"theta\"][0], v = parameters[\"v\"][0];",
+            "  Parameters out; out[\"theta\"] = arma::mat(1, 1, arma::fill::value(t + v)); out[\"v\"] = arma::mat(1, 1, arma::fill::value(-v)); return out; }",
+            "}", "algorithm mcmc {",
+            "  move m = involution(theta, auxiliary = cpp::draw_v, log_auxiliary = cpp::log_v, map = cpp::walk, accept = barker)",
+            "  termination = iterations(20000)", "}")
+  theta = coin_move_chain(lines, "coin_involution", list(theta = 0), "theta")
+  grid = seq(-6, 6, by = 0.0005)
+  expect_lt(max(abs(quantile(theta, probs) - grid_quantiles(grid, dnorm(grid, log = TRUE) + log(0.5*(1 + exp(-grid^2)))))), 0.1)
+  # an averaged move (MHAAR-RB) on theta with the latent z: theta's posterior without the coin is normal
+  model = averaged_coin_model()
+  theta = coin_move_chain(model$lines, "coin_averaged", list(theta = 1, z = rep(1, 10)), "theta")
+  grid = seq(-4, 6, by = 0.0005)
+  exact = grid_quantiles(grid, dnorm(grid, model$mean, sqrt(model$var), log = TRUE) + log(0.5*(1 + exp(-grid^2))))
+  expect_lt(max(abs(quantile(theta, probs) - exact)), 0.1)
+  # an exchange move on a Potts model's beta (exact draws), with the coin heads with probability exp(-beta)
+  g = lattice(3); e = unnormalised_edges(g)
+  states = as.matrix(expand.grid(rep(list(1:3), 9))); A = apply(states, 1, function(x) sum(x[e[, 1]] == x[e[, 2]]))
+  y = c(1, 1, 2, 1, 1, 2, 3, 3, 2); ay = sum(y[e[, 1]] == y[e[, 2]])
+  lines = c(paste0("data { ", g$data, "; x = [", paste(y, collapse = ", "), "] }"), "model {", "  beta ~ unif(0, 3)",
+            "  x ~ potts(beta, 3, nb, nn)", "  factor c = bernoulli_factory(flip = cpp::flip, log_bound = cpp::zero)", "}",
+            coin_lines("beta", "std::exp(-t)"), "}", "algorithm mcmc {",
+            "  move b = exchange(norm_rw(beta, 1), simulate = exact, transform = auto, accept = barker)",
+            "  termination = iterations(20000)", "}")
+  beta = coin_move_chain(lines, "coin_exchange", list(beta = 0.5), "beta")
+  grid = seq(0.001, 2.999, by = 0.002)
+  lp = sapply(grid, function(b) { a = b * A; b * ay - (max(a) + log(sum(exp(a - max(a))))) - b })
+  expect_lt(max(abs(quantile(beta, probs) - grid_quantiles(grid, lp))), 0.1)
+})
+

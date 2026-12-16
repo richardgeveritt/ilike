@@ -8,8 +8,11 @@
 // each x[i]'s full conditional is gamma, at every power).
 // Run with maximise(r, algorithm = "continuation", initial_values = list(list(theta = 0))): average is the
 // estimate (near 2.00); without weights = ratio and the annealing (algorithm = "local", like EM) the steps end
-// at the local maximum near 1.09. The path's log_evidence column is the running estimate of
-// log p(y | theta) + log p(theta) at each step's theta (at power 1).
+// at the local maximum near 1.09. The first particles are drawn with theta at its start; the path's log_evidence
+// column is the running estimate of log p(y | theta) + log p(theta) at each step's theta (at power 1), and objective
+// its value at the last step. saem_continuation and saem_local are the same with SAEM's update (theta's full
+// conditional is normal): with weights = ratio each step goes part of the way to the averaged mode when the cap
+// requires it; the burn-in (gain 1) should last until the power reaches 1.
 data { y = [-20, 1, 2, 3] }
 model {
   theta ~ norm(0, 100)
@@ -26,5 +29,17 @@ algorithm continuation {
 algorithm local {
   for (i in 1:4) move m = gibbs(x[i])
   move t = pgd(theta, iterations = 200, decay = 0.3)
+  particles = 100
+}
+algorithm saem_continuation {
+  for (i in 1:4) move m = gibbs(x[i])
+  move t = saem(theta, iterations = 200, burnin = 50, weights = ratio)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 100
+}
+algorithm saem_local {
+  for (i in 1:4) move m = gibbs(x[i])
+  move t = saem(theta, iterations = 200, burnin = 50)
   particles = 100
 }

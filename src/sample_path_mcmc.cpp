@@ -115,37 +115,46 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
   if (const ExactLikelihoodEstimator* exact = (output != NULL) ? dynamic_cast<const ExactLikelihoodEstimator*>(output->get_likelihood_estimator()) : NULL)
   {
     bool found = false;
-    arma::colvec path;
+    std::map<std::string, arma::mat> paths;
     std::string source;
     for (size_t i = 0; (i < exact->number_of_likelihood_factors()) && !found; ++i)
     {
       if (const FiniteStateFilterFactor* forward = dynamic_cast<const FiniteStateFilterFactor*>(exact->get_likelihood_factor(i)))
       {
-        path = forward->draw_path(rng, static_cast<const Parameters&>(particle.parameters));
-        source = "forward(inner, path = " + names[0] + ")";
+        paths = forward->draw_path(rng, static_cast<const Parameters&>(particle.parameters));
+        source = "forward(inner, path = " + LatentCandidates::listed(this->variable) + ")";
         found = true;
       }
       else if (const CompleteDataSSMFactor* ssm = dynamic_cast<const CompleteDataSSMFactor*>(exact->get_likelihood_factor(i)))
       {
-        path = ssm->draw_finite_state_path(rng, static_cast<const Parameters&>(particle.parameters));
-        source = "ssm(inner, path = " + names[0] + ")";
+        paths = ssm->draw_finite_state_path(rng, static_cast<const Parameters&>(particle.parameters));
+        source = "ssm(inner, path = " + LatentCandidates::listed(this->variable) + ")";
         found = true;
       }
     }
     if (found)
     {
-      const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(names[0]);
-      if ((current == NULL) || (current->n_elem != path.n_elem))
-        Rcpp::stop("the path " + names[0] + " of " + source + " needs an initial value with one row per time (" +
-                   std::to_string(path.n_elem) + " rows) (initial_values).");
-      if (arma::approx_equal(arma::vectorise(*current), path, "absdiff", 0.0))
+      // (FS11) each of the path's variables (one, or several in step)
+      bool same = true;
+      for (const std::string &v : names)
+      {
+        if (!paths.count(v))
+          Rcpp::stop("the path of " + source + " has no variable " + v + ".");
+        const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(v);
+        if ((current == NULL) || (current->n_elem != paths.at(v).n_elem))
+          Rcpp::stop("the path " + v + " of " + source + " needs an initial value with one row per time (" +
+                     std::to_string(paths.at(v).n_rows) + " rows, " + std::to_string(paths.at(v).n_cols) + " columns) (initial_values).");
+        same = same && arma::approx_equal(arma::vectorise(*current), arma::vectorise(paths.at(v)), "absdiff", 0.0);
+      }
+      if (same)
       {
         Particle unchanged = particle;
         unchanged.set_acceptance(this->proposal.get(), false);
         return unchanged;
       }
       Particle moved = particle;
-      moved.parameters.overwrite_variable(names[0], arma::mat(path));
+      for (const std::string &v : names)
+        moved.parameters.overwrite_variable(v, arma::mat(paths.at(v)));
       if ((this->index != NULL) && (this->index->begin() != this->index->end()))
         moved.evaluate_likelihoods(this->index.get());
       LatentCandidates::remake_stores(moved);

@@ -73,6 +73,12 @@ public:
   Particle subsample_move(RandomNumberGenerator &rng,
                           const Particle &particle) const;
 
+  // (mcmc-kernels.md BA-5) the Bernoulli factory's loops, and portkey and
+  // coins with exchange, involution and averaged steps
+  void diagnostic_names(std::vector<std::string> &names) const;
+  void diagnostic_move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch, bool adapting, double* row);
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
+
   // points = N: the averaged acceptance ratio (above); parallel: the N draws
   // in RcppParallel's threads (the same results either way)
   EstimatedRatio& estimated_ratio() { return this->ratio; }
@@ -98,7 +104,8 @@ protected:
               Particle &proposed_particle,
               double &acceptance_probability,
               Particle* refreshed = NULL,
-              bool* refreshed_made = NULL) const;
+              bool* refreshed_made = NULL,
+              size_t* loops = NULL) const;
 
   void accept(Particle &proposed_particle) const;
 

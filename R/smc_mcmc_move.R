@@ -99,15 +99,15 @@ SMC_with_MCMC = function(recipe,
   if (!is.null(recipe$dc_tree))
   {
     if (length(fixed_parameter_list) > 0)
-      stop("SMC with tree = …: fixed_parameter_list is not available with a tree.", call. = FALSE)
+      stop("SMC with tree = ...: fixed_parameter_list is not available with a tree.", call. = FALSE)
     if (isTRUE(unbiased) || !identical(as.character(estimator), "product"))
-      stop("SMC with tree = …: the evidence is the product of the nodes' estimates (unbiased = TRUE and other estimators are not available).", call. = FALSE)
+      stop("SMC with tree = ...: the evidence is the product of the nodes' estimates (unbiased = TRUE and other estimators are not available).", call. = FALSE)
     if (waste_free_chains > 0)
-      stop("SMC with tree = …: waste-free SMC is not available with a tree yet.", call. = FALSE)
+      stop("SMC with tree = ...: waste-free SMC is not available with a tree yet.", call. = FALSE)
     if (isTRUE(move_only_after_resampling))
-      stop("SMC with tree = …: move_only_after_resampling is not available with a tree yet.", call. = FALSE)
+      stop("SMC with tree = ...: move_only_after_resampling is not available with a tree yet.", call. = FALSE)
     if (!is.null(get_method(recipe, "smc_termination")))
-      stop("SMC with tree = …: each node runs its annealing to the end; termination = … is not available.", call. = FALSE)
+      stop("SMC with tree = ...: each node runs its annealing to the end; termination = ... is not available.", call. = FALSE)
   }
 
   # parallel = TRUE: refuse models that call R; pass the number of threads
@@ -368,7 +368,7 @@ dc_tree = function(recipe,
   recipe = prepared$recipe
   recipe$dc_tree = dc_tree_of(recipe)
   if (is.null(recipe$dc_tree))
-    stop("dc_tree: the algorithm section has no tree = ….", call. = FALSE)
+    stop("dc_tree: the algorithm section has no tree = ....", call. = FALSE)
   table = do_dc_tree(recipe, prepared$model_parameter_list, seed)
   table$log_evidence = NULL
   table

@@ -66,3 +66,95 @@ test_that("pgd: the mode of a hierarchical normal model, by each form of the ste
                "  move t = pgd(mu, iterations = 1000, rate = 0.1, precondition = none, noise = true)", "  particles = 50"))
   expect_lt(abs(ipla$average[[1]]$mu - pgd_exact), 0.1)
 })
+
+# (ML1b) transform = [log(s)]: the steps on log(s). x[j] ~ N(0, s), y[j] ~ N(x[j], 1), so y[j] ~ N(0, s^2 + 1); the
+# posterior mode of s is near its boundary
+transform_y = c(0.9, -0.8, 1.1, 0.2, -1.2, 0.7, -0.3, 0.6)
+transform_log_posterior = function(s) sum(dnorm(transform_y, 0, sqrt(s^2 + 1), log = TRUE)) + dgamma(s, 2, 2, log = TRUE)
+
+test_that("pgd with a transform: the steps stay inside the support; refusals", {
+  file = system.file("extdata", "lang_pgd_transform.ilike", package = "ilike")
+  r = ilike::compile(file)
+  expect_equal(r$algorithms$fit$pgd$transform[[1]]$kind, "log")
+  lines = readLines(file)
+  short = sub("iterations = 300, transform = [log(s)]", "iterations = 20, transform = [log(s)], information = 0", lines, fixed = TRUE)
+  f = tempfile(fileext = ".ilike")
+  writeLines(short, f)
+  a = ilike::maximise(ilike::compile(f), algorithm = "fit", initial_values = list(list(s = 2)), seed = 1)
+  expect_true(all(a$path$s > 0))
+  # the average is taken on log(s)
+  expect_equal(a$average[[1]]$s, exp(mean(log(a$path$s[a$path$step > 10]))))
+  # on s itself the first step goes below 0
+  writeLines(sub(", transform = [log(s)]", "", short, fixed = TRUE), f)
+  expect_error(ilike::maximise(ilike::compile(f), algorithm = "fit", initial_values = list(list(s = 2)), seed = 1))
+  expect_error(ilike::maximise(r, algorithm = "fit", initial_values = list(list(s = -1)), seed = 1), "outside the support")
+  writeLines(sub("pgd(s, iterations = 300, transform = [log(s)])", "saem(s, iterations = 30, transform = [log(s)])", lines, fixed = TRUE), f)
+  expect_error(ilike::compile(f), "transform")
+})
+
+test_that("pgd with a transform: the mode of a scale near its boundary", {
+  skip_on_cran()
+  mode = optimize(transform_log_posterior, c(0.001, 10), maximum = TRUE, tol = 1e-10)$maximum
+  h = 1e-4
+  exact_se = 1/sqrt(-(transform_log_posterior(mode + h) - 2*transform_log_posterior(mode) + transform_log_posterior(mode - h))/h^2)
+  a = ilike::maximise(system.file("extdata", "lang_pgd_transform.ilike", package = "ilike"), algorithm = "fit",
+                      initial_values = list(list(s = 2)), seed = 1)
+  expect_lt(abs(a$average[[1]]$s - mode), 0.05) # seeds 1-3: within 0.023
+  expect_equal(unname(a$standard_errors), exact_se, tolerance = 0.15)
+})
+
+test_that("saem and pgd with parallel = TRUE: the same results as sequentially", {
+  # (ML1c) the moves on the latent variables in parallel chunks, each with its own stream, and the update's
+  # per-particle evaluations in parallel chunks, summed afterwards in the particles' order
+  same = function(file, algorithm, start, edit = identity)
+  {
+    f = tempfile(fileext = ".ilike")
+    writeLines(edit(readLines(system.file("extdata", file, package = "ilike"))), f)
+    r = ilike::compile(f)
+    a = ilike::maximise(r, algorithm = algorithm, initial_values = list(start), seed = 2)
+    b = expect_silent(ilike::maximise(r, algorithm = algorithm, initial_values = list(start), seed = 2, parallel = TRUE))
+    expect_identical(b$path, a$path)
+    expect_identical(b$standard_errors, a$standard_errors)
+    expect_identical(b$standard_errors_mc_error, a$standard_errors_mc_error)
+  }
+  shorter = function(lines) gsub("iterations = [0-9]+", "iterations = 15", lines)
+  same("lang_pgd.ilike", "em", list(mu = -3), shorter)
+  same("lang_pgd.ilike", "langevin", list(mu = -3), shorter)
+  same("lang_pgd_transform.ilike", "fit", list(s = 2), shorter)
+  same("lang_pgd_ratio.ilike", "continuation", list(theta = 0), function(l) sub("pgd(theta, iterations = 200", "pgd(theta, iterations = 30", l, fixed = TRUE))
+  same("lang_saem.ilike", "fit", list(mu = c(-2, 3), p = 0.5),
+       function(l) sub("iterations = 200, burnin = 40)", "iterations = 30, burnin = 10, information = averaged)", l, fixed = TRUE))
+})
+
+# (ML1d) subsample = m: each particle's score from minibatches of m terms of each likelihood plate. theta in the
+# plate: x[i] ~ N(0, 1), y[i] ~ N(theta + x[i], 1), so y[i] ~ N(theta, 2) and the mode is sum(y)/2/(n/2 + 1/100)
+minibatch_file = function(line, particles = 20)
+{
+  y = round(stats::qnorm((1:100 - 0.5)/100, 1.5, sqrt(2)), 3)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  theta ~ norm(0, 10)",
+               "  for (i in 1:100) x[i] ~ norm(0, 1)", "  for (i in 1:100) y[i] ~ norm(theta + x[i], 1)", "}", "algorithm fit {",
+               "  for (i in 1:100) move m = gibbs(x[i])", paste0("  move t = ", line), paste0("  particles = ", particles), "}"), f)
+  list(file = f, mode = sum(y)/2/(100/2 + 1/100))
+}
+
+test_that("pgd with subsample = m: minibatch scores; m at least the terms is the exact score", {
+  run = function(line, ...) ilike::maximise(ilike::compile(minibatch_file(line)$file), algorithm = "fit",
+                                            initial_values = list(list(theta = -2)), seed = 1, ...)
+  base = "pgd(theta, iterations = 15, precondition = none, rate = 0.01, information = 0"
+  exact = run(paste0(base, ")"))
+  all = run(paste0(base, ", subsample = 100)"))
+  expect_identical(run(paste0(base, ", subsample = 1000)"))$path, all$path)
+  expect_equal(all$path$theta, exact$path$theta, tolerance = 1e-12)
+  some = run(paste0(base, ", subsample = 10)"))
+  expect_false(isTRUE(all.equal(some$path$theta, exact$path$theta)))
+  expect_identical(run(paste0(base, ", subsample = 10)"), parallel = TRUE)$path, some$path)
+  expect_error(ilike::compile(minibatch_file(paste0(base, ", subsample = 0)"))$file), "subsample is a whole number")
+})
+
+test_that("pgd with subsample = m: the mode", {
+  skip_on_cran()
+  model = minibatch_file("pgd(theta, iterations = 200, precondition = none, rate = 0.01, decay = 0.3, subsample = 10, information = 0)")
+  a = ilike::maximise(ilike::compile(model$file), algorithm = "fit", initial_values = list(list(theta = -2)), seed = 1)
+  expect_lt(abs(a$average[[1]]$theta - model$mode), 0.05)
+})

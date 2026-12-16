@@ -222,20 +222,18 @@ arma::mat CompleteDataSSMFactor::likelihood_evaluate_gradient(const std::string 
   return this->filter->complete_data_gradient(variable, conditioned, this->states_of(input));
 }
 
-arma::colvec CompleteDataSSMFactor::draw_finite_state_path(RandomNumberGenerator &rng, const Parameters &input) const
+std::map<std::string, arma::mat> CompleteDataSSMFactor::draw_finite_state_path(RandomNumberGenerator &rng, const Parameters &input) const
 {
   const std::string who = "ffbs(" + this->label() + ")";
-  if (this->path_variables.size() != 1)
-    Rcpp::stop(who + ": the path is one state variable taking the values 1 to K.");
   Parameters conditioned = this->conditioned_on(input);
   this->check_state_once(conditioned);
-  return this->filter->finite_state_draw_path(rng, conditioned, this->finite_states, who);
+  const arma::colvec joint = this->filter->finite_state_draw_path(rng, conditioned, this->finite_states, who);
+  const FiniteStateLayout layout = this->filter->finite_state_layout(conditioned, this->finite_states, who);
+  return this->filter->finite_state_decode(layout, joint);
 }
 
 void CompleteDataSSMFactor::smooth_finite_state(const Parameters &input, bool pairwise, FiniteStateSmoothing &out) const
 {
-  if (this->path_variables.size() != 1)
-    Rcpp::stop("forward_backward: the path of ssm(inner, path = " + this->label() + ") is one state variable taking the values 1 to K.");
   Parameters conditioned = this->conditioned_on(input);
   this->check_state_once(conditioned);
   this->filter->finite_state_smooth(conditioned, this->finite_states, pairwise, out, "forward_backward");

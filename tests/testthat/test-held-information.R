@@ -35,6 +35,26 @@ test_that("held information: its output, the path unchanged by it, the score sto
   expect_equal(rownames(some$hessian), "mu")
   expect_equal(names(some$standard_errors), "mu")
   expect_equal(unname(some$standard_errors), 1/sqrt(-some$hessian[1, 1]))
+  # (ML3b) information = averaged: Louis' terms averaged through the steps, no generations held after them, so the
+  # path is that of information = 0 (the terms use no random numbers); the estimate is from the steps in the average
+  averaged = info_run("  move t = pgd(mu, iterations = 20, information = averaged)")
+  expect_identical(averaged$path, none$path)
+  expect_true(averaged$information_averaged)
+  expect_false(some$information_averaged)
+  expect_equal(averaged$information_generations, 9L) # the rows after 10 with a population moved there: 11 to 19
+  expect_equal(dim(averaged$hessian), c(1L, 1L))
+  expect_error(ilike::compile(info_file("  move t = saem(mu, iterations = 20, information = all)")), "or averaged")
+  # (ML3c) the Monte Carlo errors: labelled, positive, and for one parameter the standard error's is I's through
+  # se = I^(-1/2), d se = -d I / (2 I^(3/2)); none without an estimate
+  for (run in list(some, averaged))
+  {
+    expect_equal(dimnames(run$information_mc_error), list("mu", "mu"))
+    expect_gt(run$information_mc_error[1, 1], 0)
+    information = -run$hessian[1, 1]
+    expect_equal(unname(run$standard_errors_mc_error), run$information_mc_error[1, 1]/(2*information^1.5))
+  }
+  expect_null(none$information_mc_error)
+  expect_null(none$standard_errors_mc_error)
   # the C++ average is the rule maximise() used: the steps after burnin + (steps - burnin)/2
   expect_equal(some$average[[1]]$mu, mean(some$path$mu[some$path$step > 10]))
   # saem: the same output
@@ -78,6 +98,19 @@ test_that("held information: Louis' estimate against the exact information; the 
   m = ilike::compile(system.file("extdata", "lang_saem.ilike", package = "ilike"))
   mixture = ilike::maximise(m, algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5)), seed = 1)
   expect_equal(unname(mixture$standard_errors), exact_se, tolerance = 0.15) # seeds 1-5: within 8%
+  # (ML3b) the same with Louis' terms averaged through the steps (SAEM's gains): seeds 1-5 within 3.5%
+  f = tempfile(fileext = ".ilike")
+  writeLines(sub("burnin = 40)", "burnin = 40, information = averaged)",
+                 readLines(system.file("extdata", "lang_saem.ilike", package = "ilike")), fixed = TRUE), f)
+  averaged = ilike::maximise(ilike::compile(f), algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5)), seed = 1)
+  expect_true(averaged$information_averaged)
+  expect_equal(unname(averaged$standard_errors), exact_se, tolerance = 0.07)
+  # (ML3c) the reported Monte Carlo error against the spread over seeds (over 20 seeds the two agreed within 10-30%
+  # for every standard error, held and averaged; 8 seeds here, so a factor of 2)
+  runs = lapply(1:8, function(s) ilike::maximise(m, algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5)), seed = s))
+  spread = apply(sapply(runs, function(a) a$standard_errors), 1, stats::sd)
+  reported = rowMeans(sapply(runs, function(a) a$standard_errors_mc_error))
+  expect_true(all(reported > spread/2 & reported < 2*spread))
 
   # the score stop: from -3, the Fisher step with a cap of 2000 steps stops long before it, near the mode
   stop = info_run("  move t = pgd(mu, iterations = 2000, stop = converged(score = 1, window = 20))")

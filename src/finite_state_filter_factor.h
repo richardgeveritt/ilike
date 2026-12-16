@@ -6,6 +6,8 @@ using namespace Rcpp;
 
 #include <memory>
 #include <string>
+#include <map>
+#include <vector>
 
 #include "likelihood_factor.h"
 #include "finite_state_recursions.h"
@@ -56,10 +58,22 @@ public:
   const std::string& get_path_variable() const { return this->path_variable; }
   // the outer parameters without the path
   Parameters conditioned_on(const Parameters &input) const;
-  // a path drawn exactly from p(x | y, theta) at input's parameters
-  arma::colvec draw_path(RandomNumberGenerator &rng, const Parameters &input) const;
+  // a path drawn exactly from p(x | y, theta) at input's parameters: each
+  // state variable's values, one row per time ((FS11) several variables:
+  // path = [x, v], joined by commas)
+  std::map<std::string, arma::mat> draw_path(RandomNumberGenerator &rng, const Parameters &input) const;
+  std::vector<std::string> path_variables() const;
   // (FS3) forward_backward() at input's parameters
   void smooth(const Parameters &input, bool pairwise, FiniteStateSmoothing &out) const;
+  // (FS10) SMC^2: the caller's sequence = data(…) takes in the observations
+  // one at a time; the value is then the forward algorithm's over the
+  // observations taken in (and a share of the next, with anneal = true)
+  void set_follows_caller(const std::string &fraction_variable, bool anneal)
+  {
+    this->followed_variable = fraction_variable;
+    this->followed_anneal = anneal;
+  }
+  size_t observations() const;
   // (as LikelihoodFactor) a chain started without the path draws one
   bool has_missing(const Parameters &parameters) const;
   void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const;
@@ -72,6 +86,8 @@ protected:
   mutable std::unique_ptr<ParticleFilter> filter;
   size_t states = 0;
   std::string path_variable; // (FS2: empty when no path is kept)
+  std::string followed_variable; // (FS10: empty unless SMC^2 follows)
+  bool followed_anneal = false;
 
 };
 

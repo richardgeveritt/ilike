@@ -612,8 +612,13 @@ static void set_move_bernoulli_factories(const std::vector<MCMC*> &moves, const 
     return;
   const RecipeValue &factors = model["factor"];
   bool any = false;
+  // (BA-4) a factor with points = m is an estimate, not a coin
+  auto is_coin = [&factors](size_t k) {
+    return (k < factors.size()) && factors[k].is_list() && factors[k].contains("bernoulli_factory") &&
+           !factors[k]["bernoulli_factory"].contains("points");
+  };
   for (size_t k = 0; k < factors.size(); ++k)
-    if (factors[k].is_list() && factors[k].contains("bernoulli_factory"))
+    if (is_coin(k))
       any = true;
   if (!any)
     return;
@@ -623,7 +628,7 @@ static void set_move_bernoulli_factories(const std::vector<MCMC*> &moves, const 
     std::vector<std::shared_ptr<const BernoulliCoin>> coins;
     size_t lower = 0;
     for (size_t k : move_factors[m].used) {
-      if ((k >= factors.size()) || !factors[k].is_list() || !factors[k].contains("bernoulli_factory"))
+      if (!is_coin(k))
         continue;
       const RecipeValue &coin = factors[k]["bernoulli_factory"];
       if (coin.contains("flip")) {
@@ -639,7 +644,7 @@ static void set_move_bernoulli_factories(const std::vector<MCMC*> &moves, const 
         lower = lower + 1;
     }
     for (size_t k : move_factors[m].cut)
-      if ((k < factors.size()) && factors[k].is_list() && factors[k].contains("bernoulli_factory"))
+      if (is_coin(k))
         stop(move_factors[m].label + ": a bernoulli_factory factor cannot be a cut factor (its value is only a bound).");
     if (coins.empty())
       continue;

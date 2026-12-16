@@ -1,9 +1,9 @@
 # pgd(…, weights = ratio) (ML4, dev/algorithms/optimisation.md; SMCs-LVM, arXiv-2501.15896v2): the population is
 # reweighted by p_theta'(x, y)/p_theta(x, y) when theta moves, each step shortened so that the conditional ESS of
 # the whole increment stays at least cess (default 0.5), optionally with the likelihood annealed alongside
-# (sequence = annealing(power, …), held at power 1 once there). The SMC's running normalising-constant estimate is
-# then log p(y | theta) + log p(theta) at each step's theta, up to a constant the same for every row (the first
-# particles come from the whole prior, theta drawn too, not from p(x | theta_0)).
+# (sequence = annealing(power, …), held at power 1 once there). The first particles are drawn from the prior with
+# theta given (theta_0), and the SMC's running normalising-constant estimate, with log p(theta_0) added, is then
+# log p(y | theta) + log p(theta) at each step's theta (ML4b).
 
 # x[j] ~ N(mu, 1), y[j] ~ N(x[j], 1), mu ~ N(0, 10^2): y[j] ~ N(mu, 2)
 ratio_y = c(0.5, -1.2, 2.3, 0.1, 1.7)
@@ -23,14 +23,15 @@ test_that("pgd weights = ratio: short runs, with and without annealing; refusals
   expect_equal(r$algorithms$fit$pgd$weights, "ratio")
   expect_equal(r$algorithms$fit$pgd$cess, 0.5)
   a = ilike::maximise(r, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
-  expect_equal(names(a$path), c("step", "gain", "mu", "log_evidence"))
+  expect_equal(names(a$path), c("step", "gain", "mu", "log_evidence", "fraction"))
   expect_equal(nrow(a$path), 16)
   # each step is at most the gain's (rate 1), shortened by the cap
   expect_true(all(a$path$gain[-1] <= 1 & a$path$gain[-1] >= 0))
   # from mu = -3 the first step (EM's size) would leave the conditional ESS below half: it is shortened
   expect_lt(a$path$gain[2], 1)
+  expect_equal(a$path$gain[-1], a$path$fraction[-1])
   expect_true(all(is.finite(a$path$log_evidence)))
-  expect_true(is.na(a$objective))
+  expect_equal(a$objective, a$path$log_evidence[16])
   expect_identical(ilike::maximise(r, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)$path, a$path)
 
   # annealed alongside: the power column, reaching 1 and staying there
@@ -38,7 +39,7 @@ test_that("pgd weights = ratio: short runs, with and without annealing; refusals
                                   "  sequence = annealing(power, [0, 1])", "  target = cess(0.9)", "  particles = 20")))
   expect_true(isTRUE(s$algorithms$fit$pgd$own_sequence))
   b = ilike::maximise(s, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
-  expect_equal(names(b$path), c("step", "gain", "mu", "log_evidence", "power"))
+  expect_equal(names(b$path), c("step", "gain", "mu", "log_evidence", "fraction", "power"))
   expect_equal(nrow(b$path), 16)
   expect_true(all(diff(b$path$power) >= 0))
   expect_equal(b$path$power[16], 1)
@@ -63,7 +64,18 @@ test_that("pgd weights = ratio: short runs, with and without annealing; refusals
                "with weights = ratio, sequence = annealing")
   expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 5, weights = ratio)", "  target = cess(0.9)"))),
                "which is not given")
-  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = saem(mu, iterations = 5, weights = ratio)"))), "weights")
+  # (ML4c) saem with ratio weights and annealing: the gain column stays the averaging's, the fraction column shows
+  # the cap
+  v = ilike::compile(ratio_file(c(gibbs, "  move t = saem(mu, iterations = 15, burnin = 10, weights = ratio, information = 0)",
+                                  "  sequence = annealing(power, [0, 1])", "  target = cess(0.9)", "  particles = 20")))
+  expect_equal(v$algorithms$fit$saem$weights, "ratio")
+  d = suppressWarnings(ilike::maximise(v, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1))
+  expect_equal(names(d$path), c("step", "gain", "mu", "log_evidence", "fraction", "power"))
+  expect_equal(d$path$gain[2:11], rep(1, 10))
+  expect_true(all(d$path$fraction[-1] >= 0 & d$path$fraction[-1] <= 1))
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = saem(mu, iterations = 5)", "  sequence = annealing(power, [0, 1])"))),
+               "with weights = ratio, sequence = annealing")
+  expect_error(ilike::compile(ratio_file(c(gibbs, "  move t = saem(mu, iterations = 5, weights = all)"))), "saem: weights = none")
 })
 
 test_that("pgd weights = ratio: the mode, and the log objective along the path", {
@@ -74,16 +86,19 @@ test_that("pgd weights = ratio: the mode, and the log objective along the path",
   a = ilike::maximise(r, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
   expect_lt(abs(a$average[[1]]$mu - ratio_exact), 0.03)
   expect_lt(abs(a$standard_errors[["mu"]] - 1/sqrt(length(ratio_y)/2 + 1/100)), 0.05)
-  # without annealing, from mu = -3: the running estimate minus log p(y | mu) + log p(mu) is the same constant at
-  # every row (each step's increment is the change of the log objective; the constant comes from the start). The
-  # log objective rises by about 17 along the path; the gap's Monte Carlo error, summed over the steps, was 0.06 to
-  # 0.23 over seeds 1-5 (from the third row: the first particles are not yet drawn at mu = -3)
+  # the running estimate against log p(y | mu) + log p(mu), with annealing from mu = -3, at every row at power 1
+  # (over seeds 1-2 within 0.03 at N = 2000; at N = 200 it is 0.2 to 0.4 low, the product estimator's bias). Without
+  # annealing the first generation is one importance step from p(x | mu = -3) to the posterior, whose log-weights
+  # have a standard deviation of about 8 here: the estimate was still about 2 low at N = 10000 (a constant along the
+  # path), so that case is not checked
   u = ilike::compile(ratio_file(c(gibbs, "  move t = pgd(mu, iterations = 40, decay = 0.3, weights = ratio, information = 0)",
-                                  "  particles = 200")))
+                                  "  sequence = annealing(power, [0, 1])", "  target = cess(0.9)", "  particles = 2000")))
   b = ilike::maximise(u, algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
-  gap = b$path$log_evidence - sapply(b$path$mu, ratio_log_objective)
+  at_one = which(b$path$power == 1)
+  gap = b$path$log_evidence[at_one] - sapply(b$path$mu[at_one], ratio_log_objective)
   expect_gt(diff(range(b$path$mu)), 3)
-  expect_lt(diff(range(gap[-(1:2)])), 0.4)
+  expect_lt(max(abs(gap)), 0.1)
+  expect_lt(abs(b$objective - ratio_log_objective(b$path$mu[nrow(b$path)])), 0.1)
 })
 
 test_that("pgd weights = ratio with annealing finds the highest of several maxima (Gaetan & Yao's example)", {
@@ -99,4 +114,9 @@ test_that("pgd weights = ratio with annealing finds the highest of several maxim
   # without the reweighting and the annealing (as EM) the steps end at the local maximum
   b = ilike::maximise(r, algorithm = "local", initial_values = list(list(theta = 0)), seed = 1)
   expect_lt(abs(b$average[[1]]$theta - local), 0.05)
+  # SAEM, the same: annealed with ratio weights it finds the highest maximum, plain it stops at the local one
+  s1 = ilike::maximise(r, algorithm = "saem_continuation", initial_values = list(list(theta = 0)), seed = 1)
+  expect_lt(abs(s1$average[[1]]$theta - best), 0.02)
+  s2 = ilike::maximise(r, algorithm = "saem_local", initial_values = list(list(theta = 0)), seed = 1)
+  expect_lt(abs(s2$average[[1]]$theta - local), 0.05)
 })

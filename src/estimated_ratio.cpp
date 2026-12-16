@@ -4,9 +4,32 @@
 #include "particle.h"
 #include "chunk_parallel.h"
 #include "unnormalised_normaliser_estimator.h"
+#include "exchange_ratio_step.h"
+#include "involution_step.h"
+#include "averaged_latent_step.h"
+#include "averaged_path_step.h"
+#include "multiple_try_step.h"
 
 namespace ilike
 {
+
+bool ratio_step_takes_coins(const RatioStep* step, std::string &why)
+{
+  // exchange: the target's ratio times the auxiliary data's; involution: the
+  // target's ratio at the mapped state times the auxiliary densities and the
+  // Jacobian; averaged: the target's ratio with the current latent times the
+  // averaged changes in the latent's factors (a coin must not read the latent)
+  if ((dynamic_cast<const ExchangeRatioStep*>(step) != NULL) || (dynamic_cast<const InvolutionStep*>(step) != NULL) ||
+      (dynamic_cast<const AveragedLatentStep*>(step) != NULL) || (dynamic_cast<const AveragedPathStep*>(step) != NULL))
+    return true;
+  if (dynamic_cast<const MultipleTryStep*>(step) != NULL)
+    why = "a multiple-try move's ratio sums the target over its tries (and it chooses among them by the target), "
+          "which coin flips cannot give";
+  else
+    why = "this move's acceptance ratio is not the target's ratio times other terms";
+  return false;
+}
+
 
 EstimatedRatio::EstimatedRatio()
 {

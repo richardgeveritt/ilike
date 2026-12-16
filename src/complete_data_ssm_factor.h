@@ -7,6 +7,7 @@ using namespace Rcpp;
 #include <memory>
 #include <string>
 #include <vector>
+#include <map>
 #include "likelihood_factor.h"
 #include "finite_state_recursions.h"
 
@@ -79,7 +80,7 @@ public:
   // (FS2) ffbs(x): when the state takes the values 1..K (transition
   // categorical(matrix = P)), a path drawn exactly from p(x | y, theta) at
   // input's parameters by forward filtering, backward sampling
-  arma::colvec draw_finite_state_path(RandomNumberGenerator &rng, const Parameters &input) const;
+  std::map<std::string, arma::mat> draw_finite_state_path(RandomNumberGenerator &rng, const Parameters &input) const;
   // (FS3) forward_backward() at input's parameters (the path itself is not read)
   void smooth_finite_state(const Parameters &input, bool pairwise, FiniteStateSmoothing &out) const;
 

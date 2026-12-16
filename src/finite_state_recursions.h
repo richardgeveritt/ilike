@@ -39,6 +39,10 @@ public:
     this->absorb(P.t()*this->alpha, log_emissions);
   }
 
+  // (FS8) a constant taken out of a step's terms (the lagged measurements'
+  // largest log value), added back
+  void add_log_constant(double c) { if (!this->impossible()) this->log_likelihood = this->log_likelihood + c; }
+
   bool impossible() const { return this->log_likelihood == -arma::datum::inf; }
   double get_log_likelihood() const { return this->log_likelihood; }
   const arma::colvec& filtering() const { return this->alpha; }
@@ -139,6 +143,11 @@ struct FiniteStateSmoothing
   arma::mat smoothing;
   arma::cube pairwise;
   arma::colvec viterbi;
+  // (FS11) a state of several variables: their names, and the Viterbi path
+  // decoded into each one's values (one column each); smoothing, filtering and
+  // pairwise are then over the joint values (the first variable varying fastest)
+  std::vector<std::string> variables;
+  arma::mat viterbi_values;
 };
 
 // (FS3) smoothing from the forward pass's filtering distributions and

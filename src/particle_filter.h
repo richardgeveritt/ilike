@@ -1,6 +1,8 @@
 #ifndef PARTICLEFILTER_H
 #define PARTICLEFILTER_H
 
+#include <limits>
+#include <map>
 #include "smc.h"
 #include "controlled_runs.h"
 #include "sde_kernel.h"
@@ -16,6 +18,21 @@ class HMMIndex;
 class VectorIndex;
 class QuadraticPolicy;
 class DataTransform;
+
+// (FS11, dev/algorithms/state-space.md FS) a finite state of one or several
+// variables: their names (in the transition's order), each one's number of
+// values, and K, the number of joint values (their product); joint value j
+// (1..K) is numbered with the first variable varying fastest
+// (FS16) each variable may be a vector of `lengths` elements (a row x[t, ]
+// written as statements), each with `sizes` values; joint values number the
+// variables' elements in order, the first varying fastest
+struct FiniteStateLayout
+{
+  std::vector<std::string> variables;
+  std::vector<size_t> sizes;
+  std::vector<size_t> lengths;
+  size_t K = 0;
+};
 
 class ParticleFilter : public SMC, public ControlledTarget
 {
@@ -149,13 +166,18 @@ public:
   // over every path. K is the size of a transition categorical(matrix = P),
   // or states_given (forward(inner, states = K)) for another transition.
   // filtering, if not NULL, receives p(x_t | y_1..t) for each time.
+  // (FS10) observed_limit, share: the caller's data tempering (SMC^2): the
+  // first observed_limit observations, and a share of the next (its
+  // measurements raised to that power), as a particle filter following its caller
   // (FS2) transitions, if not NULL, receives each time's transition matrix
   // (entry t takes x_{t-1} to x_t; entry 0 is empty); who names the caller
   double finite_state_log_likelihood(const Parameters &conditioned_on_parameters, size_t states_given,
                                      std::vector<arma::colvec>* filtering = NULL,
                                      std::vector<arma::mat>* transitions = NULL,
                                      const std::string &who = "forward(inner)",
-                                     std::vector<arma::colvec>* log_terms = NULL);
+                                     std::vector<arma::colvec>* log_terms = NULL,
+                                     size_t observed_limit = std::numeric_limits<size_t>::max(),
+                                     double share = 0.0);
   // (FS4) the exact gradient of the forward algorithm's log-likelihood in a
   // parameter, by Fisher's identity: each block's exact gradient (the
   // state's prior, the measurements, the transition) weighted by the
@@ -178,6 +200,30 @@ public:
   // (FS-E1) the transition does not read the previous state (integrate z with
   // enumeration): its matrix has equal rows, made from K evaluations, not K^2
   void set_finite_state_independent(bool independent) { this->finite_state_independent = independent; }
+  // (FS11) the state's layout (one variable: K from categorical(matrix = P) or
+  // states_given; several: one categorical(matrix = …) transition each), the
+  // parameters at joint value j (1..K) in the current context, and a path of
+  // joint values decoded into each variable's values
+  FiniteStateLayout finite_state_layout(const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who);
+  Parameters finite_state_at(const FiniteStateLayout &layout, size_t j, const Parameters &conditioned_on_parameters) const;
+  std::map<std::string, arma::mat> finite_state_decode(const FiniteStateLayout &layout, const arma::colvec &joint) const;
+  // (FS16) a state declared by the lowering (a path written as model statements,
+  // its transition one density for the whole state): each variable's number
+  // of elements and of values
+  void set_finite_state_declared(const std::vector<std::string> &names, const std::vector<size_t> &lengths, const std::vector<size_t> &sizes)
+  { this->finite_state_names = names; this->finite_state_lengths = lengths; this->finite_state_sizes = sizes; }
+  // (FS9) the forward algorithm's steps: (the filter's generation, whether
+  // its measurements are evaluated). With bridges B and predictions_per_update
+  // m, each generation after the first is m transitions at its context, the
+  // measurements at the last when the generation is observed; with neither,
+  // one step per observation time
+  std::vector<std::pair<size_t, bool>> finite_state_steps() const;
+  // (FS13) measurements reading the previous state with predictions_per_update
+  // m > 1: the particle filter's previous state is the previous generation's,
+  // so each generation's m transitions are one step, of matrix P^m
+  bool finite_state_collapsed() const;
+  // the positions in finite_state_steps of the observation times (T of them)
+  std::vector<size_t> finite_state_observed_steps() const;
   // the checks finite_state_log_likelihood makes before running (who: for messages)
   void check_finite_state(const std::string &who) const;
   // (C375, dev/algorithms/conditional-smc.md E (b)) its gradient in a
@@ -264,6 +310,8 @@ protected:
   std::vector<size_t> prior_factors;      // (CS2) the factors evaluated only at the first time (the prior of the state)
   std::vector<size_t> measurement_factors; // (CS2) the factors evaluated at every time
   bool finite_state_independent = false;    // (FS-E1) the transition does not read the previous state
+  std::vector<std::string> finite_state_names; // (FS16) empty unless declared
+  std::vector<size_t> finite_state_lengths, finite_state_sizes;
 
   void correlated_simulate_smc(SMCOutput* current_state, const Parameters &conditioned_on_parameters);
   void correlated_resample(SMCOutput* current_state);

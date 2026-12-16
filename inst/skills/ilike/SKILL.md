@@ -110,7 +110,12 @@ compile and see.
   from i, rows summing to 1; numbers, an expression of the parameters or `cpp::P`), and `factor lik = forward(inner)`,
   the exact likelihood by the forward algorithm (O(T K^2); `lang_finite_state.ilike`); its gradient in θ is exact (Fisher's identity) when every term has one: P as
   numbers/an expression, measurements as templates with `gradient = autodiff`, state read by `int(value_of(parameters["x"][0]))`;
-  its maximum likelihood estimate: `move a = lbfgs(θ, factors = [lik])` run with `maximise()` (no Baum–Welch, no Hessian yet);
+  also: a state of several variables (one `transition v = categorical(matrix = …)` each; joint values, `path = [x, v]`),
+  `predictions_per_update`/`bridges` (steps between observations), SMC² (`sequence = data(…)`), and on statements
+  measurements reading `x[t - 1]`, several variables (`integrate [x, v] with forward`, `ffbs([x, v])`) and rows `x[t, d]`;
+  exact Hessians on both routes (statements: through the vectors' elements);
+  its maximum likelihood estimate: `move a = lbfgs(θ, factors = [lik])` run with `maximise()`, with its exact Hessian
+  (standard errors) when measurements have `second_gradient = autodiff` and P is numbers/an expression/a template;
   exact paths of such a state: `forward(inner, path = x)` with `move s = sample_path(x)` (θ moves on the summed-out
   likelihood, `lang_finite_state_paths.ilike`), or `ssm(inner, path = x)` with `move f = ffbs(x)` (an exact Gibbs
   draw of the whole path; prefer it to `conditional_smc` for a finite state);
@@ -202,12 +207,16 @@ compile and see.
   &parameters, const Data &data)` heads with probability L/b (`bound = lower`: b <= L, heads with
   probability b/L) and `double b(const Parameters&, const Data&)` the log bound. Its moves need
   `accept = barker` or `accept = portkey(beta = 0.99)` (portkey bounds the factory's loops),
-  must be metropolis, metropolis_hastings or independent_mh without gradients, and run with `MCMC()`
+  must be metropolis, metropolis_hastings, independent_mh, exchange, involution or averaged (not
+  multiple_try) without gradients, and run with `MCMC()`
   only; `load_mcmc_diagnostics()` gives `factory_loops` (`lang_bernoulli_factory.ilike`).
   An ABC likelihood is such a coin: `factor f = bernoulli_factory(sbi(euclidean_uniform_abc(
   number_of_points = 1, tolerance_variable = epsilon, tolerance = 0.5), simulate = …, data = …,
   summaries = …))` (also `lp_uniform_abc`, `gaussian_abc`; fixed tolerance) gives the ABC
   posterior with no simulations kept in the state (`lang_abc_coin.ilike`).
+  With `points = m` a flip/log_bound coin is instead an unbiased likelihood estimate from m draws
+  (bound × fraction of heads; lower bound: bound × mean flips to the first heads), usable by IS,
+  SMC and any MCMC move (pseudo-marginal); not on `bernoulli_factory(sbi(…))`.
 - Generalised (Gibbs) posteriors, exp(-w * loss) in place of the likelihood: a loss in
   statements wraps each term, `for (i in 1:n) factor g += loss(abs(y[i] - theta))`, with
   the learning rate on its own line, `rate g = 2` (default 1; every term of g must be `loss(…)`);
@@ -268,13 +277,15 @@ compile and see.
   It is local, as EM is: try several starts.
   `move t = pgd(theta, iterations = K)` instead takes gradient steps (any continuous theta with
   gradients; preconditioned by the complete-data information by default, so rate = 1 is EM-sized;
-  `precondition = none, rate = h` is particle gradient descent, `noise = true` IPLA). No transform:
-  use saem for bounded parameters. Both give `standard_errors` (and `hessian`) from Louis' identity,
-  over `information = 10` extra generations at the average (0 for none), and take
+  `precondition = none, rate = h` is particle gradient descent, `noise = true` IPLA); for a bounded
+  parameter add `transform = [log(s)]` (or logit(p), …): the steps are then on that scale;
+  `subsample = m` takes theta's score from minibatches of the likelihoods' terms (priors exact). Both give `standard_errors` (and `hessian`) from Louis' identity,
+  over `information = 10` extra generations at the average (0 for none; `averaged`: from the steps themselves; `standard_errors_mc_error` is their Monte Carlo error), and take
   `stop = converged(score = 1, window = 20)` to end the steps early (iterations is then a cap).
   For several local maxima: `pgd(theta, iterations = 200, decay = 0.3, weights = ratio)` with
   `sequence = annealing(power, [0, 1])` and `target = cess(0.9)` in the same section reweights the
   particles as theta moves and anneals the likelihood alongside (see `lang_pgd_ratio.ilike`); not with `noise`.
+  `saem(…, weights = ratio)` takes the same annealing (make burnin last until the power reaches 1).
   A zero of a (possibly noisy) C++ function h: `move m = robbins_monro(theta, h = cpp::h,
   rate = a, decay = 0.602)` run with `find_root()`; to minimise f, maximise -f written as a factor.
   `factors = [likelihood names]` leaves the prior out (maximum likelihood);
