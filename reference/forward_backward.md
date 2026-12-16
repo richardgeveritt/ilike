@@ -6,7 +6,7 @@ is held by `ssm(inner, path = x)`, with a state taking the values 1 to K
 and its backward pass at given values of the parameters. It gives,
 exactly, the filtering distributions p(x_t \| y_1..t), the smoothing
 distributions p(x_t \| y_1..T), optionally the pairwise distributions
-p(x_t = i, x_t+1 = j \| y_1..T), the most probable path (Viterbi) and
+p(x_t = i, x\_(t+1) = j \| y_1..T), the most probable path (Viterbi) and
 the log-likelihood.
 
 ## Usage
@@ -65,9 +65,9 @@ At one point, a list: `log_likelihood`; `filtering` and `smoothing`, T x
 K matrices (row t, column k: the probability that x_t = k); `viterbi`,
 the most probable path (values 1 to K); and with `pairwise = TRUE`,
 `pairwise`, a K x K x (T - 1) array whose slice t is the joint
-distribution of (x_t, x_t+1). For an MCMC run, a list with `smoothing`
-(and `pairwise`) averaged over its points, and `points`, the number of
-points used.
+distribution of (x_t, x\_(t+1)). For an MCMC run, a list with
+`smoothing` (and `pairwise`) averaged over its points, and `points`, the
+number of points used.
 
 ## Details
 

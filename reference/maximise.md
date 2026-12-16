@@ -115,15 +115,25 @@ has `hessian` (-I, labelled by theta's elements), `standard_errors` (the
 square roots of the diagonal of I's inverse; NA with a warning if I is
 not positive definite) and `information_generations`; with
 `information = 0`, `hessian` and `standard_errors` are NULL. With
-`stop = converged(score = z, window = m)` the steps end once the
-particles' mean score, averaged over the last m steps, is within z of
-its standard error of 0 (`stopped_by_score` is then TRUE). With
-`move t = pgd(theta, iterations = K, ...)` the same, from gradient steps
-(`method` "pgd"; no burn-in). With `pgd(..., weights = ratio)` the
-particles are reweighted when theta changes (each step shortened to keep
-the conditional effective sample size), and `path` also has
-`log_evidence`: the running estimate of log p(y \| theta) + log p(theta)
-at each step's theta, up to a constant the same for every row (compare
-rows within a run); with `sequence = annealing(power, ...)` in the
-section, the power at each step is beside it, and a warning is given if
-the steps ended before the power reached 1.
+`information = averaged` no generations are held: Louis' two terms are
+averaged through the steps (saem with its gains, pgd over the steps of
+the average), and `information_averaged` is TRUE. `information_mc_error`
+and `standard_errors_mc_error` are the Monte Carlo standard deviations
+of I's elements and of the standard errors (from the spread of the
+generations' or steps' estimates, with batch means for correlated
+steps). With `stop = converged(score = z, window = m)` the steps end
+once the particles' mean score, averaged over the last m steps, is
+within z of its standard error of 0 (`stopped_by_score` is then TRUE).
+With `move t = pgd(theta, iterations = K, ...)` the same, from gradient
+steps (`method` "pgd"; no burn-in). With `pgd(..., weights = ratio)` or
+`saem(..., weights = ratio)` the particles are reweighted when theta
+changes (each step shortened to keep the conditional effective sample
+size), and `path` also has `log_evidence`: the running estimate of log
+p(y \| theta) + log p(theta) at each step's theta (the first particles
+are drawn with theta at its start), and `objective` is its value at the
+last step (reliable with an annealed section: without one, the first
+step is a single importance step and the estimate can be far too low);
+with `sequence = annealing(power, ...)` in the section, the power at
+each step is beside it, and a warning is given if the steps ended before
+the power reached 1 (for saem, also if it reached 1 after the burn-in);
+the `fraction` column is the part of each proposed step taken.
