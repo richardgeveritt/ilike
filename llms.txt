@@ -204,6 +204,9 @@ the package has:
 - [`dc_tree()`](https://richardgeveritt.github.io/ilike/reference/dc_tree.md)
   : The tree of divide-and-conquer SMC
 
+- [`estimate_variability()`](https://richardgeveritt.github.io/ilike/reference/estimate_variability.md)
+  : The variability of an estimated likelihood at one point
+
 - [`evaluate_log()`](https://richardgeveritt.github.io/ilike/reference/evaluate_log.md)
   : Evaluate a model specified in a recipe.
 

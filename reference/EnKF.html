@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.121.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.132.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -61,7 +61,9 @@
 <span>  seed <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  grain_size <span class="op">=</span> <span class="fl">1e+05</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  estimator <span class="op">=</span> <span class="st">"gaussian"</span></span>
+<span>  estimator <span class="op">=</span> <span class="st">"gaussian"</span>,</span>
+<span>  random_numbers <span class="op">=</span> <span class="st">"independent"</span>,</span>
+<span>  scramble <span class="op">=</span> <span class="st">"owen"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -143,6 +145,14 @@
 
 <dt id="arg-estimator">estimator<a class="anchor" aria-label="anchor" href="#arg-estimator"></a></dt>
 <dd><p>(optional) The density of each observation given the past: "gaussian" (default; the Gaussian density with the ensemble's mean and covariance) or "unbiased_gaussian" (Ghurye and Olkin's unbiased estimate of that Gaussian density, from the predicted measurements with their noise; it needs more ensemble members than the measurement's size plus 3, and makes the estimate depend less on the number of members). Set in a section with estimator = unbiased_gaussian.</p></dd>
+
+
+<dt id="arg-random-numbers">random_numbers<a class="anchor" aria-label="anchor" href="#arg-random-numbers"></a></dt>
+<dd><p>(optional) Where the members' random numbers come from: "independent" (default) or "rqmc" (randomised quasi-Monte Carlo: at each step, the members' standard normals are the points of a scrambled Sobol' point set, one point per member, which usually makes the estimate less variable for the same number of members; best with a power of 2 members). Needs every random draw of the model to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements), and is not available with estimator = "unbiased_gaussian". Set in a section with random_numbers = rqmc.</p></dd>
+
+
+<dt id="arg-scramble">scramble<a class="anchor" aria-label="anchor" href="#arg-scramble"></a></dt>
+<dd><p>(optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).</p></dd>
 
 </dl></div>
     <div class="section level2">

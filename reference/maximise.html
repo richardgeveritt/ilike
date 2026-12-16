@@ -23,7 +23,7 @@ termination = iterations(n)."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.121.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.132.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -146,18 +146,23 @@ every step), <code>iterations</code> (the steps taken), <code>variables</code>, 
 <code>objective</code> (NA: the marginal likelihood is not computed). After the steps, theta is held at the average for
 <code>information = L</code> more generations (default 10): from them, Louis' identity estimates the observed information
 I, and the list has <code>hessian</code> (-I, labelled by theta's elements), <code>standard_errors</code> (the square roots of the
-diagonal of I's inverse; NA with a warning if I is not positive definite) and <code>information_generations</code>; with
+diagonal of I's inverse; NA with a warning if I is not positive definite; for a probability vector, the inverse of I
+restricted to the directions that keep its sum at 1) and <code>information_generations</code>; with
 <code>information = 0</code>, <code>hessian</code> and <code>standard_errors</code> are NULL. With <code>information = averaged</code>
 no generations are held: Louis' two terms are averaged through the steps (saem with its gains, pgd over the steps of
 the average), and <code>information_averaged</code> is TRUE. <code>information_mc_error</code> and
 <code>standard_errors_mc_error</code> are the Monte Carlo standard deviations of I's elements and of the standard errors
 (from the spread of the generations' or steps' estimates, with batch means for correlated steps). With <code>stop = converged(score = z,
 window = m)</code> the steps end once the particles' mean score, averaged over the last m steps, is within z of its
-standard error of 0 (<code>stopped_by_score</code> is then TRUE).
+standard error of 0 (<code>stopped_by_score</code> is then TRUE). With <code>objective = likelihood</code> (in saem or pgd) the
+prior of theta is left out of the steps, the information and the score: the result is the maximum likelihood
+estimate, its standard errors and <code>hessian</code> the likelihood's (the default, <code>objective = posterior</code>, gives the
+posterior mode).
 With <code>move t = pgd(theta, iterations = K, ...)</code> the same, from gradient steps (<code>method</code> "pgd"; no burn-in).
 With <code>pgd(..., weights = ratio)</code> or <code>saem(..., weights = ratio)</code> the particles are reweighted when theta changes (each step shortened to keep
 the conditional effective sample size), and <code>path</code> also has <code>log_evidence</code>: the running estimate of
-log p(y | theta) + log p(theta) at each step's theta (the first particles are drawn with theta at its start), and
+log p(y | theta) + log p(theta) at each step's theta (log p(y | theta) with <code>objective = likelihood</code>; the first
+particles are drawn with theta at its start), and
 <code>objective</code> is its value at the last step (reliable with an annealed section: without one, the first step is
 a single importance step and the estimate can be far too low); with <code>sequence = annealing(power, ...)</code> in the section, the power at each step is beside it, and a warning
 is given if the steps ended before the power reached 1 (for saem, also if it reached 1 after the burn-in); the
