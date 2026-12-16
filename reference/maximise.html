@@ -23,7 +23,7 @@ termination = iterations(n)."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.54.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.108.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -138,7 +138,24 @@ last generation with the largest objective (the factors annealing raises: the li
 <code>method</code> ("annealing") and, with <code>refine</code>, <code>annealed_optimum</code> and <code>annealed_objective</code>
 (before the local optimisers) and <code>refine_iterations</code>. With an annealing section, <code>best</code> and <code>best_objective</code>: the best point seen, of every generation
 reweighted at powers of 1 or more (each particle's objective read from its incremental weight, with no extra
-evaluations) and of the last generation; <code>refine</code> starts from it.</p>
+evaluations) and of the last generation; <code>refine</code> starts from it.
+For a section with <code>move t = saem(theta, iterations = K, ...)</code> beside moves on latent variables (the ilike book,
+section "Latent variables: SAEM"), SAEM: one start in <code>initial_values</code>; the list has <code>optimum</code> (theta's last
+value), <code>average</code> (the mean of the second half of the steps after the burn-in), <code>path</code> (theta and the gain at
+every step), <code>iterations</code> (the steps taken), <code>variables</code>, <code>factors</code>, <code>method</code> ("saem") and
+<code>objective</code> (NA: the marginal likelihood is not computed). After the steps, theta is held at the average for
+<code>information = L</code> more generations (default 10): from them, Louis' identity estimates the observed information
+I, and the list has <code>hessian</code> (-I, labelled by theta's elements), <code>standard_errors</code> (the square roots of the
+diagonal of I's inverse; NA with a warning if I is not positive definite) and <code>information_generations</code>; with
+<code>information = 0</code>, <code>hessian</code> and <code>standard_errors</code> are NULL. With <code>stop = converged(score = z,
+window = m)</code> the steps end once the particles' mean score, averaged over the last m steps, is within z of its
+standard error of 0 (<code>stopped_by_score</code> is then TRUE).
+With <code>move t = pgd(theta, iterations = K, ...)</code> the same, from gradient steps (<code>method</code> "pgd"; no burn-in).
+With <code>pgd(..., weights = ratio)</code> the particles are reweighted when theta changes (each step shortened to keep
+the conditional effective sample size), and <code>path</code> also has <code>log_evidence</code>: the running estimate of
+log p(y | theta) + log p(theta) at each step's theta, up to a constant the same for every row (compare rows within a
+run); with <code>sequence = annealing(power, ...)</code> in the section, the power at each step is beside it, and a warning
+is given if the steps ended before the power reached 1.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

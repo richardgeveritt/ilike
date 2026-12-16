@@ -25,6 +25,15 @@ tempering sequence, …), choosing how a moved particle is weighted by
   drawn from K, weighted by the target over the mixture of K around the
   whole previous generation.
 
+A section with tree = node(…) (or tree = automatic, built from the
+model's statements; see
+[`dc_tree`](https://richardgeveritt.github.io/ilike/reference/dc_tree.md))
+is run by divide-and-conquer SMC (Lindsten et al., 2017): a tree of
+nodes, each holding some of the variables, each an SMC with MCMC moves
+on its part of the model, started from its children's populations; the
+root's target is the posterior. Its result has an attribute nodes, a
+data frame with each node's parent, variables and log evidence.
+
 Without `weighting` (here or in the section), a section with kernel = …
 is run with "marginal" weighting and one with moves with "invariant"
 weighting. The other arguments are those of

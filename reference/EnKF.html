@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.54.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.108.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -60,7 +60,8 @@
 <span>  keep_temporary_recipe_code <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  seed <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  grain_size <span class="op">=</span> <span class="fl">1e+05</span>,</span>
-<span>  algorithm <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  estimator <span class="op">=</span> <span class="st">"gaussian"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -138,6 +139,10 @@
 
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
 <dd><p>(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).</p></dd>
+
+
+<dt id="arg-estimator">estimator<a class="anchor" aria-label="anchor" href="#arg-estimator"></a></dt>
+<dd><p>(optional) The density of each observation given the past: "gaussian" (default; the Gaussian density with the ensemble's mean and covariance) or "unbiased_gaussian" (Ghurye and Olkin's unbiased estimate of that Gaussian density, from the predicted measurements with their noise; it needs more ensemble members than the measurement's size plus 3, and makes the estimate depend less on the number of members). Set in a section with estimator = unbiased_gaussian.</p></dd>
 
 </dl></div>
     <div class="section level2">

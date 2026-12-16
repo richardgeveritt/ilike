@@ -24,7 +24,10 @@ IS(
   seed = NULL,
   grain_size = 256,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  proposal = NULL,
+  iterations = 1,
+  adapt = "none"
 )
 ```
 
@@ -137,6 +140,45 @@ IS(
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run (needed when the recipe has several).
 
+- proposal:
+
+  (optional) The importance proposal, written as in an algorithm
+  section, e.g. "mixture(\[norm(theta, -4, 1), norm(theta, 4, 1)\])" or
+  "norm(theta, 0, 5)". It replaces the section's proposal. Needs the
+  recipe given as its file(s), not compiled.
+
+- iterations:
+
+  (optional) The number of runs of adaptive importance sampling (default
+  1: ordinary importance sampling), with adapt. Also settable in an
+  algorithm section (iterations = 5).
+
+- adapt:
+
+  (optional) With iterations \> 1, how the proposal adapts between runs:
+  "means" (adaptive population importance sampling: the proposal is a
+  mixture of Gaussians, each of whose means moves to the weighted mean
+  of the points it drew; the estimate is the average of the runs'
+  estimates, each unbiased) or "amis" (adaptive multiple importance
+  sampling: after each run a Gaussian fitted to all the weighted points
+  so far is the next proposal, and every point is reweighted by the
+  mixture of all the proposals used; consistent, not unbiased). Also
+  settable in an algorithm section (adapt = means).
+
 ## Value
 
-Estimate of the marginal likelihood.
+Estimate of the marginal likelihood. With iterations \> 1, the attribute
+"iterations" (each run's own log estimate), and "component_means" (adapt
+= "means": the components' means after the last adaptation) or
+"weighted_sample" (adapt = "amis": a list of every run's points, one row
+each, and their normalised log weights); the results written are those
+of the last run. With proposal = mixture(…), two attributes:
+"components", a data frame with each component's count of points, its
+share of the normalised weight and its contribution to the log evidence;
+and "relative_variance", an estimate from the run of the variance of the
+evidence estimate divided by the evidence squared (with stratified
+allocation, from the variances within the components). Every run also
+has the attributes "relative_variance", an estimate from the run of the
+variance of the evidence estimate divided by the evidence squared (the
+sample variance of the weights over N times their mean squared), and
+"distinct_ancestors", the number of points.

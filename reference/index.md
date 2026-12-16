@@ -41,6 +41,9 @@
 - [`active_subspace()`](https://richardgeveritt.github.io/ilike/reference/active_subspace.md)
   : Estimate an active subspace.
 
+- [`calibrate_rate()`](https://richardgeveritt.github.io/ilike/reference/calibrate_rate.md)
+  : Choose the learning rate of a generalised posterior.
+
 - [`check_gradient()`](https://richardgeveritt.github.io/ilike/reference/check_gradient.md)
   : Check gradients against finite differences.
 
@@ -74,11 +77,18 @@
 - [`convert_stan_model()`](https://richardgeveritt.github.io/ilike/reference/convert_stan_model.md)
   : Convert a Stan program to the ilike language
 
+- [`dc_tree()`](https://richardgeveritt.github.io/ilike/reference/dc_tree.md)
+  : The tree of divide-and-conquer SMC
+
 - [`evaluate_log()`](https://richardgeveritt.github.io/ilike/reference/evaluate_log.md)
   : Evaluate a model specified in a recipe.
 
 - [`find_root()`](https://richardgeveritt.github.io/ilike/reference/find_root.md)
   : Find a root of a function by stochastic approximation.
+
+- [`forward_backward()`](https://richardgeveritt.github.io/ilike/reference/forward_backward.md)
+  : Smoothing and the most probable path of a hidden Markov model with a
+  finite state.
 
 - [`fourier_frequencies()`](https://richardgeveritt.github.io/ilike/reference/fourier_frequencies.md)
   : The Fourier frequencies of the periodogram
@@ -144,6 +154,9 @@
 - [`maximise()`](https://richardgeveritt.github.io/ilike/reference/maximise.md)
   : Find a mode or a maximum likelihood with optimiser moves.
 
+- [`mixture_centres()`](https://richardgeveritt.github.io/ilike/reference/mixture_centres.md)
+  : The states of MCMC chains, as the centres of a mixture of proposals.
+
 - [`nested_sampling_weights()`](https://richardgeveritt.github.io/ilike/reference/nested_sampling_weights.md)
   : The weighted posterior sample of a nested-sampling run
 
@@ -164,6 +177,15 @@
 - [`skeleton_average()`](https://richardgeveritt.github.io/ilike/reference/skeleton_average.md)
   : Time averages along the skeleton of a piecewise-deterministic move.
 
+- [`ar_spectrum()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
+  [`arma_spectrum()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
+  [`sde_spectrum()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
+  [`lorentzian()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
+  : Spectral densities as functions of the frequency
+
+- [`time_frequency()`](https://richardgeveritt.github.io/ilike/reference/time_frequency.md)
+  : A time-frequency picture from a filter's particles
+
 - [`toy_model_rwm_ggmcmc`](https://richardgeveritt.github.io/ilike/reference/toy_model_rwm_ggmcmc.md)
   : 100000 points simulated from a two-dimensional posterior using MCMC,
   in the format required by the ggmcmc package.
@@ -171,6 +193,13 @@
 - [`toy_model_rwm_ilike`](https://richardgeveritt.github.io/ilike/reference/toy_model_rwm_ilike.md)
   : 100000 points simulated from a two-dimensional posterior using MCMC,
   in the format required by the ilike.output and ggsmc packages.
+
+- [`tune_rate()`](https://richardgeveritt.github.io/ilike/reference/tune_rate.md)
+  : Tune the learning rate of a generalised posterior by its
+  predictions.
+
+- [`whittle_diagnostic()`](https://richardgeveritt.github.io/ilike/reference/whittle_diagnostic.md)
+  : Whether the Whittle approximation is accurate for a model
 
 - [`zero_variance()`](https://richardgeveritt.github.io/ilike/reference/zero_variance.md)
   : Zero-variance estimates of posterior expectations from an MCMC run.

@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.54.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.108.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -61,7 +61,10 @@
 <span>  seed <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  grain_size <span class="op">=</span> <span class="fl">256</span>,</span>
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"ilike.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>  algorithm <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  proposal <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  iterations <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>  adapt <span class="op">=</span> <span class="st">"none"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -144,10 +147,22 @@
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
 <dd><p>(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).</p></dd>
 
+
+<dt id="arg-proposal">proposal<a class="anchor" aria-label="anchor" href="#arg-proposal"></a></dt>
+<dd><p>(optional) The importance proposal, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])" or "norm(theta, 0, 5)". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled.</p></dd>
+
+
+<dt id="arg-iterations">iterations<a class="anchor" aria-label="anchor" href="#arg-iterations"></a></dt>
+<dd><p>(optional) The number of runs of adaptive importance sampling (default 1: ordinary importance sampling), with adapt. Also settable in an algorithm section (iterations = 5).</p></dd>
+
+
+<dt id="arg-adapt">adapt<a class="anchor" aria-label="anchor" href="#arg-adapt"></a></dt>
+<dd><p>(optional) With iterations &gt; 1, how the proposal adapts between runs: "means" (adaptive population importance sampling: the proposal is a mixture of Gaussians, each of whose means moves to the weighted mean of the points it drew; the estimate is the average of the runs' estimates, each unbiased) or "amis" (adaptive multiple importance sampling: after each run a Gaussian fitted to all the weighted points so far is the next proposal, and every point is reweighted by the mixture of all the proposals used; consistent, not unbiased). Also settable in an algorithm section (adapt = means).</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>Estimate of the marginal likelihood.</p>
+    <p>Estimate of the marginal likelihood. With iterations &gt; 1, the attribute "iterations" (each run's own log estimate), and "component_means" (adapt = "means": the components' means after the last adaptation) or "weighted_sample" (adapt = "amis": a list of every run's points, one row each, and their normalised log weights); the results written are those of the last run. With proposal = mixture(…), two attributes: "components", a data frame with each component's count of points, its share of the normalised weight and its contribution to the log evidence; and "relative_variance", an estimate from the run of the variance of the evidence estimate divided by the evidence squared (with stratified allocation, from the variances within the components). Every run also has the attributes "relative_variance", an estimate from the run of the variance of the evidence estimate divided by the evidence squared (the sample variance of the weights over N times their mean squared), and "distinct_ancestors", the number of points.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

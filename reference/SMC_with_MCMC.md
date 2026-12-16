@@ -32,7 +32,9 @@ SMC_with_MCMC(
   algorithm = NULL,
   unbiased = FALSE,
   estimator = "product",
-  weighting = NULL
+  weighting = NULL,
+  proposal = NULL,
+  record_schedule = FALSE
 )
 ```
 
@@ -210,6 +212,24 @@ SMC_with_MCMC(
   [`SMC`](https://richardgeveritt.github.io/ilike/reference/SMC.md) runs
   the other weightings. Set in a section with weighting = invariant.
 
+- proposal:
+
+  (optional) The importance proposal of the first generation, written as
+  in an algorithm section, e.g. "mixture(\[norm(theta, -4, 1),
+  norm(theta, 4, 1)\])". It replaces the section's proposal. Needs the
+  recipe given as its file(s), not compiled.
+
+- record_schedule:
+
+  (optional) If TRUE, the result has the attributes "schedule" (the
+  sequence variable's value at the start and after each step: with an
+  adaptive target, the values chosen, which another run can use as a
+  fixed schedule, e.g. sequence = annealing(power, betas) with betas
+  given in model_parameter_list), "cess" (each step's conditional ESS)
+  and "barrier" (an estimate of the global barrier, the sum over steps
+  of sqrt(log N - log CESS)). Default FALSE. Also settable in an
+  algorithm section (record_schedule = true).
+
 ## Value
 
 Estimate of the marginal likelihood. With sequence = models(k, …) (SMC
@@ -221,4 +241,15 @@ nested_sampling(...), the nested-sampling estimate of the log evidence,
 with attributes "nested_sample" (the weighted posterior sample: see
 [`nested_sampling_weights`](https://richardgeveritt.github.io/ilike/reference/nested_sampling_weights.md)),
 "levels" (the levels) and "log_prior_mass" (the log prior mass above the
-last level).
+last level). With proposal = mixture(…), an attribute "components": each
+component's count of particles in the last generation and their share of
+its normalised weight (by the component each particle was first drawn
+from) and its contribution to the log evidence. Also the attributes
+"relative_variance", an estimate from this single run of the variance of
+the evidence estimate divided by the evidence squared (Lee and Whiteley,
+2018), valid when the particles are resampled multinomially
+(resampling_scheme = multinomial) and NA, with a note, when another
+scheme resampled them (it is then much too small); "distinct_ancestors",
+the number of distinct initial particles the final particles descend
+from (when it is 1 the estimate is 1 whatever the run); and, where it
+applies, "variance_note".

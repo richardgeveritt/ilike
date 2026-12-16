@@ -34,7 +34,8 @@ SMC_marginal(
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
-  weighting = NULL
+  weighting = NULL,
+  proposal = NULL
 )
 ```
 
@@ -142,6 +143,19 @@ SMC_marginal(
   chooses between all the weightings. Set in a section with weighting =
   marginal or weighting = backward(reverse).
 
+- proposal:
+
+  (optional) The importance proposal of the first generation, written as
+  in an algorithm section, e.g. "mixture(\[norm(theta, -4, 1),
+  norm(theta, 4, 1)\])". It replaces the section's proposal (with
+  weighting = marginal). Needs the recipe given as its file(s), not
+  compiled.
+
 ## Value
 
-Estimate of the log marginal likelihood.
+Estimate of the log marginal likelihood. With a constant target
+(sequence = repeat(T): population Monte Carlo), the log of the average
+of the generations' estimates, each of which is unbiased, with an
+attribute "iterations" (each generation's log estimate). With proposal =
+mixture(…), an attribute "components" (as for
+[`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)).

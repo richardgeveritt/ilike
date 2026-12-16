@@ -7,7 +7,12 @@ large for the curvature of the target there), and the acceptance statistic
 (the average acceptance probability over the last doubling, which the
 adaptors drive towards their target). Many divergences after warm-up mean
 the chain may miss part of the target; a tree depth often at max_depth
-means the step is too small or the target poorly scaled."><meta property="og:description" content="A nuts move records, at every stored iteration of each chain, the depth
+means the step is too small or the target poorly scaled.
+A move with bernoulli_factory factors, or with
+accept = portkey(...), records factory_loops: the number of
+loops of the Bernoulli factory that made each accept decision (each loop
+flips the factors' coins once). A long tail of loops means the bounds are
+loose; portkey with beta below 1 limits it."><meta property="og:description" content="A nuts move records, at every stored iteration of each chain, the depth
 of the tree it built (the trajectory doubled that many times), the number
 of leapfrog steps (gradient evaluations), whether the trajectory diverged
 (the error in the Hamiltonian passed 1000, a sign that the step is too
@@ -15,7 +20,12 @@ large for the curvature of the target there), and the acceptance statistic
 (the average acceptance probability over the last doubling, which the
 adaptors drive towards their target). Many divergences after warm-up mean
 the chain may miss part of the target; a tree depth often at max_depth
-means the step is too small or the target poorly scaled."></head><body>
+means the step is too small or the target poorly scaled.
+A move with bernoulli_factory factors, or with
+accept = portkey(...), records factory_loops: the number of
+loops of the Bernoulli factory that made each accept decision (each loop
+flips the factors' coins once). A long tail of loops means the bounds are
+loose; portkey with beta below 1 limits it."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -23,7 +33,7 @@ means the step is too small or the target poorly scaled."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.54.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.108.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -62,6 +72,11 @@ large for the curvature of the target there), and the acceptance statistic
 adaptors drive towards their target). Many divergences after warm-up mean
 the chain may miss part of the target; a tree depth often at max_depth
 means the step is too small or the target poorly scaled.</p>
+<p>A move with <code>bernoulli_factory</code> factors, or with
+<code>accept = portkey(...)</code>, records <code>factory_loops</code>: the number of
+loops of the Bernoulli factory that made each accept decision (each loop
+flips the factors' coins once). A long tail of loops means the bounds are
+loose; <code>portkey</code> with <code>beta</code> below 1 limits it.</p>
     </div>
 
     <div class="section level2">
@@ -83,7 +98,7 @@ means the step is too small or the target poorly scaled.</p>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), tree_depth, leapfrog_steps, divergent (logical) and accept_stat.</p>
+    <p>A data frame with one row per stored iteration: Chain, Iteration (counting stored iterations, as in load_mcmc_output), then the moves' diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical) and accept_stat; for a Bernoulli factory factory_loops).</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

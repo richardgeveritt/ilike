@@ -101,4 +101,29 @@ generation), `iterations` (the number of targets), `hessian`, `method`
 `best_objective`: the best point seen, of every generation reweighted at
 powers of 1 or more (each particle's objective read from its incremental
 weight, with no extra evaluations) and of the last generation; `refine`
-starts from it.
+starts from it. For a section with
+`move t = saem(theta, iterations = K, ...)` beside moves on latent
+variables (the ilike book, section "Latent variables: SAEM"), SAEM: one
+start in `initial_values`; the list has `optimum` (theta's last value),
+`average` (the mean of the second half of the steps after the burn-in),
+`path` (theta and the gain at every step), `iterations` (the steps
+taken), `variables`, `factors`, `method` ("saem") and `objective` (NA:
+the marginal likelihood is not computed). After the steps, theta is held
+at the average for `information = L` more generations (default 10): from
+them, Louis' identity estimates the observed information I, and the list
+has `hessian` (-I, labelled by theta's elements), `standard_errors` (the
+square roots of the diagonal of I's inverse; NA with a warning if I is
+not positive definite) and `information_generations`; with
+`information = 0`, `hessian` and `standard_errors` are NULL. With
+`stop = converged(score = z, window = m)` the steps end once the
+particles' mean score, averaged over the last m steps, is within z of
+its standard error of 0 (`stopped_by_score` is then TRUE). With
+`move t = pgd(theta, iterations = K, ...)` the same, from gradient steps
+(`method` "pgd"; no burn-in). With `pgd(..., weights = ratio)` the
+particles are reweighted when theta changes (each step shortened to keep
+the conditional effective sample size), and `path` also has
+`log_evidence`: the running estimate of log p(y \| theta) + log p(theta)
+at each step's theta, up to a constant the same for every row (compare
+rows within a run); with `sequence = annealing(power, ...)` in the
+section, the power at each step is beside it, and a warning is given if
+the steps ended before the power reached 1.
