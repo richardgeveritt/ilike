@@ -141,6 +141,10 @@ covariance_tools_check <- function(points, weights, block_size) {
     .Call(`_ilike_covariance_tools_check`, points, weights, block_size)
 }
 
+do_pareto_k_hat <- function(log_weights) {
+    .Call(`_ilike_do_pareto_k_hat`, log_weights)
+}
+
 path_tree_check <- function(nodes, root, V, neighbours, queries) {
     .Call(`_ilike_path_tree_check`, nodes, root, V, neighbours, queries)
 }

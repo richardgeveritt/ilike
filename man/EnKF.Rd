@@ -23,7 +23,9 @@ EnKF(
   seed = NULL,
   grain_size = 1e+05,
   algorithm = NULL,
-  estimator = "gaussian"
+  estimator = "gaussian",
+  random_numbers = "independent",
+  scramble = "owen"
 )
 }
 \arguments{
@@ -64,6 +66,10 @@ EnKF(
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
 
 \item{estimator}{(optional) The density of each observation given the past: "gaussian" (default; the Gaussian density with the ensemble's mean and covariance) or "unbiased_gaussian" (Ghurye and Olkin's unbiased estimate of that Gaussian density, from the predicted measurements with their noise; it needs more ensemble members than the measurement's size plus 3, and makes the estimate depend less on the number of members). Set in a section with estimator = unbiased_gaussian.}
+
+\item{random_numbers}{(optional) Where the members' random numbers come from: "independent" (default) or "rqmc" (randomised quasi-Monte Carlo: at each step, the members' standard normals are the points of a scrambled Sobol' point set, one point per member, which usually makes the estimate less variable for the same number of members; best with a power of 2 members). Needs every random draw of the model to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements), and is not available with estimator = "unbiased_gaussian". Set in a section with random_numbers = rqmc.}
+
+\item{scramble}{(optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).}
 }
 \value{
 Estimate of the marginal likelihood.

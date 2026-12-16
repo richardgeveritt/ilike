@@ -1,0 +1,27 @@
+// SMC in rounds (Syed et al., 2024): five normal means theta[j] ~ N(0, 10^2), each
+// with 20 observations y ~ N(theta[g], 1). Round 1 is the adaptive run written
+// below (target = cess(0.5)); each later round reruns SMC on a fixed schedule
+// with twice as many steps, placed so that every step loses the same share of
+// the effective sample size, as the previous round measured it. The moves of
+// each later round are tuned on the previous round's particles, so the last
+// round's estimate of the evidence is unbiased. The exact log evidence is
+// conjugate: for each j, the 20 observations are jointly normal with mean 0
+// and covariance I + 100 J.
+data {
+  y = [-2.7, -1.392, -1.141, -1.304, -2.185, -0.368, -1.49, -2.501, -4.094, -0.754, -1.924, -1.896, -0.936, -1.058, -1.285, -0.96, -1.097, -1.805, -3.869, -1.26, 0.495, 0.395, -0.92, 0.073, 0.969, 1.91, 0.448, 0.939, 0.497, -0.826, 0.136, 0.157, 0.492, 1.651, 1.314, 0.386, 0.298, 1.248, 1.108, -0.138, -3.214, -2.142, -1.738, -2.619, -1.626, -2.109, -3.119, -2.166, -3.636, -1.074, -0.526, -2.874, -3.551, -1.937, -2.642, -0.105, -2.546, -1.817, -2.479, -3.25, 4.975, 2.981, 6.251, 4.939, 6.958, 5.261, 4.076, 5.397, 3.852, 3.532, 5.077, 4.343, 4.787, 4.86, 4.196, 4.217, 4.651, 5.964, 3.262, 5.38, 1.321, 2.052, 0.684, 1.359, 1.256, 0.446, 2.196, 2.149, 1.689, 2.575, 1.547, -0.288, 0.415, -0.236, 0.515, 0.368, 1.031, 0.078, 1.147, 0.334]
+  g = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]
+}
+
+model {
+  for (j in 1:5) theta[j] ~ norm(0, 10)
+  for (i in 1:100) y[i] ~ norm(theta[g[i]], 1)
+}
+
+algorithm rounds {
+  move m = metropolis(norm_rw(theta, 0.3), smc_adapt = gaussian(2.38))
+  termination = iterations(5)                 // MCMC iterations per SMC step
+  sequence = annealing(power, [0, 1])
+  target = cess(0.5)                          // round 1: adaptive
+  rounds = 3                                  // then two fixed rounds, of 2 and 4 times its steps
+  particles = 300
+}

@@ -1,0 +1,15 @@
+// a ~ U(0,1), with the likelihood of a linear-Gaussian state-space model
+// estimated by a particle filter whose random numbers are randomised
+// quasi-Monte Carlo points (sequential quasi-Monte Carlo): an unbiased
+// estimate, much less variable than independent numbers give with the same
+// number of particles
+import "lang_algorithmic_inner.ilike" as inner
+data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }
+model {
+  a ~ unif(0, 1)
+  factor filt = pf(inner, particles = 32, random_numbers = rqmc)
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(a, 0.1))
+  termination = iterations(2000)
+}

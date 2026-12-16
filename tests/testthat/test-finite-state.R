@@ -833,3 +833,279 @@ test_that("several variables and a row on the statements route: likelihood, grad
   expect_lt(max(abs(colMeans(z[, 1:5] == 2) - sapply(1:5, function(t) sum(wr[er$x[, t] == 2])))), 0.03)
   expect_lt(max(abs(colMeans(z[, 6:10] == 2) - sapply(1:5, function(t) sum(wr[er$v[, t] == 2])))), 0.03)
 })
+
+# (FS18) steps between observations on the statements route: x has a value at
+# every step, the measurements only at some (mapped times x[tau[j]], or a time
+# known when compiling such as x[2 * j]), and they may read the step before
+# too (x[tau[j] - 1]): lagged measurements with steps between observations
+fs_gap_y = c(-0.7, 0.4, 2.1, 2.4)
+fs_gap_tau = c(2, 3, 5, 7)
+fs_gap_files = function(measurement = "  for (j in 1:4) y[j] ~ norm(mu[x[tau[j]]] + 0.5 * mu[x[tau[j] - 1]], 1)", T = 7,
+                        y = fs_gap_y, path_line = "  integrate x with forward", moves = "  move m = metropolis(unif_rw(p, 0.3))",
+                        iterations = 200) {
+  f = tempfile("finite_state_gaps", fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "]; tau = [", paste(fs_gap_tau, collapse = ", "),
+                      "]; mu = [-1, 0.5, 2]; I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }"),
+               "model {", "  p ~ unif(0, 1)", "  for (k in 1:3) P[k, ] <- p / 2 + (1 - 1.5 * p) * I3[k, ]",
+               "  x[1] ~ categorical([0.5, 0.3, 0.2])", paste0("  for (t in 2:", T, ") x[t] ~ categorical(P[x[t - 1], ])"),
+               measurement, path_line, "}", "algorithm mcmc {", moves, paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  f
+}
+# every path of x over T steps; the measurement j at times[j], reading x there and at times[j] - 1
+fs_gap_paths = function(p, times = fs_gap_tau, y = fs_gap_y, T = 7, a = 0.5) {
+  paths = as.matrix(expand.grid(rep(list(1:3), T)))
+  P = fs_P(p)
+  l = apply(paths, 1, function(x) log(fs_p0[x[1]]) + sum(log(P[cbind(x[-T], x[-1])])) +
+                                 sum(dnorm(y, fs_mu[x[times]] + a*fs_mu[x[times - 1]], 1, log = TRUE)))
+  list(paths = paths, l = l)
+}
+fs_gap_brute = function(p, ...) { e = fs_gap_paths(p, ...); m = max(e$l); m + log(sum(exp(e$l - m))) }
+
+test_that("forward on statements with steps between observations and measurements reading the previous step", {
+  on.exit(unlink("finite_state_output", recursive = TRUE), add = TRUE)
+  r = suppressMessages(ilike::compile(fs_gap_files()))
+  for (p in c(0.1, 0.4, 0.8))
+    expect_equal(fs_log(r, p), fs_gap_brute(p), tolerance = 1e-10)
+  h = 1e-5
+  expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(p = 0.4), "p")), (fs_gap_brute(0.4 + h) - fs_gap_brute(0.4 - h))/(2*h),
+               tolerance = 1e-6)
+  h = 1e-4
+  expect_equal(as.numeric(ilike:::evaluate_hessian_log(r, parameters = list(p = 0.4), variables = "p")),
+               (fs_gap_brute(0.4 + h) - 2*fs_gap_brute(0.4) + fs_gap_brute(0.4 - h))/h^2, tolerance = 1e-5)
+  e = fs_gap_paths(0.4)
+  w = exp(e$l - max(e$l)); w = w/sum(w)
+  gamma = sapply(1:7, function(t) sapply(1:3, function(k) sum(w[e$paths[, t] == k])))
+  fb = ilike::forward_backward(r, parameters = list(p = 0.4), pairwise = TRUE)
+  expect_equal(t(fb$smoothing), gamma, tolerance = 1e-10)
+  expect_equal(fb$pairwise[, , 4], outer(1:3, 1:3, Vectorize(function(i, j) sum(w[e$paths[, 4] == i & e$paths[, 5] == j]))), tolerance = 1e-10)
+  expect_equal(fb$viterbi, as.numeric(e$paths[which.max(e$l), ]))
+  # the stride form, times 2, 4, 6 written as 2 * j, and the same times as data
+  y3 = c(-0.7, 2.1, 2.4)
+  stride = suppressMessages(ilike::compile(fs_gap_files("  for (j in 1:3) y[j] ~ norm(mu[x[2 * j]] + 0.5 * mu[x[2 * j - 1]], 1)", T = 6, y = y3)))
+  expect_equal(fs_log(stride, 0.4), fs_gap_brute(0.4, times = c(2, 4, 6), y = y3, T = 6), tolerance = 1e-10)
+  # measurements at mapped times reading only their own time: second derivatives too
+  plain = suppressMessages(ilike::compile(fs_gap_files("  for (j in 1:4) y[j] ~ norm(mu[x[tau[j]]], 1)")))
+  expect_equal(fs_log(plain, 0.4), fs_gap_brute(0.4, a = 0), tolerance = 1e-10)
+  expect_equal(as.numeric(ilike:::evaluate_hessian_log(plain, parameters = list(p = 0.4), variables = "p")),
+               (fs_gap_brute(0.4 + h, a = 0) - 2*fs_gap_brute(0.4, a = 0) + fs_gap_brute(0.4 - h, a = 0))/h^2, tolerance = 1e-5)
+  # the same model with x drawn by ffbs(x): its complete-data density at a path
+  g = suppressMessages(ilike::compile(fs_gap_files(path_line = "", moves = "  move f = ffbs(x)")))
+  x = c(1, 2, 2, 3, 3, 1, 3)
+  expect_equal(suppressMessages(ilike::evaluate_log(g, parameters = list(p = 0.4, x = x))),
+               log(fs_p0[1]) + sum(log(fs_P(0.4)[cbind(x[-7], x[-1])])) + sum(dnorm(fs_gap_y, fs_mu[x[fs_gap_tau]] + 0.5*fs_mu[x[fs_gap_tau - 1]], 1, log = TRUE)),
+               tolerance = 1e-10)
+  # refusals: two steps back, the previous step at the first time, a time not known when compiling
+  expect_error(suppressMessages(ilike::compile(fs_gap_files("  for (j in 1:4) y[j] ~ norm(mu[x[tau[j]]] + 0.5 * mu[x[tau[j] - 2]], 1)"))),
+               "may read the previous state too")
+  expect_error(suppressMessages(ilike::compile(fs_gap_files("  for (j in 1:4) y[j] ~ norm(mu[x[2 * j - 1]] + 0.5 * mu[x[2 * j - 2]], 1)"))),
+               "previous state at the first time")
+  expect_error(suppressMessages(ilike::compile(fs_gap_files("  for (j in 1:4) y[j] ~ norm(mu[x[j * p]], 1)"))),
+               "not known when compiling")
+  skip_on_cran()
+  xs = fs_statements_run(fs_gap_files(moves = "  move s = sample_path(x)", iterations = 4000), list(p = 0.4))
+  d = xs[xs$ParameterName == "x", ]
+  z = matrix(d$Value[order(d$Iteration, d$Dimension)], ncol = 7, byrow = TRUE)
+  for (t in 1:7)
+    expect_lt(max(abs(as.numeric(table(factor(z[, t], levels = 1:3)))/nrow(z) - gamma[, t])), 0.03)
+})
+
+# (FS19) inner files: a measurement reading the previous state,
+# density(…, previous = [x]), whose functions read it as previous_x; with
+# steps between observations (bridges: the step before; predictions per
+# update: the state at the previous observation). The first observation's
+# measurement is a factor of its own, active at the first time only.
+fs_prev_y = c(-0.7, 0.4, 2.1, 2.4)
+fs_prev_files = function(kind = "plain", factor = "forward(inner)",
+                         transition = "categorical(matrix = [[1 - p, p / 2, p / 2], [p / 2, 1 - p, p / 2], [p / 2, p / 2, 1 - p]])",
+                         extra_cpp = NULL) {
+  dir = tempfile("finite_state_previous")
+  dir.create(dir)
+  steps = if (kind == "predictions") 2 else 1
+  writeLines(c("model {",
+               "  x ~ categorical([0.5, 0.3, 0.2])",
+               paste0("  transition x = ", transition),
+               "  factor first = density(log = cpp::log_first, gradient = autodiff, second_gradient = autodiff)",
+               "  factor obs = density(log = cpp::log_lagged, gradient = autodiff, second_gradient = autodiff, previous = [x])",
+               paste0("  time = ssm(i, 0, 3, t, 0, dt, 1, ", steps, ")"), "}",
+               if (kind == "bridges") "algorithm filter { bridges = 2 }",
+               "cpp {",
+               "template <class T> T log_first(const ParametersT<T> &parameters, const Data &data)",
+               "{",
+               "  if (value_of(parameters[\"i\"][0]) > 0.5) return T(0.0);",
+               "  const int x = int(value_of(parameters[\"x\"][0]));",
+               "  return dnorm(data[\"y\"][0], parameters[\"mu\"][x - 1], 1.0);",
+               "}",
+               "template <class T> T log_lagged(const ParametersT<T> &parameters, const Data &data)",
+               "{",
+               "  const int x = int(value_of(parameters[\"x\"][0]));",
+               "  const int w = int(value_of(parameters[\"previous_x\"][0]));",
+               "  return dnorm(data[\"y\"][0], parameters[\"mu\"][x - 1] + 0.5 * parameters[\"mu\"][w - 1], 1.0);",
+               "}", extra_cpp, "}"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  writeLines(c('import "inner.ilike" as inner', paste0("data { y = [", paste(fs_prev_y, collapse = ", "), "] }"), "model {",
+               "  p ~ unif(0, 1)", "  for (k in 1:3) mu[k] ~ norm(0, 3)", paste0("  factor lik = ", factor), "}"), f)
+  f
+}
+# every path: x on the steps of the filter (1 + 3 * B values, B steps per
+# interval), P^m per step; the observations at steps 1, 1 + B, …; the lagged
+# measurement reads the step before
+fs_prev_paths = function(p, mu, B = 1, power = 1) {
+  S = 1 + 3*B
+  at = 1 + B*(0:3)
+  P = fs_P(p); Pm = diag(3); for (k in seq_len(power)) Pm = Pm %*% P
+  paths = as.matrix(expand.grid(rep(list(1:3), S)))
+  l = apply(paths, 1, function(x) log(fs_p0[x[1]]) + sum(log(Pm[cbind(x[-S], x[-1])])) + dnorm(fs_prev_y[1], mu[x[1]], 1, log = TRUE) +
+                                 sum(dnorm(fs_prev_y[-1], mu[x[at[-1]]] + 0.5*mu[x[at[-1] - 1]], 1, log = TRUE)))
+  list(paths = paths, l = l, at = at)
+}
+fs_prev_brute = function(p, mu, ...) { e = fs_prev_paths(p, mu, ...); top = max(e$l); top + log(sum(exp(e$l - top))) }
+
+test_that("inner files: density(…, previous = [x]) with steps between observations (likelihood, gradient, Hessian, smoothing, pf)", {
+  mu = c(-0.8, 0.4, 1.7); h = 1e-5
+  prior = function(mu) sum(dnorm(mu, 0, 3, log = TRUE))
+  for (kind in c("plain", "bridges", "predictions"))
+  {
+    B = if (kind == "bridges") 2 else 1
+    power = if (kind == "predictions") 2 else 1
+    brute = function(p, mu = c(-0.8, 0.4, 1.7)) fs_prev_brute(p, mu, B = B, power = power)
+    r = suppressMessages(ilike::compile(fs_prev_files(kind)))
+    for (p in c(0.2, 0.6))
+      expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(p = p, mu = mu))), brute(p) + prior(mu), tolerance = 1e-10)
+    expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(p = 0.3, mu = mu), "p")), (brute(0.3 + h) - brute(0.3 - h))/(2*h),
+                 tolerance = 1e-6)
+    e2 = c(0, h, 0)
+    expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(p = 0.3, mu = mu), "mu"))[2] + mu[2]/9,
+                 (brute(0.3, mu + e2) - brute(0.3, mu - e2))/(2*h), tolerance = 1e-6)
+    e = fs_prev_paths(0.3, mu, B = B, power = power)
+    w = exp(e$l - max(e$l)); w = w/sum(w)
+    gamma = sapply(e$at, function(t) sapply(1:3, function(k) sum(w[e$paths[, t] == k])))
+    fb = ilike::forward_backward(r, parameters = list(p = 0.3, mu = mu))
+    expect_equal(t(fb$smoothing), gamma, tolerance = 1e-10)
+    # second derivatives (with predictions per update, through P^2), in p and across p and mu[2]
+    hh = 1e-4; e2 = c(0, hh, 0)
+    H = ilike:::evaluate_hessian_log(r, parameters = list(p = 0.3, mu = mu), variables = c("p", "mu"))
+    expect_equal(H[1, 1], (brute(0.3 + hh) - 2*brute(0.3) + brute(0.3 - hh))/hh^2, tolerance = 1e-5)
+    expect_equal(H[1, 3], (brute(0.3 + hh, mu + e2) - brute(0.3 + hh, mu - e2) - brute(0.3 - hh, mu + e2) + brute(0.3 - hh, mu - e2))/(4*hh^2),
+                 tolerance = 1e-5)
+    expect_equal(H[3, 3] + 1/9, (brute(0.3, mu + e2) - 2*brute(0.3) + brute(0.3, mu - e2))/hh^2, tolerance = 1e-5)
+  }
+  # the same measurement in a particle filter: its estimate near the exact likelihood
+  pf = suppressMessages(ilike::compile(fs_prev_files("bridges", "pf(inner, particles = 20000)")))
+  expect_lt(abs(suppressMessages(ilike::evaluate_log(pf, parameters = list(p = 0.3, mu = mu), seed = 1)) - fs_prev_brute(0.3, mu, B = 2) - prior(mu)), 0.05)
+  # refusals: previous of a name with no transition
+  bad = fs_prev_files()
+  writeLines(sub("previous = \\[x\\]", "previous = [p]", readLines(file.path(dirname(bad), "inner.ilike"))), file.path(dirname(bad), "inner.ilike"))
+  expect_error(suppressMessages(ilike::compile(bad)), "p is not a state variable")
+})
+
+# (FS20) measurements reading the previous state with predictions_per_update
+# = 2 (one step of P^2 per observation) for the other kinds of transition: a
+# transition written as density(…) with its gradient (the gradient), and a
+# state of two variables, each with categorical(matrix = …) (the gradient and
+# the second derivatives, through (Px Pv)^2 = Px^2 Pv^2 on the joint values)
+fs_two_prev_y = c(-0.6, 1.9, 2.8, 0.1)
+fs_two_prev_files = function() {
+  dir = tempfile("finite_state_two_previous")
+  dir.create(dir)
+  writeLines(c("model {", "  x ~ categorical([0.6, 0.4])", "  v ~ categorical([0.5, 0.5])",
+               "  transition x = categorical(matrix = [[1 - a, a], [a, 1 - a]])",
+               "  transition v = categorical(matrix = [[1 - b, b], [0.3, 0.7]])",
+               "  factor first = density(log = cpp::log_first, gradient = autodiff, second_gradient = autodiff)",
+               "  factor obs = density(log = cpp::log_lagged, gradient = autodiff, second_gradient = autodiff, previous = [x])",
+               "  time = ssm(i, 0, 3, t, 0, dt, 1, 2)", "}", "cpp {",
+               "template <class T> T log_first(const ParametersT<T> &parameters, const Data &data)",
+               "{", "  if (value_of(parameters[\"i\"][0]) > 0.5) return T(0.0);",
+               "  const double m[2] = {-1.0, 1.0}, c[2] = {0.0, 1.5};",
+               "  const int x = int(value_of(parameters[\"x\"][0])), v = int(value_of(parameters[\"v\"][0]));",
+               "  return dnorm(data[\"y\"][0], T(m[x - 1] + c[v - 1]), 1.0);", "}",
+               "template <class T> T log_lagged(const ParametersT<T> &parameters, const Data &data)",
+               "{", "  const double m[2] = {-1.0, 1.0}, c[2] = {0.0, 1.5};",
+               "  const int x = int(value_of(parameters[\"x\"][0])), v = int(value_of(parameters[\"v\"][0]));",
+               "  const int w = int(value_of(parameters[\"previous_x\"][0]));",
+               "  return dnorm(data[\"y\"][0], T(m[x - 1] + c[v - 1] + 0.5 * m[w - 1]), 1.0);", "}", "}"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  writeLines(c('import "inner.ilike" as inner', paste0("data { y = [", paste(fs_two_prev_y, collapse = ", "), "] }"), "model {",
+               "  a ~ unif(0, 1)", "  b ~ unif(0, 1)", "  factor lik = forward(inner)", "}"), f)
+  f
+}
+fs_two_prev_brute = function(a, b) {
+  Px = matrix(c(1 - a, a, a, 1 - a), 2, 2, byrow = TRUE); Pv = matrix(c(1 - b, b, 0.3, 0.7), 2, 2, byrow = TRUE)
+  Px = Px %*% Px; Pv = Pv %*% Pv
+  m = c(-1, 1); cc = c(0, 1.5)
+  X = as.matrix(expand.grid(rep(list(1:2), 4))); V = X
+  l = c()
+  for (i in seq_len(nrow(X)))
+    for (k in seq_len(nrow(V)))
+    {
+      x = X[i, ]; v = V[k, ]
+      l = c(l, log(c(0.6, 0.4)[x[1]]) + log(0.5) + sum(log(Px[cbind(x[-4], x[-1])])) + sum(log(Pv[cbind(v[-4], v[-1])])) +
+               dnorm(fs_two_prev_y[1], m[x[1]] + cc[v[1]], 1, log = TRUE) +
+               sum(dnorm(fs_two_prev_y[-1], m[x[-1]] + cc[v[-1]] + 0.5*m[x[-4]], 1, log = TRUE)))
+    }
+  top = max(l); top + log(sum(exp(l - top)))
+}
+
+test_that("forward(inner): previous = [x] with predictions per update for a state of two variables and a transition written as density(…)", {
+  # a state of two variables: likelihood, gradient and second derivatives in (a, b)
+  r = suppressMessages(ilike::compile(fs_two_prev_files()))
+  expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(a = 0.3, b = 0.4))), fs_two_prev_brute(0.3, 0.4), tolerance = 1e-10)
+  h = 1e-5
+  expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(a = 0.3, b = 0.4), "a")),
+               (fs_two_prev_brute(0.3 + h, 0.4) - fs_two_prev_brute(0.3 - h, 0.4))/(2*h), tolerance = 1e-6)
+  expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(a = 0.3, b = 0.4), "b")),
+               (fs_two_prev_brute(0.3, 0.4 + h) - fs_two_prev_brute(0.3, 0.4 - h))/(2*h), tolerance = 1e-6)
+  hh = 1e-4
+  f = function(a, b) fs_two_prev_brute(a, b)
+  H = ilike:::evaluate_hessian_log(r, parameters = list(a = 0.3, b = 0.4), variables = c("a", "b"))
+  expect_equal(H[1, 1], (f(0.3 + hh, 0.4) - 2*f(0.3, 0.4) + f(0.3 - hh, 0.4))/hh^2, tolerance = 1e-5)
+  expect_equal(H[2, 2], (f(0.3, 0.4 + hh) - 2*f(0.3, 0.4) + f(0.3, 0.4 - hh))/hh^2, tolerance = 1e-5)
+  expect_equal(H[1, 2], (f(0.3 + hh, 0.4 + hh) - f(0.3 + hh, 0.4 - hh) - f(0.3 - hh, 0.4 + hh) + f(0.3 - hh, 0.4 - hh))/(4*hh^2),
+               tolerance = 1e-5)
+  expect_equal(H[1, 2], H[2, 1])
+  # a transition written as density(…, gradient = autodiff, second_gradient = autodiff): the gradient and
+  # second derivatives, one step per observation and through P^2
+  mu = c(-0.8, 0.4, 1.7); hh = 1e-4; e2 = c(0, hh, 0)
+  for (kind in c("plain", "predictions"))
+  {
+    written = fs_prev_files(kind, factor = "forward(inner, states = 3)",
+                            transition = "density(simulate = cpp::next_x, log = cpp::log_next_x, gradient = autodiff, second_gradient = autodiff)",
+                            extra_cpp = c("Parameters next_x(RandomNumberGenerator &rng, const Parameters &parameters) {",
+                                          "  return Parameters(\"x\", 1.0); }",
+                                          "template <class T> T log_next_x(const ParametersT<T> &proposed, const ParametersT<T> &parameters) {",
+                                          "  const T p = parameters[\"p\"][0];",
+                                          "  return (value_of(proposed[\"x\"][0]) == value_of(parameters[\"x\"][0])) ? log(1.0 - p) : log(p / 2.0); }"))
+    r = suppressMessages(ilike::compile(written))
+    power = if (kind == "predictions") 2 else 1
+    brute = function(p, mu = c(-0.8, 0.4, 1.7)) fs_prev_brute(p, mu, power = power)
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(p = 0.3, mu = mu))), brute(0.3) + sum(dnorm(mu, 0, 3, log = TRUE)),
+                 tolerance = 1e-10)
+    expect_equal(as.numeric(ilike:::evaluate_gradient_log(r, list(p = 0.3, mu = mu), "p")), (brute(0.3 + h) - brute(0.3 - h))/(2*h),
+                 tolerance = 1e-6)
+    H = ilike:::evaluate_hessian_log(r, parameters = list(p = 0.3, mu = mu), variables = c("p", "mu"))
+    expect_equal(H[1, 1], (brute(0.3 + hh) - 2*brute(0.3) + brute(0.3 - hh))/hh^2, tolerance = 1e-5)
+    expect_equal(H[1, 3], (brute(0.3 + hh, mu + e2) - brute(0.3 + hh, mu - e2) - brute(0.3 - hh, mu + e2) + brute(0.3 - hh, mu - e2))/(4*hh^2),
+                 tolerance = 1e-5)
+  }
+  # the same second derivatives written by hand, second_gradient = cpp::h2
+  written = fs_prev_files(factor = "forward(inner, states = 3)",
+                          transition = "density(simulate = cpp::next_x, log = cpp::log_next_x, gradient = autodiff, second_gradient = cpp::h2)",
+                          extra_cpp = c("Parameters next_x(RandomNumberGenerator &rng, const Parameters &parameters) {",
+                                        "  return Parameters(\"x\", 1.0); }",
+                                        "template <class T> T log_next_x(const ParametersT<T> &proposed, const ParametersT<T> &parameters) {",
+                                        "  const T p = parameters[\"p\"][0];",
+                                        "  return (value_of(proposed[\"x\"][0]) == value_of(parameters[\"x\"][0])) ? log(1.0 - p) : log(p / 2.0); }",
+                                        "arma::mat h2(const std::string &variable1, const std::string &variable2, const Parameters &proposed, const Parameters &parameters) {",
+                                        "  arma::mat block(parameters[variable1].n_elem, parameters[variable2].n_elem, arma::fill::zeros);",
+                                        "  if ((variable1 != \"p\") || (variable2 != \"p\")) return block;",
+                                        "  const double p = parameters[\"p\"][0];",
+                                        "  block(0, 0) = (proposed[\"x\"][0] == parameters[\"x\"][0]) ? -1.0/((1.0 - p)*(1.0 - p)) : -1.0/(p*p);",
+                                        "  return block; }"))
+  r = suppressMessages(ilike::compile(written))
+  brute = function(p, mu = c(-0.8, 0.4, 1.7)) fs_prev_brute(p, mu)
+  H = ilike:::evaluate_hessian_log(r, parameters = list(p = 0.3, mu = mu), variables = c("p", "mu"))
+  expect_equal(H[1, 1], (brute(0.3 + hh) - 2*brute(0.3) + brute(0.3 - hh))/hh^2, tolerance = 1e-5)
+  bad = readLines(file.path(dirname(written), "inner.ilike"))
+  bad = ifelse(grepl("^  transition", bad), sub("second_gradient = cpp::h2\\)", "second_gradient = autodiff(reverse))", bad), bad)
+  writeLines(bad, file.path(dirname(written), "inner.ilike"))
+  expect_error(suppressMessages(ilike::compile(written)), "autodiff\\(reverse\\) is not available")
+})

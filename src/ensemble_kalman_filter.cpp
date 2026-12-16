@@ -821,6 +821,20 @@ double EnsembleKalmanFilter::follow_increment(EnsembleKalmanOutput* current_stat
 // R reads parameters only (it can then be found before the run), and not for
 // the unbiased estimate (Ghurye & Olkin's estimate has no such bound) nor a
 // filter that follows a caller's tempering.
+void EnsembleKalmanFilter::set_random_numbers(int random_numbers_in)
+{
+  this->random_numbers = random_numbers_in;
+  this->rqmc_points.scramble = (random_numbers_in == 0) ? int(RQMCPoints::owen) : random_numbers_in;
+  if (random_numbers_in == 0)
+    return;
+  if (this->correlated)
+    Rcpp::stop("The ensemble Kalman filter with random_numbers = rqmc gives new quasi-random points to each run: it cannot also carry "
+               "its random numbers from one estimate to the next (correlated = …).");
+  if (this->unbiased_density)
+    Rcpp::stop("The ensemble Kalman filter with random_numbers = rqmc cannot use estimator = unbiased_gaussian: that estimate is "
+               "unbiased only when the members' predicted measurements are independent, and quasi-random points are not.");
+}
+
 bool EnsembleKalmanFilter::defers_simulation() const
 {
   return !this->follows_caller_target && this->sequencer_limit_is_fixed && !this->unbiased_density &&

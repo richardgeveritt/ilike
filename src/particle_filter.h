@@ -7,6 +7,7 @@
 #include "controlled_runs.h"
 #include "sde_kernel.h"
 #include "finite_state_recursions.h"
+#include "rqmc_points.h"
 
 namespace ilike
 {
@@ -18,6 +19,7 @@ class HMMIndex;
 class VectorIndex;
 class QuadraticPolicy;
 class DataTransform;
+class CategoricalTransitionKernel;
 
 // (FS11, dev/algorithms/state-space.md FS) a finite state of one or several
 // variables: their names (in the transition's order), each one's number of
@@ -147,6 +149,9 @@ public:
   // correlated pseudo-marginal particle filter of Deligiannidis, Doucet &
   // Pitt (2018, Algorithm 2)
   void set_crank_nicolson(double sd);
+  // (dev/algorithms/state-space.md QM-S) random_numbers = rqmc: sequential
+  // quasi-Monte Carlo (Gerber & Chopin, 2015); scramble RQMCPoints::owen or shift
+  void set_random_numbers(int scramble);
   // (dev/algorithms/conditional-smc.md CS2) the transition model's density
   // between generations (backward sampling), and the complete-data log
   // density log p(x_{first..last}, y | theta) of a path of states (one
@@ -158,7 +163,8 @@ public:
   double log_backward_density(const Particle &next, const Particle &current) const;
   // (C406) the measurements reading the previous state (factors of the
   // inner model, 0-based) and the state variables they read as ilike_previous_<v>
-  void set_lagged(const std::vector<size_t> &factors, const std::vector<std::string> &states);
+  void set_lagged(const std::vector<size_t> &factors, const std::vector<std::string> &states,
+                  const std::string &prefix = "ilike_previous_");
   double log_lagged_density(const Particle &next, const Particle &current) const;
   double complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states);
   // (FS1, dev/algorithms/state-space.md FS) the forward algorithm: the exact
@@ -222,6 +228,16 @@ public:
   // m > 1: the particle filter's previous state is the previous generation's,
   // so each generation's m transitions are one step, of matrix P^m
   bool finite_state_collapsed() const;
+  // (FS20) one transition's matrix P(i, j) between the values at the previous
+  // time and the current one: categorical(matrix = P)'s matrix (valid set to
+  // false at an entry outside [0, 1]), otherwise exp of the transition's log
+  // density pair by pair (one row when it does not read the previous state)
+  arma::mat finite_state_one_step(const CategoricalTransitionKernel* categorical, const std::vector<Particle> &previous,
+                                  const std::vector<Particle> &current, bool* valid) const;
+  // (FS20) for a step of matrix M = P^m and pairwise smoothing xi: the
+  // adjoint A = sum_k (P^k)^T (xi/M) (P^(m-1-k))^T, so that sum_ij (xi/M)_ij dM_ij
+  // = sum_ij A_ij dP_ij (the step's term of Fisher's identity through P)
+  static arma::mat finite_state_power_adjoint(const arma::mat &P, size_t m, const arma::mat &xi);
   // the positions in finite_state_steps of the observation times (T of them)
   std::vector<size_t> finite_state_observed_steps() const;
   // the checks finite_state_log_likelihood makes before running (who: for messages)
@@ -316,6 +332,12 @@ protected:
   void correlated_simulate_smc(SMCOutput* current_state, const Parameters &conditioned_on_parameters);
   void correlated_resample(SMCOutput* current_state);
   std::vector<std::string> correlated_state; // (the variables that differ between the particles, found at a run's first resampling)
+  // (QM-S) random_numbers = rqmc: the run's point sets (keyed afresh at
+  // each run's first step), the step's normals, and which point each slot
+  // takes (the points in the order of their first coordinate)
+  RQMCPoints rqmc_points;
+  arma::mat rqmc_store;
+  std::vector<uint32_t> rqmc_order;
   bool follows_caller_target = false;
 public:
   bool follows_caller() const { return this->follows_caller_target; } // (C3)

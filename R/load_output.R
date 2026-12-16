@@ -68,7 +68,7 @@ ilike_pivot_wider <- function(output,
 ilike_pivot_longer <- function(output)
 {
   index_names = c("ExternalIndex", "ExternalTarget", "ExternalTargetParameters", "ExternalIteration", "ExternalParticle", "Target", "Time",
-                  "NormalisingConstant", "ISESS", "TargetParameters", "Iteration", "Particle",
+                  "NormalisingConstant", "ISESS", "ParetoK", "TargetParameters", "Iteration", "Particle",
                   "Chain", "AncestorIndex", "LogWeight", "FilteringLogWeight", "Sign")
   output = as.data.frame(output)
   is_index = names(output) %in% index_names
@@ -487,6 +487,10 @@ load_smc_output = function(results_directory,
       index$Time = time_val
       index$NormalisingConstant = llhd_val
       index$ISESS = ess_val
+      # (dev/algorithms/smc.md P7) the Pareto k-hat of the target's weights
+      # (one per external point), filled in below from the weights
+      if (!as.enk)
+        index$ParetoK = NA_real_
       if (!is.null(schedule_parameters))
         index$TargetParameters = as.character(schedule_parameters[1])
       # (dev/algorithms/active-subspaces.md AS9) each subspace's k at this
@@ -527,6 +531,11 @@ load_smc_output = function(results_directory,
           stop(paste("load_smc_output: target ", target, " has ", length(point_log_weight)/chain_length,
                      " weights but ", number_of_chains*number_of_external_points, " particles.", sep = ""))
         }
+        # the shape of a generalised Pareto fit to the largest weights:
+        # above 0.7, the weights' tail is too heavy for reliable estimates
+        pareto_k = vapply(seq_len(number_of_external_points), FUN = function(i)
+          do_pareto_k_hat(log_weight_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]), numeric(1))
+        index$ParetoK = rep(pareto_k, each = lw_per_external*chain_length)
 
         ancestor_index_raw <- tryCatch(
           as.integer(h5f[[iter_grp_path]][["ancestor_index"]]$read()) + 1L,

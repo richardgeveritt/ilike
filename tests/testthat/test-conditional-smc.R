@@ -1461,7 +1461,15 @@ test_that("conditional_smc(x, …) on model statements: the complete-data densit
   # refusals that remain)
   refused(c(standard, "  for (t in 2:6) y[t] ~ norm(x[t], 1)"), "the times 2:6 are not within 1:5")
   refused(c(standard, "  for (t in 1:5) y[t] ~ norm(x[t] + x[1], 1)"), "x is read at different times")
-  refused(c(standard, "  for (t in 1:5) m[t] <- x[1]", "  for (t in 1:5) y[t] ~ norm(m[t], 1)"), "x is read at different times")
+  # (FS18: each y[t] reading only x[1] is a measurement at time 1, as
+  # mapped times tau = (1, 1, 1, 1, 1); accepted since the times a measurement
+  # reads x at may be any expression known when compiling)
+  at1 = list(a = 0.3, x = matrix(c(0.1, 0.4, -0.2, 0.3, 0.5), 5, 1))
+  one = suppressMessages(ilike::compile(csmc_statements("conditional_smc(x, particles = 20)", 10,
+                                                        c(standard, "  for (t in 1:5) m[t] <- x[1]", "  for (t in 1:5) y[t] ~ norm(m[t], 1)"))))
+  expect_equal(as.numeric(suppressMessages(ilike::evaluate_log(one, parameters = at1))),
+               dunif(0.3, log = TRUE) + dnorm(0.1, 0, 1, log = TRUE) + sum(dnorm(at1$x[-1], 0.3*at1$x[-5], 1, log = TRUE)) +
+               sum(dnorm(csmc_y, 0.1, 1, log = TRUE)), tolerance = 1e-10)
   refused(c(standard, "  b ~ norm(x[2], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"), "b ~ … reads x but b is not data")
   refused(c("  a ~ unif(0, 1)", "  for (t in 2:5) x[t] ~ norm(a * x[t - 1], 1)", "  for (t in 1:5) y[t] ~ norm(x[t], 1)"),
           "x needs both x[1] ~ … (the first state) and for (t in 2:T) x[t] ~ …")

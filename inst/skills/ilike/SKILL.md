@@ -91,7 +91,11 @@ compile and see.
   (or, for a spiked likelihood where annealing fails, nested sampling: `sequence = nested_sampling(l)`,
   `target = ess(0.37)`, `termination = remaining(1e-4)`, random-walk moves; `nested_sampling_weights()` gives
   the weighted posterior sample, `lang_nested_sampling.ilike`; `estimator = path` picks path sampling, the
-  same names as IENKI's; a hierarchical model by divide-and-conquer SMC: `tree = node(mu0, nodes(mu))` in the
+  same names as IENKI's; for an unbiased evidence with an adaptive target and tuned moves, `rounds = 3` in the
+  section: round 1 as written, then fixed schedules of 2× and 4× its steps placed by its ESS losses, each
+  round's moves tuned on the previous round's particles; value = last round's, attributes `rounds`, `schedules`,
+  `log_evidence_adaptive`; `round_growth` sets the 2×; one annealing/parameter sequence only, no `adapt = …`,
+  esjd/score_fit tuning, waste-free, subspaces or transformations (`lang_smc_rounds.ilike`); a hierarchical model by divide-and-conquer SMC: `tree = node(mu0, nodes(mu))` in the
   `smc` section, every element of every variable in exactly one node, each node annealing its own terms in
   with the moves on its subtree's variables, run by `SMC()` with `weighting = invariant`; a node's settings
   `prior = norm(0, 10)` (numbers; not at the root), `proposal = norm(sum(j in 1:4, mu[j]) / 4, 0.5)` (may read
@@ -105,7 +109,12 @@ compile and see.
   (`lang_dc_pmmh.ilike`; move a positive θ with `transform = auto`); the result's
   attribute `nodes` has each node's log evidence, `lang_dc_smc.ilike`);
   parameters of a state-space model: PMMH, `pf(inner, correlated = crank_nicolson(sd = 0.2))`
-  (`lang_algorithmic_pf.ilike`), states by `KF` (linear-Gaussian) or `PF`; a state taking the values 1..K (a hidden
+  (`lang_algorithmic_pf.ilike`) or `pf(inner, particles = 32, random_numbers = rqmc)` (sequential quasi-Monte Carlo:
+  unbiased, far less variable; bootstrap filter with built-in Gaussian draws only; `lang_algorithmic_pf_rqmc.ilike`),
+  size an estimated factor (pf particles, enkf members, sl simulations) with `estimate_variability(recipe,
+  parameters = list(…))` at a point near the posterior mean: multiply the size by its `scale` (aims at a relative
+  variance of the estimate of 1.5, or with `criterion = "log_sd"` at an sd of the log estimate of 1.2; heed its
+  heavy-tail warning), states by `KF` (linear-Gaussian) or `PF`; a state taking the values 1..K (a hidden
   Markov model): `x ~ categorical(p0)`, `transition x = categorical(matrix = P)` (row i: the next value's distribution
   from i, rows summing to 1; numbers, an expression of the parameters or `cpp::P`), and `factor lik = forward(inner)`,
   the exact likelihood by the forward algorithm (O(T K^2); `lang_finite_state.ilike`); its gradient in θ is exact (Fisher's identity) when every term has one: P as
@@ -113,6 +122,12 @@ compile and see.
   also: a state of several variables (one `transition v = categorical(matrix = …)` each; joint values, `path = [x, v]`),
   `predictions_per_update`/`bridges` (steps between observations), SMC² (`sequence = data(…)`), and on statements
   measurements reading `x[t - 1]`, several variables (`integrate [x, v] with forward`, `ffbs([x, v])`) and rows `x[t, d]`;
+  on statements, steps between observations are steps of x with measurements at some only, `for (j in 1:M) y[j] ~ …(x[tau[j]])`
+  (tau data given as values, or `x[2 * j]`; times known when compiling), which may also read `x[tau[j] - 1]`;
+  in inner files a measurement reading the previous state is `factor obs = density(log = cpp::f, …, previous = [x])`,
+  its functions reading `parameters["previous_x"]` (no term at the first time: give the first observation its own factor),
+  exact with `predictions_per_update`/`bridges` for one or several variables; a transition written as
+  `density(simulate = …, log = cpp::g, gradient = autodiff, second_gradient = autodiff)` (g a template) gives exact Hessians too;
   exact Hessians on both routes (statements: through the vectors' elements);
   its maximum likelihood estimate: `move a = lbfgs(θ, factors = [lik])` run with `maximise()`, with its exact Hessian
   (standard errors) when measurements have `second_gradient = autodiff` and P is numbers/an expression/a template;
@@ -134,7 +149,9 @@ compile and see.
   estimator = "unbiased_gaussian", correlated = crank_nicolson(sd = 0.2))` (`lang_algorithmic_enkf.ilike`;
   unbiased_gaussian needs more members than the measurement's size plus 3; with the default estimator,
   a measurement covariance written as numbers or an expression, not `cpp::f`, lets MCMC stop the filter
-  early for proposals it will reject); a better filter:
+  early for proposals it will reject; `random_numbers = rqmc` makes the estimate less variable for the same
+  members, best with a power of 2 members, all draws built-in Gaussians, not with `correlated` or
+  unbiased_gaussian, `lang_algorithmic_enkf_rqmc.ilike`); a better filter:
   `transition_proposal = density(…)` and the auxiliary particle filter's `lookahead = predictive_mean()` (Gaussian transitions) or `lookahead = cpp::f`
   (log of an approximation to p(y_{t+1} | x_t), a measurement's arguments, given the *next* time's data;
   unbiased for any f; not with `correlated`, SMC² or particle Gibbs; `lang_ssm_apf.ilike`); much better still, for
@@ -163,7 +180,8 @@ compile and see.
   (`lang_sgld.ilike`; with momentum: `unadjusted(adaptive_langevin(…, subsample = m))`, which learns the friction, or
   `unadjusted(sghmc(…, friction = C, noise = B))`, SGHMC, with `noise = estimate` to estimate B from half-minibatches;
   minibatches and zeroth-order gradients also work on a transformed scale, `unadjusted(langevin(s, 1, h, subsample = m),
-  transform = [log(s)])`, with the built-in transforms); latent Gaussian field: `integrate x with laplace()` and `INLA`.
+  transform = [log(s)])`, with the built-in transforms, and in SMC sections with annealing, with
+  `adapt = control_variate(…)` too); latent Gaussian field: `integrate x with laplace()` and `INLA`.
   ilike has no parallel tempering.
 - Several importance proposals (multiple importance sampling): `proposal = mixture([norm(theta, -4, 1),
   norm(theta, 4, 1)])` or `mixture(k in 1:K, mvnorm(theta, centres[k, ], S))` (K known when compiling),
@@ -273,12 +291,17 @@ compile and see.
   variables plus `move t = saem([mu, p], iterations = 200, burnin = 40)` and `particles = 20`,
   run with `maximise(r, algorithm = …, initial_values = list(list(mu = …, p = …)))` (one start).
   Each variable's full conditional must be normal, gamma, inverse gamma or beta (as for
-  `gibbs`); no `sequence` or `target` in that section; the moves must not change saem's variables.
-  It is local, as EM is: try several starts.
+  `gibbs`), or Dirichlet for a probability vector (mixture weights `w ~ dirichlet(…)`, fitted whole);
+  a mean and a variance with a normal-inverse-gamma conditional are fitted together when written as a
+  pair inside the list, `saem([[mu, v], w], …)`; no `sequence` or `target` in that section; the moves must not change saem's variables.
+  It is local, as EM is: try several starts. The default is the posterior mode (theta's prior included);
+  `objective = likelihood` (saem or pgd) leaves theta's own prior out, for the maximum likelihood estimate.
   `move t = pgd(theta, iterations = K)` instead takes gradient steps (any continuous theta with
   gradients; preconditioned by the complete-data information by default, so rate = 1 is EM-sized;
   `precondition = none, rate = h` is particle gradient descent, `noise = true` IPLA); for a bounded
-  parameter add `transform = [log(s)]` (or logit(p), …): the steps are then on that scale;
+  parameter add `transform = [log(s)]` (or logit(p), …): the steps are then on that scale; or
+  `mirror = log_barrier` (bounds from the prior) / `mirror = [log_barrier(s), entropic(w)]` (entropic for
+  a Dirichlet probability vector), steps through a mirror map that keep theta inside (not with transform);
   `subsample = m` takes theta's score from minibatches of the likelihoods' terms (priors exact). Both give `standard_errors` (and `hessian`) from Louis' identity,
   over `information = 10` extra generations at the average (0 for none; `averaged`: from the steps themselves; `standard_errors_mc_error` is their Monte Carlo error), and take
   `stop = converged(score = 1, window = 20)` to end the steps early (iterations is then a cap).

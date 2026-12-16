@@ -290,9 +290,20 @@ public:
   // all at once by a proposal; resampling then systematic, at every step, on
   // sorted particles (correlated_resample). 0: off (every other run).
   double crank_nicolson_sd = 0.0;
+  // (dev/algorithms/state-space.md QM-S) random_numbers = rqmc in a particle
+  // filter (sequential quasi-Monte Carlo, Gerber & Chopin): the same sorted
+  // resampling and slot-by-slot moves, its uniforms and normals from a
+  // randomised quasi-random point set per step. 0: off; else the scrambling
+  // (RQMCPoints::owen or shift).
+  int random_numbers = 0;
+  bool sorted_resampling() const { return (this->crank_nicolson_sd > 0.0) || (this->random_numbers != 0); }
+  std::string sorted_resampling_name() const
+  {
+    return (this->random_numbers != 0) ? "random_numbers = rqmc" : "correlated = crank_nicolson(...)";
+  }
   virtual void correlated_resample(SMCOutput* current_state)
   {
-    Rcpp::stop("correlated = crank_nicolson(…) is available only in a particle filter.");
+    Rcpp::stop(this->sorted_resampling_name() + " is available only in a particle filter.");
   }
   
   virtual MoveOutput* move(RandomNumberGenerator &rng,

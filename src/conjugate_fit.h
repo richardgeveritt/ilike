@@ -16,7 +16,10 @@ namespace ilike
 // normal (v^2, v), gamma (log v, v), inverse gamma (log v, 1/v), beta
 // (log v, log(1 - v)). The coefficients are linear in the complete data's
 // sufficient statistics, so averaging them averages the statistics.
-enum class ConjugateFamily { normal, gamma, invgamma, beta };
+// (ML2b) two blocks, for SAEM: dirichlet (all the elements of a probability
+// vector, one block) and the normal-inverse-gamma pair (nig_mean, then its
+// variance nig_variance, consecutive elements); their fits are below.
+enum class ConjugateFamily { normal, gamma, invgamma, beta, dirichlet, nig_mean, nig_variance };
 
 // the normal family's fit (C206): f(v) = A v^2 + B v + C from f at old - h,
 // old and old + h (centre = f(old)); h starts at 1% of max(1, |old|) and is
@@ -135,8 +138,98 @@ inline const char* conjugate_family_name(ConjugateFamily family)
     case ConjugateFamily::normal: return "normal";
     case ConjugateFamily::gamma: return "gamma";
     case ConjugateFamily::invgamma: return "inverse gamma";
-    default: return "beta";
+    case ConjugateFamily::beta: return "beta";
+    case ConjugateFamily::dirichlet: return "Dirichlet";
+    default: return "normal-inverse-gamma";
   }
+}
+
+// --- the block fits (C228), shared by the gibbs block moves and SAEM --------
+
+// A probability vector p whose log full conditional is exactly
+// sum_k c_k log p_k + const on the simplex (a Dirichlet's, c = alpha - 1 +
+// counts). From f at p and at the K points p^(j) = p e^(h e_j)/(1 + p_j (e^h -
+// 1)) (p_j scaled by e^h, renormalised): with D_j the differences from f(p)
+// and L_j = log(1 + p_j (e^h - 1)), D_j = c_j h - S L_j, S = sum c_k, so S =
+// sum D/(h - sum L) and c_j = (D_j + S L_j)/h. f takes a probability vector.
+template <class F>
+inline arma::colvec fit_dirichlet_conditional(F target_at, const arma::colvec &p)
+{
+  const arma::uword K = p.n_elem;
+  const double h = 0.5;
+  double f0 = target_at(p);
+  arma::colvec D(K), L(K);
+  for (arma::uword j = 0; j < K; ++j)
+  {
+    L[j] = std::log1p(p[j]*std::expm1(h));
+    arma::colvec q = p;
+    q[j] = q[j]*std::exp(h);
+    q = q/arma::accu(q);
+    D[j] = target_at(q) - f0;
+  }
+  double S = arma::accu(D)/(h - arma::accu(L));
+  return (D + S*L)/h;
+}
+
+// (ML2) the mode of exp(sum c_k log p_k) on the simplex, c/sum(c): false
+// when it is not inside (an element of c not above 0)
+inline bool dirichlet_mode(const arma::colvec &c, arma::colvec &mode)
+{
+  if (!c.is_finite() || arma::any(c <= 0.0))
+    return false;
+  mode = c/arma::accu(c);
+  return mode.is_finite();
+}
+
+// A mean mu and a variance v whose log full conditional is exactly alpha
+// log v + (beta + gamma mu + delta mu^2)/v + const (normal-inverse-gamma):
+// fitted from f at five points around (mu0, v0), mu's scale sqrt(v0) (a 5 x 5
+// solve, exact up to rounding); v0 not above 0 is taken as 1. f takes (mu,
+// v). The coefficients (alpha, beta, gamma, delta) in `coefficients`; false
+// if the solve failed.
+template <class F>
+inline bool fit_normal_invgamma_conditional(F target_at, double mu0, double v0, arma::colvec &coefficients)
+{
+  if (!(v0 > 0.0))
+    v0 = 1.0;
+  double s = std::sqrt(v0);
+  const double mus[5] = {mu0, mu0 + s, mu0 - s, mu0, mu0 + s};
+  const double vs[5] = {v0, v0, v0, v0*std::exp(0.5), v0*std::exp(-0.5)};
+  arma::mat A(5, 5);
+  arma::colvec f(5);
+  for (int k = 0; k < 5; ++k)
+  {
+    f[k] = target_at(mus[k], vs[k]);
+    A(k, 0) = std::log(vs[k]);
+    A(k, 1) = 1.0/vs[k];
+    A(k, 2) = mus[k]/vs[k];
+    A(k, 3) = mus[k]*mus[k]/vs[k];
+    A(k, 4) = 1.0;
+  }
+  arma::colvec solution;
+  bool solved = arma::solve(solution, A, f);
+  coefficients = arma::colvec(4);
+  coefficients.fill(arma::datum::nan);
+  if (solved)
+    coefficients = solution.head(4);
+  return solved;
+}
+
+// (ML2) the joint mode of exp(alpha log v + (beta + gamma mu + delta mu^2)/v):
+// mu = -gamma/(2 delta), and with B = beta - gamma^2/(4 delta) the profile
+// alpha log v + B/v, maximised at v = B/alpha. False unless delta, alpha and
+// B are below 0 (otherwise no maximum inside v > 0).
+inline bool normal_invgamma_mode(const arma::colvec &coefficients, double &mu, double &v)
+{
+  const double alpha = coefficients[0], beta = coefficients[1], gamma = coefficients[2], delta = coefficients[3];
+  if (!(delta < 0.0) || !(alpha < 0.0))
+    return false;
+  const double B = beta - gamma*gamma/(4.0*delta);
+  if (!(B < 0.0))
+    return false;
+  mu = -gamma/(2.0*delta);
+  v = B/alpha;
+  return std::isfinite(mu) && std::isfinite(v);
 }
 
 }

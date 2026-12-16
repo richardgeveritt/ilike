@@ -359,13 +359,25 @@ struct MemberNormals
   MemberNormals(EnsembleKalman* enk_in, EnsembleFactors* factors_in, size_t members)
     : enk(enk_in), factors(factors_in), unused(*enk_in->get_rng_pointer()), unused_copy(*enk_in->get_rng_pointer())
   {
+    this->source.fresh = this->enk->get_rng_pointer();
+    if (this->enk->cn_normals == NULL)
+    {
+      // (dev/algorithms/kalman.md QM-4) random_numbers = rqmc: this step's
+      // points, made as the members need their coordinates
+      this->enk->rqmc_store.set_size(0, members);
+      this->source.store = &this->enk->rqmc_store;
+      this->source.rqmc = &this->enk->rqmc_points;
+      this->source.rqmc_step = this->enk->member_step;
+      this->enk->rqmc_points.order(this->enk->member_step, members, this->enk->rqmc_order);
+      this->source.rqmc_order = &this->enk->rqmc_order;
+      return;
+    }
     std::vector<arma::mat> &store = *this->enk->cn_normals;
     if (store.size() <= this->enk->member_step)
       store.resize(this->enk->member_step + 1);
     if (store[this->enk->member_step].n_cols != members)
       store[this->enk->member_step].set_size(0, members);
     this->source.store = &store[this->enk->member_step];
-    this->source.fresh = this->enk->get_rng_pointer();
   }
   RandomNumberGenerator& member(size_t i)
   {
@@ -380,6 +392,10 @@ struct MemberNormals
   void check()
   {
     installed_normal_source = NULL;
+    if ((this->source.rqmc != NULL) && (this->unused() != this->unused_copy()))
+      Rcpp::stop("The ensemble Kalman filter with random_numbers = rqmc needs every draw of the inner model to be a built-in Gaussian (a "
+                 "norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements): this "
+                 "model draws random numbers otherwise.");
     if (this->unused() != this->unused_copy())
       Rcpp::stop("enkf(..., correlated = crank_nicolson(...)) needs every draw of the inner model to be a built-in Gaussian (a norm or mvnorm "
                  "prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements): this model draws random "
@@ -398,6 +414,28 @@ void SequentialEnsembleKalmanWorker::specific_simulate(Ensemble* next_ensemble,
 {
   RandomNumberGenerator local_rng(*this->get_rng());
   local_rng.seed(this->get_seed());
+  
+  if (this->the_enk->random_numbers != 0)
+  {
+    // (dev/algorithms/kalman.md QM-4) each member from the first step's
+    // quasi-random points
+    this->the_enk->member_step = 0;
+    MemberNormals normals(this->the_enk, this->the_enk->ensemble_factors.get(), this->get_number_of_ensemble_members());
+    const bool compact = this->the_enk->uses_compact_members();
+    if (compact)
+      this->the_enk->start_compact_ensemble(next_ensemble, NULL, NULL);
+    for (size_t i = 0; i < this->get_number_of_ensemble_members(); ++i)
+    {
+      RandomNumberGenerator &g = normals.member(i);
+      if (compact)
+        this->the_enk->simulate_compact_member(g, next_ensemble, i, NULL);
+      else
+        this->the_enk->simulate_ensemble_member(g, next_ensemble->add_ensemble_member(),
+                                                this->the_enk->sequencer.schedule_parameters);
+      normals.check();
+    }
+    return;
+  }
   
   if (this->the_enk->uses_compact_members())
   {
@@ -425,9 +463,10 @@ void SequentialEnsembleKalmanWorker::specific_simulate(Ensemble* next_ensemble,
   RandomNumberGenerator local_rng(*this->get_rng());
   local_rng.seed(this->get_seed());
   
-  if (this->the_enk->cn_normals != NULL)
+  if ((this->the_enk->cn_normals != NULL) || (this->the_enk->random_numbers != 0))
   {
-    // (C306) each member from its stored normals
+    // (C306) each member from its stored normals (QM-4: or the step's
+    // quasi-random points)
     this->the_enk->member_step = 0;
     MemberNormals normals(this->the_enk, this->the_enk->ensemble_factors.get(), this->get_number_of_ensemble_members());
     const bool compact = this->the_enk->uses_compact_members();
@@ -493,9 +532,10 @@ void SequentialEnsembleKalmanWorker::specific_move(Ensemble* next_particles,
   RandomNumberGenerator local_rng(*this->get_rng());
   local_rng.seed(this->get_seed());
   
-  if (this->the_enk->cn_normals != NULL)
+  if ((this->the_enk->cn_normals != NULL) || (this->the_enk->random_numbers != 0))
   {
-    // (C306) each member moved with its stored normals at this step
+    // (C306) each member moved with its stored normals at this step (QM-4:
+    // or the step's quasi-random points)
     this->the_enk->member_step = this->the_enk->member_step + 1;
     MemberNormals normals(this->the_enk, this->the_enk->ensemble_factors.get(), this->get_number_of_ensemble_members());
     if (current_particles->compact)

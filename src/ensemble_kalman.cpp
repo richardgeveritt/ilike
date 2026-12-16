@@ -150,6 +150,8 @@ void EnsembleKalman::make_copy(const EnsembleKalman &another)
   this->member_seeds = NULL;
   this->crank_nicolson_sd = another.crank_nicolson_sd;
   this->cn_normals = NULL;
+  this->random_numbers = another.random_numbers;
+  this->rqmc_points = another.rqmc_points;
 }
 
 double EnsembleKalman::run_with_threshold(EnsembleKalmanOutput* simulation,
@@ -289,6 +291,11 @@ void EnsembleKalman::simulate_proposal(EnsembleKalmanOutput* current_state,
                                        const Index* index)
 {
   // Simulate from proposal.
+  // (dev/algorithms/kalman.md QM-4) a new run: a new randomisation of the
+  // quasi-random points, from the seed counter the members' generator is
+  // seeded from (set by the run's seed, and moved on by every run)
+  if (this->random_numbers != 0)
+    this->rqmc_points.key = uint64_t(*this->get_seed_pointer()) * 0xd1b54a32d192ed03ULL + 0x632be59bd9b4e019ULL;
   Ensemble* next_ensemble = current_state->add_ensemble(this->ensemble_factors.get());
   
   if (!this->proposed_particles_inputted)
@@ -317,6 +324,11 @@ void EnsembleKalman::simulate_proposal(EnsembleKalmanOutput* current_state,
 {
   // Simulate from proposal.
   //Ensemble* next_ensemble = current_state->add_ensemble();
+  // (dev/algorithms/kalman.md QM-4) a new run: a new randomisation of the
+  // quasi-random points, from the seed counter the members' generator is
+  // seeded from (set by the run's seed, and moved on by every run)
+  if (this->random_numbers != 0)
+    this->rqmc_points.key = uint64_t(*this->get_seed_pointer()) * 0xd1b54a32d192ed03ULL + 0x632be59bd9b4e019ULL;
   Ensemble* next_ensemble = current_state->add_ensemble(this->ensemble_factors.get());
   if (!this->proposed_particles_inputted)
   {

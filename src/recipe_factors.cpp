@@ -1225,6 +1225,23 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               }
               // (dev/algorithms/kalman.md QM-5) each step's density
               inner_enkf->set_unbiased_density(enkf_unbiased_density(enkf_params[11].as_string()));
+              // (dev/algorithms/kalman.md QM-4) quasi-random numbers
+              int random_numbers = enkf_random_numbers(enkf_params[12].as_string(), enkf_params[13].as_string());
+              if ((random_numbers != 0) && factor_plan.data_tempered)
+              {
+                delete inner_enkf;
+                stop("enkf(..., random_numbers = rqmc) is for MCMC or importance sampling on the parameters: not available yet when the "
+                     "caller's sequence takes in the filter's observations one at a time (SMC^2).");
+              }
+              try
+              {
+                inner_enkf->set_random_numbers(random_numbers);
+              }
+              catch (...)
+              {
+                delete inner_enkf;
+                throw;
+              }
               new_likelihood_estimator = inner_enkf;
             } else if (iequals(llhd_type, "pf")) {
               RecipeValue pf_params =
@@ -1299,6 +1316,33 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   stop("pf(..., correlated = crank_nicolson(...)) runs its particles in turn: parallel = TRUE is not available with it.");
                 }
                 inner_pf->set_crank_nicolson(crank_nicolson_sd);
+              }
+              // (dev/algorithms/state-space.md QM-S) random_numbers = rqmc:
+              // sequential quasi-Monte Carlo
+              {
+                int random_numbers = enkf_random_numbers(pf_params[9].as_string(), pf_params[10].as_string(), "The particle filter");
+                if (random_numbers != 0)
+                {
+                  std::string refused;
+                  if (factor_plan.data_tempered)
+                    refused = "pf(..., random_numbers = rqmc): not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).";
+                  else if (parallel)
+                    refused = "pf(..., random_numbers = rqmc) runs its particles in turn: parallel = TRUE is not available with it yet.";
+                  if (!refused.empty())
+                  {
+                    delete inner_pf;
+                    stop(refused);
+                  }
+                  try
+                  {
+                    inner_pf->set_random_numbers(random_numbers);
+                  }
+                  catch (...)
+                  {
+                    delete inner_pf;
+                    throw;
+                  }
+                }
               }
               // threads for an inner particle filter with parallel = TRUE
               if (model.contains("number_of_threads"))

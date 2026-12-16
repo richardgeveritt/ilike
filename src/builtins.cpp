@@ -2272,7 +2272,14 @@ static std::vector<Builtin> make_registry()
                    // (dev/algorithms/kalman.md QM-5)
                    optional("estimator", T::String, RecipeValue(std::string("gaussian")),
                             "each observation's density: gaussian (the Gaussian density with the ensemble's mean and covariance) or "
-                            "unbiased_gaussian (its unbiased estimate, which needs more members than the measurement's size plus 3)")};
+                            "unbiased_gaussian (its unbiased estimate, which needs more members than the measurement's size plus 3)"),
+                   // (dev/algorithms/kalman.md QM-4) random_numbers = rqmc, or
+                   // rqmc(scramble = …), which sets rqmc_scramble
+                   optional("random_numbers", T::String, RecipeValue(std::string("independent")),
+                            "the members' random numbers: independent, or rqmc (randomised quasi-Monte Carlo: at each step the members' "
+                            "standard normals from a scrambled Sobol' point set)"),
+                   optional("rqmc_scramble", T::String, RecipeValue(std::string("owen")),
+                            "random_numbers = rqmc(scramble = …): owen (nested uniform scrambling) or shift (a random digital shift)")};
     table.push_back(b);
 
     b.name = "pf";
@@ -2290,6 +2297,13 @@ static std::vector<Builtin> make_registry()
                    // (dev/plan.md 3.22 U9 R3c, C307) set by correlated = crank_nicolson(sd = s)
                    optional("correlated", T::Logical, RecipeValue(false), "MCMC: correlated estimates (correlated = crank_nicolson(sd = s))"),
                    optional("crank_nicolson_sd", T::Real, RecipeValue(), "MCMC: the Crank-Nicolson step on the filter's standard normals").at_least(0.0),
+                   // (dev/algorithms/state-space.md QM-S) random_numbers = rqmc,
+                   // or rqmc(scramble = …), which sets rqmc_scramble
+                   optional("random_numbers", T::String, RecipeValue(std::string("independent")),
+                            "the particles' random numbers: independent, or rqmc (sequential quasi-Monte Carlo: at each step the particles' "
+                            "resampling and moves take the points of a scrambled Sobol' point set)"),
+                   optional("rqmc_scramble", T::String, RecipeValue(std::string("owen")),
+                            "random_numbers = rqmc(scramble = …): owen (nested uniform scrambling) or shift (a random digital shift)"),
                    // (dev/algorithms/conditional-smc.md CS4) set by path = x
                    optional("path", T::String, RecipeValue(), "MCMC: the variable sample_path(x) draws from the filter's current run (the inner state; all generations kept)")};
     table.push_back(b);

@@ -1,4 +1,5 @@
 #include "conjugate_block_proposal_kernel.h"
+#include "conjugate_fit.h"
 
 namespace ilike
 {
@@ -51,19 +52,8 @@ Parameters DirichletBlockProposalKernel::trajectory(RandomNumberGenerator &rng,
   std::string name = stacked_display_name(this->variable);
   if (arma::any(p <= 0.0) || (std::abs(arma::accu(p) - 1.0) > 1e-8))
     Rcpp::stop("gibbs(" + name + "): the current value of " + name + " is not a probability vector with positive elements.");
-  const double h = 0.5;
-  double f0 = this->target_at(particle, current, p);
-  arma::colvec D(K), L(K);
-  for (arma::uword j = 0; j < K; ++j)
-  {
-    L[j] = std::log1p(p[j]*std::expm1(h));
-    arma::colvec q = p;
-    q[j] = q[j]*std::exp(h);
-    q = q/arma::accu(q);
-    D[j] = this->target_at(particle, current, q) - f0;
-  }
-  double S = arma::accu(D)/(h - arma::accu(L));
-  arma::colvec c = (D + S*L)/h;
+  // (the fit shared with SAEM, conjugate_fit.h)
+  arma::colvec c = fit_dirichlet_conditional([&](const arma::colvec &q) { return this->target_at(particle, current, q); }, p);
   arma::colvec alpha = c + 1.0;
   if (!alpha.is_finite() || arma::any(alpha <= 0.0))
     Rcpp::stop("gibbs(" + name + "): the log density of " + name + " given the rest is not that of a Dirichlet distribution.");
@@ -128,28 +118,15 @@ Parameters NormalInverseGammaBlockProposalKernel::trajectory(RandomNumberGenerat
   arma::uword im = this->mean_first ? 0 : 1, iv = this->mean_first ? 1 : 0;
   double mu0 = x0[im], v0 = x0[iv];
   std::string name = stacked_display_name(this->variable);
-  if (!(v0 > 0.0))
-    v0 = 1.0; // (a starting variance outside the support: fit around 1)
-  // five points: (mu0, v0) and around it (the scale of mu: sqrt(v0))
-  double s = std::sqrt(v0);
-  const double mus[5] = {mu0, mu0 + s, mu0 - s, mu0, mu0 + s};
-  const double vs[5] = {v0, v0, v0, v0*std::exp(0.5), v0*std::exp(-0.5)};
-  arma::mat A(5, 5);
-  arma::colvec f(5);
-  for (int k = 0; k < 5; ++k)
-  {
-    arma::colvec x(2);
-    x[im] = mus[k];
-    x[iv] = vs[k];
-    f[k] = this->target_at(particle, current, x);
-    A(k, 0) = std::log(vs[k]);
-    A(k, 1) = 1.0/vs[k];
-    A(k, 2) = mus[k]/vs[k];
-    A(k, 3) = mus[k]*mus[k]/vs[k];
-    A(k, 4) = 1.0;
-  }
+  // (the fit shared with SAEM, conjugate_fit.h; a starting variance outside
+  // the support: fitted around 1)
   arma::colvec coefficients;
-  bool solved = arma::solve(coefficients, A, f);
+  bool solved = fit_normal_invgamma_conditional([&](double a, double b) {
+    arma::colvec x(2);
+    x[im] = a;
+    x[iv] = b;
+    return this->target_at(particle, current, x);
+  }, mu0, v0, coefficients);
   double alpha = coefficients[0], beta = coefficients[1], gamma = coefficients[2], delta = coefficients[3];
   double shape = -alpha - 1.5, scale = -(beta - gamma*gamma/(4.0*delta));
   if (!solved || !(delta < 0.0) || !(shape > 0.0) || !(scale > 0.0) || !std::isfinite(shape) || !std::isfinite(scale))

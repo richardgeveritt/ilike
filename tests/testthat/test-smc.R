@@ -132,14 +132,14 @@ test_that("SMC with MCMC moves runs without writing results", {
 # (C241, dev/plan.md 3.20 S2) data tempering: the data points of a factor
 # written as model statements enter along the sequence, each annealed in
 data_tempering_file = function(sequence, target = "  target = cess(0.9)", move = "metropolis(norm_rw(mu, 0.3))",
-                               likelihood = NULL)
+                               likelihood = NULL, iterations = 5)
 {
   set.seed(3)
   y = round(rnorm(20, 1.5, 1), 3)
   f = tempfile(fileext = ".ilike")
   writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  mu ~ norm(0, 10)",
                if (is.null(likelihood)) "  for (i in 1:20) y[i] ~ norm(mu, 1)" else likelihood, "}",
-               "algorithm smc {", paste0("  move = ", move), "  termination = iterations(5)",
+               "algorithm smc {", paste0("  move = ", move), paste0("  termination = iterations(", iterations, ")"),
                paste0("  sequence = ", sequence), target, "  particles = 1000", "}"), f)
   list(file = f, y = y)
 }
@@ -179,6 +179,59 @@ test_that("minibatch gradients under data tempering: SGLD in SMC", {
   exact = -n/2 * log(2*pi) - 0.5 * log(1 + n * tau^2) - 0.5 * (sum(d$y^2) - tau^2 * sum(d$y)^2 / (1 + n * tau^2))
   expect_lt(abs(z - exact), 0.3)
   moments = smc_weighted_moments_by_target(ilike::load_smc_output("smc_dt_sgld"))
+  expect_equal(unname(moments[nrow(moments), "mean"]), sum(d$y) / (n + 1/tau^2), tolerance = 0.05)
+  expect_equal(unname(moments[nrow(moments), "var"]), 1 / (n + 1/tau^2), tolerance = 0.3)
+})
+
+# (ML1e) minibatch gradients under annealing: the power times the plate's minibatch estimate (before, the annealed
+# factors passed subsample = m over and the gradient was exact). (C895) control variates there: the power times the
+# plate's centred estimate, with the plate's own (unscaled) gradient at the centre
+test_that("minibatch gradients under annealing: m of all the terms is the exact gradient, fewer differ; control variates run", {
+  run = function(move)
+  {
+    d = data_tempering_file("annealing(power, [0, 0.01, 0.1, 1])", target = "", move = move)
+    on.exit(unlink(c(d$file, "smc_annealed_sgld"), recursive = TRUE), add = TRUE)
+    ilike::SMC_with_MCMC(ilike::compile(d$file), results_name = "smc_annealed_sgld", seed = 1, number_of_particles = 50)
+  }
+  exact = run("unadjusted(langevin(mu, 0.01, 1))")
+  expect_equal(run("unadjusted(langevin(mu, 0.01, 1, subsample = 20))"), exact, tolerance = 1e-12)
+  expect_false(isTRUE(all.equal(run("unadjusted(langevin(mu, 0.01, 1, subsample = 5))"), exact)))
+  minibatch = run("unadjusted(langevin(mu, 0.01, 1, subsample = 5))")
+  centred = run("unadjusted(langevin(mu, 0.01, 1, subsample = 5), adapt = control_variate(until = iterations(2)))")
+  expect_true(is.finite(centred))
+  expect_false(isTRUE(all.equal(centred, minibatch)))
+  expect_false(isTRUE(all.equal(run("unadjusted(langevin(mu, 0.01, 1, subsample = 5), adapt = control_variate(centre = start))"),
+                                centred)))
+})
+
+# (C895) SGLD with control variates under annealing. Here each term's gradient is y_i - mu, so the centred estimate
+# is exact whatever the minibatch, and the run should match SGLD with the exact gradient. Moves long enough to reach
+# their target show a wrongly scaled centre: with the power's gradient at the centre scaled again by the power, the
+# log evidence was -28.55 to -28.85 over five seeds (against exact -28.00; -27.95 to -28.13 with the right scaling)
+test_that("control variates under annealing: SGLD-CV in SMC gives the evidence and the posterior", {
+  skip_on_cran()
+  n = 20; tau = 10
+  d = data_tempering_file("annealing(power, [0, 0.001, 0.01, 0.03, 0.1, 0.3, 1])", target = "", iterations = 30,
+                          move = "unadjusted(langevin(mu, 0.04, 1, subsample = 5), adapt = control_variate(centre = start))")
+  on.exit(unlink(c(d$file, "smc_annealed_sgld_cv"), recursive = TRUE), add = TRUE)
+  z = ilike::SMC_with_MCMC(ilike::compile(d$file), results_name = "smc_annealed_sgld_cv", seed = 1)
+  exact = -n/2 * log(2*pi) - 0.5 * log(1 + n * tau^2) - 0.5 * (sum(d$y^2) - tau^2 * sum(d$y)^2 / (1 + n * tau^2))
+  expect_lt(abs(z - exact), 0.3)
+  moments = smc_weighted_moments_by_target(ilike::load_smc_output("smc_annealed_sgld_cv"))
+  expect_equal(unname(moments[nrow(moments), "mean"]), sum(d$y) / (n + 1/tau^2), tolerance = 0.05)
+  expect_equal(unname(moments[nrow(moments), "var"]), 1 / (n + 1/tau^2), tolerance = 0.3)
+})
+
+test_that("minibatch gradients under annealing: SGLD in SMC", {
+  skip_on_cran()
+  n = 20; tau = 10
+  d = data_tempering_file("annealing(power, [0, 0.001, 0.01, 0.03, 0.1, 0.3, 1])", target = "",
+                          move = "unadjusted(langevin(mu, 0.01, 1, subsample = 5))")
+  on.exit(unlink(c(d$file, "smc_annealed_sgld"), recursive = TRUE), add = TRUE)
+  z = ilike::SMC_with_MCMC(ilike::compile(d$file), results_name = "smc_annealed_sgld", seed = 1)
+  exact = -n/2 * log(2*pi) - 0.5 * log(1 + n * tau^2) - 0.5 * (sum(d$y^2) - tau^2 * sum(d$y)^2 / (1 + n * tau^2))
+  expect_lt(abs(z - exact), 0.3)
+  moments = smc_weighted_moments_by_target(ilike::load_smc_output("smc_annealed_sgld"))
   expect_equal(unname(moments[nrow(moments), "mean"]), sum(d$y) / (n + 1/tau^2), tolerance = 0.05)
   expect_equal(unname(moments[nrow(moments), "var"]), 1 / (n + 1/tau^2), tolerance = 0.3)
 })

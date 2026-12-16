@@ -12,6 +12,9 @@
 #include "transform.h"
 #include "chunk_parallel.h"
 #include "subsampled_gradient.h"
+#include "custom_distribution_factor.h"
+#include "vector_factor_variables.h"
+#include "likelihood_estimator_output.h"
 
 namespace ilike
 {
@@ -47,8 +50,9 @@ HeldParameterUpdate::HeldParameterUpdate(const HeldParameterUpdate &another)
     standard_error_error(another.standard_error_error),
     transform(another.transform ? another.transform->duplicate() : NULL),
     parallel_population(another.parallel_population), threads(another.threads), stacked_name(another.stacked_name), shapes(another.shapes),
+    transformed_shapes(another.transformed_shapes),
     left_out(another.left_out ? another.left_out->duplicate() : NULL), left_out_change(another.left_out_change),
-    start_prior(another.start_prior)
+    start_prior(another.start_prior), removed_prior(another.removed_prior), mirror(another.mirror)
 {
 }
 
@@ -70,7 +74,8 @@ arma::rowvec HeldParameterUpdate::average() const
     return arma::rowvec();
   const double steps = double(rows - 1);
   const double from = double(this->burnin_steps) + (steps - double(this->burnin_steps))/2.0;
-  arma::rowvec total(this->path_rows[0].n_elem, arma::fill::zeros);
+  // ((C916) on the transformed scale, of its size)
+  arma::rowvec total((this->transform ? this->to_transformed(this->path_rows[0]) : this->path_rows[0]).n_elem, arma::fill::zeros);
   size_t count = 0;
   // ((ML1b) with a transform, the mean on the transformed scale, mapped back)
   for (size_t r = 0; r < rows; ++r)
@@ -118,13 +123,20 @@ void HeldParameterUpdate::set_transform(Transform* transform_in)
 
 Parameters HeldParameterUpdate::as_parameters(const arma::rowvec &theta) const
 {
+  return this->as_parameters_shaped(theta, this->shapes);
+}
+
+Parameters HeldParameterUpdate::as_parameters_shaped(const arma::rowvec &theta,
+                                                     const std::vector<std::pair<arma::uword, arma::uword>> &shapes_in) const
+{
   // (the elements are every element of each variable, the variables in
-  // order, each column by column: the shapes kept at the start)
+  // order, each column by column: the shapes kept at the start, on the
+  // model's scale or (C916) the transformed one)
   Parameters out;
   arma::uword at = 0;
   for (size_t v = 0; v < this->variable_names.size(); ++v)
   {
-    const arma::uword rows = this->shapes[v].first, cols = this->shapes[v].second;
+    const arma::uword rows = shapes_in[v].first, cols = shapes_in[v].second;
     arma::mat value(rows, cols);
     for (arma::uword k = 0; k < rows*cols; ++k)
       value(k) = theta(at + k);
@@ -136,7 +148,12 @@ Parameters HeldParameterUpdate::as_parameters(const arma::rowvec &theta) const
 
 arma::rowvec HeldParameterUpdate::as_row(const Parameters &parameters) const
 {
-  arma::rowvec out(this->elements.size());
+  // ((C916) sized by the values: on a transformed scale a variable may have
+  // fewer elements than on the model's)
+  arma::uword total = 0;
+  for (const std::string &v : this->variable_names)
+    total = total + parameters.find_vector(v)->n_elem;
+  arma::rowvec out(total);
   arma::uword at = 0;
   for (const std::string &v : this->variable_names)
   {
@@ -155,13 +172,19 @@ arma::rowvec HeldParameterUpdate::to_transformed(const arma::rowvec &theta) cons
 
 arma::rowvec HeldParameterUpdate::from_transformed(const arma::rowvec &z) const
 {
-  return this->as_row(this->transform->inverse_transform(this->as_parameters(z)));
+  return this->as_row(this->transform->inverse_transform(this->as_parameters_shaped(z, this->transformed_shapes)));
 }
 
 arma::rowvec HeldParameterUpdate::point_along(const arma::rowvec &from, const arma::rowvec &to, double t) const
 {
   // (ML4) the ratio cap's path: a straight line, on the transformed scale
   // with a transform (so that it stays inside the support)
+  // (C915) with a mirror map, the line in the dual coordinate
+  if (!this->mirror.empty())
+  {
+    const arma::rowvec a = this->to_dual(from);
+    return this->from_dual(a + t*(this->to_dual(to) - a));
+  }
   if (!this->transform)
     return from + t*(to - from);
   const arma::rowvec a = this->to_transformed(from);
@@ -246,6 +269,22 @@ void HeldParameterUpdate::population_derivatives(Particles &generation, Paramete
           mean_hessian(j, k) = mean_hessian(j, k) + weights(i)*h(position[j], position[k]);
     }
   }
+  // (C896) objective = likelihood: the prior's derivatives taken from each
+  // particle's (theta is shared, so the same for every particle: the scores'
+  // spread, and so Louis' second term, is unchanged)
+  if (this->removed_prior)
+  {
+    arma::colvec g;
+    arma::mat h;
+    this->removed_derivatives(schedule_parameters, position, total, hessians, g, h);
+    if (with_gradients)
+    {
+      scores.each_row() -= g.t();
+      mean_score = mean_score - g*arma::accu(weights);
+    }
+    if (hessians)
+      mean_hessian = mean_hessian - h*arma::accu(weights);
+  }
   if (!mean_score.is_finite())
     Rcpp::stop(who + ": the particles' gradient of the log density in " + this->elements[0].variable + " is not finite.");
 }
@@ -312,6 +351,129 @@ void HeldParameterUpdate::set_weighting_index(const Index* weighting)
     this->left_out.reset();
   else
     this->left_out.reset(new VectorIndex(outside));
+}
+
+// (C915) the mirror maps' dual coordinates, element by element (an
+// entropic block: its consecutive elements, log p, and back by normalising)
+arma::rowvec HeldParameterUpdate::to_dual(const arma::rowvec &theta) const
+{
+  arma::rowvec u = theta;
+  for (size_t j = 0; j < this->mirror.size(); ++j)
+  {
+    const Mirror &m = this->mirror[j];
+    const double t = theta(j);
+    if (m.kind == 1)
+      u(j) = (std::isfinite(m.upper) ? 1.0/(m.upper - t) : 0.0) - (std::isfinite(m.lower) ? 1.0/(t - m.lower) : 0.0);
+    else if (m.kind == 2)
+      u(j) = std::log(t);
+  }
+  return u;
+}
+
+arma::rowvec HeldParameterUpdate::from_dual(const arma::rowvec &u) const
+{
+  arma::rowvec theta = u;
+  for (size_t j = 0; j < this->mirror.size(); ++j)
+  {
+    const Mirror &m = this->mirror[j];
+    if (m.kind == 1)
+    {
+      const double v = u(j);
+      const bool low = std::isfinite(m.lower), high = std::isfinite(m.upper);
+      if (low && high)
+      {
+        // 1/(1 - q) - 1/q = w u for t = a + w q: q = 2/((2 - w u) + sqrt((w u)^2 + 4))
+        // (the root in (0, 1), in a form without cancellation)
+        const double w = m.upper - m.lower, x = w*v;
+        theta(j) = m.lower + w*(2.0/((2.0 - x) + std::sqrt(x*x + 4.0)));
+      }
+      else if (low)
+        theta(j) = (v < 0.0) ? m.lower - 1.0/v : arma::datum::nan; // (u = -1/(t - a) < 0)
+      else if (high)
+        theta(j) = (v > 0.0) ? m.upper - 1.0/v : arma::datum::nan; // (u = 1/(b - t) > 0)
+    }
+    else if (m.kind == 2)
+    {
+      size_t last = j;
+      while ((last + 1 < this->mirror.size()) && (this->mirror[last + 1].kind == 2) &&
+             (this->elements[last + 1].variable == this->elements[j].variable))
+        ++last;
+      const arma::rowvec block = u.subvec(j, last);
+      const arma::rowvec e = arma::exp(block - block.max());
+      theta.subvec(j, last) = e/arma::accu(e);
+      j = last;
+    }
+  }
+  return theta;
+}
+
+arma::rowvec HeldParameterUpdate::dual_scale(const arma::rowvec &theta) const
+{
+  arma::rowvec scale(theta.n_elem, arma::fill::ones);
+  for (size_t j = 0; j < this->mirror.size(); ++j)
+  {
+    const Mirror &m = this->mirror[j];
+    const double t = theta(j);
+    if (m.kind == 1)
+      scale(j) = (std::isfinite(m.upper) ? 1.0/((m.upper - t)*(m.upper - t)) : 0.0) +
+                 (std::isfinite(m.lower) ? 1.0/((t - m.lower)*(t - m.lower)) : 0.0);
+    else if (m.kind == 2)
+      scale(j) = 1.0/t;
+  }
+  return scale;
+}
+
+// (C896) objective = likelihood: the held variables' own prior, left out
+void HeldParameterUpdate::set_removed_prior(CustomDistributionFactor* prior_in)
+{
+  this->removed_prior.reset(prior_in);
+}
+
+double HeldParameterUpdate::removed_log_prior(const Parameters &at) const
+{
+  if (!this->removed_prior)
+    return 0.0;
+  return this->removed_prior->distribution_evaluate(at);
+}
+
+// its gradient in theta's elements (and, with hessian, its second
+// derivatives), in the order of the elements
+void HeldParameterUpdate::removed_derivatives(const Parameters &at, const std::vector<arma::uword> &position, arma::uword total,
+                                              bool hessian, arma::colvec &gradient, arma::mat &second) const
+{
+  const arma::uword d = this->elements.size();
+  gradient = arma::colvec(d, arma::fill::zeros);
+  if (hessian)
+    second = arma::mat(d, d, arma::fill::zeros);
+  if (!this->removed_prior)
+    return;
+  std::vector<arma::uword> offsets;
+  arma::colvec stacked(total);
+  arma::uword offset = 0;
+  for (const std::string &v : this->variable_names)
+  {
+    if (!this->removed_prior->gradient_available(v))
+      Rcpp::stop("objective = likelihood: the gradient of the prior of " + v + " is not available, so it cannot be left out of the "
+                 "gradient (write its prior with distributions whose gradients ilike generates).");
+    const arma::mat g = this->removed_prior->distribution_evaluate_gradient(v, at);
+    offsets.push_back(offset);
+    stacked.subvec(offset, offset + g.n_elem - 1) = arma::vectorise(g);
+    offset = offset + g.n_elem;
+  }
+  for (arma::uword j = 0; j < d; ++j)
+    gradient(j) = stacked(position[j]);
+  if (!hessian)
+    return;
+  arma::mat full(total, total);
+  for (size_t a = 0; a < this->variable_names.size(); ++a)
+    for (size_t b = 0; b < this->variable_names.size(); ++b)
+    {
+      const arma::mat block = this->removed_prior->evaluate_second_gradient(this->variable_names[a], this->variable_names[b], at);
+      full.submat(offsets[a], offsets[b], offsets[a] + block.n_rows - 1, offsets[b] + block.n_cols - 1) = block;
+    }
+  for (arma::uword j = 0; j < d; ++j)
+    for (arma::uword k = 0; k < d; ++k)
+      second(j, k) = full(position[j], position[k]);
 }
 
 double HeldParameterUpdate::step_fraction(Particles &generation, Parameters &schedule_parameters, const arma::rowvec &from,
@@ -521,11 +683,16 @@ void HeldParameterUpdate::monte_carlo_error(const std::vector<arma::mat> &deviat
         z[k] = deviations[k](i, j);
       this->information_error(i, j) = std::sqrt(long_run(z)*sum_w2);
     }
-  arma::mat A;
+  // A = J (J^T I J)^-1 J^T (J = I_d without constraints: A = I^-1); dA = -A
+  // dI A as before, since J is fixed
+  arma::mat A, restricted_inverse;
+  const arma::mat J = this->constraint_basis();
   const arma::mat symmetric = 0.5*(this->information_sum + this->information_sum.t());
-  arma::colvec eigenvalues = arma::eig_sym(symmetric);
-  if (!eigenvalues.is_finite() || (eigenvalues.min() <= 0.0) || !arma::inv_sympd(A, symmetric))
+  const arma::mat restricted = J.t()*symmetric*J;
+  arma::colvec eigenvalues = arma::eig_sym(0.5*(restricted + restricted.t()));
+  if (!eigenvalues.is_finite() || (eigenvalues.min() <= 0.0) || !arma::inv_sympd(restricted_inverse, 0.5*(restricted + restricted.t())))
     return;
+  A = J*restricted_inverse*J.t();
   this->standard_error_error = arma::colvec(d);
   for (arma::uword j = 0; j < d; ++j)
   {
@@ -537,6 +704,38 @@ void HeldParameterUpdate::monte_carlo_error(const std::vector<arma::mat> &deviat
     }
     this->standard_error_error(j) = std::sqrt(long_run(z)*sum_w2);
   }
+}
+
+arma::mat HeldParameterUpdate::constraint_basis() const
+{
+  const arma::uword d = this->elements.size();
+  std::vector<arma::colvec> columns;
+  for (arma::uword j = 0; j < d; ++j)
+  {
+    if (this->elements[j].family != ConjugateFamily::dirichlet)
+    {
+      arma::colvec e(d, arma::fill::zeros);
+      e(j) = 1.0;
+      columns.push_back(e);
+      continue;
+    }
+    arma::uword last = j;
+    while ((last + 1 < d) && (this->elements[last + 1].family == ConjugateFamily::dirichlet) &&
+           (this->elements[last + 1].variable == this->elements[j].variable))
+      ++last;
+    for (arma::uword k = j; k < last; ++k)
+    {
+      arma::colvec e(d, arma::fill::zeros);
+      e(k) = 1.0;
+      e(last) = -1.0;
+      columns.push_back(e);
+    }
+    j = last;
+  }
+  arma::mat J(d, columns.size());
+  for (size_t c = 0; c < columns.size(); ++c)
+    J.col(c) = columns[c];
+  return J;
 }
 
 std::vector<std::string> HeldParameterUpdate::labels() const
@@ -578,8 +777,44 @@ void HeldParameterUpdate::start(Parameters &schedule_parameters, const Parameter
   this->shapes.clear();
   for (const std::string &name : this->variable_names)
     this->shapes.emplace_back(schedule_parameters[name].n_rows, schedule_parameters[name].n_cols);
+  // (C915) a mirror map's start: inside the bounds; a probability vector
+  // positive, summing to 1
+  if (!this->mirror.empty())
+  {
+    const arma::rowvec theta = this->current(schedule_parameters);
+    for (size_t j = 0; j < this->mirror.size(); ++j)
+    {
+      const Mirror &m = this->mirror[j];
+      if ((m.kind == 1) && !((theta(j) > m.lower) && (theta(j) < m.upper)))
+        Rcpp::stop("pgd(…, mirror = log_barrier): the starting value of " + this->elements[j].label + " is not inside its bounds (" +
+                   std::to_string(m.lower) + ", " + std::to_string(m.upper) + ").");
+      if ((m.kind == 2) && !(theta(j) > 0.0))
+        Rcpp::stop("pgd(…, mirror = entropic): the starting value of " + this->elements[j].label + " is not above 0.");
+    }
+    for (size_t j = 0; j < this->mirror.size(); ++j)
+      if (this->mirror[j].kind == 2)
+      {
+        size_t last = j;
+        while ((last + 1 < this->mirror.size()) && (this->mirror[last + 1].kind == 2) &&
+               (this->elements[last + 1].variable == this->elements[j].variable))
+          ++last;
+        if (std::abs(arma::accu(theta.subvec(j, last)) - 1.0) > 1e-8)
+          Rcpp::stop("pgd(…, mirror = entropic): the starting value of " + this->elements[j].variable + " does not sum to 1.");
+        j = last;
+      }
+  }
   if (this->transform)
   {
+    // (C916) the shapes on the transformed scale
+    const Parameters transformed = this->transform->transform(this->as_parameters(this->current(schedule_parameters)));
+    this->transformed_shapes.clear();
+    for (const std::string &name : this->variable_names)
+    {
+      const arma::mat* value = transformed.find_vector(name);
+      if (value == NULL)
+        Rcpp::stop("pgd: the transform gives no value for " + name + ".");
+      this->transformed_shapes.emplace_back(value->n_rows, value->n_cols);
+    }
     const arma::rowvec z = this->to_transformed(this->current(schedule_parameters));
     if (!z.is_finite())
       Rcpp::stop("pgd: the starting values are outside the support the transform maps from (e.g. 0 or below for log).");
@@ -606,18 +841,32 @@ void HeldParameterUpdate::update(RandomNumberGenerator &rng, Particles &generati
   this->update_theta(rng, generation, schedule_parameters);
   this->left_out_change = arma::colvec(n, arma::fill::zeros);
   const arma::rowvec after = this->current(schedule_parameters);
-  if (!this->left_out || arma::all(after == before))
+  if (arma::all(after == before))
     return;
-  std::vector<double> kept(n);
+  // (C896) objective = likelihood: the SMC's weights change with theta's
+  // prior too (in its factors, or in the left-out change below); its change
+  // taken off, the same for every particle, changes only the running
+  // estimate of the normalising constant, to that of p(y | theta)
+  if (this->removed_prior)
+  {
+    const double now = this->removed_log_prior(schedule_parameters);
+    this->set_theta(schedule_parameters, before);
+    const double then = this->removed_log_prior(schedule_parameters);
+    this->set_theta(schedule_parameters, after);
+    this->left_out_change.fill(-(now - then));
+  }
+  if (!this->left_out)
+    return;
+  std::vector<double> kept(n), kept_change(n);
   this->for_particles(n, [&](size_t i)
   {
     kept[i] = generation[i]->back().target_evaluated;
-    this->left_out_change(i) = generation[i]->back().evaluate_likelihoods(this->left_out.get());
+    kept_change[i] = generation[i]->back().evaluate_likelihoods(this->left_out.get());
   });
   this->set_theta(schedule_parameters, before);
   this->for_particles(n, [&](size_t i)
   {
-    this->left_out_change(i) = this->left_out_change(i) - generation[i]->back().evaluate_likelihoods(this->left_out.get());
+    this->left_out_change(i) = this->left_out_change(i) + kept_change[i] - generation[i]->back().evaluate_likelihoods(this->left_out.get());
     generation[i]->back().target_evaluated = kept[i];
   });
   this->set_theta(schedule_parameters, after);
@@ -798,7 +1047,7 @@ SAEMUpdate::SAEMUpdate(const std::vector<Element> &elements_in, Index* index_in,
   : HeldParameterUpdate(elements_in, index_in), burnin(burnin_in), decay(decay_in)
 {
   this->burnin_steps = burnin_in;
-  this->averages = arma::mat(2, this->elements.size(), arma::fill::zeros);
+  this->averages.assign(this->elements.size(), arma::colvec());
 }
 
 double SAEMUpdate::gain(size_t k) const
@@ -810,6 +1059,12 @@ double SAEMUpdate::gain(size_t k) const
 
 void SAEMUpdate::check_start(const Element &e, double value) const
 {
+  if (e.family == ConjugateFamily::nig_mean)
+    return;
+  if ((e.family == ConjugateFamily::dirichlet) && !(value > 0.0))
+    Rcpp::stop("saem: the starting value of " + e.label + " is not above 0 (an element of a probability vector).");
+  if ((e.family == ConjugateFamily::nig_variance) && !(value > 0.0))
+    Rcpp::stop("saem: the starting value of " + e.label + " is not above 0 (a variance).");
   if ((e.family != ConjugateFamily::normal) && !conjugate_inside(e.family, value))
     Rcpp::stop("saem: the starting value of " + e.label + " is outside its support (a " +
                std::string(conjugate_family_name(e.family)) + " parameter).");
@@ -820,19 +1075,191 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
 {
   const size_t n = generation.size();
   arma::rowvec proposed = this->current(schedule_parameters);
+  // (C905) the trial evaluations in place, as the gibbs element scans make
+  // them: when every factor of a particle's update can change in place (the
+  // plates of model statements, annealed or not), a trial value of an
+  // element recomputes only the terms that read it, and is then undone (a
+  // block's elements are changed in turn, and changed back after). The
+  // terms are summed in the same tree as a whole evaluation, so the values
+  // are the same. Otherwise the particle's factors are evaluated whole, as
+  // before. The plates' terms are first made valid at the current theta.
+  std::vector<std::vector<LikelihoodEstimatorOutput*>> outputs(n);
+  std::vector<char> in_place(n, 0);
+  this->for_particles(n, [&](size_t i)
+  {
+    Particle &particle = generation[i]->back();
+    VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
+    if ((factor_variables == NULL) || (particle.ensemble_factor_variables != NULL) || this->elements.empty())
+      return;
+    const Element &e = this->elements[0];
+    bool all = true;
+    for (auto f = this->index->begin(); f != this->index->end(); ++f)
+    {
+      LikelihoodEstimatorOutput* output = factor_variables->get_output(*f);
+      if (output == NULL)
+        continue;
+      output->prepare_in_place(particle.parameters);
+      // (whether it can: a change to the element's own value, undone)
+      if (!output->change_in_place(particle.parameters, e.variable, e.row, e.column))
+      {
+        all = false;
+        break;
+      }
+      output->undo_in_place();
+      outputs[i].push_back(output);
+    }
+    in_place[i] = all ? 1 : 0;
+  });
+  std::vector<char> failed(n, 0);
+  // the population's mean log joint over the update's factors, with the
+  // elements `changed` at their trial values (each fit changes the elements
+  // it reads, then puts them back: every element is fitted at the current
+  // theta)
+  auto population_mean = [&](const std::vector<size_t> &changed) {
+    std::vector<double> values(n);
+    this->for_particles(n, [&](size_t i)
+    {
+      Particle &particle = generation[i]->back();
+      if (!in_place[i])
+      {
+        values[i] = particle.evaluate_likelihoods(this->index.get());
+        return;
+      }
+      double value = 0.0;
+      for (LikelihoodEstimatorOutput* output : outputs[i])
+      {
+        for (size_t j : changed)
+        {
+          const Element &e = this->elements[j];
+          if (!output->change_in_place(particle.parameters, e.variable, e.row, e.column))
+            failed[i] = 1;
+          if (changed.size() > 1)
+            output->commit_in_place();
+        }
+        value = value + output->log_likelihood;
+        if (changed.size() == 1)
+          output->undo_in_place();
+      }
+      values[i] = value;
+    });
+    for (size_t i = 0; i < n; ++i)
+      if (failed[i])
+        Rcpp::stop("saem: a factor could not be changed in place for a trial value (please report this).");
+    double total = 0.0;
+    for (size_t i = 0; i < n; ++i)
+      total = total + weights(i)*values[i];
+    // (C896) objective = likelihood: theta's own prior left out (the weights sum to 1)
+    return total - this->removed_log_prior(schedule_parameters);
+  };
+  // (C905) after a block's trial (its elements changed in turn and
+  // committed), the elements back at their values: their terms recomputed
+  auto put_back = [&](const std::vector<size_t> &changed) {
+    if (changed.size() < 2)
+      return;
+    this->for_particles(n, [&](size_t i)
+    {
+      if (!in_place[i])
+        return;
+      Particle &particle = generation[i]->back();
+      for (LikelihoodEstimatorOutput* output : outputs[i])
+        for (size_t j : changed)
+        {
+          const Element &e = this->elements[j];
+          if (!output->change_in_place(particle.parameters, e.variable, e.row, e.column))
+            failed[i] = 1;
+          output->commit_in_place();
+        }
+    });
+    for (size_t i = 0; i < n; ++i)
+      if (failed[i])
+        Rcpp::stop("saem: a factor could not be changed in place for a trial value (please report this).");
+  };
+  // the stochastic-approximation average of an element's (or block's) coefficients
+  auto average = [&](size_t j, const arma::colvec &fitted) {
+    if ((this->step == 0) || (this->averages[j].n_elem != fitted.n_elem))
+      this->averages[j] = fitted;
+    else
+      this->averages[j] = this->averages[j] + gamma*(fitted - this->averages[j]);
+    return this->averages[j];
+  };
   for (size_t j = 0; j < this->elements.size(); ++j)
   {
     const Element &e = this->elements[j];
     arma::mat &x = schedule_parameters[e.variable];
+    if (e.family == ConjugateFamily::dirichlet)
+    {
+      // (ML2b) the block of a probability vector: its elements are consecutive
+      size_t last = j;
+      while ((last + 1 < this->elements.size()) && (this->elements[last + 1].family == ConjugateFamily::dirichlet) &&
+             (this->elements[last + 1].variable == e.variable))
+        ++last;
+      const arma::uword K = last - j + 1;
+      arma::colvec p(K);
+      for (arma::uword k = 0; k < K; ++k)
+        p[k] = x(this->elements[j + k].row, this->elements[j + k].column);
+      if (std::abs(arma::accu(p) - 1.0) > 1e-8)
+        Rcpp::stop("saem: " + e.variable + " does not sum to 1 (a probability vector).");
+      std::vector<size_t> block;
+      for (arma::uword k = 0; k < K; ++k)
+        block.push_back(j + k);
+      auto average_at = [&](const arma::colvec &q) {
+        for (arma::uword k = 0; k < K; ++k)
+          x(this->elements[j + k].row, this->elements[j + k].column) = q[k];
+        double total = population_mean(block);
+        for (arma::uword k = 0; k < K; ++k)
+          x(this->elements[j + k].row, this->elements[j + k].column) = p[k];
+        put_back(block);
+        return total;
+      };
+      arma::colvec c = fit_dirichlet_conditional(average_at, p);
+      if (!c.is_finite())
+        Rcpp::stop("saem: the mean log density of the particles is not finite near " + e.variable + ".");
+      arma::colvec mode;
+      const arma::colvec s = average(j, c);
+      if (!dirichlet_mode(s, mode))
+        Rcpp::stop("saem: the averaged log density of " + e.variable + " has no maximum inside the simplex (fitted as "
+                   "Dirichlet, an exponent not above 0); its maximum is at the boundary (an element 0).");
+      for (arma::uword k = 0; k < K; ++k)
+        proposed(j + k) = mode[k];
+      j = last;
+      continue;
+    }
+    if (e.family == ConjugateFamily::nig_mean)
+    {
+      // (ML2b) the normal-inverse-gamma pair: the mean, then its variance
+      if ((j + 1 >= this->elements.size()) || (this->elements[j + 1].family != ConjugateFamily::nig_variance))
+        Rcpp::stop("saem: the mean of a normal-inverse-gamma pair has no variance after it.");
+      const Element &f = this->elements[j + 1];
+      arma::mat &y = schedule_parameters[f.variable];
+      const double mu0 = x(e.row, e.column), v0 = y(f.row, f.column);
+      auto average_at = [&](double a, double b) {
+        x(e.row, e.column) = a;
+        y(f.row, f.column) = b;
+        double total = population_mean({j, j + 1});
+        x(e.row, e.column) = mu0;
+        y(f.row, f.column) = v0;
+        put_back({j, j + 1});
+        return total;
+      };
+      arma::colvec coefficients;
+      if (!fit_normal_invgamma_conditional(average_at, mu0, v0, coefficients) || !coefficients.is_finite())
+        Rcpp::stop("saem: the mean log density of the particles is not finite near (" + e.label + ", " + f.label + ").");
+      const arma::colvec s = average(j, coefficients);
+      double mu = 0.0, v = 0.0;
+      if (!normal_invgamma_mode(s, mu, v))
+        Rcpp::stop("saem: the averaged log density of (" + e.label + ", " + f.label + ") has no maximum with the variance above 0 "
+                   "(fitted as normal-inverse-gamma, coefficients " + std::to_string(s[0]) + ", " + std::to_string(s[1]) + ", " +
+                   std::to_string(s[2]) + ", " + std::to_string(s[3]) + ").");
+      proposed(j) = mu;
+      proposed(j + 1) = v;
+      ++j;
+      continue;
+    }
     const double old_value = x(e.row, e.column);
     // the population's mean log joint over the update's factors, at theta_j = v
     auto average_at = [&](double v) {
       x(e.row, e.column) = v;
-      std::vector<double> values(n);
-      this->for_particles(n, [&](size_t i) { values[i] = generation[i]->back().evaluate_likelihoods(this->index.get()); });
-      double total = 0.0;
-      for (size_t i = 0; i < n; ++i)
-        total = total + weights(i)*values[i];
+      double total = population_mean({j});
       x(e.row, e.column) = old_value;
       return total;
     };
@@ -857,22 +1284,13 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
         Rcpp::stop("saem: the mean log density of the particles is not finite near " + e.label + ".");
       conjugate_coefficients(e.family, v, f, a, b);
     }
-    // the stochastic-approximation average of the coefficients
-    if (this->step == 0)
-    {
-      this->averages(0, j) = a;
-      this->averages(1, j) = b;
-    }
-    else
-    {
-      this->averages(0, j) = this->averages(0, j) + gamma*(a - this->averages(0, j));
-      this->averages(1, j) = this->averages(1, j) + gamma*(b - this->averages(1, j));
-    }
+    arma::colvec fitted = {a, b};
+    const arma::colvec s = average(j, fitted);
     double mode = 0.0;
-    if (!conjugate_mode(e.family, this->averages(0, j), this->averages(1, j), mode))
+    if (!conjugate_mode(e.family, s[0], s[1], mode))
       Rcpp::stop("saem: the averaged log density of " + e.label + " has no maximum inside its support (fitted as " +
-                 std::string(conjugate_family_name(e.family)) + ", coefficients " + std::to_string(this->averages(0, j)) +
-                 ", " + std::to_string(this->averages(1, j)) + "); its maximum may be at the boundary.");
+                 std::string(conjugate_family_name(e.family)) + ", coefficients " + std::to_string(s[0]) +
+                 ", " + std::to_string(s[1]) + "); its maximum may be at the boundary.");
     proposed(j) = mode;
   }
   return proposed;
@@ -936,6 +1354,15 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
     for (size_t i = 0; i < n; ++i)
       for (arma::uword j = 0; j < d; ++j)
         score(j) = score(j) + weights(i)*scores(i, j);
+    // (C896) objective = likelihood: theta's prior's gradient left out
+    if (this->removed_prior)
+    {
+      arma::colvec g;
+      arma::mat unused;
+      this->removed_derivatives(schedule_parameters, position, total, false, g, unused);
+      scores.each_row() -= g.t();
+      score = score - g;
+    }
     if (!score.is_finite())
       Rcpp::stop("pgd: the particles' minibatch gradient of the log density is not finite.");
   }
@@ -948,7 +1375,7 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
   if (this->transform)
   {
     z = this->to_transformed(this->current(schedule_parameters));
-    const Parameters at = this->as_parameters(z);
+    const Parameters at = this->as_parameters_shaped(z, this->transformed_shapes);
     const bool single = (this->variable_names.size() == 1);
     auto shaped = [&](const arma::colvec &v) {
       return single ? arma::mat(arma::reshape(arma::mat(v), this->shapes[0].first, this->shapes[0].second)) : arma::mat(v);
@@ -969,6 +1396,35 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
       hessian = hessian - jacobian_part;
     }
   }
+  // (C915) with a mirror map: the step on the dual coordinate u = grad h(theta).
+  // precondition = none: du = gamma score (the paper's update; for a
+  // probability vector, the exponentiated gradient). fisher: du = h''(theta)
+  // s, s the Fisher step (restricted, for a probability vector, to the
+  // directions keeping its sum: J (J^T Ibar J)^-1 J^T score), so that to
+  // first order theta moves by s, the map keeping it inside
+  if (!this->mirror.empty())
+  {
+    const arma::rowvec theta = this->current(schedule_parameters);
+    arma::colvec du;
+    if (this->fisher)
+    {
+      const arma::mat J = this->constraint_basis();
+      const arma::mat restricted = J.t()*hessian*J;
+      double largest = restricted.is_finite() ? arma::abs(restricted).max() : 1.0;
+      LocalMetric reduced = LocalMetric::from_hessian(restricted, 1e-8*std::max(largest, 1e-300));
+      if (!reduced.valid)
+        Rcpp::stop("pgd(…, precondition = fisher): the particles' mean second derivatives in the parameters are not finite.");
+      const arma::colvec s = gamma*(J*reduced.sigma_times(arma::colvec(J.t()*score)));
+      du = s % arma::colvec(this->dual_scale(theta).t());
+    }
+    else
+      du = gamma*score;
+    const arma::rowvec proposed = this->from_dual(this->to_dual(theta) + du.t());
+    if (!proposed.is_finite())
+      Rcpp::stop("pgd(…, mirror = log_barrier): the step leaves the domain of the map (a bound only on one side: the step in u "
+                 "passed 0); a smaller rate is needed.");
+    return proposed;
+  }
   arma::colvec step;
   LocalMetric metric;
   if (this->fisher)
@@ -986,8 +1442,10 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
   if (this->noise)
   {
     // (IPLA) sqrt(2 a_k / N) M^(1/2) xi
-    arma::colvec z(d);
-    for (arma::uword j = 0; j < d; ++j)
+    // ((C916) one draw per coordinate of the step: on a transformed scale
+    // there may be fewer than theta's elements)
+    arma::colvec z(step.n_elem);
+    for (arma::uword j = 0; j < step.n_elem; ++j)
       z(j) = rnorm(rng);
     double scale = std::sqrt(2.0*gamma/double(n));
     step = step + scale*(this->fisher ? metric.root_times(z) : z);

@@ -533,7 +533,8 @@ arma::mat VectorFactorVariables::direct_get_control_variate_gradient_of_log(cons
   return result;
 }
 
-// (C533) each subsampling factor's full gradient at the centre
+// (C533) each subsampling factor's full gradient at the centre (C895: as
+// the factor gives it for its centred estimate; an annealed one's unscaled)
 std::map<size_t, arma::mat> VectorFactorVariables::subsampled_gradients_at(const Index* index,
                                                                            const std::string &variable,
                                                                            size_t m,
@@ -544,7 +545,7 @@ std::map<size_t, arma::mat> VectorFactorVariables::subsampled_gradients_at(const
   {
     LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
     if ((output != NULL) && output->subsamples(m))
-      full[*i] = output->get_gradient_of_log(variable, centre);
+      full[*i] = output->get_control_variate_centre_gradient(variable, centre);
   }
   return full;
 }

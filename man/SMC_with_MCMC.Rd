@@ -33,7 +33,9 @@ SMC_with_MCMC(
   estimator = "product",
   weighting = NULL,
   proposal = NULL,
-  record_schedule = FALSE
+  record_schedule = FALSE,
+  rounds = 1,
+  round_growth = 2
 )
 }
 \arguments{
@@ -84,6 +86,10 @@ SMC_with_MCMC(
 \item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+
+\item{rounds}{(optional) The number of rounds (Syed et al., arXiv:2408.12057): round 1 is the section as written; each later round is SMC on a fixed schedule, with round_growth times as many steps as the previous round, the schedule's points placed so that each step loses the same share of the effective sample size (equal steps of the estimated barrier), as measured by the previous round's conditional effective sample sizes. The moves of each round from the second are tuned on the previous round's particles, so that each round's estimate of the evidence is unbiased. The value is the last round's estimate, with the attributes "rounds" (each round's number of steps, log evidence and barrier), "schedules" (each round's schedule) and "log_evidence_adaptive" (round 1's estimate). Needs one annealing(…) or parameter(…) sequence; not available with moves that adapt within each step (adapt = …), the esjd or score_fit tuning, subspaces, transformations, waste-free SMC or fixed_parameter_list. With results_name, the last round is written to the results directory and the earlier ones to its subfolders round_1, round_2, …. Default 1: one run. Also settable in an algorithm section (rounds = 4).}
+
+\item{round_growth}{(optional) With rounds: the factor by which each round's number of steps exceeds the previous round's (rounded up). Default 2. Also settable in an algorithm section.}
 
 \item{unbiased}{(optional) With sequence = nested_sampling(...): run the adaptive nested sampler, then nested sampling on its levels (fixed), whose estimate of the evidence is unbiased (Salomone et al.); the adaptive run's estimate is the attribute "log_evidence_adaptive". Default FALSE.}
 

@@ -175,6 +175,7 @@ void SMC::make_copy(const SMC &another)
   this->write_factor_output = another.write_factor_output;
   this->stored_variables = another.stored_variables;
   this->crank_nicolson_sd = another.crank_nicolson_sd;
+  this->random_numbers = another.random_numbers;
   this->outputs_written = another.outputs_written;
   this->compact_stored_output = another.compact_stored_output;
   this->written_while_following = another.written_while_following;
@@ -1215,10 +1216,10 @@ void SMC::simulate_proposal(SMCOutput* current_state,
 
 void SMC::resample(SMCOutput* current_state)
 {
-  if (this->crank_nicolson_sd > 0.0)
+  if (this->sorted_resampling())
   {
     if (this->resampling_scheme_given)
-      Rcpp::stop("correlated = crank_nicolson(…): its resampling is systematic on sorted particles, so resampling_scheme cannot be chosen.");
+      Rcpp::stop(this->sorted_resampling_name() + ": its resampling is at every step, on sorted particles, so resampling_scheme cannot be chosen.");
     this->correlated_resample(current_state);
     return;
   }

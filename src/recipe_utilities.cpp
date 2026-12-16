@@ -1,6 +1,7 @@
 #include "chunk_parallel.h"
 #include <thread>
 #include "recipe_internal.h"
+#include "rqmc_points.h"
 
 // Start-of-run notes (dev/plan.md 3.11): each printed once per run, as a
 // message (suppressMessages() hides them) — inner algorithms repeated them
@@ -255,7 +256,7 @@ RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue
                             size_t(a.integer("grain_size")), below, multiply, maximum,
                             a.logical("correlated"), size_t(a.integer("refresh")),
                             a.given("crank_nicolson_sd") ? a.real("crank_nicolson_sd") : 0.0,
-                            a.string("estimator")});
+                            a.string("estimator"), a.string("random_numbers"), a.string("rqmc_scramble")});
 }
 
 // (dev/algorithms/kalman.md QM-5) an ensemble Kalman filter's estimator
@@ -267,6 +268,22 @@ bool enkf_unbiased_density(const std::string &name)
   if (name == "unbiased_gaussian")
     return true;
   Rcpp::stop("The ensemble Kalman filter's estimator is gaussian (the default) or unbiased_gaussian, not '" + name + "'.");
+}
+
+// (dev/algorithms/kalman.md QM-4) an ensemble Kalman filter's random
+// numbers (enkf(…, random_numbers = …), EnKF()'s random_numbers): 0 for
+// independent ones, else the scrambling of the quasi-random points
+int enkf_random_numbers(const std::string &name, const std::string &scramble, const std::string &who)
+{
+  if (name == "independent")
+    return 0;
+  if (name != "rqmc")
+    Rcpp::stop(who + "'s random_numbers is independent (the default) or rqmc, not '" + name + "'.");
+  if (scramble == "owen")
+    return RQMCPoints::owen;
+  if (scramble == "shift")
+    return RQMCPoints::shift;
+  Rcpp::stop("rqmc(scramble = …) is owen (the default) or shift, not '" + scramble + "'.");
 }
 
 // integrate u with smc(particles = N, …) (dev/plan.md 3.21, (c1))
@@ -336,7 +353,8 @@ RecipeValue get_pf_info(const RecipeValue &model_parameters, const RecipeValue &
   return RecipeValue::list({size_t(a.integer("particles")), int(a.integer("iterations_to_store")),
                             a.logical("parallel"), size_t(a.integer("grain_size")),
                             below, multiply, maximum, a.logical("correlated"),
-                            a.given("crank_nicolson_sd") ? a.real("crank_nicolson_sd") : 0.0});
+                            a.given("crank_nicolson_sd") ? a.real("crank_nicolson_sd") : 0.0,
+                            a.string("random_numbers"), a.string("rqmc_scramble")});
 }
 
 std::vector<size_t> get_enk_likelihood_indices(const RecipeValue &model,

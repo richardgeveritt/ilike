@@ -44,18 +44,23 @@
 #' \code{objective} (NA: the marginal likelihood is not computed). After the steps, theta is held at the average for
 #' \code{information = L} more generations (default 10): from them, Louis' identity estimates the observed information
 #' I, and the list has \code{hessian} (-I, labelled by theta's elements), \code{standard_errors} (the square roots of the
-#' diagonal of I's inverse; NA with a warning if I is not positive definite) and \code{information_generations}; with
+#' diagonal of I's inverse; NA with a warning if I is not positive definite; for a probability vector, the inverse of I
+#' restricted to the directions that keep its sum at 1) and \code{information_generations}; with
 #' \code{information = 0}, \code{hessian} and \code{standard_errors} are NULL. With \code{information = averaged}
 #' no generations are held: Louis' two terms are averaged through the steps (saem with its gains, pgd over the steps of
 #' the average), and \code{information_averaged} is TRUE. \code{information_mc_error} and
 #' \code{standard_errors_mc_error} are the Monte Carlo standard deviations of I's elements and of the standard errors
 #' (from the spread of the generations' or steps' estimates, with batch means for correlated steps). With \code{stop = converged(score = z,
 #' window = m)} the steps end once the particles' mean score, averaged over the last m steps, is within z of its
-#' standard error of 0 (\code{stopped_by_score} is then TRUE).
+#' standard error of 0 (\code{stopped_by_score} is then TRUE). With \code{objective = likelihood} (in saem or pgd) the
+#' prior of theta is left out of the steps, the information and the score: the result is the maximum likelihood
+#' estimate, its standard errors and \code{hessian} the likelihood's (the default, \code{objective = posterior}, gives the
+#' posterior mode).
 #' With \code{move t = pgd(theta, iterations = K, ...)} the same, from gradient steps (\code{method} "pgd"; no burn-in).
 #' With \code{pgd(..., weights = ratio)} or \code{saem(..., weights = ratio)} the particles are reweighted when theta changes (each step shortened to keep
 #' the conditional effective sample size), and \code{path} also has \code{log_evidence}: the running estimate of
-#' log p(y | theta) + log p(theta) at each step's theta (the first particles are drawn with theta at its start), and
+#' log p(y | theta) + log p(theta) at each step's theta (log p(y | theta) with \code{objective = likelihood}; the first
+#' particles are drawn with theta at its start), and
 #' \code{objective} is its value at the last step (reliable with an annealed section: without one, the first step is
 #' a single importance step and the estimate can be far too low); with \code{sequence = annealing(power, ...)} in the section, the power at each step is beside it, and a warning
 #' is given if the steps ended before the power reached 1 (for saem, also if it reached 1 after the burn-in); the
@@ -438,7 +443,13 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
     information = as.matrix(info$information)
     dimnames(information) = list(labels, labels)
     hessian = -information
-    inverse = tryCatch(if (all(eigen(information, symmetric = TRUE, only.values = TRUE)$values > 0)) solve(information) else NULL,
+    # (ML2b) a probability vector moves only in the directions summing to 0:
+    # the covariance is J (J' I J)^-1 J', J a basis of the directions theta
+    # can move in (the identity without such a vector)
+    J = if (is.null(info$constraint_basis)) diag(nrow(information)) else as.matrix(info$constraint_basis)
+    restricted = t(J) %*% information %*% J
+    restricted = (restricted + t(restricted))/2
+    inverse = tryCatch(if (all(eigen(restricted, symmetric = TRUE, only.values = TRUE)$values > 0)) J %*% solve(restricted) %*% t(J) else NULL,
                        error = function(e) NULL)
     if (is.null(inverse))
     {

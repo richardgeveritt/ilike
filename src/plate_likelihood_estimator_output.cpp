@@ -1077,11 +1077,18 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
   if (found != elements.end())
     recompute(found->second);
   recompute(p->whole_readers[v]);
+  // (C905) the partial sums: along each changed term's path, or, when more
+  // than a quarter of the terms changed, rebuilt whole (as plate_evaluate
+  // does; the nodes are the same function of the leaves either way)
+  const bool rebuild = (4*this->undo.size() > n);
   for (const auto &changed : this->undo)
   {
     this->marked[changed.first] = 0;
-    this->update_tree(changed.first);
+    if (!rebuild)
+      this->update_tree(changed.first);
   }
+  if (rebuild)
+    this->build_tree();
   if (p->check)
   {
     for (size_t t = 0; t < limit; ++t)
@@ -1113,8 +1120,12 @@ void PlateLikelihoodEstimatorOutput::undo_in_place()
   }
   for (auto i = this->undo.rbegin(); i != this->undo.rend(); ++i)
     this->tree[this->leaves + i->first] = i->second;
-  for (const auto &changed : this->undo)
-    this->update_tree(changed.first);
+  // (C905) as in change_in_place: rebuilt when more than a quarter changed
+  if (4*this->undo.size() > this->plate->number_of_terms())
+    this->build_tree();
+  else
+    for (const auto &changed : this->undo)
+      this->update_tree(changed.first);
   this->log_likelihood = this->undo_log_likelihood;
   this->log_likelihood_smcfixed_part = this->undo_smcfixed_part;
   this->undo.clear();

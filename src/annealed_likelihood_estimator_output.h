@@ -63,7 +63,28 @@ public:
                                               const Parameters &x);
   arma::mat subsample_get_gradient_of_log(const std::string &variable,
                                           const Parameters &x);
-  
+  // (ML1e) a minibatch estimate (subsample = m): the power times the wrapped
+  // factor's own (a likelihood plate's from m of its terms; otherwise exact);
+  // zero at power 0, with no draws. Before, the default here gave the exact
+  // gradient, so under annealing subsample = m had no effect.
+  arma::mat get_subsampled_gradient_of_log(const std::string &variable,
+                                           const Parameters &x,
+                                           size_t m,
+                                           RandomNumberGenerator &rng);
+  // (C895) control variates: the centre's full gradient is the wrapped
+  // factor's, unscaled, and the centred estimate is the power at x times the
+  // wrapped factor's centred estimate, unbiased for power(x) x its gradient
+  // whatever the power at the centre (zero at power 0, with no draws)
+  bool subsamples(size_t m) const { return (this->estimator_output != NULL) && this->estimator_output->subsamples(m); }
+  arma::mat get_control_variate_gradient_of_log(const std::string &variable,
+                                                const Parameters &x,
+                                                size_t m,
+                                                RandomNumberGenerator &rng,
+                                                const Parameters &centre,
+                                                const arma::mat &full_at_centre);
+  arma::mat get_control_variate_centre_gradient(const std::string &variable,
+                                                const Parameters &centre);
+
   void close_ofstreams();
 
   // passed on to the annealed output (dev/plan.md I4b)

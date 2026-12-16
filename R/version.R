@@ -63,6 +63,19 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
            lines = gsub(paste0("(gradient[[:space:]]*=[[:space:]]*", f, "\\([^)]*?),[[:space:]]*factors[[:space:]]*=[[:space:]]*all"), "\\1", lines, perl = TRUE)
          }
          lines
+       }),
+  # 0.0.123.0 (owner, 2026-12-16, ML1e): under annealing, subsample = m
+  # gives minibatch gradients (before, the annealed factors passed it over and
+  # the gradient was exact), and adapt = control_variate(...) is refused
+  # (accepted since 0.0.126.0, C895: files written for 0.0.123.0 to 0.0.125.0
+  # with it failed, so no step is needed; older ones lose it here with subsample)
+  list(at = "0.0.123.0", note = "subsample = m in a section with annealing gives minibatch gradients; before, it had no effect there",
+       up = function(lines) ilike_drop_annealed_subsampling(lines),
+       down = function(lines) {
+         if (!identical(ilike_drop_annealed_subsampling(lines), lines))
+           stop("subsample = m in a section with annealing has no earlier form: before 0.0.123.0 it had no effect there ",
+                "(remove it to convert the file).", call. = FALSE)
+         lines
        })
 )
 
@@ -77,35 +90,7 @@ ilike_add_missing_argument = function(lines, builtin, argument, value, after = N
   text = paste(lines, collapse = "\n")
   chars = strsplit(text, "")[[1]]
   n = length(chars)
-  # which characters are code (not in a // comment, /* */ comment or string)
-  code = rep(TRUE, n)
-  i = 1
-  while (i <= n)
-  {
-    if ((chars[i] == "/") && (i < n) && (chars[i + 1] == "/"))
-    {
-      j = i
-      while ((j <= n) && (chars[j] != "\n")) j = j + 1
-      code[i:(j - 1)] = FALSE
-      i = j
-    }
-    else if ((chars[i] == "/") && (i < n) && (chars[i + 1] == "*"))
-    {
-      j = i + 2
-      while ((j < n) && !((chars[j] == "*") && (chars[j + 1] == "/"))) j = j + 1
-      code[i:min(n, j + 1)] = FALSE
-      i = j + 2
-    }
-    else if (chars[i] == "\"")
-    {
-      j = i + 1
-      while ((j <= n) && (chars[j] != "\"")) j = j + if (chars[j] == "\\") 2 else 1
-      code[i:min(n, j)] = FALSE
-      i = j + 1
-    }
-    else
-      i = i + 1
-  }
+  code = ilike_code_characters(chars)
   starts = gregexpr(paste0("(?<![A-Za-z0-9_.])", builtin, "[[:space:]]*\\("), text, perl = TRUE)[[1]]
   if (starts[1] == -1)
     return(lines)
@@ -138,6 +123,143 @@ ilike_add_missing_argument = function(lines, builtin, argument, value, after = N
   }
   # (the number of lines is unchanged; strsplit drops trailing empty ones)
   out = strsplit(paste(chars, collapse = ""), "\n", fixed = TRUE)[[1]]
+  c(out, rep("", length(lines) - length(out)))
+}
+
+# which characters are code (not in a // comment, /* */ comment or string)
+ilike_code_characters = function(chars)
+{
+  n = length(chars)
+  code = rep(TRUE, n)
+  i = 1
+  while (i <= n)
+  {
+    if ((chars[i] == "/") && (i < n) && (chars[i + 1] == "/"))
+    {
+      j = i
+      while ((j <= n) && (chars[j] != "\n")) j = j + 1
+      code[i:(j - 1)] = FALSE
+      i = j
+    }
+    else if ((chars[i] == "/") && (i < n) && (chars[i + 1] == "*"))
+    {
+      j = i + 2
+      while ((j < n) && !((chars[j] == "*") && (chars[j + 1] == "/"))) j = j + 1
+      code[i:min(n, j + 1)] = FALSE
+      i = j + 2
+    }
+    else if (chars[i] == "\"")
+    {
+      j = i + 1
+      while ((j <= n) && (chars[j] != "\"")) j = j + if (chars[j] == "\\") 2 else 1
+      code[i:min(n, j)] = FALSE
+      i = j + 1
+    }
+    else
+      i = i + 1
+  }
+  code
+}
+
+# (ML1e) In every algorithm section that anneals (has annealing(...)), the
+# arguments subsample = m and the adaptors control_variate(...) are removed,
+# with their commas (and adapt = when control_variate(...) is its value).
+# Comments and strings are skipped; the number of lines is unchanged.
+ilike_drop_annealed_subsampling = function(lines)
+{
+  text = paste(lines, collapse = "\n")
+  chars = strsplit(text, "")[[1]]
+  n = length(chars)
+  if (n == 0)
+    return(lines)
+  code = ilike_code_characters(chars)
+  # the code alone (other characters as spaces), for the regular expressions
+  plain = paste(ifelse(code, chars, ifelse(chars == "\n", "\n", " ")), collapse = "")
+  # the position of the bracket closing the one at `open`, NA if none
+  closing = function(open)
+  {
+    depth = 0
+    for (j in open:n)
+    {
+      if (!code[j]) next
+      if (chars[j] %in% c("(", "[", "{")) depth = depth + 1
+      if (chars[j] %in% c(")", "]", "}")) { depth = depth - 1; if (depth == 0) return(j) }
+    }
+    NA
+  }
+  # the end of an argument's value starting at `from`: the last character
+  # before a comma or closing bracket at its own depth
+  value_end = function(from)
+  {
+    depth = 0
+    for (j in from:n)
+    {
+      if (!code[j]) next
+      if (chars[j] %in% c("(", "[", "{")) depth = depth + 1
+      if (chars[j] %in% c(")", "]", "}")) { if (depth == 0) return(j - 1); depth = depth - 1 }
+      if ((chars[j] == ",") && (depth == 0)) return(j - 1)
+    }
+    n
+  }
+  # an item [a, b] of an argument list removed with one of its commas
+  with_comma = function(a, b)
+  {
+    k = a - 1
+    while ((k >= 1) && grepl("[[:space:]]", chars[k])) k = k - 1
+    if ((k >= 1) && (chars[k] == ","))
+      return(c(k, b))
+    k = b + 1
+    while ((k <= n) && grepl("[[:space:]]", chars[k])) k = k + 1
+    if ((k <= n) && (chars[k] == ","))
+    {
+      k = k + 1
+      while ((k <= n) && (chars[k] == " ")) k = k + 1
+      return(c(a, k - 1))
+    }
+    c(a, b)
+  }
+  removals = list()
+  sections = gregexpr("(?<![A-Za-z0-9_.])algorithm[[:space:]]+[A-Za-z_][A-Za-z0-9_.]*[[:space:]]*\\{", plain, perl = TRUE)[[1]]
+  if (sections[1] == -1)
+    return(lines)
+  for (k in seq_along(sections))
+  {
+    open = sections[k] + attr(sections, "match.length")[k] - 1
+    close = closing(open)
+    if (is.na(close))
+      next
+    body = substr(plain, open, close)
+    if (!grepl("(?<![A-Za-z0-9_.])annealing[[:space:]]*\\(", body, perl = TRUE))
+      next
+    hits = gregexpr("(?<![A-Za-z0-9_.])subsample[[:space:]]*=", body, perl = TRUE)[[1]]
+    if (hits[1] != -1)
+      for (h in seq_along(hits))
+      {
+        a = open + hits[h] - 1
+        removals[[length(removals) + 1]] = with_comma(a, value_end(a + attr(hits, "match.length")[h]))
+      }
+    hits = gregexpr("(?<![A-Za-z0-9_.])control_variate[[:space:]]*\\(", body, perl = TRUE)[[1]]
+    if (hits[1] != -1)
+      for (h in seq_along(hits))
+      {
+        a = open + hits[h] - 1
+        b = closing(a + attr(hits, "match.length")[h] - 1)
+        if (is.na(b))
+          next
+        before = substr(plain, max(1, a - 40), a - 1)
+        adapt = regexpr("adapt[[:space:]]*=[[:space:]]*$", before)
+        if (adapt != -1)
+          a = a - (nchar(before) - adapt + 1)
+        removals[[length(removals) + 1]] = with_comma(a, b)
+      }
+  }
+  if (length(removals) == 0)
+    return(lines)
+  keep = rep(TRUE, n)
+  for (r in removals)
+    keep[r[1]:r[2]] = FALSE
+  keep[chars == "\n"] = TRUE
+  out = strsplit(paste(chars[keep], collapse = ""), "\n", fixed = TRUE)[[1]]
   c(out, rep("", length(lines) - length(out)))
 }
 

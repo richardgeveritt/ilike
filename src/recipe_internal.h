@@ -314,5 +314,7 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data, con
 // (NS-E) the estimator names shared by SMC and EnKI, as EnKI's estimator types
 size_t enk_estimator_type_from_name(const std::string &name, const std::string &who);
 bool enkf_unbiased_density(const std::string &name); // (dev/algorithms/kalman.md QM-5)
+int enkf_random_numbers(const std::string &name, const std::string &scramble,
+                        const std::string &who = "The ensemble Kalman filter"); // (dev/algorithms/kalman.md QM-4)
 
 #endif

@@ -664,6 +664,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_pareto_k_hat
+double do_pareto_k_hat(const arma::colvec& log_weights);
+RcppExport SEXP _ilike_do_pareto_k_hat(SEXP log_weightsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::colvec& >::type log_weights(log_weightsSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_pareto_k_hat(log_weights));
+    return rcpp_result_gen;
+END_RCPP
+}
 // path_tree_check
 Rcpp::List path_tree_check(const arma::mat& nodes, const arma::rowvec& root, const arma::mat& V, size_t neighbours, const arma::mat& queries);
 RcppExport SEXP _ilike_path_tree_check(SEXP nodesSEXP, SEXP rootSEXP, SEXP VSEXP, SEXP neighboursSEXP, SEXP queriesSEXP) {
@@ -847,6 +858,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_inla_points", (DL_FUNC) &_ilike_do_inla_points, 16},
     {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
     {"_ilike_covariance_tools_check", (DL_FUNC) &_ilike_covariance_tools_check, 3},
+    {"_ilike_do_pareto_k_hat", (DL_FUNC) &_ilike_do_pareto_k_hat, 1},
     {"_ilike_path_tree_check", (DL_FUNC) &_ilike_path_tree_check, 5},
     {"_ilike_recipe_json", (DL_FUNC) &_ilike_recipe_json, 1},
     {"_ilike_builtin_registry_table", (DL_FUNC) &_ilike_builtin_registry_table, 0},

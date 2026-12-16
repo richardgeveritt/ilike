@@ -304,6 +304,36 @@ arma::mat AnnealedLikelihoodEstimatorOutput::get_gradient_of_log(const std::stri
   return gradient;
 }
 
+arma::mat AnnealedLikelihoodEstimatorOutput::get_subsampled_gradient_of_log(const std::string &variable,
+                                                                            const Parameters &x,
+                                                                            size_t m,
+                                                                            RandomNumberGenerator &rng)
+{
+  const double current_power = this->power(x);
+  if (current_power == 0.0)
+    return zero_gradient(variable, x);
+  return current_power*this->estimator_output->get_subsampled_gradient_of_log(variable, x, m, rng);
+}
+
+arma::mat AnnealedLikelihoodEstimatorOutput::get_control_variate_gradient_of_log(const std::string &variable,
+                                                                                 const Parameters &x,
+                                                                                 size_t m,
+                                                                                 RandomNumberGenerator &rng,
+                                                                                 const Parameters &centre,
+                                                                                 const arma::mat &full_at_centre)
+{
+  const double current_power = this->power(x);
+  if (current_power == 0.0)
+    return zero_gradient(variable, x);
+  return current_power*this->estimator_output->get_control_variate_gradient_of_log(variable, x, m, rng, centre, full_at_centre);
+}
+
+arma::mat AnnealedLikelihoodEstimatorOutput::get_control_variate_centre_gradient(const std::string &variable,
+                                                                                 const Parameters &centre)
+{
+  return this->estimator_output->get_control_variate_centre_gradient(variable, centre);
+}
+
 // several variables (C204): the wrapped factor's gradients, times the power
 // (C222) the inner output's value and gradients in one pass, times the power
 // (as evaluate and get_gradients_of_log: a zero power gives zero)

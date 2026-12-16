@@ -16,6 +16,7 @@ namespace ilike
 class Index;
 class Particles;
 class Transform;
+class CustomDistributionFactor;
 
 // (ML, dev/algorithms/optimisation.md) marginal maximum likelihood in
 // latent-variable models: parameters theta held by an SMC with MCMC moves,
@@ -83,6 +84,27 @@ public:
   // (ML4b) log p(theta_0) (NaN: not known, or the first particles were not
   // drawn at theta_0), the running estimate's constant
   void set_start_log_prior(double value) { this->start_prior = value; }
+  // (C896) objective = likelihood: the held variables' own prior (a function
+  // of theta alone, generated from their statements; shared by the copies),
+  // subtracted from the joint: from SAEM's fitted mean log joint, from each
+  // particle's score and Hessian (so pgd's step, Louis' information and the
+  // stopping test are the likelihood's), and, with ratio weights, from the
+  // weights' change with theta (so the path's log evidence is log p(y | theta))
+  void set_removed_prior(CustomDistributionFactor* prior_in);
+  bool removes_prior() const { return this->removed_prior != NULL; }
+  // (C915) pgd(…, mirror = …): the step taken on the dual coordinate u =
+  // grad h(theta) of a mirror map h, per element: a log barrier on the
+  // element's bounds, h(t) = -log(t - a) - log(b - t) (either bound may be
+  // infinite), or, for a probability vector, the entropic map (u = log p,
+  // theta = exp(u) normalised). theta' = (grad h)^-1(u + du).
+  struct Mirror
+  {
+    int kind = 0; // 0: none, 1: log barrier, 2: entropic
+    double lower = -arma::datum::inf;
+    double upper = arma::datum::inf;
+  };
+  void set_mirror(const std::vector<Mirror> &mirror_in) { this->mirror = mirror_in; }
+  bool has_mirror() const { return !this->mirror.empty(); }
   double start_log_prior() const { return this->start_prior; }
   const std::vector<double>& schedule_points() const { return this->schedule_values; }
   virtual ~HeldParameterUpdate();
@@ -114,6 +136,12 @@ public:
   size_t information_count() const { return this->information_estimates; }
   // why there is no estimate (e.g. a factor without second derivatives in theta)
   const std::string& information_problem() const { return this->information_message; }
+  // (ML2b) a basis of the directions theta can move in, d x r: the identity,
+  // except for a probability vector (SAEM's Dirichlet block), whose K
+  // elements move in the K - 1 directions summing to 0 (columns e_k - e_K).
+  // The covariance of the estimate is J (J^T I J)^-1 J^T: I's restriction to
+  // those directions, inverted
+  arma::mat constraint_basis() const;
 
   // the path: one row per state of theta (the start, then after each step)
   const std::vector<arma::rowvec>& path() const { return this->path_rows; }
@@ -201,7 +229,11 @@ protected:
   std::unique_ptr<Transform> transform;
   std::string stacked_name;
   std::vector<std::pair<arma::uword, arma::uword>> shapes;
+  // (C916) the variables' shapes on the transformed scale, which may differ
+  // from the model's (a simplex of K elements has K - 1 coordinates)
+  std::vector<std::pair<arma::uword, arma::uword>> transformed_shapes;
   Parameters as_parameters(const arma::rowvec &theta) const;
+  Parameters as_parameters_shaped(const arma::rowvec &theta, const std::vector<std::pair<arma::uword, arma::uword>> &shapes_in) const;
   arma::rowvec as_row(const Parameters &parameters) const;
   arma::rowvec to_transformed(const arma::rowvec &theta) const;
   arma::rowvec from_transformed(const arma::rowvec &z) const;
@@ -209,6 +241,17 @@ protected:
   std::unique_ptr<Index> left_out; // (the update's factors not in the SMC's weights; NULL: none)
   arma::colvec left_out_change;
   double start_prior = arma::datum::nan;
+  // (C896)
+  std::shared_ptr<const CustomDistributionFactor> removed_prior;
+  // (C915)
+  std::vector<Mirror> mirror;
+  arma::rowvec to_dual(const arma::rowvec &theta) const;
+  arma::rowvec from_dual(const arma::rowvec &u) const;
+  // d u / d theta on the diagonal (h''(theta); 1/p for the entropic map)
+  arma::rowvec dual_scale(const arma::rowvec &theta) const;
+  double removed_log_prior(const Parameters &at) const;
+  void removed_derivatives(const Parameters &at, const std::vector<arma::uword> &position, arma::uword total, bool hessian,
+                           arma::colvec &gradient, arma::mat &second) const;
 };
 
 // (ML2) SAEM (Delyon, Lavielle & Moulines 1999; with MCMC draws, Kuhn &
@@ -220,6 +263,11 @@ protected:
 // generations, then (k - burnin + 1)^-decay. All elements are updated from
 // the same population (with elements no factor couples, exactly SAEM of the
 // sufficient statistics; otherwise a coordinatewise, ECM-like SAEM).
+// (ML2b) Two blocks are fitted jointly, as the gibbs block moves fit them: a
+// Dirichlet-distributed probability vector p (sum_k c_k log p_k; mode c/sum c)
+// and a normal-inverse-gamma pair (mu, v) (alpha log v + (beta + gamma mu +
+// delta mu^2)/v; the joint mode). Their coefficients are linear in the
+// complete data's sufficient statistics too.
 class SAEMUpdate : public HeldParameterUpdate
 {
 public:
@@ -233,7 +281,10 @@ protected:
   bool gain_is_step() const { return false; }
   size_t burnin;
   double decay;
-  arma::mat averages; // 2 x (elements): the averaged coefficients
+  // the averaged coefficients, per element: (a, b) for a scalar family; for a
+  // block (ML2b), at its first element: c (K, Dirichlet) or (alpha, beta,
+  // gamma, delta) (normal-inverse-gamma)
+  std::vector<arma::colvec> averages;
 };
 
 // (ML1) the score direction: the population's mean gradient of the log joint

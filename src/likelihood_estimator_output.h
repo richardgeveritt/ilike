@@ -87,6 +87,13 @@ public:
                                                         RandomNumberGenerator &rng,
                                                         const Parameters &centre,
                                                         const arma::mat &full_at_centre) { return this->get_gradient_of_log(variable, x); }
+  // (C895) the full gradient at the centre that get_control_variate_gradient_of_log
+  // takes as full_at_centre, computed once when the centre is set: the
+  // factor's own gradient by default. A wrapper that scales its factor
+  // (annealing) gives its factor's, unscaled, and scales the whole centred
+  // estimate itself, at the power of the point the estimate is for
+  virtual arma::mat get_control_variate_centre_gradient(const std::string &variable,
+                                                        const Parameters &centre) { return this->get_gradient_of_log(variable, centre); }
   // the gradients of several variables (C204): one call per variable unless
   // the factor can do better (plates of model statements compute them in one
   // pass over their terms)

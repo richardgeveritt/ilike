@@ -128,13 +128,13 @@ test_that("saem and pgd with parallel = TRUE: the same results as sequentially",
 
 # (ML1d) subsample = m: each particle's score from minibatches of m terms of each likelihood plate. theta in the
 # plate: x[i] ~ N(0, 1), y[i] ~ N(theta + x[i], 1), so y[i] ~ N(theta, 2) and the mode is sum(y)/2/(n/2 + 1/100)
-minibatch_file = function(line, particles = 20)
+minibatch_file = function(line, particles = 20, extra = NULL)
 {
   y = round(stats::qnorm((1:100 - 0.5)/100, 1.5, sqrt(2)), 3)
   f = tempfile(fileext = ".ilike")
   writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  theta ~ norm(0, 10)",
                "  for (i in 1:100) x[i] ~ norm(0, 1)", "  for (i in 1:100) y[i] ~ norm(theta + x[i], 1)", "}", "algorithm fit {",
-               "  for (i in 1:100) move m = gibbs(x[i])", paste0("  move t = ", line), paste0("  particles = ", particles), "}"), f)
+               "  for (i in 1:100) move m = gibbs(x[i])", paste0("  move t = ", line), extra, paste0("  particles = ", particles), "}"), f)
   list(file = f, mode = sum(y)/2/(100/2 + 1/100))
 }
 
@@ -152,9 +152,97 @@ test_that("pgd with subsample = m: minibatch scores; m at least the terms is the
   expect_error(ilike::compile(minibatch_file(paste0(base, ", subsample = 0)"))$file), "subsample is a whole number")
 })
 
+# (ML1e) under annealing (weights = ratio with the likelihood annealed alongside) the minibatches reach the
+# plates: before, the annealed factors passed subsample = m over and the score was exact
+test_that("pgd with subsample = m under annealing: minibatch scores", {
+  run = function(line) ilike::maximise(ilike::compile(minibatch_file(line, extra = c("  sequence = annealing(power, [0, 1])",
+                                                                                      "  target = cess(0.9)"))$file),
+                                       algorithm = "fit", initial_values = list(list(theta = -2)), seed = 1)
+  base = "pgd(theta, iterations = 10, precondition = none, rate = 0.01, information = 0, weights = ratio"
+  exact = run(paste0(base, ")"))
+  all = run(paste0(base, ", subsample = 100)"))
+  expect_equal(all$path$theta, exact$path$theta, tolerance = 1e-12)
+  some = run(paste0(base, ", subsample = 10)"))
+  expect_false(isTRUE(all.equal(some$path$theta, exact$path$theta)))
+})
+
 test_that("pgd with subsample = m: the mode", {
   skip_on_cran()
   model = minibatch_file("pgd(theta, iterations = 200, precondition = none, rate = 0.01, decay = 0.3, subsample = 10, information = 0)")
   a = ilike::maximise(ilike::compile(model$file), algorithm = "fit", initial_values = list(list(theta = -2)), seed = 1)
   expect_lt(abs(a$average[[1]]$theta - model$mode), 0.05)
+})
+
+# (C915) mirror = …: the step on the dual coordinate of a mirror map (SMCs-LVM, arXiv-2501.15896v2): a log barrier
+# on bounds taken from the variable's distribution, or the entropic map for a probability vector
+mirror_edit = function(file, from, to)
+{
+  lines = sub(from, to, readLines(file), fixed = TRUE)
+  f = tempfile(fileext = ".ilike")
+  writeLines(lines, f)
+  f
+}
+
+test_that("pgd with mirror = …: short runs stay inside the bounds and on the simplex; refusals", {
+  mixture = system.file("extdata", "lang_saem.ilike", package = "ilike")
+  dirichlet = system.file("extdata", "lang_saem_dirichlet.ilike", package = "ilike")
+  saem_line = "move t = saem([mu, p], iterations = 200, burnin = 40)"
+  a = ilike::maximise(ilike::compile(mirror_edit(mixture, saem_line,
+                                                 "move t = pgd([mu, p], iterations = 20, information = 0, mirror = [log_barrier(p)])")),
+                      algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5)), seed = 1)
+  expect_true(all(a$path$p > 0 & a$path$p < 1))
+  b = ilike::maximise(ilike::compile(mirror_edit(dirichlet, "move t = saem([mu, w], iterations = 200, burnin = 40)",
+                                                 "move t = pgd([mu, w], iterations = 20, information = 0, mirror = [entropic(w)])")),
+                      algorithm = "fit", initial_values = list(list(mu = c(-3, 0, 3), w = c(1, 1, 1)/3)), seed = 1)
+  w = as.matrix(b$path[, c("w[1]", "w[2]", "w[3]")])
+  expect_true(all(w > 0))
+  expect_lt(max(abs(rowSums(w) - 1)), 1e-12)
+  # (C916) transform = [simplex(w)] beside another variable (before, the transformed scale was laid out with the model's
+  # shapes, and the run stopped: "The transform of [mu, w] does not match its gradient")
+  c = ilike::maximise(ilike::compile(mirror_edit(dirichlet, "move t = saem([mu, w], iterations = 200, burnin = 40)",
+                                                 "move t = pgd([mu, w], iterations = 20, information = 0, transform = [simplex(w)], precondition = none, rate = 0.002)")),
+                      algorithm = "fit", initial_values = list(list(mu = c(-3, 0, 3), w = c(1, 1, 1)/3)), seed = 1)
+  w = as.matrix(c$path[, c("w[1]", "w[2]", "w[3]")])
+  expect_true(all(w > 0))
+  expect_lt(max(abs(rowSums(w) - 1)), 1e-12)
+  expect_lt(abs(sum(c$average[[1]]$w) - 1), 1e-12)
+  # refusals
+  refuse = function(line, message, file = mixture) expect_error(ilike::compile(mirror_edit(file, saem_line, line)), message, fixed = TRUE)
+  refuse("move t = pgd([mu, p], iterations = 5, mirror = log_barrier)", "needs bounds for mu")
+  refuse("move t = pgd([mu, p], iterations = 5, mirror = [entropic(p)])", "is for a probability vector")
+  refuse("move t = pgd([mu, p], iterations = 5, mirror = [log_barrier(p)], transform = [logit(p)])", "cannot be given together")
+  refuse("move t = pgd([mu, p], iterations = 5, mirror = [log_barrier(p)], noise = true, precondition = none)", "noise = true")
+  refuse("move t = pgd([mu, p], iterations = 5, mirror = barrier)", "mirror = log_barrier or entropic")
+  refuse("move t = pgd([mu, p], iterations = 5, mirror = [log_barrier(q)])", "q is not one of the variables")
+  expect_error(ilike::compile(mirror_edit(dirichlet, "move t = saem([mu, w], iterations = 200, burnin = 40)",
+                                          "move t = pgd([mu, w], iterations = 5, mirror = [log_barrier(w)])")), "use mirror = [entropic(w)]",
+               fixed = TRUE)
+  r = ilike::compile(mirror_edit(mixture, saem_line, "move t = pgd([mu, p], iterations = 5, mirror = [log_barrier(p)])"))
+  expect_error(ilike::maximise(r, algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 1.5)), seed = 1), "not inside its bounds")
+})
+
+test_that("pgd with mirror = …: the mixture's mode, and the Dirichlet weights with constrained standard errors", {
+  skip_on_cran()
+  # the 60-point mixture: EM's posterior mode (seeds 1-10 with Fisher preconditioning: mean error below 0.001, sd 0.002)
+  em = c(-1.2437, 1.8946, 0.2083) # (EM's mode from mu = (-2, 3), p = 0.5, as test-saem.R's saem_em)
+  a = ilike::maximise(ilike::compile(mirror_edit(system.file("extdata", "lang_saem.ilike", package = "ilike"),
+                                                 "move t = saem([mu, p], iterations = 200, burnin = 40)",
+                                                 "move t = pgd([mu, p], iterations = 300, mirror = [log_barrier(p)])")),
+                      algorithm = "fit", initial_values = list(list(mu = c(-2, 3), p = 0.5)), seed = 1)
+  expect_lt(max(abs(c(a$average[[1]]$mu, a$average[[1]]$p) - em)), 0.01)
+  # the three-component mixture: saem's answer (500 particles: w = 0.2235, 0.4588, 0.3177, standard errors 0.056, 0.067,
+  # 0.061; seeds 1-10 of the entropic step within 0.002 and the same standard errors to 0.002)
+  dirichlet = system.file("extdata", "lang_saem_dirichlet.ilike", package = "ilike")
+  b = ilike::maximise(ilike::compile(mirror_edit(dirichlet, "move t = saem([mu, w], iterations = 200, burnin = 40)",
+                                                 "move t = pgd([mu, w], iterations = 300, mirror = [entropic(w)])")),
+                      algorithm = "fit", initial_values = list(list(mu = c(-3, 0, 3), w = c(1, 1, 1)/3)), seed = 1)
+  expect_lt(max(abs(b$average[[1]]$w - c(0.2235, 0.4588, 0.3177))), 0.005)
+  expect_equal(unname(b$standard_errors[c("w[1]", "w[2]", "w[3]")]), c(0.056, 0.067, 0.061), tolerance = 0.1)
+  # (C916) the same with transform = [simplex(w)] (plain steps; seeds 1-10 within 0.004 of saem's weights in 300 steps, and
+  # the standard errors along the simplex, as the entropic map's)
+  d = ilike::maximise(ilike::compile(mirror_edit(dirichlet, "move t = saem([mu, w], iterations = 200, burnin = 40)",
+                                                 "move t = pgd([mu, w], iterations = 300, transform = [simplex(w)], precondition = none, rate = 0.002)")),
+                      algorithm = "fit", initial_values = list(list(mu = c(-3, 0, 3), w = c(1, 1, 1)/3)), seed = 1)
+  expect_lt(max(abs(d$average[[1]]$w - c(0.2235, 0.4588, 0.3177))), 0.01)
+  expect_equal(unname(d$standard_errors[c("w[1]", "w[2]", "w[3]")]), c(0.056, 0.067, 0.061), tolerance = 0.1)
 })

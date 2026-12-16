@@ -1,0 +1,14 @@
+// a ~ U(0,1), with the likelihood of a linear-Gaussian state-space model
+// estimated by an ensemble Kalman filter (ensemble MCMC) whose members'
+// random numbers are randomised quasi-Monte Carlo points: a less variable
+// estimate than independent numbers give with the same number of members
+import "lang_algorithmic_inner.ilike" as inner
+data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }
+model {
+  a ~ unif(0, 1)
+  factor filt = enkf(inner, ensemble_members = 32, shifter = "stochastic", random_numbers = rqmc)
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(a, 0.1))
+  termination = iterations(2000)
+}

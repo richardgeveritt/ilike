@@ -120,3 +120,22 @@ test_that("pgd weights = ratio with annealing finds the highest of several maxim
   s2 = ilike::maximise(r, algorithm = "saem_local", initial_values = list(list(theta = 0)), seed = 1)
   expect_lt(abs(s2$average[[1]]$theta - local), 0.05)
 })
+
+# (C896) objective = likelihood with ratio weights: the weights' change with mu's prior is taken off at each step,
+# so the running estimate is log p(y | mu) (no constant added). On a tight prior, mu ~ N(0, 0.5^2), so that the
+# prior's part is large along the path (log p(mu = -3) = -18); with seeds 1-2 the gap at the rows at power 1 was
+# within 0.035 for pgd and saem, and the objective -8.19 to -8.24 against log p(y | 0.68) = -8.22
+test_that("pgd weights = ratio with objective = likelihood: the log likelihood along the path", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.5, -1.2, 2.3, 0.1, 1.7] }", "model {", "  mu ~ norm(0, 0.5)", "  for (j in 1:5) x[j] ~ norm(mu, 1)",
+               "  for (j in 1:5) y[j] ~ norm(x[j], 1)", "}", "algorithm fit {", "  for (j in 1:5) move m = gibbs(x[j])",
+               "  move t = pgd(mu, iterations = 40, decay = 0.3, weights = ratio, information = 0, objective = likelihood)",
+               "  sequence = annealing(power, [0, 1])", "  target = cess(0.9)", "  particles = 2000", "}"), f)
+  b = ilike::maximise(ilike::compile(f), algorithm = "fit", initial_values = list(list(mu = -3)), seed = 1)
+  at_one = which(b$path$power == 1)
+  gap = b$path$log_evidence[at_one] - sapply(b$path$mu[at_one], function(mu) sum(dnorm(ratio_y, mu, sqrt(2), log = TRUE)))
+  expect_gt(diff(range(b$path$mu[at_one])), 0.5)
+  expect_lt(max(abs(gap)), 0.1)
+  expect_equal(b$objective, sum(dnorm(ratio_y, mean(ratio_y), sqrt(2), log = TRUE)), tolerance = 0.01)
+})

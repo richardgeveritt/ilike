@@ -55,9 +55,11 @@ public:
   // the previous state, g_t(y_t | x_t, x_{t-1}): these factors are evaluated
   // with the state variables of the particle's ancestor added under the
   // names ilike_previous_<v>; with no previous state (the first time) their
-  // term is zero
-  void set_lagged(const std::vector<size_t> &factors_in, const std::vector<std::string> &states_in)
-  { this->lagged_factors = std::set<size_t>(factors_in.begin(), factors_in.end()); this->lagged_states = states_in; }
+  // term is zero. (FS19) prefix: the names' prefix (previous_ for the
+  // measurements of inner files, density(…, previous = [x]))
+  void set_lagged(const std::vector<size_t> &factors_in, const std::vector<std::string> &states_in,
+                  const std::string &prefix = "ilike_previous_")
+  { this->lagged_factors = std::set<size_t>(factors_in.begin(), factors_in.end()); this->lagged_states = states_in; this->lagged_prefix = prefix; }
   bool is_lagged(size_t factor) const { return this->lagged_factors.count(factor) > 0; }
   bool has_lagged() const { return !this->lagged_factors.empty(); }
   const std::set<size_t>& get_lagged_factors() const { return this->lagged_factors; }
@@ -119,6 +121,7 @@ protected:
   std::vector<std::unique_ptr<DataTransform>> transforms; // (WH6)
   std::set<size_t> lagged_factors;        // (C406)
   std::vector<std::string> lagged_states; // (C406)
+  std::string lagged_prefix = "ilike_previous_"; // (FS19)
   
   void make_copy(const HMMFactors &another);
   

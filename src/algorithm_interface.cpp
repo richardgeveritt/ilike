@@ -16,6 +16,7 @@
 #include "smc_marginal.h"
 #include "laplace_approximation.h"
 #include "held_parameter_update.h"
+#include "custom_distribution_factor.h"
 #include "given_prior_proposal_kernel.h"
 #include "custom_distribution_proposal_kernel.h"
 #include "conjugate_fit.h"
@@ -389,7 +390,7 @@ static void add_variance_results(Rcpp::NumericVector &result, const SMC* alg, co
   // scheme is given; correlated filters resample systematically)
   if ((alg->get_waste_free_chains() > 0) && !alg->is_resampling_scheme_given())
     multinomial = true;
-  if (alg->crank_nicolson_sd > 0.0)
+  if (alg->sorted_resampling())
     multinomial = false;
   std::vector<std::string> notes;
   if ((output->resamplings > 0) && !multinomial)
@@ -1359,8 +1360,20 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
       family = ConjugateFamily::invgamma;
     else if (families[v] == "beta")
       family = ConjugateFamily::beta;
+    else if (families[v] == "dirichlet")
+      family = ConjugateFamily::dirichlet;
+    else if (families[v] == "nig_mean")
+      family = ConjugateFamily::nig_mean;
+    else if (families[v] == "nig_variance")
+      family = ConjugateFamily::nig_variance;
     else if (families[v] != "normal")
       stop(kind + ": unknown family " + families[v] + ".");
+    // (ML2b) the normal-inverse-gamma pair: two scalars, the mean then the
+    // variance (the language writes them so)
+    if (((family == ConjugateFamily::nig_mean) || (family == ConjugateFamily::nig_variance)) && (value->n_elem != 1))
+      stop(kind + ": " + variables[v] + " is in a normal-inverse-gamma pair, so its starting value is one number.");
+    if ((family == ConjugateFamily::nig_mean) && ((v + 1 >= variables.size()) || (families[v + 1] != "nig_variance")))
+      stop(kind + ": the mean of a normal-inverse-gamma pair is followed by its variance.");
     for (arma::uword c = 0; c < value->n_cols; ++c)
       for (arma::uword r = 0; r < value->n_rows; ++r)
       {
@@ -1377,6 +1390,54 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
           e.label = variables[v] + "[" + std::to_string(r + 1) + ", " + std::to_string(c + 1) + "]";
         elements.push_back(e);
       }
+  }
+  // (C915) pgd(…, mirror = …): each element's map, from the variables' items
+  // (log_barrier with its bounds, or entropic for a probability vector, whose
+  // elements are then marked as a block, as SAEM's Dirichlet block: the
+  // Fisher step and the standard errors keep the sum at 1)
+  std::vector<HeldParameterUpdate::Mirror> mirror;
+  if (entry.containsElementNamed("mirror"))
+  {
+    Rcpp::List items = Rcpp::as<Rcpp::List>(entry["mirror"]);
+    mirror.assign(elements.size(), HeldParameterUpdate::Mirror());
+    for (R_xlen_t k = 0; k < items.size(); ++k)
+    {
+      Rcpp::List item = Rcpp::as<Rcpp::List>(items[k]);
+      const std::string variable = Rcpp::as<std::string>(item["variable"]);
+      const std::string mirror_kind = Rcpp::as<std::string>(item["kind"]);
+      bool found = false;
+      for (size_t j = 0; j < elements.size(); ++j)
+        if (elements[j].variable == variable)
+        {
+          found = true;
+          if (mirror_kind == "log_barrier")
+          {
+            mirror[j].kind = 1;
+            mirror[j].lower = Rcpp::as<double>(item["lower"]);
+            mirror[j].upper = Rcpp::as<double>(item["upper"]);
+          }
+          else if (mirror_kind == "entropic")
+          {
+            mirror[j].kind = 2;
+            elements[j].family = ConjugateFamily::dirichlet;
+          }
+          else
+            stop(kind + ": unknown mirror map " + mirror_kind + ".");
+        }
+      if (!found)
+        stop(kind + ": mirror = …: " + variable + " is not one of the variables it sets.");
+    }
+  }
+  // (C916) a probability vector moved by pgd on transform = [simplex(w)]: its
+  // elements marked as a block too, so that the standard errors keep its sum
+  if (recipe_entry.contains("transform"))
+  {
+    const RecipeValue &items = recipe_entry["transform"];
+    for (size_t k = 0; k < items.size(); ++k)
+      if (items[k].contains("kind") && (items[k]["kind"].as_string() == "simplex"))
+        for (HeldParameterUpdate::Element &e : elements)
+          if (e.variable == items[k]["variable"].as_string())
+            e.family = ConjugateFamily::dirichlet;
   }
   std::vector<double> numbers = Rcpp::as<std::vector<double>>(entry["factors"]);
   std::vector<size_t> positions;
@@ -1403,6 +1464,21 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
     // (ML1d) minibatch scores
     if (entry.containsElementNamed("subsample"))
       static_cast<ScoreUpdate*>(update)->set_subsample(size_t(Rcpp::as<double>(entry["subsample"])));
+  }
+  if (!mirror.empty())
+    update->set_mirror(mirror);
+  // (C896) objective = likelihood: the held variables' own prior, generated
+  // from their statements, left out of the joint
+  if (recipe_entry.contains("removed_prior"))
+  {
+    const RecipeValue &prior = recipe_entry["removed_prior"];
+    CustomDistributionFactor* factor = prior.contains("evaluate_gradient_log_prior") ?
+      new CustomDistributionFactor(prior["evaluate_log_prior"].function_pointer<EvaluateLogDistributionPtr>(),
+                                   prior["evaluate_gradient_log_prior"].function_pointer<EvaluateGradientLogDistributionPtr>()) :
+      new CustomDistributionFactor(prior["evaluate_log_prior"].function_pointer<EvaluateLogDistributionPtr>());
+    if (prior.contains("evaluate_second_gradient_log_prior"))
+      factor->set_second_gradient(prior["evaluate_second_gradient_log_prior"].function_pointer<EvaluateSecondGradientLogDistributionPtr>());
+    update->set_removed_prior(factor);
   }
   // (ML1b) the step on a transformed scale
   if (recipe_entry.contains("transform"))
@@ -1451,7 +1527,10 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
           log_prior = arma::datum::nan; // (theta's prior reads other parameters: no constant)
         }
       }
-      update->set_start_log_prior(log_prior);
+      // (C896) objective = likelihood: the weights' change with theta's prior
+      // is taken off at each step, so the running estimate is log p(y | theta)
+      // itself, with no constant to add
+      update->set_start_log_prior(update->removes_prior() ? 0.0 : log_prior);
     }
   }
   alg->set_held_update(update, start, own_sequence);
@@ -1643,6 +1722,7 @@ Rcpp::NumericVector do_smc_mcmc_move(
                                              Rcpp::Named("start_log_prior") = saem->start_log_prior(),
                                              Rcpp::Named("fraction") = Rcpp::wrap(saem->fractions()),
                                              Rcpp::Named("information_averaged") = saem->information_is_averaged(),
+                                             Rcpp::Named("constraint_basis") = Rcpp::wrap(saem->constraint_basis()),
                                              Rcpp::Named("information_mc_error") = (saem->information_monte_carlo_error().n_elem > 0) ?
                                                Rcpp::RObject(Rcpp::wrap(saem->information_monte_carlo_error())) : Rcpp::RObject(R_NilValue),
                                              Rcpp::Named("standard_errors_mc_error") = (saem->standard_errors_monte_carlo_error().n_elem > 0) ?
@@ -2575,6 +2655,10 @@ double do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &pa
   // (dev/algorithms/kalman.md QM-5) EnKF(…, estimator = …)
   if (model.contains("enk_estimator"))
     alg->set_unbiased_density(enkf_unbiased_density(model["enk_estimator"].as_string()));
+  // (dev/algorithms/kalman.md QM-4) EnKF(…, random_numbers = …, scramble = …)
+  if (model.contains("enk_random_numbers"))
+    alg->set_random_numbers(enkf_random_numbers(model["enk_random_numbers"].as_string(),
+                                                model.contains("enk_scramble") ? model["enk_scramble"].as_string() : std::string("owen")));
 
   EnsembleKalmanOutput *output = alg->run();
 
@@ -2620,6 +2704,10 @@ double do_ensemble_kalman_filter_with_fixed_params(
   // (dev/algorithms/kalman.md QM-5) EnKF(…, estimator = …)
   if (model.contains("enk_estimator"))
     alg->set_unbiased_density(enkf_unbiased_density(model["enk_estimator"].as_string()));
+  // (dev/algorithms/kalman.md QM-4) EnKF(…, random_numbers = …, scramble = …)
+  if (model.contains("enk_random_numbers"))
+    alg->set_random_numbers(enkf_random_numbers(model["enk_random_numbers"].as_string(),
+                                                model.contains("enk_scramble") ? model["enk_scramble"].as_string() : std::string("owen")));
 
   EnsembleKalmanOutput *output =
       alg->run(list_to_parameters(fixed_parameter_list));
@@ -2890,6 +2978,23 @@ ParticleFilter *get_particle_filter(
         prior_factors.push_back(f);
   }
   filter->set_prior_factors(prior_factors);
+  // (FS19, dev/algorithms/state-space.md) measurements written as
+  // density(…, previous = [x]): read the previous state as previous_x
+  if (model.contains("factor")) {
+    std::vector<size_t> lagged;
+    std::vector<std::string> states;
+    for (size_t i = 0; i < model["factor"].size(); ++i) {
+      const RecipeValue &factor = model["factor"][i];
+      if (!factor.is_list() || !factor.contains("previous_states"))
+        continue;
+      lagged.push_back(i);
+      for (const std::string &v : factor["previous_states"].as_strings())
+        if (std::find(states.begin(), states.end(), v) == states.end())
+          states.push_back(v);
+    }
+    if (!lagged.empty())
+      filter->set_lagged(lagged, states, "previous_");
+  }
   return filter;
 }
 
@@ -2929,6 +3034,19 @@ double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::Lis
   return output->log_likelihood;
 }
 
+// (dev/algorithms/state-space.md QM-S) PF(…, random_numbers = …, scramble = …)
+static void set_pf_random_numbers(const RecipeValue &model, ParticleFilter* alg, bool parallel)
+{
+  if (!model.contains("pf_random_numbers"))
+    return;
+  int random_numbers = enkf_random_numbers(model["pf_random_numbers"].as_string(),
+                                           model.contains("pf_scramble") ? model["pf_scramble"].as_string() : std::string("owen"),
+                                           "The particle filter");
+  if ((random_numbers != 0) && parallel)
+    Rcpp::stop("PF(…, random_numbers = \"rqmc\") runs its particles in turn: parallel = TRUE is not available with it yet.");
+  alg->set_random_numbers(random_numbers);
+}
+
 // [[Rcpp::export]]
 Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                           const Rcpp::List &algorithm_parameter_list_R,
@@ -2960,6 +3078,7 @@ Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::Li
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
+  set_pf_random_numbers(model, alg, parallel_in); // (QM-S)
   reset_nan_weight_count();
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
@@ -3008,6 +3127,7 @@ Rcpp::NumericVector do_particle_filter_with_fixed_params(
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
+  set_pf_random_numbers(model, alg, parallel_in); // (QM-S)
   reset_nan_weight_count();
   SMCOutput *output = alg->run(list_to_parameters(fixed_parameter_list));
   std::unique_ptr<SMCOutput> output_owner(output);

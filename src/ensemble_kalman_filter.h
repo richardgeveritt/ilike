@@ -109,6 +109,9 @@ public:
   // step's density by Ghurye & Olkin's unbiased estimate instead of the
   // plug-in N(y; mean, covariance)
   void set_unbiased_density(bool unbiased_density_in) { this->unbiased_density = unbiased_density_in; }
+  // (dev/algorithms/kalman.md QM-4) after the other settings: refuses the
+  // combinations not available with quasi-random numbers
+  void set_random_numbers(int random_numbers_in);
 
   // (QM-6) early rejection in Metropolis-Hastings: a proposed run is deferred
   // to its evaluation, which stops once the estimate so far plus the bounds of

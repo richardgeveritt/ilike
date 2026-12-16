@@ -74,6 +74,7 @@ void HMMFactors::make_copy(const HMMFactors &another)
     this->transforms.emplace_back(t->duplicate());
   this->lagged_factors = another.lagged_factors;
   this->lagged_states = another.lagged_states;
+  this->lagged_prefix = another.lagged_prefix;
 
   this->likelihood_estimators.resize(0);
   this->likelihood_estimators.reserve(another.likelihood_estimators.size());
@@ -287,7 +288,7 @@ Parameters HMMFactors::with_previous(const Parameters &current, const Parameters
 {
   Parameters at = current;
   for (const std::string &v : this->lagged_states)
-    at.overwrite_variable("ilike_previous_" + v, previous[v]);
+    at.overwrite_variable(this->lagged_prefix + v, previous[v]);
   return at;
 }
 

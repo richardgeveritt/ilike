@@ -2397,7 +2397,10 @@ private:
     if (prior && arguments.has("rate"))
       this->error(arguments.named["rate"], "a prior has no learning rate: rate = w is for a likelihood factor (factor name = density(…, rate = w)).");
     if (!prior)
+    {
       allowed.insert("rate");
+      allowed.insert("previous"); // (FS19)
+    }
     this->allow_only(value, arguments, allowed, 0);
     if (arguments.has("rate") && arguments.has("maximum"))
       this->error(arguments.named["rate"], "density(…, rate = w, maximum = …): the maximum is of the density itself, so it is not available with a learning rate.");
@@ -2435,8 +2438,33 @@ private:
       this->error(value, "density(…) needs at least one function.");
     if (arguments.has("rate"))
       factor.push_back(RecipeValue(this->rate_number(arguments.named["rate"], "density(…, rate = w)")), "likelihood_scale");
+    // (FS19, dev/algorithms/state-space.md) density(…, previous = [x]): a
+    // measurement of a state-space model reading the previous state too,
+    // which its functions read as previous_x (checked in order_transitions,
+    // once the state variables are known)
+    if (arguments.has("previous"))
+    {
+      const RecipeValue &listed = arguments.named["previous"];
+      std::vector<RecipeValue> items;
+      if (kind_of(listed) == "vector")
+        for (size_t k = 0; k < listed["elements"].size(); ++k)
+          items.push_back(listed["elements"][k]);
+      else
+        items.push_back(listed);
+      std::vector<std::string> names;
+      for (const RecipeValue &item : items)
+      {
+        if ((kind_of(item) != "name") || !item["namespace"].as_string().empty())
+          this->error(item, "density(…, previous = [x]): previous lists state variables (names), whose values at the previous time the functions read as previous_x.");
+        names.push_back(item["name"].as_string());
+      }
+      factor.push_back(RecipeValue(names), "previous_states");
+      this->previous_checks.push_back(std::make_pair(listed, names));
+    }
     return factor;
   }
+  // (FS19) the previous = [...] lists of measurements, checked once the state variables are known
+  std::vector<std::pair<RecipeValue, std::vector<std::string>>> previous_checks;
 
   // (GB1, D4) factor name = loss(cpp::f, gradient = …, second_gradient = …,
   // rate = w): the user's loss f (smaller is better), giving the factor
@@ -7624,7 +7652,9 @@ private:
     // (C401) C++ made by the lowering itself (a Route B table's lookup), never by the parser
     if (kind == "generated_code")
     {
-      this->dual_refuse(expression, "code generated for a path model");
+      // (FS18) a table's lookup is a constant whole number: no derivative parts
+      if (!(expression.contains("kind") && (expression["kind"].as_string() == "constant")))
+        this->dual_refuse(expression, "code generated for a path model");
       return "((double)(" + expression["code"].as_string() + "))";
     }
     if (kind == "sum")
@@ -15898,6 +15928,107 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return copy;
   }
 
+  // (C401) the values of data given as values, or of a constant (false if
+  // neither: data given by a function, or a parameter)
+  bool known_values(const std::string &name, arma::mat &values) const
+  {
+    for (const auto &item : this->literal_data)
+      if (item.first == name)
+      {
+        values = item.second.as_matrix();
+        return true;
+      }
+    if (!this->constant_names.count(name))
+      return false;
+    const RecipeValue *given = NULL;
+    if (this->constant_values.is_list() && this->constant_values.contains(name))
+      given = &this->constant_values[name];
+    else if (this->constants.contains(name))
+      given = &this->constants[name];
+    if ((given == NULL) || !given->is_numeric())
+      return false;
+    values = given->as_matrix();
+    return true;
+  }
+
+  // (FS18) the time a measurement in a loop over j reads x at, x[E(j)], for
+  // j = value, when compiling: E made of numbers, j, constants, elements
+  // tau[…] of data given as values or of constants, and + − * / (false if E
+  // has anything else)
+  bool time_at(const RecipeValue &e, const std::string &j, double value, double &out) const
+  {
+    const std::string kind = kind_of(e);
+    if (kind == "number")
+    {
+      out = e["value"].as_double();
+      return true;
+    }
+    if ((kind == "name") && e["namespace"].as_string().empty())
+    {
+      if (e["name"].as_string() == j)
+      {
+        out = value;
+        return true;
+      }
+      return this->constant_number(e["name"].as_string(), out);
+    }
+    if (kind == "unary")
+    {
+      if (!this->time_at(e["operand"], j, value, out))
+        return false;
+      out = -out;
+      return true;
+    }
+    if (kind == "binary")
+    {
+      const std::string op = e["operator"].as_string();
+      double a = 0.0, b = 0.0;
+      if (((op != "+") && (op != "-") && (op != "*") && (op != "/")) || !this->time_at(e["left"], j, value, a) ||
+          !this->time_at(e["right"], j, value, b))
+        return false;
+      out = (op == "+") ? a + b : (op == "-") ? a - b : (op == "*") ? a * b : a / b;
+      return true;
+    }
+    if ((kind == "index") && (kind_of(e["target"]) == "name") && e["target"]["namespace"].as_string().empty() &&
+        (e["indices"].size() == 1))
+    {
+      arma::mat values;
+      double at = 0.0;
+      if (!this->known_values(e["target"]["name"].as_string(), values) || !this->time_at(e["indices"][0], j, value, at) ||
+          (at < 1.0) || (at != std::floor(at)) || (at > (double)values.n_elem))
+        return false;
+      out = values((arma::uword)at - 1);
+      return true;
+    }
+    return false;
+  }
+
+  // (FS18) each read x[E(j), …] of the path variables as x[time] or x[time - 1]:
+  // lag(read) says which (1: one step before the measurement's time)
+  static RecipeValue replace_x_reads(const RecipeValue &e, const std::vector<std::string> &names, const RecipeValue &time,
+                                     const std::function<int(const RecipeValue &)> &lag)
+  {
+    if (!e.is_list())
+      return e;
+    if (kind_of(e) == "index")
+      for (const std::string &v : names)
+        if (is_name_node(e["target"], v))
+        {
+          RecipeValue out = e;
+          RecipeValue indices = RecipeValue::list();
+          indices.push_back(positioned(lag(e) ? binary_element("-", time, number_element(1.0, e), e) : time, e), "");
+          for (size_t k = 1; k < e["indices"].size(); ++k)
+            indices.push_back(e["indices"][k], "");
+          out.set("indices", indices);
+          return out;
+        }
+    RecipeValue copy = RecipeValue::list();
+    std::vector<std::string> names_here = e.names();
+    for (size_t k = 0; k < e.size(); ++k)
+      copy.push_back(replace_x_reads(e[k], names, time, lag), (k < names_here.size()) ? names_here[k] : std::string());
+    return copy;
+  }
+
   // Route B: finds the path models (before the factors are made): x's
   // statements and the measurements reading x leave the model statements
   // for the inner model; the factors they leave empty are recorded
@@ -16304,7 +16435,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         const std::string shape = "a measurement reading " + names[0] + " is for (t in a:b) " + st.variable + "[t] ~ … reading " + names[0] +
                                   "[t] (1 ≤ a ≤ b ≤ " + std::to_string(m.T) + ", numbers or constants), and " + names[0] + "[t - 1] too when a ≥ 2, or for (j in 1:M) " +
                                   st.variable + "[j] ~ … reading " + names[0] + "[tau[j]] (tau data given as values, or a constant, "
-                                  "with whole numbers from 1 to " + std::to_string(m.T) + ")";
+                                  "with whole numbers from 1 to " + std::to_string(m.T) + "; or another time known when compiling, as " +
+                                  names[0] + "[2 * j]), and " + names[0] + "[tau[j] - 1] too";
         double mfrom = 0.0, mto = 0.0;
         if (st.loops.empty() || (st.indices.size() == 0) || !is_name_node(st.indices[0], st.loops[0].index) ||
             !this->known_bound(st.loops[0].from, mfrom) || !this->known_bound(st.loops[0].to, mto))
@@ -16324,21 +16456,16 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         }
         if (!whole.empty())
           this->error(st.node, m_who + ": " + whole + " is read whole; " + shape + ".");
-        bool at_j = true, mapped = true, lags = false;
-        std::string tau;
+        bool at_j = true, lags = false;
         for (const RecipeValue &r : reads)
         {
           // (the time is the first index: x[j], or a row's x[j, ], x[j, d], C405)
           const RecipeValue &ri = r["indices"];
           const bool timed = (ri.size() == 1) || (ri.size() == 2);
-          at_j = at_j && timed && (is_name_node(ri[0], j) || is_previous(ri[0], j)); // (C406: or x[j - 1])
-          lags = lags || (timed && is_previous(ri[0], j));
-          const bool lookup = timed && (kind_of(ri[0]) == "index") && (kind_of(ri[0]["target"]) == "name") &&
-                              ri[0]["target"]["namespace"].as_string().empty() && (ri[0]["indices"].size() == 1) &&
-                              is_name_node(ri[0]["indices"][0], j);
-          if (lookup && tau.empty())
-            tau = ri[0]["target"]["name"].as_string();
-          mapped = mapped && lookup && (ri[0]["target"]["name"].as_string() == tau);
+          if (!timed)
+            this->error(st.node, m_who + ": " + listed + " is read with " + std::to_string(ri.size()) + " indices; " + shape + ".");
+          at_j = at_j && (is_name_node(ri[0], j) || is_previous(ri[0], j)); // (C406: or x[j - 1])
+          lags = lags || is_previous(ri[0], j);
         }
         if (reads.empty())
           this->error(st.node, m_who + ": " + shape + ".");
@@ -16382,48 +16509,69 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           else
             m.measurements.push_back(out);
         }
-        else if (mapped)
+        else
         {
           // (1b) mapped times: a table made when compiling gives, for each
-          // time, the j's with tau[j] = t (ordered by time); the statement
-          // loops over them, so a time with none has no term
-          arma::mat times;
-          bool known = false;
-          for (const auto &item : this->literal_data)
-            if (item.first == tau)
-            {
-              times = item.second.as_matrix();
-              known = true;
-            }
-          if (!known && this->constant_names.count(tau))
-          {
-            const RecipeValue *given = NULL;
-            if (this->constant_values.is_list() && this->constant_values.contains(tau))
-              given = &this->constant_values[tau];
-            else if (this->constants.contains(tau))
-              given = &this->constants[tau];
-            if ((given != NULL) && given->is_numeric())
-            {
-              times = given->as_matrix();
-              known = true;
-            }
-          }
-          if (!known)
-            this->error(st.node, m_who + ": the times " + tau + " are not data given as values or a constant, so they are not known "
-                        "when compiling (times given by a function are not available yet).");
-          if ((mfrom != 1.0) || (mto != std::floor(mto)) || (mto < 1.0) || ((double)times.n_elem < mto))
-            this->error(st.node, m_who + ": the loop over " + j + " runs from 1 to M, with M at most the " +
-                        std::to_string(times.n_elem) + " elements of " + tau + ".");
-          const size_t M = (size_t)mto;
-          std::vector<std::vector<size_t>> at(m.T);
+          // time, the j's whose measurement is at it (ordered by time); the
+          // statement loops over them, so a time with none has no term.
+          // (FS18) the times x is read at are expressions in j known when
+          // compiling (x[tau[j]], x[2 * j], …): each read's time for every j;
+          // the measurement is at the latest, and a read one step before it
+          // (the same read for every j, as x[tau[j] - 1]) is the previous
+          // state (C406), so steps of x with no measurement may lie between
+          // measurements that read the previous state
+          if ((mfrom < 1.0) || (mfrom != std::floor(mfrom)) || (mto != std::floor(mto)) || (mfrom > mto))
+            this->error(st.node, m_who + ": the loop over " + j + " runs from " + number_text(mfrom) + " to " + number_text(mto) + "; " + shape + ".");
+          const size_t M = (size_t)(mto - mfrom) + 1;
+          std::vector<std::vector<double>> read_times(reads.size(), std::vector<double>(M, 0.0));
+          for (size_t r = 0; r < reads.size(); ++r)
+            for (size_t q = 0; q < M; ++q)
+              if (!this->time_at(reads[r]["indices"][0], j, mfrom + double(q), read_times[r][q]))
+                this->error(st.node, m_who + ": " + listed + " is read at a time that is not known when compiling, or not as " + names[0] +
+                            "[" + j + "] or " + names[0] + "[" + j + " - 1]; " + shape + ".");
+          std::vector<double> at_time(M, 0.0);
+          std::vector<int> offsets(reads.size(), 0);
           for (size_t q = 0; q < M; ++q)
           {
-            const double v = times(q);
-            if ((v < 1.0) || (v > (double)m.T) || (v != std::floor(v)))
-              this->error(st.node, m_who + ": " + tau + "[" + std::to_string(q + 1) + "] = " + number_text(v) + " is not a time "
-                          "(a whole number from 1 to " + std::to_string(m.T) + ").");
-            at[(size_t)v - 1].push_back(q + 1);
+            double s = read_times[0][q];
+            for (size_t r = 1; r < reads.size(); ++r)
+              s = std::max(s, read_times[r][q]);
+            for (size_t r = 0; r < reads.size(); ++r)
+            {
+              // (the measurement's time, its latest read, must be a time; C401's
+              // wording when that read is a lookup tau[j]: tau[3] = 6 is not a time)
+              const double v = read_times[r][q];
+              if ((v != s) || ((v >= 1.0) && (v <= (double)m.T) && (v == std::floor(v))))
+                continue;
+              const RecipeValue &time = reads[r]["indices"][0];
+              const bool lookup = (kind_of(time) == "index") && (kind_of(time["target"]) == "name") && (time["indices"].size() == 1) &&
+                                  is_name_node(time["indices"][0], j);
+              this->error(st.node, m_who + ": " + (lookup ? time["target"]["name"].as_string() + "[" + number_text(mfrom + double(q)) + "] = " + number_text(v)
+                                                          : "at " + j + " = " + number_text(mfrom + double(q)) + " it reads " + names[0] + " at " + number_text(v) + ", which") +
+                          " is not a time (a whole number from 1 to " + std::to_string(m.T) + ").");
+            }
+            for (size_t r = 0; r < reads.size(); ++r)
+            {
+              const double d = s - read_times[r][q];
+              if (((d != 0.0) && (d != 1.0)) || ((q > 0) && (int(d) != offsets[r])))
+                this->error(st.node, m_who + ": " + listed + " is read at different times: at " + j + " = " + number_text(mfrom + double(q)) + " at " +
+                            number_text(read_times[r][q]) + " and at " + number_text(s) + "; a measurement reads the state at its time, "
+                            "and may read the previous state too, the same reads at every " + j + " (a model whose terms read other "
+                            "times is not a first-order state-space model).");
+              offsets[r] = int(d);
+            }
+            at_time[q] = s;
           }
+          bool lagged_reads = false;
+          for (int d : offsets)
+            lagged_reads = lagged_reads || (d == 1);
+          for (size_t q = 0; q < M; ++q)
+            if (lagged_reads && (at_time[q] < 2.0))
+              this->error(st.node, m_who + ": at " + j + " = " + number_text(mfrom + double(q)) + " it reads the previous state at the first "
+                          "time, where there is none.");
+          std::vector<std::vector<size_t>> at(m.T);
+          for (size_t q = 0; q < M; ++q)
+            at[(size_t)at_time[q] - 1].push_back((size_t)(mfrom + double(q)));
           const std::string table = "ilike_path_" + names[0] + "_" + std::to_string(++this->path_tables);
           std::string first = "static const int " + table + "_first[] = {0", order = "static const int " + table + "_order[] = {";
           size_t count = 0;
@@ -16433,27 +16581,35 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
               order += std::string(count++ == 0 ? "" : ", ") + std::to_string(q);
             first += ", " + std::to_string(count);
           }
-          m.tables += "// the observations of " + st.variable + " at each time of " + x + " (" + tau + ", Route B)\n" + first +
+          if (count == 0)
+            order += "0"; // (an array may not be empty; never read)
+          m.tables += "// the observations of " + st.variable + " at each time of " + x + " (Route B)\n" + first +
                       "};\n" + order + "};\n";
-          // x[tau[j]] is x at the time; j is the table's entry
+          // x[tau[j]] is x at the time (x[tau[j] - 1] at the time before); j is the table's entry
           const std::string time = "ilike_path_time_index";
           const std::string position = "ilike_path_position";
           RecipeValue time_node = RecipeValue::list();
           time_node.push_back(RecipeValue("name"), "expression");
           time_node.push_back(RecipeValue(time), "name");
           time_node.push_back(RecipeValue(""), "namespace");
-          RecipeValue mapped_value = value;
-          for (const std::string &v : names)
-            mapped_value = replace_x_times(mapped_value, v, time_node);
+          // (each read's lag, by its time at j = 1, the same at every j)
+          auto lag = [&](const RecipeValue &read) {
+            double v = 0.0;
+            this->time_at(read["indices"][0], j, mfrom, v);
+            return int(at_time[0] - v);
+          };
+          RecipeValue mapped_value = replace_x_reads(value, names, positioned(time_node, st.node), lag);
           auto generated = [&](const std::string &code) {
             RecipeValue g = RecipeValue::list();
             g.push_back(RecipeValue("generated_code"), "expression");
             g.push_back(RecipeValue(code), "code");
+            g.push_back(RecipeValue("constant"), "kind"); // (FS18: a whole number fixed when compiling, so dual code may read it)
             return positioned(g, st.node);
           };
           std::map<std::string, RecipeValue> by;
           by[j] = generated(table + "_order[" + position + "]");
           ModelStatement out = st;
+          this->path_lagged.clear();
           out.value = this->path_rewrite(replace_names(mapped_value, by), x, time, 2, m.T, m_who);
           out.indices = replace_names(st.indices, by);
           out.loops.clear();
@@ -16471,11 +16627,14 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             inner.to = replace_names(inner.to, by);
             out.loops.push_back(inner);
           }
-          m.measurements.push_back(out);
+          if (lagged_reads)
+          {
+            m.lagged.push_back(out);
+            m.lagged_states.insert(this->path_lagged.begin(), this->path_lagged.end());
+          }
+          else
+            m.measurements.push_back(out);
         }
-        else
-          this->error(st.node, m_who + ": " + listed + " is read at different times, or not as " + names[0] + "[" + j + "], " + names[0] + "[" + j +
-                      " - 1] or " + names[0] + "[tau[" + j + "]]; " + shape + ".");
         taken.push_back(k);
       }
       for (size_t k : taken)
@@ -18248,6 +18407,56 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return this->placeholder(g, "evaluate_gradient_log_transition_model");
   }
 
+  // (FS21, state-space.md FS) density(…, second_gradient = …) on a
+  // transition: the second derivatives of log f(proposed | parameters) in two
+  // parameters it reads, the role transition_hessian (that of a transition
+  // written as statements, FS15): the user's function (cpp::h, with
+  // h(variable1, variable2, proposed_parameters, parameters)), or by
+  // hyper-dual numbers on a log density written as a template, one Dual2
+  // evaluation per entry, as second_gradient = autodiff on a factor. As for
+  // the gradient, each parameter is seeded in both arguments where present.
+  RecipeValue transition_second_gradient(const RecipeValue &where, Arguments &arguments)
+  {
+    const RecipeValue &second = arguments.named["second_gradient"];
+    const std::string backend = this->autodiff_backend(second);
+    if (backend.empty())
+    {
+      if (this->is_foreign(second))
+        this->error(where, "a transition's second_gradient is a C++ function, "
+                           "arma::mat h(const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, "
+                           "const Parameters &parameters), or autodiff.");
+      return this->placeholder(this->cpp_function(second, "second_gradient"), "transition_hessian");
+    }
+    if ((backend == "reverse") || (backend == "finite_difference"))
+      this->error(where, "a transition's second_gradient = autodiff(" + backend + ") is not available: use autodiff (forward mode, by hyper-dual numbers).");
+    if (!arguments.has("log"))
+      this->error(where, "second_gradient = autodiff differentiates the log density, so the log density is needed too: "
+                         "density(simulate = …, log = …, gradient = autodiff, second_gradient = autodiff).");
+    const RecipeValue &log = arguments.named["log"];
+    if (!this->is_template_log(log))
+      this->error(where, "second_gradient = autodiff needs the transition's log density written in C++ as a template on the number type: "
+                         "template <class T> T g(const ParametersT<T> &proposed_parameters, const ParametersT<T> &parameters) "
+                         "(see ilike_autodiff.h).");
+    const std::string f = this->cpp_function(log, "log");
+    if (!this->transition_unseeded_emitted)
+    {
+      this->generated_code += "static const std::string ilike_unseeded_variable = \"\";\n\n";
+      this->transition_unseeded_emitted = true;
+    }
+    const std::string h = "ilike_generated_second_gradient_" + std::to_string(++this->generated_count);
+    this->generated_code +=
+      "arma::mat " + h + "(const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters)\n{\n"
+      "  const arma::mat &x1 = parameters[variable1];\n  const arma::mat &x2 = parameters[variable2];\n"
+      "  const std::string &proposed1 = (proposed_parameters.find_vector(variable1) != NULL) ? variable1 : ilike_unseeded_variable;\n"
+      "  const std::string &proposed2 = (proposed_parameters.find_vector(variable2) != NULL) ? variable2 : ilike_unseeded_variable;\n"
+      "  arma::mat block(x1.n_elem, x2.n_elem);\n  const bool same = (variable1 == variable2);\n"
+      "  for (arma::uword i = 0; i < x1.n_elem; ++i)\n    for (arma::uword j = same ? i : 0; j < x2.n_elem; ++j)\n    {\n"
+      "      block(i, j) = ::" + f + "<Dual2>(ParametersT<Dual2>(proposed_parameters, proposed1, i, proposed2, j), "
+      "ParametersT<Dual2>(parameters, variable1, i, variable2, j)).d12;\n"
+      "      if (same)\n        block(j, i) = block(i, j);\n    }\n  return block;\n}\n\n";
+    return this->placeholder(h, "transition_hessian");
+  }
+
   TransitionStatement transition_model(const std::string &variable, const RecipeValue &value)
   {
     TransitionStatement statement;
@@ -18491,7 +18700,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     }
     if (function == "density")
     {
-      this->allow_only(value, arguments, {"simulate", "log", "gradient", "given"}, 0);
+      this->allow_only(value, arguments, {"simulate", "log", "gradient", "second_gradient", "given"}, 0);
       if (!arguments.has("simulate"))
         this->error(value, "a transition written by the user needs density(simulate = cpp::f, log = cpp::g) (log is optional for some algorithms).");
       entry.push_back(this->function_placeholder(arguments.named["simulate"], "simulate_transition_model", "simulate"),
@@ -18509,6 +18718,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         if (!gradient.is_null())
           entry.push_back(gradient, "evaluate_gradient_log_transition_model");
       }
+      if (arguments.has("second_gradient"))
+        entry.push_back(this->transition_second_gradient(value, arguments), "evaluate_second_gradient_log_transition_model");
       statement.user_written = true;
       return finish(entry);
     }
@@ -18594,6 +18805,17 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   void order_transitions()
   {
     const std::vector<TransitionStatement> &all = this->transition_statements;
+    // (FS19) density(…, previous = [x]): x a state variable, previous_x free
+    for (const auto &check : this->previous_checks)
+      for (const std::string &v : check.second)
+      {
+        if (!this->state_names.count(v))
+          this->error(check.first, "density(…, previous = [" + v + "]): " + v + " is not a state variable (it has no transition statement), "
+                      "so it has no previous value: previous is for a measurement of a state-space model.");
+        if (this->data_names.count("previous_" + v) || this->state_names.count("previous_" + v) || this->constant_names.count("previous_" + v))
+          this->error(check.first, "density(…, previous = [" + v + "]): the functions read the previous value as previous_" + v +
+                      ", which is already a name in this file: rename it.");
+      }
     for (const TransitionStatement &t : all)
     {
       for (const std::string &g : t.given)
@@ -18711,6 +18933,31 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         }
         parameters.push_back(RecipeValue(true), "correlated");
         parameters.push_back(RecipeValue(sd), "crank_nicolson_sd");
+        continue;
+      }
+      if ((key == "random_numbers") && (kind_of(arguments[k]) == "call"))
+      {
+        // (dev/algorithms/kalman.md QM-4) random_numbers = rqmc(scramble =
+        // owen | shift): lowered to random_numbers = rqmc and the setting
+        // rqmc_scramble
+        const RecipeValue &rq = arguments[k];
+        if (((type != "enkf") && (type != "pf")) || (rq["function"].as_string() != "rqmc"))
+          this->error(rq, "random_numbers = independent | rqmc | rqmc(scramble = owen | shift) is a setting of enkf(…) or pf(…).");
+        const RecipeValue &settings = rq["arguments"];
+        std::vector<std::string> names = settings.names();
+        for (size_t j = 0; j < settings.size(); ++j)
+        {
+          std::string name = (j < names.size()) ? names[j] : "";
+          std::string value;
+          if ((kind_of(settings[j]) == "name"))
+            value = settings[j]["name"].as_string();
+          else if (kind_of(settings[j]) == "string")
+            value = settings[j]["value"].as_string();
+          if ((name != "scramble") || ((value != "owen") && (value != "shift")))
+            this->error(settings[j], "rqmc(scramble = s): s is owen (nested uniform scrambling, the default) or shift (a random digital shift).");
+          parameters.push_back(RecipeValue(value), "rqmc_scramble");
+        }
+        parameters.push_back(RecipeValue(std::string("rqmc")), "random_numbers");
         continue;
       }
       if (((type == "ssm") || (type == "pf") || (type == "forward")) && (key == "path"))
@@ -25365,41 +25612,107 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     const std::string kind = call["function"].as_string();
     Arguments arguments = this->split_arguments(call);
     if (kind == "saem")
-      this->allow_only(call, arguments, {"iterations", "burnin", "decay", "factors", "information", "stop", "weights"}, 1);
+      this->allow_only(call, arguments, {"iterations", "burnin", "decay", "factors", "information", "stop", "weights", "objective"}, 1);
     else
       this->allow_only(call, arguments, {"iterations", "rate", "offset", "decay", "precondition", "noise", "factors", "information", "stop",
-                                         "weights", "transform", "subsample"}, 1);
+                                         "weights", "transform", "subsample", "objective", "mirror"}, 1);
     if (arguments.positional.size() != 1)
       this->error(call, kind + "(theta, iterations = K): the first argument is the variable (or a list [a, b]) to maximise over.");
     std::vector<std::string> variables;
+    // (ML2b) saem: an item [mu, v] of the list is a mean and a variance fitted
+    // together, as gibbs([mu, v]) draws them (a normal-inverse-gamma
+    // conditional): the mean then the variance in the variables, with
+    // families nig_mean and nig_variance
+    std::map<std::string, std::string> pair_family;
     const RecipeValue &target = arguments.positional[0];
-    if (kind_of(target) == "vector")
-    {
-      for (size_t i = 0; i < target["elements"].size(); ++i)
-      {
-        const RecipeValue &item = target["elements"][i];
-        if (kind_of(item) != "name")
-          this->error(item, "saem: a list of variables' names is needed (e.g. [mu, p]).");
-        variables.push_back(item["name"].as_string());
-      }
-    }
-    else if (kind_of(target) == "name")
-      variables.push_back(target["name"].as_string());
-    else
-      this->error(target, "saem: the first argument is the name of a variable, or a list of names [a, b].");
-    std::vector<std::string> families;
-    std::string joined;
-    for (const std::string &v : variables)
-    {
+    auto check_parameter = [&](const std::string &v) {
       bool parameter = false;
       for (const ModelStatement &st : this->model_statements)
         if ((st.op == "~") && !st.observed && (st.variable == v))
           parameter = true;
       if (!parameter)
         this->error(target, kind + ": " + v + " is not a parameter of the model statements (a variable with a distribution, not data).");
+    };
+    auto distribution_of = [&](const std::string &v) {
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.op == "~") && !st.observed && (st.variable == v))
+          return st.value["function"].as_string();
+      return std::string();
+    };
+    if (kind_of(target) == "vector")
+    {
+      for (size_t i = 0; i < target["elements"].size(); ++i)
+      {
+        const RecipeValue &item = target["elements"][i];
+        if ((kind == "saem") && (kind_of(item) == "vector"))
+        {
+          const RecipeValue &pair = item["elements"];
+          if ((pair.size() != 2) || (kind_of(pair[0]) != "name") || (kind_of(pair[1]) != "name"))
+            this->error(item, "saem: a pair in the list is a mean and a variance, [mu, v] (fitted together, normal-inverse-gamma).");
+          std::string a = pair[0]["name"].as_string(), b = pair[1]["name"].as_string();
+          check_parameter(a);
+          check_parameter(b);
+          const bool mean_first = (distribution_of(b) == "invgamma");
+          if (!mean_first && (distribution_of(a) != "invgamma"))
+            this->error(item, "saem([[" + a + ", " + b + "]]): one of the two needs an invgamma distribution (the variance).");
+          const std::string mu = mean_first ? a : b, v = mean_first ? b : a;
+          std::pair<const ModelStatement*, std::string> problem = this->normal_invgamma_problem(mu, v);
+          if (!problem.second.empty())
+          {
+            std::string message = "saem([[" + a + ", " + b + "]]): the full conditional is not normal-inverse-gamma: " + problem.second +
+                                  ". List them separately, saem([" + a + ", " + b + "]), to update each given the other.";
+            if (problem.first != NULL)
+              this->error(problem.first->node, message);
+            this->error(item, message);
+          }
+          variables.push_back(mu);
+          variables.push_back(v);
+          pair_family[mu] = "nig_mean";
+          pair_family[v] = "nig_variance";
+          continue;
+        }
+        if (kind_of(item) != "name")
+          this->error(item, kind + ": a list of variables' names is needed (e.g. [mu, p])" +
+                            std::string(kind == "saem" ? ", or a pair [mu, v] for a mean and variance fitted together." : "."));
+        variables.push_back(item["name"].as_string());
+      }
+    }
+    else if (kind_of(target) == "name")
+      variables.push_back(target["name"].as_string());
+    else
+      this->error(target, kind + ": the first argument is the name of a variable, or a list of names [a, b].");
+    for (size_t i = 0; i < variables.size(); ++i)
+      for (size_t k = 0; k < i; ++k)
+        if (variables[i] == variables[k])
+          this->error(target, kind + ": " + variables[i] + " is listed twice.");
+    std::vector<std::string> families;
+    std::string joined;
+    for (const std::string &v : variables)
+    {
+      check_parameter(v);
       joined = joined + (joined.empty() ? "" : ";") + v;
       if (kind != "saem")
         continue;
+      if (pair_family.count(v))
+      {
+        families.push_back(pair_family[v]);
+        continue;
+      }
+      if (distribution_of(v) == "dirichlet")
+      {
+        // (ML2b) a Dirichlet-distributed probability vector: one block,
+        // fitted as gibbs(p) fits it
+        std::pair<const ModelStatement*, std::string> problem = this->dirichlet_problem(v);
+        if (!problem.second.empty())
+        {
+          std::string message = "saem(" + v + "): the full conditional of " + v + " is not Dirichlet: " + problem.second + ".";
+          if (problem.first != NULL)
+            this->error(problem.first->node, message);
+          this->error(call, message);
+        }
+        families.push_back("dirichlet");
+        continue;
+      }
       std::string family;
       std::pair<const ModelStatement*, std::string> problem = this->conjugate_problem(v, family);
       if (family.empty())
@@ -25407,7 +25720,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (!problem.second.empty())
       {
         std::string message = "saem(" + v + "): its maximisation step is in closed form only when " + v + "'s full conditional is "
-                              "normal, gamma, inverse gamma or beta (as for gibbs), and it is not " +
+                              "normal, gamma, inverse gamma, beta or Dirichlet, or with a variance normal-inverse-gamma (as for gibbs), and it is not " +
                               (family.empty() ? std::string("normal") : family) + ": " + problem.second + ".";
         if (problem.first != NULL)
           this->error(problem.first->node, message);
@@ -25424,6 +25737,33 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     const double iterations = number(0);
     RecipeValue entry = RecipeValue::list();
     entry.push_back(RecipeValue(variables), "variables");
+    // (C896) objective = posterior (the default: the joint with the held
+    // variables' own prior, so their posterior mode) | likelihood (without
+    // it: the maximum of the marginal likelihood). Their prior's statements
+    // may read only the held variables (and data), so that it is a function
+    // of theta alone, the same for every particle
+    if (arguments.has("objective"))
+    {
+      const RecipeValue &value = arguments.named["objective"];
+      if ((kind_of(value) != "name") || ((value["name"].as_string() != "likelihood") && (value["name"].as_string() != "posterior")))
+        this->error(value, kind + ": objective = posterior (the default: with the prior of the variables it sets, their posterior "
+                           "mode) or likelihood (without that prior: the maximum likelihood estimate).");
+      if (value["name"].as_string() == "likelihood")
+      {
+        std::set<std::string> held(variables.begin(), variables.end());
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.op == "~") && !st.observed && held.count(st.variable))
+          {
+            std::set<std::string> reads = this->statements_read(std::vector<const ModelStatement*>(1, &st));
+            for (const std::string &r : reads)
+              if (!held.count(r))
+                this->error(st.node, kind + "(…, objective = likelihood): the distribution of " + st.variable + " reads " + r +
+                                     ", which " + kind + " does not set, so it is not a prior of " + st.variable + " alone that can "
+                                     "be left out (list " + r + " too, or use objective = posterior).");
+          }
+        entry.push_back(RecipeValue(std::string("likelihood")), "objective");
+      }
+    }
     // (ML3) information = L: theta held at the average for L generations
     // after the steps, for Louis' estimate of the observed information
     // (standard errors); stop = converged(score = z, window = m)
@@ -25558,6 +25898,84 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         RecipeValue transform = this->move_transform(&arguments.named["transform"], joined, false);
         if (!transform.is_null())
           entry.push_back(transform, "transform");
+      }
+      // (C915) mirror = log_barrier | entropic (every variable) or a list
+      // [log_barrier(s), entropic(w)] (the others step as usual): the step on
+      // the dual coordinate of a mirror map. log_barrier's bounds are those
+      // transform = auto finds from the variable's distribution; entropic is
+      // for a Dirichlet-distributed probability vector
+      if (arguments.has("mirror"))
+      {
+        const RecipeValue &value = arguments.named["mirror"];
+        const std::string forms = "pgd: mirror = log_barrier or entropic (for every variable it sets), none, or a list "
+                                  "[log_barrier(s), entropic(w)] (the variables not listed step as usual).";
+        if (arguments.has("transform"))
+          this->error(value, "pgd: mirror = … and transform = … cannot be given together (each sets the scale of the step).");
+        if (noise)
+          this->error(value, "pgd: mirror = … is not available with noise = true.");
+        std::vector<std::pair<std::string, std::string>> chosen;
+        if (kind_of(value) == "name")
+        {
+          const std::string name = value["name"].as_string();
+          if ((name != "log_barrier") && (name != "entropic") && (name != "none"))
+            this->error(value, forms);
+          if (name != "none")
+            for (const std::string &v : variables)
+              chosen.emplace_back(v, name);
+        }
+        else if (kind_of(value) == "vector")
+        {
+          for (size_t i = 0; i < value["elements"].size(); ++i)
+          {
+            const RecipeValue &item = value["elements"][i];
+            if ((kind_of(item) != "call") || !item["namespace"].as_string().empty() ||
+                ((item["function"].as_string() != "log_barrier") && (item["function"].as_string() != "entropic")) ||
+                (item["arguments"].size() != 1) || (kind_of(item["arguments"][0]) != "name"))
+              this->error(item, forms);
+            const std::string v = item["arguments"][0]["name"].as_string();
+            if (std::find(variables.begin(), variables.end(), v) == variables.end())
+              this->error(item, "pgd: mirror = …: " + v + " is not one of the variables it sets.");
+            chosen.emplace_back(v, item["function"].as_string());
+          }
+        }
+        else
+          this->error(value, forms);
+        RecipeValue items = RecipeValue::list();
+        for (const auto &c : chosen)
+        {
+          RecipeValue bounds = this->automatic_transform(c.first);
+          const std::string found = bounds.is_null() ? std::string() : bounds["kind"].as_string();
+          if (c.second == "entropic")
+          {
+            if (found != "simplex")
+              this->error(value, "pgd: mirror = entropic is for a probability vector with a Dirichlet distribution, and " + c.first +
+                                 " has none" + std::string(kind_of(value) == "name" ? " (list the variables: mirror = [entropic(w)])." : "."));
+            items.push_back(transform_item(c.first, "entropic", 0.0, 1.0));
+            continue;
+          }
+          double lower = -arma::datum::inf, upper = arma::datum::inf;
+          if (found == "log")
+            lower = 0.0;
+          else if (found == "logit")
+          {
+            lower = bounds["lower"].as_double();
+            upper = bounds["upper"].as_double();
+          }
+          else if (found == "lower")
+            lower = bounds["lower"].as_double();
+          else if (found == "upper")
+            upper = bounds["upper"].as_double();
+          else if (found == "simplex")
+            this->error(value, "pgd: " + c.first + " is a probability vector: use mirror = [entropic(" + c.first + ")] (the log barrier "
+                               "of each element would not keep its sum at 1).");
+          else
+            this->error(value, "pgd: mirror = log_barrier needs bounds for " + c.first + ", taken from its distribution (gamma, beta, "
+                               "unif(a, b), a truncated normal, …), and it has none" +
+                               std::string(kind_of(value) == "name" ? " (list the bounded variables: mirror = [log_barrier(s)])." : "."));
+          items.push_back(transform_item(c.first, "log_barrier", lower, upper));
+        }
+        if (items.size() > 0)
+          entry.push_back(items, "mirror");
       }
       entry.push_back(RecipeValue(weights), "weights");
       entry.push_back(RecipeValue(cess), "cess");
@@ -26524,6 +26942,51 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           this->deferred_function_code += log_body;
           saem.push_back(this->placeholder("ilike_held_start_log_prior_" + k, "evaluate_log_prior"), "start_log_prior");
         }
+      }
+      // (C896) objective = likelihood: the held variables' own prior (the
+      // same statements as start_log_prior's), with its gradient and second
+      // derivatives, for the update to subtract from the joint
+      if (saem.contains("objective") && (saem["objective"].as_string() == "likelihood"))
+      {
+        const std::string k = std::to_string(this->held_start_functions++);
+        std::set<std::string> held_set(held.begin(), held.end());
+        std::string log_inside = "double log_density = 0.0;\n";
+        for (const std::string &v : held)
+        {
+          bool found = false;
+          for (const auto &piece : this->prior_log_pieces)
+            if (piece.first == v)
+            {
+              log_inside += piece.second;
+              found = true;
+            }
+          if (!found)
+            this->error(section, held_kind + "(…, objective = likelihood): " + v + " has no prior written as a statement (" + v +
+                                 " ~ …) to leave out.");
+        }
+        log_inside += "return log_density;\n";
+        std::string log_body = "double ilike_held_prior_" + k + "(const Parameters &parameters)\n{\n  try\n  {\n";
+        std::stringstream log_lines(log_inside);
+        std::string line;
+        while (std::getline(log_lines, line))
+          log_body += "    " + line + "\n";
+        log_body += "  }\n  catch (const ilike_model_outside &)\n  {\n    return -std::numeric_limits<double>::infinity();\n  }\n}\n\n";
+        this->deferred_function_code += log_body;
+        RecipeValue removed = RecipeValue::list();
+        removed.push_back(this->placeholder("ilike_held_prior_" + k, "evaluate_log_prior"), "evaluate_log_prior");
+        std::vector<const ModelStatement*> statements;
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.op == "~") && !st.observed && held_set.count(st.variable) && st.conjugate.empty())
+            statements.push_back(&st);
+        const std::string gradient = this->generate_gradient("held_prior_" + k, statements, true);
+        if (!gradient.empty())
+        {
+          removed.push_back(this->placeholder(gradient, "evaluate_gradient_log_prior"), "evaluate_gradient_log_prior");
+          const std::string hessian = this->generate_hessian("held_prior_" + k, statements, true);
+          if (!hessian.empty())
+            removed.push_back(this->placeholder(hessian, "evaluate_second_gradient_log_prior"), "evaluate_second_gradient_log_prior");
+        }
+        saem.push_back(removed, "removed_prior");
       }
       if (own_sequence)
         saem.push_back(RecipeValue(true), "own_sequence");

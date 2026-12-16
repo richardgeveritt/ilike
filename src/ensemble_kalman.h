@@ -14,6 +14,7 @@ using namespace Rcpp;
 #include "ensemble_sequencer.h"
 #include "packing_instructions.h"
 #include "ensemble.h"
+#include "rqmc_points.h"
 #include "ilike_hdf5_utils.h"
 
 namespace ilike
@@ -58,6 +59,15 @@ public:
   size_t refresh_members = 1;
   const std::vector<uint64_t>* member_seeds = NULL;
   uint64_t member_step = 0; // (the step's tag: 0 at the initial draw, then one more per move)
+  // (dev/algorithms/kalman.md QM-4) random_numbers = rqmc: 0 for plain
+  // random numbers, else RQMCPoints::owen or RQMCPoints::shift. Each run
+  // takes a new key (its randomisation); at each step the members' standard
+  // normals are the step's randomised Sobol' points, in rqmc_store (D x N,
+  // filled as members need rows, emptied at the next step).
+  int random_numbers = 0;
+  RQMCPoints rqmc_points;
+  arma::mat rqmc_store;
+  std::vector<uint32_t> rqmc_order; // (the step's point for each member)
 
   
   EnsembleKalman();

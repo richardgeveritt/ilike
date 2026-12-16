@@ -24,7 +24,9 @@ PF(
   seed = NULL,
   grain_size = 64,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  random_numbers = "independent",
+  scramble = "owen"
 )
 }
 \arguments{
@@ -67,6 +69,10 @@ PF(
 \item{grain_size}{(optional) The number of particles moved and weighted together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and not on whether the run is parallel).}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+
+\item{random_numbers}{(optional) Where the particles' random numbers come from: "independent" (default) or "rqmc" (sequential quasi-Monte Carlo, Gerber and Chopin 2015: at each step the particles are sorted along a Hilbert curve, and their resampling and moves take the points of a scrambled Sobol' point set, which usually makes the estimate much less variable for the same number of particles; best with a power of 2 particles). Needs the bootstrap filter (no proposal of its own, no look-ahead or twisting) and every random draw of the particles to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions); the particles are resampled at every step, so no resampling scheme may be given; not available with parallel = TRUE. Set in a section with random_numbers = rqmc.}
+
+\item{scramble}{(optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).}
 }
 \value{
 Estimate of the log marginal likelihood. Also the attributes "relative_variance", an estimate from this single run of the variance of the evidence estimate divided by the evidence squared (Lee and Whiteley, 2018), valid when the particles are resampled multinomially (resampling_scheme = multinomial) and NA, with a note, when another scheme resampled them (it is then much too small); "distinct_ancestors", the number of distinct initial particles the final particles descend from (when it is 1 the estimate is 1 whatever the run); and, where it applies, "variance_note".

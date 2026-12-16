@@ -1,0 +1,22 @@
+// SAEM with a mean and a variance fitted together. The latent x[j] have mean mu and variance v; each y[j] is
+// x[j] with noise of variance 1. mu's prior scale is proportional to sqrt(v), so given x the pair (mu, v) has
+// a normal-inverse-gamma full conditional: saem([[mu, v]], …) (the inner pair, written as for gibbs([mu, v]))
+// replaces both together by the maximiser of that conditional, from stochastically averaged coefficients.
+// Listing them separately, saem([mu, v], …), would update each given the other's current value instead.
+// Run with maximise(r, algorithm = "fit", initial_values = list(list(mu = 0, v = 1))). With the priors below,
+// the answer is the posterior mode of mu and v, whose marginal model is y[j] ~ norm(mu, sqrt(v + 1)).
+data {
+  y = [0.11, 6.804, -0.198, -0.664, -1.832, 1.043, 1.729, 0.432, 2.614, 1.737, 0.758, -1.397, 1.228, 0.425, 1.428,
+       1.231, 3.082, 2.78, 3.61, 0.999, 2.345, 5.364, 4.21, 3.496, -0.827, 2.272, 2.194, 0.913, 2.002, 2.941]
+}
+model {
+  v ~ invgamma(2, 1)
+  mu ~ norm(0, 10 * sqrt(v))
+  for (j in 1:30) x[j] ~ norm(mu, sqrt(v))
+  for (j in 1:30) y[j] ~ norm(x[j], 1)
+}
+algorithm fit {
+  for (j in 1:30) move m = gibbs(x[j])
+  move t = saem([[mu, v]], iterations = 300, burnin = 50)
+  particles = 20
+}

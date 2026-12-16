@@ -113,3 +113,21 @@ test_that("a failure to load a built model does not ask for a version line", {
   expect_identical(ilike:::as_ilike_load_error(other), other)
   expect_error(ilike:::ilike_version_error(other, prepared), "a parse error.*ilike-version: ")
 })
+
+# (ML1e) subsample = m under annealing gives minibatch gradients from 0.0.123.0; before, it had no effect
+# there, so older files lose it (and control_variate(...), which needs it) in sections that anneal
+test_that("the version step: older files drop subsample = m and control_variate(...) where a section anneals", {
+  old = c("algorithm a {",
+          "  move m = unadjusted(langevin(mu, 0.01, subsample = 5), adapt = control_variate(until = iterations(10))) // subsample = 3",
+          "  move t = pgd(theta, iterations = 10, subsample = 20, rate = 1)",
+          "  sequence = annealing(power, [0, 1])",
+          "}",
+          "algorithm b {",
+          "  move m = unadjusted(langevin(mu, 0.01, subsample = 5), adapt = [precondition(until = iterations(5)), control_variate(until = iterations(10))])",
+          "}")
+  up = ilike:::convert_ilike_version_lines(old, "0.0.122.0", "0.0.123.0")
+  expect_equal(up, c(old[1], "  move m = unadjusted(langevin(mu, 0.01)) // subsample = 3",
+                     "  move t = pgd(theta, iterations = 10, rate = 1)", old[4:8]))
+  expect_equal(ilike:::convert_ilike_version_lines(up, "0.0.123.0", "0.0.122.0"), up)
+  expect_error(ilike:::convert_ilike_version_lines(old, "0.0.123.0", "0.0.122.0"), "no earlier form")
+})
