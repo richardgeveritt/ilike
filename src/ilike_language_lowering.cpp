@@ -27091,15 +27091,17 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           this->error(statement, "\"weighting\" is set more than once.");
         settings.push_back(RecipeValue(word), target);
       }
-      else if (target == "estimator")
+      else if ((target == "estimator") && (kind_of(value) == "call") && value["namespace"].as_string().empty() &&
+               (value["function"].as_string() == "unbiased"))
       {
         // (unbiased MCMC, unbiased-mcmc.md UM-7 (A)) estimator = unbiased(burn_in
         // = k, length = l, lag = L): the section is run by unbiased_MCMC(),
-        // which reads the three numbers (a setting, as a list)
+        // which reads the three numbers (a setting, as a list). Any other
+        // estimator = … (path, corrected_path, … for SMC and IENKI) is the
+        // ordinary run-time setting below (C1021: this branch had taken every
+        // estimator = … and refused estimator = path).
         const std::string usage = "estimator = unbiased(burn_in = k, length = l, lag = L): the burn-in k, the length l >= k and "
                                   "the lag L >= 1 of unbiased MCMC's pairs of chains";
-        if ((kind_of(value) != "call") || !value["namespace"].as_string().empty() || (value["function"].as_string() != "unbiased"))
-          this->error(value, usage + ".");
         Arguments given = this->split_arguments(value);
         this->allow_only(value, given, {"burn_in", "length", "lag"}, 3);
         const std::vector<std::string> names = {"burn_in", "length", "lag"};

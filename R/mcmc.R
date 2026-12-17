@@ -67,7 +67,7 @@ MCMC = function(recipe,
   recipe = prepared$recipe
   model_parameter_list = prepared$model_parameter_list
   # (unbiased MCMC) estimator = unbiased(…): pairs of coupled chains, run by unbiased_MCMC()
-  if (!is.null(prepared$settings$estimator))
+  if (is.list(prepared$settings$estimator) && identical(prepared$settings$estimator$type, "unbiased"))
     stop("MCMC: this algorithm has estimator = unbiased(...), for pairs of coupled chains: run it with unbiased_MCMC().", call. = FALSE)
   # (ML) saem(...) and pgd(...) update parameters from a population of chains: maximise() runs them
   for (kind in c("saem", "pgd"))

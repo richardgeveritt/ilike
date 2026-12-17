@@ -121,6 +121,8 @@ unbiased_MCMC = function(recipe,
   settings = prepared$settings
   estimator = settings$estimator
   settings$estimator = NULL
+  if (!is.null(estimator) && !(is.list(estimator) && identical(estimator$type, "unbiased")))
+    stop("unbiased_MCMC: the section's estimator is not unbiased(burn_in = k, length = l, lag = L).", call. = FALSE)
   if (!is.null(estimator))
   {
     for (key in c("burn_in", "length", "lag"))

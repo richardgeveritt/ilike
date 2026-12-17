@@ -75,7 +75,7 @@ continue_SMC = function(results,
   if (is.null(algorithm))
   {
     if (length(recipe$algorithms) != 1)
-      stop("continue_SMC: name the SMC section (algorithm = \"…\").", call. = FALSE)
+      stop("continue_SMC: name the SMC section (algorithm = \"...\").", call. = FALSE)
     algorithm = names(recipe$algorithms)[1]
   }
   section = recipe$algorithms[[algorithm]]
@@ -83,7 +83,7 @@ continue_SMC = function(results,
     stop(paste("continue_SMC: no algorithm section called ", algorithm, ".", sep = ""), call. = FALSE)
   at = which(sapply(section$method, function(m) is.list(m) && !is.null(m$smc_sequence) && identical(m$smc_sequence$type, "data")))
   if ((length(at) != 1) || !identical(section$method[[at]]$smc_sequence$parameters$order, "given"))
-    stop("continue_SMC: the section is an SMC over the data in the given order (sequence = data(fraction, …, order = given)).",
+    stop("continue_SMC: the section is an SMC over the data in the given order (sequence = data(fraction, ..., order = given)).",
          call. = FALSE)
   # the data continued, and the new data
   previous = file.path(results, "ilike_continuation.rds")

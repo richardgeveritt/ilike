@@ -113,7 +113,7 @@ calibrate_rate = function(recipe,
   if (!is.null(pro))
   {
     if (method == "coverage")
-      stop("calibrate_rate(method = \"coverage\") is not for a pro(…) factor: a predictively oriented posterior is meant not to ",
+      stop("calibrate_rate(method = \"coverage\") is not for a pro(...) factor: a predictively oriented posterior is meant not to ",
            "concentrate on one parameter value, which coverage calibration assumes. Use \"reference\", \"unit_information\", ",
            "\"information\", or tune_rate.", call. = FALSE)
     current_rate = pro$rate
