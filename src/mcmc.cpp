@@ -76,6 +76,7 @@ void MCMC::make_copy(const MCMC &another)
   this->thin = another.thin;
   this->burn_in = another.burn_in;
   this->store_iterations = another.store_iterations;
+  this->state_summary_index = NULL; // (WS) set by the SMC that owns the move, each step
   if (another.termination!=NULL)
     this->termination.reset(another.termination->duplicate());
   else
@@ -270,6 +271,7 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
     current_particle.factor_variables->evaluate_likelihoods(this->chain_start_index.get());
   mcmc_output->set_thin(this->thin);
   mcmc_output->set_burn_in(this->burn_in);
+  mcmc_output->capture_state_summaries(this->state_summary_index); // (WS)
   bool adapting = this->adapts();
   if (adapting)
     mcmc_output->start_recording_adaptation();

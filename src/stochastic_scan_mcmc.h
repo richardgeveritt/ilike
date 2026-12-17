@@ -86,6 +86,7 @@ public:
   void set_index(Index* index_in);
   void set_index_if_null(Index* index_in);
   bool reads_cached_factors() const;
+  bool leaves_factors_evaluated() const; // (WS) every move does
   bool evaluate_unadjusted_factors(Particle &particle) const; // (C538)
   
   void set_proposal_parameters(Parameters* proposal_parameters_in);

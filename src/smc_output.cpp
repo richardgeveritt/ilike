@@ -975,6 +975,9 @@ void SMCOutput::fill_compact_generations(size_t first, size_t last, bool renorma
   for (size_t g = first; g < last; ++g)
   {
     Particles &particles = this->all_particles[g];
+    // (WS) stored states that cannot be weighted at the target: only the
+    // chains' final states are kept
+    particles.keep_only_final_states();
     CompactGeneration generation;
     generation.iteration = this->smc_iteration - (number_stored - 1 - g);
     arma::rowvec ol = particles.get_output_lengths();
@@ -990,6 +993,8 @@ void SMCOutput::fill_compact_generations(size_t first, size_t last, bool renorma
                                                  generation.points_transposed, column);
     generation.unnormalised_log_weights = particles.unnormalised_log_weights;
     generation.normalised_log_weights = particles.normalised_log_weights;
+    if (particles.state_log_weights.n_elem == total)
+      generation.state_log_weights = particles.state_log_weights;
     if (renormalise && (particles.unnormalised_log_weights.n_elem > 0))
       generation.normalised_log_weights = particles.unnormalised_log_weights - log_sum_exp(particles.unnormalised_log_weights);
     if (g > 0)
@@ -1054,6 +1059,11 @@ void SMCOutput::write_compact_nested(const std::string &dir_name,
                 generation.points_transposed.n_cols, generation.points_transposed.n_rows);
     buffer.doubles(group + "/unnormalised_log_weights", generation.unnormalised_log_weights.memptr(), generation.unnormalised_log_weights.n_elem);
     buffer.doubles(group + "/normalised_log_weights", generation.normalised_log_weights.memptr(), generation.normalised_log_weights.n_elem);
+    // (WS) each point's weight, when the particles' chains stored several
+    // points (one value per point, concatenated over the outer points as the
+    // points are)
+    if (generation.state_log_weights.n_elem > 0)
+      buffer.doubles(group + "/state_log_weights", generation.state_log_weights.memptr(), generation.state_log_weights.n_elem);
     if (!generation.ancestors.empty())
     {
       std::vector<double> ancestors(generation.ancestors.begin(), generation.ancestors.end());
@@ -1209,6 +1219,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
         generation.iteration = 0;
         generation.schedule_parameters = "";
         generation.ancestors.clear();
+        generation.state_log_weights.reset(); // (WS: one point per particle is written)
         if (!particles.is_flat() && (n > 0) && (particles.particles.size() == n))
         {
           arma::rowvec first = particles.particles[0]->back().get_rowvec(this->estimator->vector_variables);
@@ -1272,6 +1283,10 @@ void SMCOutput::write_to_file(const std::string &dir_name,
     if (this->all_particles.size() > distance_from_end)
     {
       size_t deque_index = this->all_particles.size()-1-distance_from_end;
+
+      // (WS) stored states that cannot be weighted at the target: only the
+      // chains' final states are written
+      this->all_particles[deque_index].keep_only_final_states();
 
       // all_particles, llhds and times hold one entry per stored SMC
       // iteration and must stay aligned.
@@ -1517,6 +1532,15 @@ void SMCOutput::write_to_file(const std::string &dir_name,
                    this->all_particles[deque_index].normalised_log_weights);
       h5_write_vec(iter_grp, "unnormalised_log_weights",
                    this->all_particles[deque_index].unnormalised_log_weights);
+      // (WS, dev/algorithms/smc.md) each stored point's own weight (unnormalised),
+      // when the particles' chains stored several points: aligned with
+      // vector_points
+      {
+        const Particles &generation = this->all_particles[deque_index];
+        if ((generation.state_log_weights.n_elem > 0) &&
+            (generation.state_log_weights.n_elem == size_t(arma::accu(generation.get_output_lengths()))))
+          h5_write_vec(iter_grp, "state_log_weights", generation.state_log_weights);
+      }
       // (TW5) with a look-ahead, the generation approximates the filtering
       // distribution times H_t: its filtering weights are W_t / H_t
       {

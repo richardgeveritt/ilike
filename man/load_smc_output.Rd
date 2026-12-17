@@ -48,7 +48,13 @@ load_smc_output(
 \item{wide}{(optional) If TRUE, return one row per point, with one column per scalar (named variable_dimension, e.g. theta_1) next to the index columns, instead of one row per scalar (default FALSE). Much faster for large outputs; ilike_pivot_longer converts it to the long format (needed by ggsmc).}
 }
 \value{
-A list containing the SMC output.
+A data frame containing the SMC output. For SMC with MCMC moves,
+  each particle's move may store several states (Iteration 1, 2, ... of its
+  chain); each stored state has its own LogWeight at its target, and the
+  weights of a target's rows are normalised to sum to 1, so a weighted
+  estimate may use every row. (When weighting the earlier states would
+  need the factors evaluated again, as under data tempering, only each
+  particle's final state is written.)
 }
 \description{
 Loading SMC output into R memory.

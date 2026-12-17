@@ -100,9 +100,12 @@ test_that("a prequential factor writes its terms with each generation", {
   h = hdf5r::H5File$new(file.path("cs_pq", "ilike_smc", final, "factor2_density", "output.h5"), mode = "r")
   terms = t(h[["term_losses"]]$read())
   h$close_all()
-  # one row per particle and MCMC step (5), each particle's together; at the last target every term is computed
-  expect_equal(dim(terms), c(250, 7))
-  expect_true(all(is.finite(terms[5 * (1:50), ])))
+  # one row per particle: the data enter along the sequence, so the earlier
+  # MCMC steps could not be weighted without new terms, and only each
+  # particle's final state is written (dev/algorithms/smc.md WS); at the last
+  # target every term is computed
+  expect_equal(dim(terms), c(50, 7))
+  expect_true(all(is.finite(terms)))
 })
 
 test_that("continuing a prequential posterior: exact forecasts against quadrature; noisy ones against one long run", {

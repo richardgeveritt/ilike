@@ -185,6 +185,15 @@ public:
   // denominator). True for Metropolis and Metropolis-Hastings moves; false
   // for unadjusted moves; a sweep reads them if any of its moves does.
   virtual bool reads_cached_factors() const;
+  // (WS, dev/algorithms/smc.md) whether every move leaves the particle's
+  // cached factor values evaluated after it (no unadjusted move in a sweep):
+  // then a stored state's cached values are its own
+  virtual bool leaves_factors_evaluated() const { return this->reads_cached_factors(); }
+  // (WS) a run's stored states each keep their adaptive summary over index,
+  // and their target over it (NULL: not kept, the default); set by an SMC
+  // whose output is written, so that the states can be weighted at its next
+  // target (StandardMCMCOutput::capture_state_summaries)
+  void set_state_summary_index(const Index* index_in) { this->state_summary_index = index_in; }
 
   // (C538, smc.md UA-SMC) evaluates, on a particle this move has run on, the
   // factors its unadjusted moves left unevaluated (their own and cut factors,
@@ -314,6 +323,7 @@ protected:
   size_t thin = 1;
   size_t burn_in = 0;
   bool store_iterations = true;
+  const Index* state_summary_index = NULL; // (WS) not owned
   
   friend StochasticScanMCMC;
   friend DeterministicScanMCMC;

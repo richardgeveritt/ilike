@@ -105,7 +105,13 @@ ilike_pivot_longer <- function(output)
 #' @param nesting_level (optional; for nested output only) The level of nesting at which to extract points. (default is 0, representing the top level of nested output)
 #' @param factor (optional; for nested output only) The factor from which to extract points. (default is 1)
 #' @param wide (optional) If TRUE, return one row per point, with one column per scalar (named variable_dimension, e.g. theta_1) next to the index columns, instead of one row per scalar (default FALSE). Much faster for large outputs; ilike_pivot_longer converts it to the long format (needed by ggsmc).
-#' @return A data frame containing the SMC output.
+#' @return A data frame containing the SMC output. For SMC with MCMC moves,
+#'   each particle's move may store several states (Iteration 1, 2, ... of its
+#'   chain); each stored state has its own LogWeight at its target, and the
+#'   weights of a target's rows are normalised to sum to 1, so a weighted
+#'   estimate may use every row. (When weighting the earlier states would
+#'   need the factors evaluated again, as under data tempering, only each
+#'   particle's final state is written.)
 #' @export
 load_smc_output = function(results_directory,
                            ggmcmc = FALSE,
@@ -208,10 +214,14 @@ load_smc_output = function(results_directory,
       sub_output$ExternalTargetParameters = rep(external_target_parameters,nrow(sub_output))#rep(poorman::filter(theta_output,Target==target_id)$TargetParameters[1],nrow(sub_output))
       # (dev/algorithms/active-subspaces.md AS6) under an outer SMC, which
       # writes one inner run per stored state (each move iteration of each
-      # particle): the iteration and particle of the run's outer state. The
-      # final population at a target is its last iteration, whose inner
-      # weights are those of the target (earlier iterations: of the target
-      # the moves were made under)
+      # particle): the iteration and particle of the run's outer state.
+      # (dev/algorithms/smc.md WS, WS-Q3) Each outer state's external weight
+      # is its own LogWeight at the target. An inner run that follows the
+      # outer target (weighted again at each one) has no summary from which
+      # the earlier states could be weighted, so then the outer SMC writes
+      # only each particle's final state, whose inner weights are those of
+      # the target; when every state is written, the inner runs do not
+      # depend on the outer target
       if (!as.mcmc && all(c("Iteration", "Particle") %in% names(outer_points)) && ("ExternalIndex" %in% names(sub_output)) && (nrow(sub_output) > 0))
       {
         sub_output$ExternalIteration = outer_points$Iteration[sub_output$ExternalIndex]
@@ -531,6 +541,28 @@ load_smc_output = function(results_directory,
           stop(paste("load_smc_output: target ", target, " has ", length(point_log_weight)/chain_length,
                      " weights but ", number_of_chains*number_of_external_points, " particles.", sep = ""))
         }
+        # (dev/algorithms/smc.md WS) SMC with MCMC moves whose chains stored
+        # several states: each state's own weight at this target (the states
+        # were made under the previous target; reweighted by their own
+        # incremental weight they are properly weighted for this one, as in
+        # waste-free SMC), normalised over the target's points. Without it,
+        # each particle's weight is shared equally by its stored states (the
+        # states of a final move at the last target, which leaves it
+        # invariant; files written before 0.0.151.0)
+        state_log_weight_raw = NULL
+        if ("state_log_weights" %in% names(h5f[[iter_grp_path]]))
+          state_log_weight_raw = as.numeric(h5f[[iter_grp_path]][["state_log_weights"]]$read())
+        if (!is.null(state_log_weight_raw) && (length(state_log_weight_raw) == number_of_points))
+        {
+          point_log_weight = unlist(lapply(seq_len(number_of_external_points), FUN = function(i) {
+            lw = state_log_weight_raw[(i - 1)*points_per_external + seq_len(points_per_external)]
+            lw = lw - log_sum_exp(lw)
+            lw[is.nan(lw)] = -Inf
+            lw + external_log_weights[i]
+          }))
+        }
+        else if (chain_length > 1)
+          point_log_weight = point_log_weight - log(chain_length)
         # the shape of a generalised Pareto fit to the largest weights:
         # above 0.7, the weights' tail is too heavy for reliable estimates
         pareto_k = vapply(seq_len(number_of_external_points), FUN = function(i)

@@ -200,6 +200,30 @@ public:
   bool flat_records_from_summaries = false;
   SampleStore flat_final_points;
   bool is_flat() const { return this->flat; }
+
+  // (WS, dev/algorithms/smc.md) A generation made by MCMC moves whose chains
+  // stored more than one state each, reweighted to its target t: each stored
+  // state's weight, log W_{n,t-1} + log G_t(x), in the order of the stored
+  // points (particle by particle; empty otherwise). The states were made
+  // under target t-1, so each is properly weighted for t with this weight,
+  // as in waste-free SMC; the last stored state of a chain, when it is the
+  // chain's final state, has the particle's own weight. Output only: the
+  // algorithm uses the particles' weights.
+  arma::colvec state_log_weights;
+  // (WS) for a flat generation whose chains stored more than one state: each
+  // stored state's adaptive summary (one column per row of flat_points) and
+  // its target before the reweighting (its cached value over the SMC's
+  // index), taken as the states were stored, from which state_log_weights
+  // is computed with no new factor evaluations
+  arma::mat state_summaries;
+  arma::colvec state_previous_targets;
+  // (WS) set when the stored states' weights would need new factor
+  // evaluations: the writers keep only each chain's final state (and its
+  // weight), see keep_only_final_states
+  bool final_states_only = false;
+  // (WS) when final_states_only: each particle's stored states reduced to
+  // its chain's final state (the flat points to flat_final_points), once
+  void keep_only_final_states();
   void clear_flat();
 
   // Adaptive summaries of this generation's points (dev/plan.md 2.6a, G2):

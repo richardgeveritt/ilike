@@ -50,7 +50,10 @@ compile and see.
    looks fine. `resampling = khat(0.7)` resamples when it gets too high;
    `target = khat(c)` reads the accumulated weights, so use it only with
    resampling at every step (`resampling = ess(1)`), and otherwise keep
-   `target = cess(…)`.
+   `target = cess(…)`. In SMC with MCMC moves each stored move iteration
+   (column `Iteration`) has its own `LogWeight`, and a target's weights sum
+   to 1, so a weighted estimate uses every row of the target (there is no
+   need to keep only the last iteration).
 
 ## Rules that are easy to get wrong
 

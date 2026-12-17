@@ -17,6 +17,7 @@ namespace ilike
 {
 
 class MCMCTermination;
+class Index;
 class MCMC;
 
 class StandardMCMCOutput : public MoveOutput
@@ -134,6 +135,16 @@ public:
   void record_names(std::vector<std::string> &names) const;
   size_t fill_record(const std::string &name, std::vector<double> &rows, size_t &width) const;
 
+  // (WS, dev/algorithms/smc.md) with index not NULL, each state stored from
+  // now on keeps its adaptive summary over index and its target over it
+  // (its cached value), from which its weight at an SMC's next target is
+  // computed (stored_state_log_incremental_weights); NULL: none kept
+  void capture_state_summaries(const Index* index);
+  bool stored_state_log_incremental_weights(const Parameters &schedule,
+                                            std::vector<double> &values) const;
+  bool last_stored_is_final() const { return this->last_iteration_stored; }
+  void keep_only_final_state();
+
 protected:
 
   // (behind one pointer, NULL for moves without diagnostics: a chain's output
@@ -158,6 +169,19 @@ protected:
     size_t iterations_after_warm_up = 0;
   };
   std::unique_ptr<Diagnostics> diagnostics;
+  // (WS) the stored states' summaries (behind one pointer, NULL unless an SMC
+  // asked for them): for each stored state, its summary (size numbers) then
+  // its target; available false once a state had none (size -1 until the
+  // first stored state)
+  struct StateSummaries
+  {
+    const Index* index = NULL;
+    int size = -1;
+    bool available = true;
+    std::vector<double> values;
+  };
+  std::unique_ptr<StateSummaries> state_summaries;
+  void capture_state_summary(const Particle &particle_in);
   // (dev/plan.md 3.22 U9 R2) each stored iteration's sign, when a factor's
   // estimate may be negative
   bool signs_recorded = false;

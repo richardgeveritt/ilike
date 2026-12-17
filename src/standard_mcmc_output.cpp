@@ -50,6 +50,7 @@ bool StandardMCMCOutput::reset_for_new_chain(const MCMC* mcmc_in, Particle &scra
   this->adaptation_final.clear();
   this->adaptation_columns = 0;
   this->algorithm_parameters.clear();
+  this->state_summaries.reset(); // (WS: asked for again by each run)
   if (this->termination != NULL)
     this->termination->set_parameters(this); // (its counter: this output's)
   scratch = std::move(this->current);
@@ -111,6 +112,7 @@ void StandardMCMCOutput::make_copy(const StandardMCMCOutput &another)
   this->diagnostics.reset(another.diagnostics ? new Diagnostics(*another.diagnostics) : NULL);
   this->signs_recorded = another.signs_recorded;
   this->signs = another.signs;
+  this->state_summaries.reset(another.state_summaries ? new StateSummaries(*another.state_summaries) : NULL);
 }
 
 void StandardMCMCOutput::push_back(const Particle &particle_in)
@@ -234,6 +236,140 @@ void StandardMCMCOutput::record(const Particle &particle_in)
     // it is the current one, with the current state's following runs)
     this->last_iteration_stored = true;
   }
+  if (this->state_summaries)
+    this->capture_state_summary(particle_in);
+}
+
+void StandardMCMCOutput::capture_state_summaries(const Index* index)
+{
+  if (index == NULL)
+  {
+    this->state_summaries.reset();
+    return;
+  }
+  this->state_summaries.reset(new StateSummaries());
+  this->state_summaries->index = index;
+}
+
+// (WS) a stored state's summary and target, as SMC::weight_from_summaries_if_possible
+// reads a particle's (adaptive_summary, then previous_target_evaluated, which
+// after a move is its cached value over the index: SMCMCMCMove::move); none
+// when a factor has no summary, or its value at a new target needs the
+// point's factors evaluated again (route F): then the states are not weighted
+void StandardMCMCOutput::capture_state_summary(const Particle &particle_in)
+{
+  StateSummaries &s = *this->state_summaries;
+  if (!s.available)
+    return;
+  const FactorVariables* factor_variables = particle_in.factor_variables.get();
+  int size = (factor_variables == NULL) ? -1 : factor_variables->adaptive_summary_size(s.index);
+  if ((size < 0) || ((s.size >= 0) && (size != s.size)) || factor_variables->summaries_need_points(s.index))
+  {
+    s.available = false;
+    s.values.clear();
+    return;
+  }
+  s.size = size;
+  size_t first = s.values.size();
+  s.values.resize(first + size_t(size) + 1);
+  if (size > 0)
+    factor_variables->adaptive_summary(s.index, s.values.data() + first);
+  s.values[first + size_t(size)] = particle_in.get_cached_likelihoods(s.index);
+}
+
+bool StandardMCMCOutput::stored_state_log_incremental_weights(const Parameters &schedule,
+                                                              std::vector<double> &values) const
+{
+  const size_t n = this->length();
+  if (!this->state_summaries || !this->state_summaries->available || (n == 0) ||
+      (this->current.factor_variables == NULL))
+    return false;
+  const StateSummaries &s = *this->state_summaries;
+  const size_t stride = size_t(s.size) + 1;
+  if (s.values.size() != n*stride)
+    return false;
+  // (the summaries are evaluated by the chain's current factor variables, of
+  // the same factors, as SMC::weight_from_summaries_if_possible does with one
+  // particle's)
+  std::vector<double> targets(n);
+  this->current.factor_variables->smcadaptive_from_summaries(s.index, s.values.data(), stride, n, schedule, targets.data());
+  for (size_t k = 0; k < n; ++k)
+  {
+    double a = targets[k];
+    double b = s.values[k*stride + size_t(s.size)];
+    values.push_back((a == -arma::datum::inf) ? -arma::datum::inf : a - b);
+  }
+  return true;
+}
+
+// (WS) a chain whose stored states cannot all be weighted at the SMC's next
+// target keeps only its final state: its last stored state when that is the
+// final one, else the final state itself (then the adaptation trace,
+// diagnostics and records, kept per stored state, keep the last stored
+// state's row)
+void StandardMCMCOutput::keep_only_final_state()
+{
+  this->state_summaries.reset();
+  const size_t n = this->length();
+  if (n == 0)
+    return;
+  if (this->rich_storage)
+  {
+    if (this->last_iteration_stored)
+    {
+      if (n > 1)
+        this->output.erase(this->output.begin(), this->output.end() - 1);
+    }
+    else
+    {
+      this->output.clear();
+      this->output.push_back(this->current);
+    }
+  }
+  else
+  {
+    if (n > 1)
+      this->store.keep_points(std::vector<size_t>(1, n - 1));
+    if (!this->last_iteration_stored)
+    {
+      std::vector<double> extras(this->store.get_number_of_extra_columns(), 0.0);
+      if (!extras.empty() && (this->current.factor_variables != NULL))
+        this->current.factor_variables->compact_values(extras.data());
+      this->store.set_point(0, this->current.parameters, extras.empty() ? NULL : extras.data());
+    }
+  }
+  if (this->signs_recorded && (this->signs.size() == n))
+  {
+    double last = (!this->last_iteration_stored && (this->current.factor_variables != NULL)) ?
+      this->current.factor_variables->sign() : this->signs.back();
+    this->signs.assign(1, last);
+  }
+  if (this->records_adaptation && (this->adaptation_columns > 0) &&
+      (this->adaptation_trace.size() == n*this->adaptation_columns))
+    this->adaptation_trace.erase(this->adaptation_trace.begin(),
+                                 this->adaptation_trace.end() - this->adaptation_columns);
+  if (this->diagnostics)
+  {
+    Diagnostics &d = *this->diagnostics;
+    const size_t width = d.names.size();
+    if ((width > 0) && (d.rows.size() == n*width))
+      d.rows.erase(d.rows.begin(), d.rows.end() - width);
+    // the records' rows of the last stored iteration, numbered 1
+    for (auto &record : d.records)
+    {
+      const size_t w = d.record_width[record.first];
+      std::vector<double> kept;
+      for (size_t r = 0; (w > 0) && (r + w <= record.second.size()); r += w)
+        if (record.second[r] == double(d.stored_iterations))
+        {
+          kept.push_back(1.0);
+          kept.insert(kept.end(), record.second.begin() + r + 1, record.second.begin() + r + w);
+        }
+      record.second.swap(kept);
+    }
+    d.stored_iterations = 1;
+  }
+  this->last_iteration_stored = true;
 }
 
 void StandardMCMCOutput::set_current(Particle &&particle_in)

@@ -1,4 +1,6 @@
-CXX_STD = CXX14
+# (no CXX_STD: R ignores the obsolete CXX14 request and uses its default,
+# as on Unix; R CMD check noted it. -Wno-pedantic was removed too: R CMD
+# check warns about it as a non-portable flag. CI run logs_135185037505.)
 PKG_CXXFLAGS += -DRCPP_PARALLEL_USE_TBB=1
 
 PKG_LIBS += $(shell "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" \
@@ -11,10 +13,6 @@ PKG_CPPFLAGS += -DHIGHFIVE_USE_BOOST=0
 # HDF5 from Rtools' toolchain (static: --static adds the libraries it needs)
 PKG_CPPFLAGS += $(shell pkg-config --cflags hdf5 2>/dev/null)
 PKG_LIBS += $(shell pkg-config --static --libs hdf5 2>/dev/null || echo "-lhdf5 -lsz -laec -lz")
-# override needed because R passes these as command-line args to make
-override CXXFLAGS += -Wno-pedantic
-override CXX14FLAGS += -Wno-pedantic
-override CXX17FLAGS += -Wno-pedantic
 MAKEFLAGS += -j$(NUMBER_OF_PROCESSORS)
 
 # R passes the object list to make on the command line, which Windows cuts

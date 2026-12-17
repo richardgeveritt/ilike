@@ -91,6 +91,20 @@ public:
   virtual void record_names(std::vector<std::string> &names) const {}
   virtual size_t fill_record(const std::string &name, std::vector<double> &rows, size_t &width) const { return 0; }
 
+  // (WS, dev/algorithms/smc.md) the weights of the stored states of a chain
+  // run under an SMC's target t-1, at its target t: for each stored state,
+  // log G_t at it (its target at schedule, from the adaptive summary taken
+  // when it was stored, minus its target then), appended to values; false
+  // (nothing appended) when a stored state has no summary (its value at the
+  // new target would need new factor evaluations). None by default.
+  virtual bool stored_state_log_incremental_weights(const Parameters &schedule,
+                                                    std::vector<double> &values) const { return false; }
+  // (WS) whether the last stored state is the chain's final state (back())
+  virtual bool last_stored_is_final() const { return false; }
+  // (WS) the stored states reduced to the chain's final state (when they
+  // cannot all be weighted at the SMC's next target); nothing by default
+  virtual void keep_only_final_state() {}
+
   virtual void write_factors(const std::string &directory_name,
                              const std::string &index) const=0;
   virtual void write_ensemble_factors(const std::string &directory_name,

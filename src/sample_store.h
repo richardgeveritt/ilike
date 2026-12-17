@@ -99,6 +99,10 @@ public:
   // Overwrite the extra values of point i.
   void set_extras(size_t i, const double *extra_values);
 
+  // (WS, dev/algorithms/smc.md) keep only the points at the given indices
+  // (increasing), in that order: point rows[j] becomes point j
+  void keep_points(const std::vector<size_t> &rows);
+
   // Extra value j of point i.
   double extra_at(size_t i, size_t j) const;
 

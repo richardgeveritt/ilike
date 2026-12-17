@@ -22,7 +22,8 @@ annealed_log_evidence <- function(p)
 }
 
 # Weighted mean and variance of one scalar parameter at each target, using
-# each particle's last stored MCMC iteration (the state the weight belongs to).
+# each particle's last stored MCMC iteration (its final state; every stored
+# iteration has its own weight, so all rows could be used, dev/algorithms/smc.md WS).
 smc_weighted_moments_by_target <- function(output)
 {
   t(sapply(sort(unique(output$Target)), function(target) {

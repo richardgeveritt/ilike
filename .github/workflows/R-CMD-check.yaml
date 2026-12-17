@@ -58,8 +58,12 @@ jobs:
       # runner at the same point of the tests, most likely out of its 16 GB.
       # A worker keeps the memory it has grown to, and a few test files peak
       # at 3-6 GB (dev/efficiency.md, "Memory of the test suite"). The
-      # memory log below shows whether 3 is enough.
-      TESTTHAT_CPUS: ${{ matrix.config.os == 'windows-latest' && '4' || '3' }}
+      # memory log below shows whether 3 is enough. It was for the push runs
+      # (CRAN mode: at most 7.3 GB, logs_134706518053), but on 2026-12-17
+      # (logs_135185037505) both ubuntu jobs of the nightly full run were
+      # stopped again, with the long tests' 3-6 GB files: so Ubuntu's full
+      # runs (nightly and on demand) use 2 workers.
+      TESTTHAT_CPUS: ${{ matrix.config.os == 'windows-latest' && '4' || (startsWith(matrix.config.os, 'ubuntu') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) && '2' || '3' }}
       # R's limit on loaded DLLs (default 614). The tests run in one R
       # session and every model compiled there stays loaded, so by
       # test-unnormalised.R the nightly run reached the limit on every

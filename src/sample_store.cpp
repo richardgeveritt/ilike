@@ -426,6 +426,28 @@ void SampleStore::set_extras(size_t i, const double *extra_values)
     extra_column[j] = extra_values[j];
 }
 
+void SampleStore::keep_points(const std::vector<size_t> &rows)
+{
+  for (size_t j = 0; j < rows.size(); ++j)
+  {
+    size_t i = rows[j];
+    if ((i >= this->number_of_points) || ((j > 0) && (i <= rows[j - 1])))
+      Rcpp::stop("SampleStore::keep_points: the points to keep are not increasing indices of stored points.");
+    if (i == j)
+      continue;
+    // (j < i: column j was already copied from, or is not kept)
+    if (this->total_dimension > 0)
+      this->values.col(j) = this->values.col(i);
+    if (this->number_of_extra_columns > 0)
+      this->extras.col(j) = this->extras.col(i);
+    for (auto &values : this->any_values)
+      values[j] = values[i];
+  }
+  this->number_of_points = rows.size();
+  for (auto &values : this->any_values)
+    values.resize(rows.size());
+}
+
 double SampleStore::extra_at(size_t i, size_t j) const
 {
   if ((i >= this->number_of_points) || (j >= this->number_of_extra_columns))

@@ -233,6 +233,9 @@ time_frequency = function(results, spectrum, frequencies = pi*(1:64)/64, index =
   targets = sort(unique(o$Target))
   pieces = lapply(targets, function(t) {
     s = o[o$Target == t, ]
+    # (each particle's final state, with its weight: the last stored iteration)
+    if ("Iteration" %in% names(s))
+      s = s[s$Iteration == max(s$Iteration), ]
     s = s[order(s$Particle, s$ParameterName, s$Dimension), ]
     particles = sort(unique(s$Particle))
     variables = unique(s$ParameterName)

@@ -590,6 +590,16 @@ protected:
   // every value are those of the per-particle path (one chunk); chunks of
   // chunk_size particles use their own streams, as in importance sampling.
   bool can_move_flat() const;
+  // (WS, dev/algorithms/smc.md) whether this SMC gives each stored state of
+  // its chains its own weight (an ordinary SMC whose output is written: not
+  // MCMC runs, waste-free or coupled chains, or conditional runs); then the
+  // moves keep each stored state's adaptive summary, and weight_stored_states
+  // weights the states of each generation at its target, or marks the
+  // generation to keep only its chains' final states when that would need
+  // new factor evaluations
+  bool weights_stored_states() const;
+  void prepare_state_summaries();
+  void weight_stored_states(Particles &generation);
   void repoint_after_drawing_from_group(Particles* next_particles); // (dev/efficiency.md item 3)
   // (CS2b-3) the conditions on the moves and factors of can_move_flat, which
   // waste-free moves need too (without its refusal of conditional runs)

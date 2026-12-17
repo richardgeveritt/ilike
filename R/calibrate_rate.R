@@ -625,6 +625,9 @@ rate_path_run = function(recipe, algorithm, path, rates, model_parameter_list, r
     if (length(targets) == 0)
       stop(paste(who, ": the SMC did not reach the rate ", rates[j], ".", sep = ""), call. = FALSE)
     rows = output[output$Target == max(targets), ]
+    # (each particle's final state, with its weight: the last stored
+    # iteration of its move)
+    rows = rows[rows$Iteration == max(rows$Iteration), ]
     particles = split(rows, rows$Particle)
     log_weights = sapply(particles, function(p) p$LogWeight[1])
     log_weights = log_weights - max(log_weights)
