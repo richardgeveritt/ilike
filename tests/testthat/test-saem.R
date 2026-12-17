@@ -50,7 +50,8 @@ test_that("saem: a short run, its path and reproducibility; refusals", {
   expect_identical(short(1)$path, a$path)
   # (C905) the trial values evaluated in place (only the terms reading each element, then undone): the same path
   # as when every trial evaluated the factors whole (the sum of the path with 0.0.127.0)
-  expect_equal(sum(as.matrix(a$path[, c("mu[1]", "mu[2]", "p")])), 172.45730696583306, tolerance = 1e-14)
+  # (1e-10, not 1e-14: a build compiled with other flags, e.g. the AddressSanitizer one, rounds differently, C1022)
+  expect_equal(sum(as.matrix(a$path[, c("mu[1]", "mu[2]", "p")])), 172.45730696583306, tolerance = 1e-10)
 
   # refusals
   expect_error(ilike::MCMC(r, algorithm = "fit"), "run it with maximise")

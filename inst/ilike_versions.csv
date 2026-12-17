@@ -306,3 +306,4 @@ version,date,note
 0.0.150.0,2026-12-16,"estimate_variability(recipe, parameters): repeats an estimated likelihood at one point and reports its relative variance, the standard deviation of its log and the factor by which to scale the number of particles, ensemble members or simulations, aiming at a relative variance of 1.5 or, with criterion = \"log_sd\", an sd of the log of 1.2"
 0.0.150.1,2026-12-16,"the khat(...) criterion compiles again (it reads the weights of an ensemble as the ESS criterion does)"
 0.0.150.2,2026-12-17,"estimator = path and other estimator settings in an algorithm section work again (only estimator = unbiased(...) selects unbiased MCMC), and error messages use only ASCII characters"
+0.0.150.3,2026-12-17,"a test of the SAEM path allows for rounding that differs between compilers"

@@ -196,8 +196,15 @@ test_that("coupled conditional particle filters meet; other resampling schemes a
                                                 initial_values = um_ssm_start))
     o = ilike::load_unbiased_mcmc_output("um_csmc", nonzero = FALSE)
     for (p in 1:3)
-      expect_identical(o$Value[(o$Pair == p) & (o$ParameterName == "x") & (o$Chain == "X") & (o$Time == tau$MeetingTime[p])],
-                       o$Value[(o$Pair == p) & (o$ParameterName == "x") & (o$Chain == "Y") & (o$Time == tau$MeetingTime[p] - 1L)])
+    {
+      # (a failure once in a full verification, c1021, not reproduced since: the label shows what differed)
+      met_x = o$Value[(o$Pair == p) & (o$ParameterName == "x") & (o$Chain == "X") & (o$Time == tau$MeetingTime[p])]
+      met_y = o$Value[(o$Pair == p) & (o$ParameterName == "x") & (o$Chain == "Y") & (o$Time == tau$MeetingTime[p] - 1L)]
+      expect_identical(met_x, met_y,
+                       label = paste0(path, ", pair ", p, ", tau ", tau$MeetingTime[p], ": X = (", paste(format(met_x, digits = 17), collapse = ", "),
+                                      "), Y = (", paste(format(met_y, digits = 17), collapse = ", "), "), all meeting times ",
+                                      paste(tau$MeetingTime, collapse = ", ")))
+    }
   }
   expect_error(suppressMessages(ilike::unbiased_MCMC(um_ssm("conditional_smc(x, particles = 10)"), pairs = 2, burn_in = 0, length = 1,
                                                      initial_values = um_ssm_start)), "multinomial")
