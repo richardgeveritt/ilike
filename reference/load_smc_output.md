@@ -95,9 +95,7 @@ load_smc_output(
 ## Value
 
 A data frame containing the SMC output. For SMC with MCMC moves, each
-particle's move may store several states (Iteration 1, 2, ... of its
-chain); each stored state has its own LogWeight at its target, and the
-weights of a target's rows are normalised to sum to 1, so a weighted
-estimate may use every row. (When weighting the earlier states would
-need the factors evaluated again, as under data tempering, only each
-particle's final state is written.)
+row is a particle at its target: the final state of the move that moved
+it there (with waste-free chains every state of a chain is a particle),
+with its LogWeight; the weights of a target's rows are normalised to sum
+to 1.
