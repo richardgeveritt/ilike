@@ -50,7 +50,6 @@ bool StandardMCMCOutput::reset_for_new_chain(const MCMC* mcmc_in, Particle &scra
   this->adaptation_final.clear();
   this->adaptation_columns = 0;
   this->algorithm_parameters.clear();
-  this->state_summaries.reset(); // (WS: asked for again by each run)
   if (this->termination != NULL)
     this->termination->set_parameters(this); // (its counter: this output's)
   scratch = std::move(this->current);
@@ -112,7 +111,6 @@ void StandardMCMCOutput::make_copy(const StandardMCMCOutput &another)
   this->diagnostics.reset(another.diagnostics ? new Diagnostics(*another.diagnostics) : NULL);
   this->signs_recorded = another.signs_recorded;
   this->signs = another.signs;
-  this->state_summaries.reset(another.state_summaries ? new StateSummaries(*another.state_summaries) : NULL);
 }
 
 void StandardMCMCOutput::push_back(const Particle &particle_in)
@@ -134,7 +132,18 @@ void StandardMCMCOutput::record(const Particle &particle_in)
   {
       return;
   }
+  this->store_state(particle_in, false);
+}
 
+// (WP, dev/algorithms/smc.md) an SMC's chain, whose output is the chain's
+// final state only: that state stored, whatever the burn-in and thinning
+void StandardMCMCOutput::record_final(const Particle &particle_in)
+{
+  this->store_state(particle_in, true);
+}
+
+void StandardMCMCOutput::store_state(const Particle &particle_in, bool only_one)
+{
   // a stored iteration: with it, the adaptation state after this iteration
   if (this->records_adaptation)
   {
@@ -206,7 +215,7 @@ void StandardMCMCOutput::record(const Particle &particle_in)
       this->store.set_number_of_extra_columns(number_of_values);
       this->compact_scratch.assign(number_of_values, 0.0);
       size_t known = (this->termination!=NULL) ? this->termination->get_known_number_of_iterations() : 0;
-      if (known > this->burn_in)
+      if (!only_one && (known > this->burn_in))
         this->store.reserve_after_first((known - this->burn_in)/this->thin + 1);
     }
     // (dev/plan.md 3.22 U9 R2) signed pseudo-marginal: each stored point's sign
@@ -236,80 +245,16 @@ void StandardMCMCOutput::record(const Particle &particle_in)
     // it is the current one, with the current state's following runs)
     this->last_iteration_stored = true;
   }
-  if (this->state_summaries)
-    this->capture_state_summary(particle_in);
 }
 
-void StandardMCMCOutput::capture_state_summaries(const Index* index)
-{
-  if (index == NULL)
-  {
-    this->state_summaries.reset();
-    return;
-  }
-  this->state_summaries.reset(new StateSummaries());
-  this->state_summaries->index = index;
-}
-
-// (WS) a stored state's summary and target, as SMC::weight_from_summaries_if_possible
-// reads a particle's (adaptive_summary, then previous_target_evaluated, which
-// after a move is its cached value over the index: SMCMCMCMove::move); none
-// when a factor has no summary, or its value at a new target needs the
-// point's factors evaluated again (route F): then the states are not weighted
-void StandardMCMCOutput::capture_state_summary(const Particle &particle_in)
-{
-  StateSummaries &s = *this->state_summaries;
-  if (!s.available)
-    return;
-  const FactorVariables* factor_variables = particle_in.factor_variables.get();
-  int size = (factor_variables == NULL) ? -1 : factor_variables->adaptive_summary_size(s.index);
-  if ((size < 0) || ((s.size >= 0) && (size != s.size)) || factor_variables->summaries_need_points(s.index))
-  {
-    s.available = false;
-    s.values.clear();
-    return;
-  }
-  s.size = size;
-  size_t first = s.values.size();
-  s.values.resize(first + size_t(size) + 1);
-  if (size > 0)
-    factor_variables->adaptive_summary(s.index, s.values.data() + first);
-  s.values[first + size_t(size)] = particle_in.get_cached_likelihoods(s.index);
-}
-
-bool StandardMCMCOutput::stored_state_log_incremental_weights(const Parameters &schedule,
-                                                              std::vector<double> &values) const
-{
-  const size_t n = this->length();
-  if (!this->state_summaries || !this->state_summaries->available || (n == 0) ||
-      (this->current.factor_variables == NULL))
-    return false;
-  const StateSummaries &s = *this->state_summaries;
-  const size_t stride = size_t(s.size) + 1;
-  if (s.values.size() != n*stride)
-    return false;
-  // (the summaries are evaluated by the chain's current factor variables, of
-  // the same factors, as SMC::weight_from_summaries_if_possible does with one
-  // particle's)
-  std::vector<double> targets(n);
-  this->current.factor_variables->smcadaptive_from_summaries(s.index, s.values.data(), stride, n, schedule, targets.data());
-  for (size_t k = 0; k < n; ++k)
-  {
-    double a = targets[k];
-    double b = s.values[k*stride + size_t(s.size)];
-    values.push_back((a == -arma::datum::inf) ? -arma::datum::inf : a - b);
-  }
-  return true;
-}
-
-// (WS) a chain whose stored states cannot all be weighted at the SMC's next
-// target keeps only its final state: its last stored state when that is the
-// final one, else the final state itself (then the adaptation trace,
+// (WS, WP) an SMC chain whose output is its final state only, but which
+// recorded every state (it adapts or records diagnostics), keeps only its
+// final state: its last stored state when that is the final one, else the
+// final state itself (then the adaptation trace,
 // diagnostics and records, kept per stored state, keep the last stored
 // state's row)
 void StandardMCMCOutput::keep_only_final_state()
 {
-  this->state_summaries.reset();
   const size_t n = this->length();
   if (n == 0)
     return;

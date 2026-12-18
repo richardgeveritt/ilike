@@ -206,16 +206,6 @@ bool StochasticScanMCMC::evaluate_unadjusted_factors(Particle &particle) const
   return any;
 }
 
-bool StochasticScanMCMC::leaves_factors_evaluated() const
-{
-  for (auto i=this->moves.begin(); i!=this->moves.end(); ++i)
-  {
-    if (!(*i)->leaves_factors_evaluated())
-      return false;
-  }
-  return true;
-}
-
 bool StochasticScanMCMC::reads_cached_factors() const
 {
   for (auto i=this->moves.begin(); i!=this->moves.end(); ++i)

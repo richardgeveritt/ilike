@@ -6,20 +6,13 @@ test_that("SMC with MCMC moves and fixed annealing gives the right evidence and 
   expect_equal(test_smc_annealing_z("smc_annealing"), annealed_log_evidence(1), tolerance = 0.05)
 
   # Each target after the first is reached by reweighting the particles from
-  # the previous one and storing several MCMC iterations per particle. Each
-  # stored iteration has its own weight at the target (dev/algorithms/smc.md
-  # WS): the particles' last iterations alone, and all rows, give the moments.
+  # the previous one and moving them by several MCMC iterations; each
+  # particle is its chain's final state (dev/algorithms/smc.md WP), so the
+  # output has one row per particle, with weights summing to 1.
   output = ilike::load_smc_output("smc_annealing")
   moments = smc_weighted_moments_by_target(output)
-  all_rows = t(sapply(sort(unique(output$Target)), function(target) {
-    o = output[output$Target == target, ]
-    w = exp(o$LogWeight)
-    m = sum(w*o$Value)
-    c(sum = sum(w), mean = m, var = sum(w*(o$Value - m)^2))
-  }))
-  expect_equal(unname(all_rows[, "sum"]), rep(1, nrow(all_rows)), tolerance = 1e-10)
-  expect_equal(unname(all_rows[, "mean"]), rep(1, nrow(all_rows)), tolerance = 0.1)
-  expect_equal(unname(all_rows[, "var"]), 1/(1 + c(0.25, 0.5, 0.75, 1)), tolerance = 0.1)
+  expect_identical(unique(output$Iteration), 1L)
+  expect_equal(as.vector(tapply(exp(output$LogWeight), output$Target, sum)), rep(1, 4), tolerance = 1e-10)
   # The power-0 target (the prior) is not written out: target 1 is the prior
   # sample reweighted to power 0.25.
   powers = c(0.25,0.5,0.75,1)
@@ -332,10 +325,8 @@ test_that("annealing from an importance proposal, with moves on some of the para
   half = o[o$TargetParameters == "power=0.5;", ]
   w = exp(half$LogWeight - max(half$LogWeight)); w = w/sum(w)
   m = sum(w*half$Value)
-  # the bridge q^(1/2) (prior x likelihood)^(1/2): N(2/3, 2/3), from every
-  # stored iteration with its own weight (dev/algorithms/smc.md WS); over 8
-  # seeds the mean is 0.665 (s.e. 0.004) and one run's sd 0.011, so 3 sd
-  expect_equal(m, 2/3, tolerance = 0.05)
+  # the bridge q^(1/2) (prior x likelihood)^(1/2): N(2/3, 2/3)
+  expect_equal(m, 2/3, tolerance = 0.03)
   expect_equal(sum(w*(half$Value - m)^2), 2/3, tolerance = 0.05)
 })
 

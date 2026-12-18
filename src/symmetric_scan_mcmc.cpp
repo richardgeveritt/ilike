@@ -48,6 +48,23 @@ std::vector<const ProposalKernel*> SymmetricScanMCMC::get_proposals() const
   return proposals;
 }
 
+// (dev/engine.md SS) a scan of one move that is reversible by itself (one
+// Metropolis or Metropolis-Hastings step) is that move applied once: it is
+// already a reversible kernel, and running it again in reverse would only
+// double its cost
+bool SymmetricScanMCMC::single_reversible_move() const
+{
+  const MCMC* only = NULL;
+  if (!this->linked_moves.empty())
+  {
+    if (this->linked_moves.size() == 1)
+      only = this->linked_moves[0];
+  }
+  else if (this->moves.size() == 1)
+    only = this->moves[0].get();
+  return (only != NULL) && only->reversible_as_a_whole();
+}
+
 // in order, then reversed (each move's reverse), with the caller's tuning
 void SymmetricScanMCMC::forward(RandomNumberGenerator &rng, Particle &particle, Particle* scratch) const
 {
@@ -107,7 +124,8 @@ void SymmetricScanMCMC::move_in_place(RandomNumberGenerator &rng, Particle &part
   if (this->caller_tuning != NULL)
     particle.tuning = this->caller_tuning;
   this->forward(rng, particle, NULL);
-  this->backward(rng, particle);
+  if (!this->single_reversible_move())
+    this->backward(rng, particle);
   particle.tuning = own;
 }
 
@@ -117,7 +135,8 @@ void SymmetricScanMCMC::move_in_place(RandomNumberGenerator &rng, Particle &part
   if (this->caller_tuning != NULL)
     particle.tuning = this->caller_tuning;
   this->forward(rng, particle, &scratch);
-  this->backward(rng, particle);
+  if (!this->single_reversible_move())
+    this->backward(rng, particle);
   particle.tuning = own;
 }
 

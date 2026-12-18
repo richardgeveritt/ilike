@@ -834,11 +834,32 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
     this->reference_rows.assign(G, 0);
   }
   Particle scratch;
+  // (dev/engine.md SS-Q2) a plain run (no waste-free chains, no estimated
+  // factors): the last point is evaluated once (evaluate_likelihoods computes
+  // the fixed parts too), and each earlier point, made by the kernel at the
+  // next generation's target, holds its fixed parts already, so only the
+  // parts that read the schedule are evaluated again; each evaluated point is
+  // kept for the forward run. The values are the same as before.
+  const bool plain = (M == 0) && estimated.empty();
+  this->reference_points_evaluated.clear();
+  if (plain)
+    this->reference_points_evaluated.resize(G);
   for (size_t g = G - 1; g > 0; --g)
   {
     this->sequencer.set_last_value(schedule[g]);
-    particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
-    particle.evaluate_likelihoods(this->index.get());
+    if (plain)
+    {
+      if (g == G - 1)
+        particle.evaluate_likelihoods(this->index.get());
+      else
+        particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+      this->reference_points_evaluated[g] = particle;
+    }
+    else
+    {
+      particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+      particle.evaluate_likelihoods(this->index.get());
+    }
     if (M > 0)
     {
       if (this->cancelled_index != NULL)
@@ -899,6 +920,7 @@ arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, c
   }
   this->reference_chain_states.clear();
   this->reference_rows.clear();
+  this->reference_points_evaluated.clear();
   output->write_to_file_flag = false;
   Particles &last = output->back();
   if (last.normalised_log_weights.n_elem != this->number_of_particles)
@@ -2308,22 +2330,18 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
     (from_flat && current_particles->adaptive_summaries_used) ? current_particles->last_trial_schedule
                                                                : this->sequencer.schedule_parameters;
 
+  // (WP, dev/algorithms/smc.md) each particle is its chain's final state:
+  // only that state is stored (MCMC runs store every state)
+  const bool final_only = this->final_states_only();
+  const size_t stored_per_chain = final_only ? std::min<size_t>(m, 1) : m;
   next_particles->flat = true;
   next_particles->flat_size = N;
-  next_particles->flat_output_lengths.assign(N, double(m));
+  next_particles->flat_output_lengths.assign(N, double(stored_per_chain));
   next_particles->adaptive_previous_targets.set_size(N);
 
   bool keep_records = this->write_factor_output;
   size_t number_of_records = 0;
   int summary_size = -1;
-  // (WS) each stored state's summary and target, when the chains store more
-  // than one state and their output is written (as the rich chains keep
-  // them: StandardMCMCOutput::capture_state_summary)
-  const bool want_state_summaries = (m > 1) && this->weights_stored_states();
-  bool keep_state_summaries = false;
-  int state_summary_size = -1;
-  next_particles->state_summaries.reset();
-  next_particles->state_previous_targets.reset();
   // the first state to be stored, and the first particle to finish, fix the
   // layouts (every particle gives the same; set_point checks it)
   std::once_flag chain_setup;
@@ -2332,6 +2350,34 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
   RandomNumberGenerator first_stream(*worker->get_rng());
   first_stream.seed(worker->get_seed());
   std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+
+  // a stored state, in row `row` of the chain store (as StandardMCMCOutput::record)
+  auto store_state = [&](size_t row, Particle &current, std::vector<double> &records)
+  {
+    std::call_once(chain_setup, [&]()
+    {
+      if (keep_records && (current.factor_variables != NULL))
+      {
+        if (!current.factor_variables->has_compact_values())
+          Rcpp::stop("SMCMCMCMove::move_flat: a factor has no compact record.");
+        number_of_records = current.factor_variables->number_of_compact_values();
+        next_particles->flat_points.set_number_of_extra_columns(number_of_records);
+        next_particles->flat_record_writer.reset(current.factor_variables->duplicate());
+        next_particles->flat_record_writer->set_particle(NULL);
+      }
+      next_particles->flat_points.prepare(current.parameters, N*stored_per_chain);
+    });
+    if (number_of_records > 0)
+    {
+      records.resize(number_of_records);
+      current.factor_variables->compact_values(records.data());
+      next_particles->flat_points.set_point(row, current.parameters, records.data());
+    }
+    else
+    {
+      next_particles->flat_points.set_point(row, current.parameters);
+    }
+  };
 
   auto run_chunk = [&](size_t k, Particle &current, Particle &scratch, std::vector<double> &records)
   {
@@ -2374,50 +2420,11 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
         }
         if ((iteration <= burn_in) || ((thin > 1) && (((iteration - burn_in) % thin) != 0)))
           continue;
+        if (final_only)
+          continue;
         this->mcmc->evaluate_unadjusted_factors(current); // (C538: a kept state's record)
         evaluated = true;
-        // as StandardMCMCOutput::record
-        std::call_once(chain_setup, [&]()
-        {
-          if (keep_records && (current.factor_variables != NULL))
-          {
-            if (!current.factor_variables->has_compact_values())
-              Rcpp::stop("SMCMCMCMove::move_flat: a factor has no compact record.");
-            number_of_records = current.factor_variables->number_of_compact_values();
-            next_particles->flat_points.set_number_of_extra_columns(number_of_records);
-            next_particles->flat_record_writer.reset(current.factor_variables->duplicate());
-            next_particles->flat_record_writer->set_particle(NULL);
-          }
-          next_particles->flat_points.prepare(current.parameters, N*m);
-          if (want_state_summaries && (current.factor_variables != NULL))
-          {
-            state_summary_size = current.factor_variables->adaptive_summary_size(this->index.get());
-            keep_state_summaries = (state_summary_size >= 0) &&
-              !current.factor_variables->summaries_need_points(this->index.get());
-            if (keep_state_summaries)
-            {
-              next_particles->state_summaries.set_size(size_t(state_summary_size), N*m);
-              next_particles->state_previous_targets.set_size(N*m);
-            }
-          }
-        });
-        size_t row = i*m + stored;
-        if (number_of_records > 0)
-        {
-          records.resize(number_of_records);
-          current.factor_variables->compact_values(records.data());
-          next_particles->flat_points.set_point(row, current.parameters, records.data());
-        }
-        else
-        {
-          next_particles->flat_points.set_point(row, current.parameters);
-        }
-        if (keep_state_summaries)
-        {
-          if (state_summary_size > 0)
-            current.factor_variables->adaptive_summary(this->index.get(), next_particles->state_summaries.colptr(row));
-          next_particles->state_previous_targets[row] = current.get_cached_likelihoods(this->index.get());
-        }
+        store_state(i*m + stored, current, records);
         ++stored;
       }
 
@@ -2429,6 +2436,9 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
       }
       if (!evaluated)
         this->mcmc->evaluate_unadjusted_factors(current); // (C538)
+      // (WP) the chain's final state, the particle's only stored one
+      if (final_only && (stored_per_chain == 1))
+        store_state(i, current, records);
       // as move(): the target over the SMC's index, which becomes the
       // particle's previous target (set_previous_target_evaluated_to_target_evaluated)
       double target = current.get_cached_likelihoods(this->index.get());
@@ -2485,120 +2495,26 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
   worker->set_seed(worker->get_seed() + N);
 }
 
-// (WS, dev/algorithms/smc.md) Each stored state of a chain is a draw for the
-// target t-1 its move kept invariant; reweighted to t by its own incremental
-// weight G_t it is properly weighted for t, as in waste-free SMC. This is
-// only for the output: the algorithm (resampling, evidence, the choice of
-// the next target) uses the particles' weights, at their chains' final
-// states.
-bool SMCMCMCMove::weights_stored_states() const
+// (WP, dev/algorithms/smc.md; owner, 2026-12-17) In an SMC with MCMC moves
+// each particle is its chain's final state, in the output and for the
+// adaptors (with waste-free chains every state is a particle). The chains'
+// earlier states are draws for the previous target, which the particle's
+// weight does not cover, so they are not kept. MCMC runs (chains_only),
+// waste-free and coupled chains keep every state.
+bool SMCMCMCMove::final_states_only() const
 {
-  return this->outputs_written && !this->chains_only && (this->waste_free_chains == 0) &&
-    !this->coupled_pairs && this->reference.empty() && (this->mcmc != NULL);
+  return !this->chains_only && (this->waste_free_chains == 0) && !this->coupled_pairs;
 }
 
-void SMCMCMCMove::prepare_state_summaries()
+// (WP) a generation whose chains recorded more than their final states (moves
+// that adapt or record diagnostics record every state): the writers keep the
+// final ones (Particles::keep_only_final_states)
+void SMCMCMCMove::mark_final_states(Particles &generation) const
 {
-  // (moves that leave a factor unevaluated, unadjusted ones, store states
-  // whose cached values are not their own: not kept, so not weighted)
-  // (nor when a chain stores at most one state: nothing to weight)
-  bool keep = this->weights_stored_states() && this->mcmc->leaves_factors_evaluated() &&
-    this->transformations.empty() && !this->held_update;
-  const size_t iterations = this->mcmc->known_number_of_iterations();
-  if (keep && (iterations > 0))
-  {
-    const size_t burn_in = this->mcmc->get_burn_in();
-    const size_t thin = std::max<size_t>(this->mcmc->get_thin(), 1);
-    keep = (iterations > burn_in) && ((iterations - burn_in)/thin > 1);
-  }
-  this->mcmc->set_state_summary_index(keep ? this->index.get() : NULL);
-}
-
-void SMCMCMCMove::weight_stored_states(Particles &generation)
-{
-  generation.state_log_weights.reset();
   generation.final_states_only = false;
-  if (!this->weights_stored_states())
+  if (!this->final_states_only() || generation.is_flat() || (generation.size() == 0))
     return;
-  const size_t N = generation.size();
-  if ((N == 0) || (generation.previous_normalised_log_weights.n_elem != N) ||
-      (generation.unnormalised_log_weights.n_elem != N))
-    return;
-  const arma::rowvec lengths = generation.get_output_lengths();
-  if (lengths.max() <= 1.0)
-    return; // (one stored state per chain: its weight is the particle's)
-  const size_t total = size_t(arma::accu(lengths));
-  const Parameters &schedule = this->sequencer.schedule_parameters;
-  // whether each chain's last stored state is its final one: on the flat
-  // path, when the chain's last iteration is stored (after the burn-in,
-  // every thin-th)
-  std::vector<char> last_is_final(N, 0);
-  std::vector<double> increments;
-  // free: the target's factors at each stored state from its summary (the
-  // states' factors were the target's at t-1 and are kept cached; TSMC maps
-  // and held parameter updates change the particles between targets)
-  bool free = this->transformations.empty() && !this->held_update && this->mcmc->leaves_factors_evaluated();
-  if (generation.is_flat())
-  {
-    size_t iterations = this->mcmc->known_number_of_iterations();
-    size_t thin = std::max<size_t>(this->mcmc->get_thin(), 1);
-    size_t burn_in = this->mcmc->get_burn_in();
-    bool final_stored = (iterations > burn_in) && (((iterations - burn_in) % thin) == 0);
-    std::fill(last_is_final.begin(), last_is_final.end(), char(final_stored));
-    const FactorVariables* evaluator = generation.flat_summary_evaluator.get();
-    free = free && (evaluator != NULL) && (generation.state_previous_targets.n_elem == total) &&
-      (generation.state_summaries.n_cols == total) && !evaluator->summaries_need_points(this->index.get());
-    if (free)
-    {
-      std::vector<double> targets(total);
-      const size_t stride = generation.state_summaries.n_rows;
-      evaluator->smcadaptive_from_summaries(this->index.get(), generation.state_summaries.memptr(), stride, total,
-                                            schedule, targets.data());
-      increments.resize(total);
-      for (size_t r = 0; r < total; ++r)
-        increments[r] = (targets[r] == -arma::datum::inf) ? -arma::datum::inf : targets[r] - generation.state_previous_targets[r];
-    }
-    generation.state_summaries.reset();
-    generation.state_previous_targets.reset();
-    if (!free)
-    {
-      // (a chain whose final state was not stored keeps its stored states,
-      // weighted as before: the loader repeats the particle's weight)
-      if (final_stored)
-        generation.final_states_only = true;
-      return;
-    }
-  }
-  else
-  {
-    increments.reserve(total);
-    for (size_t i = 0; (i < N) && free; ++i)
-    {
-      const MoveOutput* chain = generation.particles[i].get();
-      last_is_final[i] = char(chain->last_stored_is_final());
-      free = chain->stored_state_log_incremental_weights(schedule, increments);
-    }
-    if (!free || (increments.size() != total))
-    {
-      generation.final_states_only = true;
-      return;
-    }
-  }
-  // log W_{n,t-1} + log G_t(x) for each stored state; the final state's is
-  // the particle's weight (C570: a NaN target is zero density)
-  generation.state_log_weights.set_size(total);
-  size_t row = 0;
-  for (size_t i = 0; i < N; ++i)
-  {
-    const size_t length = size_t(lengths[i]);
-    for (size_t k = 0; k < length; ++k, ++row)
-    {
-      double w = generation.previous_normalised_log_weights[i] + increments[row];
-      if ((k + 1 == length) && last_is_final[i])
-        w = generation.unnormalised_log_weights[i];
-      generation.state_log_weights[row] = std::isnan(w) ? -arma::datum::inf : w;
-    }
-  }
+  generation.final_states_only = (generation.get_output_lengths().max() > 1.0);
 }
 
 // (dev/algorithms/smc.md OA2a) a flat copy of a generation: its points and
@@ -2768,7 +2684,7 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     // the output is not written: only their final states are used (MCMC runs
     // and waste-free SMC use them all)
     this->mcmc->set_store_iterations(this->chains_only || (this->waste_free_chains > 0) || this->outputs_written);
-    this->prepare_state_summaries(); // (WS)
+    this->mcmc->set_store_final_only(this->final_states_only()); // (WP)
     // (dev/plan.md 3.21 (c3)) adaptive_iterations: a pilot pass of one
     // iteration first
     this->start_adaptive_moves();
@@ -2889,8 +2805,8 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
           this->make_generation_whole(current_state->back());
         transformation->transform_after_weighting(current_state, this->sequencer.last_value());
       }
-    // (WS) the weights of the chains' stored states at this target
-    this->weight_stored_states(current_state->back());
+    // (WP) the output keeps each particle's final state
+    this->mark_final_states(current_state->back());
     if (this->show_progress && !this->progress_counts_iterations)
     {
       std::string status;
@@ -3084,7 +3000,7 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     Particles* current_particles = &current_state->back();
     Particles* next_particles = current_state->add_particles(current_particles);
     this->mcmc->set_store_iterations(this->chains_only || this->outputs_written); // (c5: stored only when written)
-    this->prepare_state_summaries(); // (WS)
+    this->mcmc->set_store_final_only(this->final_states_only()); // (WP)
     this->start_adaptive_moves(); // (dev/plan.md 3.21 (c3))
     // (CS2b-3; dev/efficiency.md W3) waste-free chains in the runs of this
     // overload too: in a factor, a move or an annealed path (sav(…,
@@ -3121,10 +3037,27 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     {
       // (the new generation's index: the steps made so far plus one, not the
       // generations stored, which a run keeping only its last few (lag) caps)
-      this->install_reference(*next_particles, current_state->get_smc_iteration() + 1, false);
+      const size_t t = current_state->get_smc_iteration() + 1;
+      this->install_reference(*next_particles, t, false);
       Particle &reference_particle = (*next_particles)[0]->back();
-      reference_particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
-      reference_particle.evaluate_likelihoods(this->index.get());
+      // (dev/engine.md SS-Q2) a plain run: the reference point's factor values
+      // at this target were computed by reference_backwards; copied, not
+      // evaluated again (the same values)
+      VectorFactorVariables* to = dynamic_cast<VectorFactorVariables*>(reference_particle.factor_variables.get());
+      const VectorFactorVariables* from = (t < this->reference_points_evaluated.size()) ?
+        dynamic_cast<const VectorFactorVariables*>(this->reference_points_evaluated[t].factor_variables.get()) : NULL;
+      if ((to != NULL) && (from != NULL))
+      {
+        for (auto f = this->index->begin(); f != this->index->end(); ++f)
+          to->put_back_output(*f, std::unique_ptr<LikelihoodEstimatorOutput>(from->get_output(*f)->duplicate()));
+        reference_particle.forget_gradients();
+        reference_particle.target_evaluated = reference_particle.get_cached_likelihoods(this->index.get());
+      }
+      else
+      {
+        reference_particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+        reference_particle.evaluate_likelihoods(this->index.get());
+      }
     }
     
     current_state->increment_smc_iteration();
@@ -3145,7 +3078,12 @@ void SMCMCMCMove::evaluate_smc(SMCOutput* current_state,
 void SMCMCMCMove::evaluate_smcfixed_part_smc(SMCOutput* current_state,
                                              const Parameters &conditioned_on_parameters)
 {
-  
+  // (dev/engine.md SS-Q2) a plain conditional run's first generation was
+  // evaluated in full at the first target (finish_initial_particles), at the
+  // same points: its fixed parts are already there
+  if (!this->reference_points_evaluated.empty() && this->run_started_from_first_target &&
+      (current_state->number_of_smc_iterations() == 1) && !current_state->back().is_flat())
+    return;
   this->the_worker->smcfixed_weight(this->index.get(),
                                     current_state->back());
 }
@@ -3196,8 +3134,8 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
                                                this->index.get());
     this->transform_before_weighting(current_state, previous_schedule);
     this->finish_weighting_from_summaries(this->index.get(), current_state->back());
-    // (WS) the weights of the chains' stored states at this target
-    this->weight_stored_states(current_state->back());
+    // (WP) the output keeps each particle's final state
+    this->mark_final_states(current_state->back());
     current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
     current_state->set_llhd(current_state->log_likelihood);
     

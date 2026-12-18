@@ -4,6 +4,7 @@
 #include "likelihood_estimator_output.h"
 #include "utils.h"
 #include "move_output.h"
+#include "single_point_move_output.h"
 #include "index.h"
 #include "vector_index.h"
 #include "factors.h"
@@ -344,8 +345,18 @@ void SequentialSMCWorker::specific_move(Particles* next_particles,
   RandomNumberGenerator local_rng(*this->get_rng());
   local_rng.seed(this->get_seed());
   
+  const bool skip_reference = this->the_smc->skips_reference_move();
   for (size_t i = 0; i < this->get_number_of_particles(); ++i)
   {
+    // (dev/engine.md SS-Q2, item 4) a conditional run's particle 0 is
+    // replaced by the reference point after the moves: copied, not moved
+    if (skip_reference && (i == 0))
+    {
+      const Particle &ancestor = (*current_particles)[current_particles->ancestor_variables[0]]->back();
+      next_particles->push_back(new SinglePointMoveOutput(Particle(ancestor)));
+      next_particles->back()->back().previous_self = &ancestor;
+      continue;
+    }
     // (L1) a particle's own tuning (esjd in a run given conditioned
     // parameters), and the score of its jump; the same random numbers
     ParticleTuning* tuning = this->the_smc->tuning_of(i);

@@ -2,6 +2,7 @@
 #define METROPOLISHASTINGSMCMC_H
 
 #include <RcppArmadillo.h>
+#include <typeinfo>
 #include <memory>
 using namespace Rcpp;
 
@@ -71,6 +72,10 @@ public:
   bool adapts() const;
   // (U5a) a Metropolis-Hastings move is reversible
   bool reversible_parts(std::string &why) const { return true; }
+  // (dev/engine.md SS) one step of this class itself is a reversible kernel;
+  // derived moves (PDMP, lifted, exchange, conditional SMC, ...) are not
+  // claimed to be, so the test is on the exact class
+  bool reversible_as_a_whole() const { return typeid(*this) == typeid(MetropolisHastingsMCMC); }
   // (unbiased MCMC, unbiased-mcmc.md UM-2) the coupled step: coupled proposals,
   // then each chain decides with the shared accept step and common uniforms
   bool can_couple(std::string &why) const;

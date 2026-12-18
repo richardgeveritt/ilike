@@ -238,9 +238,6 @@ protected:
     arma::mat points_transposed;   // one column per point
     arma::colvec unnormalised_log_weights;
     arma::colvec normalised_log_weights;
-    // (WS, dev/algorithms/smc.md) each stored point's weight (Particles::
-    // state_log_weights), empty when there is one point per particle
-    arma::colvec state_log_weights;
     std::vector<size_t> ancestors; // empty if the previous generation was not stored
     std::vector<double> output_lengths;
     double incremental_log_likelihood;

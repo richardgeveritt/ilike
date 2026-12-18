@@ -1042,9 +1042,13 @@ test_that("conditional_smc on a variable in the model with an estimated factor h
   expect_equal(c(mean(u), var(u)), c(m, sum(p*g^2) - m^2), tolerance = 0.03)
   expect_lt(acf(u, plot = FALSE)$acf[2], 0.8)
   # (C4) with waste-free chains (the reference chain's states keep their estimates)
+  # (C1026) the kernel, a single Metropolis move, now makes one step per state
+  # (not forward and then in reverse): the chain's lag-one autocorrelation is
+  # 0.80, and over seeds 1-6 the relative errors of the mean and variance had
+  # sds of about 0.016 and 0.02, so 0.05 is about 2.5 sds
   o = run(c(g = "metropolis(norm_rw(u, 0.3))", c = "conditional_smc(u, particles = 6, bridges = 3, kernel = g, waste_free = 2)"), 40000)
   u = o$Value[o$ParameterName == "u"]
-  expect_equal(c(mean(u), var(u)), c(m, sum(p*g^2) - m^2), tolerance = 0.03)
+  expect_equal(c(mean(u), var(u)), c(m, sum(p*g^2) - m^2), tolerance = 0.05)
   # with a random walk on theta: the joint posterior
   pj = outer(g, g, function(t, u) dnorm(t)*dnorm(u, t, 1)*lik(u)); pj = pj/sum(pj)
   pt = rowSums(pj); pu = colSums(pj)

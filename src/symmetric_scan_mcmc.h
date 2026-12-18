@@ -68,6 +68,8 @@ protected:
 
   void forward(RandomNumberGenerator &rng, Particle &particle, Particle* scratch) const;
   void backward(RandomNumberGenerator &rng, Particle &particle) const;
+  // (dev/engine.md SS) one move, reversible by itself: applied once
+  bool single_reversible_move() const;
 
   // not owned: the cycle's moves
   std::vector<const MCMC*> linked_moves;

@@ -237,7 +237,11 @@ test_that("a move left out of the sweep runs only as a kernel", {
   only = changes("  sweep = deterministic(m)", "as_kernel_only")
   expect_true("kernel_only_moves" %in% names(only$recipe$algorithms[[1]]))
   expect_true(any(!only$theta))                  # some paths are rejected
-  expect_identical(only$x, only$theta)           # x moves with theta only
+  # x moves with theta only. (C1026) The kernel, a single Metropolis move, now
+  # makes one step per bridge, so an accepted path may leave x where it was:
+  # x changes only where theta does, but not at every such iteration
+  expect_false(any(only$x & !only$theta))
+  expect_true(any(only$x))
   both = changes("", "as_kernel_too")
   expect_true(any(both$x & !both$theta))         # g also runs on its own
   expect_error(ilike::compile(as_mwpg_file(10, sweep = "  sweep = deterministic(ma, g)")), "move mi is not in the sweep")

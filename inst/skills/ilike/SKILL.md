@@ -50,10 +50,9 @@ compile and see.
    looks fine. `resampling = khat(0.7)` resamples when it gets too high;
    `target = khat(c)` reads the accumulated weights, so use it only with
    resampling at every step (`resampling = ess(1)`), and otherwise keep
-   `target = cess(…)`. In SMC with MCMC moves each stored move iteration
-   (column `Iteration`) has its own `LogWeight`, and a target's weights sum
-   to 1, so a weighted estimate uses every row of the target (there is no
-   need to keep only the last iteration).
+   `target = cess(…)`. In SMC with MCMC moves each row is a particle (its
+   move's final state) with its `LogWeight`, and a target's weights sum to 1;
+   with `waste_free_chains` every state of a chain is a particle.
 
 ## Rules that are easy to get wrong
 

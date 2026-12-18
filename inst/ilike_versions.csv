@@ -309,3 +309,7 @@ version,date,note
 0.0.150.3,2026-12-17,"a test of the SAEM path allows for rounding that differs between compilers"
 0.0.151.0,2026-12-17,"SMC with MCMC moves: every stored state of a move has its own weight at its target (as in waste-free SMC), so estimates may use every stored state; where that would need new factor evaluations (e.g. data tempering) only each particle's final state is written"
 0.0.151.1,2026-12-17,"the Windows build uses no non-portable compiler flags and no obsolete C++ standard request"
+0.0.152.0,2026-12-17,"SMC with MCMC moves: each particle is the final state of its move, in the output and for the SMC adaptors (Gaussian, ESJD, ...), on every route; with waste-free chains every state is a particle"
+0.0.152.1,2026-12-17,"a single Metropolis or Metropolis-Hastings move used as the kernel of an annealed path, an annealed move or conditional_smc is applied once per step instead of twice (forward and reverse), halving the cost of those kernels"
+0.0.152.2,2026-12-17,"conditional_smc on a model variable evaluates the reference points once: their likelihood values are kept from the backward pass and reused at each generation (the same results, about 30% fewer likelihood evaluations in AS-MwPG)"
+0.0.152.3,2026-12-17,"conditional_smc on a model variable no longer moves the particle that the reference point replaces (fewer likelihood evaluations; its runs give different, equally valid, results)"

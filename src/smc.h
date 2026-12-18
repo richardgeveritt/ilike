@@ -320,6 +320,10 @@ public:
   // an inner SMC), and the score of its jump; none by default
   virtual struct ParticleTuning* tuning_of(size_t i) { return NULL; }
   virtual void score_tuning(size_t i, const Parameters &before, const Parameters &after) {}
+  // (dev/engine.md SS-Q2, item 4) whether the sequential worker leaves
+  // particle 0 unmoved: a conditional run that replaces it by the reference
+  // point after the moves; false by default
+  virtual bool skips_reference_move() const { return false; }
 
   // Reuse of the objects of dropped generations (Stage 3 (a)): if true, the
   // output gives a dropped generation's objects to the next one, and the

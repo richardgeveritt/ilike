@@ -1,7 +1,7 @@
 Package: ilike
 Type: Package
 Title: Inference for Intractable Likelihoods
-Version: 0.0.151.1
+Version: 0.0.152.3
 Authors@R: 
     person(given = c("Richard","G"),
            family = "Everitt",

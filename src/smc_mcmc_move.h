@@ -505,6 +505,10 @@ protected:
 public:
   ParticleTuning* tuning_of(size_t i);
   void score_tuning(size_t i, const Parameters &before, const Parameters &after);
+  // (dev/engine.md SS-Q2, item 4) a plain conditional run (the reference
+  // points evaluated by reference_backwards) replaces particle 0 by the
+  // reference after each move step, so particle 0 is not moved
+  bool skips_reference_move() const { return !this->reference.empty() && !this->reference_points_evaluated.empty(); }
 protected:
 public:
   // MCMC(…) runs its chains as one SMC move step: choose has no particles to
@@ -590,16 +594,12 @@ protected:
   // every value are those of the per-particle path (one chunk); chunks of
   // chunk_size particles use their own streams, as in importance sampling.
   bool can_move_flat() const;
-  // (WS, dev/algorithms/smc.md) whether this SMC gives each stored state of
-  // its chains its own weight (an ordinary SMC whose output is written: not
-  // MCMC runs, waste-free or coupled chains, or conditional runs); then the
-  // moves keep each stored state's adaptive summary, and weight_stored_states
-  // weights the states of each generation at its target, or marks the
-  // generation to keep only its chains' final states when that would need
-  // new factor evaluations
-  bool weights_stored_states() const;
-  void prepare_state_summaries();
-  void weight_stored_states(Particles &generation);
+  // (WP, dev/algorithms/smc.md) whether each particle is its chain's final
+  // state, in the output and for the adaptors (not MCMC runs, waste-free or
+  // coupled chains): then the chains store only their final states, and
+  // mark_final_states has the writers trim chains that recorded more
+  bool final_states_only() const;
+  void mark_final_states(Particles &generation) const;
   void repoint_after_drawing_from_group(Particles* next_particles); // (dev/efficiency.md item 3)
   // (CS2b-3) the conditions on the moves and factors of can_move_flat, which
   // waste-free moves need too (without its refusal of conditional runs)
@@ -658,6 +658,12 @@ protected:
   // g >= 1, chain 0's states up to the reference point (entry 0 the ancestor,
   // the previous generation's reference point), and the reference point's row
   std::vector<std::vector<Particle>> reference_chain_states;
+  // (dev/engine.md SS-Q2) a conditional run's reference points, each
+  // evaluated at its generation's target by reference_backwards (index g:
+  // generation g; empty unless the run is plain: no waste-free chains, no
+  // estimated factors), so that the forward run copies their factor values
+  // instead of evaluating the points again
+  std::vector<Particle> reference_points_evaluated;
   std::vector<size_t> reference_rows;
   void restore_particle(Particle &particle,
                         const Particles &generation,

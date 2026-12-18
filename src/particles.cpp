@@ -173,8 +173,6 @@ void Particles::clear_flat()
   this->flat_final_points = SampleStore();
   this->flat_output_lengths.clear();
   this->flat_records_from_summaries = false;
-  this->state_summaries.reset();
-  this->state_previous_targets.reset();
   this->flat_incremental_log_weights.reset();
   this->flat_signs.reset();
   this->flat_size = 0;
@@ -400,11 +398,8 @@ void Particles::make_copy(const Particles &another)
   this->subspace_names = another.subspace_names;
   this->subspace_dimensions = another.subspace_dimensions;
   this->subspace_median_ess = another.subspace_median_ess;
-  this->state_log_weights = another.state_log_weights;
   this->final_states_only = another.final_states_only;
   this->clear_flat();
-  this->state_summaries = another.state_summaries;
-  this->state_previous_targets = another.state_previous_targets;
   this->flat = another.flat;
   this->flat_size = another.flat_size;
   this->flat_points = another.flat_points;
@@ -468,7 +463,6 @@ void Particles::make_copy(Particles &&another)
   this->subspace_names = std::move(another.subspace_names);
   this->subspace_dimensions = std::move(another.subspace_dimensions);
   this->subspace_median_ess = std::move(another.subspace_median_ess);
-  this->state_log_weights = std::move(another.state_log_weights);
   this->final_states_only = another.final_states_only;
   
   another.particles.clear();
@@ -487,8 +481,6 @@ void Particles::make_copy(Particles &&another)
   this->clear_flat();
   this->flat = another.flat;
   this->flat_size = another.flat_size;
-  this->state_summaries = std::move(another.state_summaries);
-  this->state_previous_targets = std::move(another.state_previous_targets);
   this->flat_points = std::move(another.flat_points);
   this->flat_final_points = std::move(another.flat_final_points);
   this->flat_output_lengths = std::move(another.flat_output_lengths);
@@ -569,45 +561,7 @@ void Particles::keep_only_final_states()
   if (!this->final_states_only)
     return;
   this->final_states_only = false;
-  this->state_log_weights.reset();
-  this->state_summaries.reset();
-  this->state_previous_targets.reset();
-  if (this->flat)
-  {
-    // a flat generation's chains: each one's final state is in
-    // flat_final_points (the stored points' factor records, if any, are
-    // kept: the last stored row of each chain, which is its final state
-    // when the chain's last iteration was stored)
-    size_t N = this->size();
-    if ((this->flat_output_lengths.size() != N) || (N == 0))
-      return;
-    std::vector<size_t> rows;
-    rows.reserve(N);
-    size_t end = 0;
-    bool all_final = true;
-    for (size_t i = 0; i < N; ++i)
-    {
-      size_t length = size_t(this->flat_output_lengths[i]);
-      end += length;
-      if (length == 0)
-        all_final = false;
-      else
-        rows.push_back(end - 1);
-    }
-    if (all_final && (rows.size() == N) && (this->flat_points.size() == end))
-    {
-      if (this->flat_signs.n_elem == end)
-      {
-        arma::colvec signs(N);
-        for (size_t i = 0; i < N; ++i)
-          signs[i] = this->flat_signs[rows[i]];
-        this->flat_signs = signs;
-      }
-      this->flat_points.keep_points(rows);
-      this->flat_output_lengths.assign(N, 1.0);
-    }
-    return;
-  }
+  // (a flat generation's chains store only their final states)
   for (auto &p : this->particles)
     if (p != NULL)
       p->keep_only_final_state();
