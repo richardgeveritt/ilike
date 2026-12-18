@@ -144,12 +144,17 @@ test_that("in SMC, load_smc_diagnostics reads every generation's diagnostics, an
   expect_true(length(unique(d$Target)) > 1 && all(d$Particle %in% 1:50) && is.logical(d$divergent) && !any(d$divergent))
   expect_identical(ilike::load_smc_diagnostics("smc_diagnostics", target = max(d$Target)), d[d$Target == max(d$Target), , drop = FALSE],
                    ignore_attr = TRUE)
-  # a step far too large: the warning counts the last generation's divergent transitions
+  # a step far too large: the warning counts every transition of the last
+  # generation's moves (50 particles, 3 iterations each), while the
+  # diagnostics hold the stored states, each particle's final one (C1030)
   w = NULL
   d = withCallingHandlers(run("nuts(theta, step = 3)"),
                           warning = function(x) { w <<- conditionMessage(x); invokeRestart("muffleWarning") })
   last = d[d$Target == max(d$Target), ]
-  expect_match(w, paste0("^hmc or nuts: ", sum(last$divergent), " of ", nrow(last), " transitions in the moves of the last SMC generation"))
+  expect_true(nrow(last) == 50 && all(last$Iteration == 1))
+  expect_match(w, "^hmc or nuts: [0-9]+ of 150 transitions in the moves of the last SMC generation")
+  divergent = as.numeric(sub("^hmc or nuts: ([0-9]+) of.*", "\\1", w))
+  expect_true(divergent >= sum(last$divergent) && divergent <= 150 - sum(!last$divergent))
   # hmc's columns
   d = suppressWarnings(run("metropolis_hastings(hmc(theta, step = 0.2, steps = 3))"))
   expect_equal(names(d), c("Target", "Particle", "Iteration", "leapfrog_steps", "accept_stat", "energy_error", "divergent"))

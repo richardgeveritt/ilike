@@ -42,7 +42,12 @@ inline void replace_nan_weights(arma::colvec &log_weights,
   {
     if (std::isnan(log_weights[i]))
     {
-      if ((previous.n_elem != log_weights.n_elem) || (previous[i] != -arma::datum::inf))
+      // (C1029) a point already dead does not count: its previous normalised
+      // weight is -inf, or NaN when every weight of the previous generation
+      // was -inf (normalising them gives -inf - (-inf)), as for the single
+      // particle of an annealed path whose estimate was zero at an earlier
+      // bridge: that is not a NaN target
+      if ((previous.n_elem != log_weights.n_elem) || ((previous[i] != -arma::datum::inf) && !std::isnan(previous[i])))
         ++replaced;
       log_weights[i] = -arma::datum::inf;
       if ((incremental.n_elem == log_weights.n_elem) && std::isnan(incremental[i]))

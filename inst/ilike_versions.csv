@@ -313,3 +313,5 @@ version,date,note
 0.0.152.1,2026-12-17,"a single Metropolis or Metropolis-Hastings move used as the kernel of an annealed path, an annealed move or conditional_smc is applied once per step instead of twice (forward and reverse), halving the cost of those kernels"
 0.0.152.2,2026-12-17,"conditional_smc on a model variable evaluates the reference points once: their likelihood values are kept from the backward pass and reused at each generation (the same results, about 30% fewer likelihood evaluations in AS-MwPG)"
 0.0.152.3,2026-12-17,"conditional_smc on a model variable no longer moves the particle that the reference point replaces (fewer likelihood evaluations; its runs give different, equally valid, results)"
+0.0.152.4,2026-12-18,"no warning about NaN targets when a path or generation whose weights were all zero is weighted again (an annealed move whose estimate was zero at a bridge); two tests tune HMC to each target"
+0.0.152.5,2026-12-18,"the SMC divergence warning says that load_smc_diagnostics() holds the last transition of each particle's move, while the warning counts every transition"

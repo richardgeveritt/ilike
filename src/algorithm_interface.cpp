@@ -340,7 +340,12 @@ static void warn_if_divergent(const SMCOutput *output, bool smc = false) {
   output->count_divergences(divergent, iterations);
   if (divergent == 0)
     return;
-  std::string counted = smc ? " transitions in the moves of the last SMC generation were divergent. The particles"
+  // (C1030) in SMC the count is of every transition of the last generation's
+  // moves, as in MCMC every transition after warm-up (thinned ones included),
+  // while the diagnostics hold the stored states only: since C1025 each
+  // particle's final state, so its move's last transition
+  std::string counted = smc ? " transitions in the moves of the last SMC generation were divergent (load_smc_diagnostics() has "
+                              "the last transition of each particle's move). The particles"
                             : " transitions after warm-up were divergent. The chain";
   Rcpp::warning("hmc or nuts: " + std::to_string(divergent) + " of " + std::to_string(iterations) + counted +
                 " may miss regions of high curvature: try a smaller step, a transform, or reparameterising "

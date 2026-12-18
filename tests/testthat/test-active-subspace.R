@@ -700,7 +700,12 @@ test_that("moves on a subspace have the exact posterior and evidence: prior draw
   check(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "[1, 1, 2, 2, 3, 3]"), 3)
   check(as_lg_file(c("move mi = metropolis_hastings(pcn(theta, rho = 0.5, subspace = s.inactive))", as_lg_rw), "mi, ma"), 4)
   check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(langevin(theta, S0, 1, subspace = s.active), smc_adapt = gaussian(1.65))"), "mi, ma"), 5)
-  check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(hmc(theta, step = 0.3, steps = 3, subspace = s.active))"), "mi, ma", iterations = 2), 6)
+  # (C1029) HMC's inverse mass is the particles' covariance of the active
+  # coordinate at each target, and its step 1.2 d^(-1/4) in those units: the
+  # coordinate's posterior sd goes from about 0.75 at the first tempered target
+  # to 0.04 at the last, so a fixed step of 0.3 with the identity mass was
+  # rejected 99.9% of the time at the end (energy errors of about 10^6)
+  check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(hmc(theta, step = 0.3, steps = 3, subspace = s.active), smc_adapt = gaussian(step_scale = 1.2))"), "mi, ma", iterations = 2), 6)
   # (AS9) k chosen by the inactive ESS (1, then 2 at the last targets)
   check(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "ess(0.9)", iterations = 7), 7)
 })
@@ -958,7 +963,10 @@ test_that("adaptive AS-SMC with reprojection has the exact posterior and evidenc
   check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma"), 21)
   check(as_lg_points_file(c(as_lg_refresh, rw), "r, ma", k = "2"), 22)
   check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(langevin(T, S0, 1, subspace = s.active), smc_adapt = esjd(scale = [0.05, 2]))"), "r, ma"), 23)
-  check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(hmc(T, step = 0.3, steps = 3, subspace = s.active), smc_adapt = esjd(step = [0.05, 1.5], steps = [3, 3]))"), "r, ma", iterations = 2), 24, 2000)
+  # (C1029) gaussian() sets HMC's inverse mass to the particles' covariance of
+  # a at each target (esjd then tunes the step in those units): with the
+  # identity mass, 65-75% of the last target's transitions diverged
+  check(as_lg_points_file(c(as_lg_refresh, "move ma = metropolis_hastings(hmc(T, step = 0.3, steps = 3, subspace = s.active), smc_adapt = [gaussian(), esjd(step = [0.05, 1.5], steps = [3, 3])])"), "r, ma", iterations = 2), 24, 2000)
   # (HMC, with 2 move iterations, has the noisiest evidence: 12 runs of 1000
   # particles gave an error of -0.052 +- 0.020, of 4000 -0.011 +- 0.010, so
   # 2000 particles here)
