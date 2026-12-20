@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.152.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.190.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -64,6 +64,7 @@
 <span>  grain_size <span class="op">=</span> <span class="fl">64</span>,</span>
 <span>  check_factor_index <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  waste_free_chains <span class="op">=</span> <span class="fl">0</span>,</span>
+<span>  initial_points <span class="op">=</span> <span class="fl">0</span>,</span>
 <span>  move_only_after_resampling <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"ilike.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
@@ -163,6 +164,10 @@
 
 <dt id="arg-waste-free-chains">waste_free_chains<a class="anchor" aria-label="anchor" href="#arg-waste-free-chains"></a></dt>
 <dd><p>(optional) If greater than 0 (M), run waste-free SMC (Dau and Chopin, 2022): at every step M particles are resampled and each is run as an MCMC chain of number_of_particles/M states (itself and number_of_particles/M - 1 moves, whatever mcmc_termination says), and all the states form the next generation. Must divide number_of_particles. Needs a move that does not adapt and mcmc_termination ilike::iterations (it is available with estimated factors, as in SMC2, since version 0.0.3.0). Default 0: standard SMC.</p></dd>
+
+
+<dt id="arg-initial-points">initial_points<a class="anchor" aria-label="anchor" href="#arg-initial-points"></a></dt>
+<dd><p>(optional) If greater than 0 (A), the first generation is made from A points drawn from the importance proposal, each copied number_of_particles/A times (Everitt and Rowinska's delayed-acceptance ABC-SMC): the factors are evaluated at A points instead of number_of_particles. Only for models whose factors are expensive: the copies make the first population's effective sample size at most A, and the moves must spread them out. Must divide number_of_particles. Default 0: number_of_particles independent points.</p></dd>
 
 
 <dt id="arg-move-only-after-resampling">move_only_after_resampling<a class="anchor" aria-label="anchor" href="#arg-move-only-after-resampling"></a></dt>

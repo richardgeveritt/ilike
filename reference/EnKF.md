@@ -26,7 +26,9 @@ EnKF(
   algorithm = NULL,
   estimator = "gaussian",
   random_numbers = "independent",
-  scramble = "owen"
+  scramble = "owen",
+  smoother = FALSE,
+  lag = 0
 )
 ```
 
@@ -147,6 +149,19 @@ EnKF(
   uniform scrambling) or "shift" (a random digital shift, cheaper but
   usually less accurate).
 
+- smoother:
+
+  (optional) TRUE: also the ensemble Kalman smoother (each member's
+  states updated by every later observation, through the ensemble's
+  cross-covariances), returned as the attribute smoothed: an array of
+  member, time and state element. Approximate, as the filter is.
+
+- lag:
+
+  (optional) With smoother = TRUE: at each step only the states of the
+  last lag times are updated (0, the default: all).
+
 ## Value
 
-Estimate of the marginal likelihood.
+Estimate of the marginal likelihood; with smoother = TRUE, its attribute
+smoothed holds the smoothed members.

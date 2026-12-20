@@ -73,18 +73,6 @@ each point for `"reference"`, and with the same seed at every point
 (common random numbers, a fixed function of \\\theta\\) for the
 minimisations of `"unit_information"`.
 
-A predictively oriented factor, `pro(lik, copies = m, rate = w)`, is
-calibrated on its diagonal, where all copies are equal: there its target
-is the \\m\\-th power of the generalised posterior at rate \\w/m\\, so
-the rule gives that posterior's rate \\w_G\\ (returned as `gibbs_rate`)
-and the proposed rate is \\m w_G\\ (the scale of Bayes when \\w_G = 1\\,
-as for the log score with its own likelihood as reference). The points
-are one copy's parameters, the factor's own rate is read from the recipe
-(`current_rate` is not used), and the prior factor, which holds every
-copy's prior, is divided by \\m\\. `"coverage"` is refused for it: a
-predictively oriented posterior is meant not to concentrate on one
-parameter value.
-
 ## Usage
 
 ``` r
@@ -203,3 +191,17 @@ A list: `rate`, the proposed learning rate; `method`; and, for
 `observations` and `minimiser`; for `"coverage"`, `coverage` (a data
 frame of the rates and their estimated coverages), `level` and
 `minimiser`.
+
+## Details
+
+A predictively oriented factor, `pro(lik, copies = m, rate = w)`, is
+calibrated on its diagonal, where all copies are equal: there its target
+is the \\m\\-th power of the generalised posterior at rate \\w/m\\, so
+the rule gives that posterior's rate \\w_G\\ (returned as `gibbs_rate`)
+and the proposed rate is \\m w_G\\ (the scale of Bayes when \\w_G = 1\\,
+as for the log score with its own likelihood as reference). The points
+are one copy's parameters, the factor's own rate is read from the recipe
+(`current_rate` is not used), and the prior factor, which holds every
+copy's prior, is divided by \\m\\. `"coverage"` is refused for it: a
+predictively oriented posterior is meant not to concentrate on one
+parameter value.

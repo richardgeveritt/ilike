@@ -18,7 +18,7 @@ tune_rate(
   recipe,
   factor,
   rates,
-  test,
+  test = NULL,
   algorithm,
   train = NULL,
   score = c("factor", "log"),
@@ -26,7 +26,10 @@ tune_rate(
   current_rate = 1,
   repeats = 1,
   model_parameter_list = list(),
-  seed = 1
+  seed = 1,
+  folds = NULL,
+  data = NULL,
+  split = c("random", "contiguous", "forward")
 )
 ```
 
@@ -48,7 +51,7 @@ tune_rate(
 - test:
 
   The test data: a named list with the data variables (one observation
-  per row; vectors are columns).
+  per row; vectors are columns). Not given with `folds`.
 
 - algorithm:
 
@@ -84,6 +87,36 @@ tune_rate(
 - seed:
 
   (optional) The seed of the random numbers (default 1).
+
+- folds:
+
+  (optional) K: K-fold cross-validation. The rows of `data` are divided
+  into K folds (at random, unless `split` says otherwise); each fold is
+  the test data of a run on the other folds, and each rate's score is
+  the sum over the folds (the predictive score of every observation,
+  each predicted by a posterior that did not see it). With it, give
+  `data`, not `test` or `train`. The result also has `folds` (each
+  fold's table) and `assignment` (each row's fold). `split` chooses how
+  the rows are divided.
+
+- data:
+
+  (with `folds`) The data to divide: a named list of the data variables,
+  one observation per row.
+
+- split:
+
+  (with `folds`) How the rows are divided: `"random"` (default; for
+  exchangeable data); `"contiguous"`, K blocks of consecutive rows in
+  their order, each scored by a posterior fitted to the other blocks
+  (blocked cross-validation, for data whose dependence is short-ranged);
+  or `"forward"`, the same blocks, each from the second on scored by a
+  posterior fitted to the blocks before it only (forecasting the next
+  block from the past, for time series), so that `folds` has K - 1
+  tables, for blocks 2 to K. The test rows are scored as the model
+  scores them alone, given the parameters: for a time series, write the
+  past a row depends on into the row (lagged values as data, e.g.
+  `data = list(y = y[-1], x = y[-n])`).
 
 ## Value
 

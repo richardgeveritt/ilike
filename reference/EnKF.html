@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.152.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.190.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -63,7 +63,9 @@
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"gaussian"</span>,</span>
 <span>  random_numbers <span class="op">=</span> <span class="st">"independent"</span>,</span>
-<span>  scramble <span class="op">=</span> <span class="st">"owen"</span></span>
+<span>  scramble <span class="op">=</span> <span class="st">"owen"</span>,</span>
+<span>  smoother <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  lag <span class="op">=</span> <span class="fl">0</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -154,10 +156,18 @@
 <dt id="arg-scramble">scramble<a class="anchor" aria-label="anchor" href="#arg-scramble"></a></dt>
 <dd><p>(optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).</p></dd>
 
+
+<dt id="arg-smoother">smoother<a class="anchor" aria-label="anchor" href="#arg-smoother"></a></dt>
+<dd><p>(optional) TRUE: also the ensemble Kalman smoother (each member's states updated by every later observation, through the ensemble's cross-covariances), returned as the attribute smoothed: an array of member, time and state element. Approximate, as the filter is.</p></dd>
+
+
+<dt id="arg-lag">lag<a class="anchor" aria-label="anchor" href="#arg-lag"></a></dt>
+<dd><p>(optional) With smoother = TRUE: at each step only the states of the last lag times are updated (0, the default: all).</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>Estimate of the marginal likelihood.</p>
+    <p>Estimate of the marginal likelihood; with smoother = TRUE, its attribute smoothed holds the smoothed members.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

@@ -17,7 +17,7 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.152.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.190.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -61,7 +61,7 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 <span>  <span class="va">recipe</span>,</span>
 <span>  <span class="va">factor</span>,</span>
 <span>  <span class="va">rates</span>,</span>
-<span>  <span class="va">test</span>,</span>
+<span>  test <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  <span class="va">algorithm</span>,</span>
 <span>  train <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  score <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"factor"</span>, <span class="st">"log"</span><span class="op">)</span>,</span>
@@ -69,7 +69,10 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 <span>  current_rate <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  repeats <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  seed <span class="op">=</span> <span class="fl">1</span></span>
+<span>  seed <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>  folds <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  data <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  split <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"random"</span>, <span class="st">"contiguous"</span>, <span class="st">"forward"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -90,7 +93,8 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 
 
 <dt id="arg-test">test<a class="anchor" aria-label="anchor" href="#arg-test"></a></dt>
-<dd><p>The test data: a named list with the data variables (one observation per row; vectors are columns).</p></dd>
+<dd><p>The test data: a named list with the data variables (one observation per row; vectors are columns).
+Not given with <code>folds</code>.</p></dd>
 
 
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
@@ -123,6 +127,28 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
 <dd><p>(optional) The seed of the random numbers (default 1).</p></dd>
+
+
+<dt id="arg-folds">folds<a class="anchor" aria-label="anchor" href="#arg-folds"></a></dt>
+<dd><p>(optional) K: K-fold cross-validation. The rows of <code>data</code> are divided into K folds (at random, unless <code>split</code> says otherwise);
+each fold is the test data of a run on the other folds, and each rate's score is the sum over the folds (the
+predictive score of every observation, each predicted by a posterior that did not see it). With it, give
+<code>data</code>, not <code>test</code> or <code>train</code>. The result also has <code>folds</code> (each fold's table) and
+<code>assignment</code> (each row's fold). <code>split</code> chooses how the rows are divided.</p></dd>
+
+
+<dt id="arg-data">data<a class="anchor" aria-label="anchor" href="#arg-data"></a></dt>
+<dd><p>(with <code>folds</code>) The data to divide: a named list of the data variables, one observation per row.</p></dd>
+
+
+<dt id="arg-split">split<a class="anchor" aria-label="anchor" href="#arg-split"></a></dt>
+<dd><p>(with <code>folds</code>) How the rows are divided: <code>"random"</code> (default; for exchangeable data);
+<code>"contiguous"</code>, K blocks of consecutive rows in their order, each scored by a posterior fitted to the other
+blocks (blocked cross-validation, for data whose dependence is short-ranged); or <code>"forward"</code>, the same
+blocks, each from the second on scored by a posterior fitted to the blocks before it only (forecasting the
+next block from the past, for time series), so that <code>folds</code> has K - 1 tables, for blocks 2 to K. The
+test rows are scored as the model scores them alone, given the parameters: for a time series, write the past a
+row depends on into the row (lagged values as data, e.g. <code>data = list(y = y[-1], x = y[-n])</code>).</p></dd>
 
 </dl></div>
     <div class="section level2">

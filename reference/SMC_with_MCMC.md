@@ -27,6 +27,7 @@ SMC_with_MCMC(
   grain_size = 64,
   check_factor_index = FALSE,
   waste_free_chains = 0,
+  initial_points = 0,
   move_only_after_resampling = FALSE,
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
@@ -167,6 +168,17 @@ SMC_with_MCMC(
   number_of_particles. Needs a move that does not adapt and
   mcmc_termination ilike::iterations (it is available with estimated
   factors, as in SMC2, since version 0.0.3.0). Default 0: standard SMC.
+
+- initial_points:
+
+  (optional) If greater than 0 (A), the first generation is made from A
+  points drawn from the importance proposal, each copied
+  number_of_particles/A times (Everitt and Rowinska's delayed-acceptance
+  ABC-SMC): the factors are evaluated at A points instead of
+  number_of_particles. Only for models whose factors are expensive: the
+  copies make the first population's effective sample size at most A,
+  and the moves must spread them out. Must divide number_of_particles.
+  Default 0: number_of_particles independent points.
 
 - move_only_after_resampling:
 
