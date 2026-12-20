@@ -137,6 +137,8 @@ public:
   virtual void change_data(std::shared_ptr<Data> new_data)=0;
   
   Data* get_data() const;
+  // (kalman.md QM-12) the current step's data (the series' rows at the step)
+  const Data* get_current_data() const { return this->current_data; }
   
   arma::colvec* get_measurement_pointer();
   const arma::colvec* get_measurement_pointer() const;

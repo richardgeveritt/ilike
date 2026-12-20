@@ -638,7 +638,7 @@ static void set_move_coupling(MCMC *mcmc, const RecipeValue &proposal_info) {
 // as a cut factor (evaluated again after the move is accepted: the moved
 // variables may be ones it reads), and (ii) the moves' surrogates are
 // evaluated at the start of each chain (returned, for make_mcmc to set on the
-// move it returns: set_chain_start_index)
+// move it returns: set_surrogate_index)
 static std::vector<size_t> set_move_stages(const std::vector<MCMC*> &moves, std::vector<MoveFactors> &move_factors,
                                            const RecipeValue &model) {
   if (!model.contains("factor") || !model["factor"].is_list())
@@ -694,6 +694,32 @@ static std::vector<size_t> set_move_stages(const std::vector<MCMC*> &moves, std:
       }
     }
     moves[m]->set_acceptance_screens(screens);
+    if (mf.refresh_given)
+      moves[m]->set_refresh_screens(mf.refresh); // (DA6)
+    // (Q-DA6) MCMC(): estimated surrogates refreshed unless refresh is given
+    moves[m]->set_refresh_estimated_by_default(model.contains("ilike_refresh_by_default") &&
+                                               model["ilike_refresh_by_default"].as_bool());
+    // (DA2) gradient = […]: factors of the move's stages (a surrogate of its
+    // screens, or one of its own factors)
+    if (!mf.gradient.empty()) {
+      for (size_t k : mf.gradient) {
+        bool staged = (std::find(mf.used.begin(), mf.used.end(), k) != mf.used.end());
+        for (const std::vector<size_t> &stage : screens)
+          if (std::find(stage.begin(), stage.end(), k) != stage.end())
+            staged = true;
+        if (!staged)
+          stop(mf.label + ": gradient = […]: factor " + std::to_string(k + 1) + " is in none of the move's stages "
+               "(its screens and its own factors).");
+      }
+      moves[m]->set_gradient_factors(mf.gradient);
+    }
+    // (DA4) pass(eps, A): only SMC with MCMC moves has a population to pilot
+    if (!mf.pass_variable.empty()) {
+      if (!model.contains("ilike_pass_allowed"))
+        stop(mf.label + ": smc_adapt = pass(" + mf.pass_variable + ", …) chooses the screen's tolerance from the particles "
+             "of SMC_with_MCMC; other algorithms take a fixed tolerance.");
+      moves[m]->set_screen_pass(mf.pass_variable, mf.pass_count, mf.pass_reuse);
+    }
   }
   // (i) the other moves refresh the surrogates they do not screen with
   for (size_t m = 0; m < moves.size(); ++m) {
@@ -800,6 +826,22 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
     }
     if (proposal_info.contains("screen_prior"))
       move_factors.screen_prior = proposal_info["screen_prior"].as_bool();
+    if (proposal_info.contains("screen_refresh")) {
+      move_factors.refresh = proposal_info["screen_refresh"].as_bool();
+      move_factors.refresh_given = true;
+    }
+    if (proposal_info.contains("screen_pass")) {
+      move_factors.pass_variable = proposal_info["screen_pass"]["variable"].as_string();
+      move_factors.pass_count = size_t(proposal_info["screen_pass"]["passing"].as_double());
+      move_factors.pass_reuse = proposal_info["screen_pass"].contains("reuse") && proposal_info["screen_pass"]["reuse"].as_bool();
+    }
+    if (proposal_info.contains("screen_gradient")) {
+      for (double value : proposal_info["screen_gradient"].as_doubles()) {
+        if ((value < 1) || (value != std::floor(value)))
+          stop(move_factors.label + ": gradient = […] lists factors by their numbers, from 1.");
+        move_factors.gradient.push_back(size_t(value) - 1);
+      }
+    }
   }
 
   std::string used_name = prefix + "_factor_index";
@@ -1448,7 +1490,11 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
   MCMC *mcmc = make_mcmc_moves(model, model_parameters, data, mcmc_termination_method, mcmc_weights_method,
                                full_index, chain_start);
   if ((mcmc != NULL) && !chain_start.empty())
-    mcmc->set_chain_start_index(chain_start);
+  {
+    mcmc->set_surrogate_index(chain_start);
+    // (DA5b) MCMC(): fitted surrogates refit along each chain
+    mcmc->set_fit_along_chain(model.contains("ilike_fit_along_chain") && model["ilike_fit_along_chain"].as_bool());
+  }
   return mcmc;
 }
 
@@ -2360,6 +2406,34 @@ void apply_resampling_scheme(SMC *smc, const RecipeValue &model, const std::stri
     RecipeValue current_method = method_info[i];
     if (current_method.contains("resampling_scheme")) {
       smc->set_resampling_scheme(resampling_scheme_from_name(current_method["resampling_scheme"].as_string(), who));
+      return;
+    }
+  }
+}
+
+void apply_pareto_smoothing(SMC *smc, const RecipeValue &model, bool can_resample) {
+  if ((smc == NULL) || !model.contains("method"))
+    return;
+  RecipeValue method_info = model["method"];
+  for (size_t i = 0; i < method_info.size(); ++i) {
+    RecipeValue current_method = method_info[i];
+    if (current_method.contains("smoothing")) {
+      const std::string kind = current_method["smoothing"].as_string();
+      int when = 0;
+      if (kind == "pareto_when_resampling")
+        when = 1;
+      else if (kind == "pareto_when_not_resampling")
+        when = 2;
+      else if (kind == "pareto_for_adaptation")
+        when = 3;
+      else if (kind != "pareto")
+        Rcpp::stop("smoothing = " + kind + ": smoothing = pareto, pareto(when = resampling), pareto(when = not_resampling) or pareto(use = adaptation).");
+      // (P7) importance sampling never resamples; use = adaptation is for
+      // the proposal's fits in adaptive importance sampling (iterations, adapt)
+      if ((when == 1 || when == 2) && !can_resample)
+        Rcpp::stop("smoothing = pareto(when = ...): importance sampling never resamples; use smoothing = pareto, or "
+                   "smoothing = pareto(use = adaptation) with adaptive importance sampling.");
+      smc->set_pareto_smoothing(true, when);
       return;
     }
   }

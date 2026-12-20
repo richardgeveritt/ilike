@@ -250,8 +250,8 @@ MappedBackFactor::MappedBackFactor(InvolutionFunctions* functions_in, const std:
 
 // (a copy has no templates: they are given for one run of a path)
 MappedBackFactor::MappedBackFactor(const MappedBackFactor &another)
-  : LikelihoodFactor(another), functions(another.functions->duplicate()), indicator(another.indicator),
-    variables(another.variables), inner_factors(another.inner_factors), marginal(another.marginal)
+  : LikelihoodFactor(another), marginal(another.marginal), functions(another.functions->duplicate()), indicator(another.indicator),
+    variables(another.variables), inner_factors(another.inner_factors)
 {
   for (const auto &e : another.inner)
     this->inner.emplace_back(e->duplicate());

@@ -410,6 +410,26 @@ protected:
   // why the adaptors' populations cannot be recorded or replaced in this run
   // ("" if they can): parts of a step that depend on its own particles
   std::string adaptation_obstacle() const;
+  // (DA2, mcmc-kernels.md DA) the surrogates of the moves' screens: evaluated
+  // in the first generation (the only particles not made by the moves, which
+  // keep them up to date); refused where the parameters change otherwise
+  std::string surrogate_obstacle() const;
+  void evaluate_surrogates(Particles &generation);
+  // (DA2) surrogates annealed with the factor they approximate (surrogate s
+  // = … for lik): at a new power, their values at the particles before the
+  // moves (the power changes; the estimate does not)
+  void update_annealed_surrogates(Particles &generation);
+  // (DA5, mcmc-kernels.md DA-5a) surrogates fitted(lik, variables): refit
+  // on the generation's values of lik before the moves, then evaluated again
+  void refit_fitted_surrogates(Particles &generation);
+  // (DA4) multifidelity(…, continuation = optimal(…, adapt = steps)): the
+  // continuation probabilities chosen again before each step's moves
+  void update_multifidelity_between_steps();
+  // (DA4, abc.md DA4a) smc_adapt = pass(eps, A): the tolerance in the
+  // schedule's parameters before the first generation is made (so that the
+  // particles share it), then chosen by a pilot before each step's moves
+  void prepare_screen_tolerance();
+  void choose_screen_tolerance(Particles &generation);
   std::unique_ptr<HeldParameterUpdate> held_update;
   // (dev/algorithms/smc.md DC-a) the log evidence the run starts from (0;
   // the root of divide-and-conquer SMC: its children's), so that every

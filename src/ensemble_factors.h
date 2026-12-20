@@ -12,6 +12,7 @@ namespace ilike
 
 class Index;
 class EnsembleFactorVariables;
+class MeasurementCovarianceEstimator;
 class Ensemble;
 
 class EnsembleFactors
@@ -28,6 +29,8 @@ public:
   // number of measurement factors, and which one the next pass uses (-1: all,
   // the default for every other use)
   virtual size_t number_of_measurement_factors() const { return 1; }
+  // (kalman.md QM-12) measurement factor j (NULL where there is none)
+  virtual MeasurementCovarianceEstimator* get_measurement_covariance_estimator(size_t j) const { return NULL; }
   virtual void set_active_measurement_factor(int factor) {}
   // (QM-6) whether every measurement factor's density estimate has an upper
   // bound known before the run, and the sum of their logs at a step (the

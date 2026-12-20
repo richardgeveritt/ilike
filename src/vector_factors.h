@@ -63,18 +63,24 @@ public:
   // (dev/plan.md 3.21) whether any of its estimators may defer its draws,
   // found when the list is made, so that a move checks one flag
   bool can_defer() const { return this->any_defers; }
+  // (DA3) whether any factor is paired with another by common seeds
+  bool has_seed_partners() const { return this->any_paired; }
   bool advances_at_caller_target() const;
   bool any_estimate() const;
   void set_outputs_written(bool written);
   void smc_adapt(const Particles &generation);
   bool redraws_on_final_step() const;
   void set_final_step(bool final_in);
+  void set_writing_final_generation(bool final_in); // (GB-16)
+  void set_skipped_simulations(const std::vector<size_t> &factors_in) { this->skipped_simulations = factors_in; }
   bool adapts_from_population() const;
   bool refreshes_after_adapt() const;
 
 protected:
 
   bool any_defers = false;
+  bool any_paired = false; // (DA3)
+  std::vector<size_t> skipped_simulations; // (GB-16)
   void find_deferring();
   
   void specific_change_data(Data* new_data);

@@ -133,6 +133,7 @@ public:
   // final and backward draws, by X's run recording and Y's following
   bool can_couple(std::string &why) const;
   bool can_meet() const { return true; }
+  void check_coupled_start(const Particle &x) const;
   void coupled_move_in_place(RandomNumberGenerator &rng,
                              Particle &x,
                              Particle &y,

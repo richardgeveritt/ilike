@@ -8,12 +8,14 @@ namespace ilike
 KhatSMCCriterion::KhatSMCCriterion()
 :SMCCriterion()
 {
+  this->conditional = false;
 }
 
-KhatSMCCriterion::KhatSMCCriterion(double desired_criterion_in)
+KhatSMCCriterion::KhatSMCCriterion(double desired_criterion_in, bool conditional_in)
 :SMCCriterion(desired_criterion_in)
 {
   this->desired_criterion = desired_criterion_in;
+  this->conditional = conditional_in;
 }
 
 KhatSMCCriterion::~KhatSMCCriterion()
@@ -41,6 +43,7 @@ SMCCriterion* KhatSMCCriterion::duplicate() const
 
 void KhatSMCCriterion::make_copy(const KhatSMCCriterion &another)
 {
+  this->conditional = another.conditional;
 }
 
 // c - k-hat of the weights. Equal weights have no tail (k-hat -inf): a
@@ -58,6 +61,20 @@ static double khat_score(const arma::colvec &log_weights, double threshold)
 
 double KhatSMCCriterion::operator()(const Particles &particles) const
 {
+  if (this->conditional)
+  {
+    // the target role, as the CESS: the step's incremental weights, each
+    // particle counted by its normalised weight before the step. At a zero
+    // increment they are all equal (k-hat -inf, a positive score), whether or
+    // not the last step resampled, so the bisection can always move on.
+    if (arma::all(particles.incremental_log_weights == -arma::datum::inf))
+      return -1.0;
+    const double k = weighted_pareto_k_hat(particles.incremental_log_weights,
+                                           particles.previous_normalised_log_weights);
+    if (std::isnan(k))
+      return -1.0;
+    return this->desired_criterion - k;
+  }
   if (arma::all(particles.unnormalised_log_weights == -arma::datum::inf))
     return -1.0;
   return khat_score(particles.unnormalised_log_weights, this->desired_criterion);

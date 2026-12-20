@@ -156,6 +156,17 @@ public:
   // generation was not reweighted (no previous weights)
   double cess = arma::datum::nan;
   void calculate_cess();
+  // (P7 stage 3) with smoothing = pareto, the k-hat of the raw weights the
+  // smoothing fitted (the weights kept are the smoothed ones); NaN otherwise
+  double raw_pareto_k = arma::datum::nan;
+  // (P7 stage 3) with smoothing only at steps that resample (or only at those
+  // that do not), the decision taken on the raw weights: 1 resample, 0 not;
+  // -1 when none was taken (resample() applies the rule itself)
+  int resampling_decision = -1;
+  // (P7) with smoothing = pareto(use = adaptation): the smoothed copy of the
+  // weights that the adaptors read (population_weights); the estimates,
+  // resampling and output keep the raw weights. Empty otherwise.
+  arma::colvec adaptation_log_weights;
 
   // (AS9) only here for output: each subspace's k at this target, and the
   // median ESS fraction of the ESS rule at it (NaN for the other rules)

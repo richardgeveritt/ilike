@@ -26,6 +26,7 @@ SMC_with_MCMC(
   grain_size = 64,
   check_factor_index = FALSE,
   waste_free_chains = 0,
+  initial_points = 0,
   move_only_after_resampling = FALSE,
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
@@ -80,6 +81,8 @@ SMC_with_MCMC(
 \item{check_factor_index}{(optional) If TRUE, after every accepted MCMC move that has a factor index, re-evaluate the exact factors that were left out of the move (neither in its factor index nor its cut factor index) and stop if any changed value, i.e. did not cancel in the acceptance ratio. Slower; for checking a model file. Default FALSE.}
 
 \item{waste_free_chains}{(optional) If greater than 0 (M), run waste-free SMC (Dau and Chopin, 2022): at every step M particles are resampled and each is run as an MCMC chain of number_of_particles/M states (itself and number_of_particles/M - 1 moves, whatever mcmc_termination says), and all the states form the next generation. Must divide number_of_particles. Needs a move that does not adapt and mcmc_termination ilike::iterations (it is available with estimated factors, as in SMC2, since version 0.0.3.0). Default 0: standard SMC.}
+
+\item{initial_points}{(optional) If greater than 0 (A), the first generation is made from A points drawn from the importance proposal, each copied number_of_particles/A times (Everitt and Rowinska's delayed-acceptance ABC-SMC): the factors are evaluated at A points instead of number_of_particles. Only for models whose factors are expensive: the copies make the first population's effective sample size at most A, and the moves must spread them out. Must divide number_of_particles. Default 0: number_of_particles independent points.}
 
 \item{move_only_after_resampling}{(optional) If TRUE, the particles are moved only at the steps where they are resampled (as in SMC^2, Chopin, Jacob and Papaspiliopoulos, 2013); at the other steps they go to the next target unmoved. Default FALSE: moved at every step.}
 

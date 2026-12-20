@@ -1,0 +1,17 @@
+// mu ~ N(0, 10^2), group effects u[i] ~ N(mu, 1), observations y[i, j] ~
+// N(u[i], 1), with u integrated out by importance sampling element by element
+// (one group at a time), the points drawn from randomised quasi-Monte Carlo
+// points instead of independent random numbers: an unbiased estimate of the
+// likelihood, much less variable for the same number of points (64, a power
+// of 2, where the quasi-random points are most even)
+data { y = [[1.05, 1.82, 2.22], [2.22, 2.84, 1.28], [-0.3, -0.37, -1.26], [0.48, 0.37, 1.75], [0.57, 0.42, 0.81], [-0.6, 0.66, 0.98], [3.65, 2.05, 2.5], [-0.86, 0.65, -1.04]] }
+model {
+  mu ~ norm(0, 10)
+  for (i in 1:8) u[i] ~ norm(mu, 1)
+  for (i in 1:8) for (j in 1:3) y[i, j] ~ norm(u[i], 1)
+  integrate u with is(points = 64, by = element, random_numbers = rqmc)
+}
+algorithm mcmc {
+  move m = metropolis(norm_rw(mu, 0.3))
+  termination = iterations(2000)
+}

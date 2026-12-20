@@ -78,6 +78,11 @@ public:
   void diagnostic_names(std::vector<std::string> &names) const;
   void diagnostic_move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch, bool adapting, double* row);
   bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const;
+  // (DA2) delayed acceptance: the step's term joins the last stage; not with
+  // a state step (its draws make the new state, so no stage could come first)
+  bool takes_acceptance_stages(std::string &why) const;
+  // (DA4) pass(…, reuse = TRUE): not with the exchange step's term
+  bool move_from_trial(RandomNumberGenerator &rng, Particle &particle, Particle &trial) const { return false; }
   // (unbiased MCMC, unbiased-mcmc.md UM-8.4) without a state step: the shared
   // coupled step with this move's decision (its auxiliary draws from the
   // step's common stream); the state is the parameters alone, so the chains
@@ -116,7 +121,8 @@ protected:
               double &acceptance_probability,
               Particle* refreshed = NULL,
               bool* refreshed_made = NULL,
-              size_t* loops = NULL) const;
+              size_t* loops = NULL,
+              size_t* stages_passed = NULL) const;
 
   void accept(Particle &proposed_particle) const;
 

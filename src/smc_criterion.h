@@ -6,6 +6,7 @@ using namespace Rcpp;
 
 #include <vector>
 #include "particles.h"
+#include "resampling_scheme.h"
 #include "ensemble.h"
 
 namespace ilike
@@ -46,6 +47,9 @@ public:
   // (P7) virtual: a threshold that is not a number of particles (khat) is
   // not scaled
   virtual void scale_desired_criterion(double factor) { this->desired_criterion *= factor; }
+  // (DA4) the run's resampling scheme, for a criterion that predicts the
+  // resampling (unique(U)); by default, not used
+  virtual void set_resampling_scheme(ResamplingScheme scheme_in) {}
   
 protected:
   

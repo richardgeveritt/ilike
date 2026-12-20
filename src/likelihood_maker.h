@@ -270,7 +270,8 @@ class IndependentProposalKernel; // (L6: the model simulator of an sbi likelihoo
                                                              GeneratorJacobianPtr generator_jacobian_in = NULL,
                                                              size_t prequential_from_in = 0,
                                                              size_t copies_in = 1,
-                                                           const std::vector<std::string> &copy_variables_in = std::vector<std::string>());
+                                                           const std::vector<std::string> &copy_variables_in = std::vector<std::string>(),
+                                                           bool covariate_rows_in = false);
 
     // (GB7) ABC on a discrepancy between whole data sets (wasserstein_abc,
     // mmd_abc): a fixed tolerance, or one an SMC sequence sets (adaptive)

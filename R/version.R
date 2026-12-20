@@ -86,7 +86,17 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
            stop("pro(...) without rate = (rate = copies, the default since 0.0.144.0) has no earlier form written this way: ",
                 "give rate = the number of copies to convert the file.", call. = FALSE)
          lines
-       })
+       }),
+  # 0.0.165.0 (owner, 2026-12-19, Q-DA6): in MCMC(), a screened move without
+  # refresh = refreshes its estimated surrogates; before, it never refreshed
+  list(at = "0.0.165.0", note = "a screened move without refresh = refreshes its estimated surrogates in MCMC(), not never",
+       up = function(lines) {
+         for (f in c("metropolis", "metropolis_hastings", "independent_mh", "exchange"))
+           lines = ilike_add_missing_argument(lines, f, "refresh", "false", only_if = "screen[[:space:]]*=")
+         lines
+       },
+       # (refresh did not exist before: nothing to write)
+       down = function(lines) lines)
 )
 
 # (C527) Each call of the built-in `builtin` (or ilike::builtin) in the lines
@@ -95,7 +105,9 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
 #
 # (C593) after: only calls whose preceding code ends with a match of this
 # regular expression (e.g. "gradient = " before spsa(...)).
-ilike_add_missing_argument = function(lines, builtin, argument, value, after = NULL)
+# (only_if: a pattern the call's arguments must match, e.g. moves with a
+# screen; NULL: every call)
+ilike_add_missing_argument = function(lines, builtin, argument, value, after = NULL, only_if = NULL)
 {
   text = paste(lines, collapse = "\n")
   chars = strsplit(text, "")[[1]]
@@ -123,6 +135,8 @@ ilike_add_missing_argument = function(lines, builtin, argument, value, after = N
     if (is.na(close))
       next
     inside = if (close > open + 1) paste(chars[(open + 1):(close - 1)][code[(open + 1):(close - 1)]], collapse = "") else ""
+    if (!is.null(only_if) && !grepl(only_if, inside))
+      next
     if (!grepl(paste0("(^|[,(])[[:space:]]*", argument, "[[:space:]]*="), inside))
       insertions = c(insertions, close)
   }

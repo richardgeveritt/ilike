@@ -32,6 +32,10 @@ void DensityEstimator::operator=(const DensityEstimator &another)
 void DensityEstimator::make_copy(const DensityEstimator &another)
 {
   this->variables = another.variables;
+  this->generator_jacobian = another.generator_jacobian; // (GB3, GB-19 S2)
+  this->summary_jacobian = another.summary_jacobian;
+  this->generator_simulate = another.generator_simulate;
+  this->generator_jacobian_given_data = another.generator_jacobian_given_data; // (GB-19 S3)
 }
 
 std::vector<std::string> DensityEstimator::get_variables() const

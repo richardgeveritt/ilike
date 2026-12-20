@@ -1,5 +1,6 @@
 #include "plate_likelihood_estimator.h" // (tempering_permutation)
 #include "density_likelihood_estimator.h"
+#include "gaussian_density_estimator.h"
 #include "density_likelihood_estimator_output.h"
 #include "density_likelihood_estimator_worker.h"
 #include "density_estimator.h"
@@ -231,7 +232,30 @@ double DensityLikelihoodEstimator::predictive_loss(const std::vector<Parameters>
 bool DensityLikelihoodEstimator::gradient_available(const std::string &variable) const
 {
   const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
-  return (rule != NULL) && rule->has_gradient() && !this->block_poisson;
+  if (rule != NULL)
+    return rule->has_gradient() && !this->block_poisson;
+  // (generalised-bayes.md GB-19 S2) a synthetic likelihood through a generator
+  const GaussianDensityEstimator* gaussian = dynamic_cast<const GaussianDensityEstimator*>(this->density_estimator.get());
+  return (gaussian != NULL) && (gaussian->get_generator_jacobian() != NULL) && !gaussian->get_unbiased();
+}
+
+// (GB-19 S2) a generator's simulator and Jacobian and the summaries' Jacobian
+void DensityLikelihoodEstimator::set_simulation_functions(GeneratorJacobianPtr generator_jacobian_in, SummaryJacobianPtr summary_jacobian_in,
+                                                          SimulateModelPtr generator_simulate_in)
+{
+  if (this->density_estimator)
+    this->density_estimator->set_simulation_functions(generator_jacobian_in, summary_jacobian_in, generator_simulate_in);
+  if (this->subsample_density_estimator)
+    this->subsample_density_estimator->set_simulation_functions(generator_jacobian_in, summary_jacobian_in, generator_simulate_in);
+}
+
+// (GB-19 S3) a generator given the data (covariates): its Jacobian
+void DensityLikelihoodEstimator::set_generator_jacobian_given_data(GeneratorJacobianGivenDataPtr jacobian_in)
+{
+  if (this->density_estimator)
+    this->density_estimator->set_generator_jacobian_given_data(jacobian_in);
+  if (this->subsample_density_estimator)
+    this->subsample_density_estimator->set_generator_jacobian_given_data(jacobian_in);
 }
 
 void DensityLikelihoodEstimator::set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in, size_t seed_in)
@@ -244,7 +268,7 @@ void DensityLikelihoodEstimator::set_data_tempering(const std::string &variable_
     Rcpp::stop("data tempering of a debiased scoring rule (debias = block_poisson(…)) is not available.");
   // (GB11) a rule that is not prequential takes in its observations in a
   // random order (the same permutation as a plate's, from the seed) or as given
-  if (rule->is_prequential())
+  if (rule->is_prequential() && !rule->has_covariate_rows())
   {
     if (random_order_in)
       Rcpp::stop("smc_sequence data tempering of a prequential scoring rule: its terms enter in time order "

@@ -1,9 +1,14 @@
 #include "pro_factors.h"
 #include "forecast_simulator.h"
+#include "data_simulator.h"
 #include "density_likelihood_estimator.h"
 #include "laplace_likelihood_estimator.h"
 #include "engine_model_simulator.h"
 #include "element_importance_estimator.h"
+#include "rqmc_transform.h"
+#include "smc.h"
+#include "multifidelity_likelihood_estimator.h"
+#include "fitted_surrogate_estimator.h"
 #include "bridge_likelihood_estimator.h"
 #include "custom_independent_proposal_kernel.h"
 #include "mixture_proposal_kernel.h"
@@ -66,6 +71,10 @@ TargetSpecification target_specification(
   // (G) annealing(…, objective = …), written by the language as a section entry
   if (model.contains("annealing_objective"))
     target.annealing_objective = model["annealing_objective"].as_string();
+  // (kalman.md QM-7) annealing(…, from = [...]): the factors (from 1) raised to 1 - power
+  std::vector<double> from_numbers;
+  if (model.contains("annealing_from"))
+    from_numbers = model["annealing_from"].as_doubles();
   if (model.contains("factor")) {
     RecipeValue factors = model["factor"];
     for (size_t j = 0; j < factors_affected_by_smc_sequence.size(); ++j) {
@@ -80,18 +89,25 @@ TargetSpecification target_specification(
         if (int(i) == factors_affected_by_smc_sequence[j])
           listed = true;
       target.listed.push_back(listed);
+      target.from_listed.push_back(std::find(from_numbers.begin(), from_numbers.end(), double(i + 1)) != from_numbers.end());
       // (in the order get_likelihood_estimators reads the entry; a malformed
       // entry is reported there)
       FactorKind kind = FactorKind::likelihood;
+      int approximates = -1;
       if ((factors[i]).is_list()) {
         RecipeValue current_factor = factors[i];
-        if (current_factor.contains("prior") ||
+        if (current_factor.contains("surrogate"))
+          kind = FactorKind::surrogate; // (DA2)
+        if (current_factor.contains("surrogate") && current_factor.contains("surrogate_for"))
+          approximates = int(current_factor["surrogate_for"].as_double()) - 1;
+        else if (current_factor.contains("prior") ||
             current_factor.contains("evaluate_log_prior"))
           kind = FactorKind::prior;
         else if (current_factor.contains("simulate_prior"))
           kind = FactorKind::none;
       }
       target.kinds.push_back(kind);
+      target.approximates.push_back(approximates);
     }
   }
   return target;
@@ -192,6 +208,18 @@ static BuildingCoins *building_coins = NULL;
 void set_building_coins(BuildingCoins *coins) { building_coins = coins; }
 BuildingCoins *get_building_coins() { return building_coins; }
 
+// (DA4, abc.md DA4a) a tolerance chosen by pass(eps, A) before each step's
+// moves: its factor is built with a varying tolerance, as for a sequence's
+static bool passes_tolerance(const RecipeValue &model, const std::string &tolerance_variable)
+{
+  if (tolerance_variable.empty() || !model.contains("ilike_pass_variables"))
+    return false;
+  for (const std::string &name : model["ilike_pass_variables"].as_strings())
+    if (name == tolerance_variable)
+      return true;
+  return false;
+}
+
 std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in,
     const RecipeValue &model, const RecipeValue &model_parameters,
@@ -234,12 +262,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
   // the jump is to the smaller model: its own factors go from power 1 to 0
   // (and the other side's, mapped, from 0 to 1) as t goes from 0 to 1
   const bool reversed_path = model.contains("ilike_path_reversed") && model["ilike_path_reversed"].as_bool();
-  PowerFunctionPtr power = reversed_path ? annealing_one_minus_power : annealing_power;
+  PowerFunctionPtr path_power = reversed_path ? annealing_one_minus_power : annealing_power;
   // (U7, C461) TSMC: the model's annealed factors reach power 1 at the end of
   // the first model's annealing (s = 1) and stay there
   const bool tsmc = model.contains("tsmc") && !model["tsmc"].is_null();
   if (tsmc)
-    power = tsmc_likelihood_power;
+    path_power = tsmc_likelihood_power;
   PowerFunctionPtr second_power = plan.clamp_proposal_path ? annealing_one_minus_power_clamped : annealing_one_minus_power;
 
   std::vector<LikelihoodEstimator *> likelihood_estimators;
@@ -256,6 +284,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       const FactorPlan &factor_plan = plan.factors[i];
       const bool factor_is_annealed = factor_plan.annealed;
       const bool factor_is_fixed_in_smc = factor_plan.fixed_in_smc;
+      // (kalman.md QM-7) a factor in annealing(…, from = [...]) is raised to 1 - power
+      const PowerFunctionPtr power = factor_plan.annealed_down ? annealing_one_minus_power : path_power;
 
       // (S2) data tempering takes the terms of a factor written as model
       // statements one at a time; another factor cannot be tempered this way
@@ -494,6 +524,97 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           } else {
             likelihood_estimators.push_back(new_likelihood_estimator);
           }
+        } else if (current_factor.contains("fitted_surrogate")) {
+          // (DA5) surrogate s = fitted(lik, variables = [...]): a quadratic
+          // fitted by the sampler to the values of lik (its "surrogate_for")
+          if (!current_factor.contains("surrogate_for"))
+            stop("fitted(…): the factor it is fitted to was not given (internal error).");
+          LikelihoodEstimator *new_likelihood_estimator = new FittedSurrogateEstimator(
+              rng_in, seed_in, data_in, size_t(current_factor["surrogate_for"].as_double()) - 1,
+              current_factor["fitted_surrogate"]["variables"].as_strings());
+          full_index_vector.push_back(likelihood_estimators.size());
+          if (factor_plan.in_weight)
+            without_cancelled_index_vector.push_back(likelihood_estimators.size());
+          if (factor_plan.in_without_priors)
+            without_priors_index_vector.push_back(likelihood_estimators.size());
+          if (factor_is_annealed) {
+            likelihood_estimators.push_back(new AnnealedLikelihoodEstimator(
+                rng_in, seed_in, data_in, new_likelihood_estimator, power,
+                annealing_variable, false));
+          } else {
+            likelihood_estimators.push_back(new_likelihood_estimator);
+          }
+        } else if (current_factor.contains("multifidelity")) {
+          // (DA4, abc.md MF) multifidelity(low = …, high = …): the two
+          // levels built as the model's factors would be (this function on a
+          // copy of the model whose factors are the two, with no sequence),
+          // then combined
+          RecipeValue mf = current_factor["multifidelity"];
+          RecipeValue parts = RecipeValue::list();
+          parts.push_back(mf["low"], "");
+          parts.push_back(mf["high"], "");
+          RecipeValue part_model = RecipeValue::list();
+          std::vector<std::string> keys = model.names();
+          for (size_t k = 0; k < model.size(); ++k) {
+            const std::string key = (k < keys.size()) ? keys[k] : "";
+            if ((key == "factor") || (key == "smc_sequence") || (key == "ilike_pass_variables"))
+              continue;
+            part_model.push_back(model[k], key);
+          }
+          part_model.push_back(parts, "factor");
+          VectorIndex *part_without_cancelled = NULL, *part_without_priors = NULL, *part_full = NULL;
+          CancellationPlan part_plan;
+          std::vector<LikelihoodEstimator*> levels = get_likelihood_estimators(
+              rng_in, seed_in, data_in, part_model, model_parameters, algorithm_parameters, KernelDeclaration(),
+              std::vector<std::string>(), std::vector<std::string>(), std::vector<std::vector<double>>(), NULL,
+              part_without_cancelled, part_without_priors, part_full, part_plan, std::vector<int>(),
+              data_created_in_get_likelihood_estimators, data_created_in_get_measurement_covariance_estimators);
+          delete part_without_cancelled;
+          delete part_without_priors;
+          delete part_full;
+          if (levels.size() != 2) {
+            for (LikelihoodEstimator* level : levels)
+              delete level;
+            stop("multifidelity(low = …, high = …): each level is one factor.");
+          }
+          MultifidelityLikelihoodEstimator *mf_estimator = new MultifidelityLikelihoodEstimator(
+              rng_in, seed_in, data_in, levels[0], levels[1], mf["eta1"].as_double(), mf["eta2"].as_double(),
+              mf.contains("scale") ? mf["scale"].as_double() : 1.0);
+          // (common_seeds) the high level continues the low one: both runs
+          // with a stream per point, the high from the low's seeds
+          if (mf.contains("common_seeds") && mf["common_seeds"].as_bool()) {
+            SMC* low_run = dynamic_cast<SMC*>(levels[0]);
+            SMC* high_run = dynamic_cast<SMC*>(levels[1]);
+            if ((low_run == NULL) || (high_run == NULL))
+              stop("multifidelity(…, common_seeds = true): both levels must be estimated by simulation (sbi with an ABC method).");
+            if (low_run->runs_in_parallel() || high_run->runs_in_parallel())
+              stop("multifidelity(…, common_seeds = true): not available with parallel simulations of the points.");
+            if (low_run->get_number_of_particles() != high_run->get_number_of_particles())
+              stop("multifidelity(…, common_seeds = true): the two levels must simulate the same number of points.");
+            low_run->use_per_point_streams();
+            high_run->use_per_point_streams();
+            mf_estimator->set_common_seeds(true);
+          }
+          if (mf.contains("optimal")) {
+            const RecipeValue &o = mf["optimal"];
+            mf_estimator->set_optimal(size_t(o["pilot"].as_double()), o["cost_low"].as_double(), o["cost_high"].as_double(),
+                                      o["floor1"].as_double(), o["floor2"].as_double(), o["adapt"].as_bool(),
+                                      o.contains("adapt_steps") && o["adapt_steps"].as_bool());
+          }
+          LikelihoodEstimator *new_likelihood_estimator = mf_estimator;
+
+          full_index_vector.push_back(likelihood_estimators.size());
+          if (factor_plan.in_weight)
+            without_cancelled_index_vector.push_back(likelihood_estimators.size());
+          if (factor_plan.in_without_priors)
+            without_priors_index_vector.push_back(likelihood_estimators.size());
+          if (factor_is_annealed) {
+            likelihood_estimators.push_back(new AnnealedLikelihoodEstimator(
+                rng_in, seed_in, data_in, new_likelihood_estimator, power,
+                annealing_variable, false));
+          } else {
+            likelihood_estimators.push_back(new_likelihood_estimator);
+          }
         } else if (current_factor.contains("sbi_likelihood")) {
           SimulateModelPtr simulate_data_model_in = NULL;
           if (current_factor.contains("simulate_data_model")) {
@@ -501,7 +622,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 current_factor["simulate_data_model"];
             simulate_data_model_in =
                 (simulate_data_model_value).function_pointer<SimulateModelPtr>();
-          } else if (!current_factor.contains("sbi_engine") && !current_factor.contains("forecast_simulate")) {
+          } else if (!current_factor.contains("sbi_engine") && !current_factor.contains("forecast_simulate") &&
+                     !current_factor.contains("simulate_given_data")) {
             stop(
                 "sbi_likelihood factor must also contain simulate_data_model.");
           }
@@ -514,7 +636,15 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             prequential_from = size_t(current_factor["forecast_from"].as_double());
           // (GB5) pro(…): the simulations of the mixture over the copies
           const size_t pro_copies = current_factor.contains("pro_copies") ? size_t(current_factor["pro_copies"].as_double()) : 0;
+          // (generalised-bayes.md GB-19 S3) sbi(…, covariates = x): the
+          // simulator reads the data, a whole data set at its covariates
+          const bool with_covariates = current_factor.contains("simulate_given_data");
           auto make_model_simulator = [&]() -> IndependentProposalKernel* {
+            if (with_covariates && (pro_copies > 0))
+              Rcpp::stop("pro(sbi(…, covariates = …)): copies of a simulation-based factor with covariates are not available yet.");
+            if (with_covariates)
+              return new DataSimulator(current_factor["simulate_given_data"].function_pointer<SimulateModelGivenDataPtr>(), data_in,
+                                       split(current_factor["sbi_covariates"].as_string(), ';'));
             if (pro_copies > 0)
             {
               IndependentProposalKernel* inner = current_factor.contains("sbi_engine")
@@ -533,6 +663,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 make_smc_path(rng_in, seed_in, data_in, model, model_parameters, current_factor["sbi_engine"].as_string(), "draw", 1, 1,
                               size_t(current_factor["sbi_engine_sweeps"].as_double()), 1.0, 0),
                 current_factor["sbi_engine"].as_string(), size_t(current_factor["sbi_engine_sweeps"].as_double()));
+            // (abc.md QM-A recommendation 2) the noise from quasi-random points
+            if (current_factor.contains("sbi_random_numbers"))
+              return new RQMCNoiseSimulator(simulate_data_model_in, size_t(current_factor["generator_noise_dimension"].as_double()),
+                                            int(current_factor["sbi_random_numbers"].as_double()));
             return new CustomIndependentProposalKernel(simulate_data_model_in);
           };
 
@@ -618,6 +752,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   adaptive = true;
                 }
               }
+              if (passes_tolerance(model, tolerance_variable))
+                adaptive = true; // (DA4)
 
               if (current_factor.contains("summary_statistics")) {
                 RecipeValue summary_statistics_value =
@@ -702,6 +838,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   adaptive = true;
                 }
               }
+              if (passes_tolerance(model, tolerance_variable))
+                adaptive = true; // (DA4)
 
               if (current_factor.contains("summary_statistics")) {
                 RecipeValue summary_statistics_value =
@@ -795,6 +933,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   adaptive = true;
                 }
               }
+              if (passes_tolerance(model, tolerance_variable))
+                adaptive = true; // (DA4)
 
               if (current_factor.contains("summary_statistics")) {
                 RecipeValue summary_statistics_value =
@@ -937,6 +1077,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               for (auto k = sequencer_variables.begin(); k != sequencer_variables.end(); ++k)
                 if (*k == tolerance_variable)
                   adaptive = true;
+              if (passes_tolerance(model, tolerance_variable))
+                adaptive = true; // (DA4)
               new_likelihood_estimator = make_discrepancy_abc_likelihood(
                   rng_in, seed_in, data_in, spec, gaussian, data_variables_in, tolerance_variable, tolerance, adaptive,
                   make_model_simulator(), number_of_points, store_output, parallel, grain_size);
@@ -974,14 +1116,16 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     std::make_shared<Transform>(summary_stats), number_of_points, kind,
                     beta, bandwidth, v_statistic, rate, store_output, parallel, grain_size, generator_jacobian,
                     prequential_from, (pro_copies > 0) ? pro_copies : 1,
-                    (pro_copies > 0) ? current_factor["pro_variables"].as_strings() : std::vector<std::string>());
+                    (pro_copies > 0) ? current_factor["pro_variables"].as_strings() : std::vector<std::string>(),
+                    with_covariates);
               } else {
                 new_likelihood_estimator = make_scoring_rule_likelihood(
                     rng_in, seed_in, data_in, data_variables_in, make_model_simulator(),
                     std::shared_ptr<Transform>(), number_of_points, kind, beta, bandwidth,
                     v_statistic, rate, store_output, parallel, grain_size, generator_jacobian, prequential_from,
                     (pro_copies > 0) ? pro_copies : 1,
-                    (pro_copies > 0) ? current_factor["pro_variables"].as_strings() : std::vector<std::string>());
+                    (pro_copies > 0) ? current_factor["pro_variables"].as_strings() : std::vector<std::string>(),
+                    with_covariates);
               }
               // (GB6) debias = block_poisson(…)
               if (current_factor.contains("sbi_debias")) {
@@ -1007,6 +1151,32 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           // (mcmc-kernels.md BA-3) bernoulli_factory(sbi(…)): the estimator
           // becomes a coin for the moves, and the factor's value in the
           // target is the estimator's bound
+          // (generalised-bayes.md GB-16) an ABC likelihood writes a flat
+          // record per point: its estimate, and with store_output = TRUE its
+          // simulations for the caller's final generation (continue_SMC)
+          // (GB-19 S2) a generator's simulator and Jacobian, and the
+          // summaries' Jacobian, for the gradient through the simulations
+          if (DensityLikelihoodEstimator* density = dynamic_cast<DensityLikelihoodEstimator*>(new_likelihood_estimator)) {
+            if (current_factor.contains("generator_jacobian_given_data")) // (GB-19 S3)
+              density->set_generator_jacobian_given_data(
+                  current_factor["generator_jacobian_given_data"].function_pointer<GeneratorJacobianGivenDataPtr>());
+            if (current_factor.contains("generator_jacobian"))
+              density->set_simulation_functions(
+                  current_factor["generator_jacobian"].function_pointer<GeneratorJacobianPtr>(),
+                  current_factor.contains("summary_jacobian") ? current_factor["summary_jacobian"].function_pointer<SummaryJacobianPtr>() : NULL,
+                  simulate_data_model_in);
+          }
+          if (ImportanceSampler* abc = dynamic_cast<ImportanceSampler*>(new_likelihood_estimator)) {
+            const RecipeValue &sbi_parameters = current_factor["sbi_likelihood"]["parameters"];
+            abc->set_abc_records(sbi_parameters.is_list() && sbi_parameters.contains("store_output") &&
+                                 sbi_parameters["store_output"].as_bool());
+            // (GB-19 S2) a Gaussian-kernel ABC likelihood's gradient through its generator
+            if (current_factor.contains("generator_jacobian"))
+              abc->set_simulation_functions(
+                  current_factor["generator_jacobian"].function_pointer<GeneratorJacobianPtr>(),
+                  current_factor.contains("summary_jacobian") ? current_factor["summary_jacobian"].function_pointer<SummaryJacobianPtr>() : NULL,
+                  simulate_data_model_in);
+          }
           if (current_factor.contains("bernoulli_factory")) {
             const std::string label = "factor " + std::to_string(i + 1);
             if (factor_is_annealed)
@@ -1259,6 +1429,30 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               }
               // (dev/algorithms/kalman.md QM-5) each step's density
               inner_enkf->set_unbiased_density(enkf_unbiased_density(enkf_params[11].as_string()));
+              // (dev/algorithms/kalman.md QM-13) path = x: the smoother
+              if (llhd_details["parameters"].contains("path") && !llhd_details["parameters"]["path"].is_null())
+              {
+                const std::string path = llhd_details["parameters"]["path"].as_string();
+                std::string refused;
+                if (factor_plan.data_tempered)
+                  refused = "a filter taking its observations in one at a time (SMC^2), which keeps no whole run";
+                if (!refused.empty())
+                {
+                  delete inner_enkf;
+                  stop("enkf(…, path = " + path + "): not available with " + refused + " yet.");
+                }
+                size_t lag = llhd_details["parameters"].contains("lag") ? size_t(llhd_details["parameters"]["lag"].as_double()) : 0;
+                inner_enkf->set_smoother(split_path_names(path), lag);
+              }
+              // (dev/algorithms/kalman.md QM-12) data through a latent Gaussian
+              // observation: the settings
+              if (inner_enkf->has_latent_measurement())
+              {
+                // (every combination is available since 2026-12-19: Crank-Nicolson
+                // and member seeds, the unbiased Gaussian estimate, quasi-random
+                // members, SMC^2)
+                inner_enkf->set_latent_settings(size_t(enkf_params[14]), size_t(enkf_params[15]), int(enkf_params[16].as_double()));
+              }
               // (dev/algorithms/kalman.md QM-4) quasi-random numbers
               int random_numbers = enkf_random_numbers(enkf_params[12].as_string(), enkf_params[13].as_string());
               if ((random_numbers != 0) && factor_plan.data_tempered)
@@ -1561,6 +1755,20 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // parameters, on the inner model the lowering made (u's prior,
               // the proposal, and the factors of the data that depend on u)
               RecipeValue is_params = get_is_info(model_parameters, llhd_details);
+              // (dev/algorithms/abc.md QM-A1, owner: a message once)
+              if (int(is_params[7].as_double()) != 0)
+              {
+                const size_t n_points = size_t(is_params[0]);
+                if ((n_points & (n_points - 1)) != 0)
+                {
+                  size_t next = 1;
+                  while (next < n_points)
+                    next = 2*next;
+                  inform_once("integrate " + llhd_details["model_file"].as_string() + " with is(…, random_numbers = rqmc): " + std::to_string(n_points) +
+                              " points; quasi-random points are most even when their number is a power of 2 (" + std::to_string(next / 2) + " or " +
+                              std::to_string(next) + ").");
+                }
+              }
               // (L10, dev/algorithms/unnormalised.md) by = element: the
               // product of per-element importance sampling estimates (block
               // pseudo-marginal with correlated = blocks(K))
@@ -1568,6 +1776,11 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 if (!factor_is_fixed_in_smc || factor_is_annealed)
                   stop("integrate " + llhd_details["model_file"].as_string() + " with is(…, by = element): an outer SMC sequence that "
                        "changes this factor (annealing, an ABC tolerance) is not available with it yet.");
+                // (P7) the per-element estimators are not smoothed: refuse
+                // rather than ignore smoothing = pareto
+                if (is_params[6].as_string() == "pareto")
+                  stop("integrate " + llhd_details["model_file"].as_string() + " with is(…, by = element): smoothing = pareto is not "
+                       "available with it; integrate the variable whole (without by = element) to smooth the weights.");
                 const RecipeValue &element = llhd_details["element"];
                 VectorIndex *without_cancelled = NULL, *without_priors = NULL, *full = NULL;
                 CancellationPlan inner_plan;
@@ -1589,6 +1802,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     llhd_details["model_file"].as_string(), size_t(is_params[0]), size_t(element["blocks"].as_double()),
                     element["correlated"].as_bool(), element["simulate"].function_pointer<SimulateIndependentProposalPtr>(),
                     element["own_log"].function_pointer<GetMatrixPtr>(), factor_is_fixed_in_smc);
+                // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc
+                if (int(is_params[7].as_double()) != 0)
+                  static_cast<ElementImportanceEstimator*>(new_likelihood_estimator)->set_random_numbers(
+                      int(is_params[7].as_double()), llhd_details["rqmc_transform"].function_pointer<SimulateIndependentProposalPtr>());
               } else {
               // (dev/plan.md 3.21, step (b)) when the outer sequence changes
               // this factor (an ABC tolerance read by the data's kernel), the
@@ -1619,6 +1836,18 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   number_of_points, parallel, grain_size, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators, &nested);
+              // (P7 stage 3) is(…, smoothing = pareto)
+              if (is_params[6].as_string() == "pareto")
+                inner_is->set_pareto_smoothing(true);
+              // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc: the points
+              // from u's transform of randomised Sobol' points, set up as
+              // given points (so kept whole)
+              if (int(is_params[7].as_double()) != 0)
+              {
+                inner_is->set_random_numbers(int(is_params[7].as_double()), llhd_details["rqmc_transform"].function_pointer<SimulateIndependentProposalPtr>(),
+                                             llhd_details["model_file"].as_string());
+                inner_is->set_force_rich_generations(true);
+              }
               // (dev/algorithms/active-subspaces.md R2c) as = P: the points
               // are P's rows (u = row n), kept whole for the gradient
               {
@@ -1996,7 +2225,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     if (!surrogate_positions.empty()) {
       if (!model.contains("ilike_surrogates_allowed"))
         stop("factor " + std::to_string(*surrogate_positions.begin() + 1) + " is a surrogate (surrogate … = …), which only "
-             "the moves of MCMC() use (in screen = […]), for now.");
+             "the moves of MCMC() and SMC_with_MCMC() use (in screen = […]), for now.");
       if (likelihood_estimators.size() != factors.size())
         stop("surrogate factors: the model's factors were not built one per entry.");
       auto drop_surrogates = [&](std::vector<size_t> &index) {
@@ -2013,6 +2242,35 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       for (size_t k : surrogate_positions)
         if (likelihood_estimators[k] != NULL)
           likelihood_estimators[k]->not_written = true;
+    }
+    // (DA3, mcmc-kernels.md DA-3a) sbi(…, seeds = s): the two factors share
+    // their random numbers (common seeds), each point from its own stream
+    for (size_t i = 0; i < factors.size(); ++i) {
+      if (!factors[i].is_list() || !factors[i].contains("seeds_from"))
+        continue;
+      const size_t p = size_t(factors[i]["seeds_from"].as_double()) - 1;
+      const std::string who = "sbi(…, seeds = …) on factor " + std::to_string(i + 1);
+      if ((p >= factors.size()) || (p == i) || (likelihood_estimators.size() != factors.size()))
+        stop(who + ": seeds names another factor of the model.");
+      for (size_t k : {i, p}) {
+        SMC* run = dynamic_cast<SMC*>(likelihood_estimators[k]);
+        if (run == NULL)
+          stop(who + ": both factors must be simulation-based likelihoods estimated by simulation (sbi with an ABC "
+               "method), not annealed (give the sequence the factors to anneal, leaving these out).");
+        if (run->runs_in_parallel())
+          stop(who + ": not available with parallel simulations of the points (parallel = TRUE in the method).");
+        if (likelihood_estimators[k]->seed_partner >= 0)
+          stop(who + ": a factor can share its seeds with one other factor only.");
+      }
+      SMC* first = dynamic_cast<SMC*>(likelihood_estimators[i]);
+      SMC* second = dynamic_cast<SMC*>(likelihood_estimators[p]);
+      if (first->get_number_of_particles() != second->get_number_of_particles())
+        stop(who + ": the two factors must simulate the same number of points (" +
+             std::to_string(first->get_number_of_particles()) + " and " + std::to_string(second->get_number_of_particles()) + ").");
+      first->use_per_point_streams();
+      second->use_per_point_streams();
+      likelihood_estimators[i]->seed_partner = int(p);
+      likelihood_estimators[p]->seed_partner = int(i);
     }
   }
 
@@ -2286,7 +2544,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       likelihood_estimators.push_back(new AnnealedLikelihoodEstimator(
           rng_in, seed_in, data_in,
           new ExactLikelihoodEstimator(rng_in, seed_in, data_in, new BalanceHeuristicFactor(mixture), true),
-          power, annealing_variable, false));
+          path_power, annealing_variable, false));
     }
   }
 

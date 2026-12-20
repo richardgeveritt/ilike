@@ -25,7 +25,9 @@ EnKF(
   algorithm = NULL,
   estimator = "gaussian",
   random_numbers = "independent",
-  scramble = "owen"
+  scramble = "owen",
+  smoother = FALSE,
+  lag = 0
 )
 }
 \arguments{
@@ -70,9 +72,13 @@ EnKF(
 \item{random_numbers}{(optional) Where the members' random numbers come from: "independent" (default) or "rqmc" (randomised quasi-Monte Carlo: at each step, the members' standard normals are the points of a scrambled Sobol' point set, one point per member, which usually makes the estimate less variable for the same number of members; best with a power of 2 members). Needs every random draw of the model to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements), and is not available with estimator = "unbiased_gaussian". Set in a section with random_numbers = rqmc.}
 
 \item{scramble}{(optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).}
+
+\item{smoother}{(optional) TRUE: also the ensemble Kalman smoother (each member's states updated by every later observation, through the ensemble's cross-covariances), returned as the attribute smoothed: an array of member, time and state element. Approximate, as the filter is.}
+
+\item{lag}{(optional) With smoother = TRUE: at each step only the states of the last lag times are updated (0, the default: all).}
 }
 \value{
-Estimate of the marginal likelihood.
+Estimate of the marginal likelihood; with smoother = TRUE, its attribute smoothed holds the smoothed members.
 }
 \description{
 Ensemble Kalman filter

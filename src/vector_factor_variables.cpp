@@ -7,6 +7,7 @@
 #include "index.h"
 #include "particle.h"
 #include "vector_factors.h"
+#include "seed_partner.h"
 #include "likelihood_estimator.h"
 #include "exact_likelihood_estimator_output.h"
 #include "smc.h"
@@ -175,6 +176,7 @@ void VectorFactorVariables::evaluate_smcfixed_part_of_likelihoods(const Index* i
       if (this->likelihood_estimator_outputs[*i]!=NULL)
       {
         this->redraw_if_moved(*i); // (C368)
+        SeedFromPartner guard(this->likelihood_estimator_outputs[*i].get(), this->paired_output(*i)); // (DA3)
         this->likelihood_estimator_outputs[*i]->evaluate_smcfixed_part(this->particle->parameters);
       }
     }
@@ -202,6 +204,7 @@ double VectorFactorVariables::evaluate_smcadaptive_part_given_smcfixed_likelihoo
        ++i)
   {
     this->redraw_if_moved(*i); // (C368)
+    SeedFromPartner guard(this->likelihood_estimator_outputs[*i].get(), this->paired_output(*i)); // (DA3)
     this->likelihood_estimator_outputs[*i]->evaluate_smcadaptive_part_given_smcfixed(this->particle->parameters);
     result = result + this->likelihood_estimator_outputs[*i]->log_likelihood;
     
@@ -353,10 +356,32 @@ double VectorFactorVariables::evaluate_likelihoods(const Index* index) const
     if (this->likelihood_estimator_outputs[*i]!=NULL)
     {
       this->redraw_if_moved(*i);
+      SeedFromPartner guard(this->likelihood_estimator_outputs[*i].get(), this->paired_output(*i)); // (DA3)
       result = result + this->likelihood_estimator_outputs[*i]->evaluate(this->particle->parameters);
     }
   }
   return result;
+}
+
+void VectorFactorVariables::set_values_from_summary(const Index* index, const double* values, const Parameters &parameters)
+{
+  size_t offset = 0;
+  for (auto i=index->begin(); i!=index->end(); ++i)
+  {
+    LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
+    if (output == NULL)
+      continue;
+    output->log_likelihood = output->smcadaptive_from_summary(values + offset, parameters);
+    offset = offset + size_t(output->adaptive_summary_size());
+  }
+}
+
+// (DA3) factor i's partner by common seeds (NULL: none, or no pairs at all)
+const LikelihoodEstimatorOutput* VectorFactorVariables::paired_output(size_t i) const
+{
+  if ((this->vector_factors == NULL) || !this->vector_factors->has_seed_partners())
+    return NULL;
+  return seed_partner_of(this->likelihood_estimator_outputs, i);
 }
 
 bool VectorFactorVariables::simulation_pending(const Index* index) const
@@ -388,7 +413,10 @@ double VectorFactorVariables::evaluate_likelihoods_with_threshold(const Index* i
     if (output->simulation_pending())
       pending.push_back(output);
     else
+    {
+      SeedFromPartner guard(output, this->paired_output(*i)); // (DA3)
       result = result + output->evaluate(this->particle->parameters);
+    }
   }
   if (pending.empty())
     return result; // (the same sum, in the same order, as evaluate_likelihoods)
@@ -411,7 +439,17 @@ double VectorFactorVariables::evaluate_likelihoods_with_threshold(const Index* i
     }
     double remaining = later[k + 1];
     bool output_below = false;
-    double value = pending[k]->evaluate_with_threshold(this->particle->parameters, threshold - result - remaining, output_below);
+    double value;
+    {
+      // (DA3) a paired factor from its partner's seed
+      const LikelihoodEstimatorOutput* partner = NULL;
+      if ((this->vector_factors != NULL) && this->vector_factors->has_seed_partners())
+        for (size_t j = 0; j < this->likelihood_estimator_outputs.size(); ++j)
+          if (this->likelihood_estimator_outputs[j].get() == pending[k])
+            partner = this->paired_output(j);
+      SeedFromPartner guard(pending[k], partner);
+      value = pending[k]->evaluate_with_threshold(this->particle->parameters, threshold - result - remaining, output_below);
+    }
     if (output_below)
     {
       below = true;

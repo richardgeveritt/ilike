@@ -102,6 +102,20 @@ double GaussianABCKernelFactor::likelihood_evaluate(const Parameters &input) con
   }
 }
 
+// (generalised-bayes.md GB-19 S2) log K = const - |(s - y)/scale|^2/(2 eps^2):
+// d/ds = -(s - y)/(scale^2 eps^2)
+arma::rowvec GaussianABCKernelFactor::log_kernel_gradient(const Parameters &simulation) const
+{
+  const double epsilon = simulation[this->epsilon_variable][0];
+  if (std::isinf(epsilon))
+    return arma::rowvec(this->data_colvec.n_elem, arma::fill::zeros);
+  arma::colvec scale(this->data_colvec.n_elem, arma::fill::ones);
+  if (this->scale_variable != "")
+    scale = simulation[this->scale_variable];
+  const arma::colvec s = simulation.get_colvec(this->data_variables);
+  return arma::rowvec((-(s - this->data_colvec)/(scale % scale)/(epsilon*epsilon)).t());
+}
+
 void GaussianABCKernelFactor::find_distance(const Parameters &input,
                                             double &distance,
                                             double &scale_constant) const

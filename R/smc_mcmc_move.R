@@ -19,6 +19,7 @@
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,
 #' @param check_factor_index (optional) If TRUE, after every accepted MCMC move that has a factor index, re-evaluate the exact factors that were left out of the move (neither in its factor index nor its cut factor index) and stop if any changed value, i.e. did not cancel in the acceptance ratio. Slower; for checking a model file. Default FALSE.
 #' @param waste_free_chains (optional) If greater than 0 (M), run waste-free SMC (Dau and Chopin, 2022): at every step M particles are resampled and each is run as an MCMC chain of number_of_particles/M states (itself and number_of_particles/M - 1 moves, whatever mcmc_termination says), and all the states form the next generation. Must divide number_of_particles. Needs a move that does not adapt and mcmc_termination ilike::iterations (it is available with estimated factors, as in SMC2, since version 0.0.3.0). Default 0: standard SMC.
+#' @param initial_points (optional) If greater than 0 (A), the first generation is made from A points drawn from the importance proposal, each copied number_of_particles/A times (Everitt and Rowinska's delayed-acceptance ABC-SMC): the factors are evaluated at A points instead of number_of_particles. Only for models whose factors are expensive: the copies make the first population's effective sample size at most A, and the moves must spread them out. Must divide number_of_particles. Default 0: number_of_particles independent points.
 #' @param move_only_after_resampling (optional) If TRUE, the particles are moved only at the steps where they are resampled (as in SMC^2, Chopin, Jacob and Papaspiliopoulos, 2013); at the other steps they go to the next target unmoved. Default FALSE: moved at every step.
 #' @param seed (optional) The seed for the random number generator.
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.
@@ -54,6 +55,7 @@ SMC_with_MCMC = function(recipe,
                          grain_size = 64,
                          check_factor_index = FALSE,
                          waste_free_chains = 0,
+                         initial_points = 0,
                          move_only_after_resampling = FALSE,
                          progress = getOption("ilike.progress", interactive()),
                          algorithm = NULL,
@@ -116,6 +118,12 @@ SMC_with_MCMC = function(recipe,
 
   # parallel = TRUE: refuse models that call R; pass the number of threads
   recipe = prepare_parallel(recipe, parallel)
+  # (DA2) surrogate factors (outside the target) are read only by the moves'
+  # screens (delayed acceptance); the sampler evaluates them in its first
+  # generation, and the moves keep them up to date
+  recipe$ilike_surrogates_allowed = TRUE
+  # (DA4) smc_adapt = pass(eps, A): a screen's tolerance chosen from the particles
+  recipe$ilike_pass_allowed = TRUE
   # progress bar for this run (read in C++, apply_output_options)
   recipe$show_progress = isTRUE(progress)
   # (dev/algorithms/smc.md MIS-3 extras) the sequence variable's value at each
@@ -129,6 +137,16 @@ SMC_with_MCMC = function(recipe,
   # (IF4, C421) the variables written (all when NULL)
   recipe = set_stored_variables(recipe, store)
   recipe$waste_free_chains = waste_free_chains
+  # (DA4) the first generation from A points, each copied
+  if ((length(initial_points) != 1) || !is.numeric(initial_points) || (initial_points < 0) ||
+      (initial_points != round(initial_points)))
+    stop("initial_points must be 0 or a positive whole number.", call. = FALSE)
+  if (initial_points > 0)
+  {
+    if ((number_of_particles %% initial_points) != 0)
+      stop(paste0("initial_points (", initial_points, ") must divide number_of_particles (", number_of_particles, ")."), call. = FALSE)
+    recipe$initial_points = initial_points
+  }
   # (dev/plan.md 3.21 (c2')) move only at the steps with resampling (as in SMC^2)
   recipe$move_only_after_resampling = isTRUE(move_only_after_resampling)
 
@@ -139,6 +157,8 @@ SMC_with_MCMC = function(recipe,
     on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
     # (U7 stage 2) the variables padded to a model indicator, for load_smc_output
     on.exit(write_padded_variables(recipe, results_directory), add = TRUE)
+    # (C1080) a run over the data: a record of its data, which continue_SMC checks the recipe's against
+    on.exit(write_data_record(recipe, results_directory), add = TRUE)
   }
   else
     results_directory = ""

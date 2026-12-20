@@ -34,7 +34,8 @@ is left unchanged, and a later continuation reads this one).}
 \item{algorithm}{(optional) The SMC section (default: the recipe's only one).}
 
 \item{schedule}{(optional) The fractions of all the data for the sequence's fixed points, the first being the
-old data's share (default: that share, then the section's own points beyond it).}
+old data's share (default: that share, then the section's own points beyond it; with a filter, each new
+observation in turn).}
 
 \item{number_of_particles}{(optional) The number of particles (default: the stored run's).}
 
@@ -64,7 +65,27 @@ particles), and each particle is evaluated once at the stored run's last target.
 its data's size (\code{for (i in 1:length(y))}), which is read when the model runs; a model that fixes the data's
 size when compiling is refused. A prequential scoring rule continues exactly: each particle's estimates of the old
 rows' terms are written with the stored run and put back, and only the new rows are forecast (its share of the
-data is counted in terms, from its \code{from}). Other factors that are estimated (simulation-based likelihoods,
-filters) are refused, since a particle's estimate is part of its state and is not kept with the stored run. Continuations can be
+data is counted in terms, from its \code{from}). A filter that the data sequence takes in one observation at a
+time (SMC\eqn{^2}: \code{pf(...)}, \code{kf(...)}, \code{enkf(...)} or \code{forward(...)} in \code{data(fraction, ..., factors = [...])})
+continues exactly too: each particle's filter at the stored run's end (a particle filter's particles and weights,
+an ensemble Kalman filter's members, a Kalman filter's mean and covariance, with its estimate) is read back. The filter's \code{ssm(..., last_index = ...)} is raised by the number of new
+rows, each row being one observation, and a hidden Markov model's \code{forward(...)}, which keeps nothing between
+steps, needs only that. A particle filter with the exchange step starts from the stored run's
+last number of particles. The ensemble Kalman filter's exchange step, a filter that keeps a path among the
+parameters (\code{path = x}) and a state-space model written as model statements whose number of times is fixed
+when compiling are refused (a hidden Markov model written with loops to the data's size,
+\code{for (t in 2:length(y))}, continues); a last index written \code{length(y) - 1} is read from the data. A simulation-based likelihood
+(\code{sbi(...)} with \code{sl}, \code{energy_score}, \code{kernel_score}, \code{mmd}, with or without \code{pro},
+or the ABC kernels \code{euclidean_uniform_abc}, \code{lp_uniform_abc}, \code{gaussian_abc}, in the data sequence
+or outside it) continues exactly when its estimator was given \code{store_output = TRUE}: the run continued then wrote
+each final particle's simulations (and a generator's noise), and each particle's estimate is made again from them,
+so that it is the stored run's. With \code{store_output = FALSE} (the default) only the estimates are written, and
+the factor is refused. A kernel score's or MMD's bandwidth must be given (\code{bandwidth = ...}): the default, the
+median distance between observations, changes with new rows. For an MMD, whose term in the observations only is
+that of all the data, the stored total log evidence is moved to the new data's term. Other estimated factors
+(debiased estimates, \code{is(...)} likelihoods, \code{normaliser = sav(...)}) are refused. A sequence that takes in only filters needs no \code{order = given}: a filter takes in its
+observations in time order. The recipe must have the stored run's data: a run over the data keeps a record of
+them (each variable's rows and two sums), and a recipe with other data, or the same rows in another order, is
+refused. Continuations can be
 chained: each writes, beside its results, the data it used and the total log evidence, which the next one reads.
 }

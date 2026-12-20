@@ -64,6 +64,14 @@ public:
 
   // the estimate at these parameters from the blocks' seeds
   double log_estimate(const Parameters &parameters, const std::vector<uint64_t> &seeds) const;
+  // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc: u's points from its
+  // transform of randomised Sobol' points (scramble as RQMCPoints', 0 for
+  // independent draws), keyed by the first block's seed
+  void set_random_numbers(int scramble_in, SimulateIndependentProposalPtr transform_in)
+  {
+    this->random_numbers = scramble_in;
+    this->transform = transform_in;
+  }
 
 protected:
 
@@ -78,6 +86,8 @@ protected:
   size_t blocks = 1;
   bool correlated = false;
   SimulateIndependentProposalPtr simulate = NULL;
+  int random_numbers = 0;
+  SimulateIndependentProposalPtr transform = NULL;
 };
 
 }

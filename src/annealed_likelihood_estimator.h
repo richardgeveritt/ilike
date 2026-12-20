@@ -22,6 +22,9 @@ class AnnealedLikelihoodEstimator : public LikelihoodEstimator
 {
   
 public:
+  // (DA5) the estimator it anneals
+  LikelihoodEstimator* get_annealed_estimator() const { return this->estimator.get(); }
+
   bool is_estimate() const { return (this->estimator != NULL) && this->estimator->is_estimate(); } // (dev/plan.md 3.21 (c3))
   bool value_is_estimated() const { return (this->estimator != NULL) && this->estimator->value_is_estimated(); } // (C381)
   // (C2) the estimator raised to the power
@@ -62,6 +65,7 @@ public:
   void smc_adapt(const Particles &generation) { if (this->estimator != NULL) this->estimator->smc_adapt(generation); }
   bool redraws_on_final_step() const { return (this->estimator != NULL) && this->estimator->redraws_on_final_step(); }
   void set_final_step(bool final_in) { if (this->estimator != NULL) this->estimator->set_final_step(final_in); }
+  void set_writing_final_generation(bool final_in) { if (this->estimator != NULL) this->estimator->set_writing_final_generation(final_in); }
   bool adapts_from_population() const { return (this->estimator != NULL) && this->estimator->adapts_from_population(); }
   bool refreshes_after_adapt() const { return (this->estimator != NULL) && this->estimator->refreshes_after_adapt(); }
   int terms_read_one_element(const std::string &variable) const { return (this->estimator != NULL) ? this->estimator->terms_read_one_element(variable) : -1; }

@@ -113,7 +113,8 @@ The factor's value at \eqn{\theta} is taken to be \eqn{-w_0 L(\theta)}, where \e
 with (\code{current_rate}). An estimated loss (a scoring rule) is evaluated with new simulations at each point for
 \code{"reference"}, and with the same seed at every point (common random numbers, a fixed function of
 \eqn{\theta}) for the minimisations of \code{"unit_information"}.
-
+}
+\details{
 A predictively oriented factor, \code{pro(lik, copies = m, rate = w)}, is calibrated on its diagonal, where all
 copies are equal: there its target is the \eqn{m}-th power of the generalised posterior at rate \eqn{w/m}, so the
 rule gives that posterior's rate \eqn{w_G} (returned as \code{gibbs_rate}) and the proposed rate is \eqn{m w_G}

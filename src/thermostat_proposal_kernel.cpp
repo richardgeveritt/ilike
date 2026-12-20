@@ -20,8 +20,8 @@ ThermostatProposalKernel::ThermostatProposalKernel(const std::string &variable_i
 ThermostatProposalKernel::ThermostatProposalKernel(const ThermostatProposalKernel &another)
 :LangevinProposalKernel(another),
  variable(another.variable), step(another.step), sigma(another.sigma), mu(another.mu), integrator(another.integrator),
- gradient_noise(another.gradient_noise), key(another.key), fixed_friction(another.fixed_friction), friction(another.friction),
- name(another.name), estimate_noise(another.estimate_noise)
+ gradient_noise(another.gradient_noise), fixed_friction(another.fixed_friction), estimate_noise(another.estimate_noise),
+ friction(another.friction), name(another.name), key(another.key)
 {
 }
 

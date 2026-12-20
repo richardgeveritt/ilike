@@ -122,6 +122,13 @@ protected:
 
   // (DA1) the move's own index is the last stage
   const Index* index_for_stages() const { return this->index.get(); }
+  void apply_gradient_index();
+public:
+  // (DA4) the pilot's trial proposal (MCMC::screen_trial)
+  bool screen_trial(RandomNumberGenerator &rng, const Particle &current, Particle &trial,
+                    double &log_proposal_terms) const;
+  bool move_from_trial(RandomNumberGenerator &rng, Particle &particle, Particle &trial) const;
+protected:
 
   
   void specific_mcmc_adapt(const Particle &current_particle,

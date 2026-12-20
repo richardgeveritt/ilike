@@ -205,14 +205,28 @@ private:
 // once, as without stages. The outcome is the decision alone (ratio_known
 // false): the move's acceptance probability is known only when every stage is
 // evaluated, so tuning reads the accept indicator, as after early rejection.
-template <class LogRatio>
+// Early rejection inside a stage only when the move allows it
+// (early_rejection, as without stages). (DA2) last_term, when has_last_term:
+// a term of the last stage beyond its factors (a ratio-estimating move's
+// step, as the exchange algorithm's), drawn only for a proposal that passed
+// every screen and is in the support of the last stage's factors; that stage
+// is then evaluated whole (the term is not known before the factors are).
+struct NoLastTerm
+{
+  double operator()() const { return 0.0; }
+};
+
+template <class LogRatio, class LastTerm = NoLastTerm>
 inline AcceptOutcome decide_by_stages(const AcceptanceTest &test,
                                       AcceptUniforms &uniforms,
                                       const Particle &current,
                                       Particle &proposed,
                                       const Index* index,
                                       LogRatio log_ratio,
-                                      const AcceptanceStages &stages)
+                                      const AcceptanceStages &stages,
+                                      bool early_rejection = true,
+                                      LastTerm last_term = LastTerm(),
+                                      bool has_last_term = false)
 {
   AcceptOutcome outcome;
   outcome.ratio_known = false;
@@ -228,7 +242,8 @@ inline AcceptOutcome decide_by_stages(const AcceptanceTest &test,
                    - (proposed.get_cached_likelihoods(leaving) - current.get_cached_likelihoods(leaving));
     if (k == 0)
       known = known + log_ratio(0.0, 0.0);
-    const bool pending = proposed.simulation_pending(fresh);
+    const bool last_with_term = has_last_term && (k + 1 == K);
+    const bool pending = early_rejection && !last_with_term && proposed.simulation_pending(fresh);
     double threshold = 0.0;
     bool drawn = false;
     if ((k == 0) || pending || !test.is_metropolis())
@@ -251,7 +266,14 @@ inline AcceptOutcome decide_by_stages(const AcceptanceTest &test,
       outcome.in_support = false;
       return outcome;
     }
-    const double delta = value + known;
+    double delta = value + known;
+    if (last_with_term)
+    {
+      const double term = last_term();
+      if ((term == -arma::datum::inf) || std::isnan(term))
+        return outcome;
+      delta = delta + term;
+    }
     if (!drawn)
     {
       if (delta >= 0.0)
@@ -284,7 +306,7 @@ inline AcceptOutcome decide_by_factors(const AcceptanceTest &test,
   // (DA1) with stages, except from a current point of zero target (C364),
   // where the whole target decides as without them
   if ((stages != NULL) && (current.get_cached_likelihoods(index) != -arma::datum::inf))
-    return decide_by_stages(test, uniforms, current, proposed, index, log_ratio, *stages);
+    return decide_by_stages(test, uniforms, current, proposed, index, log_ratio, *stages, early_rejection);
   AcceptOutcome outcome;
   double threshold = draw_threshold(test, uniforms);
   const bool by_factory = (factory != NULL) || test.is_portkey();

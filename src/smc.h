@@ -79,6 +79,45 @@ public:
   // (RL2, continue_SMC) the stored run's prequential term losses of factor f
   // (from 0), one row per given particle, put back before the first evaluation
   void set_initial_terms(size_t factor, const arma::mat &terms) { this->initial_terms[factor] = terms; }
+  // (smc2.md CF, continue_SMC) a filter factor f (from 0) that follows the data
+  // sequence, at the stored run's end: each given particle's filter, restored
+  // before the first evaluation. For a particle filter: points (one column
+  // per filter particle, particle i's N columns from i N), their log weights,
+  // and the estimates (one per particle); a Kalman filter keeps nothing (it
+  // is run again through the committed observations); an ensemble Kalman
+  // filter: its members' states as points, with equal weights
+  struct StoredFilters
+  {
+    arma::mat points;
+    arma::colvec log_weights;
+    arma::colvec log_likelihoods;
+    arma::colvec committed_log_likelihoods;
+    size_t committed = 0;
+  };
+  void set_initial_filters(size_t factor, const StoredFilters &stored);
+  // (generalised-bayes.md GB-16, continue_SMC) a simulation-based factor f
+  // (from 0) with store_output = TRUE, at the stored run's end: each given
+  // particle's simulations (one row per particle: its simulations one after
+  // another, `rows` of them) and a generator's noise (or none), put back
+  // before the first evaluation. (The values in the stored run's factor file
+  // are from each particle's last full evaluation, which for a generation
+  // reweighted and not moved is an earlier target's, so they are no check.)
+  struct StoredSimulations
+  {
+    arma::mat simulations;
+    arma::mat noise;
+    size_t rows = 0;
+    std::vector<arma::uword> variable_sizes; // (the variables' sizes in a simulation, when the file gives them)
+  };
+  void set_initial_simulations(size_t factor, const StoredSimulations &stored) { this->initial_simulations[factor] = stored; }
+  // (GB-16) the factors are told when the final generation is written
+  void set_factors_writing_final_generation(bool final_in);
+  // (GB-16) a nested run that writes a flat record per caller's point (an
+  // ABC likelihood's importance sampler) instead of its generations
+  virtual bool writes_flat_records() const { return false; }
+  virtual void buffer_flat_record(SMCOutput &output, const std::string &directory_name) {}
+  virtual void flush_flat_records() {}
+  const std::map<size_t, double> &get_restored_shifts() const { return this->restored_shifts; }
   // (dev/plan.md 3.22 U4) an annealed path: parameters moved with the last
   // schedule variable, from start to end
   void set_path(const std::vector<std::string> &names, const Parameters &start, const Parameters &end, bool geometric = false)
@@ -104,6 +143,7 @@ public:
   // of the factors being evaluated again at it
   void set_reference_estimates(const std::vector<Particle> &particles, const std::vector<size_t> &factors)
   {
+    this->refuse_seed_partners(factors, "a conditional run's reference keeping its own estimates");
     this->reference_estimates = particles;
     this->reference_estimated_factors = factors;
   }
@@ -133,6 +173,7 @@ public:
   // the first generation's particles, and so on every particle made from them
   void set_redraw(const std::vector<size_t> &factors, const std::vector<std::string> &variables)
   {
+    this->refuse_seed_partners(factors, "estimates drawn again when the variables they read change");
     this->redraw_factors = factors;
     this->redraw_variables = variables;
   }
@@ -141,6 +182,7 @@ public:
   void give_jump_templates(const Particle* other, const std::string &who);
   void set_initial_estimates(const Particle* source, const std::vector<size_t> &factors)
   {
+    this->refuse_seed_partners(factors, "a path started from a chain's state with its estimates");
     this->initial_estimates_source = source;
     this->initial_estimated_factors = factors;
   }
@@ -155,7 +197,25 @@ public:
   {
     this->resampling_scheme = scheme_in;
     this->resampling_scheme_given = given;
+    this->sequencer.set_criterion_resampling_scheme(scheme_in); // (DA4)
   }
+  // (P7 stage 3) smoothing = pareto: each generation's weights are Pareto
+  // smoothed before the evidence, the normalised weights and resampling are
+  // found from them (so the evidence is biased); off unless asked for
+  // when (Tan, Walker & Everitt's adaptive variants): 0 at every step; 1
+  // only at the steps that resample (aPS-SMC); 2 only at those that do not
+  // (aPS-SIS/SMC). For 1 and 2 the resampling rule is applied to the raw
+  // weights first, and the generation keeps the decision for resample().
+  // 3: a smoothed copy for the adaptors only (use = adaptation)
+  void set_pareto_smoothing(bool smoothing_in, int when_in = 0)
+  {
+    this->pareto_smoothing = smoothing_in;
+    this->pareto_smoothing_when = when_in;
+  }
+  bool is_pareto_smoothing() const { return this->pareto_smoothing; }
+  int get_pareto_smoothing_when() const { return this->pareto_smoothing_when; }
+  // whether resample() would resample this generation by the run's rule
+  bool wants_resampling(const Particles &generation) const;
   // (UM-8.6) record or follow the conditional run's ancestor draws (not owned; NULL: none)
   void set_coupled_draws(CoupledCategoricalDraws* draws_in) { this->coupled_draws = draws_in; }
   ResamplingScheme get_resampling_scheme() const { return this->resampling_scheme; }
@@ -190,6 +250,11 @@ public:
   void set_hidden_variable(const std::string &variable_in) { this->hidden_variables = std::vector<std::string>{variable_in}; }
   // ((B3) a path of several state variables: pf(…, path = [x, v]))
   void set_hidden_variables(const std::vector<std::string> &variables_in) { this->hidden_variables = variables_in; }
+  // (2026-12-19) an inner model's state variables: a caller's variable of the
+  // same name is removed from the parameters it gives (it collided with the
+  // state: "parameter x is fixed"); unlike hidden_variables, never drawn
+  // when missing
+  void set_inner_states(const std::vector<std::string> &variables_in) { this->inner_states = variables_in; }
   // (dev/algorithms/conditional-smc.md B2) a chain started without that
   // variable: a run at the chain's parameters, and from it a filter's path
   // (by the final weights and the ancestors) or the last generation's point
@@ -206,10 +271,15 @@ public:
     bool any = false;
     for (const std::string &v : this->hidden_variables)
       any = any || (parameters.find_vector(v) != NULL);
+    for (const std::string &v : this->inner_states)
+      any = any || (parameters.find_vector(v) != NULL);
     if (!any)
       return parameters;
     storage = parameters;
     for (const std::string &v : this->hidden_variables)
+      if (storage.find_vector(v) != NULL)
+        storage.erase_variable(v);
+    for (const std::string &v : this->inner_states)
       if (storage.find_vector(v) != NULL)
         storage.erase_variable(v);
     return storage;
@@ -217,6 +287,29 @@ public:
   // generations kept by a run (at least all of them, for a path through a run)
   void set_lag(size_t lag_in) { this->lag = lag_in; this->lag_proposed = lag_in; }
   size_t get_number_of_particles() const { return this->number_of_particles; }
+  // (DA3) one random-number stream per point (from the run's seed plus the
+  // point's number), in whole generations: two runs paired by common seeds
+  // then draw the same numbers point by point, whatever each point uses
+  void use_per_point_streams()
+  {
+    this->per_point_streams = true;
+    this->force_rich_generations = true;
+  }
+  bool has_per_point_streams() const { return this->per_point_streams; }
+  // (DA4, abc.md Q-ABC3) the first generation from A points drawn from the
+  // importance proposal, their factors evaluated, each copied N/A times (0:
+  // N independent points)
+  void set_initial_points(size_t points_in)
+  {
+    if ((points_in > 0) && ((this->number_of_particles % points_in) != 0))
+      Rcpp::stop("initial_points must divide the number of particles.");
+    this->initial_points = points_in;
+  }
+  size_t get_initial_points() const { return this->initial_points; }
+  bool runs_in_parallel() const { return this->parallel; }
+  // (DA3) a factor paired by common seeds (sbi(…, seeds = s)) cannot have its
+  // estimate drawn again from its own seeds alone: refused (what: the feature)
+  void refuse_seed_partners(const std::vector<size_t> &factors, const std::string &what) const;
   // (CS2b-2) a lag that keeps every generation of a run (SMCOutput's
   // trimming compares it with the number made)
   static constexpr size_t all_generations = 1000000;
@@ -474,6 +567,7 @@ protected:
   std::vector<std::string> redraw_variables;
   void install_reference(Particles &generation, size_t t, bool initial);
   std::vector<std::string> hidden_variables;
+  std::vector<std::string> inner_states;
   void conditional_resample(Particles &generation, size_t g);
   bool ancestor_sampling = false;
   ResamplingScheme resampling_scheme = ResamplingScheme::stratified;
@@ -481,6 +575,8 @@ protected:
   // record of its categorical draws (not owned; NULL for every other run)
   CoupledCategoricalDraws* coupled_draws = NULL;
   bool resampling_scheme_given = false;
+  bool pareto_smoothing = false;
+  int pareto_smoothing_when = 0;
   ResamplingScheme conditional_scheme() const;
 
   void make_copy(const SMC &another);
@@ -513,6 +609,9 @@ protected:
   bool initial_particles_once = false;      // (U4: set_initial_particles, for the next run only)
   bool initial_from_first_target = false;
   std::map<size_t, arma::mat> initial_terms; // (RL2)
+  std::map<size_t, StoredFilters> initial_filters; // (smc2.md CF)
+  std::map<size_t, StoredSimulations> initial_simulations; // (GB-16)
+  std::map<size_t, double> restored_shifts; // (GB-16) per restored factor: its values' common shift from the stored ones
   // (CS2b-4) the current run's first generation was given (set_initial_particles),
   // and from the first target: install_reference then evaluates particle 0 as
   // finish_initial_particles evaluated the given points, not by the proposal
@@ -596,6 +695,8 @@ protected:
 
   // Testing switch (recipe$force_rich_generations): never use the flat form.
   bool force_rich_generations = false;
+  bool per_point_streams = false; // (DA3)
+  size_t initial_points = 0; // (DA4)
 
   // Parallel runs (dev/plan.md 2.6a, G4): the R argument parallel, and the
   // number of threads to share the chunks between (the recipe's

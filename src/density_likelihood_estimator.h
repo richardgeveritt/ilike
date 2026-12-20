@@ -8,6 +8,7 @@ using namespace Rcpp;
 #include <memory>
 
 #include "likelihood_estimator.h"
+#include "simulation_jacobian.h"
 #include "ilike_header.h"
 #include "parameters.h"
 #include "ilike_hdf5_utils.h"
@@ -34,6 +35,10 @@ public:
   // value is recomputed from the particle's simulations at each target
   void set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in = false, size_t seed_in = 0);
   bool is_data_tempered() const { return !this->tempering_variable.empty(); }
+  // (generalised-bayes.md GB-19 S2) for the gradient through the simulations
+  void set_simulation_functions(GeneratorJacobianPtr generator_jacobian_in, SummaryJacobianPtr summary_jacobian_in,
+                                SimulateModelPtr generator_simulate_in);
+  void set_generator_jacobian_given_data(GeneratorJacobianGivenDataPtr jacobian_in); // (GB-19 S3)
   void tempering_point(const Parameters &parameters, size_t terms, long &k, double &r) const;
   // (GB6) debias = block_poisson(blocks = L, mean = m, pilots = R,
   // correlated): an unbiased (possibly negative) estimate of exp(-rate *
@@ -148,6 +153,21 @@ protected:
   // (RL2) a prequential rule's term losses, one row per particle written
   std::vector<double> pending_terms;
   size_t term_columns = 0;
+public:
+  // (generalised-bayes.md GB-16) store_output = TRUE: each output keeps its
+  // simulations (simulation_rows x simulation_columns, the variables' sizes
+  // in simulation_variable_sizes) and a generator's noise (noise_columns),
+  // in its compact record; they are written, as the datasets "simulations"
+  // and "noise" (one row per record), only for the caller's final generation
+  void set_writing_final_generation(bool final_in) { this->writing_final_generation = final_in; }
+  bool get_store_output() const { return this->store_output; }
+  bool writing_final_generation = false;
+  size_t simulation_rows = 0;
+  size_t simulation_columns = 0;
+  size_t noise_columns = 0;
+  std::vector<arma::uword> simulation_variable_sizes;
+  std::vector<double> pending_simulations;
+  std::vector<double> pending_noise;
   
 };
 }

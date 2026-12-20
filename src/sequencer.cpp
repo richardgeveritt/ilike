@@ -151,6 +151,12 @@ namespace ilike
     }
   }
 
+  void Sequencer::set_criterion_resampling_scheme(ResamplingScheme scheme_in)
+  {
+    if (this->criterion != NULL)
+      this->criterion->set_resampling_scheme(scheme_in);
+  }
+
   void Sequencer::set_initial_schedule_parameters()
   {
     this->mileometer.reset();

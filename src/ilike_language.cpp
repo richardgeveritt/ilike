@@ -696,6 +696,16 @@ private:
       op = this->lexer.next().text;
       this->skip_newlines_inside();
       value = this->expression();
+      // (DA2, mcmc-kernels.md DA) surrogate s = … for lik: the factor the
+      // surrogate approximates (annealed with it)
+      // (a loop's "for (" on the next line is not this)
+      if ((keyword == "surrogate") && (this->lexer.peek().type == TokenType::Identifier) &&
+          (this->lexer.peek().text == "for") && (this->lexer.peek(1).type == TokenType::Identifier))
+      {
+        this->lexer.next();
+        Token approximated = this->expect_identifier("the name of the factor the surrogate approximates, after \"for\"");
+        node.push_back(this->name_node(approximated, ""), "approximates");
+      }
       // (dev/plan.md 3.22 U4) x ~ unnormalised(…) { statements }: the
       // statements of the distribution (its base measure, and the terms of
       // its log density, log += …)

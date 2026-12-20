@@ -285,7 +285,7 @@ BEGIN_RCPP
 END_RCPP
 }
 // do_ensemble_kalman_filter
-double do_ensemble_kalman_filter(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_ensemble_members, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
+Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_ensemble_members, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
 RcppExport SEXP _ilike_do_ensemble_kalman_filter(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_ensemble_membersSEXP, SEXP enk_iterations_to_storeSEXP, SEXP write_to_file_at_each_iterationSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
@@ -305,7 +305,7 @@ BEGIN_RCPP
 END_RCPP
 }
 // do_ensemble_kalman_filter_with_fixed_params
-double do_ensemble_kalman_filter_with_fixed_params(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& fixed_parameter_list, size_t number_of_ensemble_members, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
+Rcpp::NumericVector do_ensemble_kalman_filter_with_fixed_params(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& fixed_parameter_list, size_t number_of_ensemble_members, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
 RcppExport SEXP _ilike_do_ensemble_kalman_filter_with_fixed_params(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP fixed_parameter_listSEXP, SEXP number_of_ensemble_membersSEXP, SEXP enk_iterations_to_storeSEXP, SEXP write_to_file_at_each_iterationSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
@@ -740,6 +740,29 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_pareto_smooth_log_weights
+arma::colvec do_pareto_smooth_log_weights(arma::colvec log_weights);
+RcppExport SEXP _ilike_do_pareto_smooth_log_weights(SEXP log_weightsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::colvec >::type log_weights(log_weightsSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_pareto_smooth_log_weights(log_weights));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_weighted_pareto_k_hat
+double do_weighted_pareto_k_hat(const arma::colvec& log_values, const arma::colvec& log_particle_weights);
+RcppExport SEXP _ilike_do_weighted_pareto_k_hat(SEXP log_valuesSEXP, SEXP log_particle_weightsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::colvec& >::type log_values(log_valuesSEXP);
+    Rcpp::traits::input_parameter< const arma::colvec& >::type log_particle_weights(log_particle_weightsSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_weighted_pareto_k_hat(log_values, log_particle_weights));
+    return rcpp_result_gen;
+END_RCPP
+}
 // path_tree_check
 Rcpp::List path_tree_check(const arma::mat& nodes, const arma::rowvec& root, const arma::mat& V, size_t neighbours, const arma::mat& queries);
 RcppExport SEXP _ilike_path_tree_check(SEXP nodesSEXP, SEXP rootSEXP, SEXP VSEXP, SEXP neighboursSEXP, SEXP queriesSEXP) {
@@ -928,6 +951,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
     {"_ilike_covariance_tools_check", (DL_FUNC) &_ilike_covariance_tools_check, 3},
     {"_ilike_do_pareto_k_hat", (DL_FUNC) &_ilike_do_pareto_k_hat, 1},
+    {"_ilike_do_pareto_smooth_log_weights", (DL_FUNC) &_ilike_do_pareto_smooth_log_weights, 1},
+    {"_ilike_do_weighted_pareto_k_hat", (DL_FUNC) &_ilike_do_weighted_pareto_k_hat, 2},
     {"_ilike_path_tree_check", (DL_FUNC) &_ilike_path_tree_check, 5},
     {"_ilike_recipe_json", (DL_FUNC) &_ilike_recipe_json, 1},
     {"_ilike_builtin_registry_table", (DL_FUNC) &_ilike_builtin_registry_table, 0},

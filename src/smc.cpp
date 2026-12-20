@@ -10,6 +10,12 @@
 #include "estimate_replay.h"
 #include "likelihood_estimator_output.h"
 #include "particle_filter.h"
+#include "importance_sampler.h"
+#include "kalman_filter.h"
+#include "kalman_filter_output.h"
+#include "ensemble_kalman_filter.h"
+#include "ensemble_kalman_output.h"
+#include "annealed_likelihood_estimator.h"
 #include "progress_reporter.h"
 #include <mutex>
 #include "chunk_parallel.h"
@@ -185,6 +191,8 @@ void SMC::make_copy(const SMC &another)
   this->chunk_size = another.chunk_size;
   this->force_rich_generations = another.force_rich_generations;
   this->parallel = another.parallel;
+  this->per_point_streams = another.per_point_streams;
+  this->initial_points = another.initial_points;
   this->number_of_threads = another.number_of_threads;
   this->waste_free_chains = another.waste_free_chains;
 
@@ -228,9 +236,12 @@ void SMC::make_copy(const SMC &another)
   this->lag = another.lag;
   this->reference = another.reference;
   this->hidden_variables = another.hidden_variables;
+  this->inner_states = another.inner_states;
   this->ancestor_sampling = another.ancestor_sampling;
   this->resampling_scheme = another.resampling_scheme;
   this->resampling_scheme_given = another.resampling_scheme_given;
+  this->pareto_smoothing = another.pareto_smoothing;
+  this->pareto_smoothing_when = another.pareto_smoothing_when;
   this->lag_proposed = another.lag_proposed;
   this->proposal_is_evaluated = another.proposal_is_evaluated;
   this->proposed_particles_inputted = another.proposed_particles_inputted;
@@ -917,6 +928,41 @@ void SMC::set_initial_particles(const std::vector<Parameters> &points, bool from
   this->initial_from_first_target = from_first_target;
 }
 
+// (generalised-bayes.md GB-16) the factors are told when the final
+// generation is written (store_output = TRUE writes its simulations then)
+void SMC::set_factors_writing_final_generation(bool final_in)
+{
+  if (this->factors)
+    this->factors->set_writing_final_generation(final_in);
+}
+
+// (smc2.md CF, continue_SMC) the stored filters of factor f; a particle
+// filter whose stored runs had more particles (SMC^2's exchange step) is
+// given that number now, before the particles' filters are made
+void SMC::set_initial_filters(size_t factor, const StoredFilters &stored)
+{
+  const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+  LikelihoodEstimator* estimator = (vector_factors != NULL) ? vector_factors->get_likelihood_estimator(factor) : NULL;
+  if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
+    estimator = annealed->get_inner_estimator();
+  if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(estimator))
+  {
+    if ((stored.log_likelihoods.n_elem == 0) || (stored.log_weights.n_elem % stored.log_likelihoods.n_elem != 0))
+      Rcpp::stop("continue_SMC: the stored filter of factor " + std::to_string(factor + 1) + " does not have the same number of particles for each point.");
+    const size_t N = stored.log_weights.n_elem/stored.log_likelihoods.n_elem;
+    if (N != filter->get_number_of_inner_particles())
+    {
+      if (!filter->has_exchange())
+        Rcpp::stop("continue_SMC: the stored filter of factor " + std::to_string(factor + 1) + " has " + std::to_string(N) +
+                   " particles, and the filter now has " + std::to_string(filter->get_number_of_inner_particles()) + ".");
+      filter->set_number_of_particles(N);
+    }
+  }
+  else if ((dynamic_cast<KalmanFilter*>(estimator) == NULL) && (dynamic_cast<EnsembleKalmanFilter*>(estimator) == NULL))
+    Rcpp::stop("continue_SMC: factor " + std::to_string(factor + 1) + " is not a particle, Kalman or ensemble Kalman filter.");
+  this->initial_filters[factor] = stored;
+}
+
 // after particles given by set_initial_particles are set up: with
 // from_first_target, each one's value at the first target (the schedule's
 // first point) is its previous target, so the first incremental weight is
@@ -1015,6 +1061,105 @@ void SMC::finish_initial_particles(Particles &particles)
     }
   }
   this->initial_terms.clear();
+  // (smc2.md CF) a continuation's filters at the stored run's end
+  for (const auto &item : this->initial_filters)
+  {
+    const StoredFilters &stored = item.second;
+    for (size_t i = 0; i < particles.size(); ++i)
+    {
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[i]->back().factor_variables.get());
+      LikelihoodEstimatorOutput* output = (variables != NULL) ? variables->get_output(item.first) : NULL;
+      if (AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output))
+        output = annealed->get_inner_output();
+      if (SMCOutput* run = dynamic_cast<SMCOutput*>(output))
+      {
+        ParticleFilter* filter = dynamic_cast<ParticleFilter*>(run->get_likelihood_estimator());
+        if (filter == NULL)
+          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a particle filter.");
+        if (stored.log_likelihoods.n_elem != particles.size())
+          Rcpp::stop("continue_SMC: the stored filters of factor " + std::to_string(item.first + 1) + " are for " +
+                     std::to_string(stored.log_likelihoods.n_elem) + " particles, not " + std::to_string(particles.size()) + ".");
+        const size_t N = stored.log_weights.n_elem/particles.size();
+        filter->restore_following(run, particles[i]->back().parameters, stored.points.cols(i*N, (i + 1)*N - 1),
+                                  stored.log_weights.subvec(i*N, (i + 1)*N - 1), stored.log_likelihoods(i), stored.committed);
+      }
+      else if (KalmanFilterOutput* kalman = dynamic_cast<KalmanFilterOutput*>(output))
+      {
+        KalmanFilter* filter = dynamic_cast<KalmanFilter*>(kalman->get_likelihood_estimator());
+        if (filter == NULL)
+          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a Kalman filter.");
+        // (with the stored states, one column each: the mean then the
+        // covariance; without them, the filter is run again through the
+        // committed observations)
+        if (stored.points.n_cols == 0)
+          filter->restore_following(kalman, stored.committed);
+        else
+        {
+          const size_t d = filter->state_size();
+          if ((stored.points.n_cols != particles.size()) || (stored.points.n_rows != d + d*d) ||
+              (stored.committed_log_likelihoods.n_elem != particles.size()))
+            Rcpp::stop("continue_SMC: the stored Kalman filters of factor " + std::to_string(item.first + 1) +
+                       " are not one state of the filter's size for each of the " + std::to_string(particles.size()) + " particles.");
+          arma::colvec column = stored.points.col(i);
+          filter->restore_following(kalman, stored.committed, column.subvec(0, d - 1),
+                                    arma::reshape(column.subvec(d, d + d*d - 1), d, d), stored.committed_log_likelihoods(i));
+        }
+      }
+      else if (EnsembleKalmanOutput* ensemble = dynamic_cast<EnsembleKalmanOutput*>(output))
+      {
+        EnsembleKalmanFilter* filter = dynamic_cast<EnsembleKalmanFilter*>(ensemble->get_likelihood_estimator());
+        if (filter == NULL)
+          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not an ensemble Kalman filter.");
+        if ((stored.log_likelihoods.n_elem != particles.size()) || (stored.committed_log_likelihoods.n_elem != particles.size()) ||
+            (stored.points.n_cols % particles.size() != 0))
+          Rcpp::stop("continue_SMC: the stored ensembles of factor " + std::to_string(item.first + 1) + " are not one for each of the " +
+                     std::to_string(particles.size()) + " particles.");
+        const size_t M = stored.points.n_cols/particles.size();
+        filter->restore_following(ensemble, particles[i]->back().parameters, stored.points.cols(i*M, (i + 1)*M - 1),
+                                  stored.log_likelihoods(i), stored.committed_log_likelihoods(i), stored.committed);
+      }
+      else
+        Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a filter that follows the data sequence.");
+    }
+  }
+  const bool restored_filters = !this->initial_filters.empty();
+  this->initial_filters.clear();
+  // (generalised-bayes.md GB-16) a continuation's simulation-based factors:
+  // each particle's estimate made again from the stored run's simulations
+  std::map<size_t, StoredSimulations> restored_simulations;
+  restored_simulations.swap(this->initial_simulations);
+  for (const auto &item : restored_simulations)
+  {
+    const StoredSimulations &stored = item.second;
+    if ((stored.simulations.n_rows != particles.size()) ||
+        (stored.rows == 0) || (stored.simulations.n_cols % stored.rows != 0) ||
+        ((stored.noise.n_elem > 0) && ((stored.noise.n_rows != particles.size()) || (stored.noise.n_cols % stored.rows != 0))))
+      Rcpp::stop("continue_SMC: the stored simulations of factor " + std::to_string(item.first + 1) + " are not one set for each of the " +
+                 std::to_string(particles.size()) + " particles.");
+    const arma::uword columns = stored.simulations.n_cols/stored.rows;
+    const arma::uword noise_columns = (stored.noise.n_elem > 0) ? stored.noise.n_cols/stored.rows : 0;
+    for (size_t i = 0; i < particles.size(); ++i)
+    {
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[i]->back().factor_variables.get());
+      LikelihoodEstimatorOutput* output = (variables != NULL) ? variables->get_output(item.first) : NULL;
+      if (AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output))
+        output = annealed->get_inner_output();
+      // (one simulation after another in the row: columns values each)
+      const arma::mat simulations = arma::reshape(stored.simulations.row(i), columns, stored.rows).t();
+      DensityLikelihoodEstimatorOutput* density = dynamic_cast<DensityLikelihoodEstimatorOutput*>(output);
+      SMCOutput* run = dynamic_cast<SMCOutput*>(output);
+      ImportanceSampler* abc = (run != NULL) ? dynamic_cast<ImportanceSampler*>(run->get_likelihood_estimator()) : NULL;
+      if (density != NULL)
+      {
+        const arma::mat noise = (noise_columns > 0) ? arma::mat(arma::reshape(stored.noise.row(i), noise_columns, stored.rows).t()) : arma::mat();
+        density->restore_simulations(simulations, noise, stored.variable_sizes, particles[i]->back().parameters);
+      }
+      else if ((abc != NULL) && abc->writes_flat_records())
+        abc->restore_simulations(run, simulations, particles[i]->back().parameters);
+      else
+        Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a simulation-based likelihood whose simulations can be put back.");
+    }
+  }
   if (this->initial_from_first_target)
   {
     const Index* index = this->get_weighting_index();
@@ -1025,6 +1170,31 @@ void SMC::finish_initial_particles(Particles &particles)
     this->sequencer.set_last_value(this->sequencer.first_point());
     for (size_t i = 0; i < particles.size(); ++i)
       particles[i]->back().previous_target_evaluated = particles[i]->back().evaluate_likelihoods(index);
+    // (smc2.md CF; found by the mixed-sequence tests, 2026-12-19) a filter
+    // commits an observation at the start of the step after the one that
+    // weighted it (advance_inner_states). A stored run that ended on its
+    // last observation (its schedule's last two points not both at it) kept
+    // that observation weighted only, and the continuation's first step,
+    // from this restored generation, has no such start: commit it here, at
+    // the first point, as the stored run's next step would have (nothing
+    // to do for a filter already committed there)
+    if (restored_filters)
+      for (size_t i = 0; i < particles.size(); ++i)
+        if (particles[i]->back().factor_variables != NULL)
+          particles[i]->back().factor_variables->advance_at_caller_target();
+    // (GB-16) an MMD's observation term is that of all the data, so the
+    // restored values at the old rows differ from the stored run's by one
+    // constant: kept, for continue_SMC to move the stored evidence by it
+    for (const auto &item : restored_simulations)
+      if (particles.size() > 0)
+      {
+        VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[0]->back().factor_variables.get());
+        LikelihoodEstimatorOutput* output = variables->get_output(item.first);
+        if (AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output))
+          output = annealed->get_inner_output();
+        DensityLikelihoodEstimatorOutput* density = dynamic_cast<DensityLikelihoodEstimatorOutput*>(output);
+        this->restored_shifts[item.first] = (density != NULL) ? density->restored_value_shift() : 0.0;
+      }
     this->sequencer.set_last_value(next);
   }
   this->initial_particles.clear();
@@ -1077,6 +1247,21 @@ void SMC::complete_first_generation(Particles &generation)
 // parameters: an exact draw (falling back to sweeps if it cannot be made,
 // e.g. coupling from the past at a large beta), or sweeps from the field drawn
 // from the base measure. From a stream of its own seed, as draw_missing.
+// (DA3) the pair would be drawn independently there, losing the common seeds
+// that the delayed acceptance's stages rely on
+void SMC::refuse_seed_partners(const std::vector<size_t> &factors, const std::string &what) const
+{
+  const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+  if ((vector_factors == NULL) || !vector_factors->has_seed_partners())
+    return;
+  for (size_t f : factors)
+    if ((f < vector_factors->number_of_likelihood_estimators()) &&
+        (vector_factors->get_likelihood_estimator(f) != NULL) &&
+        (vector_factors->get_likelihood_estimator(f)->seed_partner >= 0))
+      Rcpp::stop("factor " + std::to_string(f + 1) + " shares its random numbers with another (sbi(…, seeds = …)), "
+                 "which is not available with " + what + ".");
+}
+
 void SMC::start_fields(Particles &generation, const std::vector<std::vector<bool>> &given)
 {
   if (this->field_starts.empty() || (generation.size() == 0))
@@ -1163,19 +1348,54 @@ void SMC::simulate_proposal(SMCOutput* current_state)
   this->run_started_from_given = this->proposed_particles_inputted;
   this->run_started_from_first_target = false;
   
-  if (!this->proposed_particles_inputted)
+  if (!this->proposed_particles_inputted && (this->initial_points > 0) && (this->initial_points < this->number_of_particles))
+  {
+    // (DA4) A points, their factors evaluated (complete estimates, so the
+    // copies' evaluations draw nothing more), each copied N/A times, then
+    // the generation's resampling uniforms drawn for all N
+    const size_t N = this->number_of_particles;
+    const size_t A = this->initial_points;
+    this->number_of_particles = A;
+    this->the_worker->simulate(next_particles);
+    this->number_of_particles = N;
+    const Index* weighting_index = this->get_weighting_index();
+    if (weighting_index == NULL)
+      Rcpp::stop("initial_points: not available for this algorithm.");
+    for (size_t i = 0; i < A; ++i)
+    {
+      Particle &particle = (*next_particles)[i]->back();
+      particle.evaluate_smcfixed_part_of_likelihoods(weighting_index);
+      particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(weighting_index);
+    }
+    for (size_t copy = 1; copy < N/A; ++copy)
+      for (size_t i = 0; i < A; ++i)
+        next_particles->push_back((*next_particles)[i]->back());
+    next_particles->resampling_variables.set_size(N);
+    draw_given_resampling_variables(*next_particles, this->rng, this->seed);
+    this->complete_first_generation(*next_particles);
+  }
+  else if (!this->proposed_particles_inputted)
   {
     this->the_worker->simulate(next_particles);
     this->complete_first_generation(*next_particles);
   }
   else
   {
+    // (GB-16) the restored factors draw no simulations now: theirs are put
+    // back from the stored run in finish_initial_particles
+    std::vector<size_t> restored;
+    for (const auto &item : this->initial_simulations)
+      restored.push_back(item.first);
+    if (!restored.empty() && this->factors)
+      this->factors->set_skipped_simulations(restored);
     next_particles->setup(this->initial_particles,
                           this->log_probabilities_of_initial_values,
                           this->factors.get(),
                           &this->proposals_to_transform_for,
                           &this->proposals_to_find_gradient_for,
                           this->sequencer.schedule_parameters);
+    if (!restored.empty() && this->factors)
+      this->factors->set_skipped_simulations(std::vector<size_t>());
     draw_given_resampling_variables(*next_particles, this->rng, this->seed);
     this->run_started_from_first_target = this->initial_from_first_target;
     this->complete_first_generation(*next_particles);
@@ -1235,6 +1455,13 @@ void SMC::simulate_proposal(SMCOutput* current_state,
   current_state->back().initialise_weights();
 }
 
+bool SMC::wants_resampling(const Particles &generation) const
+{
+  if (this->sorted_resampling())
+    return true;
+  return (*this->resampling_criterion.get())(generation) < 0.0;
+}
+
 void SMC::resample(SMCOutput* current_state)
 {
   if (this->sorted_resampling())
@@ -1246,8 +1473,12 @@ void SMC::resample(SMCOutput* current_state)
   }
   auto current_particles_iterator = current_state->end()-1;
   
-  // Check criterion to see if we resample.
-  if ((*this->resampling_criterion.get())(*current_particles_iterator)<0.0)
+  // Check criterion to see if we resample. (P7 stage 3) a decision already
+  // taken on the raw weights, before smoothing that depends on it, is kept.
+  const bool resample_now = (current_particles_iterator->resampling_decision >= 0)
+                              ? (current_particles_iterator->resampling_decision == 1)
+                              : ((*this->resampling_criterion.get())(*current_particles_iterator)<0.0);
+  if (resample_now)
   {
     // Sample ancestor variables.
     current_particles_iterator->resampled_flag = true;

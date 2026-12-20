@@ -8,7 +8,7 @@ tune_rate(
   recipe,
   factor,
   rates,
-  test,
+  test = NULL,
   algorithm,
   train = NULL,
   score = c("factor", "log"),
@@ -16,7 +16,10 @@ tune_rate(
   current_rate = 1,
   repeats = 1,
   model_parameter_list = list(),
-  seed = 1
+  seed = 1,
+  folds = NULL,
+  data = NULL,
+  split = c("random", "contiguous", "forward")
 )
 }
 \arguments{
@@ -26,7 +29,8 @@ tune_rate(
 
 \item{rates}{The candidate learning rates (positive).}
 
-\item{test}{The test data: a named list with the data variables (one observation per row; vectors are columns).}
+\item{test}{The test data: a named list with the data variables (one observation per row; vectors are columns).
+Not given with \code{folds}.}
 
 \item{algorithm}{The name of an SMC section annealing the loss factor alone.}
 
@@ -43,6 +47,22 @@ tune_rate(
 \item{model_parameter_list}{(optional) Values for the constants of the model.}
 
 \item{seed}{(optional) The seed of the random numbers (default 1).}
+
+\item{folds}{(optional) K: K-fold cross-validation. The rows of \code{data} are divided into K folds (at random, unless \code{split} says otherwise);
+each fold is the test data of a run on the other folds, and each rate's score is the sum over the folds (the
+predictive score of every observation, each predicted by a posterior that did not see it). With it, give
+\code{data}, not \code{test} or \code{train}. The result also has \code{folds} (each fold's table) and
+\code{assignment} (each row's fold). \code{split} chooses how the rows are divided.}
+
+\item{data}{(with \code{folds}) The data to divide: a named list of the data variables, one observation per row.}
+
+\item{split}{(with \code{folds}) How the rows are divided: \code{"random"} (default; for exchangeable data);
+\code{"contiguous"}, K blocks of consecutive rows in their order, each scored by a posterior fitted to the other
+blocks (blocked cross-validation, for data whose dependence is short-ranged); or \code{"forward"}, the same
+blocks, each from the second on scored by a posterior fitted to the blocks before it only (forecasting the
+next block from the past, for time series), so that \code{folds} has K - 1 tables, for blocks 2 to K. The
+test rows are scored as the model scores them alone, given the parameters: for a time series, write the past a
+row depends on into the row (lagged values as data, e.g. \code{data = list(y = y[-1], x = y[-n])}).}
 }
 \value{
 A list: \code{scores}, a data frame with a row per rate (\code{rate}, \code{score}, its standard deviation

@@ -110,8 +110,13 @@ public:
   // 0, the default inside another algorithm): the log-likelihood, and the
   // file write_to_file would make (its attributes only); an MCMC chain then
   // stores each iteration as numbers instead of a copy of the particle
-  size_t compact_size() const { return (this->output_lag == 0) ? 1 : 0; }
-  void compact_values(double *values) const { values[0] = this->log_likelihood; }
+  // (smc2.md CF) for a filter that follows its caller (SMC^2) and keeps its
+  // number of members (no exchange step), the record also holds its latest
+  // ensemble, which continue_SMC reads back: [0] the log-likelihood, [1] 1 if
+  // an ensemble is recorded, [2] the committed log-likelihood, [3] the
+  // observations committed, then each member's packed state, member by member
+  size_t compact_size() const;
+  void compact_values(double *values) const;
   void write_compact_values(const std::string &directory_name,
                             const std::string &index,
                             const double *values);
@@ -171,6 +176,12 @@ protected:
   void make_copy(const EnsembleKalmanOutput &another);
   
   std::deque<Ensemble> all_ensembles;
+public:
+  // (dev/algorithms/kalman.md QM-13) enkf(…, path = x): each member's
+  // smoothed states, one row per update so far (the packed state), for
+  // sample_path(x); empty without a path
+  std::vector<arma::mat> smoothed;
+protected:
 
   // (U9 R3b) u: one seed per member (empty: drawn afresh when the run starts);
   // the number of them to replace then; whether the run waits for the first
@@ -181,6 +192,8 @@ protected:
   // (one D x N matrix per step; empty: drawn as needed), and whether a
   // Crank-Nicolson step on them is to be made when the run starts
   std::vector<arma::mat> cn_normals;
+  std::vector<arma::colvec> cn_latent; // (QM-12: the latent step's normals, per update)
+  uint64_t latent_follow_seed = 0; // (QM-12 in SMC^2: the latent steps' seed, so trials and the commit repeat)
   bool cn_move_pending = false;
   bool pending = false;
   void prepare_member_seeds();

@@ -484,6 +484,7 @@ rate_unflatten = function(x, template)
 #' @param factor The loss factor: its name in the model or its number (from 1).
 #' @param rates The candidate learning rates (positive).
 #' @param test The test data: a named list with the data variables (one observation per row; vectors are columns).
+#'   Not given with \code{folds}.
 #' @param algorithm The name of an SMC section annealing the loss factor alone.
 #' @param train (optional) The training data, in the same form (default: the model's data).
 #' @param score (optional) \code{"factor"} (default) or \code{"log"}.
@@ -492,6 +493,19 @@ rate_unflatten = function(x, template)
 #' @param repeats (optional) The number of runs (default 1).
 #' @param model_parameter_list (optional) Values for the constants of the model.
 #' @param seed (optional) The seed of the random numbers (default 1).
+#' @param folds (optional) K: K-fold cross-validation. The rows of \code{data} are divided into K folds (at random, unless \code{split} says otherwise);
+#'   each fold is the test data of a run on the other folds, and each rate's score is the sum over the folds (the
+#'   predictive score of every observation, each predicted by a posterior that did not see it). With it, give
+#'   \code{data}, not \code{test} or \code{train}. The result also has \code{folds} (each fold's table) and
+#'   \code{assignment} (each row's fold). \code{split} chooses how the rows are divided.
+#' @param data (with \code{folds}) The data to divide: a named list of the data variables, one observation per row.
+#' @param split (with \code{folds}) How the rows are divided: \code{"random"} (default; for exchangeable data);
+#'   \code{"contiguous"}, K blocks of consecutive rows in their order, each scored by a posterior fitted to the other
+#'   blocks (blocked cross-validation, for data whose dependence is short-ranged); or \code{"forward"}, the same
+#'   blocks, each from the second on scored by a posterior fitted to the blocks before it only (forecasting the
+#'   next block from the past, for time series), so that \code{folds} has K - 1 tables, for blocks 2 to K. The
+#'   test rows are scored as the model scores them alone, given the parameters: for a time series, write the past a
+#'   row depends on into the row (lagged values as data, e.g. \code{data = list(y = y[-1], x = y[-n])}).
 #' @return A list: \code{scores}, a data frame with a row per rate (\code{rate}, \code{score}, its standard deviation
 #' \code{score_sd} over the repeats, and each parameter's posterior mean and standard deviation, \code{mean_theta},
 #' \code{sd_theta}, … for the first run); \code{rate}, the rate with the smallest mean score; and \code{posteriors},
@@ -501,7 +515,7 @@ rate_unflatten = function(x, template)
 tune_rate = function(recipe,
                      factor,
                      rates,
-                     test,
+                     test = NULL,
                      algorithm,
                      train = NULL,
                      score = c("factor", "log"),
@@ -509,13 +523,57 @@ tune_rate = function(recipe,
                      current_rate = 1,
                      repeats = 1,
                      model_parameter_list = list(),
-                     seed = 1)
+                     seed = 1,
+                     folds = NULL,
+                     data = NULL,
+                     split = c("random", "contiguous", "forward"))
 {
   score = match.arg(score)
+  if (is.null(folds) && !missing(split))
+    stop("tune_rate: split chooses how folds = K divides the data; give folds as well.", call. = FALSE)
+  split = match.arg(split)
   if (is.character(recipe))
     recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
   if (!is.numeric(rates) || length(rates) < 1 || any(!(rates > 0)))
     stop("tune_rate: rates are positive numbers.", call. = FALSE)
+  # (GB14) K-fold cross-validation: each fold of data's rows is the test data of a posterior fitted to the others,
+  # and a rate's score is the sum of its folds' scores
+  if (!is.null(folds))
+  {
+    if (!is.null(test) || !is.null(train))
+      stop("tune_rate: with folds = K, give the data to divide (data = list(y = ...)), not test or train.", call. = FALSE)
+    if (!is.list(data) || is.null(names(data)) || any(names(data) == ""))
+      stop("tune_rate: with folds = K, data is a named list of the data's variables, one observation per row.", call. = FALSE)
+    n = NROW(data[[1]])
+    if (any(sapply(data, NROW) != n))
+      stop("tune_rate: the variables of data have different numbers of rows.", call. = FALSE)
+    if (!is.numeric(folds) || (length(folds) != 1) || (folds < 2) || (folds > n) || (folds != round(folds)))
+      stop(paste("tune_rate: folds is a whole number from 2 to the number of observations (", n, ").", sep = ""), call. = FALSE)
+    # (the folds by R's generator, seeded here; the caller's state is put back)
+    saved = if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL
+    on.exit(if (!is.null(saved)) assign(".Random.seed", saved, envir = globalenv()), add = TRUE)
+    set.seed(seed)
+    # random: folds of (nearly) equal size in a random order; contiguous and forward: K blocks of consecutive rows,
+    # of sizes differing by at most one, in the rows' order
+    assignment = if (split == "random") sample(rep(seq_len(folds), length.out = n)) else ceiling(seq_len(n) * folds / n)
+    rows_of = function(v, rows) if (is.matrix(v)) v[rows, , drop = FALSE] else v[rows]
+    # forward: block k is predicted from blocks 1 to k - 1 only, so the first block is never a test
+    tested = if (split == "forward") seq_len(folds)[-1] else seq_len(folds)
+    per_fold = vector("list", length(tested))
+    for (j in seq_along(tested))
+    {
+      k = tested[j]
+      held = which(assignment == k)
+      fitted = if (split == "forward") which(assignment < k) else which(assignment != k)
+      per_fold[[j]] = tune_rate(recipe, factor, rates, test = lapply(data, rows_of, held), algorithm = algorithm,
+                                train = lapply(data, rows_of, fitted), score = score, points = points, current_rate = current_rate,
+                                repeats = repeats, model_parameter_list = model_parameter_list, seed = seed + 1000 * k)$scores
+    }
+    total = Reduce(`+`, lapply(per_fold, function(t) t$score))
+    spread = if (repeats > 1) sqrt(Reduce(`+`, lapply(per_fold, function(t) t$score_sd^2))) else NA_real_
+    table = data.frame(rate = per_fold[[1]]$rate, score = total, score_sd = spread)
+    return(list(scores = table, rate = table$rate[which.min(table$score)], folds = per_fold, assignment = assignment))
+  }
   if (!is.list(test) || is.null(names(test)) || any(names(test) == ""))
     stop("tune_rate: test is a named list of the test data's variables (e.g. test = list(y = c(...))).", call. = FALSE)
   rates = sort(unique(rates))

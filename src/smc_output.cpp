@@ -9,6 +9,7 @@
 
 #include "factor_variables.h"
 #include "utils.h"
+#include "pareto_smoothing.h"
 #include "smc.h"
 #include "importance_sampler.h"
 #include "smc_mcmc_move.h"
@@ -778,6 +779,29 @@ std::deque<Particles>::const_iterator SMCOutput::end() const
 
 double SMCOutput::calculate_latest_log_normalising_constant_ratio()
 {
+  if ((this->estimator != NULL) && this->estimator->is_pareto_smoothing())
+  {
+    Particles &generation = this->all_particles.back();
+    bool smooth = true;
+    const int when = this->estimator->get_pareto_smoothing_when();
+    if (when == 3)
+    {
+      // (P7) use = adaptation: a smoothed copy for the adaptors only
+      generation.adaptation_log_weights = generation.unnormalised_log_weights;
+      generation.raw_pareto_k = pareto_smooth_log_weights(generation.adaptation_log_weights);
+      smooth = false;
+    }
+    else if (when != 0)
+    {
+      // (Tan, Walker & Everitt) decide the resampling on the raw weights,
+      // smooth only at the steps that resample (1) or that do not (2)
+      const bool resample = this->estimator->wants_resampling(generation);
+      generation.resampling_decision = resample ? 1 : 0;
+      smooth = ((when == 1) == resample);
+    }
+    if (smooth)
+      generation.raw_pareto_k = pareto_smooth_log_weights(generation.unnormalised_log_weights);
+  }
   return this->all_particles.back().calculate_log_normalising_constant();
 }
 
@@ -829,6 +853,9 @@ arma::mat SMCOutput::get_gradient_of_log(const std::string &variable,
   ImportanceSampler* sampler = dynamic_cast<ImportanceSampler*>(this->estimator);
   if ((sampler != NULL) && sampler->has_points_variable())
     return sampler->gradient_of_log_estimate(x, variable, this);
+  // (generalised-bayes.md GB-19 S2) an ABC likelihood through a generator
+  if ((sampler != NULL) && sampler->has_abc_gradient())
+    return sampler->abc_gradient_of_log(x, variable, this);
   Rcpp::stop("SMCOutput::get_gradient_of_log - not yet implemented.");
 }
 
@@ -910,6 +937,7 @@ bool SMCOutput::stored_nothing() const
 
 void SMCOutput::terminate()
 {
+  this->run_terminated = true; // (GB-16)
   // (LW) the variance estimate of the evidence, while the final particles are here
   if (!this->relative_variance_found)
   {
@@ -998,6 +1026,7 @@ void SMCOutput::fill_compact_generations(size_t first, size_t last, bool renorma
       generation.ancestors = this->all_particles[g-1].ancestor_variables;
     generation.incremental_log_likelihood = particles.log_normalising_constant_ratio;
     generation.ess = particles.ess;
+    generation.raw_pareto_k = particles.raw_pareto_k;
     generation.resampled = static_cast<int>(particles.resampled_flag);
     std::ostringstream oss;
     oss << particles.schedule_parameters;
@@ -1064,6 +1093,8 @@ void SMCOutput::write_compact_nested(const std::string &dir_name,
     buffer.doubles(group + "/output_lengths", generation.output_lengths.data(), generation.output_lengths.size());
     buffer.value(group + "/incremental_log_likelihood", generation.incremental_log_likelihood);
     buffer.value(group + "/ess", generation.ess);
+    if (this->estimator->is_pareto_smoothing()) // (P7 stage 3)
+      buffer.value(group + "/pareto_k_raw", generation.raw_pareto_k);
     buffer.integer(group + "/resampled", generation.resampled);
     if (!grp.exist("schedule_parameters"))
       h5_write_string(grp, "schedule_parameters", generation.schedule_parameters);
@@ -1092,7 +1123,8 @@ bool SMCOutput::following_written_generation(size_t &g) const
 // copy of the filter for each state it keeps. Layout: [0] 1 if there is a
 // generation to write (0: nothing is written), [1] the log-likelihood,
 // [2] the time, [3] the generation's incremental log-likelihood, [4] its ESS,
-// [5] whether it was resampled, then N unnormalised log weights, N normalised
+// [5] whether it was resampled, [6] the raw weights' k-hat when smoothing (P7
+// stage 3; NaN otherwise), then N unnormalised log weights, N normalised
 // log weights (recomputed from the unnormalised, as write_to_file does), and
 // the N points (d numbers each, as write_to_file's columns). The record must
 // have the same size for every state of a chain, so only without the exchange
@@ -1105,7 +1137,7 @@ size_t SMCOutput::compact_size() const
   size_t d = 0;
   for (auto v : this->estimator->vector_variable_sizes)
     d += v;
-  return 6 + this->estimator->number_of_particles*(d + 2);
+  return 7 + this->estimator->number_of_particles*(d + 2);
 }
 
 void SMCOutput::compact_values(double *values) const
@@ -1116,7 +1148,7 @@ void SMCOutput::compact_values(double *values) const
   if (!this->following_written_generation(g))
     return;
   const size_t N = this->estimator->number_of_particles;
-  const size_t d = (size - 6)/N - 2;
+  const size_t d = (size - 7)/N - 2;
   // (MoveOutput::back() gives a reference only from a non-const output; it is
   // only read here)
   Particles &particles = const_cast<SMCOutput*>(this)->all_particles[g];
@@ -1128,7 +1160,8 @@ void SMCOutput::compact_values(double *values) const
   values[3] = particles.log_normalising_constant_ratio;
   values[4] = particles.ess;
   values[5] = static_cast<double>(static_cast<int>(particles.resampled_flag));
-  double* unnormalised = values + 6;
+  values[6] = particles.raw_pareto_k;
+  double* unnormalised = values + 7;
   double* normalised = unnormalised + N;
   double* points = normalised + N;
   const double log_total = log_sum_exp(particles.unnormalised_log_weights);
@@ -1154,15 +1187,16 @@ void SMCOutput::write_compact_values(const std::string &directory_name,
   if (values[0] == 0.0)
     return;
   const size_t N = this->estimator->number_of_particles;
-  const size_t d = (this->compact_size() - 6)/N - 2;
+  const size_t d = (this->compact_size() - 7)/N - 2;
   CompactGeneration generation;
   generation.iteration = 0;
   generation.incremental_log_likelihood = values[3];
   generation.ess = values[4];
+  generation.raw_pareto_k = values[6];
   generation.resampled = static_cast<int>(values[5]);
-  generation.unnormalised_log_weights = arma::colvec(values + 6, N);
-  generation.normalised_log_weights = arma::colvec(values + 6 + N, N);
-  generation.points_transposed = arma::mat(values + 6 + 2*N, d, N);
+  generation.unnormalised_log_weights = arma::colvec(values + 7, N);
+  generation.normalised_log_weights = arma::colvec(values + 7 + N, N);
+  generation.points_transposed = arma::mat(values + 7 + 2*N, d, N);
   generation.output_lengths.assign(N, 1.0);
   generation.schedule_parameters = "";
   std::vector<CompactGeneration> generations;
@@ -1228,6 +1262,15 @@ void SMCOutput::write_to_file(const std::string &dir_name,
   }
   // (C367) appends held from compact runs written before this run's
   this->estimator->flush_h5_buffer();
+
+  // (generalised-bayes.md GB-16) an ABC likelihood's run writes a flat record
+  // for this caller's point (its estimate, and with store_output its
+  // simulations for the caller's final generation)
+  if (this->estimator->writes_flat_records())
+  {
+    this->estimator->buffer_flat_record(*this, dir_name);
+    return;
+  }
 
   // An output set to store no iterations (e.g. the importance sampler inside
   // an ABC likelihood, built without store_output) writes nothing. (Such an
@@ -1311,6 +1354,11 @@ void SMCOutput::write_to_file(const std::string &dir_name,
       // (OA1) the conditional ESS of this generation's reweighting
       h5_write_scalar_double(iter_grp, "cess",
                               this->all_particles[deque_index].cess);
+      // (P7 stage 3) with smoothing, the raw weights' k-hat (the weights
+      // written are the smoothed ones)
+      if (this->estimator->is_pareto_smoothing())
+        h5_write_scalar_double(iter_grp, "pareto_k_raw",
+                                this->all_particles[deque_index].raw_pareto_k);
       // (AS9) each subspace's k at this target (and the ESS rule's median ESS)
       if (!this->all_particles[deque_index].subspace_names.empty())
       {
@@ -1548,6 +1596,11 @@ void SMCOutput::write_to_file(const std::string &dir_name,
       // (skipped when the algorithm was asked not to write them)
       if (this->estimator->write_factor_output)
       {
+      // (generalised-bayes.md GB-16) the factors are told when this is the
+      // run's final generation (after terminate(), the last one stored)
+      const bool final_generation = this->run_terminated && (distance_from_end == 0);
+      if (final_generation)
+        this->estimator->set_factors_writing_final_generation(true);
       std::string smc_iteration_directory = directory_name + "/iteration" + std::to_string(iteration+1);
       if (!directory_exists(smc_iteration_directory))
       {
@@ -1591,9 +1644,12 @@ void SMCOutput::write_to_file(const std::string &dir_name,
         generation.particles[i]->write_factors(smc_iteration_directory,
                                                std::to_string(i));
       }
+      // (GB-16: the flag stays up until the records are flushed, below)
       }
       
       this->close_ofstreams(deque_index);
+      if (this->run_terminated && (distance_from_end == 0) && this->estimator->write_factor_output)
+        this->estimator->set_factors_writing_final_generation(false); // (GB-16)
     }
   }
   
@@ -1608,6 +1664,7 @@ void SMCOutput::close_ofstreams()
   // HDF5 file stays open across iterations; reset at algorithm end (the
   // appends still held written first, C367).
   this->estimator->flush_h5_buffer();
+  this->estimator->flush_flat_records(); // (GB-16)
   this->estimator->h5_file.reset();
   
   for (auto i = this->all_particles.begin();

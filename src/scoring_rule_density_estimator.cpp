@@ -70,10 +70,10 @@ void ScoringRuleDensityEstimator::make_copy(const ScoringRuleDensityEstimator &a
   this->rate = another.rate;
   this->observation_term = another.observation_term;
   this->prepared = another.prepared;
-  this->generator_jacobian = another.generator_jacobian;
   this->copy_variables = another.copy_variables;
   this->tempering_order = another.tempering_order;
   this->prequential_from = another.prequential_from;
+  this->covariate_rows = another.covariate_rows;
   this->copies = another.copies;
 }
 
@@ -159,6 +159,25 @@ void ScoringRuleDensityEstimator::prepare(const Parameters &data)
       this->observation_term = (n > 1) ? total/(double(n)*double(n - 1)) : 0.0;
   }
   this->prepared = true;
+}
+
+// (generalised-bayes.md GB-16) continue_SMC: a stored run over the first k
+// observations had their own observation term; the run continued has that of
+// all the data, so each particle's value at the old rows moves by this
+double ScoringRuleDensityEstimator::observation_term_shift(const Parameters &data, arma::uword k) const
+{
+  if (this->kind != ScoringRuleKind::mmd)
+    return 0.0;
+  const arma::mat y = this->observation_rows(data);
+  if ((k == 0) || (k > y.n_rows))
+    return 0.0;
+  double total = 0.0;
+  for (arma::uword i = 0; i < k; ++i)
+    for (arma::uword j = i + 1; j < k; ++j)
+      total += 2.0*gaussian_kernel(arma::accu(arma::square(y.row(i) - y.row(j))), this->bandwidth);
+  const double old_term = this->v_statistic ? (total + double(k))/(double(k)*double(k))
+                                            : ((k > 1) ? total/(double(k)*double(k - 1)) : 0.0);
+  return -this->rate*double(k)*(this->observation_term - old_term);
 }
 
 double ScoringRuleDensityEstimator::loss_of(const arma::mat &x, const arma::colvec &weights, const arma::mat &y) const
@@ -358,20 +377,70 @@ arma::mat ScoringRuleDensityEstimator::loss_gradient_in_simulations(const arma::
   return g;
 }
 
+arma::mat ScoringRuleDensityEstimator::simulation_gradient(const arma::mat &x, const arma::mat &y, const arma::colvec &c) const
+{
+  if (!this->is_prequential())
+    return this->loss_gradient_in_simulations(x, y, c);
+  // (as prequential_term) row t's simulations: element (t, k) of each simulation's rows is at t + k * terms
+  const arma::uword terms = y.n_rows;
+  const arma::uword d = y.n_cols;
+  if (x.n_cols != terms*d)
+    Rcpp::stop("a scoring rule scored row by row: each simulation has " + std::to_string(x.n_cols) + " elements, but the " +
+               std::to_string(terms) + " rows of the data have " + std::to_string(terms*d) + ".");
+  if ((c.n_elem != 0) && (c.n_elem != terms))
+    Rcpp::stop("a scoring rule scored row by row: one weight per row is needed.");
+  arma::mat g(x.n_rows, x.n_cols, arma::fill::zeros);
+  arma::mat rows(x.n_rows, d);
+  for (arma::uword t = 0; t < terms; ++t)
+  {
+    const double share = (c.n_elem == 0) ? 1.0 : c(t);
+    if (share == 0.0)
+      continue;
+    for (arma::uword k = 0; k < d; ++k)
+      rows.col(k) = x.col(t + k*terms);
+    const arma::mat row_gradient = this->loss_gradient_in_simulations(rows, y.row(t));
+    for (arma::uword k = 0; k < d; ++k)
+      g.col(t + k*terms) += share*row_gradient.col(k);
+  }
+  return g;
+}
+
 arma::mat ScoringRuleDensityEstimator::gradient_of_log(const std::string &variable, const Parameters &parameters,
                                                       const arma::mat &x, const arma::mat &noise, const arma::mat &y,
-                                                      const arma::colvec &c) const
+                                                      const arma::colvec &c, const Data* data) const
 {
-  if (this->generator_jacobian == NULL)
-    Rcpp::stop("the gradient of a scoring rule needs its simulator written as a generator: "
-               "sbi(…, generator = cpp::h, noise = cpp::draw_u, …); otherwise give the move gradient = zeroth_order(…).");
+  if (!this->has_generator_jacobian())
+    Rcpp::stop("the gradient of a scoring rule needs its simulator written as a generator with a Jacobian: "
+               "sbi(…, generator = cpp::h, noise = cpp::draw_u, …) with h a template (differentiated automatically), or "
+               "gradient = J(variable, parameters, u) giving it; otherwise give the move gradient = zeroth_order(…).");
   if (noise.n_rows != x.n_rows)
     Rcpp::stop("the gradient of a scoring rule: the simulations' noise was not kept.");
-  arma::mat g = this->loss_gradient_in_simulations(x, y, c);
+  arma::mat g = this->simulation_gradient(x, y, c);
   const arma::mat &value = parameters[variable];
   // (GB10) pro(…): the simulations are the copies' blocks in order
   if (!this->copy_variables.empty())
   {
+    // (GB-17) a copied matrix's copy j: the Jacobian at copy j, for its block of simulations only
+    std::string matrix_name;
+    arma::uword matrix_copy = 0;
+    if (pro_matrix_copy(variable, this->copy_variables, parameters, matrix_name, matrix_copy))
+    {
+      if ((x.n_rows % this->copies != 0) || (matrix_copy >= this->copies))
+        Rcpp::stop("pro(…): the gradient of the scoring rule: the simulations or the copies are not as expected.");
+      const arma::uword each = x.n_rows/this->copies;
+      const Parameters copy = pro_copy(parameters, this->copy_variables, matrix_copy);
+      arma::rowvec total(value.n_elem, arma::fill::zeros);
+      for (arma::uword a = matrix_copy*each; a < (matrix_copy + 1)*each; ++a)
+      {
+        arma::mat jacobian = this->simulation_jacobian_at(matrix_name, copy, arma::colvec(noise.row(a).t()), data);
+        if ((jacobian.n_rows != x.n_cols) || (jacobian.n_cols != value.n_elem))
+          Rcpp::stop("the gradient of a scoring rule: the generator's Jacobian has the wrong size.");
+        total += g.row(a)*jacobian;
+      }
+      arma::mat gradient = -this->rate*total;
+      gradient.reshape(value.n_rows, value.n_cols);
+      return gradient;
+    }
     if (std::find(this->copy_variables.begin(), this->copy_variables.end(), variable) == this->copy_variables.end())
       return arma::zeros(arma::size(value));
     if ((x.n_rows % this->copies != 0) || (value.n_rows != this->copies))
@@ -383,7 +452,7 @@ arma::mat ScoringRuleDensityEstimator::gradient_of_log(const std::string &variab
       const Parameters copy = pro_copy(parameters, this->copy_variables, j);
       for (arma::uword a = j*each; a < (j + 1)*each; ++a)
       {
-        arma::mat jacobian = this->generator_jacobian(variable, copy, arma::colvec(noise.row(a).t()));
+        arma::mat jacobian = this->simulation_jacobian_at(variable, copy, arma::colvec(noise.row(a).t()), data);
         if ((jacobian.n_rows != x.n_cols) || (jacobian.n_cols != value.n_cols))
           Rcpp::stop("the gradient of a scoring rule: the generator's Jacobian has the wrong size.");
         gradient.row(j) += g.row(a)*jacobian;
@@ -394,7 +463,7 @@ arma::mat ScoringRuleDensityEstimator::gradient_of_log(const std::string &variab
   arma::rowvec total(value.n_elem, arma::fill::zeros);
   for (arma::uword a = 0; a < x.n_rows; ++a)
   {
-    arma::mat jacobian = this->generator_jacobian(variable, parameters, arma::colvec(noise.row(a).t()));
+    arma::mat jacobian = this->simulation_jacobian_at(variable, parameters, arma::colvec(noise.row(a).t()), data);
     if ((jacobian.n_rows != x.n_cols) || (jacobian.n_cols != value.n_elem))
       Rcpp::stop("the gradient of a scoring rule: the generator's Jacobian has the wrong size.");
     total += g.row(a)*jacobian;

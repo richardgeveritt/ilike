@@ -55,6 +55,7 @@ void LikelihoodEstimator::make_copy(const LikelihoodEstimator &another)
   this->subsampler = another.subsampler;
   this->smcfixed_flag = another.smcfixed_flag;
   this->not_written = another.not_written;
+  this->seed_partner = another.seed_partner;
   if (another.factors!=NULL)
     this->factors.reset(another.factors->duplicate());
   else

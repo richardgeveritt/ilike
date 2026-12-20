@@ -35,7 +35,8 @@ public:
   
   double likelihood_evaluate(const Parameters &input) const;
   
-  void find_distance(const Parameters &input,
+  arma::rowvec log_kernel_gradient(const Parameters &simulation) const; // (GB-19 S2)
+    void find_distance(const Parameters &input,
                      double &distance,
                      double &scale_constant) const;
   

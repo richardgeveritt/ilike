@@ -150,6 +150,7 @@ void EnsembleKalman::make_copy(const EnsembleKalman &another)
   this->member_seeds = NULL;
   this->crank_nicolson_sd = another.crank_nicolson_sd;
   this->cn_normals = NULL;
+  this->cn_latent = NULL;
   this->random_numbers = another.random_numbers;
   this->rqmc_points = another.rqmc_points;
 }

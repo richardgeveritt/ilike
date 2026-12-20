@@ -58,6 +58,11 @@ public:
   // (M3) any factor that remakes its estimates on SMC_marginal's last step, and the switch
   virtual bool redraws_on_final_step() const { return false; }
   virtual void set_final_step(bool final_in) {}
+  virtual void set_writing_final_generation(bool final_in) {} // (GB-16)
+  // (GB-16) a continuation's first generation: these factors' outputs are
+  // made without simulating, since their simulations are put back from the
+  // stored run (empty: every factor simulates, as usual)
+  virtual void set_skipped_simulations(const std::vector<size_t> &factors_in) {}
   // (M4) whether any factor is set from the population, and whether all those can refresh their outputs
   virtual bool adapts_from_population() const { return false; }
   virtual bool refreshes_after_adapt() const { return true; }

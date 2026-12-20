@@ -395,6 +395,9 @@ void Particles::make_copy(const Particles &another)
   this->schedule_parameters = another.schedule_parameters;
   this->ess = another.ess;
   this->cess = another.cess;
+  this->raw_pareto_k = another.raw_pareto_k;
+  this->resampling_decision = another.resampling_decision;
+  this->adaptation_log_weights = another.adaptation_log_weights;
   this->subspace_names = another.subspace_names;
   this->subspace_dimensions = another.subspace_dimensions;
   this->subspace_median_ess = another.subspace_median_ess;
@@ -460,6 +463,9 @@ void Particles::make_copy(Particles &&another)
   this->schedule_parameters = std::move(another.schedule_parameters);
   this->ess = std::move(another.ess);
   this->cess = std::move(another.cess);
+  this->raw_pareto_k = another.raw_pareto_k;
+  this->resampling_decision = another.resampling_decision;
+  this->adaptation_log_weights = another.adaptation_log_weights;
   this->subspace_names = std::move(another.subspace_names);
   this->subspace_dimensions = std::move(another.subspace_dimensions);
   this->subspace_median_ess = std::move(another.subspace_median_ess);

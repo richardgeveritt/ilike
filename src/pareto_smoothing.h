@@ -20,6 +20,28 @@ namespace ilike
 // equal weights).
 double pareto_k_hat(const arma::colvec &log_weights);
 
+// (P7 stage 3, smoothing = pareto) Pareto smoothing of log weights, in
+// place: the M largest are replaced by the quantiles of the generalised
+// Pareto distribution fitted to them (k-hat with the prior, the scale from
+// the fit before the prior's shrinkage, as the reference code does), at
+// (z - 1/2)/M above the cut-off, and truncated at the largest raw weight.
+// Returns k-hat. Left unchanged when k-hat cannot be found (NaN: a NaN or
+// +inf weight, fewer than 25 finite weights) or there is no tail (-inf).
+double pareto_smooth_log_weights(arma::colvec &log_weights);
+
+// (P7 stage 2, the target role of khat(c), following the CESS) k-hat of the
+// distribution of values (log_values: a step's incremental log weights) in
+// which particle i has probability proportional to exp(log_particle_weights[i])
+// (the normalised weights before the step). With N_eff = 1/sum p_i^2 for the
+// normalised p, the tail is the largest values holding probability
+// M/N_eff, M = ceil(min(N_eff/5, 3 sqrt N_eff)); the fit's averages are
+// weighted by p within the tail, and its sample size (grid, first quartile,
+// prior) is the tail's effective size (sum p)^2/sum p^2. With equal p it is
+// pareto_k_hat. Particles of probability 0 or value -inf are left out; NaN
+// for a NaN or +inf value, or M < 5.
+double weighted_pareto_k_hat(const arma::colvec &log_values,
+                             const arma::colvec &log_particle_weights);
+
 }
 
 #endif

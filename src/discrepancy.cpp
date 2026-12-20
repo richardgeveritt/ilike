@@ -134,33 +134,12 @@ static void hilbert_ranks(const arma::mat &x, const arma::mat &y, const Discrepa
   }
 }
 
-double discrepancy(const arma::mat &x, const arma::mat &y, const DiscrepancySpec &spec)
+// (generalised-bayes.md GB-19 S2) the assignment of the Wasserstein distance
+// between the rows of x and y (equal numbers): row i of x to row
+// assignment[i] of y, by the method of spec
+static std::vector<arma::uword> wasserstein_assignment(const arma::mat &x, const arma::mat &y, const DiscrepancySpec &spec)
 {
-  if (x.n_cols != y.n_cols)
-    Rcpp::stop("a discrepancy between data sets: the simulated rows have " + std::to_string(x.n_cols) + " elements, the observed " +
-               std::to_string(y.n_cols) + ".");
-  if (spec.kind == "mmd")
-  {
-    if (!(spec.bandwidth > 0.0))
-      Rcpp::stop("mmd: the bandwidth is not set.");
-    const double h2 = spec.bandwidth*spec.bandwidth;
-    auto mean_kernel = [&](const arma::mat &a, const arma::mat &b) {
-      double total = 0.0;
-      for (arma::uword i = 0; i < a.n_rows; ++i)
-        for (arma::uword j = 0; j < b.n_rows; ++j)
-          total += std::exp(-0.5*arma::accu(arma::square(a.row(i) - b.row(j)))/h2);
-      return total/(double(a.n_rows)*double(b.n_rows));
-    };
-    return std::sqrt(std::max(0.0, mean_kernel(x, x) + mean_kernel(y, y) - 2.0*mean_kernel(x, y)));
-  }
-  if (spec.kind != "wasserstein")
-    Rcpp::stop("unknown discrepancy " + spec.kind + ".");
   const arma::uword n = x.n_rows;
-  if (y.n_rows != n)
-    Rcpp::stop("a Wasserstein distance between data sets: the simulated data have " + std::to_string(n) + " rows (after any "
-               "embedding), the observed " + std::to_string(y.n_rows) + "; the simulator gives a data set of the observed size.");
-  if (n == 0)
-    return 0.0;
   std::vector<arma::uword> assignment(n);
   if (spec.method == "sort")
   {
@@ -208,10 +187,114 @@ double discrepancy(const arma::mat &x, const arma::mat &y, const DiscrepancySpec
   }
   else
     Rcpp::stop("wasserstein(method = …): sort, hilbert, swapping or exact.");
+  return assignment;
+}
+
+double discrepancy(const arma::mat &x, const arma::mat &y, const DiscrepancySpec &spec)
+{
+  if (x.n_cols != y.n_cols)
+    Rcpp::stop("a discrepancy between data sets: the simulated rows have " + std::to_string(x.n_cols) + " elements, the observed " +
+               std::to_string(y.n_cols) + ".");
+  if (spec.kind == "mmd")
+  {
+    if (!(spec.bandwidth > 0.0))
+      Rcpp::stop("mmd: the bandwidth is not set.");
+    const double h2 = spec.bandwidth*spec.bandwidth;
+    auto mean_kernel = [&](const arma::mat &a, const arma::mat &b) {
+      double total = 0.0;
+      for (arma::uword i = 0; i < a.n_rows; ++i)
+        for (arma::uword j = 0; j < b.n_rows; ++j)
+          total += std::exp(-0.5*arma::accu(arma::square(a.row(i) - b.row(j)))/h2);
+      return total/(double(a.n_rows)*double(b.n_rows));
+    };
+    return std::sqrt(std::max(0.0, mean_kernel(x, x) + mean_kernel(y, y) - 2.0*mean_kernel(x, y)));
+  }
+  if (spec.kind != "wasserstein")
+    Rcpp::stop("unknown discrepancy " + spec.kind + ".");
+  const arma::uword n = x.n_rows;
+  if (y.n_rows != n)
+    Rcpp::stop("a Wasserstein distance between data sets: the simulated data have " + std::to_string(n) + " rows (after any "
+               "embedding), the observed " + std::to_string(y.n_rows) + "; the simulator gives a data set of the observed size.");
+  if (n == 0)
+    return 0.0;
+  const std::vector<arma::uword> assignment = wasserstein_assignment(x, y, spec);
   double total = 0.0;
   for (arma::uword i = 0; i < n; ++i)
     total += ground_cost(x, y, i, assignment[i], spec);
   return std::pow(total/double(n), 1.0/spec.p);
+}
+
+// (generalised-bayes.md GB-19 S2) the derivative of the discrepancy in the
+// rows of x (embedded already): for the Wasserstein distance with the
+// assignment held fixed, d/dx_i of (n^-1 sum_i rho_i^p)^(1/p), rho_i the
+// distance of row i to its partner (plus the curve term, which x does not
+// change), which is the gradient of the distance for the exact assignment
+// (envelope theorem) and of the value computed for the others, almost
+// everywhere; for the MMD, of sqrt(mean k(x, x') + mean k(y, y') - 2 mean k(x, y))
+arma::mat discrepancy_gradient(const arma::mat &x, const arma::mat &y, const DiscrepancySpec &spec)
+{
+  arma::mat gradient(arma::size(x), arma::fill::zeros);
+  if (spec.kind == "mmd")
+  {
+    const double h2 = spec.bandwidth*spec.bandwidth;
+    const double value = discrepancy(x, y, spec);
+    if (!(value > 0.0))
+      return gradient;
+    const double nx = double(x.n_rows), ny = double(y.n_rows);
+    for (arma::uword i = 0; i < x.n_rows; ++i)
+    {
+      arma::rowvec g(x.n_cols, arma::fill::zeros);
+      for (arma::uword j = 0; j < x.n_rows; ++j)
+      {
+        const arma::rowvec d = x.row(i) - x.row(j);
+        g += (2.0/(nx*nx))*(-std::exp(-0.5*arma::accu(arma::square(d))/h2)/h2)*d;
+      }
+      for (arma::uword j = 0; j < y.n_rows; ++j)
+      {
+        const arma::rowvec d = x.row(i) - y.row(j);
+        g -= (2.0/(nx*ny))*(-std::exp(-0.5*arma::accu(arma::square(d))/h2)/h2)*d;
+      }
+      gradient.row(i) = g/(2.0*value);
+    }
+    return gradient;
+  }
+  const arma::uword n = x.n_rows;
+  if (n == 0)
+    return gradient;
+  const std::vector<arma::uword> assignment = wasserstein_assignment(x, y, spec);
+  double total = 0.0;
+  for (arma::uword i = 0; i < n; ++i)
+    total += ground_cost(x, y, i, assignment[i], spec);
+  if (!(total > 0.0))
+    return gradient;
+  // dW/dT = (1/p) (T/n)^(1/p - 1) / n
+  const double outer = std::pow(total/double(n), 1.0/spec.p - 1.0)/(spec.p*double(n));
+  for (arma::uword i = 0; i < n; ++i)
+  {
+    const arma::rowvec d = x.row(i) - y.row(assignment[i]);
+    const double distance = arma::norm(d, 2);
+    if (!(distance > 0.0))
+      continue;
+    double rho = distance;
+    if (spec.curve >= 0.0)
+      rho += spec.curve*std::abs(double(i) - double(assignment[i]));
+    gradient.row(i) = outer*spec.p*std::pow(rho, spec.p - 1.0)*d/distance;
+  }
+  return gradient;
+}
+
+// (GB-19 S2) the adjoint of embed_rows: a derivative in the embedded rows
+// taken back to the rows (each row's contributions added)
+arma::mat embed_rows_adjoint(const arma::mat &embedded_gradient, arma::uword rows, arma::uword columns, const DiscrepancySpec &spec)
+{
+  if (spec.lags.empty())
+    return embedded_gradient;
+  const unsigned largest = *std::max_element(spec.lags.begin(), spec.lags.end());
+  const arma::uword n = rows - largest, d = columns;
+  arma::mat gradient(rows, columns, arma::fill::zeros);
+  for (size_t k = 0; k < spec.lags.size(); ++k)
+    gradient.rows(largest - spec.lags[k], largest - spec.lags[k] + n - 1) += embedded_gradient.cols(k*d, (k + 1)*d - 1);
+  return gradient;
 }
 
 }

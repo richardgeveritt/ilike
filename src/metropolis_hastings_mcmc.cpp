@@ -1,4 +1,5 @@
 #include "accept_step.h"
+#include "factor_variables.h"
 #include <cmath>
 #include <typeinfo>
 #include "distributions.h"
@@ -254,6 +255,50 @@ void MetropolisHastingsMCMC::set_index(Index* index_in)
   if (this->proposal!=NULL)
     this->proposal->set_index(index_in);
   this->update_index_with_cut(this->index.get());
+  this->apply_gradient_index();
+}
+
+// (DA4, abc.md DA4a) a trial proposal for pass(eps, A)'s pilot: made as a
+// move's proposal, its first stage's factors evaluated (draws made), never
+// accepted
+bool MetropolisHastingsMCMC::screen_trial(RandomNumberGenerator &rng, const Particle &current, Particle &trial,
+                                  double &log_proposal_terms) const
+{
+  const Index* first = this->first_stage_factors();
+  if (first == NULL)
+    return false;
+  trial = this->proposal->move(rng, current, this->get_new_outputs_index(this->index.get()));
+  if (trial.factor_variables != NULL)
+    trial.factor_variables->evaluate_likelihoods(first);
+  log_proposal_terms = this->proposal->evaluate_kernel(current, trial) - this->proposal->evaluate_kernel(trial, current);
+  return true;
+}
+
+// (DA4, pass(…, reuse = TRUE)) a trial from screen_trial decided as the
+// move's proposal (its first stage's values already at the chosen tolerance)
+bool MetropolisHastingsMCMC::move_from_trial(RandomNumberGenerator &rng, Particle &particle, Particle &trial) const
+{
+  if (this->stages == NULL)
+    return false;
+  AcceptUniforms uniforms(rng);
+  const AcceptanceTest &test = this->acceptance;
+  AcceptOutcome outcome = decide_by_factors(test, uniforms, particle, trial, this->index.get(),
+                                            MHLogRatio{this->proposal.get(), particle, trial}, true, this->factory.get(), this->stages.get());
+  if (outcome.accepted)
+  {
+    trial.set_acceptance(this->proposal.get(), true);
+    this->refresh_cut_factors(trial);
+    this->check_carried_over_factors(trial, this->index.get());
+    particle.swap(trial);
+  }
+  return true;
+}
+
+// (DA2) gradient = [...]: the proposal's gradient from those factors
+void MetropolisHastingsMCMC::apply_gradient_index()
+{
+  if ((this->proposal!=NULL) && (this->gradient_index!=NULL))
+    this->proposal->set_index(this->gradient_index.get());
 }
 
 void MetropolisHastingsMCMC::set_index_if_null(Index* index_in)

@@ -630,7 +630,7 @@ std::vector<std::string> GaussianMCMCAdaptor::default_watch() const
 {
   std::vector<std::string> output;
   std::vector<std::string> available = this->watchable();
-  for (const std::string &name : {"scale", "component_scales", "covariance"})
+  for (const std::string name : {"scale", "component_scales", "covariance"})
     if (std::find(available.begin(), available.end(), name) != available.end())
       output.push_back(name);
   return output;

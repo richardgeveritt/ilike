@@ -431,3 +431,16 @@ void DeterministicScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
 }
 
 }
+
+namespace ilike
+{
+
+// (UM-8.6) each part's checks at the start of a coupled pair
+void DeterministicScanMCMC::check_coupled_start(const Particle &x) const
+{
+  for (size_t i : this->order)
+    this->moves[i]->check_coupled_start(x);
+}
+
+}
+

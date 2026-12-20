@@ -38,6 +38,11 @@ arma::mat embed_rows(const arma::mat &rows, const DiscrepancySpec &spec);
 // V-statistic MMD, sqrt(mean k(x, x') + mean k(y, y') - 2 mean k(x, y))
 double discrepancy(const arma::mat &x, const arma::mat &y, const DiscrepancySpec &spec);
 
+// (generalised-bayes.md GB-19 S2) its derivative in the rows of x, and the
+// adjoint of embed_rows (a derivative in the embedded rows back to the rows)
+arma::mat discrepancy_gradient(const arma::mat &x, const arma::mat &y, const DiscrepancySpec &spec);
+arma::mat embed_rows_adjoint(const arma::mat &embedded_gradient, arma::uword rows, arma::uword columns, const DiscrepancySpec &spec);
+
 // the median distance between the rows (the first 1000), for a bandwidth
 double median_row_distance(const arma::mat &rows);
 

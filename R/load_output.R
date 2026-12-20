@@ -558,6 +558,14 @@ load_smc_output = function(results_directory,
         # above 0.7, the weights' tail is too heavy for reliable estimates
         pareto_k = vapply(seq_len(number_of_external_points), FUN = function(i)
           do_pareto_k_hat(log_weight_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]), numeric(1))
+        # with smoothing = pareto the weights written are the smoothed ones:
+        # the raw weights' k-hat, kept when they were smoothed, is used instead
+        if ("pareto_k_raw" %in% names(h5f[[iter_grp_path]]))
+        {
+          raw_k = as.numeric(h5f[[iter_grp_path]][["pareto_k_raw"]]$read())
+          if (length(raw_k) == number_of_external_points)
+            pareto_k = ifelse(is.na(raw_k), pareto_k, raw_k)
+        }
         index$ParetoK = rep(pareto_k, each = lw_per_external*chain_length)
 
         ancestor_index_raw <- tryCatch(

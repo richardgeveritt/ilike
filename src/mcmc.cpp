@@ -11,6 +11,10 @@
 #include "vector_index.h"
 #include "factor_variables.h"
 #include "accept_step.h"
+#include "vector_factor_variables.h"
+#include "annealed_likelihood_estimator_output.h"
+#include "annealed_likelihood_estimator.h"
+#include "fitted_surrogate_estimator.h"
 #include "proposal_kernel.h"
 #include "factors.h"
 #include <algorithm>
@@ -96,7 +100,12 @@ void MCMC::make_copy(const MCMC &another)
   this->factory = another.factory;
   this->screens = another.screens;
   this->stages = another.stages;
-  this->chain_start_index = another.chain_start_index;
+  this->surrogate_index = another.surrogate_index;
+  this->gradient_index = another.gradient_index;
+  this->screen_pass = another.screen_pass;
+  this->fit_along_chain = another.fit_along_chain;
+  this->refresh_mode = another.refresh_mode;
+  this->refresh_estimated_by_default = another.refresh_estimated_by_default;
   this->coupling = another.coupling;
 }
 
@@ -124,19 +133,46 @@ void MCMC::set_acceptance_screens(const std::vector<std::vector<size_t>> &screen
 {
   std::string why;
   if (!this->takes_acceptance_stages(why))
-    Rcpp::stop("screen = […]: " + why + "; screens are an option of metropolis, metropolis_hastings and independent_mh moves.");
+    Rcpp::stop("screen = […]: " + why + "; screens are an option of metropolis, metropolis_hastings, independent_mh and exchange moves.");
   if ((this->factory != NULL) || this->acceptance.is_portkey())
     Rcpp::stop("screen = […]: not available with bernoulli_factory factors or accept = portkey(…) in the same move.");
   this->screens = std::make_shared<const std::vector<std::vector<size_t>>>(screens_in);
   this->update_index_with_cut(this->index_for_stages());
 }
 
-void MCMC::set_chain_start_index(const std::vector<size_t> &factors)
+void MCMC::set_gradient_factors(const std::vector<size_t> &factors)
+{
+  if (this->screens == NULL)
+    Rcpp::stop("gradient = […] goes with screen = […].");
+  if (factors.empty())
+    this->gradient_index.reset();
+  else
+    this->gradient_index = std::make_shared<VectorIndex>(factors);
+  this->apply_gradient_index();
+}
+
+void MCMC::set_screen_pass(const std::string &variable, size_t passing, bool reuse)
+{
+  if (this->screens == NULL)
+    Rcpp::stop("smc_adapt = pass(" + variable + ", …) goes with screen = […].");
+  ScreenPass setting;
+  setting.variable = variable;
+  setting.passing = passing;
+  setting.reuse = reuse;
+  this->screen_pass = std::make_shared<const ScreenPass>(setting);
+}
+
+const Index* MCMC::first_stage_factors() const
+{
+  return (this->stages != NULL) ? this->stages->new_factors(0) : NULL;
+}
+
+void MCMC::set_surrogate_index(const std::vector<size_t> &factors)
 {
   if (factors.empty())
-    this->chain_start_index.reset();
+    this->surrogate_index.reset();
   else
-    this->chain_start_index = std::make_shared<const VectorIndex>(factors);
+    this->surrogate_index = std::make_shared<const VectorIndex>(factors);
 }
 
 bool MCMC::reads_cached_factors() const
@@ -265,10 +301,102 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
                             StandardMCMCOutput* mcmc_output,
                             Particle &scratch) const
 {
-  // (DA1) the surrogates of the moves' screens at the starting state
-  // (through the factors: the particle's target_evaluated is left as it is)
-  if ((this->chain_start_index != NULL) && (current_particle.factor_variables != NULL))
-    current_particle.factor_variables->evaluate_likelihoods(this->chain_start_index.get());
+  // ((DA2) the surrogates of the moves' screens are evaluated by the sampler
+  // in its first generation, not here: evaluating an estimate's output a
+  // second time, as a filter's, does not give its value again)
+  // (DA5b) surrogates fitted along the chain: each one's factor position,
+  // estimator, and its records (the states' features and lik's values)
+  struct FittedAlong
+  {
+    size_t position = 0;
+    FittedSurrogateEstimator* estimator = NULL;
+    std::vector<arma::colvec> rows;
+    std::vector<double> values;
+  };
+  std::vector<FittedAlong> fitted;
+  if (this->fit_along_chain && (this->surrogate_index != NULL))
+  {
+    const VectorFactorVariables* variables = dynamic_cast<const VectorFactorVariables*>(current_particle.factor_variables.get());
+    for (auto f = this->surrogate_index->begin(); (variables != NULL) && (f != this->surrogate_index->end()); ++f)
+    {
+      const LikelihoodEstimatorOutput* output = variables->get_output(*f);
+      LikelihoodEstimator* estimator = (output != NULL) ? output->get_likelihood_estimator() : NULL;
+      if (const AnnealedLikelihoodEstimator* annealed = dynamic_cast<const AnnealedLikelihoodEstimator*>(estimator))
+        estimator = annealed->get_annealed_estimator();
+      if (FittedSurrogateEstimator* one = dynamic_cast<FittedSurrogateEstimator*>(estimator))
+      {
+        FittedAlong along;
+        along.position = *f;
+        along.estimator = one;
+        fitted.push_back(along);
+      }
+    }
+  }
+  const size_t chain_burn_in = this->burn_in;
+  auto fit_along = [&fitted, chain_burn_in](size_t iteration, Particle &particle)
+  {
+    const VectorFactorVariables* variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
+    if (variables == NULL)
+      return;
+    const bool power_of_two = (iteration > 0) && ((iteration & (iteration - 1)) == 0);
+    for (FittedAlong &along : fitted)
+    {
+      if ((chain_burn_in > 0) && (iteration > chain_burn_in))
+        continue; // (frozen after burn-in: the stored chain's kernel is fixed)
+      const LikelihoodEstimatorOutput* output = variables->get_output(along.estimator->get_target_factor());
+      if (const AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<const AnnealedLikelihoodEstimatorOutput*>(output))
+        output = annealed->get_annealed_output();
+      if ((output != NULL) && std::isfinite(output->log_likelihood))
+      {
+        along.rows.push_back(along.estimator->features(particle.parameters));
+        along.values.push_back(output->log_likelihood);
+      }
+      if (!power_of_two || along.rows.empty())
+        continue;
+      arma::mat feature_rows(along.rows.size(), along.rows[0].n_elem);
+      for (size_t r = 0; r < along.rows.size(); ++r)
+        feature_rows.row(r) = along.rows[r].t();
+      if (along.estimator->refit(feature_rows, arma::colvec(along.values)) && (particle.factor_variables != NULL))
+      {
+        VectorIndex one(std::vector<size_t>(1, along.position));
+        particle.factor_variables->evaluate_likelihoods(&one);
+      }
+    }
+  };
+  // (DA6, Q-DA6) the surrogates refreshed before each proposal: all of the
+  // screens' with refresh = TRUE; by default in MCMC(), the estimated ones
+  // (not those paired by common seeds); with refresh = FALSE, none (warned
+  // if one is estimated, in MCMC())
+  std::vector<size_t> refreshed;
+  if ((this->stages != NULL) && (this->refresh_mode != 2 || this->refresh_estimated_by_default))
+  {
+    VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(current_particle.factor_variables.get());
+    bool estimated_left = false;
+    for (size_t f : this->stages->screen_only_factors())
+    {
+      const LikelihoodEstimator* estimator = (variables != NULL) && (variables->get_output(f) != NULL)
+                                             ? variables->get_output(f)->get_likelihood_estimator() : NULL;
+      const bool estimated = (estimator != NULL) && estimator->is_estimate();
+      const bool paired = (estimator != NULL) && (estimator->seed_partner >= 0);
+      if (this->refresh_mode == 1)
+      {
+        if (variables == NULL)
+          Rcpp::stop("refresh = TRUE: not available with this model's factors.");
+        if (paired)
+          Rcpp::stop("refresh = TRUE: factor " + std::to_string(f + 1) + " shares its random numbers with another "
+                     "(sbi(…, seeds = …)), so it cannot be drawn again on its own.");
+        refreshed.push_back(f);
+      }
+      else if ((this->refresh_mode == 0) && this->refresh_estimated_by_default && estimated && !paired && (variables != NULL))
+        refreshed.push_back(f);
+      else if ((this->refresh_mode == 2) && this->refresh_estimated_by_default && estimated)
+        estimated_left = true;
+    }
+    if (estimated_left)
+      Rcpp::warning("screen = […] with refresh = FALSE: a surrogate that is an estimate can be 0 at the current point, and the "
+                    "chain then never reaches such states, so it can target a reweighted posterior; leave refresh at its "
+                    "default (TRUE for estimated surrogates) unless the surrogate is never 0.");
+  }
   mcmc_output->set_thin(this->thin);
   mcmc_output->set_burn_in(this->burn_in);
   bool adapting = this->adapts();
@@ -283,6 +411,18 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
     mcmc_output->start_recording_diagnostics(diagnostics);
   while (!mcmc_output->terminate(current_particle))
   {
+    // (DA6) refresh = TRUE: the screens' surrogates drawn again at the
+    // current point before the proposal
+    if (!refreshed.empty())
+    {
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(current_particle.factor_variables.get());
+      for (size_t f : refreshed)
+      {
+        variables->replace_with_new_output(f, current_particle.parameters);
+        VectorIndex one(std::vector<size_t>(1, f));
+        variables->evaluate_likelihoods(&one);
+      }
+    }
     // In place: a rejected proposal no longer copies the current state.
     if (!diagnostics.empty())
     {
@@ -297,6 +437,8 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
     mcmc_output->increment_counter();
     if ((*mcmc_output->get_iteration_counter_pointer() % 1024) == 0)
       check_interrupt(); // in long chains (dev/plan.md 3.11)
+    if (!fitted.empty())
+      fit_along(*mcmc_output->get_iteration_counter_pointer(), current_particle);
     current_particle.tell_factors_to_forget_they_were_already_written_to_file();
     // Store the iteration compactly (its values and factor records), not a
     // copy of the particle; the state itself is handed over at the end.
@@ -597,14 +739,8 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   }
   // the move of both chains (one copy: a coupled move does not adapt)
   MCMC* move = x_chain->get_mcmc();
-  // (DA1) the surrogates of the moves' screens at the starting states
-  if (this->chain_start_index != NULL)
-  {
-    if (x.factor_variables != NULL)
-      x.factor_variables->evaluate_likelihoods(this->chain_start_index.get());
-    if (y.factor_variables != NULL)
-      y.factor_variables->evaluate_likelihoods(this->chain_start_index.get());
-  }
+  // (UM-8.6) refusals that need the chain's state, before any move
+  move->check_coupled_start(x);
   Particle scratch_x, scratch_y;
   x_chain->record(x);
   y_chain->record(y);

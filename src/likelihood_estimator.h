@@ -139,6 +139,10 @@ public:
   // (sav(…, path = nodes(…, exact = true))), and the switch to them
   virtual bool redraws_on_final_step() const { return false; }
   virtual void set_final_step(bool final_in) {}
+  // (generalised-bayes.md GB-16) the caller is writing its final generation:
+  // an estimator with store_output = TRUE writes what restores its estimate
+  // (continue_SMC) only then
+  virtual void set_writing_final_generation(bool final_in) {}
   // (M4) whether this factor is set from the SMC's population (smc_adapt), and
   // whether its outputs can be re-evaluated at their own draws after it is
   // (refresh_after_smc_adapt): SMC with MCMC moves needs the second
@@ -177,6 +181,12 @@ public:
   // part of the target, and the first generation is written before any chain
   // evaluates them)
   bool not_written = false;
+
+  // (DA3) common random numbers with another factor (sbi(…, seeds = s)): the
+  // position of the paired factor (-1: none). Whichever of the two runs
+  // second at a particle starts from the first's recorded seed, so a full
+  // simulator that draws the cheap part with the same calls continues it.
+  int seed_partner = -1;
   
 protected:
   

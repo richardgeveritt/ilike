@@ -116,6 +116,8 @@ public:
   std::deque<Particles>::iterator end();
   std::deque<Particles>::const_iterator end() const;
   
+  // (P7 stage 3) with its SMC's smoothing = pareto, the latest weights are
+  // Pareto smoothed first, wherever a sampler takes its evidence step
   double calculate_latest_log_normalising_constant_ratio();
   
   arma::mat get_gradient_of_log(const std::string &variable,
@@ -209,6 +211,7 @@ public:
   size_t resamplings = 0; // (the generations resampled, of the eves_of before the latest)
   bool eves_lost = false;
   bool relative_variance_found = false;
+  bool run_terminated = false; // (GB-16) terminate() has run: the last stored generation is the final one
   double found_relative_variance = arma::datum::nan;
   size_t found_distinct_ancestors = 0;
   bool compute_relative_variance(double &value, size_t &distinct_ancestors) const;
@@ -242,6 +245,7 @@ protected:
     std::vector<double> output_lengths;
     double incremental_log_likelihood;
     double ess;
+    double raw_pareto_k; // (P7 stage 3) NaN unless smoothing found it
     int resampled;
     std::string schedule_parameters;
   };

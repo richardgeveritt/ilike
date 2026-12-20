@@ -15,12 +15,44 @@ Parameters pro_copy(const Parameters &parameters, const std::vector<std::string>
   // are a column), and copy j's value is its row j as a column
   for (const std::string &variable : variables)
   {
+    // (generalised-bayes.md GB-17) a matrix's copies are parameters of their
+    // own, <variable>_1 … <variable>_m (the name itself is no parameter):
+    // copy j's matrix is <variable>_(j + 1), under the name
+    if (parameters.find_vector(variable) == NULL)
+    {
+      const std::string own = variable + "_" + std::to_string(j + 1);
+      if (parameters.find_vector(own) == NULL)
+        Rcpp::stop("pro(…): neither " + variable + " nor its copy " + own + " is a parameter.");
+      copy[variable] = arma::mat(parameters[own]);
+      continue;
+    }
     const arma::mat &values = parameters[variable];
     if (j >= values.n_rows)
       Rcpp::stop("pro(…): " + variable + " has " + std::to_string(values.n_rows) + " copies (rows), fewer than needed.");
     copy[variable] = arma::mat(values.row(j).t());
   }
   return copy;
+}
+
+// (GB-17) whether variable is copy j (from 0) of a copied matrix: <name>_(j + 1)
+// with <name> among the copied variables and not itself a parameter
+bool pro_matrix_copy(const std::string &variable, const std::vector<std::string> &variables, const Parameters &parameters,
+                     std::string &name, arma::uword &j)
+{
+  const size_t at = variable.rfind('_');
+  if ((at == std::string::npos) || (at + 1 >= variable.size()))
+    return false;
+  const std::string base = variable.substr(0, at), number = variable.substr(at + 1);
+  if (number.find_first_not_of("0123456789") != std::string::npos)
+    return false;
+  if ((std::find(variables.begin(), variables.end(), base) == variables.end()) || (parameters.find_vector(base) != NULL))
+    return false;
+  const unsigned long k = std::stoul(number);
+  if (k == 0)
+    return false;
+  name = base;
+  j = arma::uword(k - 1);
+  return true;
 }
 
 // --- the log score -------------------------------------------------------------
@@ -127,7 +159,11 @@ double ProLogScoreFactor::likelihood_evaluate(const Parameters &input) const
 arma::mat ProLogScoreFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
   const arma::mat &value = input[variable];
-  if (std::find(this->variables.begin(), this->variables.end(), variable) == this->variables.end())
+  // (GB-17) a copied matrix's copy j: the gradient of copy j's terms only
+  std::string matrix_name;
+  arma::uword matrix_copy = 0;
+  const bool matrix = pro_matrix_copy(variable, this->variables, input, matrix_name, matrix_copy);
+  if (!matrix && (std::find(this->variables.begin(), this->variables.end(), variable) == this->variables.end()))
     return arma::zeros(arma::size(value));
   arma::mat terms;
   std::vector<Parameters> copy(this->copies);
@@ -153,6 +189,18 @@ arma::mat ProLogScoreFactor::likelihood_evaluate_gradient(const std::string &var
   }
   arma::mat gradient(arma::size(value), arma::fill::zeros);
   std::vector<arma::mat> term_gradients;
+  if (matrix)
+  {
+    if (matrix_copy >= this->copies)
+      return gradient;
+    if (!this->plate->term_gradients_at(matrix_name, copy[matrix_copy], term_gradients))
+      Rcpp::stop("pro(…): the gradient needs each term's gradient, which this likelihood's statements do not give (they are "
+                 "generated for statements on numbers and elements); use moves without gradients.");
+    for (arma::uword i = 0; i < term_gradients.size(); ++i)
+      if (responsibility(i, matrix_copy) > 0.0)
+        gradient += responsibility(i, matrix_copy)*arma::reshape(term_gradients[i], value.n_rows, value.n_cols);
+    return this->rate*gradient;
+  }
   for (arma::uword j = 0; j < this->copies; ++j)
   {
     if (!this->plate->term_gradients_at(variable, copy[j], term_gradients))

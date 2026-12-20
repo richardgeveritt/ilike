@@ -233,8 +233,10 @@ bool population_weights(const Particles &generation,
                         size_t number_of_points,
                         arma::colvec &weights)
 {
-  // the weights for the current target, before resampling
-  const arma::colvec &log_weights = generation.unnormalised_log_weights;
+  // the weights for the current target, before resampling; (P7) with
+  // smoothing = pareto(use = adaptation), their smoothed copy
+  const arma::colvec &log_weights = (generation.adaptation_log_weights.n_elem == generation.unnormalised_log_weights.n_elem)
+                                      ? generation.adaptation_log_weights : generation.unnormalised_log_weights;
   if (log_weights.n_elem == number_of_points)
   {
     weights = arma::exp(log_weights - log_weights.max());

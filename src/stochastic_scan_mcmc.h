@@ -61,6 +61,7 @@ public:
   // (unbiased MCMC, unbiased-mcmc.md UM-2) coupled steps of the parts
   bool can_couple(std::string &why) const;
   bool can_meet() const;
+  void check_coupled_start(const Particle &x) const;
   void coupled_move_in_place(RandomNumberGenerator &rng,
                              Particle &x,
                              Particle &y,

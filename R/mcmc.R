@@ -140,6 +140,16 @@ MCMC = function(recipe,
   # (DA1) surrogate factors (outside the target) are read only by the moves'
   # screens (delayed acceptance); other algorithms refuse them for now
   recipe$ilike_surrogates_allowed = TRUE
+  # (DA5b) surrogates fitted(lik, variables) are refit along each chain (at
+  # iterations 2^k; only during burn-in when there is one): not with parallel
+  # chains, which would share one fit
+  recipe$ilike_fit_along_chain = TRUE
+  # (Q-DA6) a screened move refreshes its estimated surrogates unless
+  # refresh = FALSE is given: an estimate that can be 0 otherwise makes the
+  # chain target a reweighted posterior
+  recipe$ilike_refresh_by_default = TRUE
+  if (isTRUE(parallel) && any(vapply(recipe$factor, function(x) is.list(x) && !is.null(x$fitted_surrogate), logical(1))))
+    stop("MCMC: a surrogate fitted along the chains (fitted(...)) is not available with parallel = TRUE.", call. = FALSE)
   if ((length(thin) != 1) || !is.numeric(thin) || (thin < 1) || (thin != round(thin)))
     stop("thin must be a positive whole number.")
   recipe$mcmc_thin = as.integer(thin)

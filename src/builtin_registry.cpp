@@ -1,6 +1,7 @@
 // The registry of built-ins (dev/plan.md 3.14, I2): binding the arguments of
 // a call to its entry, and construction. The entries are in builtins.cpp.
 
+#include "combined_smc_criterion.h"
 #include <RcppArmadillo.h>
 
 #include <algorithm>
@@ -752,6 +753,20 @@ MCMCTermination *make_builtin_mcmc_termination(const RecipeValue &node, const Re
 SMCCriterion *make_builtin_smc_criterion(const RecipeValue &node, BuiltinRole role,
                                          const RecipeValue &constants, size_t number_of_particles)
 {
+  // (P7) all_of(c1, c2, ...): the smallest of the criteria's scores, each
+  // made in the same role. As the language writes it, type all_of with the
+  // criteria as parameters; as R's get_method passes it on, method and values
+  const bool combined = node.is_list() &&
+    ((node.contains("type") && node["type"].is_string() && (node["type"].as_string() == "all_of") && node.contains("parameters")) ||
+     (node.contains("method") && node["method"].is_string() && (node["method"].as_string() == "all_of") && node.contains("values")));
+  if (combined)
+  {
+    const RecipeValue &parts = node.contains("parameters") ? node["parameters"] : node["values"];
+    std::vector<SMCCriterion*> criteria;
+    for (size_t i = 0; i < parts.size(); ++i)
+      criteria.push_back(make_builtin_smc_criterion(parts[i], role, constants, number_of_particles));
+    return new CombinedSMCCriterion(criteria);
+  }
   BuiltinArguments arguments = bind_builtin(node, role, constants);
   const Builtin &entry = find_builtin(arguments.builtin(), role);
   if (!entry.smc_criterion)

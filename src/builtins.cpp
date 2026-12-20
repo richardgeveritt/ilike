@@ -61,6 +61,7 @@
 #include "ess_smc_criterion.h"
 #include "cess_smc_criterion.h"
 #include "khat_smc_criterion.h"
+#include "unique_smc_criterion.h"
 #include "positive_smc_criterion.h"
 #include "stable_smc_termination.h"
 #include "always_smc_termination.h"
@@ -1999,8 +2000,9 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "khat";
     b.description = "Pareto k-hat: the shape of a generalised Pareto distribution fitted to the largest weights. "
-                    "Resample when it exceeds the threshold (adaptive_resampling), or choose the next target so "
-                    "that it is the threshold (adaptive_target). Weights with k-hat above 0.7 give unreliable "
+                    "Resample when that of the weights exceeds the threshold (adaptive_resampling), or choose the "
+                    "next target so that that of the step's incremental weights, each particle counted by its "
+                    "weight before the step as in the CESS, is the threshold (adaptive_target). Weights with k-hat above 0.7 give unreliable "
                     "estimates (Vehtari et al. 2024)";
     b.arguments = {optional("threshold", T::Real, RecipeValue(0.7), "the largest k-hat allowed")};
     b.roles = {R::AdaptiveResampling, R::AdaptiveTarget};
@@ -2008,7 +2010,23 @@ static std::vector<Builtin> make_registry()
       if (number_of_particles < 25)
         Rcpp::stop("khat(...) needs at least 25 particles: k-hat is fitted to the largest fifth of the weights, "
                    "and needs at least 5 of them (" + std::to_string(number_of_particles) + " particles given).");
-      return new KhatSMCCriterion(a.real("threshold")); };
+      return new KhatSMCCriterion(a.real("threshold"), a.role() == R::AdaptiveTarget); };
+    table.push_back(b);
+  }
+  {
+    // (DA4, abc.md) unique(U): U distinct particles after resampling
+    Builtin b;
+    b.name = "unique";
+    b.description = "choose the next target so that the step's resampling keeps the given number of distinct particles "
+                    "(predicted exactly, from the uniforms the resampling will use)";
+    b.arguments = {required("particles", T::Real, "the number of distinct particles to keep")};
+    b.roles = {R::AdaptiveTarget};
+    b.smc_criterion = [](const BuiltinArguments &a, size_t number_of_particles) -> SMCCriterion* {
+      const double U = a.real("particles");
+      if ((U < 1.0) || (U > double(number_of_particles)) || (U != std::floor(U)))
+        Rcpp::stop("unique(U): U is a whole number of particles from 1 to the number of particles (" +
+                   std::to_string(number_of_particles) + ").");
+      return new UniqueSMCCriterion(U); };
     table.push_back(b);
   }
   {
@@ -2321,7 +2339,19 @@ static std::vector<Builtin> make_registry()
                             "the members' random numbers: independent, or rqmc (randomised quasi-Monte Carlo: at each step the members' "
                             "standard normals from a scrambled Sobol' point set)"),
                    optional("rqmc_scramble", T::String, RecipeValue(std::string("owen")),
-                            "random_numbers = rqmc(scramble = …): owen (nested uniform scrambling) or shift (a random digital shift)")};
+                            "random_numbers = rqmc(scramble = …): owen (nested uniform scrambling) or shift (a random digital shift)"),
+                   // (dev/algorithms/kalman.md QM-12) data through a latent Gaussian observation
+                   optional("latent_draws", T::Integer, RecipeValue(100.0),
+                            "data whose density reads a latent Gaussian observation (the measurement factor's data): the draws of it that "
+                            "estimate each step's density").at_least(1.0),
+                   optional("sweeps", T::Integer, RecipeValue(5.0),
+                            "data whose density reads a latent Gaussian observation: the Gibbs sweeps of each update (pseudo-observation, then state)").at_least(1.0),
+                   optional("latent_random_numbers", T::String, RecipeValue(std::string("rqmc")),
+                            "data whose density reads a latent Gaussian observation: the draws that estimate each step's density, rqmc "
+                            "(randomised quasi-Monte Carlo points, the default) or independent"),
+                   // (dev/algorithms/kalman.md QM-13) set by path = x
+                   optional("path", T::String, RecipeValue(), "MCMC: the state variable whose smoothed paths each run keeps (the ensemble Kalman smoother), for sample_path(x)"),
+                   optional("lag", T::Integer, RecipeValue(0.0), "with path = x: the smoother updates only the last lag times at each step (0: all)").at_least(0.0)};
     table.push_back(b);
 
     b.name = "pf";
@@ -2376,7 +2406,17 @@ static std::vector<Builtin> make_registry()
                             "under an annealing SMC: outside (the power on the estimate) or inside (the power on the inner likelihood: the inner sampler follows the annealing)"),
                    // (dev/algorithms/active-subspaces.md R2c) the points as a variable
                    optional("as", T::String, RecipeValue(std::string("")),
-                            "the variable that holds the points, one row per point (they are then not drawn by the sampler)")};
+                            "the variable that holds the points, one row per point (they are then not drawn by the sampler)"),
+                   // (P7 stage 3) Pareto smoothed importance sampling
+                   optional("smoothing", T::String, RecipeValue(std::string("none")),
+                            "pareto: the largest weights replaced by those of a generalised Pareto distribution fitted to them (the estimate is then biased); none (the default)"),
+                   // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc, or
+                   // rqmc(scramble = …), which sets rqmc_scramble
+                   optional("random_numbers", T::String, RecipeValue(std::string("independent")),
+                            "the points' random numbers: independent, or rqmc (randomised quasi-Monte Carlo: the variable's standard normals "
+                            "from a scrambled Sobol' point set; for a variable with norm or mvnorm distributions)"),
+                   optional("rqmc_scramble", T::String, RecipeValue(std::string("owen")),
+                            "random_numbers = rqmc(scramble = …): owen (nested uniform scrambling) or shift (a random digital shift)")};
     table.push_back(b);
 
     // (I1, C553) integrate x with laplace(tolerance, max_iterations): the

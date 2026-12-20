@@ -9,6 +9,7 @@ using namespace Rcpp;
 #include <vector>
 #include "particles.h"
 #include "mileometer.h"
+#include "resampling_scheme.h"
 
 namespace ilike
 {
@@ -49,6 +50,8 @@ namespace ilike
     Sequencer &operator=(Sequencer &&another);
 
     void find_desired_criterion(SMCOutput *current_state);
+    // (DA4) the run's resampling scheme, given to the criterion (unique(U))
+    void set_criterion_resampling_scheme(ResamplingScheme scheme_in);
 
     // The worker this sequencer weights through (after its SMC has been
     // copied, B29).

@@ -48,8 +48,8 @@ HeldParameterUpdate::HeldParameterUpdate(const HeldParameterUpdate &another)
     louis_second(another.louis_second), louis_first(another.louis_first), louis_rows(another.louis_rows),
     information_terms(another.information_terms), information_error(another.information_error),
     standard_error_error(another.standard_error_error),
-    transform(another.transform ? another.transform->duplicate() : NULL),
-    parallel_population(another.parallel_population), threads(another.threads), stacked_name(another.stacked_name), shapes(another.shapes),
+    parallel_population(another.parallel_population), threads(another.threads),
+    transform(another.transform ? another.transform->duplicate() : NULL), stacked_name(another.stacked_name), shapes(another.shapes),
     transformed_shapes(another.transformed_shapes),
     left_out(another.left_out ? another.left_out->duplicate() : NULL), left_out_change(another.left_out_change),
     start_prior(another.start_prior), removed_prior(another.removed_prior), mirror(another.mirror)

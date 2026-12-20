@@ -78,6 +78,17 @@ public:
   // MH has sim prop and eval prop, t**ake in params. Use current value in acceptance, Set current value if accepted.
   // Proposal needs to call simulate in all llhdoutputs
   
+  // (generalised-bayes.md GB-19 S2) the transform of a simulation, keeping a
+  // generator's noise (ilike_noise), from which the simulation can be made
+  // again for its gradient
+  Parameters keeping_noise(const Parameters &simulated) const
+  {
+    Parameters output = this->transform->transform(simulated);
+    const arma::mat* noise = simulated.find_vector("ilike_noise");
+    if (noise != NULL)
+      output["ilike_noise"] = *noise;
+    return output;
+  }
 protected:
   
   void make_copy(const TransformedIndependentProposalKernel &another);

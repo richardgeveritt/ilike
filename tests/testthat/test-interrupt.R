@@ -56,10 +56,16 @@ test_that("long MCMC, parallel IS and SMC runs stop at an interrupt, and the nex
   for (call_text in calls)
   {
     output = run_interrupted(call_text)
-    result = strsplit(grep("^RESULT", output, value = TRUE), " ")[[1]]
-    expect_true(result[2] %in% c("interrupted", "reached"), label = call_text)
-    expect_lt(as.numeric(result[length(result)]), 30)
-    after = as.numeric(strsplit(grep("^AFTER", output, value = TRUE), " ")[[1]][2])
-    expect_equal(after, dnorm(1, 1, sqrt(2), log = TRUE), tolerance = 0.05)
+    # on a failure, show what the child process printed (its RESULT line holds
+    # 'finished' or an error message in place of 'interrupted'), since a
+    # failure in a full run has not reproduced on its own (C1310)
+    child_output = paste(c("child process output:", output), collapse = "\n")
+    result_line = grep("^RESULT", output, value = TRUE)
+    result = if (length(result_line) > 0) strsplit(result_line[1], " ")[[1]] else c("RESULT", "none", NA)
+    expect_true(result[2] %in% c("interrupted", "reached"), label = call_text, info = child_output)
+    expect_lt(as.numeric(result[length(result)]), 30, label = call_text)
+    after_line = grep("^AFTER", output, value = TRUE)
+    after = if (length(after_line) > 0) as.numeric(strsplit(after_line[1], " ")[[1]][2]) else NA
+    expect_equal(after, dnorm(1, 1, sqrt(2), log = TRUE), tolerance = 0.05, info = child_output)
   }
 })

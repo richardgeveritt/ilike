@@ -36,6 +36,9 @@
 #include "standard_mcmc_output.h"
 #include "custom_distribution_proposal_kernel.h"
 #include "vector_factors.h"
+#include "fitted_surrogate_estimator.h"
+#include "multifidelity_likelihood_estimator.h"
+#include "annealed_likelihood_estimator_output.h"
 #include "vector_index.h"
 #include "latent_candidates.h"
 #include "particle_filter.h"
@@ -1781,7 +1784,9 @@ bool SMCMCMCMove::can_simulate_flat() const
   // give summaries, and the particles are simulated (not given)
   // ((L1) not when a latent field is to be started from its simulator: that
   // is done on the whole particles of the first generation)
+  // ((DA4) not with initial_points: the first generation is A points copied)
   return !this->proposed_particles_inputted && (this->particle_simulator != NULL) && this->field_starts.empty() &&
+    (this->initial_points == 0) &&
     (this->number_of_particles > 0) && this->can_move_flat() &&
     this->factors->supports_flat_generations(this->index.get());
 }
@@ -1796,6 +1801,9 @@ bool SMCMCMCMove::can_move_flat() const
   // reinitialisable (the cancelled ones).
   // (CS2b-2: a conditional run keeps rich generations, for its particle 0)
   if (this->force_rich_generations || this->move_only_after_resampling || !this->reference.empty())
+    return false;
+  // (DA2) surrogates are not restored from a flat point's summaries
+  if ((this->mcmc != NULL) && (this->mcmc->get_surrogate_index() != NULL))
     return false;
   return this->flat_move_conditions();
 }
@@ -2559,6 +2567,258 @@ void SMCMCMCMove::adapt_moves(SMCOutput* current_state)
   this->mcmc->smc_adapt(&stand_in);
 }
 
+std::string SMCMCMCMove::surrogate_obstacle() const
+{
+  if (!this->transformations.empty())
+    return "transformations or jumps between models change the particles between steps";
+  if (!this->subspaces.empty() || !this->prior_points_subspaces.empty())
+    return "subspaces are estimated from each step's particles";
+  if (this->held_update)
+    return "parameters are updated from each step's particles (saem or pgd)";
+  if (this->coupled_pairs)
+    return "it runs coupled pairs of chains";
+  if (!this->reference.empty())
+    return "it is a conditional run";
+  if ((this->waste_free_chains > 0) && (this->mcmc != NULL) && this->mcmc->refreshes_screens())
+    return "waste-free chains are used with refresh = TRUE (their moves do not refresh the surrogates)";
+  return "";
+}
+
+void SMCMCMCMove::evaluate_surrogates(Particles &generation)
+{
+  const std::string obstacle = this->surrogate_obstacle();
+  if (!obstacle.empty())
+    Rcpp::stop("surrogate factors (screen = […]) in SMC with MCMC moves: not available when " + obstacle + ".");
+  if (generation.is_flat())
+    this->make_generation_whole(generation);
+  const Index* surrogates = this->mcmc->get_surrogate_index();
+  for (size_t i = 0; i < generation.size(); ++i)
+  {
+    Particle &particle = generation[i]->back();
+    // through the factors: the particle's target value is left as it is
+    if (particle.factor_variables != NULL)
+      particle.factor_variables->evaluate_likelihoods(surrogates);
+  }
+}
+
+void SMCMCMCMove::update_multifidelity_between_steps()
+{
+  const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+  if (vector_factors == NULL)
+    return;
+  for (size_t f = 0; f < vector_factors->number_of_likelihood_estimators(); ++f)
+  {
+    LikelihoodEstimator* estimator = vector_factors->get_likelihood_estimator(f);
+    if (const AnnealedLikelihoodEstimator* annealed = dynamic_cast<const AnnealedLikelihoodEstimator*>(estimator))
+      estimator = annealed->get_annealed_estimator();
+    if (MultifidelityLikelihoodEstimator* mf = dynamic_cast<MultifidelityLikelihoodEstimator*>(estimator))
+      mf->update_between_steps();
+  }
+}
+
+void SMCMCMCMove::refit_fitted_surrogates(Particles &generation)
+{
+  const Index* surrogates = (this->mcmc != NULL) ? this->mcmc->get_surrogate_index() : NULL;
+  if ((surrogates == NULL) || (generation.size() == 0))
+    return;
+  const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+  if (vector_factors == NULL)
+    return;
+  for (auto f = surrogates->begin(); f != surrogates->end(); ++f)
+  {
+    LikelihoodEstimator* estimator = vector_factors->get_likelihood_estimator(*f);
+    if (const AnnealedLikelihoodEstimator* annealed = dynamic_cast<const AnnealedLikelihoodEstimator*>(estimator))
+      estimator = annealed->get_annealed_estimator();
+    FittedSurrogateEstimator* fitted = dynamic_cast<FittedSurrogateEstimator*>(estimator);
+    if (fitted == NULL)
+      continue;
+    if (generation.is_flat())
+      this->make_generation_whole(generation);
+    // the variables at each particle against its (unannealed) value of lik
+    const size_t target = fitted->get_target_factor();
+    std::vector<arma::colvec> rows;
+    std::vector<double> values;
+    for (size_t i = 0; i < generation.size(); ++i)
+    {
+      Particle &particle = generation[i]->back();
+      const VectorFactorVariables* variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
+      if (variables == NULL)
+        continue;
+      const LikelihoodEstimatorOutput* output = variables->get_output(target);
+      if (output == NULL)
+        continue;
+      if (const AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<const AnnealedLikelihoodEstimatorOutput*>(output))
+        output = annealed->get_annealed_output();
+      if ((output == NULL) || !std::isfinite(output->log_likelihood))
+        continue;
+      rows.push_back(fitted->features(particle.parameters));
+      values.push_back(output->log_likelihood);
+    }
+    if (rows.empty())
+      continue;
+    arma::mat feature_rows(rows.size(), rows[0].n_elem);
+    for (size_t r = 0; r < rows.size(); ++r)
+      feature_rows.row(r) = rows[r].t();
+    if (!fitted->refit(feature_rows, arma::colvec(values)))
+      continue;
+    // every particle's value of the surrogate at the new fit
+    VectorIndex one(std::vector<size_t>(1, *f));
+    for (size_t i = 0; i < generation.size(); ++i)
+    {
+      Particle &particle = generation[i]->back();
+      if (particle.factor_variables != NULL)
+        particle.factor_variables->evaluate_likelihoods(&one);
+    }
+  }
+}
+
+void SMCMCMCMove::update_annealed_surrogates(Particles &generation)
+{
+  const Index* surrogates = (this->mcmc != NULL) ? this->mcmc->get_surrogate_index() : NULL;
+  if (surrogates == NULL)
+    return;
+  const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+  if (vector_factors == NULL)
+    return;
+  // only the annealed ones: another surrogate's value does not change along
+  // the sequence, and evaluating an estimate's output again (a filter's)
+  // would not give its value again
+  std::vector<size_t> annealed;
+  for (auto f = surrogates->begin(); f != surrogates->end(); ++f)
+    if (dynamic_cast<const AnnealedLikelihoodEstimator*>(vector_factors->get_likelihood_estimator(*f)) != NULL)
+      annealed.push_back(*f);
+  if (annealed.empty())
+    return;
+  if (generation.is_flat())
+    this->make_generation_whole(generation);
+  VectorIndex annealed_index(annealed);
+  for (size_t i = 0; i < generation.size(); ++i)
+  {
+    Particle &particle = generation[i]->back();
+    if (particle.factor_variables != NULL)
+      particle.factor_variables->evaluate_smcadaptive_part_given_smcfixed_likelihoods(&annealed_index);
+  }
+}
+
+void SMCMCMCMove::prepare_screen_tolerance()
+{
+  const MCMC::ScreenPass* pass = (this->mcmc != NULL) ? this->mcmc->get_screen_pass() : NULL;
+  if (pass == NULL)
+    return;
+  // a placeholder until the first pilot (the first generation's surrogate
+  // values are reset at the chosen tolerance by restore_from_summary)
+  if (this->sequencer.schedule_parameters.find_vector(pass->variable) == NULL)
+    this->sequencer.schedule_parameters[pass->variable] = 1.0;
+}
+
+void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
+{
+  const MCMC::ScreenPass* pass = (this->mcmc != NULL) ? this->mcmc->get_screen_pass() : NULL;
+  if (pass == NULL)
+    return;
+  const Index* first = this->mcmc->first_stage_factors();
+  if ((first == NULL) || (generation.size() == 0))
+    return;
+  if (generation.is_flat())
+    this->make_generation_whole(generation);
+  const size_t n = generation.size();
+  // trial proposals (discarded), and each point's first-stage summary
+  std::vector<Particle> trials(n);
+  std::vector<double> log_terms(n, 0.0);
+  std::vector<bool> made(n, false);
+  int m = -1;
+  for (size_t i = 0; i < n; ++i)
+  {
+    Particle &current = generation[i]->back();
+    if (current.factor_variables == NULL)
+      continue;
+    // (the factors that cancel in the weights, the priors when they are the
+    // importance proposal, are evaluated only on a move's copy of the
+    // particle, just before its run: here first, or the first step's ratios
+    // read them unevaluated; through the factors, the target value is left)
+    if (this->cancelled_index != NULL)
+      current.factor_variables->evaluate_likelihoods(this->cancelled_index.get());
+    made[i] = this->mcmc->screen_trial(*this->rng, current, trials[i], log_terms[i]);
+    if (!made[i])
+      Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …): this move cannot make the pilot's trial proposals.");
+    if (m < 0)
+      m = current.factor_variables->adaptive_summary_size(first);
+  }
+  if (m < 0)
+    Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …): the first stage's factors cannot be evaluated again at another "
+               "tolerance from what they stored (use an ABC sbi(…) surrogate).");
+  arma::mat current_summaries(std::max(m, 1), n, arma::fill::zeros), trial_summaries(std::max(m, 1), n, arma::fill::zeros);
+  for (size_t i = 0; i < n; ++i)
+  {
+    if (!made[i])
+      continue;
+    generation[i]->back().factor_variables->adaptive_summary(first, current_summaries.colptr(i));
+    trials[i].factor_variables->adaptive_summary(first, trial_summaries.colptr(i));
+  }
+  // the expected number passing the first stage at tolerance eps
+  Parameters at = this->sequencer.schedule_parameters.deep_copy();
+  auto passing = [&](double eps) {
+    at[pass->variable] = eps;
+    double count = 0.0;
+    for (size_t i = 0; i < n; ++i)
+    {
+      if (!made[i])
+        continue;
+      const double now = generation[i]->back().factor_variables->smcadaptive_from_summary(first, current_summaries.colptr(i), at);
+      const double then = trials[i].factor_variables->smcadaptive_from_summary(first, trial_summaries.colptr(i), at);
+      if (then == -arma::datum::inf)
+        continue;
+      const double log_alpha = log_terms[i] + then - now;
+      if (std::isnan(log_alpha))
+        continue;
+      count += (log_alpha >= 0.0) ? 1.0 : std::exp(log_alpha);
+    }
+    return count;
+  };
+  const double A = double(pass->passing);
+  double high = 1.0;
+  while ((passing(high) < A) && (high < 1e12))
+    high = 2.0 * high;
+  double low = 0.0;
+  for (size_t k = 0; k < 60; ++k)
+  {
+    const double mid = 0.5 * (low + high);
+    if (passing(mid) < A)
+      low = mid;
+    else
+      high = mid;
+  }
+  // the chosen tolerance, in place (the particles share the matrix), and the
+  // particles' first-stage values at it
+  this->sequencer.schedule_parameters[pass->variable] = high;
+  for (size_t i = 0; i < n; ++i)
+    if (made[i])
+    {
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(generation[i]->back().factor_variables.get());
+      if (variables == NULL)
+        Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …): not available with this model's factors.");
+      variables->set_values_from_summary(first, current_summaries.colptr(i), this->sequencer.schedule_parameters);
+    }
+  // (reuse = TRUE, Everitt & Rowińska) each trial is the particle's first
+  // move: its first stage's values at the chosen tolerance, then decided
+  // through the stages (the move's iterations follow as usual)
+  if (pass->reuse)
+  {
+    for (size_t i = 0; i < n; ++i)
+    {
+      if (!made[i])
+        continue;
+      VectorFactorVariables* trial_variables = dynamic_cast<VectorFactorVariables*>(trials[i].factor_variables.get());
+      if (trial_variables == NULL)
+        Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): not available with this model's factors.");
+      trial_variables->set_values_from_summary(first, trial_summaries.colptr(i), this->sequencer.schedule_parameters);
+      if (!this->mcmc->move_from_trial(*this->rng, generation[i]->back(), trials[i]))
+        Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): available for metropolis, metropolis_hastings "
+                   "and independent_mh moves (not exchange).");
+    }
+  }
+}
+
 std::string SMCMCMCMove::adaptation_obstacle() const
 {
   if (this->waste_free_chains > 0)
@@ -2597,6 +2857,7 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
 {
   if (current_state->number_of_smc_iterations()==0)
   {
+    this->prepare_screen_tolerance(); // (DA4)
     if (this->estimator_record)
       this->estimator_record->reset();
     if (this->schedule_history)
@@ -2636,6 +2897,9 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     // reprojection: an exact draw from the first target in the first basis)
     this->apply_transformations(current_state, true);
     this->record_subspaces(current_state->back());
+    // (DA2) the screens' surrogates at the first generation's points
+    if ((this->mcmc != NULL) && (this->mcmc->get_surrogate_index() != NULL))
+      this->evaluate_surrogates(current_state->back());
   }
   else
   {
@@ -2678,6 +2942,10 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     
     // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
     Particles* current_particles = &current_state->back();
+    this->refit_fitted_surrogates(*current_particles); // (DA5)
+    this->update_multifidelity_between_steps(); // (DA4)
+    this->update_annealed_surrogates(*current_particles); // (DA2)
+    this->choose_screen_tolerance(*current_particles); // (DA4)
     Particles* next_particles = current_state->add_particles(current_particles);
     
     // (dev/plan.md 3.21 (c5)) the chains' iterations need not be stored when
@@ -2972,6 +3240,7 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
 {
   if (current_state->number_of_smc_iterations()==0)
   {
+    this->prepare_screen_tolerance(); // (DA4)
     // Simulate from the proposal.
     this->simulate_proposal(current_state, conditioned_on_parameters);
     // (CS2b-2) a conditional run: particle 0 the reference's first point
@@ -2998,6 +3267,10 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     
     // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
     Particles* current_particles = &current_state->back();
+    this->refit_fitted_surrogates(*current_particles); // (DA5)
+    this->update_multifidelity_between_steps(); // (DA4)
+    this->update_annealed_surrogates(*current_particles); // (DA2)
+    this->choose_screen_tolerance(*current_particles); // (DA4)
     Particles* next_particles = current_state->add_particles(current_particles);
     this->mcmc->set_store_iterations(this->chains_only || this->outputs_written); // (c5: stored only when written)
     this->mcmc->set_store_final_only(this->final_states_only()); // (WP)
@@ -3184,6 +3457,7 @@ void SMCMCMCMove::subsample_simulate_smc(SMCOutput* current_state)
 {
   if (current_state->number_of_smc_iterations()==0)
   {
+    this->prepare_screen_tolerance(); // (DA4)
     // Simulate from the proposal.
     this->simulate_proposal(current_state);
   }
@@ -3198,6 +3472,10 @@ void SMCMCMCMove::subsample_simulate_smc(SMCOutput* current_state)
     
     // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
     Particles* current_particles = &current_state->back();
+    this->refit_fitted_surrogates(*current_particles); // (DA5)
+    this->update_multifidelity_between_steps(); // (DA4)
+    this->update_annealed_surrogates(*current_particles); // (DA2)
+    this->choose_screen_tolerance(*current_particles); // (DA4)
     Particles* next_particles = current_state->add_particles(current_particles);
     this->the_worker->subsample_move(next_particles,
                                      current_particles);
@@ -3213,6 +3491,7 @@ void SMCMCMCMove::subsample_simulate_smc(SMCOutput* current_state,
 {
   if (current_state->number_of_smc_iterations()==0)
   {
+    this->prepare_screen_tolerance(); // (DA4)
     // Simulate from the proposal.
     this->simulate_proposal(current_state, conditioned_on_parameters);
   }
@@ -3227,6 +3506,10 @@ void SMCMCMCMove::subsample_simulate_smc(SMCOutput* current_state,
     
     // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
     Particles* current_particles = &current_state->back();
+    this->refit_fitted_surrogates(*current_particles); // (DA5)
+    this->update_multifidelity_between_steps(); // (DA4)
+    this->update_annealed_surrogates(*current_particles); // (DA2)
+    this->choose_screen_tolerance(*current_particles); // (DA4)
     Particles* next_particles = current_state->add_particles(current_particles);
     this->the_worker->subsample_move(next_particles,
                                      current_particles);

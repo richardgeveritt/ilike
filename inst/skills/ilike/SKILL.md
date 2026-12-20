@@ -48,9 +48,18 @@ compile and see.
    check `load_smc_output()`'s column `ParetoK` (the Pareto k-hat of each
    target's weights): above 0.7 the weights are unreliable even when `ISESS`
    looks fine. `resampling = khat(0.7)` resamples when it gets too high;
-   `target = khat(c)` reads the accumulated weights, so use it only with
-   resampling at every step (`resampling = ess(1)`), and otherwise keep
-   `target = cess(…)`. In SMC with MCMC moves each row is a particle (its
+   `target = khat(0.5)` chooses steps by the k-hat of each step's weights
+   (it sees only the tail: with a bounded likelihood `cess(…)` is safer, or
+   `all_of(khat(0.5), cess(0.9))`, a step both accept; `all_of` also
+   combines resampling rules, resampling when any asks).
+   `smoothing = pareto` (a section setting for IS, SMC and particle filters,
+   or `is(…, smoothing = pareto)` inside a model; off by default) Pareto
+   smooths the weights: lower variance, but a biased evidence, so not for
+   pseudo-marginal MCMC or SMC². `pareto(when = resampling)` or
+   `pareto(when = not_resampling)` smooths only at the steps that resample,
+   or only at those that do not; `pareto(use = adaptation)` smooths only
+   the weights the moves' adaptation, or adaptive IS's proposal fits, read (the
+   estimates stay exact); it rarely helps. Not with `is(…, by = element)`. In SMC with MCMC moves each row is a particle (its
    move's final state) with its `LogWeight`, and a target's weights sum to 1;
    with `waste_free_chains` every state of a chain is a particle.
 
@@ -62,11 +71,18 @@ compile and see.
   package version the file was written for.
 - Loop a likelihood over its data's size, `for (i in 1:length(y)) y[i] ~ …`, not over a number or a
   constant: that size is read at run time (needed by `tune_rate(score = "log")` and continuing a run
-  with new data); a loop that reads a parameter by its index (`theta[i]`) keeps the size fixed.
+  with new data); a loop that reads a parameter by its index (`theta[i]`) keeps the size fixed, and so
+  does a loop to a number that reads the data to their end (other data must then have the same size).
 - New observations after an SMC over the data (`sequence = data(fraction, …, order = given)`):
   `continue_SMC("old_results", data = list(y = new_rows), recipe, results_name = "new")` continues
   from the stored final generation (returns log p(new | old); `attr(, "log_evidence")` the total);
-  exact factors and prequential scoring rules (their old terms are kept); no other sbi or filters yet.
+  exact factors, prequential scoring rules (their old terms are kept) and SMC^2 filters (`pf`, `kf`,
+  `enkf`, `forward` taken in by the data sequence: each row one more observation, `last_index`
+  raised for you; no `order = given` needed; not `path = x`; an HMM written as statements only
+  with loops to `length(y)`); sbi factors (sl, scoring rules, ABC kernels) only if their estimator
+  has `store_output = TRUE` in the run continued (its final simulations are written and put back),
+  and a kernel score or mmd needs `bandwidth = ...`. `ssm(..., last_index = length(y) - 1, ...)` reads
+  the number of times from the data at run time.
 - Distributions are named as in R without the `d`/`r` prefix and use R's
   parameterisation: `norm(mean, sd)` takes a **standard deviation** (not a
   precision as in BUGS), `gamma(shape, rate)`, `mvnorm(mean, covariance)`.
@@ -96,7 +112,8 @@ compile and see.
   many, with gradients (generated from model statements): `nuts([a, b], step = 0.1,
   adapt = dual_averaging(until = iterations(1000), mass = diagonal))`, or MALA with
   `adapt = precondition(…)` (`lang_nuts.ilike`); hierarchical: write it non-centred
-  or integrate the lower level out, or give `nuts`/`hmc`/`langevin` `metric = hierarchical(upper = [v],
+  or integrate the lower level out (independent random effects with a continuous distribution: `integrate u with is(points = 64,
+  by = element, random_numbers = rqmc)`, quasi-random points, far less variable; `lang_random_effects_rqmc.ilike`), or give `nuts`/`hmc`/`langevin` `metric = hierarchical(upper = [v],
   lower = [x], features = [1, v])` with `adapt = score_fit()` (langevin: Riemannian MALA, or SGLD under unadjusted);
   a probability vector with gradients: `theta[k] ~ gamma(alpha[k], 1)`, `p = theta / sum(theta)`, and
   `langevin(theta, 1, s, metric = expanded_mean)` (SGRLD under unadjusted with subsample); several modes or the evidence: `SMC()`
@@ -107,6 +124,8 @@ compile and see.
   `weighting = marginal`, as `SMC_marginal`;
   `lang_smc_backward.ilike`), e.g. `SMC_with_MCMC` with
   `sequence = annealing(power, [0, 1])`, `target = cess(0.9)`, `smc_adapt = gaussian(2.38)`
+  (from one likelihood to another, e.g. correcting an `enkf` likelihood to a `pf` one: `annealing(power, [0, …, 1],
+  factors = [f], from = [e])`, the `from` factors raised to 1 - power)
   (or, for a spiked likelihood where annealing fails, nested sampling: `sequence = nested_sampling(l)`,
   `target = ess(0.37)`, `termination = remaining(1e-4)`, random-walk moves; `nested_sampling_weights()` gives
   the weighted posterior sample, `lang_nested_sampling.ilike`; `estimator = path` picks path sampling, the
@@ -163,7 +182,12 @@ compile and see.
   `forward_backward(recipe, parameters = list(…))` gives the exact filtering/smoothing probabilities (T x K), the
   Viterbi path and the log-likelihood (`pairwise = TRUE` for p(x_t, x_{t+1} | y)); `forward_backward(recipe,
   results_directory = …, burn_in = …)` averages the smoothing over an MCMC run's points (no drawn paths needed);
-  with Gaussian measurements, faster
+  with Gaussian measurements (or other data through a latent Gaussian observation: in the inner file
+  `factor obs = linear_gaussian(data = w, state = x, …)` with w not data and `z ~ pois(exp(w))`, then
+  `enkf(inner, ensemble_members, shifter = stochastic, latent_draws = 100, sweeps = 5)`, the draws quasi-random by default,
+  `correlated = crank_nicolson(sd = 0.1)` available; enkf only), faster
+  (latent paths from it: `enkf(…, path = x [, lag = L])` with `move m = sample_path(x)`, the ensemble Kalman smoother,
+  x given an initial value with one row per time; from R `EnKF(…, smoother = TRUE)`, attribute `smoothed`)
   but approximate: ensemble MCMC, `enkf(inner, ensemble_members = 20, shifter = "stochastic",
   estimator = "unbiased_gaussian", correlated = crank_nicolson(sd = 0.2))` (`lang_algorithmic_enkf.ilike`;
   unbiased_gaussian needs more members than the measurement's size plus 3; with the default estimator,
@@ -236,12 +260,29 @@ compile and see.
   uninformative (exactly 1): use more particles. Compare results with `as.numeric()`.
 - Delayed acceptance: `surrogate s = …` in the model section (anything a `factor` could be: `cpp::f`,
   `pf(inner, particles = 50)`, `kf(approx)`, `sbi(…)`) is a cheap approximation that is NOT part of the
-  target; `move m = metropolis(q, screen = [s])` (also `metropolis_hastings`, `independent_mh`) accepts
+  target; `move m = metropolis(q, screen = [s])` (also `metropolis_hastings`, `independent_mh`, `exchange`) accepts
   first on prior × s, and only then evaluates the move's own factors, correcting for s. Exact posterior
   whatever s is. Never list a surrogate in `factors = […]`. `screen = [[s1], [s2]]` gives several stages;
-  `screen_prior = false` keeps the priors out of the first. `MCMC()` only (not SMC or IS yet), not with
+  `screen_prior = false` keeps the priors out of the first. In `exchange` the auxiliary simulation runs only
+  for proposals that pass the screens. `gradient = [theta, s]` (with `screen`) takes a gradient proposal's
+  drift from those factors (list the priors; s needs `density(log = cpp::f, gradient = cpp::g)`).
+  `MCMC()` and `SMC_with_MCMC()` (surrogates are never weighted; `surrogate s = … for lik` anneals s with
+  lik, otherwise it is not annealed; not IS or other SMC), not with
   unadjusted moves or element loops in the same algorithm; `load_mcmc_diagnostics()` gives
   `stages_passed` (`lang_delayed_acceptance.ilike`).
+  A cheap simulation continued: `factor lik = sbi(…, seeds = first)` gives lik the random numbers of the
+  surrogate `first` (both ABC sbi factors, same number of points); the full simulator must draw the cheap
+  part with the same calls, in the same order, then continue.
+  Delayed-acceptance ABC-SMC: in SMC_with_MCMC, `smc_adapt = [gaussian(2.38), pass(eps1, A)]` on the
+  screened move chooses the screen's ABC tolerance eps1 before each step so that A particles pass stage 1
+  (eps1 is the surrogate's tolerance_variable; its tolerance is a placeholder). `target = unique(U)` keeps U distinct particles
+  at each resampling; `initial_points = A` (expensive models only) starts SMC from A points copied N/A times.
+  Multifidelity ABC: `factor mf = multifidelity(low = sbi(…), high = sbi(…), continuation = [eta1, eta2])`
+  runs the expensive sbi only with probability eta; unbiased; signed when eta1 < 1 (IS gives a Sign column).
+  `surrogate s = fitted(lik, variables = [theta])`: a quadratic refit from the population (SMC) or along the
+  chain (MCMC; only during burn_in if set). `refresh` redraws a screen's surrogates at the current point each
+  iteration; in MCMC() it is ON by default for estimated surrogates (an estimate that can be 0 otherwise biases
+  the chain); do not set refresh = false with an ABC/sbi surrogate. Off by default in SMC (not needed).
 - Unbiased MCMC (pairs of coupled chains with a lag, unbiased estimates whatever the start): an
   algorithm section with `estimator = unbiased(burn_in = k, length = l, lag = L)` and `pairs = n`,
   and NO `termination`, run with `unbiased_MCMC()` (`MCMC()` refuses it). Moves: `metropolis`,
@@ -294,7 +335,7 @@ compile and see.
   smaller is better); a power posterior: `factor lik = density(log = cpp::ll, rate = 0.5)`.
   `rate` multiplies the loss summed over the observations. Not on priors. A `~` likelihood takes
   it on a line naming its data variable: `for (i in 1:n) y[i] ~ norm(mu, 1)` with `rate y = 0.5`
-  (a power posterior; then no `gibbs` on what it reads, no conjugate integration, no ABC/whittle). Scoring-rule posteriors for a simulator: `factor s = sbi(energy_score(200),
+  (a power posterior; `gibbs` works on what it reads; no conjugate integration, no ABC/whittle). Scoring-rule posteriors for a simulator: `factor s = sbi(energy_score(200),
   simulate = cpp::sim, data = y, rate = 1)` (or `kernel_score(number_of_points, bandwidth)`,
   `mmd(number_of_points, bandwidth, statistic = u | v)`; bandwidth defaults to the median distance between
   observations); unlike `sl`/ABC, each simulation is ONE observation (a row of the data), and
@@ -304,7 +345,26 @@ compile and see.
   `sbi(energy_score(200), generator = cpp::h, noise = cpp::draw_u, data = y)` with
   `template <class T> std::vector<T> h(const ParametersT<T> &parameters, const arma::colvec &u)`
   (one observation) and `arma::colvec draw_u(RandomNumberGenerator &rng)` (`lang_energy_score_gradient.ilike`);
+  or give the Jacobian, `gradient = cpp::J` with `arma::mat J(const std::string &variable, const Parameters
+  &parameters, const arma::colvec &u)` (dx/dvariable: one row per observation element), h then plain C++, or
+  both in R/Python/Julia: `generator = r::h(parameters, u), noise = normal(d), gradient = r::J(variable, parameters, u)`;
+  a generator also stands in for `simulate` in sl and the ABC likelihoods, takes `summaries = s`, and with
+  `data = [y, z]` returns the variables by name (C++ std::map<std::string, std::vector<T>>, R named list,
+  Python dict); gradients for scoring rules, sl, and ABC with a Gaussian kernel (gaussian_abc, or
+  wasserstein_abc / mmd_abc with kernel = gaussian; not uniform kernels), through summaries when the summary function
+  is a template `template <class T> std::vector<T> s(const std::vector<T> &x)` or `summaries_gradient = J_s`
+  (`arma::mat J_s(const Data &data)`, or r::/py::) is given;
+  `noise = normal(d)` lets ilike draw u (d standard normals), also for `sl(M)`, and then `random_numbers = rqmc`
+  makes the estimate less variable (quasi-random noise; not with parallel = true);
   otherwise `gradient = zeroth_order(mu = 0.1, directions = coordinates)` on the move.
+  Covariates (regression): `sbi(energy_score(20), simulate = cpp::f, data = y, covariates = x)` with
+  `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)` drawing a WHOLE data
+  set at the observed x; a scoring rule then scores row i's simulations against y_i (energy_score or
+  kernel_score; mmd refused). Generator form: `h(parameters, u, data)`, `noise = normal(d)` is d normals PER
+  ROW, Jacobian `J(variable, parameters, u, data)` (`lang_energy_score_covariates.ilike`). sl/ABC compare the
+  simulated responses or summaries `Data s(const Data &data)` reading x and y; wasserstein_abc/mmd_abc compare
+  (x, y) rows. With covariates for now: C++ functions only, gradients only for scoring rules, no rqmc,
+  debias, pro or continue_SMC.
   The exact scoring-rule posterior (not its approximation for this number of simulations):
   `sbi(…, debias = block_poisson(blocks = 20, mean = 1, pilots = 1, correlated = true))`, an
   unbiased, possibly negative estimate of exp(-w * loss); MCMC records each iteration's `Sign`, so
@@ -318,12 +378,15 @@ compile and see.
   prior (nothing in a parameters section): a scalar `mu ~ norm(0, 3)` becomes `copies` elements; a
   vector (`for (k in 1:K) b[k] ~ norm(0, 2)` or `b ~ mvnorm(m, S)`) a matrix with one row per copy
   (initial values: a copies x K matrix); priors of copied parameters in loops of their own; the
-  likelihood may read nodes of them (`m[i] <- b[1] + b[2] * x[i]`), their priors may not; no matrix
-  parameters; pool the copies for the PrO sample; gradient moves work (log score; a scoring rule
+  likelihood and their priors may read nodes of them (`m[i] <- b[1] + b[2] * x[i]`; `s <- 1 / sqrt(t)`
+  then `mu ~ norm(0, s)`: scalar or by-element nodes, in loops apart from the priors); a matrix
+  `A` (by elements `A[i, j] ~ …`, by rows `A[i, ] ~ mvnorm(…)`, or whole by wishart, invwishart, lkj)
+  becomes parameters `A_1 … A_m`, one per copy (moves and initial values name those, not `A`); pool the copies for the PrO sample; gradient moves work (log score; a scoring rule
   needs `generator = …, noise = …`); SMC over the data works (`sequence = data(fraction, …)`, as for
   any scoring rule, whose observations it takes in in random or given order);
   choose its rate with `tune_rate(…, score = "factor")` on a pro scoring rule (an SMC section annealing
-  `factors = [f]`); `score = "log"` is refused for likelihoods written as statements; rate defaults to copies (Bayes scale when copies agree; paper's lambda_n is rate = copies * lambda_n / n);
+  `factors = [f]`); `score = "log"` needs statement likelihoods looping over `length(y)`; cross-validation:
+  `tune_rate(recipe, f, rates, algorithm = "rates", folds = 5, data = list(y = y))` (time series: `split = "forward"` or `"contiguous"`, with lagged values as data columns); rate defaults to copies (Bayes scale when copies agree; paper's lambda_n is rate = copies * lambda_n / n);
   `calibrate_rate(recipe, "f", method = "reference" | "unit_information" | "information")` on a pro factor
   returns copies * the Gibbs rate (`gibbs_rate`); not coverage
   (`lang_pro.ilike`, `lang_pro_regression.ilike`).

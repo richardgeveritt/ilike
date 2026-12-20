@@ -19,6 +19,12 @@ class EnsembleKalmanOutput;
 // target = khat(c) chooses the next target where k-hat is c. The threshold is
 // a shape, not a number of particles, so it is not scaled when the number of
 // particles changes.
+// In the target role (conditional, set by the builtin from its role) it reads
+// what the CESS reads: the step's incremental weights, each particle counted
+// by its normalised weight before the step (weighted_pareto_k_hat), so the
+// schedule does not depend on whether the last step resampled. In the
+// resampling role, and for an ensemble (which keeps only its accumulated
+// weights), it reads the accumulated weights, as the ESS does.
 class KhatSMCCriterion : public SMCCriterion
 {
   
@@ -26,7 +32,7 @@ public:
   
   KhatSMCCriterion();
   
-  KhatSMCCriterion(double desired_criterion_in);
+  KhatSMCCriterion(double desired_criterion_in, bool conditional_in = false);
   
   virtual ~KhatSMCCriterion();
   
@@ -51,6 +57,9 @@ public:
 protected:
   
   void make_copy(const KhatSMCCriterion &another);
+
+  // true in the target role: the incremental weights, weighted as the CESS
+  bool conditional;
   
 };
 }

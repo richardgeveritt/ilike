@@ -161,6 +161,14 @@ do_pareto_k_hat <- function(log_weights) {
     .Call(`_ilike_do_pareto_k_hat`, log_weights)
 }
 
+do_pareto_smooth_log_weights <- function(log_weights) {
+    .Call(`_ilike_do_pareto_smooth_log_weights`, log_weights)
+}
+
+do_weighted_pareto_k_hat <- function(log_values, log_particle_weights) {
+    .Call(`_ilike_do_weighted_pareto_k_hat`, log_values, log_particle_weights)
+}
+
 path_tree_check <- function(nodes, root, V, neighbours, queries) {
     .Call(`_ilike_path_tree_check`, nodes, root, V, neighbours, queries)
 }

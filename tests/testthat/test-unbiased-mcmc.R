@@ -206,8 +206,9 @@ test_that("coupled conditional particle filters meet; other resampling schemes a
                                       paste(tau$MeetingTime, collapse = ", ")))
     }
   }
+  # (refused at the start of every pair, before any move: a pair can meet without a coupled step)
   expect_error(suppressMessages(ilike::unbiased_MCMC(um_ssm("conditional_smc(x, particles = 10)"), pairs = 2, burn_in = 0, length = 1,
-                                                     initial_values = um_ssm_start)), "multinomial")
+                                                     seed = 6, initial_values = um_ssm_start)), "multinomial")
 })
 
 test_that("the convergence bounds are those of the meeting times and of the chains' distances", {

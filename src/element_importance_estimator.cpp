@@ -4,6 +4,7 @@
 #include "factors.h"
 #include "particle.h"
 #include "vector_index.h"
+#include "rqmc_transform.h"
 
 namespace ilike
 {
@@ -61,6 +62,8 @@ void ElementImportanceEstimator::make_copy(const ElementImportanceEstimator &ano
   this->blocks = another.blocks;
   this->correlated = another.correlated;
   this->simulate = another.simulate;
+  this->random_numbers = another.random_numbers;
+  this->transform = another.transform;
 }
 
 LikelihoodEstimatorOutput* ElementImportanceEstimator::initialise()
@@ -100,7 +103,20 @@ double ElementImportanceEstimator::log_estimate(const Parameters &parameters, co
   const size_t K = seeds.size(), N = this->points;
   std::vector<arma::mat> candidates(N);
   size_t T = 0;
-  for (size_t k = 0; k < K; ++k)
+  // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc: element t of
+  // point n from coordinate t of Sobol' point n (E4's arrangement: each
+  // element's average over the points is a one-dimensional quasi-Monte Carlo
+  // estimate); a new randomisation from the first block's seed
+  if (this->random_numbers != 0)
+  {
+    candidates = rqmc_transformed_points(this->transform, *this->rng, given, this->variable, N, seeds[0], this->random_numbers,
+                                         who.substr(0, who.size() - 1) + ", random_numbers = rqmc)");
+    T = candidates[0].n_elem;
+    for (size_t n = 1; n < N; ++n)
+      if (candidates[n].n_elem != T)
+        Rcpp::stop(who + ": the draws of " + this->variable + " from its distribution differ in size.");
+  }
+  for (size_t k = 0; (k < K) && (this->random_numbers == 0); ++k)
   {
     RandomNumberGenerator block(*this->rng);
     block.seed(seeds[k]);

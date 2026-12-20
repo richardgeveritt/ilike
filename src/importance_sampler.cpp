@@ -1,12 +1,16 @@
 #include "annealed_likelihood_estimator_output.h"
 #include "annealed_likelihood_estimator.h"
 #include "importance_sampler.h"
+#include "abc_likelihood_estimator.h"
+#include "pareto_smoothing.h"
 #include "nan_weights.h"
 #include "vector_factor_variables.h"
 #include "smc_worker.h"
 #include "sequential_smc_worker.h"
 #include "smc_output.h"
 #include "utils.h"
+#include "filesystem.h"
+#include "ilike_hdf5_utils.h"
 #include "exact_likelihood_estimator.h"
 #include "parameter_particle_simulator.h"
 #include "move_output.h"
@@ -21,6 +25,7 @@
 #include "progress_reporter.h"
 #include <mutex>
 #include "particle_simulator.h"
+#include "rqmc_transform.h"
 #include <memory>
 
 namespace ilike
@@ -534,10 +539,168 @@ namespace ilike
     this->follows_caller_target = another.follows_caller_target;
     this->points_variable = another.points_variable;
     this->points_target = another.points_target;
+    this->random_numbers = another.random_numbers;
+    this->rqmc_transform = another.rqmc_transform;
     if (another.index != NULL)
       this->index.reset(another.index->duplicate());
     else
       this->index.reset();
+    // (GB-16)
+    this->abc_records = another.abc_records;
+    this->abc_store_simulations = another.abc_store_simulations;
+    this->abc_generator_jacobian = another.abc_generator_jacobian; // (GB-19 S2)
+    this->abc_summary_jacobian = another.abc_summary_jacobian;
+    this->abc_generator_simulate = another.abc_generator_simulate;
+  }
+
+  // (generalised-bayes.md GB-16) an ABC likelihood's records: the estimate of
+  // each caller's point, and with store_output its simulations for the
+  // caller's final generation (the nested generations are no longer written:
+  // their layout kept only one point's run per generation)
+  void ImportanceSampler::set_abc_records(bool store_simulations_in)
+  {
+    this->abc_records = true;
+    this->abc_store_simulations = store_simulations_in;
+  }
+
+  void ImportanceSampler::buffer_flat_record(SMCOutput &output, const std::string &directory_name)
+  {
+    if (this->abc_record_path.empty())
+    {
+      std::string folder = directory_name + "_smc";
+      if (!directory_exists(folder))
+        make_directory(folder);
+      this->abc_record_path = folder + "/output.h5";
+    }
+    this->pending_abc_values.push_back(output.log_likelihood);
+    if (!(this->abc_store_simulations && this->writing_final_generation) || (output.number_of_smc_iterations() == 0))
+      return;
+    std::vector<std::string> names;
+    std::vector<size_t> sizes;
+    this->written_variables(names, sizes);
+    Particles &generation = output.back();
+    arma::mat points;
+    if (generation.is_flat())
+      points = generation.flat_points.matrix_of(names);
+    else
+    {
+      for (size_t i = 0; i < generation.particles.size(); ++i)
+      {
+        arma::rowvec row = generation.particles[i]->back().get_rowvec(names);
+        if (i == 0)
+          points.set_size(generation.particles.size(), row.n_elem);
+        points.row(i) = row;
+      }
+    }
+    if ((this->abc_simulation_rows == 0) && (points.n_rows > 0))
+    {
+      this->abc_simulation_rows = points.n_rows;
+      this->abc_simulation_columns = points.n_cols;
+    }
+    if ((points.n_rows != this->abc_simulation_rows) || (points.n_cols != this->abc_simulation_columns))
+      Rcpp::stop("an ABC likelihood's simulations: not the same number for every point (store_output = TRUE).");
+    for (arma::uword i = 0; i < points.n_rows; ++i)
+      for (arma::uword k = 0; k < points.n_cols; ++k)
+        this->pending_abc_simulations.push_back(points(i, k));
+  }
+
+  void ImportanceSampler::flush_flat_records()
+  {
+    if (this->abc_record_path.empty() || this->pending_abc_values.empty())
+      return;
+    std::shared_ptr<HighFive::File> file = h5_open_or_create(this->abc_record_path);
+    h5_append_doubles(*file, "log_likelihood", this->pending_abc_values);
+    if (!this->pending_abc_simulations.empty())
+    {
+      h5_append_rows(*file, "simulations", this->pending_abc_simulations, this->abc_simulation_rows*this->abc_simulation_columns);
+      std::vector<std::string> names;
+      std::vector<size_t> sizes;
+      this->written_variables(names, sizes);
+      HighFive::Group root = file->getGroup("/");
+      h5_set_sizet_attr(root, "simulation_rows", {this->abc_simulation_rows});
+      h5_set_str_attr(root, "variable_names", names);
+      h5_set_sizet_attr(root, "variable_sizes", sizes);
+    }
+    this->pending_abc_values.clear();
+    this->pending_abc_simulations.clear();
+    this->abc_record_path.clear();
+  }
+
+  // (GB-16) continue_SMC: the estimate made again from the stored run's
+  // simulations (one row per point, the written variables in order), as a
+  // generation from given points (as is(..., as = u) makes one), then weighted
+  void ImportanceSampler::restore_simulations(SMCOutput *output, const arma::mat &simulations,
+                                              const Parameters &conditioned_on_parameters)
+  {
+    std::vector<std::string> names;
+    std::vector<size_t> sizes;
+    this->written_variables(names, sizes);
+    size_t columns = 0;
+    for (size_t size : sizes)
+      columns += size;
+    if ((simulations.n_cols != columns) || (simulations.n_rows != this->number_of_particles))
+      Rcpp::stop("continue_SMC: the stored ABC simulations are " + std::to_string(simulations.n_rows) + " of " +
+                 std::to_string(simulations.n_cols) + " numbers, and the factor's are " + std::to_string(this->number_of_particles) +
+                 " of " + std::to_string(columns) + ".");
+    std::vector<Parameters> points(simulations.n_rows);
+    for (arma::uword i = 0; i < simulations.n_rows; ++i)
+    {
+      arma::uword at = 0;
+      for (size_t v = 0; v < names.size(); ++v)
+      {
+        points[i][names[v]] = arma::mat(simulations.row(i).subvec(at, at + sizes[v] - 1).t());
+        at += sizes[v];
+      }
+    }
+    this->setup_given_points(output, points, conditioned_on_parameters);
+    this->evaluate_smc(output, conditioned_on_parameters);
+  }
+
+  // (generalised-bayes.md GB-19 S2) the gradient of an ABC estimate, log of
+  // the mean over the simulations of the kernel K(s_j) (the generation's
+  // weights): sum_j w_j (d log K / d s_j) (d s_j / d variable), with w_j the
+  // normalised weights and d s_j / d variable through the summaries' and the
+  // generator's Jacobians at the simulation's noise
+  arma::mat ImportanceSampler::abc_gradient_of_log(const Parameters &x, const std::string &variable, SMCOutput *own)
+  {
+    const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
+    const ABCLikelihoodEstimator* abc = (vector_factors != NULL) ? dynamic_cast<const ABCLikelihoodEstimator*>(vector_factors->get_likelihood_estimator(0)) : NULL;
+    if ((abc == NULL) || (abc->get_abc_kernel() == NULL))
+      Rcpp::stop("the gradient of an ABC likelihood: no ABC kernel.");
+    const arma::mat &value = x[variable];
+    arma::rowvec total(value.n_elem, arma::fill::zeros);
+    if ((own == NULL) || (own->number_of_smc_iterations() == 0))
+      return arma::mat(arma::size(value), arma::fill::zeros);
+    Particles &generation = own->back();
+    // (the kernel's weights normalised here: the generation's own normalised
+    // weights are not set when the estimate is made)
+    const arma::colvec unnormalised = generation.unnormalised_log_weights;
+    const double top = unnormalised.max();
+    if (!std::isfinite(top))
+      return arma::mat(arma::size(value), arma::fill::zeros);
+    const arma::colvec log_w = unnormalised - (top + std::log(arma::accu(arma::exp(unnormalised - top))));
+    for (arma::uword j = 0; j < log_w.n_elem; ++j)
+    {
+      const double w = std::exp(log_w(j));
+      if (!(w > 0.0))
+        continue;
+      // (the simulation's own variables first, then the generation's schedule
+      // (its tolerance), then the caller's, each only where missing)
+      const Parameters simulation = generation.is_flat() ? generation.flat_points.parameters_at(j) : generation.particles[j]->back().parameters;
+      const Parameters point = simulation.merge(generation.schedule_parameters).merge(x);
+      const arma::mat* noise = point.find_vector("ilike_noise");
+      if (noise == NULL)
+        Rcpp::stop("the gradient of an ABC likelihood: a simulation's noise was not kept.");
+      const arma::rowvec kernel = abc->get_abc_kernel()->log_kernel_gradient(point);
+      const arma::mat jacobian = simulation_jacobian(this->abc_generator_jacobian, this->abc_summary_jacobian, this->abc_generator_simulate,
+                                                     variable, x, arma::vectorise(*noise));
+      if ((jacobian.n_rows != kernel.n_elem) || (jacobian.n_cols != value.n_elem))
+        Rcpp::stop("the gradient of an ABC likelihood: a simulation's Jacobian has the wrong size.");
+      total += w*kernel*jacobian;
+    }
+    arma::mat gradient = total;
+    gradient.reshape(value.n_rows, value.n_cols);
+    return gradient;
   }
 
   SMCOutput *ImportanceSampler::specific_run()
@@ -610,7 +773,12 @@ namespace ilike
 
   bool ImportanceSampler::defers_simulation() const
   {
-    return this->sequencer_limit_is_fixed && !this->proposal_is_evaluated && this->can_run_flat_conditioned();
+    // ((DA3) a run paired by common seeds has whole generations, with a
+    // stream per point, and defers too: its draws are made at its first
+    // evaluation, from its partner's seed when that has made its draws, so a
+    // screened proposal draws it only after passing the screens)
+    return this->sequencer_limit_is_fixed && !this->proposal_is_evaluated &&
+      (this->can_run_flat_conditioned() || this->per_point_streams);
   }
 
   double ImportanceSampler::coin_log_bound(const Parameters &parameters) const
@@ -826,6 +994,11 @@ namespace ilike
           values[i] = generation[i]->back().evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
       }
       { arma::colvec none; replace_nan_weights(values, none, none); } // (C570) a NaN target is zero density
+      // (P7 stage 3) integrate u with is(…, smoothing = pareto)
+      double raw_pareto_k = arma::datum::nan;
+      if (this->pareto_smoothing && (this->pareto_smoothing_when == 0))
+        raw_pareto_k = pareto_smooth_log_weights(values);
+      generation.raw_pareto_k = raw_pareto_k;
       log_likelihood = log_sum_exp(values) - std::log(double(n));
       // (AS6) keep = true: the points' weights at the caller's current power,
       // to be written (the proposal, the prior of the variable integrated
@@ -871,7 +1044,29 @@ namespace ilike
     std::vector<Parameters> points(P->n_rows);
     for (arma::uword n = 0; n < P->n_rows; ++n)
       points[n][this->points_target] = arma::mat(P->row(n).t());
-    arma::colvec log_probabilities(P->n_rows, arma::fill::zeros);
+    this->setup_given_points(current_state, points, conditioned_on_parameters);
+  }
+
+  // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc: point n is u's
+  // transform of Sobol' point n (a new randomisation for each estimate, its
+  // key drawn from the sampler's generator), u drawn from its distribution
+  // given the caller's parameters, so weighted as given points are
+  void ImportanceSampler::simulate_from_rqmc(SMCOutput *current_state, const Parameters &conditioned_on_parameters)
+  {
+    const uint64_t key = (*this->rng)();
+    std::vector<arma::mat> drawn = rqmc_transformed_points(this->rqmc_transform, *this->rng, conditioned_on_parameters, this->points_target,
+                                                           this->number_of_particles, key, this->random_numbers,
+                                                           "integrate " + this->points_target + " with is(…, random_numbers = rqmc)");
+    std::vector<Parameters> points(drawn.size());
+    for (size_t n = 0; n < drawn.size(); ++n)
+      points[n][this->points_target] = drawn[n];
+    this->setup_given_points(current_state, points, conditioned_on_parameters);
+  }
+
+  void ImportanceSampler::setup_given_points(SMCOutput *current_state, std::vector<Parameters> &points,
+                                             const Parameters &conditioned_on_parameters)
+  {
+    arma::colvec log_probabilities(points.size(), arma::fill::zeros);
     Particles* next_particles = current_state->add_particles();
     next_particles->setup(points, log_probabilities, this->factors.get(), &this->proposals_to_transform_for,
                           &this->proposals_to_find_gradient_for, conditioned_on_parameters, this->sequencer.schedule_parameters);
@@ -1147,6 +1342,11 @@ namespace ilike
     if (!this->points_variable.empty())
     {
       this->simulate_from_points(current_state, conditioned_on_parameters);
+      return;
+    }
+    if (this->random_numbers != 0)
+    {
+      this->simulate_from_rqmc(current_state, conditioned_on_parameters);
       return;
     }
     if (this->can_run_flat_conditioned())

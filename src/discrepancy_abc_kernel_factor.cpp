@@ -83,6 +83,24 @@ void DiscrepancyABCKernelFactor::find_distance(const Parameters &input, double &
   distance = discrepancy(embed_rows(this->rows_of(input), this->spec), this->observed, this->spec);
 }
 
+// (generalised-bayes.md GB-19 S2) a Gaussian kernel, log K = -D^2/(2 eps^2):
+// d/dx = -(D/eps^2) dD/dx, through the embedding, the simulation's rows as
+// its data variables vectorised in order (column by column)
+arma::rowvec DiscrepancyABCKernelFactor::log_kernel_gradient(const Parameters &simulation) const
+{
+  if (!this->gaussian)
+    Rcpp::stop("the gradient of an ABC likelihood needs a Gaussian kernel (kernel = gaussian): a uniform kernel is a step, with no gradient.");
+  const double epsilon = simulation[this->epsilon_variable][0];
+  const arma::mat rows = this->rows_of(simulation);
+  if (std::isinf(epsilon))
+    return arma::rowvec(rows.n_elem, arma::fill::zeros);
+  const arma::mat embedded = embed_rows(rows, this->spec);
+  const double distance = discrepancy(embedded, this->observed, this->spec);
+  const arma::mat gradient = embed_rows_adjoint(-(distance/(epsilon*epsilon))*discrepancy_gradient(embedded, this->observed, this->spec),
+                                                rows.n_rows, rows.n_cols, this->spec);
+  return arma::rowvec(arma::vectorise(gradient).t());
+}
+
 double DiscrepancyABCKernelFactor::evaluate_kernel_given_distance_at(double epsilon, double distance, double scale_constant) const
 {
   // (an infinite tolerance: the kernel is 1, as for the other ABC kernels)

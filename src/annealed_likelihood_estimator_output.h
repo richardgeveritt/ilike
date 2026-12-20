@@ -17,6 +17,9 @@ class AnnealedLikelihoodEstimatorOutput : public LikelihoodEstimatorOutput
 {
   
 public:
+  // (DA5) the annealed estimate's own output (its unannealed value)
+  const LikelihoodEstimatorOutput* get_annealed_output() const { return this->estimator_output.get(); }
+
   // (U7 item 10) the smcfixed part evaluated now if it was skipped (power 0
   // here): its adaptive summary is then the value at these parameters, as
   // the weights from summaries at a later target with a nonzero power need

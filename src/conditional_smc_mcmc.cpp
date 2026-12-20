@@ -474,3 +474,29 @@ void ConditionalSMCMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
 
 }
 
+namespace ilike
+{
+
+// (UM-8.6) at the start of a coupled pair, before any move: the filter's
+// resampling scheme (the move's, or else the state-space factor's own filter's)
+// must give independent ancestors, and the path must not be a kept
+// pseudo-marginal run's. (Made here, not only in a coupled step, so that the
+// refusal does not depend on whether a run reaches one: a pair can meet
+// without any.)
+void ConditionalSMCMCMC::check_coupled_start(const Particle &x) const
+{
+  if (this->on_model_variable)
+    return;
+  const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(x.factor_variables.get());
+  const LikelihoodEstimatorOutput* output = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
+  if (dynamic_cast<const SMCOutput*>(output) != NULL)
+    Rcpp::stop("unbiased MCMC: conditional SMC on a kept pseudo-marginal run (pf(..., path = ...)) cannot be coupled yet.");
+  const CompleteDataSSMFactor* ssm = this->find_factor(x);
+  const ResamplingScheme scheme = this->resampling_scheme_given ? this->resampling_scheme : ssm->get_filter()->get_resampling_scheme();
+  if (!this->ancestor_sampling && (scheme != ResamplingScheme::multinomial))
+    Rcpp::stop("conditional_smc(" + ssm->label() + ", ...): unbiased MCMC couples conditional SMC with multinomial resampling (each "
+               "ancestor an independent draw, coupled maximally): give resampling_scheme = multinomial, or use path = ancestor_sampling.");
+}
+
+}
+

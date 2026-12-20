@@ -1490,6 +1490,80 @@ void ParticleFilter::advance_at_caller_target_smc(SMCOutput *current_state, cons
     current_state->log_likelihood = current_state->committed_log_likelihood;
 }
 
+// (smc2.md CF, continue_SMC) A continuation of an SMC over the data whose
+// stored run ended with this output's `committed` observations taken in: the
+// output is made as any new output is (its particles drawn at the first
+// time), then its one generation takes the stored points and weights, and its
+// estimate the stored one, as if it had followed the caller through those
+// observations. Everything the filter does next depends only on this
+// generation and the estimate (resampling it, moving its points by the
+// transition or a proposal weighted from them as ancestors, the next
+// observation's weights), so the continuation goes on as the stored run would
+// have. As commit_observation does, it is then resampled and propagated to
+// the next time if observations remain; the caller's next reweighting is a
+// trial at the next observation.
+void ParticleFilter::restore_following(SMCOutput *current_state, const Parameters &conditioned_on_parameters,
+                                       const arma::mat &points, const arma::colvec &log_weights, double log_likelihood,
+                                       size_t committed)
+{
+  if (!this->follows_caller_target)
+    Rcpp::stop("continue_SMC: a particle filter is continued only when the SMC's data sequence takes in its observations.");
+  if ((committed == 0) || (committed > this->observations()))
+    Rcpp::stop("continue_SMC: the stored run took in " + std::to_string(committed) + " of the filter's observations, and the filter now has " +
+               std::to_string(this->observations()) + ".");
+  if (current_state->number_of_stored_generations() != 1)
+    Rcpp::stop("continue_SMC: a filter's output to restore has " + std::to_string(current_state->number_of_stored_generations()) +
+               " generations, not one (internal error).");
+  Particles &generation = current_state->back();
+  const size_t N = generation.size();
+  if ((points.n_cols != N) || (log_weights.n_elem != N))
+    Rcpp::stop("continue_SMC: the stored filter has " + std::to_string(points.n_cols) + " particles, and the filter now has " +
+               std::to_string(N) + ".");
+  size_t d = 0;
+  for (auto s : this->vector_variable_sizes)
+    d += s;
+  if (points.n_rows != d)
+    Rcpp::stop("continue_SMC: the stored filter's points have " + std::to_string(points.n_rows) + " numbers each, and the filter's state has " +
+               std::to_string(d) + ".");
+  this->transition_proposal->prepare_for_parameters(conditioned_on_parameters);
+  for (size_t i = 0; i < N; ++i)
+  {
+    Parameters &state = generation[i]->back().parameters;
+    size_t offset = 0;
+    for (size_t v = 0; v < this->vector_variables.size(); ++v)
+    {
+      arma::mat &value = state[this->vector_variables[v]];
+      const size_t size = this->vector_variable_sizes[v];
+      if (value.n_elem != size)
+        Rcpp::stop("continue_SMC: the filter's variable " + this->vector_variables[v] + " has " + std::to_string(value.n_elem) +
+                   " numbers, and the stored run wrote " + std::to_string(size) + ".");
+      // (column by column, as get_rowvec wrote it)
+      value = arma::reshape(points.col(i).subvec(offset, offset + size - 1), value.n_rows, value.n_cols);
+      offset += size;
+    }
+  }
+  generation.unnormalised_log_weights = log_weights;
+  generation.incremental_log_weights = log_weights;
+  generation.calculate_log_normalising_constant();
+  generation.normalise_weights();
+  this->set_time_step(this->first_index + committed - 1);
+  generation.schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
+  current_state->committed_log_likelihood = log_likelihood;
+  current_state->log_likelihood = log_likelihood;
+  current_state->followed_steps = committed;
+  current_state->caught_up = true;
+  current_state->latest_generation_weighted = true; // (C434)
+  record_filter_generation(current_state);
+  if (committed > this->followed_steps)
+    this->followed_steps = committed;
+  if ((committed < this->observations()) && (log_likelihood != -arma::datum::inf))
+  {
+    this->simulate_smc(current_state, conditioned_on_parameters); // (resample, then increment_time_index and move)
+    current_state->latest_generation_weighted = false;
+    record_filter_generation(current_state);
+  }
+}
+
 // a new output (its particles drawn at the first time): committed and moved
 // through the observations committed so far (the same steps as an output
 // that has followed from the caller's start: the PMMH ratio needs the same

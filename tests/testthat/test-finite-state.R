@@ -648,6 +648,126 @@ test_that("SMC^2 with forward(inner): the evidence, observations whole and annea
   expect_lt(abs(z - exact_log_z), 0.1)
 })
 
+# (smc2.md CF) continue_SMC on SMC^2 with forward(inner): the forward algorithm
+# keeps nothing between steps (it is evaluated afresh at the observations taken
+# in), so the continuation only raises the inner model's last_index, given by
+# position in ssm(i, 0, 5, ...). fs_smc2_files: the model over the first m
+# observations, with an SMC over the data
+fs_smc2_files = function(m, factor = "forward(inner)", particles = 2000) {
+  f = fs_files(y = fs_y[1:m], factor = factor)
+  inner = file.path(dirname(f), "lang_finite_state_inner.ilike")
+  writeLines(sub("ssm(i, 0, 5,", paste0("ssm(i, 0, ", m - 1, ","), readLines(inner), fixed = TRUE), inner)
+  outer = readLines(f)
+  start = grep("^algorithm mcmc \\{", outer)
+  writeLines(c(outer[1:(start - 1)], "algorithm smc {", "  move m = metropolis(unif_rw(p, 0.2))", "  termination = iterations(3)",
+               paste0("  sequence = data(fraction, [", paste(format((0:m)/m, digits = 15), collapse = ", "), "], factors = [lik])"),
+               paste0("  particles = ", particles), "}"), f)
+  f
+}
+
+test_that("continue_SMC on SMC^2 with forward(inner): refusals; two parts against the exact evidence", {
+  on.exit(unlink(c("fs_cont_1", "fs_cont_2"), recursive = TRUE), add = TRUE)
+  unlink(c("fs_cont_1", "fs_cont_2"), recursive = TRUE)
+  # a path kept among the parameters has a fixed length
+  f = fs_smc2_files(4, factor = "forward(inner, path = x)", particles = 50)
+  r = suppressMessages(ilike::compile(f))
+  suppressMessages(ilike::SMC_with_MCMC(r, results_name = "fs_cont_1", seed = 1))
+  expect_error(suppressMessages(ilike::continue_SMC("fs_cont_1", list(y = fs_y[5:6]), r, results_name = "fs_cont_2")), "keeps a path")
+  unlink("fs_cont_1", recursive = TRUE)
+  # a model written as statements has its time line fixed when compiling
+  expect_error(suppressMessages(ilike::continue_SMC(tempdir(), list(y = 1), suppressMessages(ilike::compile(fs_statements())),
+                                                    results_name = "fs_cont_2")), "written as model statements")
+  skip_on_cran()
+  grid = seq(0.00025, 0.99975, by = 0.0005)
+  l = sapply(grid, fs_brute, y = fs_y)
+  m = max(l)
+  exact_log_z = m + log(sum(exp(l - m))*0.0005)
+  w = exp(l - m); exact_mean = sum(w*grid)/sum(w)
+  r = suppressMessages(ilike::compile(fs_smc2_files(4)))
+  suppressMessages(ilike::SMC_with_MCMC(r, results_name = "fs_cont_1", seed = 1))
+  z = suppressMessages(ilike::continue_SMC("fs_cont_1", list(y = fs_y[5:6]), r, results_name = "fs_cont_2", seed = 2))
+  expect_lt(abs(attr(z, "log_evidence") - exact_log_z), 0.1)
+  o = ilike::load_smc_output("fs_cont_2")
+  o = o[o$Target == max(o$Target), ]
+  o = o[o$Iteration == max(o$Iteration), ]
+  w = exp(o$LogWeight - max(o$LogWeight))
+  expect_equal(sum(w*o$Value)/sum(w), exact_mean, tolerance = 0.03)
+})
+
+# (state-space.md RS) time lines read from the data: an inner file's
+# ssm(…, last_index = length(y) - 1, …), and a model written as statements
+# whose loops run to length(y); with a data override of more rows, the
+# likelihood is that of the model compiled with them
+fs_inner_last = function(y, last) {
+  d = tempfile("finite_state_last"); dir.create(d)
+  inner = readLines(system.file("extdata", "lang_finite_state_inner.ilike", package = "ilike"))
+  writeLines(sub("ssm(i, 0, 5,", paste0("ssm(i, 0, ", last, ","), inner, fixed = TRUE), file.path(d, "lang_finite_state_inner.ilike"))
+  outer = readLines(system.file("extdata", "lang_finite_state.ilike", package = "ilike"))
+  writeLines(sub("^data \\{.*\\}$", paste0("data { y = [", paste(y, collapse = ", "), "] }"), outer), file.path(d, "o.ilike"))
+  suppressMessages(ilike::compile(file.path(d, "o.ilike")))
+}
+fs_runtime_lines = c("  x[1] ~ categorical([0.5, 0.3, 0.2])", "  for (t in 2:length(y)) x[t] ~ categorical(P[x[t - 1], ])",
+                     "  for (t in 1:length(y)) y[t] ~ norm(mu[x[t]], 1)", "  integrate x with forward")
+fs_runtime = function(y, transition = fs_runtime_lines[2], measurement = fs_runtime_lines[3], algorithm = character(0)) {
+  f = tempfile("finite_state_runtime", fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "]; mu = [-1, 0.5, 2]; I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }"),
+               "model {", "  p ~ unif(0, 1)", "  for (k in 1:3) P[k, ] <- p / 2 + (1 - 1.5 * p) * I3[k, ]", fs_runtime_lines[1],
+               transition, measurement, fs_runtime_lines[4], "}", algorithm), f)
+  f
+}
+
+test_that("time lines read from the data: ssm(…, last_index = length(y) - 1) and loops to length(y), with more rows", {
+  y8 = c(fs_y, 0.7, -0.9)
+  sized = fs_inner_last(fs_y, "length(y) - 1")
+  expect_identical(fs_log(sized, 0.3), fs_log(fs_inner_last(fs_y, 5), 0.3))
+  sized$data_override = list(y = y8)
+  expect_identical(fs_log(sized, 0.3), fs_log(fs_inner_last(y8, 7), 0.3))
+  expect_equal(fs_log(sized, 0.3), fs_brute(0.3, y8), tolerance = 1e-10)
+  # written as statements: the loops' size is read from the data, and not fixed
+  r = suppressMessages(ilike::compile(fs_runtime(fs_y)))
+  expect_null(r$fixed_sizes)
+  expect_equal(fs_log(r, 0.3), fs_brute(0.3, fs_y), tolerance = 1e-10)
+  r$data_override = list(y = y8)
+  expect_equal(fs_log(r, 0.3), fs_brute(0.3, y8), tolerance = 1e-10)
+  # a measurement to a number keeps the size fixed
+  fixed = suppressMessages(ilike::compile(fs_runtime(fs_y, measurement = "  for (t in 1:6) y[t] ~ norm(mu[x[t]], 1)")))
+  expect_identical(fixed$fixed_sizes, "y")
+  fixed$data_override = list(y = y8)
+  expect_error(fs_log(fixed, 0.3), "fixes that size")
+  # both loops to numbers: no size is read, but the measurement reads y to its end, so y's size is fixed too
+  # (before, a longer y was silently read only in its first six rows); I3, read to its end by k in 1:3, is fixed as well;
+  # mu, read at x's values, is not
+  numbers = suppressMessages(ilike::compile(fs_runtime(fs_y, transition = "  for (t in 2:6) x[t] ~ categorical(P[x[t - 1], ])",
+                                                      measurement = "  for (t in 1:6) y[t] ~ norm(mu[x[t]], 1)")))
+  expect_null(numbers$fixed_sizes)
+  expect_identical(sort(numbers$loop_sizes), sort(c("I3", "y")))
+  expect_equal(fs_log(numbers, 0.3), fs_brute(0.3, fs_y), tolerance = 1e-10)
+  numbers$data_override = list(y = y8)
+  expect_error(fs_log(numbers, 0.3), "length\\(y\\)")
+})
+
+test_that("continue_SMC on SMC^2 with an HMM written as statements: two parts against the exact evidence", {
+  skip_on_cran()
+  on.exit(unlink(c("fs_rt_1", "fs_rt_2"), recursive = TRUE), add = TRUE)
+  unlink(c("fs_rt_1", "fs_rt_2"), recursive = TRUE)
+  grid = seq(0.00025, 0.99975, by = 0.0005)
+  l = sapply(grid, fs_brute, y = fs_y)
+  m = max(l)
+  w = exp(l - m)
+  smc = c("algorithm smc {", "  move m = metropolis(unif_rw(p, 0.2))", "  termination = iterations(3)",
+          paste0("  sequence = data(fraction, [", paste(format((0:4)/4, digits = 15), collapse = ", "), "], factors = [x])"),
+          "  particles = 2000", "}")
+  r = suppressMessages(ilike::compile(fs_runtime(fs_y[1:4], algorithm = smc)))
+  suppressMessages(ilike::SMC_with_MCMC(r, results_name = "fs_rt_1", seed = 1))
+  z = suppressMessages(ilike::continue_SMC("fs_rt_1", list(y = fs_y[5:6]), r, results_name = "fs_rt_2", seed = 2))
+  expect_lt(abs(attr(z, "log_evidence") - (m + log(sum(w)*0.0005))), 0.1)
+  o = ilike::load_smc_output("fs_rt_2")
+  o = o[o$Target == max(o$Target), ]
+  o = o[o$Iteration == max(o$Iteration), ]
+  v = exp(o$LogWeight - max(o$LogWeight))
+  expect_equal(sum(v*o$Value)/sum(v), sum(w*grid)/sum(w), tolerance = 0.03)
+})
+
 # (FS11) a state of two variables, x and v, each with values 1 and 2 and its own
 # transition; y_t ~ N(m[x_t] + c[v_t], 1), m = (-1, 1), c = (0, 1.5)
 two_y = c(-0.6, 1.9, 2.8, 0.1, -1.2)

@@ -372,3 +372,16 @@ void StochasticScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
 }
 
 }
+
+namespace ilike
+{
+
+// (UM-8.6) each part's checks at the start of a coupled pair
+void StochasticScanMCMC::check_coupled_start(const Particle &x) const
+{
+  for (const auto &move : this->moves)
+    move->check_coupled_start(x);
+}
+
+}
+

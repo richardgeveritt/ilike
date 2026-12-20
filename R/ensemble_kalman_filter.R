@@ -21,7 +21,9 @@
 #' @param estimator (optional) The density of each observation given the past: "gaussian" (default; the Gaussian density with the ensemble's mean and covariance) or "unbiased_gaussian" (Ghurye and Olkin's unbiased estimate of that Gaussian density, from the predicted measurements with their noise; it needs more ensemble members than the measurement's size plus 3, and makes the estimate depend less on the number of members). Set in a section with estimator = unbiased_gaussian.
 #' @param random_numbers (optional) Where the members' random numbers come from: "independent" (default) or "rqmc" (randomised quasi-Monte Carlo: at each step, the members' standard normals are the points of a scrambled Sobol' point set, one point per member, which usually makes the estimate less variable for the same number of members; best with a power of 2 members). Needs every random draw of the model to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements), and is not available with estimator = "unbiased_gaussian". Set in a section with random_numbers = rqmc.
 #' @param scramble (optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).
-#' @return Estimate of the marginal likelihood.
+#' @param smoother (optional) TRUE: also the ensemble Kalman smoother (each member's states updated by every later observation, through the ensemble's cross-covariances), returned as the attribute smoothed: an array of member, time and state element. Approximate, as the filter is.
+#' @param lag (optional) With smoother = TRUE: at each step only the states of the last lag times are updated (0, the default: all).
+#' @return Estimate of the marginal likelihood; with smoother = TRUE, its attribute smoothed holds the smoothed members.
 #' @export
 EnKF = function(recipe,
                                   results_name = "",
@@ -43,7 +45,9 @@ EnKF = function(recipe,
                                   algorithm = NULL,
                                   estimator = "gaussian",
                                   random_numbers = "independent",
-                                  scramble = "owen")
+                                  scramble = "owen",
+                                  smoother = FALSE,
+                                  lag = 0)
 {
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
@@ -85,6 +89,13 @@ EnKF = function(recipe,
   # (dev/algorithms/kalman.md QM-4) the members' random numbers
   recipe$enk_random_numbers = as.character(random_numbers)
   recipe$enk_scramble = as.character(scramble)
+  # (dev/algorithms/kalman.md QM-13) the ensemble Kalman smoother
+  if (!is.logical(smoother) || (length(smoother) != 1) || is.na(smoother))
+    stop("EnKF: smoother is TRUE or FALSE.", call. = FALSE)
+  if (!is.numeric(lag) || (length(lag) != 1) || (lag < 0) || (lag != round(lag)))
+    stop("EnKF: lag is a whole number, at least 0 (0: the smoother updates every earlier time).", call. = FALSE)
+  recipe$enk_smoother = smoother
+  recipe$enk_smoother_lag = lag
 
   filter_method = get_method(recipe,"ssm")
 

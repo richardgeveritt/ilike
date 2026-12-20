@@ -55,9 +55,16 @@ public:
   // cn_normals points at its store), moved all at once by a proposal
   double crank_nicolson_sd = 0.0;
   std::vector<arma::mat>* cn_normals = NULL;
+  // (kalman.md QM-12) and the latent observation's step: one vector of
+  // normals per update, read in a fixed order (uniforms as Phi(normal))
+  std::vector<arma::colvec>* cn_latent = NULL;
   bool correlated = false;
   size_t refresh_members = 1;
   const std::vector<uint64_t>* member_seeds = NULL;
+  // (kalman.md QM-12) with correlated = true and a latent observation, one
+  // seed more than the members: the latent step's, kept and refreshed as a
+  // member's is (set by EnsembleKalmanFilter::set_latent_measurement)
+  bool latent_seed = false;
   uint64_t member_step = 0; // (the step's tag: 0 at the initial draw, then one more per move)
   // (dev/algorithms/kalman.md QM-4) random_numbers = rqmc: 0 for plain
   // random numbers, else RQMCPoints::owen or RQMCPoints::shift. Each run

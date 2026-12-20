@@ -106,8 +106,13 @@ public:
   // 0, the default inside another algorithm): the log-likelihood, and the
   // file write_to_file would make (its attributes only); an MCMC chain then
   // stores each iteration as numbers instead of a copy of the particle
-  size_t compact_size() const { return (this->output_lag == 0) ? 1 : 0; }
-  void compact_values(double *values) const { values[0] = this->log_likelihood; }
+  // (smc2.md CF) for a filter that follows its caller (SMC^2), the record also
+  // holds its state, which continue_SMC reads back: [0] the log-likelihood,
+  // [1] 1 if a state is recorded, [2] the committed log-likelihood, [3] the
+  // observations committed, then the posterior mean (d) and covariance (d x d,
+  // by columns)
+  size_t compact_size() const;
+  void compact_values(double *values) const;
   void write_compact_values(const std::string &directory_name,
                             const std::string &index,
                             const double *values);

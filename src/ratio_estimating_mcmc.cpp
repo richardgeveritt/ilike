@@ -92,7 +92,8 @@ bool RatioEstimatingMCMC::decide(RandomNumberGenerator &rng,
                           double &acceptance_probability,
                           Particle* refreshed,
                           bool* refreshed_made,
-                          size_t* loops) const
+                          size_t* loops,
+                          size_t* stages_passed) const
 {
   const AcceptanceTest &test = this->acceptance;
   acceptance_probability = 0.0;
@@ -124,6 +125,22 @@ bool RatioEstimatingMCMC::decide(RandomNumberGenerator &rng,
     acceptance_probability = test.probability(log_ratio);
     return AcceptanceTest::passes(threshold, log_ratio);
   }
+  // (DA2) with screens: the stages, the step's term in the last one (drawn
+  // only for a proposal that passed the screens); from a current point of
+  // zero target (C364) as without stages
+  if ((this->stages != NULL) && (particle.get_cached_likelihoods(this->index.get()) != -arma::datum::inf))
+  {
+    AcceptOutcome outcome = decide_by_stages(test, uniforms, particle, proposed_particle, this->index.get(),
+                                             [&](double numerator, double denominator)
+                                             { return this->log_ratio(numerator, denominator, particle, proposed_particle); },
+                                             *this->stages, false,
+                                             [&]() { return this->ratio.log_term(rng, particle.parameters, proposed_particle.parameters); },
+                                             true);
+    acceptance_probability = outcome.acceptance_probability(test);
+    if (stages_passed != NULL)
+      *stages_passed = outcome.stages_passed;
+    return outcome.accepted;
+  }
   // (BA-0) the factors' ratio, then the step's term (its random numbers drawn
   // after the uniform and only for a proposal in the support); no early
   // rejection
@@ -152,11 +169,29 @@ bool RatioEstimatingMCMC::takes_acceptance_rule(const AcceptanceTest &test, std:
   return true;
 }
 
+bool RatioEstimatingMCMC::takes_acceptance_stages(std::string &why) const
+{
+  if (typeid(*this) != typeid(RatioEstimatingMCMC))
+  {
+    why = "this move's accept step is not an exchange move's own";
+    return false;
+  }
+  if (this->ratio.changes_state())
+  {
+    why = "its step makes the new state (an involution, averaged, annealed or multiple-try step), so no stage can come before it";
+    return false;
+  }
+  return true;
+}
+
 void RatioEstimatingMCMC::diagnostic_names(std::vector<std::string> &names) const
 {
   names.clear();
   if ((this->factory != NULL) || this->acceptance.is_portkey())
     names = {"factory_loops"};
+  // (DA2) with screens: the number of stages each proposal passed
+  if (this->stages != NULL)
+    names = {"stages_passed"};
 }
 
 void RatioEstimatingMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
@@ -177,9 +212,9 @@ void RatioEstimatingMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
   double acceptance_probability;
   Particle refreshed;
   bool refreshed_made = false;
-  size_t loops = 0;
+  size_t loops = 0, passed = 0;
   bool accepted = this->decide(rng, uniforms, particle, scratch, acceptance_probability,
-                               this->ratio.refreshes() ? &refreshed : NULL, &refreshed_made, &loops);
+                               this->ratio.refreshes() ? &refreshed : NULL, &refreshed_made, &loops, &passed);
   if (particle.tuning != NULL)
     observe_tuned_proposal(particle, scratch, this->proposal.get(), acceptance_probability);
   if (accepted)
@@ -189,7 +224,7 @@ void RatioEstimatingMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
   }
   else if (refreshed_made)
     particle = std::move(refreshed); // (C312)
-  row[0] = double(loops);
+  row[0] = (this->stages != NULL) ? double(passed) : double(loops);
   if (!adapting)
     return;
   AdaptationStep step;

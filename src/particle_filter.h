@@ -142,6 +142,13 @@ public:
   bool has_exchange() const { return this->exchange_below >= 0.0; }
   size_t exchange_size(double acceptance_rate, const Parameters &caller_parameters) const; // (0: no exchange)
   void set_number_of_particles(size_t number_of_particles_in);
+  // (smc2.md CF, continue_SMC) an output of a filter that follows its caller,
+  // made from a stored run's record of it at the run's end: its generation at
+  // the last of `committed` observations (points one column per particle,
+  // their log weights) and its estimate; then resampled and propagated to the
+  // next time if observations remain, as a commit does
+  void restore_following(SMCOutput *current_state, const Parameters &conditioned_on_parameters, const arma::mat &points,
+                         const arma::colvec &log_weights, double log_likelihood, size_t committed);
   size_t get_number_of_inner_particles() const { return this->number_of_particles; }
   void set_number_of_inner_particles(size_t number_of_inner_particles_in) { this->set_number_of_particles(number_of_inner_particles_in); }
   void advance_at_caller_target_smc(SMCOutput *current_state, const Parameters &conditioned_on_parameters);

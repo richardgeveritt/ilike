@@ -168,6 +168,16 @@ struct MoveFactors {
   // and whether the move's priors join the first (screen_prior, default true)
   std::vector<std::vector<size_t>> screens;
   bool screen_prior = true;
+  // (DA2) gradient = […]: the factors whose gradient the proposal uses
+  // (empty: the move's own), 0-based
+  std::vector<size_t> gradient;
+  // (DA4) smc_adapt = pass(eps, A): the variable and A (empty: none)
+  std::string pass_variable;
+  size_t pass_count = 0;
+  bool pass_reuse = false;
+  // (DA6) refresh = TRUE
+  bool refresh = false;
+  bool refresh_given = false;
 };
 
 void inform_once(const std::string &note);
@@ -200,7 +210,9 @@ RecipeValue get_laplace_info(const RecipeValue &model_parameters, const RecipeVa
 RecipeValue get_is_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood);
 RecipeValue get_integrate_smc_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood);
 std::vector<size_t> get_enk_likelihood_indices(const RecipeValue &model, const RecipeValue &model_parameters);
-RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_parameters);
+// (state-space.md RS) with the data, a last index written as a data size
+// (ssm(…, last_index = length(y) - 1, …)) is read from them
+RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_parameters, const Data *data = nullptr);
 bool is_linear_gaussian_data_model(const RecipeValue &current_factor);
 bool is_linear_gaussian_transition_model(const RecipeValue &current_factor);
 RecipeValue get_one_line_linear_gaussian(const RecipeValue &current_factor, const std::string &block_name, size_t number_of_variables, const RecipeValue &model_parameters);
@@ -273,6 +285,9 @@ void set_building_coins(BuildingCoins *coins);
 BuildingCoins *get_building_coins();
 MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, Data *data, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, Index *full_index);
 void apply_resampling_scheme(SMC *smc, const RecipeValue &model, const std::string &who);
+// (P7 stage 3) smoothing = pareto in the algorithm's section; can_resample
+// false (importance sampling) refuses smoothing tied to resampling
+void apply_pareto_smoothing(SMC *smc, const RecipeValue &model, bool can_resample = true);
 SMCCriterion *get_resampling_method(const RecipeValue &model, const RecipeValue &model_parameters, size_t number_of_particles);
 SMCCriterion *get_adaptive_target_method(const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &adaptive_target_method, size_t number_of_particles);
 SMCTermination *get_smc_termination_method(const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &smc_termination_method);
@@ -305,6 +320,8 @@ RecipeValue with_appended_factors(const RecipeValue &model, const CancellationPl
 // (dev/algorithms/conditional-smc.md B3) the names of a latent path of several
 // state variables, joined by commas in the recipe ("x,v"; one name as it is)
 std::vector<std::string> split_path_names(const std::string &joined);
+// (2026-12-19) an inner state-space model's state variables (its transitions')
+std::vector<std::string> inner_state_names(const RecipeValue &model);
 
 SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &inner, const std::vector<double> &path_factors, size_t steps, size_t sweeps, const std::vector<double> &schedule = std::vector<double>(), bool geometric = false);
 // (dev/algorithms/conditional-smc.md CS2b-4) conditional_smc(u, …) with u in the model: its sampler, the general engine on the model

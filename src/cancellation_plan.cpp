@@ -28,12 +28,21 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
     // annealing raises the listed factors to the power (all factors if none
     // are listed); the others are unchanged along the sequence, so they
     // cancel between successive targets (rule i)
-    const bool annealed_if_in_target = target.annealing && (!target.factors_listed || listed);
+    // (kalman.md QM-7) a factor in from = [...] is raised to 1 - power
+    const bool from = (i < target.from_listed.size()) && target.from_listed[i];
+    if (from && listed)
+      Rcpp::stop("sequence = annealing(…, factors = [...], from = [...]): factor " + std::to_string(i + 1) +
+                 " is in both lists; a factor is annealed in (factors) or out (from), not both.");
+    if (from && (target.kinds[i] != FactorKind::likelihood))
+      Rcpp::stop("sequence = annealing(…, from = [...]): factor " + std::to_string(i + 1) +
+                 " is not a likelihood factor; from lists the factors the path starts with and leaves (such as an enkf likelihood).");
+    factor.annealed_down = from;
+    const bool annealed_if_in_target = target.annealing && (from || !target.factors_listed || listed);
     // another sequence (a parameter of the factors) changes the listed
     // factors (all, if none are listed): those are evaluated again when the
     // target changes; under annealing a factor's value is fixed and only its
     // power changes (the cost saving of evaluating it once)
-    const bool changes_with_sequence = target.sequence && (!target.factors_listed || listed);
+    const bool changes_with_sequence = target.sequence && (!target.factors_listed || listed || from);
     factor.fixed_in_smc = target.annealing || !changes_with_sequence;
 
     switch (target.kinds[i])
@@ -64,7 +73,26 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
         break;
       case FactorKind::none:
         break;
+      case FactorKind::surrogate:
+        if (target.factors_listed && listed)
+          Rcpp::stop("smc_sequence: factor " + std::to_string(i + 1) + " is a surrogate, which is not part of the target, "
+                     "so a sequence cannot change it.");
+        factor.fixed_in_smc = true;
+        break;
     }
+  }
+
+  // (DA2) a surrogate "for lik" is annealed with lik (its screen then has the
+  // power of the factor it approximates); not data-tempered (it keeps all its
+  // data, which is exact: the stages correct for it)
+  for (size_t i = 0; (i < target.approximates.size()) && (i < plan.factors.size()); ++i)
+  {
+    const int a = target.approximates[i];
+    if ((a < 0) || (target.kinds[i] != FactorKind::surrogate))
+      continue;
+    if ((size_t(a) >= plan.factors.size()) || (target.kinds[a] == FactorKind::surrogate))
+      Rcpp::stop("surrogate for factor " + std::to_string(a + 1) + ": not a factor of the target.");
+    plan.factors[i].annealed = plan.factors[a].annealed;
   }
 
   // annealing every factor from an importance proposal q that is not the
@@ -99,6 +127,12 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
     plan.clamp_proposal_path = true;
     plan.add_prior_excess_factors = priors_cancel;
   }
+
+  // (kalman.md QM-7) from = [...] goes with an annealing that lists its factors
+  for (size_t i = 0; i < target.from_listed.size(); ++i)
+    if (target.from_listed[i] && (!target.annealing || !target.factors_listed))
+      Rcpp::stop("sequence = annealing(power, schedule, factors = [...], from = [...]): from needs the factors annealed in, "
+                 "listed with factors = [...] (the path goes from the from factors to the listed ones).");
 
   // rule (ii) again: the prior as proposal is not evaluated in the first weights
   plan.proposal_is_evaluated = kernel_density_is_evaluated(importance_proposal);

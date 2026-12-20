@@ -395,11 +395,54 @@ HighFive::File& KalmanFilterOutput::output_file(const std::string &dir_name)
 
 // (C264) with nothing stored, write_to_file makes the file and writes no
 // iteration: the same here
+size_t KalmanFilterOutput::compact_size() const
+{
+  if (this->output_lag != 0)
+    return 0;
+  const size_t d = this->estimator->follows_data() ? this->estimator->state_size() : 0;
+  return (d == 0) ? 1 : 4 + d + d*d;
+}
+
+void KalmanFilterOutput::compact_values(double *values) const
+{
+  const size_t size = this->compact_size();
+  if (size == 0)
+    return;
+  values[0] = this->log_likelihood;
+  if (size == 1)
+    return;
+  std::fill(values + 1, values + size, 0.0);
+  const size_t d = this->estimator->state_size();
+  if (!this->caught_up || (this->current_posterior_mean.n_elem != d) || (this->current_posterior_covariance.n_elem != d*d))
+    return;
+  values[1] = 1.0;
+  values[2] = this->committed_log_likelihood;
+  values[3] = double(this->followed_steps);
+  std::copy(this->current_posterior_mean.begin(), this->current_posterior_mean.end(), values + 4);
+  std::copy(this->current_posterior_covariance.begin(), this->current_posterior_covariance.end(), values + 4 + d);
+}
+
+// (C264) with nothing stored, write_to_file makes the file and writes no
+// iteration: the same here. (smc2.md CF) A following filter's record also
+// writes its state (as one row, the mean then the covariance by columns) once
+// it has taken in all but at most one of its observations: a continuation
+// reads the stored run's last target only
 void KalmanFilterOutput::write_compact_values(const std::string &dir_name,
                                               const std::string &index,
                                               const double *values)
 {
-  this->output_file(dir_name);
+  HighFive::File &hf = this->output_file(dir_name);
+  const size_t size = this->compact_size();
+  if ((size <= 1) || (values[1] == 0.0) || (values[3] + 1.0 < double(this->estimator->observations())))
+    return;
+  const size_t d = this->estimator->state_size();
+  auto root = hf.getGroup("/");
+  if (!root.hasAttribute("packed_state_size"))
+    h5_set_sizet_attr(root, "packed_state_size", {d});
+  h5_append_double(hf, "log_likelihood", values[0]);
+  h5_append_double(hf, "committed_log_likelihood", values[2]);
+  h5_append_double(hf, "committed_steps", values[3]);
+  h5_append_rows(hf, "posterior", values + 4, 1, d + d*d);
 }
 
 void KalmanFilterOutput::write_to_file(const std::string &dir_name,

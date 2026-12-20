@@ -59,6 +59,10 @@ private:
   // Stored here.
   // owned (dev/plan.md 3.5, CH3)
   std::unique_ptr<ABCKernelFactor> abc_kernel;
+public:
+  // (generalised-bayes.md GB-19 S2) the kernel, for the gradient of an ABC estimate
+  const ABCKernelFactor* get_abc_kernel() const { return this->abc_kernel.get(); }
+protected:
   
   std::shared_ptr<HighFive::File> h5_file;
   std::string h5_file_path;

@@ -78,7 +78,9 @@ void SequentialSMCWorker::specific_simulate(Particles* next_particles)
   
   for (size_t i = 0; i < this->get_number_of_particles(); ++i)
   {
-    
+    // (DA3) a stream per point
+    if (this->the_smc->has_per_point_streams())
+      local_rng.seed(this->get_seed() + i);
     if (by_position)
       next_particles->push_back(this->the_smc->particle_simulator->simulate_at(i, local_rng,
                                                                                this->the_smc->factors.get(),
@@ -113,7 +115,9 @@ void SequentialSMCWorker::specific_simulate(Particles* next_particles,
   
   for (size_t i = 0; i < this->get_number_of_particles(); ++i)
   {
-    
+    // (DA3) a stream per point
+    if (this->the_smc->has_per_point_streams())
+      local_rng.seed(this->get_seed() + i);
     if (by_position)
       next_particles->push_back(this->the_smc->particle_simulator->simulate_at(i, local_rng,
                                                                                this->the_smc->factors.get(),

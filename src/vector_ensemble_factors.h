@@ -99,6 +99,11 @@ public:
                                       std::vector<arma::mat> &inv_sigma_precomps,
                                       std::vector<double> &log_det_precomps) const;
 
+  MeasurementCovarianceEstimator* get_measurement_covariance_estimator(size_t j) const
+  {
+    return (j < this->measurement_covariance_estimators.size()) ? this->measurement_covariance_estimators[j].get() : NULL;
+  }
+
 protected:
   
   void make_copy(const VectorEnsembleFactors &another);

@@ -99,6 +99,20 @@ public:
   void set_steady_state_tolerance(double tolerance);
   size_t observations() const { return this->last_index - this->first_index + 1; }
   void advance_at_caller_target_kf(KalmanFilterOutput* current_state, const Parameters &conditioned_on_parameters);
+  // (smc2.md CF, continue_SMC) a continuation of an SMC over the data whose
+  // stored run took in `committed` observations: nothing random is kept, so
+  // the output is run again through them when it is first evaluated (as a new
+  // output is), exactly
+  void restore_following(KalmanFilterOutput* current_state, size_t committed);
+  // (smc2.md CF) or, from the stored run's record of the output, its posterior
+  // mean and covariance after the committed observations and its committed
+  // estimate, without running it again
+  void restore_following(KalmanFilterOutput* current_state, size_t committed, const arma::colvec &mean, const arma::mat &covariance,
+                         double committed_log_likelihood);
+  // (smc2.md CF) the state's size (0 if the prior mean is not given as numbers)
+  // and whether the filter follows its caller's data sequence
+  size_t state_size() const { return this->prior_mean.n_elem; }
+  bool follows_data() const { return this->follows_caller_target; }
   
   // (ST1) the variables of a stacked state and their sizes, for the output
   void set_state_layout(const std::vector<std::string> &names, const std::vector<size_t> &sizes);

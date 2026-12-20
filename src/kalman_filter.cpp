@@ -550,6 +550,35 @@ void KalmanFilter::advance_at_caller_target_kf(KalmanFilterOutput* current_state
   current_state->log_likelihood = this->follow_trial_value(current_state, conditioned_on_parameters, k, r);
 }
 
+void KalmanFilter::restore_following(KalmanFilterOutput* current_state, size_t committed)
+{
+  if (!this->follows_caller_target)
+    Rcpp::stop("continue_SMC: a Kalman filter is continued only when the SMC's data sequence takes in its observations.");
+  if ((committed == 0) || (committed > this->observations()))
+    Rcpp::stop("continue_SMC: the stored run took in " + std::to_string(committed) + " of the filter's observations, and the filter now has " +
+               std::to_string(this->observations()) + ".");
+  current_state->caught_up = false;
+  if (committed > this->followed_steps)
+    this->followed_steps = committed;
+}
+
+void KalmanFilter::restore_following(KalmanFilterOutput* current_state, size_t committed, const arma::colvec &mean,
+                                     const arma::mat &covariance, double committed_log_likelihood)
+{
+  this->restore_following(current_state, committed);
+  if ((mean.n_elem != this->prior_mean.n_elem) || (covariance.n_rows != mean.n_elem) || (covariance.n_cols != mean.n_elem))
+    Rcpp::stop("continue_SMC: the stored Kalman filter's state has " + std::to_string(mean.n_elem) + " numbers, and the filter's has " +
+               std::to_string(this->prior_mean.n_elem) + ".");
+  // (as follow_commit leaves an output: the posterior after the committed
+  // observations, from which the next step predicts)
+  current_state->set_current_posterior_mean(mean);
+  current_state->set_current_posterior_covariance(covariance);
+  current_state->followed_steps = committed;
+  current_state->committed_log_likelihood = committed_log_likelihood;
+  current_state->log_likelihood = committed_log_likelihood;
+  current_state->caught_up = true;
+}
+
 void KalmanFilter::set_state_layout(const std::vector<std::string> &names, const std::vector<size_t> &sizes)
 {
   this->output_names = names;

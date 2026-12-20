@@ -1,4 +1,5 @@
 #include "density_likelihood_estimator_output.h"
+#include "gaussian_density_estimator.h"
 #include "density_likelihood_estimator.h"
 #include "density_estimator.h"
 #include "density_likelihood_estimator_worker.h"
@@ -8,6 +9,7 @@
 #include "scoring_rule_density_estimator_output.h"
 #include "scoring_rule_density_estimator.h"
 #include "ilike_hdf5_utils.h"
+#include "utils.h"
 
 namespace ilike
 {
@@ -89,6 +91,8 @@ void DensityLikelihoodEstimatorOutput::make_copy(const DensityLikelihoodEstimato
   this->log_likelihood_smcfixed_part = another.log_likelihood_smcfixed_part;
   this->subsample_log_likelihood_smcfixed_part = another.subsample_log_likelihood_smcfixed_part;
   this->points = another.points;
+  this->stored_simulations = another.stored_simulations; // (GB-16)
+  this->stored_noise = another.stored_noise;
   
   this->time = another.time;
   this->start_time = another.start_time;
@@ -223,6 +227,45 @@ arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::strin
   if (const ScoringRuleDensityEstimatorOutput* rule =
         dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get()))
     return rule->gradient_of_log(variable, x, *this->estimator->data);
+  // (generalised-bayes.md GB-19 S2) a synthetic likelihood through a generator:
+  // log N(y; mu, S) with mu and S the simulations' sample mean and covariance
+  // (divisor m - 1), so d/d s_j = P r / m + 2/(m - 1) A (s_j - mu), with
+  // r = y - mu, P = S^-1, A = (P r r' P - P)/2; then through each
+  // simulation's Jacobian (the summaries' and the generator's)
+  if (const GaussianDensityEstimator* gaussian = dynamic_cast<const GaussianDensityEstimator*>(this->estimator->density_estimator.get()))
+  {
+    if (gaussian->get_generator_jacobian() == NULL)
+      Rcpp::stop("the gradient of a synthetic likelihood needs its simulator written as a generator with a Jacobian (sbi(sl(…), "
+                 "generator = h, noise = …), with h a template or gradient = J(variable, parameters, u)).");
+    if (gaussian->get_unbiased())
+      Rcpp::stop("the gradient of the unbiased synthetic likelihood (sl(…, unbiased = TRUE)) is not available.");
+    const arma::mat &s = this->stored_simulations;
+    const arma::mat &u = this->stored_noise;
+    if ((s.n_rows < 2) || (u.n_rows != s.n_rows))
+      Rcpp::stop("the gradient of a synthetic likelihood: the simulations or their noise were not kept.");
+    const double m = double(s.n_rows);
+    const arma::colvec y = this->estimator->data->get_colvec(gaussian->get_variables());
+    const arma::colvec mu = arma::mean(s, 0).t();
+    arma::mat covariance = arma::cov(s);
+    if (!covariance.is_sympd())
+      covariance = covariance + 0.0000000000001*arma::eye(arma::size(covariance)); // (as the estimate does)
+    const arma::mat precision = arma::inv_sympd(covariance);
+    const arma::colvec a = precision*(y - mu);
+    const arma::mat A = 0.5*(a*a.t() - precision);
+    const arma::mat &value = x[variable];
+    arma::rowvec total(value.n_elem, arma::fill::zeros);
+    for (arma::uword j = 0; j < s.n_rows; ++j)
+    {
+      const arma::colvec v = a/m + (2.0/(m - 1.0))*A*(s.row(j).t() - mu);
+      const arma::mat jacobian = gaussian->simulation_jacobian_at(variable, x, arma::colvec(u.row(j).t()));
+      if ((jacobian.n_rows != v.n_elem) || (jacobian.n_cols != value.n_elem))
+        Rcpp::stop("the gradient of a synthetic likelihood: a simulation's Jacobian has the wrong size.");
+      total += v.t()*jacobian;
+    }
+    arma::mat gradient = total;
+    gradient.reshape(value.n_rows, value.n_cols);
+    return gradient;
+  }
   Rcpp::stop("the gradient of a simulation-based likelihood is available for a scoring rule whose simulator is a "
              "generator (sbi(energy_score(…), generator = cpp::h, noise = cpp::draw_u, …)); for the others, use "
              "gradient = zeroth_order(…) on the move.");
@@ -240,6 +283,74 @@ void DensityLikelihoodEstimatorOutput::fit(const std::vector<Parameters> &points
 {
   if (this->density_estimator_output!=NULL)
     this->density_estimator_output->fit(points);
+  // (generalised-bayes.md GB-16) store_output = TRUE: the simulations kept
+  // with the estimate (one per row, the variables in order), and a
+  // generator's noise, for the final generation's record (continue_SMC)
+  // (GB-19 S2) and whenever the estimator has a generator's Jacobian: its gradient reads them
+  if ((this->estimator->store_output || this->estimator->density_estimator->has_generator_jacobian()) && !points.empty())
+  {
+    // (the variables the estimate reads: the data variables or their summaries, not the noise, kept apart)
+    const std::vector<std::string> read = this->estimator->density_estimator->get_variables();
+    this->stored_simulations = vector_of_parameters_to_mat(read, points);
+    if (points[0].find_vector("ilike_noise") != NULL)
+      this->stored_noise = vector_of_parameters_to_mat(std::string("ilike_noise"), points);
+    else
+      this->stored_noise.reset();
+    if (this->estimator->simulation_variable_sizes.empty())
+      for (const std::string &variable : read)
+        this->estimator->simulation_variable_sizes.push_back(points[0][variable].n_elem);
+    this->estimator->simulation_rows = this->stored_simulations.n_rows;
+    this->estimator->simulation_columns = this->stored_simulations.n_cols;
+    this->estimator->noise_columns = this->stored_noise.n_cols;
+  }
+}
+
+// (generalised-bayes.md GB-16) continue_SMC: the stored run's simulations put
+// back as the worker puts its own (a point per simulation, fitted), so that
+// the estimate is the stored run's; then its fixed part, as after a simulation
+void DensityLikelihoodEstimatorOutput::restore_simulations(const arma::mat &simulations, const arma::mat &noise,
+                                                           const std::vector<arma::uword> &stored_sizes,
+                                                           const Parameters &parameters)
+{
+  if (this->estimator->block_poisson)
+    Rcpp::stop("continue_SMC: a debiased simulation-based likelihood (debias = block_poisson(...)) cannot be continued.");
+  // (the continuation's outputs drew no simulations: the layout is the stored file's)
+  if (this->estimator->simulation_variable_sizes.empty())
+    this->estimator->simulation_variable_sizes = stored_sizes;
+  const std::vector<arma::uword> &sizes = this->estimator->simulation_variable_sizes;
+  arma::uword columns = 0;
+  for (arma::uword size : sizes)
+    columns += size;
+  const std::vector<std::string> read = this->estimator->density_estimator->get_variables();
+  if ((sizes.size() != read.size()) || (simulations.n_cols != columns) ||
+      ((noise.n_elem > 0) && (noise.n_rows != simulations.n_rows)))
+    Rcpp::stop("continue_SMC: the stored simulations have " + std::to_string(simulations.n_cols) + " numbers each, and the "
+               "factor's simulations have " + std::to_string(columns) + ".");
+  std::vector<Parameters> points(simulations.n_rows);
+  for (arma::uword i = 0; i < simulations.n_rows; ++i)
+  {
+    arma::uword at = 0;
+    for (size_t v = 0; v < sizes.size(); ++v)
+    {
+      points[i][read[v]] = arma::mat(simulations.row(i).subvec(at, at + sizes[v] - 1).t());
+      at += sizes[v];
+    }
+    if (noise.n_elem > 0)
+      points[i]["ilike_noise"] = arma::mat(noise.row(i).t());
+  }
+  this->fit(points);
+  this->evaluate_smcfixed_part(parameters);
+}
+
+double DensityLikelihoodEstimatorOutput::restored_value_shift() const
+{
+  const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
+  const ScoringRuleDensityEstimatorOutput* output = dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
+  if ((rule == NULL) || (output == NULL))
+    return 0.0;
+  const arma::uword n = rule->number_of_terms(*this->estimator->data);
+  const arma::uword k = (output->active_terms < 0) ? n : arma::uword(output->active_terms);
+  return rule->observation_term_shift(*this->estimator->data, k);
 }
 
 void DensityLikelihoodEstimatorOutput::subsample_fit(const std::vector<Parameters> &points)
@@ -290,15 +401,20 @@ size_t DensityLikelihoodEstimatorOutput::prequential_terms() const
   return rule->number_of_terms(*this->estimator->data);
 }
 
+// the simulations and noise in a compact record (store_output = TRUE; the
+// same for every output of an estimator)
+static size_t stored_simulation_size(const DensityLikelihoodEstimator* estimator)
+{
+  if (!estimator->get_store_output())
+    return 0;
+  return estimator->simulation_rows*(estimator->simulation_columns + estimator->noise_columns);
+}
+
 size_t DensityLikelihoodEstimatorOutput::compact_size() const
 {
-  // log-likelihood, time, and every simulated point (fixed for an estimator)
-  const size_t terms = this->prequential_terms();
-  if (this->points.empty())
-    return 2 + terms;
-  if (this->estimator->point_columns == 0)
-    this->estimator->point_columns = this->points[0].get_rowvec(this->estimator->variables).n_elem;
-  return 2 + this->points.size()*this->estimator->point_columns + terms;
+  // log-likelihood, time, (GB-16) with store_output = TRUE the simulations
+  // and a generator's noise, and (RL2) a prequential rule's terms
+  return 2 + stored_simulation_size(this->estimator) + this->prequential_terms();
 }
 
 void DensityLikelihoodEstimatorOutput::compact_values(double *values) const
@@ -306,11 +422,20 @@ void DensityLikelihoodEstimatorOutput::compact_values(double *values) const
   values[0] = this->log_likelihood;
   values[1] = this->time;
   size_t offset = 2;
-  for (auto i = this->points.begin(); i != this->points.end(); ++i)
+  // (GB-16) the simulations, one after another, then the noise
+  const size_t simulation_size = stored_simulation_size(this->estimator);
+  if (simulation_size > 0)
   {
-    arma::rowvec rv = i->get_rowvec(this->estimator->variables);
-    for (arma::uword k = 0; k < rv.n_elem; ++k)
-      values[offset++] = rv[k];
+    const size_t rows = this->estimator->simulation_rows;
+    const size_t columns = this->estimator->simulation_columns, noise_columns = this->estimator->noise_columns;
+    const bool complete = (this->stored_simulations.n_rows == rows) && (this->stored_simulations.n_cols == columns) &&
+                          ((noise_columns == 0) || ((this->stored_noise.n_rows == rows) && (this->stored_noise.n_cols == noise_columns)));
+    for (size_t i = 0; i < rows; ++i)
+      for (size_t k = 0; k < columns; ++k)
+        values[offset++] = complete ? this->stored_simulations(i, k) : arma::datum::nan;
+    for (size_t i = 0; i < rows; ++i)
+      for (size_t k = 0; k < noise_columns; ++k)
+        values[offset++] = complete ? this->stored_noise(i, k) : arma::datum::nan;
   }
   // (RL2) a prequential rule's term losses (NaN for those not computed)
   const size_t terms = this->prequential_terms();
@@ -341,7 +466,15 @@ void DensityLikelihoodEstimatorOutput::write_compact_values(const std::string &d
   this->estimator->pending_times.push_back(values[1]);
   size_t n = this->compact_size();
   const size_t terms = this->prequential_terms(); // (RL2: the last values)
-  this->estimator->pending_points.insert(this->estimator->pending_points.end(), values + 2, values + n - terms);
+  // (GB-16) the simulations and noise: written only for the final generation
+  const size_t simulation_size = stored_simulation_size(this->estimator);
+  if ((simulation_size > 0) && this->estimator->writing_final_generation)
+  {
+    const size_t s = this->estimator->simulation_rows*this->estimator->simulation_columns;
+    this->estimator->pending_simulations.insert(this->estimator->pending_simulations.end(), values + 2, values + 2 + s);
+    this->estimator->pending_noise.insert(this->estimator->pending_noise.end(), values + 2 + s, values + 2 + simulation_size);
+  }
+  (void)n;
   if (terms > 0)
   {
     this->estimator->term_columns = terms;
@@ -361,7 +494,21 @@ void DensityLikelihoodEstimatorOutput::close_ofstreams()
     std::shared_ptr<HighFive::File> file = h5_open_or_create(this->estimator->h5_file_path);
     h5_append_doubles(*file, "log_likelihood", this->estimator->pending_log_likelihoods);
     h5_append_doubles(*file, "time", this->estimator->pending_times);
-    h5_append_rows(*file, "vector_points", this->estimator->pending_points, this->estimator->point_columns);
+    // (GB-16) the final generation's simulations: one row per record
+    if (!this->estimator->pending_simulations.empty())
+    {
+      h5_append_rows(*file, "simulations", this->estimator->pending_simulations,
+                     this->estimator->simulation_rows*this->estimator->simulation_columns);
+      HighFive::Group root = file->getGroup("/");
+      h5_set_sizet_attr(root, "simulation_rows", {this->estimator->simulation_rows});
+      h5_set_sizet_attr(root, "simulation_variable_sizes",
+                        std::vector<size_t>(this->estimator->simulation_variable_sizes.begin(), this->estimator->simulation_variable_sizes.end()));
+      if (!this->estimator->pending_noise.empty())
+        h5_append_rows(*file, "noise", this->estimator->pending_noise,
+                       this->estimator->simulation_rows*this->estimator->noise_columns);
+    }
+    this->estimator->pending_simulations.clear();
+    this->estimator->pending_noise.clear();
     if (!this->estimator->pending_terms.empty())
       h5_append_rows(*file, "term_losses", this->estimator->pending_terms, this->estimator->term_columns);
     this->estimator->pending_terms.clear();

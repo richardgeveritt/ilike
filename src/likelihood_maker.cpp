@@ -756,7 +756,8 @@ namespace ilike
                                                            GeneratorJacobianPtr generator_jacobian_in,
                                                            size_t prequential_from_in,
                                                            size_t copies_in,
-                                                           const std::vector<std::string> &copy_variables_in)
+                                                           const std::vector<std::string> &copy_variables_in,
+                                                           bool covariate_rows_in)
   {
     IndependentProposalKernel *model_simulator = simulate_model_in;
     if (summary_statistics_in != NULL)
@@ -771,6 +772,9 @@ namespace ilike
                                                                                      rate_in);
     // (GB4) prequential: the rows forecast (before prepare, which reads them)
     density_estimator->set_prequential(prequential_from_in);
+    // (GB-19 S3) with covariates: scored row by row, each simulation a whole data set
+    if (covariate_rows_in)
+      density_estimator->set_covariate_rows();
     // (GB5) pro(…): the simulations' blocks, one per copy
     density_estimator->set_copies(copies_in);
     density_estimator->set_copy_variables(copy_variables_in); // (GB10)

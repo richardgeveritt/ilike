@@ -1,5 +1,7 @@
 #include "laplace_likelihood_estimator.h"
 #include "sample_path_mcmc.h"
+#include "ensemble_kalman_filter.h"
+#include "ensemble_kalman_output.h"
 #include "particle.h"
 #include "index.h"
 #include "smc.h"
@@ -162,6 +164,34 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
       this->refresh_cut_factors(moved);
       return moved;
     }
+  }
+  // (dev/algorithms/kalman.md QM-13) enkf(inner, …, path = x): one member's
+  // path from the ensemble Kalman smoother of the current run, chosen
+  // uniformly (an approximate draw from p(x | y, theta), as the filter is
+  // approximate)
+  if (const EnsembleKalmanOutput* ensemble_run = dynamic_cast<const EnsembleKalmanOutput*>(output))
+  {
+    const EnsembleKalmanFilter* enkf = dynamic_cast<const EnsembleKalmanFilter*>(ensemble_run->get_likelihood_estimator());
+    if ((enkf == NULL) || ensemble_run->smoothed.empty())
+      Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " keeps no smoothed path (enkf(inner, …, path = " +
+                 LatentCandidates::listed(this->variable) + ")).");
+    const size_t k = std::min(size_t(runif(rng) * double(ensemble_run->smoothed.size())), ensemble_run->smoothed.size() - 1);
+    Particle moved = particle;
+    for (const std::string &v : names)
+    {
+      arma::mat value = enkf->smoothed_path(*ensemble_run, k, v);
+      const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(v);
+      if ((current == NULL) || (current->n_rows != value.n_rows) || (current->n_cols != value.n_cols))
+        Rcpp::stop(who + ": " + v + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
+                   std::to_string(value.n_cols) + " (initial_values), one row per time.");
+      moved.parameters.overwrite_variable(v, value);
+    }
+    if ((this->index != NULL) && (this->index->begin() != this->index->end()))
+      moved.evaluate_likelihoods(this->index.get());
+    LatentCandidates::remake_stores(moved);
+    moved.set_acceptance(this->proposal.get(), true);
+    this->refresh_cut_factors(moved);
+    return moved;
   }
   const SMCOutput* run = dynamic_cast<const SMCOutput*>(output);
   if (run == NULL)

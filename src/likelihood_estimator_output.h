@@ -261,6 +261,7 @@ protected:
   
   friend HMMFactorVariables;
   friend VectorFactorVariables;
+  friend class SeedFromPartner; // (DA3: whether a paired output has made its draws)
   friend AnnealedLikelihoodEstimatorOutput;
   // (C2) draws an estimate again as it was drawn (estimate_replay.h)
   friend LikelihoodEstimatorOutput* replay_estimate(LikelihoodEstimator* estimator, const Parameters &parameters,

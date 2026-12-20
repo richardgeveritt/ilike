@@ -24,7 +24,9 @@ enum class FactorKind
 {
   prior,      // a prior (evaluated log density of parameters)
   likelihood, // any other factor (exact, simulation-based, algorithmic, ...)
-  none        // a factor entry that makes no estimator (a prior's simulator alone)
+  none,       // a factor entry that makes no estimator (a prior's simulator alone)
+  surrogate   // (DA2) outside the target (surrogate s = ...): no weight, no
+              // annealing or data tempering, never changed by the sequence
 };
 
 // the target of an algorithm: its factors, and its SMC sequence if any
@@ -32,10 +34,16 @@ struct TargetSpecification
 {
   std::vector<FactorKind> kinds;  // per recipe factor
   std::vector<bool> listed;       // per recipe factor: named by the sequence
+  // (DA2) per recipe factor: for a surrogate declared "for lik", lik's
+  // position (0-based); -1 otherwise (empty: none)
+  std::vector<int> approximates;
   bool sequence = false;          // the algorithm has an SMC sequence
   bool annealing = false;         // ... and it is annealing (tempering)
   std::string annealing_variable; // the sequence variable that is the power
   bool factors_listed = false;    // the sequence names the factors it affects
+  // (kalman.md QM-7) annealing(…, from = [...]): per recipe factor, raised to
+  // 1 - power (in the first target at power 0, out of the last at power 1)
+  std::vector<bool> from_listed;
   bool data_tempering = false;    // the sequence is data tempering (S2)
   std::string data_variable;      // ... and its variable (the fraction of the data)
   size_t number_of_sequences = 0;
@@ -87,6 +95,7 @@ struct FactorPlan
   bool in_weight = false;         // enters importance and SMC weights
   bool in_without_priors = false; // enters the index of likelihood factors
   bool annealed = false;          // raised to the annealing power
+  bool annealed_down = false;     // (QM-7, from = [...]) ... as 1 - power
   bool fixed_in_smc = true;       // its value does not change along the sequence (only a power may)
   bool data_tempered = false;     // its data points enter along the sequence (S2)
 };

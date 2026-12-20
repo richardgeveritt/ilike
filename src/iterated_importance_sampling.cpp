@@ -6,6 +6,7 @@
 #include "mixture_proposal_kernel.h"
 #include "gaussian_independent_proposal_kernel.h"
 #include "utils.h"
+#include "pareto_smoothing.h"
 #include <memory>
 #include <vector>
 
@@ -87,6 +88,11 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
     Rcpp::stop("adapt = amis: the mixture's heuristic is balance (the default), without groups: every point is reweighted by the "
                "proposals' densities, which must be densities of the point alone.");
 
+  // (P7, smoothing = pareto(use = adaptation)) the next proposal is fitted
+  // from Pareto smoothed weights; the estimates and the weighted sample keep
+  // the raw ones
+  const bool smoothed_fit = alg->is_pareto_smoothing() && (alg->get_pareto_smoothing_when() == 3);
+
   std::vector<double> iteration_estimates;
   // (amis) every point so far: its values, log target, and log density
   // under every proposal used (one column per run)
@@ -154,6 +160,8 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
       std::unique_ptr<IndependentProposalKernel> next(proposal->independent_proposal_kernel_duplicate());
       MixtureProposalKernel *next_mixture = dynamic_cast<MixtureProposalKernel*>(next.get());
       arma::colvec W = arma::exp(generation.normalised_log_weights);
+      if (smoothed_fit && (generation.adaptation_log_weights.n_elem == W.n_elem))
+        W = arma::exp(generation.adaptation_log_weights - log_sum_exp(generation.adaptation_log_weights));
       const size_t J = next_mixture->number_of_components();
       final_means.set_size(J, x.n_cols);
       for (size_t j = 0; j < J; ++j)
@@ -179,6 +187,8 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
       arma::colvec log_weights(points.n_rows);
       for (size_t i = 0; i < points.n_rows; ++i)
         log_weights[i] = log_targets[i] - log_sum_exp(arma::colvec(log_densities.row(i).t() + log_shares));
+      if (smoothed_fit)
+        pareto_smooth_log_weights(log_weights);
       arma::colvec W = arma::exp(log_weights - log_sum_exp(log_weights));
       arma::rowvec mean = W.t()*points;
       arma::mat centred = points.each_row() - mean;

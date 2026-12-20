@@ -141,3 +141,14 @@ test_that("the version step: older pro(…) factors without a rate get rate = 1"
   expect_equal(ilike:::convert_ilike_version_lines(up, "0.0.144.0", "0.0.143.0"), up)
   expect_error(ilike:::convert_ilike_version_lines(old, "0.0.144.0", "0.0.143.0"), "no earlier form")
 })
+
+# (Q-DA6) from 0.0.165.0 a screened move without refresh = refreshes its
+# estimated surrogates in MCMC(); older files get refresh = false (screened
+# moves only: refresh needs a screen)
+test_that("the version step: older screened moves without refresh get refresh = false", {
+  old = c("algorithm mcmc {", "  move m = metropolis(norm_rw(theta, 1), screen = [s])",
+          "  move n = metropolis(norm_rw(theta, 0.5))", "  move e = exchange(norm_rw(beta, 1), screen = [s], refresh = true)", "}")
+  up = ilike:::convert_ilike_version_lines(old, "0.0.164.0", "0.0.165.0")
+  expect_equal(up, c(old[1], "  move m = metropolis(norm_rw(theta, 1), screen = [s], refresh = false)", old[3:5]))
+  expect_equal(ilike:::convert_ilike_version_lines(up, "0.0.165.0", "0.0.164.0"), up)
+})

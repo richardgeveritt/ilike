@@ -230,6 +230,8 @@ ImportanceSampler *get_importance_sampler(
       true, true, false, parallel_in, grain_size_in, "");
   if (nested && !nested->types.empty())
     sampler->set_follows_caller_target(true);
+  if (!nested)
+    apply_pareto_smoothing(sampler, model, false);
   return sampler;
 }
 
@@ -254,6 +256,9 @@ static void apply_output_options(const RecipeValue &model, SMC *alg, const std::
   // waste-free SMC (SMC_with_MCMC only)
   if (model.contains("waste_free_chains"))
     alg->set_waste_free_chains(size_t((model["waste_free_chains"]).as_double()));
+  // (DA4) the first generation from A points, each copied
+  if (model.contains("initial_points"))
+    alg->set_initial_points(size_t((model["initial_points"]).as_double()));
   // (dev/plan.md 3.21 (c5)) nothing is written without a results name: the
   // SMCs (this one and those inside its factors) then store only the final
   // states of their moves' chains
@@ -1296,6 +1301,7 @@ SMCMCMCMove *get_smc_mcmc_move(
         grain_size_in, "");
   }
   apply_resampling_scheme(alg, model, "SMC");
+  apply_pareto_smoothing(alg, model);
   // (M4) factors set from the population (sav(…, at = adaptive, path = nodes(…)))
   alg->add_population_adaptation();
   // (NS, smc.md V4) sequence = nested_sampling(…): the nested-sampling record;
@@ -1743,6 +1749,42 @@ Rcpp::NumericVector do_smc_mcmc_move(
       alg->set_initial_terms(size_t(Rcpp::as<int>(item["factor"]) - 1), Rcpp::as<arma::mat>(item["values"]));
     }
   }
+  // (smc2.md CF) and the filters at the stored run's end, per filter factor
+  if (model_R.containsElementNamed("continue_filters"))
+  {
+    Rcpp::List filters = model_R["continue_filters"];
+    for (R_xlen_t k = 0; k < filters.size(); ++k)
+    {
+      Rcpp::List item = filters[k];
+      SMC::StoredFilters stored;
+      stored.points = Rcpp::as<arma::mat>(item["points"]);
+      stored.log_weights = Rcpp::as<arma::colvec>(item["log_weights"]);
+      stored.log_likelihoods = Rcpp::as<arma::colvec>(item["log_likelihoods"]);
+      if (item.containsElementNamed("committed_log_likelihoods"))
+        stored.committed_log_likelihoods = Rcpp::as<arma::colvec>(item["committed_log_likelihoods"]);
+      stored.committed = size_t(Rcpp::as<int>(item["committed"]));
+      alg->set_initial_filters(size_t(Rcpp::as<int>(item["factor"]) - 1), stored);
+    }
+  }
+  // (generalised-bayes.md GB-16) and the simulation-based factors'
+  // simulations at the stored run's end, per factor (store_output = TRUE)
+  if (model_R.containsElementNamed("continue_simulations"))
+  {
+    Rcpp::List simulations = model_R["continue_simulations"];
+    for (R_xlen_t k = 0; k < simulations.size(); ++k)
+    {
+      Rcpp::List item = simulations[k];
+      SMC::StoredSimulations stored;
+      stored.simulations = Rcpp::as<arma::mat>(item["simulations"]);
+      if (item.containsElementNamed("noise"))
+        stored.noise = Rcpp::as<arma::mat>(item["noise"]);
+      stored.rows = size_t(Rcpp::as<int>(item["rows"]));
+      if (item.containsElementNamed("variable_sizes"))
+        for (double size : Rcpp::as<std::vector<double>>(item["variable_sizes"]))
+          stored.variable_sizes.push_back(arma::uword(size));
+      alg->set_initial_simulations(size_t(Rcpp::as<int>(item["factor"]) - 1), stored);
+    }
+  }
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
@@ -1764,6 +1806,20 @@ Rcpp::NumericVector do_smc_mcmc_move(
   // nested-sampling estimate, which replace it as the value
   if (alg->get_estimator_record() == NULL)
     add_variance_results(result, alg, output);
+  // (generalised-bayes.md GB-16) a continuation's restored simulation-based
+  // factors: each one's common shift from its stored values (factor numbers from 1)
+  if (!alg->get_restored_shifts().empty())
+  {
+    Rcpp::NumericVector shifts;
+    Rcpp::CharacterVector names;
+    for (const auto &item : alg->get_restored_shifts())
+    {
+      shifts.push_back(item.second);
+      names.push_back(std::to_string(item.first + 1));
+    }
+    shifts.attr("names") = names;
+    result.attr("restored_shifts") = shifts;
+  }
   // (OA1, dev/algorithms/smc.md) the schedule (the start, then each target's
   // value of the sequence variable), each step's conditional ESS, and the
   // estimated global barrier: the sum over steps of sqrt(log N - log CESS)
@@ -2060,6 +2116,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                           proposal_in, without_cancelled_index, full_index,
                           plan.proposal_is_evaluated, results_name_in);
   apply_resampling_scheme(alg, model, who);
+  apply_pareto_smoothing(alg, model);
   // (MIS-5, P2) a constant target with a fixed schedule: average the steps
   {
     bool constant = (sequencer_schedules.size() == 1) && (sequencer_schedules[0].size() >= 2) &&
@@ -2558,12 +2615,27 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   std::unique_ptr<EnsembleKalmanOutput> output(alg->run());
 }
 
+// (dev/algorithms/kalman.md QM-12) a state-space model whose data read a
+// latent Gaussian observation (the measurement factor's data, not data) is
+// filtered by enkf only
+static void refuse_latent_measurement(const RecipeValue &model, const std::string &filter)
+{
+  if (!model.contains("factor"))
+    return;
+  const RecipeValue &factors = model["factor"];
+  for (size_t i = 0; i < factors.size(); ++i)
+    if (factors[i].is_list() && factors[i].contains("latent_measurement"))
+      stop(filter + ": the data's density reads " + factors[i]["latent_measurement"].as_string() + ", the data of a Gaussian measurement "
+           "factor that are not data (a latent Gaussian observation); such a model is filtered by enkf(…) only.");
+}
+
 KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
                                 const RecipeValue &parameters,
                                 const Parameters &algorithm_parameters,
                                 size_t kf_iterations_to_store,
                                 bool write_to_file_at_each_iteration,
                                 const std::string &results_name_in) {
+  refuse_latent_measurement(model, "The Kalman filter");
   RecipeValue prior_mean_and_covariance =
       get_prior_mean_and_covariance(model, parameters);
 
@@ -2582,7 +2654,7 @@ KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
     make_stacked_kalman(model, parameters, prior_mean_in, prior_covariance_in, predictor_in, updaters_in,
                         layout_names, layout_sizes);
 
-  RecipeValue filtering_info = get_ssm_info(model, parameters);
+  RecipeValue filtering_info = get_ssm_info(model, parameters, the_data);
 
   std::string index_name_in = filtering_info[0];
   size_t first_index_in = filtering_info[1];
@@ -2694,7 +2766,7 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
 
   bool smcfixed_flag = true;
 
-  RecipeValue filtering_info = get_ssm_info(model, parameters);
+  RecipeValue filtering_info = get_ssm_info(model, parameters, the_data);
 
   std::string index_name_in = filtering_info[0];
   size_t first_index_in = filtering_info[1];
@@ -2719,6 +2791,33 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
   std::vector<size_t> enk_indices =
       get_enk_likelihood_indices(model, parameters);
 
+  // (dev/algorithms/kalman.md QM-12) data z whose statement reads a latent
+  // Gaussian observation w (the measurement factor's data, not data): w
+  // gets a placeholder of z's shape (the filter's steps slice it; its values
+  // are never read) and the filter z's density
+  std::string latent_variable;
+  EvaluateLogLikelihoodPtr latent_log_density = NULL;
+  if (model.contains("factor"))
+  {
+    const RecipeValue &factors = model["factor"];
+    for (size_t i = 0; i < factors.size(); ++i)
+    {
+      if (!factors[i].is_list() || !factors[i].contains("latent_measurement"))
+        continue;
+      if (latent_log_density != NULL)
+        stop("enkf: the data's statements read latent Gaussian observations from more than one factor; one is available.");
+      if (!factors[i].contains("evaluate_log_likelihood"))
+        stop("enkf: the data's statement that reads " + factors[i]["latent_measurement"].as_string() + " has no log density.");
+      latent_variable = factors[i]["latent_measurement"].as_string();
+      latent_log_density = factors[i]["evaluate_log_likelihood"].function_pointer<EvaluateLogLikelihoodPtr>();
+      const std::string data_name = factors[i]["latent_data"].as_string();
+      if (the_data->find_vector(data_name) == NULL)
+        stop("enkf: the data " + data_name + " are not given.");
+      if (the_data->find_vector(latent_variable) == NULL)
+        (*the_data)[latent_variable] = arma::mat(arma::size((*the_data)[data_name]), arma::fill::zeros);
+    }
+  }
+
   measurement_covariance_estimators_in = get_measurement_covariance_estimators(
       rng, seed, the_data, model, parameters, enk_indices, transform,
       data_created_in_get_measurement_covariance_estimators);
@@ -2738,27 +2837,31 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
     }
   }
 
-  if (write_to_file_at_each_iteration) {
-    return new EnsembleKalmanFilter(
+  EnsembleKalmanFilter *filter = new EnsembleKalmanFilter(
         rng, seed, the_data, enk_iterations_to_store, index_name_in,
         time_name_in, time_diff_name_in, first_index_in, last_index_in,
         predictions_per_update_in, update_time_step_in, initial_time_in,
         number_of_ensemble_members, shifter, NULL, proposal_in, transition,
         measurement_covariance_estimators_in, smcfixed_flag, true, parallel_in,
-        grain_size_in, results_name_in.c_str());
-  } else {
-    return new EnsembleKalmanFilter(
-        rng, seed, the_data, enk_iterations_to_store, index_name_in,
-        time_name_in, time_diff_name_in, first_index_in, last_index_in,
-        predictions_per_update_in, update_time_step_in, initial_time_in,
-        number_of_ensemble_members, shifter, NULL, proposal_in, transition,
-        measurement_covariance_estimators_in, smcfixed_flag, true, parallel_in,
-        grain_size_in, "");
+        grain_size_in, write_to_file_at_each_iteration ? results_name_in.c_str() : "");
+  // (QM-12) the hierarchical update, with the stochastic shifter only
+  if (latent_log_density != NULL)
+  {
+    if (dynamic_cast<StochasticEnsembleShifter*>(shifter) == NULL)
+    {
+      delete filter;
+      stop("enkf with data whose density reads the latent Gaussian observation " + latent_variable + ": the update draws a "
+           "pseudo-observation for each member, which needs the stochastic shifter (shifter = stochastic).");
+    }
+    filter->set_latent_measurement(latent_variable, latent_log_density);
   }
+  // (2026-12-19) a caller's variable named as an inner state is not passed in
+  filter->set_inner_states(inner_state_names(model));
+  return filter;
 }
 
 // [[Rcpp::export]]
-double do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                                  const Rcpp::List &algorithm_parameter_list_R,
                                  size_t number_of_ensemble_members,
                                  size_t enk_iterations_to_store,
@@ -2791,6 +2894,10 @@ double do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &pa
   if (model.contains("enk_random_numbers"))
     alg->set_random_numbers(enkf_random_numbers(model["enk_random_numbers"].as_string(),
                                                 model.contains("enk_scramble") ? model["enk_scramble"].as_string() : std::string("owen")));
+  // (dev/algorithms/kalman.md QM-13) EnKF(…, smoother = TRUE, lag = L)
+  if (model.contains("enk_smoother") && model["enk_smoother"].as_bool())
+    alg->set_smoother(std::vector<std::string>{"ilike_enkf_smoother"},
+                      model.contains("enk_smoother_lag") ? size_t(model["enk_smoother_lag"].as_double()) : 0);
 
   EnsembleKalmanOutput *output = alg->run();
 
@@ -2799,16 +2906,19 @@ double do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &pa
       output->write(results_name_in.c_str());
   }
 
-  double log_likelihood = output->log_likelihood;
+  Rcpp::NumericVector result = Rcpp::NumericVector::create(output->log_likelihood);
+  // (QM-13) the smoothed members
+  if (alg->keeps_smoother())
+    result.attr("smoothed") = alg->smoothed_array(*output);
 
   delete output;
   delete alg;
 
-  return log_likelihood;
+  return result;
 }
 
 // [[Rcpp::export]]
-double do_ensemble_kalman_filter_with_fixed_params(
+Rcpp::NumericVector do_ensemble_kalman_filter_with_fixed_params(
     const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list,
     size_t number_of_ensemble_members, size_t enk_iterations_to_store,
@@ -2840,6 +2950,10 @@ double do_ensemble_kalman_filter_with_fixed_params(
   if (model.contains("enk_random_numbers"))
     alg->set_random_numbers(enkf_random_numbers(model["enk_random_numbers"].as_string(),
                                                 model.contains("enk_scramble") ? model["enk_scramble"].as_string() : std::string("owen")));
+  // (dev/algorithms/kalman.md QM-13) EnKF(…, smoother = TRUE, lag = L)
+  if (model.contains("enk_smoother") && model["enk_smoother"].as_bool())
+    alg->set_smoother(std::vector<std::string>{"ilike_enkf_smoother"},
+                      model.contains("enk_smoother_lag") ? size_t(model["enk_smoother_lag"].as_double()) : 0);
 
   EnsembleKalmanOutput *output =
       alg->run(list_to_parameters(fixed_parameter_list));
@@ -2849,12 +2963,15 @@ double do_ensemble_kalman_filter_with_fixed_params(
       output->write(results_name_in.c_str());
   }
 
-  double log_likelihood = output->log_likelihood;
+  Rcpp::NumericVector result = Rcpp::NumericVector::create(output->log_likelihood);
+  // (QM-13) the smoothed members
+  if (alg->keeps_smoother())
+    result.attr("smoothed") = alg->smoothed_array(*output);
 
   delete output;
   delete alg;
 
-  return log_likelihood;
+  return result;
 }
 
 // (SD3) the initial draw of a state observed exactly in full: nothing
@@ -2869,6 +2986,7 @@ ParticleFilter *get_particle_filter(
     size_t grain_size_in, const std::string &results_name_in, size_t *seed,
     std::vector<Data> &data_created_in_get_likelihood_estimators,
     std::vector<Data> &data_created_in_get_measurement_covariance_estimators) {
+  refuse_latent_measurement(model, "The particle filter");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   IndependentProposalKernel *proposal_in;
   bool proposal_is_evaluated_in;
@@ -2947,7 +3065,7 @@ ParticleFilter *get_particle_filter(
   SMCCriterion *resampling_criterion =
       get_resampling_method(model, parameters, number_of_particles);
 
-  RecipeValue filtering_info = get_ssm_info(model, parameters);
+  RecipeValue filtering_info = get_ssm_info(model, parameters, the_data);
 
   std::string index_name_in = filtering_info[0];
   size_t first_index_in = filtering_info[1];
@@ -3015,6 +3133,7 @@ ParticleFilter *get_particle_filter(
         smcfixed_flag, true, false, parallel_in, grain_size_in, "");
   }
   apply_resampling_scheme(filter, model, "particle filter");
+  apply_pareto_smoothing(filter, model);
   // (WH stage 2, dev/algorithms/state-space.md Q13) data a measurement reads
   // whole at every time (a local Whittle factor's signal)
   if (model.contains("whole_data"))
@@ -3127,6 +3246,8 @@ ParticleFilter *get_particle_filter(
     if (!lagged.empty())
       filter->set_lagged(lagged, states, "previous_");
   }
+  // (2026-12-19) a caller's variable named as an inner state is not passed in
+  filter->set_inner_states(inner_state_names(model));
   return filter;
 }
 

@@ -103,7 +103,7 @@ double TransformedIndependentProposalKernel::subsample_evaluate_independent_kern
 Parameters TransformedIndependentProposalKernel::independent_simulate(RandomNumberGenerator &rng) const
 {
   if (this->distribution_on_transformed_space==true)
-    return this->transform->transform(this->proposal->independent_simulate(rng));
+    return this->keeping_noise(this->proposal->independent_simulate(rng));
   else
   {
     Parameters output(this->proposal->independent_simulate(rng));
@@ -117,7 +117,7 @@ Parameters TransformedIndependentProposalKernel::independent_simulate(RandomNumb
 {
   if (this->distribution_on_transformed_space==true)
   {
-    return this->transform->transform(this->proposal->independent_simulate(rng,
+    return this->keeping_noise(this->proposal->independent_simulate(rng,
                                                                            conditioned_on_parameters));
   }
   else
@@ -132,7 +132,7 @@ Parameters TransformedIndependentProposalKernel::independent_simulate(RandomNumb
 Parameters TransformedIndependentProposalKernel::subsample_independent_simulate(RandomNumberGenerator &rng) const
 {
   if (this->distribution_on_transformed_space==true)
-    return this->transform->transform(this->proposal->subsample_independent_simulate(rng));
+    return this->keeping_noise(this->proposal->subsample_independent_simulate(rng));
   else
   {
     Parameters output(this->proposal->independent_simulate(rng));
@@ -145,7 +145,7 @@ Parameters TransformedIndependentProposalKernel::subsample_independent_simulate(
                                                                                 const Parameters &conditioned_on_parameters) const
 {
   if (this->distribution_on_transformed_space==true)
-    return this->transform->transform(this->proposal->subsample_independent_simulate(rng,
+    return this->keeping_noise(this->proposal->subsample_independent_simulate(rng,
                                                                                      conditioned_on_parameters));
   else
   {
@@ -159,7 +159,7 @@ Parameters TransformedIndependentProposalKernel::subsample_independent_simulate(
                                                                                 const std::string &variable) const
 {
   if (this->distribution_on_transformed_space==true)
-    return this->transform->transform(this->proposal->subsample_independent_simulate(rng,
+    return this->keeping_noise(this->proposal->subsample_independent_simulate(rng,
                                                                                      variable));
   else
   {
@@ -174,7 +174,7 @@ Parameters TransformedIndependentProposalKernel::subsample_independent_simulate(
                                                                                 const Parameters &conditioned_on_parameters) const
 {
   if (this->distribution_on_transformed_space==true)
-    return this->transform->transform(this->proposal->subsample_independent_simulate(rng,
+    return this->keeping_noise(this->proposal->subsample_independent_simulate(rng,
                                                                                      variable,
                                                                                      conditioned_on_parameters));
   else

@@ -24,6 +24,9 @@ class PlateLikelihoodEstimator;
 
 // the parameters of copy j (from 0): each replicated variable's row j, as a column
 Parameters pro_copy(const Parameters &parameters, const std::vector<std::string> &variables, arma::uword j);
+// (GB-17) whether variable is copy j of a copied matrix (named <name>_(j + 1))
+bool pro_matrix_copy(const std::string &variable, const std::vector<std::string> &variables, const Parameters &parameters,
+                     std::string &name, arma::uword &j);
 
 // the log score: w sum_i log(m^-1 sum_j p(y_i | theta_j)), with log p(y_i |
 // theta_j) the terms of the likelihood written as model statements (one term

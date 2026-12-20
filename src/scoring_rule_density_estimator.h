@@ -36,7 +36,7 @@ enum class ScoringRuleKind { energy = 0, kernel = 1, mmd = 2 };
 // observation's elements, columns the variable's elements) at the noise u,
 // for x = h(theta, u); generated from the user's templated h by forward-mode
 // automatic differentiation
-typedef arma::mat (*GeneratorJacobianPtr)(const std::string &variable, const Parameters &parameters, const arma::colvec &u);
+// (now in simulation_jacobian.h, shared with the other estimators)
 
 class ScoringRuleDensityEstimator : public DensityEstimator
 {
@@ -86,13 +86,17 @@ public:
   // (GB3) the gradient of -rate * loss with respect to variable, for
   // simulations x (m x d) made from the noise rows (m x q) at parameters, by
   // the chain rule through the generator's Jacobian
-  void set_generator_jacobian(GeneratorJacobianPtr jacobian_in) { this->generator_jacobian = jacobian_in; }
-  bool has_gradient() const { return this->generator_jacobian != NULL; }
+  bool has_gradient() const { return this->has_generator_jacobian(); }
+  // (GB-19 S3) data: the data, for a generator given it (covariates)
   arma::mat gradient_of_log(const std::string &variable, const Parameters &parameters,
                             const arma::mat &x, const arma::mat &noise, const arma::mat &y,
-                            const arma::colvec &c = arma::colvec()) const;
+                            const arma::colvec &c = arma::colvec(), const Data* data = NULL) const;
   // d loss / d x_a for each simulation a (m x d), equal weights
   arma::mat loss_gradient_in_simulations(const arma::mat &x, const arma::mat &y, const arma::colvec &c = arma::colvec()) const;
+  // (GB-19 S3) the same for the rule as it is used: row by row (prequential,
+  // or with covariates) each row's simulations against its observation, the
+  // gradients put back in the simulations' columns; otherwise as above
+  arma::mat simulation_gradient(const arma::mat &x, const arma::mat &y, const arma::colvec &c = arma::colvec()) const;
 
   // (GB4) prequential: each simulation is a forecast of every row from
   // `from` (numbered from 1) to the last, stacked as rows (flattened, column
@@ -100,6 +104,12 @@ public:
   // forecasts at row t, of which the first k count fully and row k + 1 with
   // the share r (data tempering); k beyond the terms: all of them
   void set_prequential(size_t from_in) { this->prequential_from = from_in; }
+  // (GB-19 S3) with covariates: each simulation is a whole data set at the
+  // observed covariates, scored row by row as a prequential rule from row 1;
+  // the rows are exchangeable, so data tempering may take them in a random order
+  void set_covariate_rows() { this->prequential_from = 1; this->covariate_rows = true; }
+  bool has_covariate_rows() const { return this->covariate_rows; }
+  bool has_tempering_order() const { return !this->tempering_order.empty(); }
   // (GB5) pro(…): the simulations are `copies` blocks of equal size, one per
   // copy (in order), and the pairwise term is the mixture's, estimated
   // without bias: within-copy pairs averaged over M(M - 1), between-copy
@@ -110,6 +120,10 @@ public:
   void set_copy_variables(const std::vector<std::string> &variables_in) { this->copy_variables = variables_in; }
   bool is_prequential() const { return this->prequential_from > 0; }
   size_t number_of_terms(const Parameters &data) const { return this->observation_rows(data).n_rows; }
+  // (generalised-bayes.md GB-16) an MMD's value over its first k observations
+  // with all the data's observation term, minus that with the first k's own:
+  // -rate k (term(all) - term(first k)); 0 for the other rules
+  double observation_term_shift(const Parameters &data, arma::uword k) const;
   double prequential_rated_loss(const arma::mat &x, const arma::mat &y, size_t k, double r) const;
   // (GB4) term t's rated loss alone (t from 0)
   double prequential_term(const arma::mat &x, const arma::mat &y, arma::uword t) const;
@@ -132,8 +146,8 @@ protected:
   double rate;
   double observation_term;   // (mmd) the y-y average, fixed by the data
   bool prepared;
-  GeneratorJacobianPtr generator_jacobian = NULL; // (GB3)
   size_t prequential_from = 0;                     // (GB4) 0: not prequential
+  bool covariate_rows = false;                     // (GB-19 S3)
   size_t copies = 1;                               // (GB5)
   std::vector<std::string> copy_variables;         // (GB10)
   std::vector<size_t> tempering_order;             // (GB11) empty: the rows' order

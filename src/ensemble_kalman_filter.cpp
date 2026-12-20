@@ -1,4 +1,6 @@
 #include "ensemble_kalman_filter.h"
+#include "rqmc_points.h"
+#include "utils.h"
 #include "caller_tempering.h"
 #include "ensemble_kalman_output.h"
 #include "factors.h"
@@ -181,6 +183,14 @@ void EnsembleKalmanFilter::make_copy(const EnsembleKalmanFilter &another)
   this->exchange_multiply = another.exchange_multiply;
   this->exchange_max = another.exchange_max;
   this->unbiased_density = another.unbiased_density;
+  this->latent_variable = another.latent_variable;
+  this->latent_log_density = another.latent_log_density;
+  this->latent_draws = another.latent_draws;
+  this->latent_sweeps = another.latent_sweeps;
+  this->latent_random_numbers = another.latent_random_numbers;
+  this->smoother_variables = another.smoother_variables;
+  this->inner_states = another.inner_states;
+  this->smoother_lag = another.smoother_lag;
   this->followed_steps = another.followed_steps; // (the same counter: shared)
   this->lag = another.lag;
 
@@ -392,8 +402,10 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
   }
 }
 
-EnsembleKalmanOutput* EnsembleKalmanFilter::specific_run(const Parameters &conditioned_on_parameters)
+EnsembleKalmanOutput* EnsembleKalmanFilter::specific_run(const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   EnsembleKalmanOutput* current_state = this->ensemble_kalman_initialise(conditioned_on_parameters);
   this->ensemble_kalman_simulate(current_state, conditioned_on_parameters);
   this->ensemble_kalman_evaluate(current_state, conditioned_on_parameters);
@@ -401,8 +413,10 @@ EnsembleKalmanOutput* EnsembleKalmanFilter::specific_run(const Parameters &condi
   return current_state;
 }
 
-EnsembleKalmanOutput* EnsembleKalmanFilter::specific_ensemble_kalman_initialise(const Parameters &parameters)
+EnsembleKalmanOutput* EnsembleKalmanFilter::specific_ensemble_kalman_initialise(const Parameters &parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &parameters = this->without_path(parameters_given, ilike_visible_storage);
   this->current_index = this->first_index;
   this->ensemble_factors->set_data(this->current_index, this->last_index);
   
@@ -420,8 +434,10 @@ EnsembleKalmanOutput* EnsembleKalmanFilter::specific_ensemble_kalman_initialise(
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_simulate(EnsembleKalmanOutput* current_state,
-                                                    const Parameters &conditioned_on_parameters)
+                                                    const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   // (C265) a following filter draws its initial ensemble when the output is
   // first evaluated, at the first time (follow_from_start)
   if (this->follows_caller_target)
@@ -505,8 +521,10 @@ MoveOutput* EnsembleKalmanFilter::subsample_move(RandomNumberGenerator &rng,
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_evaluate(EnsembleKalmanOutput* current_state,
-                                                    const Parameters &conditioned_on_parameters)
+                                                    const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   if (!this->sequencer_limit_is_fixed)
   {
     Rcpp::stop("EnsembleKalmanFilter::evaluate - setting limit with parameters not yet written.");
@@ -529,8 +547,10 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate(EnsembleKalmanOutput* curren
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate(EnsembleKalmanOutput* current_state,
-                                                              const Parameters &conditioned_on_parameters)
+                                                              const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   if (!this->sequencer_limit_is_fixed)
   {
     Rcpp::stop("EnsembleKalmanFilter::evaluate - setting limit with parameters not yet written.");
@@ -553,14 +573,18 @@ void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate(EnsembleKalmanOutp
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate_smcfixed_part(EnsembleKalmanOutput* simulation,
-                                                                            const Parameters &conditioned_on_parameters)
+                                                                            const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate_smcadaptive_part_given_smcfixed(EnsembleKalmanOutput* current_state,
-                                                                                              const Parameters &conditioned_on_parameters)
+                                                                                              const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   // set sequencer to have values from conditioned_on_parameters
   //if (!this->sequencer_limit_is_fixed)
   //  this->sequencer.set_next_with_parameter(conditioned_on_parameters);
@@ -607,13 +631,17 @@ void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate_smcadaptive_part_g
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcfixed_part(EnsembleKalmanOutput* current_state,
-                                                                  const Parameters &conditioned_on_parameters)
+                                                                  const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixed(EnsembleKalmanOutput* current_state,
-                                                                                    const Parameters &conditioned_on_parameters)
+                                                                                    const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   // (C269, PMMH P1) the transition's values that depend only on its declared
   // parameters, for this run
   if (this->transition_model_kernel != NULL)
@@ -627,6 +655,11 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
   // measurement noise from the generator's running stream
   current_state->begin_run_stream(this->get_rng_pointer());
   current_state->begin_run_draw(this->get_seed_pointer());
+  // (QM-12) the parameters the data's density may read
+  if (this->latent_log_density != NULL)
+    this->latent_given = conditioned_on_parameters;
+  // (QM-13) each run's smoother starts empty
+  current_state->smoothed.clear();
   // set sequencer to have values from conditioned_on_parameters
   //if (!this->sequencer_limit_is_fixed)
   //  this->sequencer.set_next_with_parameter(conditioned_on_parameters);
@@ -720,8 +753,10 @@ void EnsembleKalmanFilter::ensemble_kalman_subsample_simulate(EnsembleKalmanOutp
 }
 
 void EnsembleKalmanFilter::ensemble_kalman_subsample_simulate(EnsembleKalmanOutput* current_state,
-                                                              const Parameters &conditioned_on_parameters)
+                                                              const Parameters &conditioned_on_parameters_given)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   if (current_state->all_ensembles.size()==0)
   {
     VectorIndex index(this->current_index);
@@ -837,16 +872,19 @@ void EnsembleKalmanFilter::set_random_numbers(int random_numbers_in)
 
 bool EnsembleKalmanFilter::defers_simulation() const
 {
-  return !this->follows_caller_target && this->sequencer_limit_is_fixed && !this->unbiased_density &&
+  // (QM-12: with a latent observation the Gaussian factor's bound does not bound the data's density)
+  return !this->follows_caller_target && this->sequencer_limit_is_fixed && !this->unbiased_density && (this->latent_log_density == NULL) &&
     (this->ensemble_factors != NULL) && this->ensemble_factors->measurement_maximum_known() &&
     (this->last_index >= this->first_index);
 }
 
 double EnsembleKalmanFilter::run_with_threshold(EnsembleKalmanOutput* simulation,
-                                                const Parameters &conditioned_on_parameters,
+                                                const Parameters &conditioned_on_parameters_given,
                                                 double threshold,
                                                 bool &below)
 {
+  Parameters ilike_visible_storage; // (QM-13) without the caller's path variables
+  const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   below = false;
   if (!this->defers_simulation())
     return simulation->evaluate(conditioned_on_parameters);
@@ -898,6 +936,9 @@ double EnsembleKalmanFilter::step_log_density(EnsembleKalmanOutput* current_stat
 
 double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, bool commit)
 {
+  // (QM-12) non-Gaussian data through a latent Gaussian observation
+  if (this->latent_log_density != NULL)
+    return this->latent_assimilate(current_state, commit);
   Ensemble* ensemble = &current_state->back();
   size_t J = this->ensemble_factors->number_of_measurement_factors();
   if (J <= 1)
@@ -907,7 +948,13 @@ double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, boo
     double increment = this->step_log_density(current_state);
     if (commit)
     {
+      // (QM-13) the forecast, for the smoother
+      std::vector<arma::colvec> forecast;
+      if (!this->smoother_variables.empty())
+        forecast = ensemble->partially_packed_members_col;
       this->the_worker->shift(ensemble, 1.0);
+      if (!this->smoother_variables.empty())
+        this->smoother_step(current_state, forecast);
       this->the_worker->unpack(ensemble);
     }
     if (ensemble->compact)
@@ -945,6 +992,7 @@ double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, boo
   };
 
   std::vector<arma::colvec> original_positions;
+  std::vector<arma::colvec> first_forecast; // (QM-13)
   double increment = 0.0;
   for (size_t j = 0; j < J; ++j)
   {
@@ -957,12 +1005,17 @@ double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, boo
     this->the_worker->pack(ensemble);
     if ((j == 0) && !commit)
       original_positions = ensemble->partially_packed_members_col;
+    if ((j == 0) && commit && !this->smoother_variables.empty())
+      first_forecast = ensemble->partially_packed_members_col;
     this->find_measurement_covariances(current_state);
     increment += this->step_log_density(current_state);
     this->the_worker->shift(ensemble, 1.0);
   }
   if (commit)
   {
+    // (QM-13) the smoother, on the step's whole increment (all the passes)
+    if (!this->smoother_variables.empty())
+      this->smoother_step(current_state, first_forecast);
     this->the_worker->unpack(ensemble);
   }
   else
@@ -986,6 +1039,8 @@ double EnsembleKalmanFilter::follow_trial_value(EnsembleKalmanOutput* current_st
   double value = current_state->committed_log_likelihood;
   if (value == -arma::datum::inf)
     return value;
+  if (this->latent_log_density != NULL)
+    this->latent_given = conditioned_on_parameters; // (QM-12)
   switch (caller_trial(current_state->followed_steps, k, r))
   {
     case CallerTrial::committed:
@@ -1006,6 +1061,8 @@ void EnsembleKalmanFilter::follow_commit(EnsembleKalmanOutput* current_state,
 {
   size_t step = current_state->followed_steps;
   this->follow_set_time_step(step);
+  if (this->latent_log_density != NULL)
+    this->latent_given = conditioned_on_parameters; // (QM-12)
   current_state->committed_log_likelihood += this->assimilate(current_state, true);
   current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
   current_state->log_likelihood = current_state->committed_log_likelihood;
@@ -1017,6 +1074,99 @@ void EnsembleKalmanFilter::follow_commit(EnsembleKalmanOutput* current_state,
   if ((current_state->followed_steps < this->observations()) && (current_state->committed_log_likelihood != -arma::datum::inf))
   {
     this->follow_set_time_step(step + 1);
+    Ensemble* current_ensemble = &current_state->back();
+    Ensemble* next_ensemble = current_state->add_ensemble(this->ensemble_factors.get());
+    this->the_worker->move(next_ensemble, current_ensemble);
+    current_state->increment_enk_iteration();
+  }
+}
+
+// (smc2.md CF, continue_SMC) A continuation of an SMC over the data. The
+// stored run's record of this output is its latest ensemble with the number
+// of observations committed, c. Either c is the run's last observation (its
+// SMC committed it: the ensemble is updated by it and, with no observation
+// left, not moved on), or c is one fewer (the ensemble moved on to the last
+// observation and weighted there by a trial, not yet committed). The output is
+// made again with that ensemble: the members take the stored states, and
+// their predicted measurements are simulated again from them (as when
+// members are given to a run).
+// - With c the last observation, everything the filter does next depends
+//   only on the members' states: as follow_commit does, they are moved on to
+//   the next time (the measurements just simulated are not used).
+// - With c one fewer, the next step uses the members' predicted measurements
+//   for observation c + 1. If the estimate does not depend on anything drawn
+//   with them, a redrawn part is a fresh draw from its own law given the
+//   rest, as in the stored run. That is checked: the trial at observation
+//   c + 1 must give the stored estimate again, or the continuation is refused.
+void EnsembleKalmanFilter::restore_following(EnsembleKalmanOutput* current_state, const Parameters &conditioned_on_parameters,
+                                             const arma::mat &points, double log_likelihood, double committed_log_likelihood,
+                                             size_t committed)
+{
+  if (!this->follows_caller_target)
+    Rcpp::stop("continue_SMC: an ensemble Kalman filter is continued only when the SMC's data sequence takes in its observations.");
+  if (this->has_exchange())
+    Rcpp::stop("continue_SMC: an ensemble Kalman filter with the exchange step (increase = exchange(...)) cannot be continued yet: "
+               "its runs do not keep their ensembles.");
+  const bool weighted_only = (log_likelihood != committed_log_likelihood);
+  if ((committed == 0) || (committed + (weighted_only ? 1 : 0) > this->observations()))
+    Rcpp::stop("continue_SMC: the stored run took in " + std::to_string(committed + (weighted_only ? 1 : 0)) +
+               " of the filter's observations, and the filter now has " + std::to_string(this->observations()) + ".");
+  const size_t M = this->number_of_ensemble_members;
+  const std::vector<std::pair<size_t, size_t>> &ranges = this->packing_instructions.states_start_and_end;
+  const size_t S = ranges.empty() ? 0 : ranges.back().second + 1;
+  if ((points.n_cols != M) || (points.n_rows != S))
+    Rcpp::stop("continue_SMC: the stored ensembles have " + std::to_string(points.n_cols) + " members of " + std::to_string(points.n_rows) +
+               " numbers, and the filter's have " + std::to_string(M) + " of " + std::to_string(S) + ".");
+  std::vector<Parameters> members(M);
+  for (size_t i = 0; i < M; ++i)
+    for (size_t j = 0; j < this->packing_instructions.states_names.size(); ++j)
+      members[i][this->packing_instructions.states_names[j]] = arma::mat(points.col(i).subvec(ranges[j].first, ranges[j].second));
+  // the ensemble at the time of observation c (updated by it) or c + 1 (predicted)
+  if (this->transition_model_kernel != NULL)
+    this->transition_model_kernel->prepare_for_parameters(conditioned_on_parameters); // (C269)
+  this->follow_set_time_step(weighted_only ? committed : committed - 1);
+  current_state->all_ensembles.clear();
+  current_state->llhds.clear();
+  current_state->times.clear();
+  std::vector<Parameters> given = std::move(this->initial_ensemble);
+  const bool given_flag = this->proposed_particles_inputted;
+  this->initial_ensemble = members;
+  this->proposed_particles_inputted = true;
+  try
+  {
+    VectorIndex index(this->current_index);
+    this->simulate_proposal(current_state, &index, conditioned_on_parameters);
+  }
+  catch (...)
+  {
+    this->initial_ensemble = std::move(given);
+    this->proposed_particles_inputted = given_flag;
+    throw;
+  }
+  this->initial_ensemble = std::move(given);
+  this->proposed_particles_inputted = given_flag;
+  current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
+  current_state->followed_steps = committed;
+  current_state->committed_log_likelihood = committed_log_likelihood;
+  current_state->log_likelihood = committed_log_likelihood;
+  current_state->caught_up = true;
+  current_state->set_llhd(committed_log_likelihood);
+  current_state->set_time();
+  if (committed > *this->followed_steps)
+    *this->followed_steps = committed;
+  if (weighted_only)
+  {
+    double value = this->follow_trial_value(current_state, conditioned_on_parameters, committed + 1, 0.0);
+    if (!(std::fabs(value - log_likelihood) <= 1e-8*std::max(1.0, std::fabs(log_likelihood))))
+      Rcpp::stop("continue_SMC: the ensemble Kalman filter's estimate at the stored run's end (" + std::to_string(log_likelihood) +
+                 ") is not reproduced from its members' states (" + std::to_string(value) + "): its members' measurements are drawn " +
+                 "with them, and the stored run does not keep those draws, so it cannot be continued.");
+    current_state->log_likelihood = log_likelihood;
+  }
+  else if (committed < this->observations())
+  {
+    // as follow_commit does after an update: the move to the next time
+    this->follow_set_time_step(committed);
     Ensemble* current_ensemble = &current_state->back();
     Ensemble* next_ensemble = current_state->add_ensemble(this->ensemble_factors.get());
     this->the_worker->move(next_ensemble, current_ensemble);
@@ -1037,6 +1187,8 @@ void EnsembleKalmanFilter::follow_from_start(EnsembleKalmanOutput* current_state
   current_state->followed_steps = 0;
   current_state->committed_log_likelihood = 0.0;
   current_state->log_likelihood = 0.0;
+  // (QM-12) the latent steps' seed for this run
+  current_state->latent_follow_seed = uint64_t((*this->get_rng_pointer())());
   this->follow_set_time_step(0);
   if (current_state->all_ensembles.size()==0)
   {
@@ -1122,6 +1274,346 @@ void EnsembleKalmanFilter::redirect_random_numbers(RandomNumberGenerator* rng_in
   LikelihoodEstimator::redirect_random_numbers(rng_in, seed_in);
   if (this->ensemble_factors != NULL)
     this->ensemble_factors->redirect_random_numbers(rng_in, seed_in);
+}
+
+// (dev/algorithms/kalman.md QM-12; Katzfuss, Stroud & Wikle 2020, eq. 21 and
+// Algorithm 3, GEnKF) a step with data z whose density f(z | w) is given a
+// latent Gaussian observation w ~ N(H x, R), the one measurement factor (its
+// data w a placeholder). The filter's predictive of w is N(mean, S), S =
+// Cyy + R, from the forecast members as for Gaussian data.
+// - The step's density: the mean of f(z | y_k) over K draws y_k ~ N(mean, S)
+//   (an estimate of the integral of f against the predictive).
+// - The update (commit): each member i has a pseudo-observation y_i of w,
+//   started at its own perturbed predicted measurement s_i. A sweep draws a
+//   forecast partner j for each member (a random permutation, so each
+//   forecast member is used once), moves the state to F_j + K (y_i - s_j)
+//   (the stochastic EnKF update with y_i observed), and redraws y_i given that
+//   state and z: an independence Metropolis step from N(h, R), accepted with
+//   probability min(1, f(z | y') / f(z | y_i)), whose target is
+//   f(z | y) N(y; h, R); h = m_j + G (y_i - s_j) is the updated state's
+//   predicted measurement by the ensemble's linearisation (G = Cyy S^-1, as
+//   K = Cxy S^-1 moves the state). After the last sweep each state is moved
+//   once more with its final y_i.
+double EnsembleKalmanFilter::latent_assimilate(EnsembleKalmanOutput* current_state, bool commit)
+{
+  const std::string who = "enkf with data whose density reads " + this->latent_variable + " (a latent Gaussian observation)";
+  if (this->ensemble_factors->number_of_measurement_factors() != 1)
+    Rcpp::stop(who + ": the model has one Gaussian measurement factor, whose data is " + this->latent_variable + ".");
+  Ensemble* ensemble = &current_state->back();
+  this->the_worker->pack(ensemble);
+  this->find_measurement_covariances(current_state);
+  MeasurementCovarianceEstimator* measurement = this->ensemble_factors->get_measurement_covariance_estimator(0);
+  if ((measurement == NULL) || (measurement->get_current_data() == NULL))
+    Rcpp::stop(who + ": its Gaussian measurement factor is not available.");
+  const Data &slice = *measurement->get_current_data();
+  const arma::mat S = measurement->get_unconditional_measurement_covariance(ensemble->Cyys[0], 1.0);
+  const arma::mat R = measurement->get_Cygivenx();
+  arma::mat S_inverse;
+  if (!arma::inv_sympd(S_inverse, S))
+    Rcpp::stop(who + ": the predictive covariance of " + this->latent_variable + " is not positive definite at index " +
+               std::to_string(this->current_index) + ".");
+  const arma::mat K = ensemble->Cxys[0] * S_inverse;
+  const arma::mat G = ensemble->Cyys[0] * S_inverse;
+  ensemble->kalman_gains.assign(1, K);
+  RandomNumberGenerator &rng = *this->get_rng_pointer();
+  // (QM-12 with correlated = crank_nicolson(sd = s)) the step's random
+  // numbers are auxiliary variables of the chain: normals stored for this
+  // update (one vector, read in a fixed order: the draws, the resampling
+  // uniform, then each sweep's permutation and Metropolis normals and
+  // acceptance uniforms, then the final permutation), moved by the
+  // proposal's Crank-Nicolson step with the members' (the output's
+  // prepare_member_seeds); a uniform is Phi of a normal, so it moves
+  // continuously too. Without it, they are drawn from the generator.
+  const bool stored = (this->crank_nicolson_sd > 0.0) && (this->cn_latent != NULL);
+  // (QM-12 with correlated = true) the latent step's numbers from its own
+  // seed (the last of member_seeds), kept between proposals and refreshed as
+  // a member's is, a stream per step
+  const size_t N_members = this->number_of_ensemble_members;
+  const bool seeded = !stored && this->correlated && (this->member_seeds != NULL) && (this->member_seeds->size() > N_members);
+  RandomNumberGenerator latent_generator(rng);
+  if (seeded)
+    latent_generator.seed(uint64_t((*this->member_seeds)[N_members] + (this->current_index - this->first_index + 1) * 0xbf58476d1ce4e5b9ULL));
+  // (QM-12 in SMC^2) following the caller's sequence, a step is tried, maybe
+  // several times, and then committed: its numbers from the run's seed and
+  // the step, so that every trial and the commit give the same increment
+  // (copies made by the caller's resampling share these numbers; their
+  // members' moves still differ)
+  const bool following = this->follows_caller_target && !stored && !seeded;
+  if (following)
+    latent_generator.seed(uint64_t(current_state->latent_follow_seed + (this->current_index - this->first_index + 1) * 0x94d049bb133111ebULL));
+  RandomNumberGenerator &step_rng = (seeded || following) ? latent_generator : rng;
+  arma::colvec* latent_store = NULL;
+  size_t latent_next = 0;
+  if (stored)
+  {
+    const size_t step = this->current_index - this->first_index;
+    if (this->cn_latent->size() <= step)
+      this->cn_latent->resize(step + 1);
+    latent_store = &(*this->cn_latent)[step];
+  }
+  auto next_normal = [&]() -> double {
+    if (!stored)
+      return rnorm(step_rng);
+    if (latent_next >= latent_store->n_elem)
+    {
+      const arma::uword old = latent_store->n_elem;
+      latent_store->resize(old + 64);
+      for (arma::uword k = old; k < latent_store->n_elem; ++k)
+        (*latent_store)(k) = rnorm(rng);
+    }
+    return (*latent_store)(latent_next++);
+  };
+  auto next_uniform = [&]() -> double {
+    if (!stored)
+      return runif(step_rng);
+    return std::min(std::max(R::pnorm(next_normal(), 0.0, 1.0, 1, 0), 1e-300), 1.0 - 1e-16);
+  };
+  Parameters at = this->latent_given;
+  at.merge_with_fixed(this->sequencer.schedule_parameters);
+  auto log_f = [&](const arma::colvec &y) {
+    at.overwrite_variable(this->latent_variable, arma::mat(y));
+    return this->latent_log_density(at, slice);
+  };
+  // the step's density
+  arma::mat S_lower, R_lower;
+  if (!arma::chol(S_lower, S, "lower") || !arma::chol(R_lower, R, "lower"))
+    Rcpp::stop(who + ": a covariance of " + this->latent_variable + " is not positive definite at index " + std::to_string(this->current_index) + ".");
+  const arma::colvec mean = ensemble->myys[0];
+  const size_t d = mean.n_elem;
+  arma::colvec log_values(this->latent_draws);
+  // the draws' normals: by default the points of a scrambled Sobol' point
+  // set in w's dimension, a new randomisation at each step (an unbiased
+  // estimate of the integral, far less variable for a smooth integrand of
+  // low dimension, abc.md QM-A E4); or independent
+  RQMCPoints points;
+  // (with stored normals the draws are among them: the points' randomisation
+  // cannot be moved continuously, as kalman.md QM-3 / C899 found)
+  const bool quasi_random = (this->latent_random_numbers != 0) && !stored;
+  if (quasi_random)
+  {
+    if (d > RQMCPoints::maximum_coordinates())
+      Rcpp::stop(who + ": " + this->latent_variable + " has " + std::to_string(d) + " elements, more than the quasi-random points' " +
+                 std::to_string(RQMCPoints::maximum_coordinates()) + " coordinates (latent_random_numbers = independent).");
+    points.key = step_rng();
+    points.scramble = this->latent_random_numbers;
+  }
+  std::vector<arma::colvec> draws(this->latent_draws);
+  for (size_t k = 0; k < this->latent_draws; ++k)
+  {
+    arma::colvec e(d);
+    for (size_t r = 0; r < d; ++r)
+      e(r) = quasi_random ? points.normal(0, uint32_t(r), uint32_t(k)) : next_normal();
+    draws[k] = mean + S_lower * e;
+    log_values(k) = log_f(draws[k]);
+    // (QM-12 with QM-5) estimator = unbiased_gaussian: each draw weighted by
+    // the unbiased estimate of the Gaussian predictive's density over the
+    // density it was drawn from, so that, given the ensemble, the average is
+    // unbiased for the integral of f(z | y) against that estimate, and so
+    // (the estimate being unbiased at every y) for the latent likelihood
+    // when the forecast is Gaussian
+    if (this->unbiased_density)
+      log_values(k) += ensemble->log_unbiased_gaussian_density(0, draws[k], 1.0) - dmvnorm(draws[k], mean, S);
+  }
+  const double increment = log_sum_exp(log_values) - std::log(double(this->latent_draws));
+  ensemble->log_normalising_constant_ratio = increment;
+  if (!commit)
+  {
+    if (ensemble->compact)
+      ensemble->release_packed_working_copies();
+    return increment;
+  }
+  // the update: the forecast columns, shift terms and predicted measurements
+  const size_t N = ensemble->partially_packed_members_col.size();
+  const std::vector<arma::colvec> F = ensemble->partially_packed_members_col;
+  std::vector<arma::colvec> s(N), m(N);
+  for (size_t i = 0; i < N; ++i)
+  {
+    m[i] = ensemble->packed_measurement_states[0].row(i).t();
+    if (ensemble->compact)
+      s[i] = this->ensemble_factors->compact_shift(0, arma::colvec(ensemble->compact_measurement_states[0].row(i).t()),
+                                                   arma::colvec(ensemble->compact_noise[0].row(i).t()), 1.0);
+    else
+      s[i] = ensemble->members[i]->back().ensemble_factor_variables->get_shifts(1.0)[0];
+  }
+  // the pseudo-observations' starting values: resampled from the step
+  // density's draws (from the predictive of w) by their weights f(z | y_k),
+  // so approximately p(w | z) under the filter's Gaussian predictive (the
+  // members' own perturbed predictions, the first start, were the prior's,
+  // and 5 sweeps from there had not converged: on a Gaussian model the
+  // log-likelihood was 2.6 too low); systematic resampling. The sweeps then
+  // make them exact draws given each member's state and z
+  std::vector<arma::colvec> y(N);
+  std::vector<double> log_f_y(N);
+  {
+    arma::colvec w = arma::exp(log_values - log_values.max());
+    w = w / arma::accu(w);
+    const double u0 = next_uniform();
+    double cumulative = w(0);
+    size_t k = 0;
+    for (size_t i = 0; i < N; ++i)
+    {
+      const double target = (double(i) + u0) / double(N);
+      while ((cumulative < target) && (k + 1 < this->latent_draws))
+        cumulative += w(++k);
+      y[i] = draws[k];
+      log_f_y[i] = log_values(k);
+    }
+  }
+  std::vector<size_t> partner(N);
+  auto shuffle = [&]() {
+    for (size_t i = 0; i < N; ++i)
+      partner[i] = i;
+    for (size_t i = N - 1; i > 0; --i)
+    {
+      size_t k = std::min(size_t(next_uniform() * double(i + 1)), i);
+      std::swap(partner[i], partner[k]);
+    }
+  };
+  for (size_t sweep = 0; sweep < this->latent_sweeps; ++sweep)
+  {
+    shuffle();
+    for (size_t i = 0; i < N; ++i)
+    {
+      const size_t j = partner[i];
+      const arma::colvec h = m[j] + G * (y[i] - s[j]);
+      arma::colvec e(d);
+      for (size_t r = 0; r < d; ++r)
+        e(r) = next_normal();
+      const arma::colvec proposed = h + R_lower * e;
+      const double log_f_proposed = log_f(proposed);
+      if (std::log(next_uniform()) < log_f_proposed - log_f_y[i])
+      {
+        y[i] = proposed;
+        log_f_y[i] = log_f_proposed;
+      }
+    }
+  }
+  shuffle();
+  for (size_t i = 0; i < N; ++i)
+    ensemble->partially_packed_members_col[i] = F[partner[i]] + K * (y[i] - s[partner[i]]);
+  // (QM-13) the smoother: member i's past is its forecast partner's
+  if (!this->smoother_variables.empty())
+    this->smoother_step(current_state, F, &partner);
+  this->the_worker->unpack(ensemble);
+  if (ensemble->compact)
+    ensemble->release_packed_working_copies();
+  return increment;
+}
+
+// (dev/algorithms/kalman.md QM-13) the smoother's step: the packed columns
+// after the shift are the analysis; each member's stored rows move by the
+// regression on the forecast's current state (see set_smoother), then the
+// analysis is appended
+void EnsembleKalmanFilter::smoother_step(EnsembleKalmanOutput* current_state, const std::vector<arma::colvec> &forecast,
+                                         const std::vector<size_t> *parents)
+{
+  Ensemble* ensemble = &current_state->back();
+  const std::vector<arma::colvec> &analysis = ensemble->partially_packed_members_col;
+  const size_t N = analysis.size();
+  if ((N == 0) || (forecast.size() != N))
+    return;
+  const size_t d = analysis[0].n_elem;
+  std::vector<arma::mat> &smoothed = current_state->smoothed;
+  if (smoothed.size() != N)
+    smoothed.assign(N, arma::mat(0, d));
+  const size_t rows = smoothed[0].n_rows;
+  // (QM-12 with QM-13) analysis member i came from forecast member p(i): its
+  // past is p(i)'s, moved by the regression on its increment A_i - F_p(i)
+  auto parent = [&](size_t i) { return (parents != NULL) ? (*parents)[i] : i; };
+  if ((parents != NULL) && (rows > 0))
+  {
+    std::vector<arma::mat> previous = smoothed;
+    for (size_t i = 0; i < N; ++i)
+      smoothed[i] = previous[parent(i)];
+    // (the regression's sample covariances below are over the forecast
+    // members, so they are taken from the rows as they were)
+    std::swap(previous, smoothed);
+    const std::vector<arma::mat> &by_forecast = smoothed; // (= previous rows, indexed by forecast member)
+    arma::mat F(N, d);
+    for (size_t i = 0; i < N; ++i)
+      F.row(i) = forecast[i].t();
+    const arma::mat Fc = F.each_row() - arma::mean(F, 0);
+    const arma::mat C_inverse = arma::pinv(Fc.t() * Fc / double(N - 1));
+    const size_t first = ((this->smoother_lag > 0) && (rows > this->smoother_lag)) ? rows - this->smoother_lag : 0;
+    arma::mat X(N, d);
+    std::vector<arma::mat> B(rows);
+    for (size_t l = first; l < rows; ++l)
+    {
+      for (size_t i = 0; i < N; ++i)
+        X.row(i) = by_forecast[i].row(l);
+      const arma::mat Xc = X.each_row() - arma::mean(X, 0);
+      B[l] = (Xc.t() * Fc / double(N - 1)) * C_inverse;
+    }
+    for (size_t i = 0; i < N; ++i)
+    {
+      const size_t p = parent(i);
+      const arma::colvec increment = analysis[i] - forecast[p];
+      for (size_t l = first; l < rows; ++l)
+        previous[i].row(l) += (B[l] * increment).t();
+    }
+    smoothed = previous;
+    for (size_t i = 0; i < N; ++i)
+      smoothed[i].insert_rows(rows, analysis[i].t());
+    return;
+  }
+  if ((rows > 0) && (N > 1))
+  {
+    arma::mat F(N, d), D(N, d);
+    for (size_t i = 0; i < N; ++i)
+    {
+      F.row(i) = forecast[i].t();
+      D.row(i) = (analysis[i] - forecast[i]).t();
+    }
+    const arma::mat Fc = F.each_row() - arma::mean(F, 0);
+    const arma::mat C_inverse = arma::pinv(Fc.t() * Fc / double(N - 1));
+    const size_t first = ((this->smoother_lag > 0) && (rows > this->smoother_lag)) ? rows - this->smoother_lag : 0;
+    arma::mat X(N, d);
+    for (size_t l = first; l < rows; ++l)
+    {
+      for (size_t i = 0; i < N; ++i)
+        X.row(i) = smoothed[i].row(l);
+      const arma::mat Xc = X.each_row() - arma::mean(X, 0);
+      const arma::mat B = (Xc.t() * Fc / double(N - 1)) * C_inverse;
+      for (size_t i = 0; i < N; ++i)
+        smoothed[i].row(l) += (B * D.row(i).t()).t();
+    }
+  }
+  for (size_t i = 0; i < N; ++i)
+    smoothed[i].insert_rows(rows, analysis[i].t());
+}
+
+arma::mat EnsembleKalmanFilter::smoothed_path(const EnsembleKalmanOutput &output, size_t k, const std::string &variable) const
+{
+  if (k >= output.smoothed.size())
+    Rcpp::stop("sample_path(" + variable + "): the ensemble Kalman filter's run kept no smoothed path (enkf(…, path = " + variable + ")).");
+  for (size_t j = 0; j < this->packing_instructions.states_names.size(); ++j)
+    if (this->packing_instructions.states_names[j] == variable)
+    {
+      const std::pair<size_t, size_t> &span = this->packing_instructions.states_start_and_end[j];
+      return output.smoothed[k].cols(span.first, span.second);
+    }
+  Rcpp::stop("sample_path(" + variable + "): " + variable + " is not a state of the ensemble Kalman filter's inner model.");
+}
+
+Rcpp::NumericVector EnsembleKalmanFilter::smoothed_array(const EnsembleKalmanOutput &output) const
+{
+  const size_t N = output.smoothed.size();
+  const size_t T = (N > 0) ? output.smoothed[0].n_rows : 0, d = (N > 0) ? output.smoothed[0].n_cols : 0;
+  Rcpp::NumericVector a(N*T*d);
+  for (size_t k = 0; k < d; ++k)
+    for (size_t t = 0; t < T; ++t)
+      for (size_t i = 0; i < N; ++i)
+        a[i + N*(t + T*k)] = output.smoothed[i](t, k);
+  a.attr("dim") = Rcpp::IntegerVector::create(int(N), int(T), int(d));
+  Rcpp::CharacterVector columns(d);
+  for (size_t j = 0; j < this->packing_instructions.states_names.size(); ++j)
+  {
+    const std::pair<size_t, size_t> &span = this->packing_instructions.states_start_and_end[j];
+    for (size_t c = span.first; (c <= span.second) && (c < d); ++c)
+      columns[c] = this->packing_instructions.states_names[j] + "[" + std::to_string(c - span.first + 1) + "]";
+  }
+  a.attr("dimnames") = Rcpp::List::create(R_NilValue, R_NilValue, columns);
+  return a;
 }
 
 }

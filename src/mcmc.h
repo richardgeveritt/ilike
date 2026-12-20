@@ -123,6 +123,21 @@ public:
   size_t get_thin() const { return this->thin; }
   // (IF3, C420) iterations 1..burn_in of a run are not stored (MCMC(..., burn_in); default 0)
   void set_burn_in(size_t burn_in_in) { this->burn_in = burn_in_in; }
+  // (DA5b, mcmc-kernels.md DA-5a) MCMC(): surrogates fitted(lik, variables)
+  // refit along each chain from its states, at iterations 2^k (during
+  // burn-in only, when there is one)
+  void set_fit_along_chain(bool fit) { this->fit_along_chain = fit; }
+  // (DA6, mcmc-kernels.md Q-DA6) refresh = TRUE with screens: before each
+  // proposal, the current point's surrogates drawn again (an exact Gibbs
+  // step on their random numbers, independent of everything else given the
+  // parameters), so a lucky surrogate value cannot hold the chain
+  // (Q-DA6, owner 2026-12-19: "Default refresh to true for every estimated
+  // surrogate") refresh given (on or off), and MCMC()'s default when it is
+  // not: the estimated surrogates refreshed (an estimate that can be 0 makes
+  // the chain biased otherwise, mcmc-kernels.md DA-6a)
+  void set_refresh_screens(bool refresh) { this->refresh_mode = refresh ? 1 : 2; }
+  void set_refresh_estimated_by_default(bool by_default) { this->refresh_estimated_by_default = by_default; }
+  bool refreshes_screens() const { return (this->refresh_mode == 1) || ((this->refresh_mode == 0) && this->refresh_estimated_by_default); }
   size_t get_burn_in() const { return this->burn_in; }
   // (dev/plan.md 3.21 (c5)) whether a run stores its iterations: an SMC's
   // moves need only each chain's final state (kept apart), so the SMC turns
@@ -247,10 +262,43 @@ public:
     why = "this move's accept step has no stages";
     return false;
   }
-  // (DA1) factors evaluated at the current state when a chain (a run of this
-  // move) starts: the surrogates that the moves' stages read, which are not
-  // part of the target, so no algorithm evaluates them otherwise
-  void set_chain_start_index(const std::vector<size_t> &factors);
+  // (DA1, DA2) the surrogates that the moves' stages read (NULL: none).
+  // They are not part of the target, so the sampler's own evaluations leave
+  // them out: SMC with MCMC moves (which runs MCMC() too) evaluates them in
+  // its first generation, and the moves keep them up to date after that
+  void set_surrogate_index(const std::vector<size_t> &factors);
+  const Index* get_surrogate_index() const { return this->surrogate_index.get(); }
+  // (DA4, abc.md DA4a) smc_adapt = pass(eps, A): in SMC, the screen's
+  // tolerance variable eps chosen before each step's moves so that A
+  // particles are expected to pass the first stage (a pilot of trial
+  // proposals, then discarded). NULL: none.
+  struct ScreenPass
+  {
+    std::string variable;
+    size_t passing = 0;
+    // (Everitt & Rowińska's rule) the trials are the first moves: each
+    // particle's trial proposal accepted or not through the stages at the
+    // tolerance they chose (not exact given the population: the tolerance
+    // depends on every particle's proposal, its own included)
+    bool reuse = false;
+  };
+  void set_screen_pass(const std::string &variable, size_t passing, bool reuse = false);
+  const ScreenPass* get_screen_pass() const { return this->screen_pass.get(); }
+  // the first stage's factors (NULL without stages)
+  const Index* first_stage_factors() const;
+  // (DA4) a trial proposal from current for the pilot: its first stage's
+  // factors evaluated (their draws made), and the proposal's own terms of
+  // the first stage's log ratio; false if this move cannot make one
+  virtual bool screen_trial(RandomNumberGenerator &rng, const Particle &current, Particle &trial,
+                            double &log_proposal_terms) const { return false; }
+  // (DA4, pass(…, reuse = TRUE)) the decision on a trial made by
+  // screen_trial, as the move's own proposal; false if this move cannot
+  virtual bool move_from_trial(RandomNumberGenerator &rng, Particle &particle, Particle &trial) const { return false; }
+  // (DA2) gradient = [...] with screens: the factors (0-based positions)
+  // whose gradient the move's proposal uses, in place of the move's own (a
+  // surrogate's, for a trajectory or a drift on the cheap approximation; the
+  // stages still correct for it)
+  void set_gradient_factors(const std::vector<size_t> &factors);
 
   // (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-2) How this move's proposals are
   // coupled in a pair of chains (automatic by default: the kernel's own choice).
@@ -267,6 +315,11 @@ public:
     return false;
   }
   virtual bool can_meet() const { return false; }
+  // (UM-8.6) checks that need a chain's state, made at the start of every
+  // coupled pair before any move, so that a refusal does not depend on
+  // whether the run reaches a coupled step (stops with the reason); nothing
+  // by default, sweeps ask their parts
+  virtual void check_coupled_start(const Particle &x) const {}
   // one coupled step of the chains x and y: each moves by this move's kernel,
   // jointly (coupled proposals, common uniforms); scratch_x and scratch_y are
   // the chains' scratch particles, as in move_in_place
@@ -299,8 +352,14 @@ protected:
   std::shared_ptr<const AcceptanceStages> stages;
   // (DA1) the move's own index, for its stages (NULL for moves without them)
   virtual const Index* index_for_stages() const { return NULL; }
-  // (DA1) evaluated at a chain's start (NULL: nothing)
-  std::shared_ptr<const Index> chain_start_index;
+  // (DA1, DA2) the surrogates of the moves' screens (NULL: none)
+  std::shared_ptr<const Index> surrogate_index;
+  // (DA4) pass(eps, A) (NULL: none)
+  std::shared_ptr<const ScreenPass> screen_pass;
+  // (DA2) the proposal's gradient index (NULL: the move's own), given to the
+  // proposal whenever the move's index is set (apply_gradient_index)
+  std::shared_ptr<Index> gradient_index;
+  virtual void apply_gradient_index() {}
   // (unbiased MCMC, UM-2) how its proposals are coupled in a pair of chains
   Coupling coupling;
   // (UM-8.4) the coupled step of the Metropolis-type moves: coupled proposals
@@ -323,6 +382,9 @@ protected:
   // Every thin-th iteration of a run is stored.
   size_t thin = 1;
   size_t burn_in = 0;
+  bool fit_along_chain = false; // (DA5b)
+  int refresh_mode = 0; // (DA6) 0: not given, 1: on, 2: off
+  bool refresh_estimated_by_default = false; // (Q-DA6) MCMC()
   bool store_iterations = true;
   bool store_final_only = false; // (WP)
   

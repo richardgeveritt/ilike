@@ -22,7 +22,7 @@ mvtnorm_free_log_evidence = function(y, tau2)
 }
 
 test_that("continue_SMC refuses what it cannot continue", {
-  on.exit(unlink(c("cs_first", "cs_bad"), recursive = TRUE), add = TRUE)
+  on.exit(unlink(c("cs_first", "cs_bad", "cs_bad_rows", "cs_bad_order"), recursive = TRUE), add = TRUE)
   f = continue_file(continue_y[1:5], particles = 50)
   unlink("cs_first", recursive = TRUE)
   ilike::SMC_with_MCMC(ilike::compile(f), results_name = "cs_first", seed = 1)
@@ -34,6 +34,12 @@ test_that("continue_SMC refuses what it cannot continue", {
   fixed = continue_file(continue_y[1:5], particles = 50,
                         likelihood = c("  for (i in 1:length(y)) e[i] ~ norm(0, 0.1)", "  for (i in 1:length(y)) y[i] ~ norm(mu + e[i], 1)"))
   expect_error(ilike::continue_SMC("cs_first", list(y = 1), fixed, results_name = "cs_bad"), "same size")
+  # a recipe whose data are not the run's: more rows, or the same rows in another order
+  expect_true(file.exists(file.path("cs_first", "ilike_data_record.rds")))
+  expect_error(ilike::continue_SMC("cs_first", list(y = 1), continue_file(continue_y[1:6], particles = 50), results_name = "cs_bad_rows"),
+               "not those of the run continued")
+  expect_error(ilike::continue_SMC("cs_first", list(y = 1), continue_file(rev(continue_y[1:5]), particles = 50),
+                                   results_name = "cs_bad_order"), "not those of the run continued")
 })
 
 test_that("continue_SMC in two steps agrees with the exact posterior and evidence of all the data", {
@@ -135,4 +141,135 @@ test_that("continuing a prequential posterior: exact forecasts against quadratur
   expect_lt(abs(continued[["mean"]] - all[["mean"]]), 0.15 * all[["sd"]])
   expect_equal(continued[["sd"]], all[["sd"]], tolerance = 0.15)
   expect_lt(abs(attr(z, "log_evidence") - as.numeric(z_all)), 0.3)
+})
+
+# (generalised-bayes.md GB-16) simulation-based likelihoods: with store_output = TRUE each estimator writes its
+# simulations for the final generation only, and continue_SMC makes each particle's estimate again from them, so
+# the continuation starts from the stored run's state (each particle with its own simulations). continue_sbi_model
+# writes y (taken in by the data sequence) and z (fixed, six values) for a normal mean, with the factor of the case:
+# es, mmd and gen (an energy score through a generator) on y; sl and abc on z, outside the sequence, beside an exact
+# factor on y
+continue_sbi_cpp = c(
+  "Data sim(RandomNumberGenerator &rng, const Parameters &parameters)",
+  "{ arma::colvec y(1); y(0) = rnorm(rng, parameters[\"mu\"][0], 1.0); return Data(\"y\", y); }",
+  "Data simz(RandomNumberGenerator &rng, const Parameters &parameters)",
+  "{ arma::colvec z(6); for (int i = 0; i < 6; ++i) z(i) = rnorm(rng, parameters[\"mu\"][0], 1.0); return Data(\"z\", z); }",
+  "Data summ(const Data &data)",
+  "{ arma::colvec s(2); s(0) = arma::mean(data[\"z\"].col(0)); s(1) = arma::stddev(data[\"z\"].col(0)); return Data(\"z\", s); }",
+  "template <class T>", "std::vector<T> generate_y(const ParametersT<T> &parameters, const arma::colvec &u)",
+  "{ return std::vector<T>(1, parameters[\"mu\"][0] + u(0)); }",
+  "arma::colvec draw_u(RandomNumberGenerator &rng)", "{ return arma::colvec(1, arma::fill::value(rnorm(rng, 0.0, 1.0))); }")
+continue_sbi_z = c(0.562, 1.193, 0.072, 0.913, 1.638, 0.405)
+
+continue_sbi_model = function(case, y, particles = 1000, store = "TRUE")
+{
+  keep = paste0("store_output = ", store)
+  factor = switch(case,
+    es = paste0("  factor s = sbi(energy_score(10, ", keep, "), simulate = cpp::sim, data = y)"),
+    mmd = paste0("  factor s = sbi(mmd(10, bandwidth = 1, ", keep, "), simulate = cpp::sim, data = y)"),
+    ks = paste0("  factor s = sbi(kernel_score(10, ", keep, "), simulate = cpp::sim, data = y)"),
+    gen = paste0("  factor s = sbi(energy_score(10, ", keep, "), generator = cpp::generate_y, noise = cpp::draw_u, data = y)"),
+    sl = c("  for (i in 1:length(y)) factor s += -0.5 * (y[i] - mu)^2",
+           paste0("  factor g = sbi(sl(20, ", keep, "), simulate = cpp::simz, data = z, summaries = cpp::summ)")),
+    abc = c("  for (i in 1:length(y)) factor s += -0.5 * (y[i] - mu)^2",
+            paste0("  factor g = sbi(euclidean_uniform_abc(number_of_points = 20, tolerance_variable = epsilon, tolerance = 1.5, ",
+                   keep, "), simulate = cpp::simz, data = z, summaries = cpp::summ)")))
+  f = tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "]; z = [", paste(continue_sbi_z, collapse = ", "), "] }"),
+               "model {", "  mu ~ norm(0, 3)", factor, "}",
+               "algorithm smc {", "  move = metropolis(norm_rw(mu, 0.4), smc_adapt = gaussian(2.38))", "  termination = iterations(5)",
+               paste0("  sequence = data(fraction, [", paste(format((0:length(y))/length(y), digits = 15), collapse = ", "),
+                      "], factors = [s], order = given)"),
+               paste0("  particles = ", particles), "}", "cpp {", continue_sbi_cpp, "}"), f)
+  ilike::compile(f)
+}
+
+continue_sbi_file = function(results, factor_folder, dataset = NULL)
+{
+  its = list.files(file.path(results, "ilike_smc"), "^iteration")
+  sapply(its[order(as.integer(sub("iteration", "", its)))], function(it) {
+    file = file.path(results, "ilike_smc", it, factor_folder, "output.h5")
+    if (!file.exists(file))
+      return(NA)
+    h = hdf5r::H5File$new(file, mode = "r"); on.exit(h$close_all())
+    if (is.null(dataset)) length(h[["log_likelihood"]]$read()) else if (dataset %in% names(h)) prod(h[[dataset]]$dims) else 0
+  })
+}
+
+test_that("simulation-based likelihoods: store_output = TRUE writes the final generation's simulations, and continue_SMC needs it", {
+  names = c("cs_sbi_es", "cs_sbi_es2", "cs_sbi_gen", "cs_sbi_abc", "cs_sbi_abc2", "cs_sbi_no", "cs_sbi_ks", "cs_sbi_c")
+  on.exit(unlink(names, recursive = TRUE), add = TRUE)
+  unlink(names, recursive = TRUE)
+  y = c(0.3, 1.1, -0.4, 2.0)
+  # an energy score: its simulations (10 per particle, 20 particles) only in the final generation's file
+  r = continue_sbi_model("es", y, particles = 20)
+  suppressMessages(ilike::SMC_with_MCMC(r, results_name = "cs_sbi_es", seed = 1))
+  sims = continue_sbi_file("cs_sbi_es", "factor2_density", "simulations")
+  expect_equal(unname(sims), c(rep(0, length(sims) - 1), 10 * 20))
+  # through a generator: its noise too (the gradient of a restored estimate is its own)
+  suppressMessages(ilike::SMC_with_MCMC(continue_sbi_model("gen", y, particles = 20), results_name = "cs_sbi_gen", seed = 1))
+  expect_equal(unname(tail(continue_sbi_file("cs_sbi_gen", "factor2_density", "noise"), 1)), 10 * 20)
+  # ABC: each particle's estimate is written in every generation; its simulated summaries (20 of 2) only in the last
+  a = continue_sbi_model("abc", y, particles = 20)
+  suppressMessages(ilike::SMC_with_MCMC(a, results_name = "cs_sbi_abc", seed = 1))
+  expect_true(all(continue_sbi_file("cs_sbi_abc", "factor3_smc") == 20))
+  sims = continue_sbi_file("cs_sbi_abc", "factor3_smc", "simulations")
+  expect_equal(unname(sims), c(rep(0, length(sims) - 1), 20 * 2 * 20))
+  # with store_output = FALSE only the estimates are written (for ABC too), and continue_SMC refuses, naming the setting
+  suppressMessages(ilike::SMC_with_MCMC(continue_sbi_model("abc", y, particles = 20, store = "FALSE"), results_name = "cs_sbi_no", seed = 1))
+  expect_true(all(continue_sbi_file("cs_sbi_no", "factor3_smc") == 20))
+  expect_true(all(continue_sbi_file("cs_sbi_no", "factor3_smc", "simulations") == 0))
+  expect_error(ilike::continue_SMC("cs_sbi_no", list(y = 0.8), continue_sbi_model("abc", y, particles = 20, store = "FALSE"),
+                                   results_name = "cs_sbi_c"), "store_output = TRUE")
+  # a kernel score with the median bandwidth (which moves with new rows) is refused
+  k = continue_sbi_model("ks", y, particles = 20)
+  suppressMessages(ilike::SMC_with_MCMC(k, results_name = "cs_sbi_ks", seed = 1))
+  expect_error(ilike::continue_SMC("cs_sbi_ks", list(y = 0.8), k, results_name = "cs_sbi_c"), "bandwidth")
+  # the energy score and ABC continue
+  z = suppressMessages(ilike::continue_SMC("cs_sbi_es", list(y = c(0.8, 1.4)), r, results_name = "cs_sbi_es2", seed = 2))
+  expect_true(is.finite(z))
+  z = suppressMessages(ilike::continue_SMC("cs_sbi_abc", list(y = c(0.8, 1.4)), a, results_name = "cs_sbi_abc2", seed = 2))
+  expect_true(is.finite(z))
+})
+
+# (GB-16 follow-up) the continuation's first generation draws no simulations for a restored factor: with one step
+# to the end (no moves at the last target), the simulator is called once only, by the estimator's setup (which
+# draws one simulation to learn the simulated variables, in every run); before, each particle simulated afresh
+test_that("a continuation draws no simulations for a factor it restores", {
+  on.exit(unlink(c("cs_sbi_k1", "cs_sbi_k2"), recursive = TRUE), add = TRUE)
+  unlink(c("cs_sbi_k1", "cs_sbi_k2"), recursive = TRUE)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.3, 1.1, -0.4, 2.0] }", "model {", "  mu ~ norm(0, 3)",
+               "  factor s = sbi(energy_score(5, store_output = TRUE), simulate = cpp::sim, data = y)", "}",
+               "algorithm smc {", "  move = metropolis(norm_rw(mu, 0.5))", "  termination = iterations(1)",
+               "  sequence = data(fraction, [0, 0.5, 1], factors = [s], order = given)", "  particles = 20", "}", "cpp {",
+               "Data sim(RandomNumberGenerator &rng, const Parameters &parameters)",
+               "{ Rcpp::Rcout << \"ilike-test-simulation\" << std::endl; arma::colvec y(1); y(0) = rnorm(rng, parameters[\"mu\"][0], 1.0); return Data(\"y\", y); }",
+               "}"), f)
+  r = ilike::compile(f)
+  invisible(capture.output(suppressMessages(ilike::SMC_with_MCMC(r, results_name = "cs_sbi_k1", seed = 1))))
+  out = capture.output(z <- suppressMessages(ilike::continue_SMC("cs_sbi_k1", list(y = c(0.8, 1.4)), r, results_name = "cs_sbi_k2",
+                                                                    seed = 2, schedule = c(4/6, 1))))
+  expect_equal(sum(grepl("ilike-test-simulation", out)), 1)
+  expect_true(is.finite(z))
+})
+
+test_that("continuing simulation-based likelihoods: two parts against one run over all the data (the same pseudo-marginal target)", {
+  skip_on_cran()
+  set.seed(11)
+  y = round(rnorm(16, 0.7, 1), 3)
+  for (case in c("es", "mmd", "sl", "abc"))
+  {
+    on.exit(unlink(c("cs_sbi_all", "cs_sbi_1", "cs_sbi_2"), recursive = TRUE), add = TRUE)
+    unlink(c("cs_sbi_all", "cs_sbi_1", "cs_sbi_2"), recursive = TRUE)
+    all = suppressMessages(ilike::SMC_with_MCMC(continue_sbi_model(case, y), results_name = "cs_sbi_all", seed = 1))
+    r = continue_sbi_model(case, y[1:8])
+    suppressMessages(ilike::SMC_with_MCMC(r, results_name = "cs_sbi_1", seed = 2))
+    z = suppressMessages(ilike::continue_SMC("cs_sbi_1", list(y = y[9:16]), r, results_name = "cs_sbi_2", seed = 3))
+    continued = continue_final("cs_sbi_2", "mu"); one = continue_final("cs_sbi_all", "mu")
+    # (for the MMD, the total includes the move of the stored evidence to all the data's observation term)
+    expect_lt(abs(attr(z, "log_evidence") - as.numeric(all)), 0.3)
+    expect_lt(abs(continued[["mean"]] - one[["mean"]]), 0.1 * one[["sd"]])
+    expect_equal(continued[["sd"]], one[["sd"]], tolerance = 0.1)
+  }
 })

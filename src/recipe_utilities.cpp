@@ -111,6 +111,18 @@ void apply_data_override(const RecipeValue &model, Data &data) {
                "by its index), so the new data must have the same size.");
       }
     }
+    // (state-space.md RS, left item) read to their end by a loop over a number: another size would be read only in part
+    if (model.contains("loop_sizes") && (data.find_vector(names[k]) != NULL)) {
+      const std::vector<std::string> fixed = model["loop_sizes"].as_strings();
+      if (std::find(fixed.begin(), fixed.end(), names[k]) != fixed.end()) {
+        const arma::mat &now = data[names[k]];
+        if ((now.n_rows != value.n_rows) || (now.n_cols != value.n_cols))
+          stop("the data " + names[k] + " have " + std::to_string(now.n_rows) + " x " + std::to_string(now.n_cols) +
+               " elements, and the model reads them to the end in a loop whose range is a number or a constant "
+               "(e.g. for (i in 1:" + std::to_string(now.n_elem) + ")), fixed when compiling, so the new data must have the same size; "
+               "to let the size change, write the loop over the data's size (for (i in 1:length(" + names[k] + "))).");
+      }
+    }
     data[names[k]] = value;
   }
 }
@@ -294,6 +306,17 @@ size_t get_forward_states(const RecipeValue &model_parameters, const RecipeValue
   return size_t(a.integer("states"));
 }
 
+// (dev/algorithms/kalman.md QM-12) enkf(…, latent_random_numbers = …): the
+// latent integral's draws, rqmc (the default; Owen scrambling) or independent
+static double latent_random_numbers(const std::string &name)
+{
+  if (name == "rqmc")
+    return double(RQMCPoints::owen);
+  if (name == "independent")
+    return 0.0;
+  Rcpp::stop("enkf(…, latent_random_numbers = …) is rqmc (the default: quasi-random draws) or independent, not '" + name + "'.");
+}
+
 RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood,
                    const std::string &likelihood_name) {
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
@@ -307,7 +330,9 @@ RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue
                             size_t(a.integer("grain_size")), below, multiply, maximum,
                             a.logical("correlated"), size_t(a.integer("refresh")),
                             a.given("crank_nicolson_sd") ? a.real("crank_nicolson_sd") : 0.0,
-                            a.string("estimator"), a.string("random_numbers"), a.string("rqmc_scramble")});
+                            a.string("estimator"), a.string("random_numbers"), a.string("rqmc_scramble"),
+                            size_t(a.integer("latent_draws")), size_t(a.integer("sweeps")),
+                            latent_random_numbers(a.string("latent_random_numbers"))});
 }
 
 // (dev/algorithms/kalman.md QM-5) an ensemble Kalman filter's estimator
@@ -367,9 +392,30 @@ RecipeValue get_is_info(const RecipeValue &model_parameters, const RecipeValue &
   const std::string anneal = a.string("anneal");
   if ((anneal != "outside") && (anneal != "inside"))
     stop("integrate … with is(…, anneal = …): anneal is inside or outside.");
+  // (P7 stage 3) smoothing = pareto | none
+  const std::string smoothing = a.string("smoothing");
+  if ((smoothing != "pareto") && (smoothing != "none"))
+    stop("integrate … with is(…, smoothing = …): smoothing is pareto or none.");
   // (R2c) as = P: the points are P's rows ("" without)
   return RecipeValue::list({size_t(a.integer("points")), a.logical("parallel"), size_t(a.integer("grain_size")),
-                            a.logical("keep"), RecipeValue(anneal), RecipeValue(a.string("as"))});
+                            a.logical("keep"), RecipeValue(anneal), RecipeValue(a.string("as")),
+                            RecipeValue(smoothing),
+                            // (dev/algorithms/abc.md QM-A1) 0 (independent) or RQMCPoints' scramble
+                            double(enkf_random_numbers(a.string("random_numbers"), a.string("rqmc_scramble"), "integrate … with is(…)"))});
+}
+
+std::vector<std::string> inner_state_names(const RecipeValue &model)
+{
+  std::vector<std::string> names;
+  if (!model.contains("transition_model"))
+    return names;
+  const RecipeValue &transitions = model["transition_model"];
+  for (size_t i = 0; i < transitions.size(); ++i)
+    if (transitions[i].is_list() && transitions[i].contains("transition_variable"))
+      for (const std::string &v : split_path_names(transitions[i]["transition_variable"].as_string()))
+        if (std::find(names.begin(), names.end(), v) == names.end())
+          names.push_back(v);
+  return names;
 }
 
 std::vector<std::string> split_path_names(const std::string &joined)
@@ -437,7 +483,7 @@ std::vector<size_t> get_enk_likelihood_indices(const RecipeValue &model,
   return enk_likelihood_indices;
 }
 
-RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_parameters) {
+RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_parameters, const Data *data) {
   if (!model.contains("method"))
     stop("Method not found in model.");
   RecipeValue method_info = model["method"];
@@ -445,8 +491,26 @@ RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_para
     RecipeValue current_method = method_info[i];
     if (current_method.contains("ssm")) {
       BuiltinArguments a = bind_builtin(current_method["ssm"], BuiltinRole::SSM, model_parameters);
+      long last_index = a.integer("last_index");
+      // (state-space.md RS) a last index written as a data size plus a whole
+      // number (length(y) - 1): the data's, when the filter is built (a data
+      // override included); the number in the recipe is the size when compiled
+      if ((data != nullptr) && current_method.contains("last_index_size")) {
+        const RecipeValue &size = current_method["last_index_size"];
+        const std::string name = size["name"].as_string();
+        const std::string f = size["function"].as_string();
+        const arma::mat *value = data->find_vector(name);
+        if (value == NULL)
+          stop("ssm(…): the last index is the size of " + name + ", which is not in the data.");
+        const double n = (f == "nrow") ? double(value->n_rows) : ((f == "ncol") ? double(value->n_cols) : double(value->n_elem));
+        last_index = long(n + size["offset"].as_double());
+        if (last_index < a.integer("first_index"))
+          stop("ssm(…): the last index, " + f + "(" + name + ") " + ((size["offset"].as_double() < 0) ? "- " : "+ ") +
+               std::to_string(long(std::fabs(size["offset"].as_double()))) + " = " + std::to_string(last_index) +
+               ", is before the first index.");
+      }
       return RecipeValue::list({a.variable("index"), size_t(a.integer("first_index")),
-                                size_t(a.integer("last_index")), a.variable("time"),
+                                size_t(last_index), a.variable("time"),
                                 a.real("initial_time"), a.variable("time_difference"),
                                 a.real("time_step"), size_t(a.integer("predictions_per_update"))});
     }

@@ -1,0 +1,32 @@
+// A regression by the energy score, with a covariate. The data are rows
+// (x_i, y_i); the model says y_i = a + b x_i + 0.5 e_i with e_i ~ N(0, 1).
+// covariates = x gives the data to the simulator, which draws a whole data
+// set at the observed x; row i's simulations are then scored against y_i
+// alone. The simulator is written as a generator, y = h(theta, u, data),
+// with one standard normal per row (noise = normal(1)), so that ilike
+// differentiates it and Langevin moves can use the estimate's gradient.
+data {
+  x = [0.1, 0.5, 0.9, 1.3, 1.7, 2.1, 2.5, 2.9]
+  y = [0.4, 1.0, 1.9, 2.2, 3.1, 3.6, 4.4, 4.9]
+}
+model {
+  a ~ norm(0, 3)
+  b ~ norm(0, 3)
+  factor score = sbi(energy_score(20), generator = cpp::regression, noise = normal(1), data = y, covariates = x)
+}
+algorithm mala {
+  move m = metropolis_hastings(langevin([a, b], cov = diag(2), scale = 0.3))
+  termination = iterations(10000)
+}
+cpp {
+// y_i = a + b x_i + 0.5 u_i, a whole data set at the covariates
+template <class T>
+std::vector<T> regression(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data)
+{
+  arma::colvec x = arma::vectorise(data["x"]);
+  std::vector<T> y(x.n_elem);
+  for (arma::uword i = 0; i < x.n_elem; ++i)
+    y[i] = parameters["a"][0] + parameters["b"][0]*x(i) + 0.5*u(i);
+  return y;
+}
+}

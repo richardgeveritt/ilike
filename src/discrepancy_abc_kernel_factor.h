@@ -32,6 +32,7 @@ public:
   double likelihood_evaluate(const Parameters &input) const;
   arma::mat likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const;
   void find_distance(const Parameters &input, double &distance, double &scale_constant) const;
+  arma::rowvec log_kernel_gradient(const Parameters &simulation) const; // (GB-19 S2)
   double evaluate_kernel_given_distance(const Parameters &input, double distance, double scale_constant) const;
   double evaluate_kernel_given_distance_at(double epsilon, double distance, double scale_constant) const;
   double log_maximum(const Parameters &input) const { return 0.0; }

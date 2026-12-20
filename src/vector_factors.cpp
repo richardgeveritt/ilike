@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "vector_factors.h"
+#include "seed_partner.h"
 #include "series_data.h"
 #include "likelihood_estimator.h"
 #include "vector_factor_variables.h"
@@ -28,9 +29,14 @@ VectorFactors::VectorFactors(const std::vector<LikelihoodEstimator*> &likelihood
 void VectorFactors::find_deferring()
 {
   this->any_defers = false;
+  this->any_paired = false;
   for (const auto &estimator : this->likelihood_estimators)
+  {
     if ((estimator != NULL) && estimator->defers_simulation())
       this->any_defers = true;
+    if ((estimator != NULL) && (estimator->seed_partner >= 0))
+      this->any_paired = true;
+  }
 }
 
 VectorFactors::~VectorFactors()
@@ -242,7 +248,20 @@ FactorVariables* VectorFactors::simulate_factor_variables(const Parameters &simu
        ++i)
   {
     outputs.push_back((*i)->initialise(simulated_parameters));
-    outputs.back()->simulate(simulated_parameters);
+    // (generalised-bayes.md GB-16) a continuation's restored factor: its
+    // simulations are put back from the stored run, so none are drawn here
+    if (!this->skipped_simulations.empty() &&
+        (std::find(this->skipped_simulations.begin(), this->skipped_simulations.end(), outputs.size() - 1) != this->skipped_simulations.end()))
+    {
+      outputs.back()->write_to_file_flag = false;
+      continue;
+    }
+    {
+      // (DA3) a factor paired by common seeds: from its partner's seed, if
+      // that has already made its draws
+      SeedFromPartner guard(outputs.back(), this->any_paired ? seed_partner_of(outputs, outputs.size() - 1) : NULL);
+      outputs.back()->simulate(simulated_parameters);
+    }
     outputs.back()->write_to_file_flag = false;
   }
 
@@ -387,6 +406,14 @@ void VectorFactors::set_final_step(bool final_in)
   for (auto &estimator : this->likelihood_estimators)
     if (estimator != NULL)
       estimator->set_final_step(final_in);
+}
+
+// (generalised-bayes.md GB-16) the caller is writing its final generation
+void VectorFactors::set_writing_final_generation(bool final_in)
+{
+  for (auto &estimator : this->likelihood_estimators)
+    if (estimator != NULL)
+      estimator->set_writing_final_generation(final_in);
 }
 
 // (dev/algorithms/conditional-smc.md B2) over the likelihood estimators

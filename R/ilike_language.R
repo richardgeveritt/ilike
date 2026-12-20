@@ -26,6 +26,11 @@ internal_roles <- list(
   # (GB3) a scoring rule's generator: the simulator generated around it, and its Jacobian
   generator_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters"),
   generator_jacobian = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u"),
+  # (GB-19 S2) the summaries' Jacobian at a simulation (rows the summaries, columns the simulation's elements)
+  summary_jacobian = c("arma::mat", "const Data &data"),
+  # (GB-19 S3) with covariates: the simulator given the data, and the generator's Jacobian given it
+  simulate_given_data = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),
+  generator_jacobian_given_data = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data"),
   # (GB4) a prequential scoring rule's one-step-ahead forecast of row t
   forecast_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t"),
   # (SD1) the functions of x ~ sde(…): A or Sigma, the nonlinear drift, its flow and inverse, the flow's log-Jacobian
@@ -313,6 +318,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   recipe$declarations = lowered$declarations
   recipe$factor_names = lowered$factor_names # (GB2) the factors' names by number
   recipe$fixed_sizes = lowered$fixed_sizes # (S2-a) the data whose size the model fixes when compiling
+  recipe$loop_sizes = lowered$loop_sizes # (state-space.md RS) the data read to their end by loops over a number
   recipe$constant_types = lowered$constant_types
   recipe$language = "ilike"
   recipe$uses_r_functions = isTRUE(lowered$uses_foreign)
@@ -804,7 +810,89 @@ is_foreign_placeholder <- function(x)
 
 foreign_key <- function(p)
 {
-  paste(p$role, p$output, p$expression, sep = "\r")
+  # (generalised-bayes.md GB-18) a generator's simulator also by its noise
+  paste(p$role, p$output, p$expression, if (!is.null(p$noise_dimension)) paste(p$noise_dimension, p$noise_function), sep = "\r")
+}
+
+# (GB-18) a scoring rule's generator in another language (role
+# generator_simulate: x = h(parameters, u), with u drawn by ilike, normal(d),
+# or by a C++ function) or its Jacobian (role generator_jacobian: dx/d variable
+# at u, one row per element of x, one column per element of the variable): an R
+# function of variable, parameters and u evaluating the call (in R, or calling
+# the Python or Julia function loaded into R), and the C++ function calling it,
+# with the signature of the role
+generator_foreign_wrapper <- function(p, expression, number)
+{
+  r_name = paste("ilike_generator_function_", number, sep = "")
+  arguments = if (p$role == "summary_jacobian") "function(data) " else "function(variable, parameters, u) "
+  assign(r_name, eval(parse(text = paste(arguments, expression, sep = "")), envir = globalenv()), envir = globalenv())
+  name = paste(p$role, number, sep = "")
+  call_r = paste('Function f(Environment::global_env()["', r_name, '"]); Function as_matrix("as.matrix");', sep = "")
+  u_value = "NumericVector(u.begin(), u.end())"
+  if (p$role == "generator_simulate")
+  {
+    # (GB-19 S2) a simulation made again from its noise (ilike_given_noise), for its gradient
+    draw = c("  arma::colvec u;", "  const arma::mat* ilike_replay = parameters.find_vector(\"ilike_given_noise\");",
+             "  if (ilike_replay != NULL)", "    u = arma::vectorise(*ilike_replay);", "  else", "  {",
+             if (as.numeric(p$noise_dimension) > 0)
+               c("  const arma::mat* ilike_given = parameters.find_vector(\"ilike_standard_normals\");",
+                 "  if (ilike_given != NULL)", "    u = arma::vectorise(*ilike_given);",
+                 paste("  else", "\n    u = arma::colvec(rnorm(rng, ", as.integer(p$noise_dimension), "));", sep = ""))
+             else
+               paste("  u = ::", p$noise_function, "(rng);", sep = ""),
+             "  }")
+    signature = "Data (*funcPtr)(RandomNumberGenerator &rng, const Parameters &parameters)"
+    # (GB-19 S1) the data variables (several separated by ";"): one vector for
+    # one variable, or a named list (a dict in Python) of them
+    variables = strsplit(p$output, ";", fixed = TRUE)[[1]]
+    names_code = paste("{", paste('"', variables, '"', sep = "", collapse = ", "), "}", sep = "")
+    code = c(paste("Data ", name, "(RandomNumberGenerator &rng, const Parameters &parameters)", sep = ""), "{", draw,
+             paste("  ", call_r, sep = ""),
+             paste("  SEXP x = f(std::string(\"\"), parameters_to_list(parameters), ", u_value, ");", sep = ""),
+             paste("  const std::vector<std::string> names = ", names_code, ";", sep = ""),
+             "  Data output;",
+             "  if (Rf_isNewList(x))",
+             "  {",
+             "    List values(x);",
+             "    for (const std::string &v : names)",
+             "    {",
+             "      if (!values.containsElementNamed(v.c_str()))",
+             "        Rcpp::stop(\"the generator gave no values for the data variable \" + v + \".\");",
+             "      NumericVector one = as<NumericVector>(values[v]);",
+             "      output[v] = arma::colvec(one.begin(), one.size());",
+             "    }",
+             "  }",
+             "  else",
+             "  {",
+             "    if (names.size() != 1)",
+             "      Rcpp::stop(\"a generator of several data variables returns them by name (a named list, or a dict in Python).\");",
+             "    NumericVector one = as<NumericVector>(x);",
+             "    output[names[0]] = arma::colvec(one.begin(), one.size());",
+             "  }",
+             "  output[\"ilike_noise\"] = u;", "  return output;", "}", "")
+  }
+  else if (p$role == "summary_jacobian")
+  {
+    # (GB-19 S2) d s / d x at a simulation, from the simulation's data variables
+    signature = "arma::mat (*funcPtr)(const Data &data)"
+    code = c(paste("arma::mat ", name, "(const Data &data)", sep = ""), "{",
+             paste("  ", call_r, sep = ""),
+             "  NumericMatrix j = NumericMatrix(as_matrix(f(parameters_to_list(data))));",
+             "  return arma::mat(j.begin(), j.nrow(), j.ncol(), true);", "}", "")
+  }
+  else
+  {
+    signature = "arma::mat (*funcPtr)(const std::string &variable, const Parameters &parameters, const arma::colvec &u)"
+    code = c(paste("arma::mat ", name, "(const std::string &variable, const Parameters &parameters, const arma::colvec &u)", sep = ""), "{",
+             paste("  ", call_r, sep = ""),
+             paste("  NumericMatrix j = NumericMatrix(as_matrix(f(variable, parameters_to_list(parameters), ", u_value, ")));", sep = ""),
+             "  return arma::mat(j.begin(), j.nrow(), j.ncol(), true);", "}", "")
+  }
+  getter = paste(name, "getXPtr", sep = "_")
+  code = c(code, "// [[Rcpp::export]]", paste("SEXP ", getter, "() {", sep = ""),
+           paste("  typedef ", signature, ";", sep = ""),
+           paste("  return XPtr<funcPtr>(new funcPtr(&", name, "));", sep = ""), "}", "")
+  list(code = code, getter = list(getter = getter, type = 0, cpp_name = name))
 }
 
 collect_foreign_placeholders <- function(x, found = list())
@@ -899,6 +987,14 @@ generate_foreign_wrappers <- function(x, constants, declared, external_packages,
     # named by role and number
     .ilike_env$foreign_count = if (is.null(.ilike_env$foreign_count)) 1 else .ilike_env$foreign_count + 1
     number = 100000 + .ilike_env$foreign_count
+    # (GB-18) a scoring rule's generator and its Jacobian: wrapped here, not by the old format's blocks
+    if (p$role %in% c("generator_simulate", "generator_jacobian", "summary_jacobian"))
+    {
+      wrapper = generator_foreign_wrapper(p, expression, number)
+      code = c(code, wrapper$code)
+      getters[[key]] = wrapper$getter
+      next
+    }
     block_type = foreign_block_type(p$role)
     file_name = tempfile(fileext = ".cpp")
     connection = file(file_name, open = "w")

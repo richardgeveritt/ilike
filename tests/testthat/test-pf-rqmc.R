@@ -63,3 +63,21 @@ test_that("quasi-random numbers make the particle filter's estimate less variabl
   ratio = exp(rqmc - ilike::KF(r))
   expect_lt(abs(mean(ratio) - 1), 3 * sd(ratio) / sqrt(length(ratio)))
 })
+
+test_that("a state's prior stays built-in beside a data statement, so SQMC runs on a statement-written measurement", {
+  # (2026-12-19) the state's prior was generated code once any statement was
+  # (a data statement), and its draws could not take quasi-random numbers
+  d = tempfile(); dir.create(d); on.exit(unlink(d, recursive = TRUE), add = TRUE)
+  writeLines(c("data { vector y }", "model {", "  x ~ norm(0, 1)", "  transition x = linear_gaussian(matrix = 0.7, covariance = 0.5)",
+               "  y ~ norm(x, 1)", "  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,",
+               "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}"), file.path(d, "inner.ilike"))
+  f = file.path(d, "outer.ilike")
+  writeLines(c("import \"inner.ilike\" as inner", "data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }", "model {", "  a ~ unif(0, 1)",
+               "  factor f = pf(inner, particles = 32, random_numbers = rqmc)", "}"), f)
+  r = ilike::compile(f)
+  inner = r$factor[[2]]$algorithmic_likelihood$model
+  expect_true(any(sapply(inner$factor, function(e) "prior" %in% names(e))))
+  a = ilike::evaluate_log(r, parameters = list(a = 0.5), seed = 1)
+  expect_true(is.finite(a))
+  expect_identical(ilike::evaluate_log(r, parameters = list(a = 0.5), seed = 1), a)
+})

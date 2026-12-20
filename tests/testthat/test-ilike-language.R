@@ -135,3 +135,31 @@ test_that("a likelihood's loop over length(y) follows the data at run time; fixe
   expect_equal(ilike::evaluate_log(fixed, parameters = list(theta = c(0, 0, 0)), index = 2), sum(dnorm(1:3, 0, 1, log = TRUE)),
                tolerance = 1e-12)
 })
+
+# (state-space.md RS, left item) a loop over a number that reads the data to their end fixes their size: an
+# override of another size is refused (it would be read only in part); a loop stopping before the end is a part
+# chosen on purpose and does not
+test_that("a loop over a number that reads data to their end refuses data of another size", {
+  numbered = function(range, n = 4) {
+    f = tempfile(fileext = ".ilike")
+    writeLines(c("data { y = [0.3, 1.1, -0.4, 2.0] }", if (!is.null(n)) paste0("constants { n = ", n, " }"),
+                 "model {", "  a ~ norm(0, 3)", paste0("  for (i in ", range, ") y[i] ~ norm(a, 1)"), "}"), f)
+    ilike::compile(f)
+  }
+  value = function(r) ilike::evaluate_log(r, parameters = list(a = 0.2), index = 2)
+  for (range in c("1:4", "1:n"))
+  {
+    r = numbered(range)
+    expect_null(r$fixed_sizes)
+    expect_identical(r$loop_sizes, "y")
+    r$data_override = list(y = c(0.3, 1.1, -0.4, 2.0, 2.4))
+    expect_error(value(r), "same size.*length\\(y\\)")
+    r$data_override = list(y = c(1, 2, 3, 4)) # (the same size: allowed)
+    expect_equal(value(r), sum(dnorm(1:4, 0.2, 1, log = TRUE)), tolerance = 1e-12)
+  }
+  # the first three only: a part chosen on purpose, which a longer override leaves as it is
+  part = numbered("1:3")
+  expect_null(part$loop_sizes)
+  part$data_override = list(y = c(1, 2, 3, 4, 5))
+  expect_equal(value(part), sum(dnorm(1:3, 0.2, 1, log = TRUE)), tolerance = 1e-12)
+})

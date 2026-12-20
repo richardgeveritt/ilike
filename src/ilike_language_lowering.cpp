@@ -212,6 +212,57 @@ public:
 
     if (this->data.size() > 0)
       this->recipe.push_back(this->data, "data");
+    // (DA2) surrogate s = … for lik: the number of the factor it
+    // approximates (from 1), now that every factor has its number
+    for (const auto &pending : this->surrogates_for)
+    {
+      const std::string lik = pending.second["name"].as_string();
+      if (!this->factor_numbers.count(lik))
+        this->error(pending.second, "surrogate … for " + lik + ": " + lik + " is not a factor of the model.");
+      if (this->surrogate_names.count(lik))
+        this->error(pending.second, "surrogate … for " + lik + ": " + lik + " is itself a surrogate; name the factor of the target it approximates.");
+      this->factor_entries[pending.first].push_back(RecipeValue(double(this->factor_numbers.at(lik))), "surrogate_for");
+    }
+    // (DA4) the variables pass(eps, A) chooses: the factors reading them are
+    // built with a varying tolerance, as for a sequence's
+    if (!this->pass_variables.empty())
+    {
+      this->recipe.push_back(RecipeValue(std::vector<std::string>(this->pass_variables.begin(), this->pass_variables.end())),
+                             "ilike_pass_variables");
+    }
+    for (const auto &pending : this->seeds_from)
+    {
+      const std::string partner = pending.second["name"].as_string();
+      if (!this->factor_numbers.count(partner))
+        this->error(pending.second, "sbi(…, seeds = " + partner + "): " + partner + " is not a factor of the model.");
+      this->factor_entries[pending.first].push_back(RecipeValue(double(this->factor_numbers.at(partner))), "seeds_from");
+    }
+    // (dev/algorithms/kalman.md QM-12) a Gaussian measurement whose data w
+    // are not data, read by a data statement (z ~ pois(exp(w))): w is a
+    // latent Gaussian observation and z's statement its data model; the
+    // statement's factor is marked, for the ensemble Kalman filter's
+    // hierarchical update (only enkf takes such a model)
+    if (this->state_space)
+      for (const std::string &w : this->gaussian_measurement_data)
+      {
+        if (this->data_names.count(w) || this->constant_names.count(w))
+          continue;
+        for (const ModelStatement &st : this->model_statements)
+        {
+          if (!st.observed || !this->model_factor_position.count(st.variable))
+            continue;
+          std::set<std::string> found;
+          this->read_parameters(st.value, found);
+          if (!found.count(w))
+            continue;
+          RecipeValue &entry = this->factor_entries[this->model_factor_position.at(st.variable)];
+          if (!entry.contains("latent_measurement"))
+          {
+            entry.push_back(RecipeValue(w), "latent_measurement");
+            entry.push_back(RecipeValue(st.variable), "latent_data");
+          }
+        }
+      }
     if (!this->factor_entries.empty())
     {
       RecipeValue factors = RecipeValue::list();
@@ -333,8 +384,23 @@ public:
       output.push_back(RecipeValue(names), "factor_names");
     }
     // (S2-a) the data whose size the model fixes when compiling
-    if (!this->fixed_sizes.empty())
-      output.push_back(RecipeValue(std::vector<std::string>(this->fixed_sizes.begin(), this->fixed_sizes.end())), "fixed_sizes");
+    std::vector<std::string> fixed;
+    for (const std::string &name : this->fixed_sizes)
+    {
+      // (state-space.md RS) not when every use was taken over by a path model's run-time time line
+      bool kept = !this->fixed_size_uses.count(name) || this->fixed_size_uses.at(name).empty();
+      if (this->fixed_size_uses.count(name))
+        for (const std::string &use : this->fixed_size_uses.at(name))
+          if (!this->taken_size_uses.count(use))
+            kept = true;
+      if (kept)
+        fixed.push_back(name);
+    }
+    if (!fixed.empty())
+      output.push_back(RecipeValue(fixed), "fixed_sizes");
+    // (state-space.md RS, left item) the data read by numbered loops up to their end
+    if (!this->loop_sizes.empty())
+      output.push_back(RecipeValue(std::vector<std::string>(this->loop_sizes.begin(), this->loop_sizes.end())), "loop_sizes");
     output.push_back(RecipeValue(this->user_code), "user_code");
     std::string all_generated = this->constant_matrices_code + this->generated_code;
     if (!this->model_code.empty())
@@ -413,6 +479,8 @@ private:
   RecipeValue foreign_code = RecipeValue::list();
   RecipeValue foreign_files = RecipeValue::list();
   std::set<std::string> data_names;
+  // (kalman.md QM-12) the data names of Gaussian measurement factors
+  std::set<std::string> gaussian_measurement_data;
   std::set<std::string> constant_names;
   bool uses_foreign = false;
   // (dev/algorithms/smc.md U7 item 8) the largest value of each index k
@@ -493,6 +561,12 @@ private:
     // of elements (1, or a row's length) and of values
     std::vector<std::string> finite_names;
     std::vector<double> finite_lengths, finite_sizes;
+    // (state-space.md RS) T written as a data size (2:length(y)): the data and
+    // the size function; whether every reader of T allows it to be read at run
+    // time, and the uses of the size it takes over
+    std::string size_name, size_function;
+    bool runtime_ok = true;
+    std::vector<std::string> size_uses;
   };
   std::vector<PathModel> path_models;
   // (FS5) integrate x with forward: the variables, and their statements (for messages)
@@ -512,6 +586,12 @@ private:
   std::set<std::string> state_names;
   bool state_space = false;
   bool generate = false;
+  // (2026-12-19, owner: "Built-in prior in the language") in a state-space
+  // file whose other "~" statements are all data statements, each state's
+  // prior with constant arguments stays the registry's built-in prior though
+  // the data statements are generated: its draws are then built-in Gaussians
+  // (correlated = crank_nicolson, random_numbers = rqmc need that)
+  std::set<std::string> builtin_state_priors;
   bool generation_decided = false;
   std::map<std::string, size_t> model_factor_position; // "model_prior" or a data variable -> factor entry
   // (dev/plan.md 3.21, step (b)) integrate u with is(…): the variable, the
@@ -811,7 +891,9 @@ private:
       {"linear_gaussian_transition_matrix", "parameters"}, {"linear_gaussian_transition_covariance", "parameters"},
       {"categorical_transition_matrix", "parameters"},
       {"nonlinear_gaussian_data_covariance", "parameters"}, {"nonlinear_gaussian_transition_covariance", "parameters"},
-      {"mcmc_weights", ""}};
+      {"mcmc_weights", ""},
+      {"generator_simulate", "parameters, u"}, {"generator_jacobian", "variable, parameters, u"}, // (GB-18)
+      {"summary_jacobian", "data"}}; // (GB-19 S2)
     auto found = table.find(role);
     return found == table.end() ? std::string("") : found->second;
   }
@@ -832,6 +914,11 @@ private:
   // objects a role passes (parameters, data, proposed_parameters,
   // proposal_parameters, variable, variable1, variable2); calls inside are
   // calls in that language
+  // (GB-19 S1) the generators' helper templates are in the generated code
+  bool generator_helpers_written = false;
+  // (GB-18) the arguments of the role being written that are not the usual
+  // objects (a generator's noise, u), kept as names in the R text
+  mutable std::set<std::string> foreign_role_names;
   std::string r_text(const RecipeValue &expression) const
   {
     static const std::set<std::string> special = {"parameters", "data", "proposed_parameters", "proposal_parameters",
@@ -852,7 +939,7 @@ private:
       std::string name = expression["name"].as_string();
       if (!expression["namespace"].as_string().empty())
         return name;
-      if (special.count(name) || this->constant_names.count(name))
+      if (special.count(name) || this->constant_names.count(name) || this->foreign_role_names.count(name))
         return name;
       if (this->data_names.count(name))
         return "data$" + name;
@@ -912,10 +999,14 @@ private:
       this->error(expression, "this function must be written in C++ (cpp::f).");
     std::string language = this->foreign_languages.at(foreign_base(expression)["namespace"].as_string());
     std::string text;
+    // (GB-18) a generator's noise, u, is its own argument, not a parameter
+    if ((role == "generator_simulate") || (role == "generator_jacobian"))
+      this->foreign_role_names = {"u"};
     if (kind_of(expression) == "name")
       text = expression["name"].as_string() + "(" + default_arguments(role) + ")";
     else
       text = this->r_text(expression);
+    this->foreign_role_names.clear();
     this->uses_foreign = true;
     RecipeValue output_value = RecipeValue::list();
     output_value.push_back(RecipeValue(language), "ilike_foreign");
@@ -1196,6 +1287,36 @@ private:
   // a built-in call as the old recipe's node {type, variables, parameters}:
   // the variable is the given one, or the first positional argument (or the
   // argument "variable"); with_variable = false for settings without one
+  // (P7) an SMC criterion: a built-in call, or all_of(c1, c2, ...), the
+  // criteria combined by the smallest of their scores (every one must accept
+  // a target; any one may ask for resampling)
+  RecipeValue criterion_node(const RecipeValue &value, const std::string &setting)
+  {
+    if ((kind_of(value) == "call") && (this->builtin_name(value) == "all_of"))
+    {
+      const RecipeValue &arguments = value["arguments"];
+      std::vector<std::string> keys = arguments.names();
+      RecipeValue criteria = RecipeValue::list();
+      for (size_t i = 0; i < arguments.size(); ++i)
+      {
+        if ((i < keys.size()) && !keys[i].empty())
+          this->error(arguments[i], setting + " = all_of(c1, c2, ...): its arguments are criteria, unnamed (e.g. all_of(khat(0.5), cess(0.9))).");
+        if (kind_of(arguments[i]) != "call")
+          this->error(arguments[i], setting + " = all_of(c1, c2, ...): each argument is a criterion such as cess(0.9) or khat(0.5).");
+        criteria.push_back(this->criterion_node(arguments[i], setting));
+      }
+      if (criteria.size() < 2)
+        this->error(value, setting + " = all_of(c1, c2, ...) combines at least two criteria.");
+      // shaped as a built-in node (R's get_method passes on type and
+      // parameters): the criteria are its parameters
+      RecipeValue node = RecipeValue::list();
+      node.push_back(RecipeValue(std::string("all_of")), "type");
+      node.push_back(criteria, "parameters");
+      return node;
+    }
+    return this->builtin_node(value, false);
+  }
+
   RecipeValue builtin_node(const RecipeValue &call, bool with_variable, const std::string &variable = "",
                            bool lists = false)
   {
@@ -1238,6 +1359,79 @@ private:
       node.push_back(RecipeValue(the_variable), "variables");
     node.push_back(parameters, "parameters");
     return node;
+  }
+
+  // (state-space.md RS) ssm(…)'s last index (named, or the third argument)
+  // written as f(y) + k or f(y) - k (f length, nrow or ncol; k a whole number,
+  // or none): the call with the size in its place (the data's, if given as
+  // values here; 0 otherwise), and in `size` the function, the name and the
+  // offset; the call unchanged and `size` null otherwise
+  RecipeValue ssm_last_index_size(const RecipeValue &call, RecipeValue &size) const
+  {
+    size = RecipeValue();
+    const RecipeValue &arguments = call["arguments"];
+    std::vector<std::string> keys = arguments.names();
+    size_t position = 0, at = arguments.size();
+    for (size_t i = 0; i < arguments.size(); ++i)
+    {
+      const std::string key = (i < keys.size()) ? keys[i] : "";
+      if (key == "last_index")
+        at = i;
+      else if (key.empty())
+      {
+        if ((position == 2) && (at == arguments.size()))
+          at = i;
+        ++position;
+      }
+    }
+    if (at == arguments.size())
+      return call;
+    const RecipeValue &e = arguments[at];
+    const RecipeValue *size_call = &e;
+    double offset = 0.0;
+    if ((kind_of(e) == "binary") && ((e["operator"].as_string() == "-") || (e["operator"].as_string() == "+")))
+    {
+      arma::mat k;
+      if (!this->numeric(e["right"], k) || (k.n_elem != 1) || (k(0) != std::floor(k(0))))
+        return call;
+      offset = (e["operator"].as_string() == "-") ? -k(0) : k(0);
+      size_call = &e["left"];
+    }
+    if ((kind_of(*size_call) != "call") || !(*size_call)["namespace"].as_string().empty())
+      return call;
+    const std::string f = (*size_call)["function"].as_string();
+    if ((f != "length") && (f != "nrow") && (f != "ncol"))
+      return call;
+    const RecipeValue &inside = (*size_call)["arguments"];
+    if ((inside.size() != 1) || (kind_of(inside[0]) != "name") || !inside[0]["namespace"].as_string().empty())
+      this->error(e, "ssm(…): the last index is a number, or the size of data plus or minus a whole number (e.g. length(y) - 1).");
+    const std::string name = inside[0]["name"].as_string();
+    double now = 0.0;
+    for (const auto &item : this->literal_data)
+      if (item.first == name)
+      {
+        const arma::mat value = item.second.as_matrix();
+        now = std::max(0.0, ((f == "nrow") ? (double)value.n_rows : ((f == "ncol") ? (double)value.n_cols : (double)value.n_elem)) + offset);
+      }
+    size = RecipeValue::list();
+    size.push_back(RecipeValue(f), "function");
+    size.push_back(RecipeValue(name), "name");
+    size.push_back(RecipeValue(offset), "offset");
+    RecipeValue out = RecipeValue::list();
+    for (size_t k = 0; k < call.size(); ++k)
+    {
+      const std::string key = call.names()[k];
+      if (key != "arguments")
+      {
+        out.push_back(call[k], key);
+        continue;
+      }
+      RecipeValue replaced = RecipeValue::list();
+      for (size_t i = 0; i < arguments.size(); ++i)
+        replaced.push_back((i == at) ? number_element(now, e) : arguments[i], (i < keys.size()) ? keys[i] : std::string());
+      out.push_back(replaced, "arguments");
+    }
+    return out;
   }
 
   // keyword arguments of a call by name, positional ones in order
@@ -1398,7 +1592,7 @@ private:
     for (const std::string &n : names)
     {
       if (this->surrogate_names.count(n))
-        this->error(names_expression, n + " is a surrogate, which is not part of the target: a move uses it only in screen = […].");
+        this->error(names_expression, n + " is a surrogate, which is not part of the target: a move uses it only in screen = […] (and gradient = […]).");
       auto found = this->factor_numbers.find(n);
       if (found == this->factor_numbers.end())
       {
@@ -1433,6 +1627,8 @@ private:
       RecipeValue marked = factor;
       marked.push_back(RecipeValue(true), "surrogate");
       this->factor_entries.push_back(marked);
+      if (!this->adding_surrogate_for.is_null())
+        this->surrogates_for.push_back(std::make_pair(this->factor_entries.size() - 1, this->adding_surrogate_for));
       this->surrogate_names.insert(name);
       this->surrogate_numbers.insert(this->factor_entries.size());
     }
@@ -1446,6 +1642,14 @@ private:
   std::set<std::string> surrogate_names;
   std::set<size_t> surrogate_numbers;
   std::string adding_surrogate;
+  // (DA2) the surrogate statement's "for lik" (null otherwise), and each
+  // surrogate's (position, name node) to resolve once every factor is numbered
+  RecipeValue adding_surrogate_for;
+  std::vector<std::pair<size_t, RecipeValue>> surrogates_for;
+  // (DA4) the variables chosen by pass(eps, A): read like a sequence's
+  std::set<std::string> pass_variables;
+  // (DA3) sbi(…, seeds = s): each factor's (position, name node of s)
+  std::vector<std::pair<size_t, RecipeValue>> seeds_from;
 
   void constants_section(const RecipeValue &section)
   {
@@ -3433,7 +3637,8 @@ private:
   // simulation, move and output works on it; the factor lik (a likelihood
   // written as statements, or a scoring rule sbi(…)) is taken into f, which
   // scores the mixture over the copies (ProLogScoreFactor, CopiesSimulator)
-  struct ProInfo { std::string name, inner; double copies = 0.0, rate = 1.0; std::vector<std::string> variables; RecipeValue node; };
+  struct ProInfo { std::string name, inner; double copies = 0.0, rate = 1.0; std::vector<std::string> variables; RecipeValue node;
+                   std::vector<std::string> matrices; }; // (GB-17) the copied matrices, whose copies are <name>_1 … <name>_m
   ProInfo pro_info;
 
   static RecipeValue lowering_name_node(const std::string &name)
@@ -3492,6 +3697,26 @@ private:
     std::vector<std::string> keys = expression.names();
     for (size_t k = 0; k < expression.size(); ++k)
       out.push_back(this->pro_indexed(expression[k], variables), (k < keys.size()) ? keys[k] : std::string());
+    return out;
+  }
+
+  // (smc2.md / generalised-bayes.md GB-15) the expression with each name in
+  // `renamed` (no namespace) replaced by its new name
+  static RecipeValue pro_renamed(const RecipeValue &expression, const std::map<std::string, std::string> &renamed)
+  {
+    if (!expression.is_list())
+      return expression;
+    if ((kind_of(expression) == "name") && expression["namespace"].as_string().empty() &&
+        renamed.count(expression["name"].as_string()))
+    {
+      RecipeValue out = expression;
+      out.set("name", RecipeValue(renamed.at(expression["name"].as_string())));
+      return out;
+    }
+    RecipeValue out = RecipeValue::list();
+    std::vector<std::string> keys = expression.names();
+    for (size_t k = 0; k < expression.size(); ++k)
+      out.push_back(pro_renamed(expression[k], renamed), (k < keys.size()) ? keys[k] : std::string());
     return out;
   }
 
@@ -3592,6 +3817,11 @@ private:
     // scalar (false) or a vector (true: v[k] ~ … by its elements, or v ~
     // mvnorm(…) whole)
     static const std::set<std::string> vector_distributions = {"mvnorm", "mvt", "dirichlet"};
+    // (GB-17) matrix parameters (two indices, rows A[i, ], or whole by
+    // wishart, invwishart or lkj): each copy is a parameter of its own, A_1 …
+    // A_m, since a parameter has no third index for the copy
+    static const std::set<std::string> matrix_distributions = {"wishart", "invwishart", "lkj"};
+    std::set<std::string> matrices;
     std::map<std::string, bool> variables;
     std::set<std::string> nodes; // the deterministic nodes
     for (size_t t = 0; t < this->trees.size(); ++t)
@@ -3625,21 +3855,38 @@ private:
               nodes.insert(v);
             if (!((op == "~") && keyword.empty()) || v.empty() || this->data_names.count(v))
               continue;
-            bool vector = false;
+            bool vector = false, matrix = false;
             const RecipeValue &target = st["target"];
             if (kind_of(target) == "index")
             {
-              if ((target["indices"].size() != 1) || (kind_of(target["indices"][0]) == "empty"))
-                this->error(st, "pro(…): " + v + " is a matrix parameter (two indices); the copied parameters are scalars or vectors, for now.");
-              vector = true;
+              if ((target["indices"].size() == 2) || (kind_of(target["indices"][0]) == "empty"))
+                matrix = true;
+              else if (target["indices"].size() != 1)
+                this->error(st, "pro(…): " + v + " has more than two indices; copied parameters are scalars, vectors or matrices.");
+              else
+                vector = true;
             }
             else if ((kind_of(st["value"]) == "call") && whole_target(st["value"]["function"].as_string()))
             {
-              if (!vector_distributions.count(st["value"]["function"].as_string()))
-                this->error(st, "pro(…): " + v + " ~ " + st["value"]["function"].as_string() + "(…) is not copied yet (scalars, "
-                            "vectors by their elements, and mvnorm, mvt or dirichlet vectors are).");
-              vector = true;
+              const std::string f = st["value"]["function"].as_string();
+              if (matrix_distributions.count(f))
+                matrix = true;
+              else if (!vector_distributions.count(f))
+                this->error(st, "pro(…): " + v + " ~ " + f + "(…) is not copied yet (scalars, vectors by their elements or "
+                            "whole by mvnorm, mvt or dirichlet, and matrices by their elements, by rows or whole by wishart, "
+                            "invwishart or lkj are).");
+              else
+                vector = true;
             }
+            if (matrix)
+            {
+              if (variables.count(v))
+                this->error(st, "pro(…): " + v + " is given distributions both as a matrix and as a scalar or vector.");
+              matrices.insert(v);
+              continue;
+            }
+            if (matrices.count(v))
+              this->error(st, "pro(…): " + v + " is given distributions both as a matrix and as a scalar or vector.");
             if (variables.count(v) && (variables[v] != vector))
               this->error(st, "pro(…): " + v + " is given a distribution both whole and by its elements.");
             variables[v] = vector;
@@ -3647,8 +3894,17 @@ private:
         }
       }
     }
-    if (variables.empty())
+    if (variables.empty() && matrices.empty())
       this->error(call, "pro(…): the model has no parameters with priors (v ~ d(…)) to copy.");
+    // (GB-17) a copy's name may not be taken
+    for (const std::string &a : matrices)
+      for (size_t c = 1; c <= size_t(copies); ++c)
+      {
+        const std::string name = a + "_" + std::to_string(c);
+        if (this->data_names.count(name) || this->constant_names.count(name))
+          this->error(call, "pro(…): the copies of the matrix " + a + " are the parameters " + a + "_1 to " + a + "_" +
+                      std::to_string(size_t(copies)) + ", but " + name + " is already a name of the model.");
+      }
     // the nodes that read a copied parameter, directly or through other
     // nodes: the likelihood may read them (they are computed at each copy's
     // parameters), but a copied parameter's distribution may not
@@ -3677,7 +3933,7 @@ private:
               std::set<std::string> read;
               pro_names((*leaf)["value"], read);
               for (const std::string &r : read)
-                if (variables.count(r) || copied_nodes.count(r))
+                if (variables.count(r) || matrices.count(r) || copied_nodes.count(r))
                 {
                   copied_nodes.insert(v);
                   changed = true;
@@ -3688,9 +3944,142 @@ private:
         }
       }
     }
+    // (GB-15) the copied nodes a copied parameter's distribution reads,
+    // directly or through other copied nodes: each gets a copy of its own per
+    // copy, ilike_pro_<node>, made in a loop over the copies from the copied
+    // parameters (a scalar node is read as ilike_pro_<node>[c], a node by its
+    // elements as ilike_pro_<node>[c, k]), which the copied distributions
+    // read; the node itself stays, for the likelihood, which computes it at
+    // each copy's parameters
+    std::map<std::string, const RecipeValue*> node_statement; // (one leaf defining each copied node, for its form)
+    std::map<std::string, std::vector<const RecipeValue*>> node_leaves;
+    std::set<std::string> prior_reads;
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      const RecipeValue &sections = this->trees[t]["sections"];
+      for (size_t s2 = 0; s2 < sections.size(); ++s2)
+      {
+        if ((sections[s2]["section"].as_string() != "model") || !sections[s2].contains("statements"))
+          continue;
+        const RecipeValue &statements = sections[s2]["statements"];
+        for (size_t i = 0; i < statements.size(); ++i)
+        {
+          std::vector<const RecipeValue*> leaves;
+          pro_leaves(statements[i], leaves);
+          for (const RecipeValue *leaf : leaves)
+          {
+            const std::string op = leaf->contains("operator") ? (*leaf)["operator"].as_string() : "";
+            const std::string v = pro_target_name(*leaf);
+            if ((op == "<-") && copied_nodes.count(v))
+              node_leaves[v].push_back(leaf);
+            if ((op == "~") && (*leaf)["keyword"].as_string().empty() && (variables.count(v) || matrices.count(v)))
+            {
+              std::set<std::string> read;
+              pro_names((*leaf)["value"], read);
+              for (const std::string &r : read)
+                if (copied_nodes.count(r))
+                  prior_reads.insert(r);
+            }
+          }
+        }
+      }
+    }
+    std::set<std::string> prior_nodes;
+    std::vector<std::string> pending(prior_reads.begin(), prior_reads.end());
+    while (!pending.empty())
+    {
+      const std::string n = pending.back();
+      pending.pop_back();
+      if (prior_nodes.count(n))
+        continue;
+      prior_nodes.insert(n);
+      for (const RecipeValue *leaf : node_leaves[n])
+      {
+        std::set<std::string> read;
+        pro_names((*leaf)["value"], read);
+        for (const std::string &r : read)
+          if (copied_nodes.count(r) && !prior_nodes.count(r))
+            pending.push_back(r);
+      }
+    }
+    std::map<std::string, std::string> node_copies; // node -> its copies' name
+    std::map<std::string, bool> copied_names = variables; // copied variables and the copies of nodes, as pro_indexed reads them
+    for (const std::string &n : prior_nodes)
+    {
+      bool by_elements = false;
+      for (const RecipeValue *leaf : node_leaves[n])
+      {
+        const RecipeValue &target = (*leaf)["target"];
+        if (kind_of(target) == "index")
+        {
+          if ((target["indices"].size() != 1) || (kind_of(target["indices"][0]) == "empty"))
+            this->error(*leaf, "pro(…): a copied distribution reads " + n + ", a node written by more than one index or by rows; "
+                        "the nodes copied with the parameters are scalars or vectors written by their elements, for now.");
+          by_elements = true;
+        }
+        // (a node written whole from a whole copied vector, or a node read whole, would be a row of a matrix of copies)
+        std::set<std::string> read;
+        pro_names((*leaf)["value"], read);
+        for (const std::string &r : read)
+          if (variables.count(r) && variables.at(r) && !by_elements)
+          {
+            bool whole = false;
+            std::function<void(const RecipeValue&)> scan = [&](const RecipeValue &e) {
+              if (!e.is_list())
+                return;
+              if ((kind_of(e) == "index") && (kind_of(e["target"]) == "name"))
+              {
+                for (size_t k = 0; k < e["indices"].size(); ++k)
+                  scan(e["indices"][k]);
+                return;
+              }
+              if ((kind_of(e) == "name") && e["namespace"].as_string().empty() && (e["name"].as_string() == r))
+                whole = true;
+              for (size_t k = 0; k < e.size(); ++k)
+                scan(e[k]);
+            };
+            scan((*leaf)["value"]);
+            if (whole)
+              this->error(*leaf, "pro(…): a copied distribution reads " + n + ", a node computed from the whole vector " + r +
+                          "; write it by its elements (" + n + "[k] <- …), or write its expression in the distribution.");
+          }
+      }
+      node_copies[n] = "ilike_pro_" + n;
+      copied_names["ilike_pro_" + n] = by_elements;
+    }
     this->pro_info.variables.clear();
     for (const auto &kv : variables)
       this->pro_info.variables.push_back(kv.first);
+    // (GB-17) a matrix is listed by its name too: pro_copy gives copy j the
+    // parameter <name>_j under the name (the name itself is no parameter)
+    this->pro_info.matrices.clear();
+    for (const std::string &a : matrices)
+    {
+      this->pro_info.variables.push_back(a);
+      this->pro_info.matrices.push_back(a);
+    }
+    // (GB-17) a move or other algorithm setting naming a copied matrix: its
+    // copies are the parameters, so they are named instead
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      const RecipeValue &sections = this->trees[t]["sections"];
+      for (size_t s2 = 0; s2 < sections.size(); ++s2)
+      {
+        if ((sections[s2]["section"].as_string() != "algorithm") || !sections[s2].contains("statements"))
+          continue;
+        const RecipeValue &statements = sections[s2]["statements"];
+        for (size_t i = 0; i < statements.size(); ++i)
+        {
+          std::set<std::string> read;
+          pro_names(statements[i], read);
+          for (const std::string &a : matrices)
+            if (read.count(a))
+              this->error(statements[i], "pro(…): the copies of the matrix " + a + " are the parameters " + a + "_1" +
+                          ((copies > 2.0) ? " to " : ((copies > 1.0) ? " and " : "")) + ((copies > 1.0) ? a + "_" + std::to_string(size_t(copies)) : "") +
+                          ", so name those here (e.g. [" + a + "_1" + ((copies > 1.0) ? ", " + a + "_2" : "") + "]) rather than " + a + ".");
+        }
+      }
+    }
     // the rewrite: each statement holding copied parameters' distributions
     // (alone or in loops) is put in a loop over the copies, for (ilike_copy
     // in 1:m), with the copied parameters indexed by the copy
@@ -3714,39 +4103,57 @@ private:
             const RecipeValue &st = statements[i];
             std::vector<const RecipeValue*> leaves;
             pro_leaves(st, leaves);
-            size_t copied = 0;
+            size_t copied = 0, node_copied = 0;
             for (const RecipeValue *leaf : leaves)
             {
               const std::string op = leaf->contains("operator") ? (*leaf)["operator"].as_string() : "";
-              if ((op == "~") && (*leaf)["keyword"].as_string().empty() && variables.count(pro_target_name(*leaf)))
-              {
+              if ((op == "~") && (*leaf)["keyword"].as_string().empty() &&
+                  (variables.count(pro_target_name(*leaf)) || matrices.count(pro_target_name(*leaf))))
                 ++copied;
-                std::set<std::string> read;
-                pro_names((*leaf)["value"], read);
-                for (const std::string &r : read)
-                  if (copied_nodes.count(r))
-                    this->error(*leaf, "pro(…): the distribution of " + pro_target_name(*leaf) + " reads the deterministic node " + r +
-                                ", which reads a copied parameter: write the node's expression in the distribution instead.");
-              }
+              if ((op == "<-") && prior_nodes.count(pro_target_name(*leaf)))
+                ++node_copied;
             }
-            if (copied == 0)
+            if ((copied == 0) && (node_copied == 0))
             {
               new_statements.push_back(st, "");
               continue;
             }
-            if (copied != leaves.size())
-              this->error(st, "pro(…): a loop holding the distributions of copied parameters holds other statements too: write those "
-                          "distributions in loops of their own.");
-            RecipeValue copied_statement = this->pro_indexed(st, variables);
+            if ((copied + node_copied != leaves.size()) || ((copied > 0) && (node_copied > 0)))
+              this->error(st, "pro(…): a loop holding the distributions of copied parameters, or nodes they read, holds other "
+                          "statements too: write those in loops of their own.");
+            // (GB-15) a node the copied distributions read: kept as it is (the
+            // likelihood reads it), and copied per copy under its copies' name
+            if (node_copied > 0)
+              new_statements.push_back(st, "");
+            // (GB-17) a statement that holds or reads a copied matrix is
+            // written once per copy, with the matrix renamed to that copy's
+            // parameter, in a loop over that one copy (so that the scalars and
+            // vectors it reads are still indexed by the copy)
+            bool reads_matrix = false;
+            {
+              std::set<std::string> read;
+              pro_names(st, read);
+              for (const std::string &a : matrices)
+                if (read.count(a))
+                  reads_matrix = true;
+            }
+            const size_t passes = reads_matrix ? size_t(copies) : 1;
+            for (size_t pass = 1; pass <= passes; ++pass)
+            {
+            std::map<std::string, std::string> renamed = node_copies;
+            if (reads_matrix)
+              for (const std::string &a : matrices)
+                renamed[a] = a + "_" + std::to_string(pass);
+            RecipeValue copied_statement = this->pro_indexed(pro_renamed(st, renamed), copied_names);
             RecipeValue range = RecipeValue::list();
             range.push_back(RecipeValue(std::string("binary")), "expression");
             range.push_back(RecipeValue(std::string(":")), "operator");
             RecipeValue one = RecipeValue::list();
             one.push_back(RecipeValue(std::string("number")), "expression");
-            one.push_back(RecipeValue(1.0), "value");
+            one.push_back(RecipeValue(reads_matrix ? double(pass) : 1.0), "value");
             RecipeValue last = RecipeValue::list();
             last.push_back(RecipeValue(std::string("number")), "expression");
-            last.push_back(RecipeValue(copies), "value");
+            last.push_back(RecipeValue(reads_matrix ? double(pass) : copies), "value");
             range.push_back(one, "left");
             range.push_back(last, "right");
             RecipeValue body = RecipeValue::list();
@@ -3761,6 +4168,7 @@ private:
               if ((keys[k] == "line") || (keys[k] == "column") || (keys[k] == "file"))
                 loop.push_back(st[k], keys[k]);
             new_statements.push_back(loop, "");
+            }
           }
           section.set("statements", new_statements);
         }
@@ -3807,6 +4215,13 @@ private:
     entry.push_back(RecipeValue(info.rate), "pro_rate");
     this->factor_entries[position] = entry;
     std::set<std::string> reads(info.variables.begin(), info.variables.end());
+    // (GB-17) a copied matrix is read through its copies
+    for (const std::string &a : info.matrices)
+    {
+      reads.erase(a);
+      for (size_t c = 1; c <= size_t(info.copies); ++c)
+        reads.insert(a + "_" + std::to_string(c));
+    }
     this->generated_factor_reads[position + 1] = reads;
     this->remove_factor_positions(std::set<size_t>({inner_position}));
   }
@@ -3846,8 +4261,11 @@ private:
       // (DA1, mcmc-kernels.md DA) surrogate s = …: lowered as a factor and
       // marked as outside the target (add_factor), for the moves' screens
       this->adding_surrogate.clear();
+      this->adding_surrogate_for = RecipeValue();
       if (keyword == "surrogate")
       {
+        if (statement.contains("approximates"))
+          this->adding_surrogate_for = statement["approximates"];
         if ((op != "=") || (kind_of(statement["target"]) != "name"))
           this->error(statement, "a surrogate is written \"surrogate name = …\", with what a factor would be (e.g. surrogate s = cpp::cheap_log_likelihood).");
         this->adding_surrogate = statement["target"]["name"].as_string();
@@ -3864,7 +4282,9 @@ private:
         for (size_t k = 0; k < statement["target"]["elements"].size(); ++k)
           if (kind_of(statement["target"]["elements"][k]) == "name")
             this->integrated_names.insert(statement["target"]["elements"][k]["name"].as_string());
-      if (keyword == "for" || op == "<-" || op == "+=" || (op == "~" && keyword.empty() && this->generate))
+      if (keyword == "for" || op == "<-" || op == "+=" ||
+          (op == "~" && keyword.empty() && this->generate &&
+           !((kind_of(statement["target"]) == "name") && this->builtin_state_priors.count(statement["target"]["name"].as_string()))))
       {
         // a model statement compiled to generated C++ (I4a)
         this->collect_model_statement(statement, std::vector<ModelLoop>());
@@ -4048,8 +4468,16 @@ private:
         if (kind_of(value) != "call" || this->builtin_name(value) != "ssm")
           this->error(value, "time = ssm(index = …, first_index = …, …): the time index of a state-space model.");
         this->ssm_call = value;
+        // (state-space.md RS) last_index = length(y) - 1 (a data size plus or
+        // minus a whole number): the number here is the size now, if known
+        // (0 otherwise, as for an inner file, whose data are its caller's);
+        // the engine reads it from the data when the filter is built
+        RecipeValue size_of_last;
+        RecipeValue call = this->ssm_last_index_size(value, size_of_last);
         RecipeValue item = RecipeValue::list();
-        item.push_back(this->builtin_node(value, false), "ssm");
+        item.push_back(this->builtin_node(call, false), "ssm");
+        if (!size_of_last.is_null())
+          item.push_back(size_of_last, "last_index_size");
         this->model_methods.push_back(item);
         continue;
       }
@@ -4081,10 +4509,152 @@ private:
         std::string function = (kind_of(value) == "call" && (value["namespace"].as_string().empty() ||
                                                             value["namespace"].as_string() == "ilike"))
                                ? value["function"].as_string() : "";
+        if (function == "fitted")
+        {
+          // (DA5, mcmc-kernels.md DA-5a) surrogate s = fitted(lik, variables
+          // = [...]): a quadratic fitted to lik's values by the sampler;
+          // annealed with lik (as "for lik")
+          if (this->adding_surrogate.empty())
+            this->error(value, "fitted(lik, variables = […]) is a surrogate: write surrogate s = fitted(…).");
+          Arguments fitted_arguments = this->split_arguments(value);
+          this->allow_only(value, fitted_arguments, {"factor", "variables"}, 1);
+          const RecipeValue lik = !fitted_arguments.positional.empty() ? fitted_arguments.positional[0]
+                                  : (fitted_arguments.has("factor") ? fitted_arguments.named["factor"] : RecipeValue());
+          if (lik.is_null() || (kind_of(lik) != "name"))
+            this->error(value, "fitted(lik, variables = […]): lik is the name of the factor the surrogate is fitted to.");
+          if (!fitted_arguments.has("variables"))
+            this->error(value, "fitted(lik, variables = […]): the variables the surrogate is a quadratic in.");
+          const RecipeValue &variables = fitted_arguments.named["variables"];
+          std::vector<std::string> names;
+          if (kind_of(variables) == "name")
+            names.push_back(variables["name"].as_string());
+          else if (kind_of(variables) == "vector")
+          {
+            for (size_t k = 0; k < variables["elements"].size(); ++k)
+            {
+              if (kind_of(variables["elements"][k]) != "name")
+                this->error(variables["elements"][k], "fitted(…, variables = […]): names of parameters.");
+              names.push_back(variables["elements"][k]["name"].as_string());
+            }
+          }
+          else
+            this->error(variables, "fitted(…, variables = […]): names of parameters.");
+          if (!this->adding_surrogate_for.is_null() &&
+              (this->adding_surrogate_for["name"].as_string() != lik["name"].as_string()))
+            this->error(value, "fitted(" + lik["name"].as_string() + ", …) is fitted to " + lik["name"].as_string() +
+                               ", so it is for that factor.");
+          this->adding_surrogate_for = lik;
+          RecipeValue fitted = RecipeValue::list();
+          fitted.push_back(RecipeValue(names), "variables");
+          RecipeValue factor = RecipeValue::list();
+          factor.push_back(fitted, "fitted_surrogate");
+          this->add_factor(statement, name, factor);
+          continue;
+        }
+        if (function == "multifidelity")
+        {
+          // (DA4, abc.md MF) multifidelity(low = sbi(…), high = sbi(…),
+          // continuation = [eta1, eta2], scale = s)
+          Arguments mf_arguments = this->split_arguments(value);
+          this->allow_only(value, mf_arguments, {"low", "high", "continuation", "scale", "common_seeds"}, 0);
+          if (!mf_arguments.has("low") || !mf_arguments.has("high") || !mf_arguments.has("continuation"))
+            this->error(value, "multifidelity(low = sbi(…), high = sbi(…), continuation = [eta1, eta2]): the cheap and the "
+                               "expensive simulation-based factors, and the probabilities of running the expensive one where the "
+                               "cheap one accepts (eta1) and rejects (eta2).");
+          RecipeValue mf = RecipeValue::list();
+          // each level any likelihood factor: sbi(…), a filter (pf, kf, enkf, …),
+          // or a function (cpp::f, density(…))
+          for (const char *level : {"low", "high"})
+          {
+            const RecipeValue &part = mf_arguments.named[level];
+            const std::string part_function = (kind_of(part) == "call") ? part["function"].as_string() : "";
+            if (part_function == "sbi")
+              mf.push_back(this->sbi_factor(part), level);
+            else if (!part_function.empty() && role_exists(part_function, BuiltinRole::AlgorithmicLikelihood))
+              mf.push_back(this->algorithmic_likelihood(part), level);
+            else if (this->is_function_value(part) || (part_function == "density"))
+              mf.push_back(this->density_functions(part, false, name + "_" + level), level);
+            else
+              this->error(part, std::string("multifidelity(") + level + " = …): a likelihood factor: sbi(…), a filter "
+                          "(pf, kf, enkf, …), or a function (cpp::f, density(…)).");
+          }
+          if (mf_arguments.has("common_seeds"))
+          {
+            const RecipeValue &common = mf_arguments.named["common_seeds"];
+            if (kind_of(common) != "logical")
+              this->error(common, "multifidelity(…, common_seeds = true | false).");
+            mf.push_back(RecipeValue(common["value"].as_bool()), "common_seeds");
+          }
+          const RecipeValue &continuation = mf_arguments.named["continuation"];
+          arma::mat etas;
+          RecipeValue optimal;
+          if ((kind_of(continuation) == "call") && (continuation["function"].as_string() == "optimal"))
+          {
+            // optimal(pilot = M, cost = [c_low, c_high], floor = [f1, f2], adapt = false): the paper's rules
+            Arguments o = this->split_arguments(continuation);
+            this->allow_only(continuation, o, {"pilot", "cost", "floor", "adapt"}, 0);
+            if (!o.has("pilot") || !o.has("cost"))
+              this->error(continuation, "optimal(pilot = M, cost = [c_low, c_high]): the number of points at continuation 1 "
+                                        "before the optimum is found, and the relative costs of the cheap and expensive simulations.");
+            arma::mat cost, floors;
+            if (!this->numeric(o.named["cost"], cost) || (cost.n_elem != 2) || !(cost(0) > 0.0) || !(cost(1) > 0.0))
+              this->error(o.named["cost"], "optimal(…, cost = [c_low, c_high]): two positive numbers.");
+            floors = arma::mat(2, 1, arma::fill::value(0.01));
+            if (o.has("floor") && (!this->numeric(o.named["floor"], floors) || (floors.n_elem != 2)))
+              this->error(o.named["floor"], "optimal(…, floor = [f1, f2]): two numbers in (0, 1].");
+            const double M = this->criterion_number(o.named["pilot"], "optimal(pilot = M): M");
+            if ((M < 1) || (M != std::floor(M)))
+              this->error(o.named["pilot"], "optimal(pilot = M): M is a whole number of points, at least 1.");
+            bool adapt = false, adapt_steps = false;
+            if (o.has("adapt"))
+            {
+              // (adapt = steps: again before each SMC step's moves, exact)
+              if ((kind_of(o.named["adapt"]) == "name") && (o.named["adapt"]["name"].as_string() == "steps"))
+                adapt_steps = true;
+              else if (kind_of(o.named["adapt"]) != "logical")
+                this->error(o.named["adapt"], "optimal(…, adapt = false | true | steps).");
+              else
+                adapt = o.named["adapt"]["value"].as_bool();
+            }
+            optimal = RecipeValue::list();
+            optimal.push_back(RecipeValue(M), "pilot");
+            optimal.push_back(RecipeValue(cost(0)), "cost_low");
+            optimal.push_back(RecipeValue(cost(1)), "cost_high");
+            optimal.push_back(RecipeValue(floors(0)), "floor1");
+            optimal.push_back(RecipeValue(floors(1)), "floor2");
+            optimal.push_back(RecipeValue(adapt), "adapt");
+            optimal.push_back(RecipeValue(adapt_steps), "adapt_steps");
+            etas = arma::mat(2, 1, arma::fill::ones);
+          }
+          else if (!this->numeric(continuation, etas) || (etas.n_elem != 2))
+            this->error(continuation, "multifidelity(…, continuation = [eta1, eta2]): two numbers in (0, 1], or optimal(…).");
+          for (arma::uword k = 0; k < 2; ++k)
+            if (!(etas(k) > 0.0) || (etas(k) > 1.0))
+              this->error(continuation, "multifidelity(…, continuation = [eta1, eta2]): each is in (0, 1].");
+          mf.push_back(RecipeValue(etas(0)), "eta1");
+          mf.push_back(RecipeValue(etas(1)), "eta2");
+          if (!optimal.is_null())
+            mf.push_back(optimal, "optimal");
+          if (mf_arguments.has("scale"))
+            mf.push_back(RecipeValue(this->criterion_number(mf_arguments.named["scale"], "multifidelity(…, scale = s): s")), "scale");
+          RecipeValue factor = RecipeValue::list();
+          factor.push_back(mf, "multifidelity");
+          this->add_factor(statement, name, factor);
+          continue;
+        }
         if (function == "sbi")
         {
           this->add_factor(statement, name, this->sbi_factor(value));
           Arguments sbi_arguments = this->split_arguments(value);
+          // (DA3) seeds = s: common random numbers with factor s (resolved
+          // once every factor is numbered)
+          if (sbi_arguments.has("seeds"))
+          {
+            if (kind_of(sbi_arguments.named["seeds"]) != "name")
+              this->error(sbi_arguments.named["seeds"], "sbi(…, seeds = s): s is the name of another factor (usually a surrogate), "
+                          "whose simulations this one continues with the same random numbers.");
+            this->seeds_from.push_back(std::make_pair(this->factor_entries.size() - 1, sbi_arguments.named["seeds"]));
+          }
           if (!this->is_function_reference(sbi_arguments.named["simulate"]) ||
               sbi_arguments.named["simulate"]["namespace"].as_string() != "cpp" || sbi_arguments.has("summaries"))
             this->mfds_sbi_needs_direct = true;
@@ -4278,6 +4848,58 @@ private:
         }
       }
     }
+    // (see builtin_state_priors) the states (transition targets), and whether
+    // every other "~" is a data statement and nothing else needs generating
+    if (!this->generate)
+      return;
+    std::set<std::string> states;
+    std::vector<std::pair<std::string, const RecipeValue*>> tildes;
+    bool eligible = true;
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      const RecipeValue &sections = this->trees[t]["sections"];
+      for (size_t s2 = 0; s2 < sections.size(); ++s2)
+      {
+        if (sections[s2]["section"].as_string() != "model")
+          continue;
+        const RecipeValue &statements = sections[s2]["statements"];
+        for (size_t i = 0; i < statements.size(); ++i)
+        {
+          const RecipeValue &st = statements[i];
+          const std::string keyword = st["keyword"].as_string();
+          const std::string op = st.contains("operator") ? st["operator"].as_string() : "";
+          if (keyword == "for" || op == "<-" || op == "+=" || keyword == "integrate")
+            eligible = false;
+          if ((keyword == "transition") && (kind_of(st["target"]) == "name"))
+            states.insert(st["target"]["name"].as_string());
+          if ((op == "~") && keyword.empty())
+            tildes.push_back(std::make_pair(kind_of(st["target"]) == "name" ? st["target"]["name"].as_string() : std::string(), &st));
+        }
+      }
+    }
+    if (!eligible || states.empty())
+      return;
+    std::set<std::string> priors;
+    for (const auto &tilde : tildes)
+    {
+      const RecipeValue &st = *tilde.second;
+      const RecipeValue &target = st["target"], &value = st["value"];
+      std::string name = (kind_of(target) == "index") ? target["target"]["name"].as_string() : tilde.first;
+      if (this->data_names.count(name))
+        continue;
+      if (!states.count(tilde.first) || (kind_of(value) != "call") || !role_exists(value["function"].as_string(), BuiltinRole::Prior))
+        return;
+      const RecipeValue &arguments = value["arguments"];
+      for (size_t k = 0; k < arguments.size(); ++k)
+      {
+        arma::mat number;
+        if (!(this->numeric(arguments[k], number) ||
+              (kind_of(arguments[k]) == "name" && this->constant_names.count(arguments[k]["name"].as_string()))))
+          return;
+      }
+      priors.insert(tilde.first);
+    }
+    this->builtin_state_priors = priors;
   }
 
   // an expression as ilike text (for statements the lowering writes itself)
@@ -7134,6 +7756,19 @@ private:
   // override or a continuation may not change their size (recipe
   // "fixed_sizes", checked in apply_data_override)
   mutable std::set<std::string> fixed_sizes;
+  // (state-space.md RS) each compile-time use of a data size, by position
+  // (line:column) and data name, and the uses a path model took over (its
+  // time line read at run time): a data variable stays fixed while it has a
+  // use not taken over
+  mutable std::map<std::string, std::pair<std::string, std::string>> size_use_at; // position -> (name, function)
+  mutable std::map<std::string, std::set<std::string>> fixed_size_uses;            // name -> positions
+  mutable std::set<std::string> taken_size_uses;
+  static std::string size_position(const RecipeValue &e)
+  {
+    if (!e.is_list() || !e.contains("line") || !e.contains("column"))
+      return "";
+    return number_text(e["line"].as_double()) + ":" + number_text(e["column"].as_double());
+  }
   // (S2-a) runtime: in a likelihood loop's range, length(y) of data stays the
   // number it is now (every compile-time reader sees it) and also records the
   // call, so that the generated code reads the size from the data at run time
@@ -7190,7 +7825,15 @@ private:
           number.push_back(size, "runtime_size");
         }
         else if (is_data)
+        {
           this->fixed_sizes.insert(name);
+          const std::string at = size_position(e);
+          if (!at.empty())
+          {
+            this->fixed_size_uses[name].insert(name + "@" + at);
+            this->size_use_at[name + "@" + at] = std::make_pair(name, f);
+          }
+        }
         return number;
       }
     }
@@ -7340,7 +7983,94 @@ private:
 
   void collect_model_statement(const RecipeValue &statement, std::vector<ModelLoop> loops)
   {
+    this->note_numbered_loops(statement, std::vector<std::pair<std::string, RecipeValue>>());
     this->collect_folded_statement(this->fold_statement_sizes(statement), loops);
+  }
+
+  // (state-space.md RS, left item; owner 2026-12-19 "Refuse numbered loops")
+  // data given as values and read by the index of a loop whose range is a
+  // number (or a constant), not the data's size, up to the data's last
+  // element: the model fixes their size when compiling, so a data override
+  // of another size would silently use the first rows (or fail outside the
+  // variable). Listed in "loop_sizes", checked in apply_data_override. A loop
+  // that stops before the data's end reads a part of the data on purpose and
+  // is not listed. `numbered` holds the enclosing numbered loops (index,
+  // upper bound).
+  mutable std::set<std::string> loop_sizes;
+  static bool reads_size(const RecipeValue &e)
+  {
+    if (!e.is_list())
+      return false;
+    if ((kind_of(e) == "call") && e["namespace"].as_string().empty())
+    {
+      const std::string f = e["function"].as_string();
+      if ((f == "length") || (f == "nrow") || (f == "ncol"))
+        return true;
+    }
+    for (size_t k = 0; k < e.size(); ++k)
+      if (reads_size(e[k]))
+        return true;
+    return false;
+  }
+  void note_numbered_loops(const RecipeValue &statement, std::vector<std::pair<std::string, RecipeValue>> numbered)
+  {
+    if (!statement.is_list())
+      return;
+    if (statement.contains("keyword") && (statement["keyword"].as_string() == "for"))
+    {
+      const RecipeValue &range = statement["range"];
+      if ((kind_of(range) == "binary") && (range["operator"].as_string() == ":") && !reads_size(range))
+        numbered.push_back(std::make_pair(statement["index"].as_string(), range["right"]));
+      const RecipeValue &body = statement["body"];
+      for (size_t k = 0; k < body.size(); ++k)
+        this->note_numbered_loops(body[k], numbered);
+      return;
+    }
+    if (numbered.empty())
+      return;
+    std::function<void(const RecipeValue &)> walk = [&](const RecipeValue &e) {
+      if (!e.is_list())
+        return;
+      if ((kind_of(e) == "index") && (kind_of(e["target"]) == "name") && e["target"]["namespace"].as_string().empty())
+      {
+        const std::string name = e["target"]["name"].as_string();
+        const RecipeValue &indices = e["indices"];
+        for (const auto &item : this->literal_data)
+          if ((item.first == name) && this->data_names.count(name) && !this->loop_sizes.count(name) &&
+              (indices.size() >= 1) && (indices.size() <= 2))
+          {
+            const arma::mat value = item.second.as_matrix();
+            for (size_t p = 0; p < indices.size(); ++p)
+            {
+              // (the loop's index itself, t or t - 1, not inside another index: mu[x[t]] reads mu at x's values)
+              std::set<std::string> read;
+              std::function<void(const RecipeValue &)> direct = [&](const RecipeValue &i) {
+                if (!i.is_list() || (kind_of(i) == "index"))
+                  return;
+                if ((kind_of(i) == "name") && i["namespace"].as_string().empty())
+                  read.insert(i["name"].as_string());
+                for (size_t k = 0; k < i.size(); ++k)
+                  direct(i[k]);
+              };
+              direct(indices[p]);
+              const double extent = (indices.size() == 1) ? (double)value.n_elem
+                                  : ((p == 0) ? (double)value.n_rows : (double)value.n_cols);
+              for (const auto &loop : numbered)
+              {
+                if (!read.count(loop.first))
+                  continue;
+                double bound;
+                // (a bound not known when compiling: listed, the safe side)
+                if (!this->compile_time_number(loop.second, bound) || (bound >= extent))
+                  this->loop_sizes.insert(name);
+              }
+            }
+          }
+      }
+      for (size_t k = 0; k < e.size(); ++k)
+        walk(e[k]);
+    };
+    walk(statement);
   }
 
   void collect_folded_statement(const RecipeValue &statement, std::vector<ModelLoop> loops)
@@ -8384,7 +9114,7 @@ private:
       given[kv.first] = kv.second;
     if (!given.count("summaries") || !given.count("epsilon"))
       return false;
-    for (const std::string &fixed : {"scale", "p"})
+    for (const std::string fixed : {"scale", "p"})
       if (given.count(fixed))
       {
         std::set<std::string> found;
@@ -8903,6 +9633,48 @@ private:
       {"logis", "ilike_model_rlogis"}};
     auto vector_argument = [&](size_t k) {
       return "arma::colvec(arma::vectorise(" + this->matrix_code(arguments[k], context) + "))"; };
+    // (abc.md QM-A1) in latent_transform: from the given standard normals
+    if (this->standard_normal_draws)
+    {
+      if (f == "norm")
+        return "((double)(" + this->scalar_code(arguments[0], context) + ") + (double)(" + this->scalar_code(arguments[1], context) + ") * ilike_take())";
+      if (f == "mvnorm")
+        return "arma::mat(ilike_take_mvnorm(" + vector_argument(0) + ", " + this->matrix_code(arguments[1], context) + "))";
+      // (abc.md QM-A1, the later extension) a continuous univariate
+      // distribution by its quantile at U = Phi(z), in the parameterisation of
+      // its sampler above (gamma and invgamma: shape and rate; weibull: k, l)
+      auto a = [&](size_t k) { return "(double)(" + this->scalar_code(arguments[k], context) + ")"; };
+      const std::string U = "ilike_take_uniform()";
+      if (f == "lnorm")
+        return "std::exp(" + a(0) + " + " + a(1) + " * ilike_take())";
+      if (f == "unif")
+        return "ilike_quantile_unif(" + U + ", " + a(0) + ", " + a(1) + ")";
+      if (f == "exp")
+        return "(-std::log1p(-" + U + ") / " + a(0) + ")";
+      if (f == "gamma")
+        return "boost::math::quantile(boost::math::gamma_distribution<double>(" + a(0) + ", 1.0 / " + a(1) + "), " + U + ")";
+      if (f == "chisq")
+        return "boost::math::quantile(boost::math::gamma_distribution<double>(0.5 * " + a(0) + ", 2.0), " + U + ")";
+      if (f == "invgamma")
+        return "(1.0 / boost::math::quantile(boost::math::complement(boost::math::gamma_distribution<double>(" + a(0) + ", 1.0 / " + a(1) + "), " + U + ")))";
+      if (f == "beta")
+        return "boost::math::quantile(boost::math::beta_distribution<double>(" + a(0) + ", " + a(1) + "), " + U + ")";
+      if (f == "t")
+        return "(" + a(1) + " + " + a(2) + " * boost::math::quantile(boost::math::students_t_distribution<double>(" + a(0) + "), " + U + "))";
+      if (f == "cauchy")
+        return "(" + a(0) + " + " + a(1) + " * std::tan(3.14159265358979323846 * (" + U + " - 0.5)))";
+      if (f == "halfnorm")
+        return "(" + a(0) + " * std::abs(ilike_take()))";
+      if (f == "halfcauchy")
+        return "(" + a(0) + " * std::tan(0.5 * 3.14159265358979323846 * " + U + "))";
+      if (f == "weibull")
+        return "(" + a(1) + " * std::pow(-std::log1p(-" + U + "), 1.0 / " + a(0) + "))";
+      if (f == "laplace")
+        return "ilike_quantile_laplace(" + U + ", " + a(0) + ", " + a(1) + ")";
+      if (f == "logis")
+        return "ilike_quantile_logis(" + U + ", " + a(0) + ", " + a(1) + ")";
+      this->error(call, "quasi-random points are not available for " + f + ".");
+    }
     if (f == "categorical")
       return "ilike_model_rcategorical(rng, " + vector_argument(0) + ")";
     if (f == "multinom")
@@ -16633,6 +17405,27 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             (to < 2.0) || (to != std::floor(to)))
           this->error(transition->node, who + ": the transition's loop runs from 2 to the number of times T, a number or a constant "
                       "known when compiling (for (" + t + " in 2:T) " + v + "[" + t + "] ~ …).");
+        {
+          // (state-space.md RS) T as a data size
+          const std::string at = size_position(transition->loops[0].to);
+          std::string use;
+          for (const auto &item : this->size_use_at)
+            if ((item.first.size() > at.size()) && !at.empty() && (item.first.compare(item.first.size() - at.size(), at.size(), at) == 0) &&
+                (item.first[item.first.size() - at.size() - 1] == '@'))
+              use = item.first;
+          if (use.empty())
+            m.runtime_ok = false;
+          else if (m.size_name.empty())
+          {
+            m.size_name = this->size_use_at.at(use).first;
+            m.size_function = this->size_use_at.at(use).second;
+            m.size_uses.push_back(use);
+          }
+          else if (m.size_name != this->size_use_at.at(use).first)
+            m.runtime_ok = false;
+          else
+            m.size_uses.push_back(use);
+        }
         if (m.T == 0)
           m.T = (size_t)to;
         else if ((size_t)to != m.T)
@@ -16854,6 +17647,16 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           if (lags && (mfrom < 2.0))
             this->error(st.node, m_who + ": it reads the previous state at the times from " + number_text(mfrom) + ", and there is "
                         "none at the first time: start its loop at 2 (and write the first time's measurement, if any, as its own statement, for (t in 1:1) " + st.variable + "[t] ~ …).");
+          // (state-space.md RS) a measurement to the last time reads T: its
+          // bound must be the same data size for T to be read at run time
+          if (mto == (double)m.T)
+          {
+            const std::string use = m.size_name + "@" + size_position(st.loops[0].to);
+            if (!m.size_name.empty() && this->size_use_at.count(use))
+              m.size_uses.push_back(use);
+            else
+              m.runtime_ok = false;
+          }
           ModelStatement in = st;
           in.value = value;
           this->path_lagged.clear();
@@ -16943,6 +17746,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             if (lagged_reads && (at_time[q] < 2.0))
               this->error(st.node, m_who + ": at " + j + " = " + number_text(mfrom + double(q)) + " it reads the previous state at the first "
                           "time, where there is none.");
+          m.runtime_ok = false; // (state-space.md RS: the tables are made for the times now)
           std::vector<std::vector<size_t>> at(m.T);
           for (size_t q = 0; q < M; ++q)
             at[(size_t)at_time[q] - 1].push_back((size_t)(mfrom + double(q)));
@@ -17294,6 +18098,19 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       time_call.push_back(time_arguments, "arguments");
       RecipeValue method = RecipeValue::list();
       method.push_back(this->builtin_node(positioned(time_call, m.transitions[0].node), false), "ssm");
+      // (state-space.md RS) a summed-out path whose T is a data size, read by
+      // nothing else when compiling: the time line is read from the data when
+      // the filter is built, and the size is not fixed by these statements
+      if (m.forward && !m.keep_path && m.runtime_ok && !m.size_name.empty())
+      {
+        RecipeValue size = RecipeValue::list();
+        size.push_back(RecipeValue(m.size_function), "function");
+        size.push_back(RecipeValue(m.size_name), "name");
+        size.push_back(RecipeValue(-1.0), "offset");
+        method.push_back(size, "last_index_size");
+        for (const std::string &use : m.size_uses)
+          this->taken_size_uses.insert(use);
+      }
       RecipeValue methods = RecipeValue::list();
       methods.push_back(method);
       RecipeValue transitions = RecipeValue::list();
@@ -17476,7 +18293,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     const bool smc = (method == "smc") || (method == "rare_event_abc");
     // (TW-S4) and the kernel sampler's: kernel, weighting, twisting
     static const std::set<std::string> algorithm_keys = {"move", "sequence", "termination", "target", "resampling", "resampling_scheme",
-                                                         "kernel", "weighting", "twisting", "tree"};
+                                                         "smoothing", "kernel", "weighting", "twisting", "tree"};
     const RecipeValue &arguments = integration.method["arguments"];
     std::vector<std::string> keys = arguments.names();
     RecipeValue parameters = RecipeValue::list();
@@ -17489,9 +18306,44 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     double element_blocks = 1.0;
     bool element_correlated = false;
     const RecipeValue *correlated_node = NULL;
+    // (abc.md QM-A1) random_numbers = rqmc: u drawn by a transform of
+    // standard normals the estimator takes from randomised Sobol' points
+    const RecipeValue *rqmc_node = NULL;
+    const RecipeValue *as_node = NULL;
     for (size_t k = 0; k < arguments.size(); ++k)
     {
       std::string key = (k < keys.size()) ? keys[k] : "";
+      if (key == "random_numbers")
+      {
+        const RecipeValue &rq = arguments[k];
+        const std::string word = (kind_of(rq) == "name") ? rq["name"].as_string() : ((kind_of(rq) == "call") ? rq["function"].as_string() : std::string());
+        if ((method != "is") || ((word != "independent") && (word != "rqmc")) || ((kind_of(rq) == "call") && (word != "rqmc")))
+          this->error(rq, "integrate " + u + " with is(…, random_numbers = independent | rqmc | rqmc(scramble = owen | shift)): the importance "
+                          "points' random numbers, independent (the default) or randomised quasi-Monte Carlo (is(…) only).");
+        if (kind_of(rq) == "call")
+        {
+          const RecipeValue &settings = rq["arguments"];
+          std::vector<std::string> names = settings.names();
+          for (size_t j = 0; j < settings.size(); ++j)
+          {
+            std::string name = (j < names.size()) ? names[j] : "";
+            std::string value;
+            if (kind_of(settings[j]) == "name")
+              value = settings[j]["name"].as_string();
+            else if (kind_of(settings[j]) == "string")
+              value = settings[j]["value"].as_string();
+            if ((name != "scramble") || ((value != "owen") && (value != "shift")))
+              this->error(settings[j], "rqmc(scramble = s): s is owen (nested uniform scrambling, the default) or shift (a random digital shift).");
+            parameters.push_back(RecipeValue(value), "rqmc_scramble");
+          }
+        }
+        if (word == "rqmc")
+          rqmc_node = &rq;
+        parameters.push_back(RecipeValue(word), "random_numbers");
+        continue;
+      }
+      if (key == "as")
+        as_node = &arguments[k];
       if (key.empty())
         this->error(arguments[k], method + "(…): its settings are named (e.g. " + (smc ? "particles" : "points") + " = 1000).");
       if (key == "by")
@@ -17654,12 +18506,26 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     node.push_back(parameters, "parameters");
     if (correlated_node != NULL && !by_element)
       this->error(*correlated_node, "integrate " + u + " with is(…, correlated = blocks(K)) refreshes blocks of " + u + "'s elements, so it goes with by = element.");
+    // (abc.md QM-A1) random_numbers = rqmc: refusals, and u's draw written as
+    // a transform of standard normals
+    if (rqmc_node != NULL)
+    {
+      if (correlated_node != NULL)
+        this->error(*correlated_node, "integrate " + u + " with is(…, random_numbers = rqmc) gives each estimate new quasi-random points: it "
+                                      "cannot also carry some of its random numbers from one estimate to the next (correlated = blocks(K)).");
+      if (as_node != NULL)
+        this->error(*as_node, "integrate " + u + " with is(…, as = P) takes its points from P, so it draws no random numbers for "
+                              "random_numbers = rqmc to replace.");
+      node.push_back(this->placeholder(this->latent_transform(*rqmc_node, u, "integrate " + u + " with is(…, random_numbers = rqmc)"),
+                                       "simulate_prior_given"), "rqmc_transform");
+    }
     if (by_element)
     {
       std::vector<std::string> names = parameters.names();
       for (size_t k = 0; k < names.size(); ++k)
-        if (names[k] != "points")
-          this->error(integration.node, "integrate " + u + " with is(…, by = element) takes points = N (and correlated = blocks(K)) only, for now.");
+        if ((names[k] != "points") && (names[k] != "random_numbers") && (names[k] != "rqmc_scramble"))
+          this->error(integration.node, "integrate " + u + " with is(…, by = element) takes points = N (and correlated = blocks(K) or "
+                                        "random_numbers = …) only, for now.");
       std::string simulator = this->latent_simulator(integration.node, u, "integrate " + u + " with is(…, by = element)");
       RecipeValue element = RecipeValue::list();
       element.push_back(RecipeValue(element_blocks), "blocks");
@@ -18660,6 +19526,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(e, call["function"].as_string() + ": " + a + " is a variable name.");
     };
     std::string data = variable_name("data");
+    // (kalman.md QM-12) a data name that is not data may be a latent Gaussian observation
+    if (data.find(';') == std::string::npos)
+      this->gaussian_measurement_data.insert(data);
     RecipeValue factor = RecipeValue::list();
     if (linear)
     {
@@ -19334,7 +20203,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         parameters.push_back(RecipeValue(std::string("rqmc")), "random_numbers");
         continue;
       }
-      if (((type == "ssm") || (type == "pf") || (type == "forward")) && (key == "path"))
+      // (kalman.md QM-13) and enkf(inner, …, path = x): the smoothed members
+      if (((type == "ssm") || (type == "pf") || (type == "forward") || (type == "enkf")) && (key == "path"))
       {
         // (dev/algorithms/conditional-smc.md CS2) the outer variable holding
         // the latent path (named as the inner file's state)
@@ -19409,46 +20279,266 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   // ilike_noise) and the Jacobian dx/d variable at u, by forward-mode
   // automatic differentiation (one Dual evaluation of h per element), which
   // gives the scoring rule the exact gradient of its estimate
-  void generator_functions(const RecipeValue &call, const RecipeValue &method, Arguments &arguments, RecipeValue &factor)
+  void generator_functions(const RecipeValue &call, const RecipeValue &method, Arguments &arguments, RecipeValue &factor,
+                           const std::vector<std::string> &covariates = std::vector<std::string>())
   {
+    // (GB-19 S3) with covariates the generator, its noise and its Jacobian read the data
+    const bool given_data = !covariates.empty();
     std::string rule = method.is_null() ? std::string() : this->builtin_name(method);
-    if ((rule != "energy_score") && (rule != "kernel_score") && (rule != "mmd"))
-      this->error(call, "sbi(…, generator = …, noise = …): a generator is for a scoring rule (energy_score(…), kernel_score(…) or mmd(…)).");
+    // (generalised-bayes.md GB-19 S1) a generator is a simulator written x = h(theta, u):
+    // for every estimator of the sbi kinds that simulates data (not ienki_abc,
+    // which builds its own simulations)
+    const bool scoring = (rule == "energy_score") || (rule == "kernel_score") || (rule == "mmd");
+    static const std::set<std::string> generator_rules = {"energy_score", "kernel_score", "mmd", "sl", "euclidean_uniform_abc",
+                                                          "lp_uniform_abc", "gaussian_abc", "wasserstein_abc", "mmd_abc"};
+    if (!generator_rules.count(rule))
+      this->error(call, "sbi(…, generator = …, noise = …): a generator is for a scoring rule (energy_score, kernel_score, mmd), a "
+                        "synthetic likelihood (sl), or an ABC likelihood (euclidean_uniform_abc, lp_uniform_abc, gaussian_abc, "
+                        "wasserstein_abc, mmd_abc).");
     if (!arguments.has("generator") || !arguments.has("noise"))
       this->error(call, "sbi(…, generator = cpp::h, noise = cpp::draw_u): both the generator and its noise are needed.");
-    if (arguments.has("summaries"))
-      this->error(call, "sbi(…, generator = …): summaries are not available with a generator yet.");
+    const bool summarised = arguments.has("summaries");
+    // (GB-19 S1) data = y or data = [y, z]: a generator of several variables
+    // returns them by name (C++: std::map<std::string, std::vector<T>>; R:
+    // a named list; Python: a dict)
     const RecipeValue &data_variable = arguments.named["data"];
-    if (kind_of(data_variable) != "name")
-      this->error(data_variable, "sbi(…, generator = …): data is one data variable (data = y).");
-    const std::string y = data_variable["name"].as_string();
-    const std::string h = this->cpp_function(arguments.named["generator"], "generator");
-    const std::string draw = this->cpp_function(arguments.named["noise"], "noise");
-    if (find_cpp_function_signature(this->user_code, h).find("ParametersT") == std::string::npos)
-      this->error(arguments.named["generator"], "the generator is a template on the number type: template <class T> std::vector<T> " +
-                  h + "(const ParametersT<T> &parameters, const arma::colvec &u) (see ilike_autodiff.h).");
+    std::vector<std::string> data_names;
+    if (kind_of(data_variable) == "name")
+      data_names.push_back(data_variable["name"].as_string());
+    else if (kind_of(data_variable) == "vector")
+      for (size_t i = 0; i < data_variable["elements"].size(); ++i)
+      {
+        if (kind_of(data_variable["elements"][i]) != "name")
+          this->error(data_variable, "sbi(…, generator = …): data is a data variable or a list of them (data = [y, z]).");
+        data_names.push_back(data_variable["elements"][i]["name"].as_string());
+      }
+    else
+      this->error(data_variable, "sbi(…, generator = …): data is a data variable or a list of them (data = [y, z]).");
+    std::string y; // (the variables' names, separated by ";")
+    std::string names_code = "{";
+    for (size_t i = 0; i < data_names.size(); ++i)
+    {
+      y += (i ? ";" : "") + data_names[i];
+      names_code += std::string(i ? ", " : "") + "\"" + data_names[i] + "\"";
+    }
+    names_code += "}";
+    // (generalised-bayes.md GB-18) the generator's Jacobian dx/d variable at u:
+    // the user's (gradient = cpp::J, or a function in another language, J(variable,
+    // parameters, u)), by forward-mode automatic differentiation of a template
+    // generator (gradient = autodiff, and the default for a template), or none
+    const bool foreign_generator = this->is_foreign(arguments.named["generator"]);
+    const bool has_gradient = arguments.has("gradient");
+    const bool autodiff_gradient = has_gradient && !this->autodiff_backend(arguments.named["gradient"]).empty();
+    if (autodiff_gradient && (this->autodiff_backend(arguments.named["gradient"]) != "auto") &&
+        (this->autodiff_backend(arguments.named["gradient"]) != "forward"))
+      this->error(arguments.named["gradient"], "sbi(…, gradient = autodiff): the generator's Jacobian is taken in forward mode "
+                  "(gradient = autodiff or autodiff(forward)).");
+    // (GB-19 S2) an ABC likelihood has a gradient with a Gaussian kernel
+    // (gaussian_abc, or wasserstein_abc / mmd_abc with kernel = gaussian); a
+    // uniform kernel is a step
+    bool gaussian_kernel = (rule == "gaussian_abc");
+    if (((rule == "wasserstein_abc") || (rule == "mmd_abc")) && !method.is_null())
+    {
+      Arguments settings = this->split_arguments(method);
+      if (settings.has("kernel"))
+      {
+        const RecipeValue &kernel = settings.named["kernel"];
+        const std::string word = (kind_of(kernel) == "name") ? kernel["name"].as_string()
+                               : ((kind_of(kernel) == "string") ? kernel["value"].as_string() : std::string());
+        gaussian_kernel = (word == "gaussian");
+      }
+    }
+    if (has_gradient && !scoring && (rule != "sl") && !gaussian_kernel)
+      this->error(arguments.named["gradient"], "sbi(" + rule + "(…), gradient = …): an ABC likelihood has a gradient with a Gaussian "
+                  "kernel (gaussian_abc, or wasserstein_abc / mmd_abc with kernel = gaussian); a uniform kernel is a step, with no gradient.");
+    // (GB-19 S2) the summaries' Jacobian d s / d x: by automatic
+    // differentiation of a template summary function, template <class T>
+    // std::vector<T> s(const std::vector<T> &x) on the simulation's values
+    // (the data variables in order), or given, summaries_gradient = J_s(data)
+    if (arguments.has("summaries_gradient") && !summarised)
+      this->error(arguments.named["summaries_gradient"], "sbi(…, summaries_gradient = …): the Jacobian of summaries needs summaries = s.");
+    bool template_summaries = false;
+    std::string summaries_name;
+    if (summarised && !this->is_foreign(arguments.named["summaries"]))
+    {
+      summaries_name = this->cpp_function(arguments.named["summaries"], "summaries");
+      template_summaries = find_cpp_function_signature(this->user_code, summaries_name).find("std::vector<T>") != std::string::npos;
+    }
+    if (template_summaries && (data_names.size() != 1))
+      this->error(arguments.named["summaries"], "sbi(…, summaries = …): a template summary function is for one data variable; with "
+                  "several, write the summaries as a function of the data, Data s(const Data &data), and give their Jacobian "
+                  "(summaries_gradient = J_s).");
+    const bool summary_jacobian = template_summaries || arguments.has("summaries_gradient");
+    if (has_gradient && summarised && !summary_jacobian)
+      this->error(arguments.named["gradient"], "sbi(…, summaries = s, gradient = …): the gradient through summaries needs their Jacobian: "
+                  "write s as a template (template <class T> std::vector<T> s(const std::vector<T> &x)), or give it, summaries_gradient = J_s.");
+    // (a Jacobian is used by a scoring rule or a synthetic likelihood, through the summaries' Jacobian when there are summaries)
+    // (GB-19 S3: with covariates, for a scoring rule only so far)
+    const bool wants_jacobian = (scoring || (((rule == "sl") || gaussian_kernel) && !given_data)) && (!summarised || summary_jacobian);
+    if (summarised)
+    {
+      const std::string kk = std::to_string(++this->generated_count);
+      if (template_summaries)
+      {
+        const std::string value = "ilike_summaries_" + kk, jac = "ilike_summary_jacobian_" + kk;
+        const std::string flat = "  std::vector<double> x;\n  { arma::colvec ilike_v = arma::vectorise(data[\"" + data_names[0] +
+                                 "\"]); x.assign(ilike_v.begin(), ilike_v.end()); }\n";
+        this->generated_code +=
+          "Data " + value + "(const Data &data)\n{\n" + flat +
+          "  std::vector<double> s = ::" + summaries_name + "<double>(x);\n"
+          "  Data output;\n  output[\"" + data_names[0] + "\"] = arma::mat(arma::rowvec(s));\n  return output;\n}\n\n"
+          "arma::mat " + jac + "(const Data &data)\n{\n" + flat +
+          "  arma::mat output;\n"
+          "  for (size_t e = 0; e < x.size(); ++e)\n  {\n"
+          "    std::vector<Dual> xd(x.size());\n"
+          "    for (size_t i = 0; i < x.size(); ++i)\n      xd[i] = Dual(x[i], (i == e) ? 1.0 : 0.0);\n"
+          "    std::vector<Dual> sd = ::" + summaries_name + "<Dual>(xd);\n"
+          "    if (e == 0)\n      output.zeros(sd.size(), x.size());\n"
+          "    for (size_t r = 0; r < sd.size(); ++r)\n      output(r, e) = sd[r].derivative;\n  }\n"
+          "  return output;\n}\n\n";
+        factor.push_back(this->placeholder(value, "summary_statistics"), "summary_statistics");
+        factor.push_back(this->placeholder(jac, "summary_jacobian"), "summary_jacobian");
+      }
+      else if (arguments.has("summaries_gradient"))
+        factor.push_back(this->function_placeholder(arguments.named["summaries_gradient"], "summary_jacobian", "summaries_gradient"),
+                         "summary_jacobian");
+    }
+    // (abc.md QM-A recommendation 2) noise = normal(d): u ~ N(0, I_d) drawn by
+    // ilike (from the given parameters' ilike_standard_normals when a
+    // quasi-random simulator supplies them)
+    const RecipeValue &noise = arguments.named["noise"];
+    double noise_dimension = 0.0;
+    if ((kind_of(noise) == "call") && (noise["function"].as_string() == "normal") && noise["namespace"].as_string().empty())
+    {
+      arma::mat d;
+      if ((noise["arguments"].size() != 1) || !this->numeric(noise["arguments"][0], d) || (d.n_elem != 1) || (d(0) < 1.0) || (d(0) != std::floor(d(0))))
+        this->error(noise, "sbi(…, noise = normal(d)): d, the number of standard normals each simulation takes, is a whole number of at least 1.");
+      noise_dimension = d(0);
+    }
+    if ((noise_dimension == 0.0) && this->is_foreign(noise))
+      this->error(noise, "sbi(…, noise = …): the noise is drawn in C++ (noise = cpp::draw_u) or by ilike (noise = normal(d)).");
+    const std::string draw = (noise_dimension > 0.0) ? std::string() : this->cpp_function(arguments.named["noise"], "noise");
+    if (given_data && !draw.empty() && (find_cpp_function_signature(this->user_code, draw).find("Data") == std::string::npos))
+      this->error(noise, "sbi(…, covariates = …, noise = cpp::" + draw + "): with covariates the noise of a whole data set is drawn "
+                  "given the data, arma::colvec " + draw + "(RandomNumberGenerator &rng, const Data &data) (or noise = normal(d), "
+                  "d standard normals per row).");
     const std::string k = std::to_string(++this->generated_count);
-    const std::string value = "ilike_generator_value_" + k, simulate = "ilike_generator_simulate_" + k,
-                      jacobian = "ilike_generator_jacobian_" + k;
+    RecipeValue jacobian_placeholder;
+    if (foreign_generator)
+    {
+      // (GB-18) a generator in another language: the simulator is the C++
+      // wrapper the R binding makes around it (role generator_simulate: it
+      // draws u, calls h(parameters, u), and gives x under y and u under
+      // ilike_noise); its Jacobian is the user's, as no other is available
+      if (autodiff_gradient)
+        this->error(arguments.named["gradient"], "sbi(…, gradient = autodiff): automatic differentiation needs the generator written "
+                    "in C++ as a template; for a generator in another language, give its Jacobian (gradient = J(variable, parameters, u)).");
+      RecipeValue simulator = this->foreign_placeholder(arguments.named["generator"], "generator_simulate", y);
+      simulator.push_back(RecipeValue(noise_dimension), "noise_dimension");
+      simulator.push_back(RecipeValue(draw), "noise_function");
+      factor.push_back(simulator, "simulate_data_model");
+      if (has_gradient && wants_jacobian)
+        factor.push_back(this->function_placeholder(arguments.named["gradient"], "generator_jacobian", "gradient"), "generator_jacobian");
+      if (noise_dimension > 0.0)
+        factor.push_back(RecipeValue(noise_dimension), "generator_noise_dimension");
+      return;
+    }
+    const std::string h = this->cpp_function(arguments.named["generator"], "generator");
+    const bool template_generator = find_cpp_function_signature(this->user_code, h).find("ParametersT") != std::string::npos;
+    if ((autodiff_gradient || !has_gradient) && !template_generator)
+    {
+      if (autodiff_gradient)
+        this->error(arguments.named["generator"], "sbi(…, gradient = autodiff): the generator is a template on the number type: "
+                    "template <class T> std::vector<T> " + h + "(const ParametersT<T> &parameters, const arma::colvec &u" +
+                    (given_data ? ", const Data &data" : "") + ") (see ilike_autodiff.h).");
+    }
+    const std::string simulate = "ilike_generator_simulate_" + k, jacobian = "ilike_generator_jacobian_" + k;
+    // (GB-19 S1) the generator's result, one vector (one data variable) or the
+    // variables by name, put into the simulation or flattened (data's order)
+    // for the Jacobian: helpers written once
+    if (!this->generator_helpers_written)
+    {
+      this->generator_helpers_written = true;
+      this->generated_code +=
+        "// (sbi generators) a generator's result: one vector, or the data variables by name\n"
+        "template <class V> arma::colvec ilike_generated_column(const V &x) { return arma::conv_to<arma::colvec>::from(x); }\n"
+        "template <class V> void ilike_generated_into(Data &output, const std::vector<std::string> &names, const V &x)\n{\n"
+        "  if (names.size() != 1)\n"
+        "    Rcpp::stop(\"a generator of several data variables returns them by name (a std::map from each name to its values).\");\n"
+        "  output[names[0]] = ilike_generated_column(x);\n}\n"
+        "template <class V> void ilike_generated_into(Data &output, const std::vector<std::string> &names, const std::map<std::string, V> &x)\n{\n"
+        "  for (const std::string &name : names)\n  {\n"
+        "    auto found = x.find(name);\n"
+        "    if (found == x.end())\n"
+        "      Rcpp::stop(\"the generator gave no values for the data variable \" + name + \".\");\n"
+        "    output[name] = ilike_generated_column(found->second);\n  }\n}\n"
+        "template <class T> std::vector<T> ilike_generated_flat(const std::vector<std::string> &names, const std::vector<T> &x) { return x; }\n"
+        "template <class T> std::vector<T> ilike_generated_flat(const std::vector<std::string> &names, const std::map<std::string, std::vector<T>> &x)\n{\n"
+        "  std::vector<T> flat;\n"
+        "  for (const std::string &name : names)\n  {\n"
+        "    auto found = x.find(name);\n"
+        "    if (found == x.end())\n"
+        "      Rcpp::stop(\"the generator gave no values for the data variable \" + name + \".\");\n"
+        "    flat.insert(flat.end(), found->second.begin(), found->second.end());\n  }\n"
+        "  return flat;\n}\n\n";
+    }
+    // (a template generator is called at double; a plain one, returning a
+    // vector (std::vector<double> or arma::colvec) or the variables by name, as it is)
+    const std::string data_argument = given_data ? ", data" : "";
+    const std::string call_h = template_generator ? "::" + h + "<double>(ParametersT<double>(parameters), u" + data_argument + ")"
+                                                  : "::" + h + "(parameters, u" + data_argument + ")";
+    // (GB-19 S3) normal(d) with covariates: d standard normals per row of the (first) covariate
+    const std::string normals = given_data ? std::to_string(size_t(noise_dimension)) + "*data[\"" + covariates[0] + "\"].n_rows"
+                                           : std::to_string(size_t(noise_dimension));
     this->generated_code +=
-      "arma::colvec " + value + "(const Parameters &parameters, const arma::colvec &u)\n{\n"
-      "  std::vector<double> x = ::" + h + "<double>(ParametersT<double>(parameters), u);\n"
-      "  return arma::colvec(x);\n}\n\n"
-      "Data " + simulate + "(RandomNumberGenerator &rng, const Parameters &parameters)\n{\n"
-      "  arma::colvec u = ::" + draw + "(rng);\n"
-      "  Data output(\"" + y + "\", " + value + "(parameters, u));\n"
+      "Data " + simulate + "(RandomNumberGenerator &rng, const Parameters &parameters" +
+      (given_data ? ", const Data &data" : "") + ")\n{\n" +
+      // (GB-19 S2) a simulation made again from its noise (ilike_given_noise), for its gradient
+      "  arma::colvec u;\n  const arma::mat* ilike_replay = parameters.find_vector(\"ilike_given_noise\");\n"
+      "  if (ilike_replay != NULL)\n    u = arma::vectorise(*ilike_replay);\n  else\n  {\n" +
+      ((noise_dimension > 0.0)
+       ? "  const arma::mat* ilike_given = parameters.find_vector(\"ilike_standard_normals\");\n"
+         "  if (ilike_given != NULL)\n    u = arma::vectorise(*ilike_given);\n"
+         "  else\n    u = arma::colvec(rnorm(rng, " + normals + "));\n"
+       : "  u = ::" + draw + "(rng" + data_argument + ");\n") +
+      "  }\n"
+      "  Data output;\n"
+      "  ilike_generated_into(output, std::vector<std::string>" + names_code + ", " + call_h + ");\n"
       "  output[\"ilike_noise\"] = u;\n"
-      "  return output;\n}\n\n"
-      "arma::mat " + jacobian + "(const std::string &variable, const Parameters &parameters, const arma::colvec &u)\n{\n"
-      "  const arma::uword elements = parameters[variable].n_elem;\n"
-      "  arma::mat output;\n"
-      "  for (arma::uword e = 0; e < elements; ++e)\n  {\n"
-      "    std::vector<Dual> x = ::" + h + "<Dual>(ParametersT<Dual>(parameters, variable, e), u);\n"
-      "    if (e == 0)\n      output.zeros(x.size(), elements);\n"
-      "    for (arma::uword r = 0; r < x.size(); ++r)\n      output(r, e) = x[r].derivative;\n  }\n"
       "  return output;\n}\n\n";
+    const bool generated_jacobian = wants_jacobian && template_generator && (!has_gradient || autodiff_gradient);
+    if (generated_jacobian)
+      this->generated_code +=
+        "arma::mat " + jacobian + "(const std::string &variable, const Parameters &parameters, const arma::colvec &u" +
+        (given_data ? ", const Data &data" : "") + ")\n{\n"
+        "  const arma::uword elements = parameters[variable].n_elem;\n"
+        "  arma::mat output;\n"
+        "  for (arma::uword e = 0; e < elements; ++e)\n  {\n"
+        "    std::vector<Dual> x = ilike_generated_flat(std::vector<std::string>" + names_code + ", ::" + h +
+        "<Dual>(ParametersT<Dual>(parameters, variable, e), u" + data_argument + "));\n"
+        "    if (e == 0)\n      output.zeros(x.size(), elements);\n"
+        "    for (arma::uword r = 0; r < x.size(); ++r)\n      output(r, e) = x[r].derivative;\n  }\n"
+        "  return output;\n}\n\n";
+    if (given_data)
+    {
+      // (GB-19 S3) the simulator and the Jacobian given the data
+      factor.push_back(this->placeholder(simulate, "simulate_given_data"), "simulate_given_data");
+      if (generated_jacobian)
+        factor.push_back(this->placeholder(jacobian, "generator_jacobian_given_data"), "generator_jacobian_given_data");
+      else if (has_gradient && wants_jacobian)
+        factor.push_back(this->function_placeholder(arguments.named["gradient"], "generator_jacobian_given_data", "gradient"),
+                         "generator_jacobian_given_data");
+      if (noise_dimension > 0.0)
+        factor.push_back(RecipeValue(noise_dimension), "generator_noise_dimension");
+      return;
+    }
     factor.push_back(this->placeholder(simulate, "generator_simulate"), "simulate_data_model");
-    factor.push_back(this->placeholder(jacobian, "generator_jacobian"), "generator_jacobian");
+    if (generated_jacobian)
+      factor.push_back(this->placeholder(jacobian, "generator_jacobian"), "generator_jacobian");
+    else if (has_gradient && wants_jacobian)
+      factor.push_back(this->function_placeholder(arguments.named["gradient"], "generator_jacobian", "gradient"), "generator_jacobian");
+    if (noise_dimension > 0.0)
+      factor.push_back(RecipeValue(noise_dimension), "generator_noise_dimension");
   }
 
   // (GB6) block_poisson(blocks = L, mean = m, pilots = R, correlated = true)
@@ -19495,11 +20585,88 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return out;
   }
 
+  // (generalised-bayes.md GB-19 S3) sbi(…, covariates = x | [x, w]): the
+  // covariates' names, with what is not available with them refused
+  std::vector<std::string> sbi_covariates(const RecipeValue &call, const RecipeValue &method, Arguments &arguments)
+  {
+    const RecipeValue &given = arguments.named["covariates"];
+    std::vector<std::string> names;
+    if (kind_of(given) == "name")
+      names.push_back(given["name"].as_string());
+    else if (kind_of(given) == "vector")
+      for (size_t i = 0; i < given["elements"].size(); ++i)
+      {
+        if (kind_of(given["elements"][i]) != "name")
+          this->error(given, "sbi(…, covariates = …): the covariates are a data variable or a list of them (covariates = [x, w]).");
+        names.push_back(given["elements"][i]["name"].as_string());
+      }
+    else
+      this->error(given, "sbi(…, covariates = …): the covariates are a data variable or a list of them (covariates = [x, w]).");
+    std::set<std::string> compared;
+    const RecipeValue &data_variable = arguments.named["data"];
+    if (kind_of(data_variable) == "name")
+      compared.insert(data_variable["name"].as_string());
+    else if (kind_of(data_variable) == "vector")
+      for (size_t i = 0; i < data_variable["elements"].size(); ++i)
+        if (kind_of(data_variable["elements"][i]) == "name")
+          compared.insert(data_variable["elements"][i]["name"].as_string());
+    for (const std::string &name : names)
+    {
+      if (!this->data_names.count(name))
+        this->error(given, "sbi(…, covariates = …): " + name + " is not a data variable.");
+      if (compared.count(name))
+        this->error(given, "sbi(…, covariates = …): " + name + " is in data too; the covariates are given to the simulator, "
+                    "the data variables compared with its simulations.");
+    }
+    if (method.is_null())
+      this->error(given, "sbi(…, covariates = …): covariates go with a simulation-based method (e.g. sbi(energy_score(100), …)).");
+    const std::string rule = this->builtin_name(method);
+    const bool scoring = (rule == "energy_score") || (rule == "kernel_score") || (rule == "mmd");
+    if (rule == "mmd")
+      this->error(method, "sbi(mmd(…), covariates = …): with covariates each row is scored against its own simulations, and with "
+                  "one observation per row the MMD is the kernel score up to a constant: use kernel_score(…).");
+    if (rule == "ienki_abc")
+      this->error(given, "sbi(ienki_abc(…), covariates = …): not available.");
+    if (scoring && arguments.has("summaries"))
+      this->error(arguments.named["summaries"], "sbi(" + rule + "(…), covariates = …, summaries = …): with covariates a scoring rule "
+                  "scores each row of the data against its simulations, so it takes no summaries (a synthetic likelihood or an ABC "
+                  "likelihood does).");
+    if (arguments.has("debias"))
+      this->error(arguments.named["debias"], "sbi(…, covariates = …, debias = …): a scoring rule with covariates cannot be debiased yet.");
+    if (arguments.has("random_numbers"))
+      this->error(arguments.named["random_numbers"], "sbi(…, covariates = …, random_numbers = …): quasi-random noise with covariates is "
+                  "not available yet.");
+    if (arguments.has("gradient") && !scoring)
+      this->error(arguments.named["gradient"], "sbi(" + rule + "(…), covariates = …, gradient = …): with covariates, the gradient is "
+                  "available for a scoring rule (energy_score, kernel_score) for now; for this likelihood, give the move "
+                  "gradient = zeroth_order(…).");
+    if (arguments.has("summaries_gradient"))
+      this->error(arguments.named["summaries_gradient"], "sbi(…, covariates = …, summaries_gradient = …): gradients through summaries "
+                  "with covariates are not available yet.");
+    for (const char* key : {"simulate", "generator", "noise", "gradient", "summaries"})
+      if (arguments.has(key) && this->is_foreign(arguments.named[key]))
+        this->error(arguments.named[key], "sbi(…, covariates = …): with covariates the simulator, the generator, its noise and "
+                    "Jacobian and the summaries are C++ functions for now (cpp::f).");
+    if (arguments.has("summaries"))
+    {
+      const std::string s = this->cpp_function(arguments.named["summaries"], "summaries");
+      if (find_cpp_function_signature(this->user_code, s).find("std::vector<T>") != std::string::npos)
+        this->error(arguments.named["summaries"], "sbi(…, covariates = …, summaries = cpp::" + s + "): with covariates the summaries "
+                    "read the simulated data set with its covariates, Data " + s + "(const Data &data), not one variable's values.");
+    }
+    return names;
+  }
+
   // sbi(method(…), simulate = cpp::f, data = y, summaries = cpp::g)
   RecipeValue sbi_factor(const RecipeValue &call)
   {
     Arguments arguments = this->split_arguments(call);
-    this->allow_only(call, arguments, {"method", "simulate", "data", "summaries", "rate", "generator", "noise", "forecast", "from", "debias"}, 1);
+    this->allow_only(call, arguments, {"method", "simulate", "data", "summaries", "summaries_gradient", "rate", "generator", "noise", "gradient", "forecast", "from", "debias", "seeds",
+                                       "random_numbers", "covariates"}, 1);
+    // (generalised-bayes.md GB-18) gradient = …: the generator's Jacobian, the user's own or by autodiff
+    if (arguments.has("gradient") && !arguments.has("generator"))
+      this->error(arguments.named["gradient"], "sbi(…, gradient = …): the gradient is the Jacobian of a generator "
+                  "(generator = h, noise = …), so it needs one.");
     RecipeValue method = arguments.positional.empty() ? (arguments.has("method") ? arguments.named["method"] : RecipeValue())
                                                       : arguments.positional[0];
     // (GB6) debias = block_poisson(…): a scoring rule's unbiased estimate of exp(-rate * loss)
@@ -19560,6 +20727,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->error(call, "sbi(…, from = …): from goes with a forecast (forecast = cpp::f).");
       if (arguments.has("simulate") || generator || arguments.has("summaries"))
         this->error(call, "sbi(…, forecast = …): a forecast replaces simulate (and takes no generator or summaries yet).");
+      if (arguments.has("covariates"))
+        this->error(arguments.named["covariates"], "sbi(…, forecast = …, covariates = …): a forecast is given the whole data already "
+                    "(it reads the rows before the one it forecasts, and any other data variable).");
       const RecipeValue &data_variable = arguments.named["data"];
       if (kind_of(data_variable) != "name")
         this->error(call, "sbi(…, forecast = …): data is one data variable (data = y), its rows the times.");
@@ -19587,10 +20757,64 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(call, "sbi: the simulator is missing (simulate = cpp::f).");
     if (!arguments.has("data"))
       this->error(call, "sbi: the data variable is missing (data = y).");
+    // (generalised-bayes.md GB-19 S3) covariates = x or [x, w]: data variables
+    // given to the simulator and not compared; a simulation is a whole data
+    // set drawn at the observed covariates
+    std::vector<std::string> covariates;
+    if (arguments.has("covariates"))
+      covariates = this->sbi_covariates(call, method, arguments);
     RecipeValue factor = RecipeValue::list();
     if (generator)
-      this->generator_functions(call, method, arguments, factor);
-    else
+      this->generator_functions(call, method, arguments, factor, covariates);
+    // (abc.md QM-A recommendation 2) random_numbers = rqmc: the simulations'
+    // noise (noise = normal(d)) from a scrambled Sobol' point set
+    if (arguments.has("random_numbers"))
+    {
+      const RecipeValue &rq = arguments.named["random_numbers"];
+      const std::string word = (kind_of(rq) == "name") ? rq["name"].as_string() : ((kind_of(rq) == "call") ? rq["function"].as_string() : std::string());
+      if ((word != "independent") && (word != "rqmc"))
+        this->error(rq, "sbi(…, random_numbers = independent | rqmc | rqmc(scramble = owen | shift)): the simulations' noise, independent "
+                        "(the default) or randomised quasi-Monte Carlo.");
+      double scramble = 1.0; // (RQMCPoints::owen)
+      if (kind_of(rq) == "call")
+      {
+        const RecipeValue &settings = rq["arguments"];
+        std::vector<std::string> names = settings.names();
+        for (size_t j = 0; j < settings.size(); ++j)
+        {
+          const std::string name = (j < names.size()) ? names[j] : "";
+          const std::string value = (kind_of(settings[j]) == "name") ? settings[j]["name"].as_string() : std::string();
+          if ((name != "scramble") || ((value != "owen") && (value != "shift")))
+            this->error(settings[j], "rqmc(scramble = s): s is owen (nested uniform scrambling, the default) or shift (a random digital shift).");
+          scramble = (value == "shift") ? 2.0 : 1.0;
+        }
+      }
+      if (word == "rqmc")
+      {
+        if (!factor.contains("generator_noise_dimension"))
+          this->error(rq, "sbi(…, random_numbers = rqmc): the noise must be ilike's own, a generator with noise = normal(d) (generator = cpp::h, "
+                          "noise = normal(d)), so that the simulations' standard normals can be quasi-random.");
+        if (!method.is_null())
+        {
+          Arguments settings = this->split_arguments(method);
+          if (settings.has("parallel") && (kind_of(settings.named["parallel"]) == "logical") && settings.named["parallel"]["value"].as_bool())
+            this->error(rq, "sbi(…, random_numbers = rqmc): not available with parallel = true (the points are dealt in order).");
+        }
+        factor.push_back(RecipeValue(scramble), "sbi_random_numbers");
+      }
+    }
+    if (!generator && !covariates.empty())
+    {
+      // (GB-19 S3) Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
+      const std::string f = this->cpp_function(arguments.named["simulate"], "simulate");
+      const std::string signature = find_cpp_function_signature(this->user_code, f);
+      if (std::count(signature.begin(), signature.end(), ',') != 2 || (signature.find("Data") == std::string::npos))
+        this->error(arguments.named["simulate"], "sbi(…, covariates = …, simulate = cpp::" + f + "): with covariates the simulator is "
+                    "given the data, Data " + f + "(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data), "
+                    "and draws a whole data set at the observed covariates.");
+      factor.push_back(this->placeholder(f, "simulate_given_data"), "simulate_given_data");
+    }
+    else if (!generator)
       factor.push_back(this->function_placeholder(arguments.named["simulate"], "simulate_data_model", "simulate"),
                        "simulate_data_model");
     if (!method.is_null())
@@ -19609,8 +20833,19 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     }
     else
       this->error(data_variable, "sbi: data is the name of the data variable (or a list of names).");
+    if (!covariates.empty())
+    {
+      std::string joined;
+      for (size_t i = 0; i < covariates.size(); ++i)
+        joined += (i ? ";" : "") + covariates[i];
+      factor.push_back(RecipeValue(joined), "sbi_covariates");
+      // (GB-19 S3, SC-Q3) the discrepancies compare (covariate, response) rows
+      const std::string rule = this->builtin_name(method);
+      if ((rule == "wasserstein_abc") || (rule == "mmd_abc"))
+        variables = joined + ";" + variables;
+    }
     factor.push_back(this->placeholder(this->generate_string_function(variables), "data_variable"), "data_variable");
-    if (arguments.has("summaries"))
+    if (arguments.has("summaries") && !factor.contains("summary_statistics")) // (GB-19 S2: a template's wrapper is already there)
       factor.push_back(this->function_placeholder(arguments.named["summaries"], "summary_statistics", "summaries"),
                        "summary_statistics");
     return factor;
@@ -19772,8 +21007,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + x};
-      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
-        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
+      // (GB9 refused a rated likelihood here; GB14: not needed, since the
+      // conditionals are fitted from the factors' values, which carry the
+      // rate, and a power of a conjugate term keeps its family)
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -19922,8 +21158,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + x};
-      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
-        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
+      // (GB9 refused a rated likelihood here; GB14: not needed, since the
+      // conditionals are fitted from the factors' values, which carry the
+      // rate, and a power of a conjugate term keeps its family)
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -20015,8 +21252,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + x};
-      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
-        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
+      // (GB9 refused a rated likelihood here; GB14: not needed, since the
+      // conditionals are fitted from the factors' values, which carry the
+      // rate, and a power of a conjugate term keeps its family)
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -20062,8 +21300,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         continue;
       if (st.op == "+=")
         return {&st, "the term of factor " + st.variable + " depends on " + mu + " or " + v};
-      if (st.observed && this->rated_likelihood(st.variable)) // (GB9)
-        return {&st, "the likelihood of " + st.variable + " has a learning rate (rate " + st.variable + " = w), so the full conditional is not the conjugate one"};
+      // (GB9 refused a rated likelihood here; GB14: not needed, since the
+      // conditionals are fitted from the factors' values, which carry the
+      // rate, and a power of a conjugate term keeps its family)
       std::string f = st.value["function"].as_string();
       const RecipeValue &arguments = st.value["arguments"];
       for (const ModelLoop &loop : st.loops)
@@ -20137,7 +21376,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       inner.push_back(*extra, extra_name);
     RecipeValue outer = RecipeValue::list();
     outer.push_back(call_with(call, proposal, inner), "");
-    for (const std::string &key : {"factors", "cut_factors"})
+    for (const std::string key : {"factors", "cut_factors"})
       if (arguments.has(key))
         outer.push_back(arguments.named[key], key);
     this->lowering_gibbs_block = true;
@@ -20441,7 +21680,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         RecipeValue proposal_call = call_with(call, "normal_block", inner);
         RecipeValue outer = RecipeValue::list();
         outer.push_back(proposal_call, "");
-        for (const std::string &key : {"factors", "cut_factors"})
+        for (const std::string key : {"factors", "cut_factors"})
           if (arguments.has(key))
             outer.push_back(arguments.named[key], key);
         this->lowering_gibbs_block = true;
@@ -21394,6 +22633,98 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                                     "    ilike_own_log.fill(arma::datum::nan); // (an index that reads parameters is outside its variable)\n  }\n"
                                     "  return ilike_own_log;\n}\n\n";
     this->latent_simulators.insert(z + suffix);
+    return name;
+  }
+
+  // (abc.md QM-A1) integrate u with is(…, random_numbers = rqmc): u's draw
+  // as a transform of given standard normals, so that the estimator can give
+  // it randomised quasi-Monte Carlo points (a sampler such as Boost's
+  // ziggurat uses a varying number of random numbers per draw, so it cannot
+  // take them). The function is u's simulator with each norm(m, s) draw
+  // written m + s z_k and each mvnorm(mu, Sigma) draw mu + L z_k..k+d-1 (L the
+  // lower Cholesky factor, as rmvnorm uses), z the column
+  // "ilike_standard_normals" of the given parameters, k counting the normals
+  // in the order the simulator draws them (past z's end it reads 0). It
+  // returns u and "ilike_standard_normals_used", the number of normals the
+  // draw needs, so the estimator can find it with an empty z.
+  bool standard_normal_draws = false;
+  std::set<std::string> latent_transforms;
+  std::string latent_transform(const RecipeValue &where, const std::string &z, const std::string &who)
+  {
+    std::string name = "ilike_latent_transform_" + z;
+    bool any = false;
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.variable != z) || st.observed || (st.op != "~"))
+        continue;
+      any = true;
+      const std::string f = st.value["function"].as_string();
+      // (abc.md QM-A1) the distributions with a transform of standard normals,
+      // and their numbers of arguments
+      static const std::map<std::string, size_t> arity = {
+        {"norm", 2}, {"mvnorm", 2}, {"lnorm", 2}, {"unif", 2}, {"exp", 1}, {"gamma", 2}, {"chisq", 1}, {"invgamma", 2},
+        {"beta", 2}, {"t", 3}, {"cauchy", 2}, {"halfnorm", 1}, {"halfcauchy", 1}, {"weibull", 2}, {"laplace", 2}, {"logis", 2}};
+      auto found_arity = arity.find(f);
+      if ((found_arity == arity.end()) || (st.value["arguments"].size() != found_arity->second))
+        this->error(st.node, who + ": " + z + "'s distribution here is " + f + "; quasi-random points are available for " + z +
+                    " ~ norm, mvnorm, lnorm, unif, exp, gamma, chisq, invgamma, beta, t, cauchy, halfnorm, halfcauchy, weibull, laplace "
+                    "or logis (each with all its arguments given), not for discrete distributions.");
+      if (row_target(st))
+        this->error(st.node, who + ": " + z + " is written by rows (" + z + "[e, ] ~ …), which is not available with quasi-random points yet.");
+      std::set<std::string> found;
+      this->read_parameters(st.value, found);
+      for (const ModelLoop &loop : st.loops)
+        found.erase(loop.index);
+      if (found.count(z))
+        this->error(st.node, who + ": the distribution of " + z + " reads " + z + " itself, which is not available with quasi-random points.");
+    }
+    if (!any)
+      this->error(where, who + ": " + z + " has no distribution in the model statements (" + z + " ~ …).");
+    if (this->latent_transforms.count(z))
+      return name;
+    std::string body = "Parameters parameters = ilike_given;\n"
+                       "const arma::mat ilike_z = parameters[\"ilike_standard_normals\"];\n"
+                       "arma::uword ilike_k = 0;\n"
+                       "auto ilike_take = [&]() -> double { const double v = (ilike_k < ilike_z.n_elem) ? ilike_z(ilike_k) : 0.0; ++ilike_k; return v; };\n"
+                       "auto ilike_take_uniform = [&]() -> double { return std::min(std::max(0.5 * std::erfc(-ilike_take() / std::sqrt(2.0)), 1e-300), 1.0 - 1e-16); };\n"
+                       "auto ilike_quantile_unif = [](double u, double lower, double upper) { return lower + (upper - lower) * u; };\n"
+                       "auto ilike_quantile_laplace = [](double u, double m, double b) { return (u < 0.5) ? m + b * std::log(2.0 * u) : m - b * std::log(2.0 * (1.0 - u)); };\n"
+                       "auto ilike_quantile_logis = [](double u, double m, double s) { return m + s * (std::log(u) - std::log1p(-u)); };\n"
+                       "auto ilike_take_mvnorm = [&](const arma::colvec &mu, const arma::mat &Sigma) -> arma::colvec {\n"
+                       "  arma::colvec y(Sigma.n_cols);\n"
+                       "  for (arma::uword i = 0; i < y.n_elem; ++i)\n"
+                       "    y(i) = ilike_take();\n"
+                       "  return mu + arma::chol(Sigma, \"lower\") * y;\n"
+                       "};\n";
+    bool allocated = false;
+    this->standard_normal_draws = true;
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.variable != z) || st.observed || (st.op != "~"))
+        continue;
+      CodeContext loop_context;
+      loop_context.prior = true;
+      for (const ModelLoop &loop : st.loops)
+        loop_context.indices.insert(loop.index);
+      const bool whole = whole_statement(st);
+      if (!allocated && !whole)
+      {
+        std::string rows, cols;
+        this->variable_extent(st.variable, rows, cols);
+        body += "parameters[" + quoted(z) + "] = arma::mat(" + rows + ", " + cols + ", arma::fill::zeros);\n";
+      }
+      allocated = true;
+      std::string assign = whole ? "parameters[" + quoted(z) + "] = " + this->random_code(st, loop_context) + ";\n"
+                                 : this->target_code(st, loop_context, true) + " = " + this->random_code(st, loop_context) + ";\n";
+      CodeContext fresh;
+      fresh.prior = true;
+      body += this->loops_code(st, fresh, assign, "");
+    }
+    this->standard_normal_draws = false;
+    body += "Parameters ilike_own;\nilike_own[" + quoted(z) + "] = parameters[" + quoted(z) + "];\n"
+            "ilike_own[\"ilike_standard_normals_used\"] = arma::mat(1, 1, arma::fill::zeros) + double(ilike_k);\nreturn ilike_own;\n";
+    this->deferred_function_code += "Parameters " + name + "(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n" + body + "}\n\n";
+    this->latent_transforms.insert(z);
     return name;
   }
 
@@ -23312,7 +24643,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           continue;
         const RecipeValue &node = entry["algorithmic_likelihood"];
         // (FS2) or forward(inner, path = x): the path drawn exactly
-        if (node.contains("type") && ((node["type"].as_string() == "pf") || (node["type"].as_string() == "forward")) &&
+        // (kalman.md QM-13) or enkf(inner, path = x): a smoothed member's path
+        if (node.contains("type") && ((node["type"].as_string() == "pf") || (node["type"].as_string() == "forward") ||
+                                      (node["type"].as_string() == "enkf")) &&
             node.contains("parameters") && node["parameters"].contains("path") && same_path(node["parameters"]["path"].as_string(), names))
         {
           if (factor != 0)
@@ -23323,7 +24656,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       }
       if (factor == 0)
         this->error(variable, who + ": no factor keeps a run to draw " + listed_names(names) + " from: pf(inner, particles = N, path = " +
-                              listed_names(names) + ")" + ((names.size() == 1) ? ", forward(inner, path = " + x + "), or integrate " + x +
+                              listed_names(names) + "), enkf(inner, ensemble_members = N, …, path = " + listed_names(names) + ")" +
+                              ((names.size() == 1) ? ", forward(inner, path = " + x + "), or integrate " + x +
                               " with is(points = N, keep = true)." : "."));
     }
     bool backward = false;
@@ -24141,24 +25475,78 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       // before the move's own factors
       const RecipeValue &arguments = call["arguments"];
       const std::vector<std::string> keys = arguments.names();
-      RecipeValue rest = RecipeValue::list(), screen, screen_prior;
+      // (DA2) gradient = [g]: the proposal's gradient from g (with a screen)
+      static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh", "exchange"};
+      const bool screened_kind = call["namespace"].as_string().empty() && takes.count(call["function"].as_string());
+      RecipeValue rest = RecipeValue::list(), screen, screen_prior, gradient, pass, refresh;
       for (size_t i = 0; i < arguments.size(); ++i)
       {
         const std::string key = (i < keys.size()) ? keys[i] : "";
+        // (DA4, abc.md DA4a) smc_adapt = pass(eps1, A) (alone or in a list):
+        // the screen's tolerance chosen by a pilot before each step's moves
+        if ((key == "smc_adapt") && screened_kind)
+        {
+          const RecipeValue &adapt = arguments[i];
+          auto is_pass = [&](const RecipeValue &v) { return (kind_of(v) == "call") && (v["function"].as_string() == "pass") &&
+                                                            v["namespace"].as_string().empty(); };
+          if (is_pass(adapt))
+          {
+            pass = adapt;
+            continue;
+          }
+          if (kind_of(adapt) == "vector")
+          {
+            RecipeValue kept = RecipeValue::list();
+            for (size_t k = 0; k < adapt["elements"].size(); ++k)
+            {
+              if (is_pass(adapt["elements"][k]))
+              {
+                if (!pass.is_null())
+                  this->error(adapt["elements"][k], "smc_adapt: pass(…) is given twice.");
+                pass = adapt["elements"][k];
+              }
+              else
+                kept.push_back(adapt["elements"][k], "");
+            }
+            if (!pass.is_null())
+            {
+              if (kept.size() == 0)
+                continue;
+              RecipeValue rebuilt = RecipeValue::list();
+              std::vector<std::string> adapt_keys = adapt.names();
+              for (size_t k = 0; k < adapt.size(); ++k)
+                rebuilt.push_back((adapt_keys[k] == "elements") ? kept : adapt[k], adapt_keys[k]);
+              rest.push_back((kept.size() == 1) ? kept[0] : rebuilt, key);
+              continue;
+            }
+          }
+        }
+        if ((key == "refresh") && screened_kind)
+        {
+          refresh = arguments[i];
+          continue;
+        }
         if (key == "screen")
           screen = arguments[i];
         else if (key == "screen_prior")
           screen_prior = arguments[i];
+        else if ((key == "gradient") && screened_kind)
+          gradient = arguments[i];
         else
           rest.push_back(arguments[i], key);
       }
+      if (!refresh.is_null() && screen.is_null())
+        this->error(refresh, "refresh = true draws a screen's surrogates again at the current point: it goes with screen = […].");
+      if (!pass.is_null() && screen.is_null())
+        this->error(pass, "smc_adapt = pass(eps, A) chooses a screen's tolerance: it goes with screen = […].");
+      if (!gradient.is_null() && screen.is_null())
+        this->error(gradient, "gradient = […] (the factors whose gradient the proposal uses) goes with screen = […].");
       if (!screen.is_null() || !screen_prior.is_null())
       {
         const std::string function = call["function"].as_string();
-        static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh"};
         if (!call["namespace"].as_string().empty() || !takes.count(function))
-          this->error(call, "screen = […] (delayed acceptance) is an option of metropolis, metropolis_hastings and "
-                            "independent_mh moves, for now (" + function + "(…) has no stages).");
+          this->error(call, "screen = […] (delayed acceptance) is an option of metropolis, metropolis_hastings, "
+                            "independent_mh and exchange moves, for now (" + function + "(…) has no stages).");
         if (screen.is_null())
           this->error(call, "screen_prior = … goes with screen = […].");
         // [s, t]: one stage; [[s], [t, u]]: one stage per inner list
@@ -24187,6 +25575,41 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           if (kind_of(screen_prior) != "logical")
             this->error(screen_prior, "screen_prior = true (the default: the move's priors join the first stage) or false.");
           move.entry.push_back(RecipeValue(screen_prior["value"].as_bool()), "screen_prior");
+        }
+        if (!gradient.is_null())
+          move.entry.push_back(this->factor_numbers_of(gradient), "screen_gradient");
+        if (!refresh.is_null())
+        {
+          if (kind_of(refresh) != "logical")
+            this->error(refresh, "refresh = true | false.");
+          move.entry.push_back(RecipeValue(refresh["value"].as_bool()), "screen_refresh");
+        }
+        if (!pass.is_null())
+        {
+          // pass(eps, A, reuse = false): eps a name, A a whole number of particles
+          Arguments pass_arguments = this->split_arguments(pass);
+          this->allow_only(pass, pass_arguments, {"variable", "passing", "reuse"}, 2);
+          const RecipeValue variable = pass_arguments.positional.size() > 0 ? pass_arguments.positional[0]
+                                       : (pass_arguments.has("variable") ? pass_arguments.named["variable"] : RecipeValue());
+          const RecipeValue passing = pass_arguments.positional.size() > 1 ? pass_arguments.positional[1]
+                                      : (pass_arguments.has("passing") ? pass_arguments.named["passing"] : RecipeValue());
+          if (variable.is_null() || (kind_of(variable) != "name") || passing.is_null())
+            this->error(pass, "pass(eps, A): the screen's tolerance variable and the number of particles to pass its first stage, e.g. pass(eps1, 100).");
+          double A = this->criterion_number(passing, "pass(eps, A): A");
+          if ((A < 1) || (A != std::floor(A)))
+            this->error(passing, "pass(eps, A): A is a whole number of particles, at least 1.");
+          RecipeValue entry = RecipeValue::list();
+          entry.push_back(RecipeValue(variable["name"].as_string()), "variable");
+          entry.push_back(RecipeValue(A), "passing");
+          if (pass_arguments.has("reuse"))
+          {
+            const RecipeValue &reuse = pass_arguments.named["reuse"];
+            if (kind_of(reuse) != "logical")
+              this->error(reuse, "pass(…, reuse = true | false).");
+            entry.push_back(RecipeValue(reuse["value"].as_bool()), "reuse");
+          }
+          move.entry.push_back(entry, "screen_pass");
+          this->pass_variables.insert(variable["name"].as_string());
         }
         return move;
       }
@@ -26595,6 +28018,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     bool has_kernel = false;
     // (G) annealing(…, objective = posterior | whole_posterior): a section entry
     std::string annealing_objective;
+    // (kalman.md QM-7) annealing(…, from = [...]): the factors raised to 1 - power, a section entry
+    RecipeValue annealing_from;
     // (X) level_set(…, objective = likelihood | posterior): a section entry
     std::string level_set_objective;
     // (ML) saem(…) or pgd(…): its section entry, and which
@@ -26819,6 +28244,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           {
             if (k < keys.size() && keys[k] == "factors")
               factor_numbers_value = this->factor_numbers_of(arguments[k]);
+            else if (k < keys.size() && keys[k] == "from")
+            {
+              // (kalman.md QM-7) the factors the annealing path starts with
+              // and leaves: raised to 1 - power
+              if ((sequence_type != "annealing") && (sequence_type != "tempering"))
+                this->error(arguments[k], "from = [...] is an option of sequence = annealing(…): the factors raised to 1 - power, "
+                                          "which the path starts with and leaves.");
+              annealing_from = this->factor_numbers_of(arguments[k]);
+            }
             else if (k < keys.size() && keys[k] == "objective")
             {
               // (G, dev/algorithms/optimisation.md) which factors the power raises
@@ -26860,11 +28294,60 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         method("enk_sequence", node);
       }
       else if (target == "target")
-        method("adaptive_target", this->builtin_node(value, false));
+        method("adaptive_target", this->criterion_node(value, "target"));
       else if (target == "resampling")
-        method("adaptive_resampling", this->builtin_node(value, false));
+        method("adaptive_resampling", this->criterion_node(value, "resampling"));
       else if (target == "resampling_scheme")
         method("resampling_scheme", RecipeValue(this->resampling_scheme_argument(value, "resampling_scheme")));
+      else if (target == "smoothing")
+      {
+        // (P7 stage 3) Pareto smoothing of each generation's weights: at
+        // every step, or (Tan, Walker & Everitt's adaptive variants) only at
+        // the steps that resample, or only at those that do not
+        const std::string usage = "smoothing = pareto: each generation's largest weights are replaced by those of a generalised "
+                                  "Pareto distribution fitted to them (Pareto smoothed importance sampling); "
+                                  "pareto(when = resampling) or pareto(when = not_resampling) smooths only at the steps that "
+                                  "resample, or only at those that do not; pareto(use = adaptation) gives the smoothed weights "
+                                  "only to the adaptation of the moves, the estimates keeping the raw ones.";
+        std::string encoded;
+        if ((kind_of(value) == "name") && (value["name"].as_string() == "pareto"))
+          encoded = "pareto";
+        else if ((kind_of(value) == "call") && (this->builtin_name(value) == "pareto"))
+        {
+          const RecipeValue &arguments = value["arguments"];
+          std::vector<std::string> keys = arguments.names();
+          std::string when = "always";
+          bool for_adaptation = false;
+          for (size_t k = 0; k < arguments.size(); ++k)
+          {
+            if ((k >= keys.size()) || ((keys[k] != "when") && (keys[k] != "use")) || (kind_of(arguments[k]) != "name"))
+              this->error(value, usage);
+            if (keys[k] == "use")
+            {
+              if (arguments[k]["name"].as_string() != "adaptation")
+                this->error(value, usage);
+              for_adaptation = true;
+            }
+            else
+              when = arguments[k]["name"].as_string();
+          }
+          if (for_adaptation && (when != "always"))
+            this->error(value, "smoothing = pareto(use = adaptation) smooths a copy of the weights at every step for the adaptation; it takes no when = ….");
+          if (for_adaptation)
+            encoded = "pareto_for_adaptation";
+          else if (when == "always")
+            encoded = "pareto";
+          else if (when == "resampling")
+            encoded = "pareto_when_resampling";
+          else if (when == "not_resampling")
+            encoded = "pareto_when_not_resampling";
+          else
+            this->error(value, usage);
+        }
+        else
+          this->error(value, usage);
+        method("smoothing", RecipeValue(encoded));
+      }
       else if (target == "shifter")
         method("enk_shifter", this->builtin_node(value, false));
       else if (target == "weights")
@@ -27597,6 +29080,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       algorithm.push_back(RecipeValue(annealing_objective), "annealing_objective");
     if (!level_set_objective.empty())
       algorithm.push_back(RecipeValue(level_set_objective), "level_set_objective");
+    if (!annealing_from.is_null())
+      algorithm.push_back(annealing_from, "annealing_from");
     if (!algorithm_transform.is_null() && (algorithm_transform.size() > 0))
       algorithm.push_back(algorithm_transform, "algorithm_transform");
     // (C552) transform = none written in the section: Laplace() then uses no

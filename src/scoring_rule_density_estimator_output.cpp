@@ -81,7 +81,7 @@ arma::mat ScoringRuleDensityEstimatorOutput::gradient_of_log(const std::string &
     Rcpp::stop("the gradient of a scoring rule from weighted simulations is not available.");
   const arma::mat y = this->estimator->observation_rows(data);
   return this->estimator->gradient_of_log(variable, parameters, this->simulations, this->noise, y,
-                                          this->tempering_weights(y.n_rows));
+                                          this->tempering_weights(y.n_rows), &data);
 }
 
 // (GB11) under data tempering (an active count set), the observation weights;
@@ -101,16 +101,30 @@ double ScoringRuleDensityEstimatorOutput::evaluate(const Data &point) const
       Rcpp::stop("a prequential scoring rule from weighted simulations is not available.");
     arma::mat y = this->estimator->observation_rows(point);
     const arma::uword terms = y.n_rows;
+    if (this->simulations.n_cols != terms*y.n_cols)
+      Rcpp::stop("a scoring rule scored row by row (prequential, or with covariates): each simulation has " +
+                 std::to_string(this->simulations.n_cols) + " elements, but the " + std::to_string(terms) +
+                 " rows of the data have " + std::to_string(terms*y.n_cols) + ".");
     const size_t k = (this->active_terms < 0) ? size_t(terms) : std::min(size_t(this->active_terms), size_t(terms));
     const double r = (k < terms) ? this->active_share : 0.0;
     if (this->term_losses.n_elem != terms)
       this->term_losses = arma::colvec(terms, arma::fill::value(arma::datum::nan));
+    // (GB-19 S3) rows taken in a random order (covariates): the shares by that order
+    const arma::colvec c = this->estimator->has_tempering_order() ? this->estimator->observation_weights(terms, long(k), r)
+                                                                  : arma::colvec();
     double total = 0.0;
-    for (arma::uword t = 0; (t < terms) && ((t < k) || ((t == k) && (r > 0.0))); ++t)
+    for (arma::uword t = 0; t < terms; ++t)
     {
+      const double share = (c.n_elem > 0) ? c(t) : ((t < k) ? 1.0 : ((t == k) ? r : 0.0));
+      if (share == 0.0)
+      {
+        if (c.n_elem == 0)
+          break;
+        continue;
+      }
       if (std::isnan(this->term_losses(t)))
         this->term_losses(t) = this->estimator->prequential_term(this->simulations, y, t);
-      total += ((t < k) ? 1.0 : r)*this->term_losses(t);
+      total += share*this->term_losses(t);
     }
     return -total;
   }

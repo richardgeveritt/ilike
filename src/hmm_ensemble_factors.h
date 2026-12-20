@@ -35,6 +35,10 @@ public:
   // likelihood, adjustments, measurements, and the members' measurement
   // states and shifts) take only the active factor's estimator
   size_t number_of_measurement_factors() const { return this->measurement_covariance_estimators.size(); }
+  MeasurementCovarianceEstimator* get_measurement_covariance_estimator(size_t j) const
+  {
+    return (j < this->measurement_covariance_estimators.size()) ? this->measurement_covariance_estimators[j].get() : NULL;
+  }
   void set_active_measurement_factor(int factor) { this->active_measurement_factor = factor; }
   const std::vector<size_t>& active_measurement_factors() const;
   bool supports_compact_members() const; // (C279)

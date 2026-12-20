@@ -93,6 +93,13 @@ public:
   // the next time); a new output is run through the observations committed.
   void set_follows_caller_target(const std::string &fraction_variable, bool anneal);
   bool advances_at_caller_target() const { return this->follows_caller_target; }
+  // (smc2.md CF, continue_SMC) an output of a filter that follows its caller,
+  // made from a stored run's record of it at the run's end: its predicted
+  // ensemble at observation committed + 1 (each member's packed state, one
+  // column each), the committed estimate, and the estimate with that
+  // observation, which the restored ensemble must reproduce
+  void restore_following(EnsembleKalmanOutput* current_state, const Parameters &conditioned_on_parameters, const arma::mat &points,
+                         double log_likelihood, double committed_log_likelihood, size_t committed);
   // (C270) parallel outer chunks: a copy runs in each chunk group, drawing
   // from the group's stream (its measurement estimators too); each output owns
   // its own copy of the filter, which is given the main filter's generator
@@ -112,6 +119,77 @@ public:
   // (dev/algorithms/kalman.md QM-4) after the other settings: refuses the
   // combinations not available with quasi-random numbers
   void set_random_numbers(int random_numbers_in);
+  // (dev/algorithms/kalman.md QM-12) non-Gaussian data z with a latent
+  // Gaussian observation w (z ~ f(z | w), w ~ N(H x, R) the measurement
+  // factor whose data is w): each step's density by Monte Carlo,
+  // log (1/K) sum_k f(z | y_k), y_k ~ N(mean, S) the filter's predictive of
+  // w, and the update by Katzfuss, Stroud & Wikle's Gibbs sweeps (GEnKF):
+  // each member's pseudo-observation of w drawn given its state and z
+  // (independence Metropolis from N(h, R)), the state updated with it
+  void set_latent_measurement(const std::string &variable_in, EvaluateLogLikelihoodPtr log_density_in)
+  {
+    this->latent_variable = variable_in;
+    this->latent_log_density = log_density_in;
+    this->latent_seed = true;
+  }
+  // (QM-12) random_numbers_in: the latent integral's draws, quasi-random
+  // (RQMCPoints' scramble, the default Owen) or independent (0)
+  void set_latent_settings(size_t draws_in, size_t sweeps_in, int random_numbers_in)
+  {
+    this->latent_draws = draws_in;
+    this->latent_sweeps = sweeps_in;
+    this->latent_random_numbers = random_numbers_in;
+  }
+  bool has_latent_measurement() const { return this->latent_log_density != NULL; }
+  // (dev/algorithms/kalman.md QM-13) path = x [, lag = L]: the ensemble
+  // Kalman smoother (Evensen & van Leeuwen 2000) kept with each run, for
+  // sample_path(x). At each update every stored state of a member moves by
+  // the ensemble regression of that time's states on the current forecast
+  // state, applied to the member's increment: x_l += C(x_l, x_t) C(x_t)^+
+  // (x_t^a - x_t^f) — the same as K_{l,t} (y - s_i) for the stochastic
+  // shifter with a linear measurement, and the matching transform for the
+  // square-root shifter. lag = L (> 0) updates only the last L stored times.
+  void set_smoother(const std::vector<std::string> &variables_in, size_t lag_in)
+  {
+    this->smoother_variables = variables_in;
+    this->smoother_lag = lag_in;
+  }
+  bool keeps_smoother() const { return !this->smoother_variables.empty(); }
+  // (2026-12-19) the inner model's state variables, removed (as the path's)
+  // from the caller's parameters, with which they collided
+  void set_inner_states(const std::vector<std::string> &variables_in) { this->inner_states = variables_in; }
+  // (QM-13) the setup's dummy member drawn without the caller's path variables
+  void setup(const Parameters &parameters)
+  {
+    Parameters storage;
+    EnsembleKalman::setup(this->without_path(parameters, storage));
+  }
+  using EnsembleKalman::setup;
+  // the caller's parameters without the path variables, which the inner
+  // model holds as its own states under the same names (as SMC::visible)
+  const Parameters& without_path(const Parameters &parameters, Parameters &storage) const
+  {
+    bool any = false;
+    for (const std::string &v : this->smoother_variables)
+      any = any || (parameters.find_vector(v) != NULL);
+    for (const std::string &v : this->inner_states)
+      any = any || (parameters.find_vector(v) != NULL);
+    if (!any)
+      return parameters;
+    storage = parameters;
+    for (const std::string &v : this->smoother_variables)
+      if (storage.find_vector(v) != NULL)
+        storage.erase_variable(v);
+    for (const std::string &v : this->inner_states)
+      if (storage.find_vector(v) != NULL)
+        storage.erase_variable(v);
+    return storage;
+  }
+  // member k's smoothed path of the state variable (one row per update time)
+  arma::mat smoothed_path(const EnsembleKalmanOutput &output, size_t k, const std::string &variable) const;
+  // (QM-13, EnKF(…, smoother = TRUE)) the smoothed members as an R array
+  // (member, time, state column), the columns named x[1], x[2], …
+  Rcpp::NumericVector smoothed_array(const EnsembleKalmanOutput &output) const;
 
   // (QM-6) early rejection in Metropolis-Hastings: a proposed run is deferred
   // to its evaluation, which stops once the estimate so far plus the bounds of
@@ -200,6 +278,22 @@ protected:
   double exchange_multiply = 2.0;
   size_t exchange_max = 0; // (no limit when 0)
   bool unbiased_density = false; // (QM-5)
+  // (QM-12) the latent Gaussian observation and its data's density
+  std::string latent_variable;
+  EvaluateLogLikelihoodPtr latent_log_density = NULL;
+  size_t latent_draws = 100;
+  size_t latent_sweeps = 5;
+  int latent_random_numbers = 1; // (RQMCPoints::owen; 0: independent draws)
+  Parameters latent_given; // (the run's parameters, which the density may read)
+  double latent_assimilate(EnsembleKalmanOutput* current_state, bool commit);
+  // (QM-13) the smoother
+  std::vector<std::string> smoother_variables;
+  std::vector<std::string> inner_states;
+  size_t smoother_lag = 0;
+  // parents: analysis member i's forecast member (NULL: itself), as the
+  // latent observation's update pairs them (QM-12)
+  void smoother_step(EnsembleKalmanOutput* current_state, const std::vector<arma::colvec> &forecast,
+                     const std::vector<size_t> *parents = NULL);
   double step_log_density(EnsembleKalmanOutput* current_state);
   // (QM-6) during run_with_threshold only
   bool threshold_active = false;

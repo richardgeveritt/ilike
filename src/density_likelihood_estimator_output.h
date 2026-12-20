@@ -69,6 +69,16 @@ public:
   void print(std::ostream &os) const;
   
   bool set_stored_terms(const arma::rowvec &stored); // (RL2) continue_SMC: the old rows' prequential terms
+  // (generalised-bayes.md GB-16) continue_SMC: the estimate made again from
+  // the stored run's simulations (rows: one simulation each; noise: a
+  // generator's, or empty), as the worker makes it, at these parameters
+  // (sizes: the variables' sizes in a simulation, from the stored file; the
+  // output has drawn none, so the estimator may not know them yet)
+  void restore_simulations(const arma::mat &simulations, const arma::mat &noise, const std::vector<arma::uword> &sizes,
+                           const Parameters &parameters);
+  // (GB-16) after the first evaluation: how far its value at the old rows is
+  // from the stored run's (an MMD's observation term; 0 otherwise)
+  double restored_value_shift() const;
 protected:
   
   // Stored in ModelAndAlgorithm.
@@ -81,6 +91,10 @@ protected:
   //DensityEstimator* density_estimator;
   
   std::vector<Parameters> points;
+  // (GB-16) with store_output = TRUE: the simulations of this estimate (one
+  // per row) and a generator's noise, for the final generation's record
+  arma::mat stored_simulations;
+  arma::mat stored_noise;
   
   double time;
   

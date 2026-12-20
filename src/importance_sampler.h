@@ -2,6 +2,7 @@
 #define IMPORTANCESAMPLER_H
 
 #include "smc.h"
+#include "simulation_jacobian.h"
 #include "ilike_header.h"
 #include "distributions.h"
 #include "parameters.h"
@@ -184,6 +185,15 @@ namespace ilike
       this->points_variable = points_variable_in;
       this->points_target = points_target_in;
     }
+    // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc: the points are
+    // u's transform (target_in = u) of randomised Sobol' points, then set up
+    // as given points (scramble as RQMCPoints', 0 for independent draws)
+    void set_random_numbers(int scramble_in, SimulateIndependentProposalPtr transform_in, const std::string &target_in)
+    {
+      this->random_numbers = scramble_in;
+      this->rqmc_transform = transform_in;
+      this->points_target = target_in;
+    }
     bool has_points_variable() const { return !this->points_variable.empty(); }
     const std::string& get_points_variable() const { return this->points_variable; }
     // (AS7) at the caller's parameters x, each point's value (its weight's log)
@@ -307,9 +317,55 @@ namespace ilike
     std::string points_variable;
     std::string points_target;
     void simulate_from_points(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
+    int random_numbers = 0;
+    SimulateIndependentProposalPtr rqmc_transform = NULL;
+    void simulate_from_rqmc(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
+    // (shared by the two above) the points given, weighted as draws from u's prior
+    void setup_given_points(SMCOutput *current_state, std::vector<Parameters> &points, const Parameters &conditioned_on_parameters);
   public:
     bool follows_caller() const { return this->follows_caller_target; } // (C3)
+    // (generalised-bayes.md GB-16) an ABC likelihood (sbi(...)): each
+    // caller's point writes its estimate (log_likelihood) and, with
+    // store_output = TRUE, for the caller's final generation, its simulated
+    // data or summaries (the variables its kernel reads: "simulations", one
+    // row per point, simulation_rows of them), from which continue_SMC makes
+    // the estimate again (restore_simulations)
+    void set_abc_records(bool store_simulations_in);
+    bool writes_flat_records() const { return this->abc_records; }
+    void buffer_flat_record(SMCOutput &output, const std::string &directory_name);
+    void flush_flat_records();
+    void set_writing_final_generation(bool final_in) { this->writing_final_generation = final_in; }
+    void restore_simulations(SMCOutput *output, const arma::mat &simulations, const Parameters &conditioned_on_parameters);
+    // (GB-19 S2) an ABC likelihood through a generator: its simulator and
+    // Jacobian and the summaries' Jacobian, and the gradient of its estimate,
+    // log mean_j K(s_j): sum_j w_j (d log K / d s_j) (d s_j / d theta), w_j the
+    // kernel's normalised weights
+    void set_simulation_functions(GeneratorJacobianPtr generator_jacobian_in, SummaryJacobianPtr summary_jacobian_in,
+                                  SimulateModelPtr generator_simulate_in)
+    {
+      this->abc_generator_jacobian = generator_jacobian_in;
+      this->abc_summary_jacobian = summary_jacobian_in;
+      this->abc_generator_simulate = generator_simulate_in;
+      // (the gradient reads the simulations, so the last generation is kept:
+      // an ABC run writes only its flat records, so nothing more is written)
+      if ((generator_jacobian_in != NULL) && (this->lag == 0))
+        this->set_lag(1);
+    }
+    bool gradient_available(const std::string &variable) const { return this->abc_records && (this->abc_generator_jacobian != NULL); }
+    bool has_abc_gradient() const { return this->abc_records && (this->abc_generator_jacobian != NULL); }
+    arma::mat abc_gradient_of_log(const Parameters &x, const std::string &variable, SMCOutput *own);
   protected:
+    GeneratorJacobianPtr abc_generator_jacobian = NULL;
+    SummaryJacobianPtr abc_summary_jacobian = NULL;
+    SimulateModelPtr abc_generator_simulate = NULL;
+    bool abc_records = false;
+    bool abc_store_simulations = false;
+    bool writing_final_generation = false;
+    std::string abc_record_path;
+    std::vector<double> pending_abc_values;
+    std::vector<double> pending_abc_simulations;
+    size_t abc_simulation_rows = 0;
+    size_t abc_simulation_columns = 0;
 
     // stored here
     // owned (dev/plan.md 3.5, CH3)
