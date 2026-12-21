@@ -100,7 +100,9 @@ evaluate_log(
 - algorithm:
 
   (optional) For a recipe in the ilike language: the name of the
-  algorithm section to run (needed when the recipe has several).
+  algorithm section to use (needed when the recipe has several). Of its
+  settings, evaluation takes those it has, such as seed, and ignores
+  those of the algorithm itself, such as particles.
 
 ## Value
 

@@ -45,6 +45,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/ilike_versions.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/index.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/install_ilike_skill.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/leave_out.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/load_enk_output.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/load_mcmc_adaptation.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/load_mcmc_diagnostics.html</loc></url>
@@ -63,9 +64,13 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/periodogram.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/rdtsc_seed.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/recommend_ilike_version.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/reweight.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/signed_mean.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/simulate_forecast.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/skeleton_average.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/smc_draws.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/spectra.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/thompson_sampling.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/time_frequency.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/toy_model_rwm_ggmcmc.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/toy_model_rwm_ilike.html</loc></url>

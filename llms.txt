@@ -251,6 +251,10 @@ the package has:
 - [`install_ilike_skill()`](https://richardgeveritt.github.io/ilike/reference/install_ilike_skill.md)
   : Install the ilike skill for AI coding agents
 
+- [`leave_out()`](https://richardgeveritt.github.io/ilike/reference/leave_out.md)
+  : Leave-one-out and K-fold predictive accuracy from one posterior
+  sample
+
 - [`load_enk_output()`](https://richardgeveritt.github.io/ilike/reference/load_enk_output.md)
   : Loading ensemble Kalman output into R memory.
 
@@ -309,18 +313,32 @@ the package has:
 - [`recommend_ilike_version()`](https://richardgeveritt.github.io/ilike/reference/recommend_ilike_version.md)
   : Suggest the package version an .ilike file was written for
 
+- [`reweight()`](https://richardgeveritt.github.io/ilike/reference/reweight.md)
+  : Reuse a posterior sample for a nearby posterior, and say whether
+  that can be trusted
+
 - [`signed_mean()`](https://richardgeveritt.github.io/ilike/reference/signed_mean.md)
   : Posterior expectations from a run with factor estimates that may be
   negative.
 
+- [`simulate_forecast()`](https://richardgeveritt.github.io/ilike/reference/simulate_forecast.md)
+  : Draw from a prequential model's one-step-ahead forecast.
+
 - [`skeleton_average()`](https://richardgeveritt.github.io/ilike/reference/skeleton_average.md)
   : Time averages along the skeleton of a piecewise-deterministic move.
+
+- [`smc_draws()`](https://richardgeveritt.github.io/ilike/reference/smc_draws.md)
+  : Equal-weight draws from the final generation of an SMC run.
 
 - [`ar_spectrum()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
   [`arma_spectrum()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
   [`sde_spectrum()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
   [`lorentzian()`](https://richardgeveritt.github.io/ilike/reference/spectra.md)
   : Spectral densities as functions of the frequency
+
+- [`thompson_sampling()`](https://richardgeveritt.github.io/ilike/reference/thompson_sampling.md)
+  : Thompson sampling, and expected Thompson sampling, from an SMC
+  posterior.
 
 - [`time_frequency()`](https://richardgeveritt.github.io/ilike/reference/time_frequency.md)
   : A time-frequency picture from a filter's particles

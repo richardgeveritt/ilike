@@ -121,11 +121,15 @@ tune_rate(
 ## Value
 
 A list: `scores`, a data frame with a row per rate (`rate`, `score`, its
-standard deviation `score_sd` over the repeats, and each parameter's
-posterior mean and standard deviation, `mean_theta`, `sd_theta`, … for
-the first run); `rate`, the rate with the smallest mean score; and
-`posteriors`, for each rate, the first run's particles (`points`, a list
-of named lists) and their normalised `log_weights`.
+standard deviation `score_sd` over the repeats, `khat`, the Pareto shape
+of the weights of the first run's particles at that rate (each rate's
+posterior is the run's particles reweighted to it, before that rate's
+moves; above 0.7 that reweighting is unreliable: add rates in between,
+or more particles), and each parameter's posterior mean and standard
+deviation, `mean_theta`, `sd_theta`, … for the first run); `rate`, the
+rate with the smallest mean score; and `posteriors`, for each rate, the
+first run's particles (`points`, a list of named lists) and their
+normalised `log_weights`.
 
 ## Details
 

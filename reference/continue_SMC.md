@@ -26,6 +26,7 @@ continue_SMC(
   number_of_particles = NULL,
   model_parameter_list = list(),
   seed = NULL,
+  store_output = TRUE,
   ...
 )
 ```
@@ -76,6 +77,15 @@ continue_SMC(
 
   (optional) The seed of the random numbers.
 
+- store_output:
+
+  (optional) Whether the continuation's simulation-based factors keep
+  their final simulations (`store_output` of their estimators, for this
+  run only; default TRUE), so that the continuation can itself be
+  continued exactly. FALSE writes much smaller result files, and a later
+  continuation then draws new simulations at its restart, losing
+  effective sample size there.
+
 - ...:
 
   Other arguments of
@@ -121,16 +131,28 @@ continues exactly when its estimator was given `store_output = TRUE`:
 the run continued then wrote each final particle's simulations (and a
 generator's noise), and each particle's estimate is made again from
 them, so that it is the stored run's. With `store_output = FALSE` (the
-default) only the estimates are written, and the factor is refused. A
-kernel score's or MMD's bandwidth must be given (`bandwidth = ...`): the
+default) only the estimates are written, which keeps the result files
+small: the continuation then starts from the run's previous point of the
+sequence (where the final particles' records and the weights written
+with them are) and takes its last step again, each particle drawing new
+simulations weighted by the exchange of its stored estimate for theirs.
+That is exact, but it loses effective sample size at the restart, and
+`continue_SMC` warns of it. The continuation's own run keeps its
+simulations unless `store_output = FALSE` is given here. A kernel
+score's or MMD's bandwidth must be given (`bandwidth = ...`): the
 default, the median distance between observations, changes with new
 rows. For an MMD, whose term in the observations only is that of all the
-data, the stored total log evidence is moved to the new data's term.
-Other estimated factors (debiased estimates, `is(...)` likelihoods,
-`normaliser = sav(...)`) are refused. A sequence that takes in only
-filters needs no `order = given`: a filter takes in its observations in
-time order. The recipe must have the stored run's data: a run over the
-data keeps a record of them (each variable's rows and two sums), and a
-recipe with other data, or the same rows in another order, is refused.
-Continuations can be chained: each writes, beside its results, the data
-it used and the total log evidence, which the next one reads.
+data, the stored total log evidence is moved to the new data's term. The
+ABC likelihoods on discrepancies (`wasserstein_abc`, `mmd_abc`),
+importance sampling likelihoods (`integrate u with is(...)`, not
+`by = element`) and normalising constants' estimates
+(`normaliser = sav(...)`) outside the data sequence keep only their
+estimates: they continue from the previous point of the sequence by the
+exchange step, with a warning. Debiased estimates (`debias = ...`) are
+refused. A sequence that takes in only filters needs no `order = given`:
+a filter takes in its observations in time order. The recipe must have
+the stored run's data: a run over the data keeps a record of them (each
+variable's rows and two sums), and a recipe with other data, or the same
+rows in another order, is refused. Continuations can be chained: each
+writes, beside its results, the data it used and the total log evidence,
+which the next one reads.

@@ -17,7 +17,7 @@ that each rate is one of its targets. The SMC's own settings (moves, particles, 
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.190.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.209.3</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -154,7 +154,9 @@ row depends on into the row (lagged values as data, e.g. <code>data = list(y = y
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A list: <code>scores</code>, a data frame with a row per rate (<code>rate</code>, <code>score</code>, its standard deviation
-<code>score_sd</code> over the repeats, and each parameter's posterior mean and standard deviation, <code>mean_theta</code>,
+<code>score_sd</code> over the repeats, <code>khat</code>, the Pareto shape of the weights of the first run's particles at that
+rate (each rate's posterior is the run's particles reweighted to it, before that rate's moves; above 0.7 that
+reweighting is unreliable: add rates in between, or more particles), and each parameter's posterior mean and standard deviation, <code>mean_theta</code>,
 <code>sd_theta</code>, … for the first run); <code>rate</code>, the rate with the smallest mean score; and <code>posteriors</code>,
 for each rate, the first run's particles (<code>points</code>, a list of named lists) and their normalised
 <code>log_weights</code>.</p>

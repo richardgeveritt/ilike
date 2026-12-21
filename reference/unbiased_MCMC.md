@@ -24,6 +24,9 @@ unbiased_MCMC(
   burn_in = 0,
   length = NULL,
   lag = 1,
+  cap = NULL,
+  workers = NULL,
+  budget = NULL,
   initial_values = list(),
   parallel = FALSE,
   grain_size = 1,
@@ -75,6 +78,27 @@ unbiased_MCMC(
 - lag:
 
   The lag L (at least 1) between the two chains of a pair.
+
+- cap:
+
+  (optional) A cap T on each pair's meeting time (at least length, and
+  more than lag): a pair whose chains have not met by time T stops
+  there, without a meeting time. No cap by default. A run with pairs
+  stopped at the cap gives no unbiased estimate:
+  load_unbiased_mcmc_output and unbiased_estimate refuse it unless asked
+  for the truncated, biased estimate (capped = "truncate").
+
+- workers:
+
+  (optional) With budget: the number of workers, each running pairs
+  until its budget is spent.
+
+- budget:
+
+  (optional) With workers: each worker's budget, a total cost (steps of
+  one chain's kernel, a coupled step counting as two). A pair that would
+  end past it is stopped and left out, except a worker's first pair,
+  which is always kept. Not with pairs or cap.
 
 - initial_values:
 
@@ -152,15 +176,29 @@ unbiased_MCMC(
 
 ## Value
 
-(invisibly) A data frame with one row per pair: Pair, MeetingTime (tau)
-and Cost (the number of steps of one chain's kernel, counting a coupled
-step as two), with attributes burn_in, length and lag.
+(invisibly) A data frame with one row per pair: Pair, MeetingTime (tau;
+NA for a pair stopped at the cap), Met (FALSE for such a pair) and Cost
+(the number of steps of one chain's kernel, counting a coupled step as
+two), with attributes burn_in, length, lag and cap. With a budget, also
+Worker, Round (the pair's place in its worker's sequence) and Kept
+(whether it counts), with attributes budget and workers; a pair stopped
+because it would have ended past its worker's budget has MeetingTime NA
+and Kept FALSE.
 
 ## Details
 
 The pairs are independent, so they can run in parallel. Every pair must
 be run to the end: keeping only the pairs that finish first would bias
 the estimate.
+
+Instead of a number of pairs, a budget can be given (Glynn and
+Heidelberger 1990, 1991; Jacob, O'Leary and Atchade 2020, section 3.3):
+each of `workers` workers runs pairs one after another and keeps those
+that end within the budget, and always its first pair, even past it. The
+estimate is then the average over workers of each worker's average,
+which is unbiased; averaging all the kept pairs together would not be.
+The budget is a cost (the steps of one chain's kernel, a coupled step
+counting as two, as in Cost), so the run is reproducible from its seed.
 
 The moves are metropolis, metropolis_hastings, independent_mh, nuts,
 exchange and averaged moves, gibbs moves and moves on elements,
@@ -174,24 +212,30 @@ random numbers bring the chains close but cannot make them meet, so with
 hmc or nuts the algorithm needs a move that can, such as a random walk
 with small steps in a random sweep (weights) or a sweep. The coupling of
 a move can be chosen with its coupling argument (coupling = reflection,
-maximal, maximal(eta = e) or common). Likelihoods that are estimates (an
-inner particle filter or importance sampler, a simulator) are given the
-same random numbers in both chains, so that the chains can meet
-(Middleton et al. 2020). Gibbs moves and moves on elements are coupled
-element by element: each element's two draws (over its states, from its
-normal, gamma, inverse gamma or beta conditional, or a random-walk step)
-come from a maximal coupling of the two chains' laws. conditional_smc is
-coupled as coupled conditional particle filters (Jacob, Lindsten and
-Schon 2020; with backward sampling, Lee, Singh and Vihola 2020): both
-filters use the same random numbers, and their ancestors, final particle
-and backward draws come from maximal couplings; it needs
-resampling_scheme = multinomial (or path = ancestor_sampling). Moves
-that adapt, unadjusted moves, gibbs moves with free labels, locally
-balanced moves, moves on elements limited by a model indicator, moves
-whose step makes a new state (multiple try, latent variables, jumps),
-other kinds of moves, proposals on a transformed scale (except with
-coupling = common) and estimates whose random numbers the coupling
-cannot reach are refused, with the reason.
+maximal, maximal(eta = e) or common; for hmc(..., sampling =
+multinomial), w2 couples its chosen point by optimal transport instead
+of maximally). Likelihoods that are estimates (an inner particle filter
+or importance sampler, a simulator) are given the same random numbers in
+both chains, so that the chains can meet (Middleton et al. 2020). Gibbs
+moves and moves on elements are coupled element by element: each
+element's two draws (over its states, from its normal, gamma, inverse
+gamma or beta conditional, or a random-walk step) come from a maximal
+coupling of the two chains' laws. conditional_smc is coupled as coupled
+conditional particle filters (Jacob, Lindsten and Schon 2020; with
+backward sampling, Lee, Singh and Vihola 2020): both filters use the
+same random numbers, and their ancestors, final particle and backward
+draws come from maximal couplings. With resampling_scheme = multinomial
+each ancestor is coupled maximally; with stratified (the default),
+systematic or residual resampling the two filters' resampling uses the
+same uniforms, and the ancestors after the reference are put in one
+random order shared by the two chains (a valid conditional particle
+filter in its own right). Moves that adapt, unadjusted moves, gibbs
+moves with free labels, locally balanced moves, moves on elements
+limited by a model indicator, moves whose step makes a new state
+(multiple try, latent variables, jumps), other kinds of moves, proposals
+on a transformed scale (except with coupling = common) and estimates
+whose random numbers the coupling cannot reach are refused, with the
+reason.
 
 Choosing the settings: run a few hundred pairs with lag = 1, burn_in = 0
 and length = 0 (meeting times only); then set burn_in to a large

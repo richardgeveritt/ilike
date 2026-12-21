@@ -9,7 +9,7 @@ unbiased estimate H of that pair (see unbiased_estimate).
 ## Usage
 
 ``` r
-load_unbiased_mcmc_output(results_directory, nonzero = TRUE)
+load_unbiased_mcmc_output(results_directory, nonzero = TRUE, capped = "refuse")
 ```
 
 ## Arguments
@@ -25,8 +25,17 @@ load_unbiased_mcmc_output(results_directory, nonzero = TRUE)
   not zero (the states before the burn-in, and the states of Y beyond
   the bias correction, have weight zero).
 
+- capped:
+
+  (optional) What to do when some pairs did not meet by the cap of
+  unbiased_MCMC: "refuse" (the default: there is no unbiased estimate)
+  or "truncate" (weight each such pair as if it met at the cap; the
+  estimate is then biased, and a warning says so).
+
 ## Value
 
 A data frame with columns Pair, Chain ("X" or "Y"), Time (0 is the
 starting state), Weight, ParameterName, Dimension and Value, with
-attributes burn_in, length, lag and meeting_times.
+attributes burn_in, length, lag, cap, meeting_times (NA for a pair
+stopped at the cap) and truncated (TRUE when such pairs were weighted as
+met at the cap).
