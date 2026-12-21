@@ -29,7 +29,7 @@ that the proposal does not depend on the draws it is compared with."></head><bod
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.231.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.234.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -155,6 +155,11 @@ the bridges' variances alike), and the estimate is from a full run on them
 path_sampling gives path sampling's estimate from the same draws (the
 expectation at each point of the derivative of log q along the path, in
 the attribute per_point, by the trapezoidal rule), for comparison.</p>
+<p>Along a model parameter, the attribute cdf gives Gelman and Meng's (1998,
+(16)-(17)) estimate of the cdf of s read as having density z(s): the
+posterior cdf of s under a uniform prior on the interval of its values (the
+trapezoidal rule on exp(log z) at the path's values). path_sampling's
+results along a parameter carry it too.</p>
 <p>The path can also run along a model parameter that the factors read, with
 sequence = parameter(s, <a href="https://rdrr.io/r/base/dots.html" class="external-link">...</a>, factors = <a href="https://rdrr.io/r/base/dots.html" class="external-link">...</a>) in the section (for
 example the noise s of yi ~ norm(mu, s); factors names those that read
@@ -182,7 +187,7 @@ with its standard error.</p></dd>
 
 
 <dt id="arg-sampler">sampler<a class="anchor" aria-label="anchor" href="#arg-sampler"></a></dt>
-<dd><p>(optional) With bridge = "path": "mcmc" (one MCMC run per power of grid, the default) or "smc" (one annealing SMC run).</p></dd>
+<dd><p>(optional) With bridge = "path": "mcmc" (one MCMC run per power of grid, the default), "smc" (one annealing SMC run) or "tempering" (one simulated tempering chain, as path_sampling(method = "tempering"), its draws grouped by the point visited; each point needs 20 visits; its Rao-Blackwellised estimate in the attribute rao_blackwellised, which is to be preferred: the bridges' standard error understates their error, the draws at a point not being contiguous).</p></dd>
 
 
 <dt id="arg-grid">grid<a class="anchor" aria-label="anchor" href="#arg-grid"></a></dt>

@@ -41,7 +41,8 @@ unbiased_MCMC(
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  tau_one = FALSE
 )
 ```
 
@@ -181,6 +182,18 @@ unbiased_MCMC(
 
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run.
+
+- tau_one:
+
+  (optional) If TRUE (default FALSE), for a single independent_mh or
+  pimh move with lag 1: both chains start at independent draws from the
+  move's proposal (for pimh, a run of the filter and a path drawn from
+  it), and X's first step proposes Y_0, so that the chains can meet at
+  the first step (Deligiannidis, Jacob, Khribch and Wang 2024, Algorithm
+  4); with a good proposal most pairs then cost one step of each chain.
+  The variables the move draws are drawn from its proposal at the start
+  whatever initial_values says; initial_values give the others, which
+  should be the same in every chain.
 
 ## Value
 

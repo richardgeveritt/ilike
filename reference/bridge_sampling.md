@@ -106,6 +106,12 @@ bridge_sampling(
   of log q along the path, in the attribute per_point, by the
   trapezoidal rule), for comparison.
 
+  Along a model parameter, the attribute cdf gives Gelman and Meng's
+  (1998, (16)-(17)) estimate of the cdf of s read as having density
+  z(s): the posterior cdf of s under a uniform prior on the interval of
+  its values (the trapezoidal rule on exp(log z) at the path's values).
+  path_sampling's results along a parameter carry it too.
+
   The path can also run along a model parameter that the factors read,
   with sequence = parameter(s, [...](https://rdrr.io/r/base/dots.html),
   factors = [...](https://rdrr.io/r/base/dots.html)) in the section (for
@@ -137,7 +143,12 @@ bridge_sampling(
 - sampler:
 
   (optional) With bridge = "path": "mcmc" (one MCMC run per power of
-  grid, the default) or "smc" (one annealing SMC run).
+  grid, the default), "smc" (one annealing SMC run) or "tempering" (one
+  simulated tempering chain, as path_sampling(method = "tempering"), its
+  draws grouped by the point visited; each point needs 20 visits; its
+  Rao-Blackwellised estimate in the attribute rao_blackwellised, which
+  is to be preferred: the bridges' standard error understates their
+  error, the draws at a point not being contiguous).
 
 - grid:
 

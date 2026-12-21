@@ -13,7 +13,7 @@ log p(y | theta) under the tempered posterior. Three ways to estimate it:"></hea
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.231.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.234.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -63,6 +63,7 @@ log p(y | theta) under the tempered posterior. Three ways to estimate it:</p>
 <span>  level <span class="op">=</span> <span class="fl">0.95</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  pilot <span class="op">=</span> <span class="fl">0.2</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -76,7 +77,7 @@ log p(y | theta) under the tempered posterior. Three ways to estimate it:</p>
 
 
 <dt id="arg-method">method<a class="anchor" aria-label="anchor" href="#arg-method"></a></dt>
-<dd><p>(optional) "unbiased" (the default), "mcmc" or "smc".</p></dd>
+<dd><p>(optional) "unbiased" (the default), "mcmc", "smc" or "tempering".</p></dd>
 
 
 <dt id="arg-pairs">pairs<a class="anchor" aria-label="anchor" href="#arg-pairs"></a></dt>
@@ -113,6 +114,10 @@ log p(y | theta) under the tempered posterior. Three ways to estimate it:</p>
 
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
 <dd><p>(optional) The name of the algorithm section.</p></dd>
+
+
+<dt id="arg-pilot">pilot<a class="anchor" aria-label="anchor" href="#arg-pilot"></a></dt>
+<dd><p>(optional) With method = "tempering": the share of the section's iterations for the pilot that sets the pseudo-prior (default 0.2).</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
@@ -169,6 +174,24 @@ unbiased for log z(s_K) - log z(s_1); per_pair gives each pair's Value, H
 and Density. Its variance depends on the estimator's settings: a burn_in
 and lag long enough for the chains to meet (a few times the meeting time)
 keeps each pair's H from having heavy tails.</p>
+<p>method = "tempering": simulated tempering, one MCMC chain over theta and
+the point of the path (the powers of grid, default (0, 1/20, ..., 1)^5, or
+the values of a model parameter s, default the sequence's). The chain is the
+section's moves on theta, at the current point, and a random walk between
+neighbouring points, with a pseudo-prior c on the points (log z at each,
+from bridges on a pilot of a share pilot of the section's iterations) so
+that the chain visits them evenly. The estimate of log z at each point over
+log z at the first is Rao-Blackwellised: c_k - c_1 + log mean p(k | theta) -
+log mean p(1 | theta) over the stored states, p(k | theta) proportional to
+q_k(theta) exp(-c_k); its standard error from batch means. The attributes
+curve, visits (each point's visits), pseudo_prior and bridges_estimate
+(bridges between neighbouring points from the draws at each, when each
+point is visited 20 times or more) go with it. One run replaces the K runs
+of method = "mcmc", but the chain must cross the whole path: check visits.
+With rounds = R (an argument in ...), R - 1 short runs (pilot of the
+section's iterations each) first refine the pseudo-prior, each one's
+Rao-Blackwellised curve becoming the next one's c; every run has c fixed,
+so each is a plain MCMC chain.</p>
 <p>With powers = "uniform", q is uniform on 0, 1. With powers = "tuned", a
 pilot runs pilot_pairs pairs at each power of grid, and q is proportional to
 the square root of the mean square of the pairs' estimates at each power
