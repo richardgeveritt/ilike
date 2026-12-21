@@ -134,7 +134,7 @@ test_that("hmc with extra chances: chances = 0 is hmc, and extra chances accept 
   # (about 0.46 and 0.85: one leapfrog step's energy error oscillates along the continuation)
   expect_gt(moved(extra), moved(plain) + 0.2)
   expect_error(xc_run("metropolis_hastings(hmc(theta, step = 0.7, steps = 1, chances = 3), adapt = scale())", "xc_refused", 5),
-               "decides acceptance itself")
+               "decide acceptance themselves")
 })
 
 test_that("hmc with extra chances has the exact posterior", {
@@ -144,4 +144,30 @@ test_that("hmc with extra chances has the exact posterior", {
   s = sqrt(1/5)
   expect_lt(max(abs(colMeans(x) - m)/s), 0.1)
   expect_lt(max(abs(apply(x, 2, sd)/s - 1)), 0.1)
+})
+
+# hmc(…, sampling = multinomial) (dev/algorithms/unbiased-mcmc.md UM-25; Betancourt 2017; Xu et al. 2021): L steps
+# split at random between forward and backward, and a point of the trajectory chosen by its joint density
+test_that("multinomial hmc always moves to a point of its trajectory, and is refused with chances or acceptance adaptation", {
+  x = xc_run("metropolis_hastings(hmc(theta, step = 0.3, steps = 5, sampling = multinomial))", "xm_short", 300)
+  # (the start is one of the six points: the chain stays only when it is chosen)
+  expect_gt(mean(rowSums(abs(diff(x))) > 0), 0.5)
+  expect_error(xc_run("metropolis_hastings(hmc(theta, step = 0.3, steps = 5, sampling = multinomial, chances = 2))", "xm_refused", 5),
+               "chances")
+  expect_error(xc_run("metropolis_hastings(hmc(theta, step = 0.3, steps = 5, sampling = multinomial), adapt = scale())", "xm_refused", 5),
+               "decide acceptance themselves")
+  expect_error(xc_run("metropolis_hastings(hmc(theta, step = 0.3, steps = 5, sampling = other))", "xm_refused", 5), "end or multinomial")
+})
+
+test_that("multinomial hmc has the exact posterior, with large steps too", {
+  skip_on_cran()
+  m = c(0.8, -0.4, 1.5)*4/5
+  s = sqrt(1/5)
+  for (move in c("metropolis_hastings(hmc(theta, step = 0.2, steps = 8, sampling = multinomial))",
+                 "metropolis_hastings(hmc(theta, step = 0.8, steps = 4, sampling = multinomial))"))
+  {
+    x = xc_run(move, "xm_exact", 20000)
+    expect_lt(max(abs(colMeans(x) - m)/s), 0.1, label = move)
+    expect_lt(max(abs(apply(x, 2, sd)/s - 1)), 0.1, label = move)
+  }
 })

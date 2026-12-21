@@ -1254,9 +1254,7 @@ test_that("fit searches by L-BFGS without second derivatives; the best point of 
   r = ilike::compile(f)
   m = suppressMessages(ilike::maximise(r, algorithm = "smc", seed = 3))
   expect_gte(m$best_objective, m$objective)
-  bare = r
-  bare$algorithms$smc$settings = NULL
-  expect_equal(ilike::evaluate_log(bare, parameters = m$best[[1]], index = m$factors, algorithm = "smc"), m$best_objective, tolerance = 1e-8)
+  expect_equal(ilike::evaluate_log(r, parameters = m$best[[1]], index = m$factors, algorithm = "smc"), m$best_objective, tolerance = 1e-8)
 })
 
 # (B2 stage 1) integrate [beta, x] with laplace(): a list of variables integrated together, z = (beta, x), with the cross

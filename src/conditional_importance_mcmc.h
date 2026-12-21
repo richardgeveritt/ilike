@@ -6,6 +6,7 @@ using namespace Rcpp;
 
 #include "metropolis_hastings_mcmc.h"
 #include "latent_candidates.h"
+#include "coupled_draws.h"
 
 namespace ilike
 {
@@ -74,7 +75,28 @@ public:
   // (iterated conditional importance sampling is reversible: Andrieu, Lee & Vihola 2018)
   bool reversible_parts(std::string &why) const { return true; }
 
+  // (unbiased MCMC, unbiased-mcmc.md UM-15) the coupled step: the candidates
+  // drawn with common random numbers, and the chosen index (one per element
+  // with by = element) coupled maximally, X's run recording and Y's following
+  // (the coupled conditional particle filter of Jacob, Lindsten & Schon with
+  // one step). When the chains' other variables are equal their candidates
+  // are, so choosing the same new one makes them meet. (UM-16) Estimated
+  // factors reading u: each candidate's estimate from the same sources in
+  // both chains.
+  bool can_couple(std::string &why) const;
+  bool can_meet() const { return true; }
+  void check_coupled_start(const Particle &x) const;
+  void coupled_move_in_place(RandomNumberGenerator &rng,
+                             Particle &x,
+                             Particle &y,
+                             Particle &scratch_x,
+                             Particle &scratch_y) const;
+
 protected:
+
+  // the move; with coupled, each index drawn is recorded (X) or replaced by
+  // the maximal coupling's second half (Y)
+  Particle move_coupled(RandomNumberGenerator &rng, const Particle &particle, CoupledCategoricalDraws* coupled) const;
 
   LatentCandidates candidates;
   bool by_element = false;

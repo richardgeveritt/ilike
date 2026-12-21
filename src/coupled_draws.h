@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "distributions.h"
+#include "transport_plan.h"
 
 namespace ilike
 {
@@ -68,11 +69,16 @@ inline arma::colvec probabilities_of_log_weights(const arma::colvec &log_weights
 struct CoupledCategoricalDraws
 {
   bool following = false;
+  // (UM-26) couple_one_transport's draws by the W2 coupling rather than the
+  // maximal one (set by the coupled step from the move's coupling)
+  bool transport = false;
   RandomNumberGenerator generator;
   struct Record
   {
     arma::colvec probabilities;
     std::vector<size_t> chosen;
+    // (UM-26) the points of X's draw (one column each), for the W2 coupling
+    arma::mat points;
   };
   std::map<std::string, Record> records;
   // the indices from position first on are the draw's
@@ -93,6 +99,113 @@ struct CoupledCategoricalDraws
     for (size_t k = first; k < indices.size(); ++k)
       indices[k] = coupling.follow(this->generator, found->second.chosen[k - first]);
   }
+  // (UM-20) the order of a resampling's ancestors for schemes that draw them
+  // jointly (stratified, systematic, residual). indices[first..] hold the
+  // chain's ancestors, sorted; they are given to the positions in a uniformly
+  // random order, which each chain's run uses in place of the scheme's own
+  // (the theory takes the positions after the reference to be in a uniformly
+  // random order, so this is the scheme's conditional law with that order).
+  // X's sorted list is recorded; Y first pairs its ancestors with X's (equal
+  // values together, the rest in increasing order), then both use the same
+  // random order from `order`, so positions whose ancestors are equal in the
+  // two chains get the same ancestor. Y's order is still uniform: a fixed
+  // pairing followed by a uniform permutation drawn independently of it.
+  void arrange(const std::string &key, std::vector<size_t> &indices, size_t first, RandomNumberGenerator &order)
+  {
+    first = std::min(first, indices.size());
+    std::sort(indices.begin() + first, indices.end());
+    const std::vector<size_t> sorted(indices.begin() + first, indices.end());
+    const size_t n = sorted.size();
+    std::vector<size_t> placed = sorted;
+    if (!this->following)
+    {
+      Record &record = this->records[key];
+      record.probabilities.reset();
+      record.chosen = sorted;
+    }
+    else
+    {
+      auto found = this->records.find(key);
+      if ((found != this->records.end()) && (found->second.chosen.size() == n))
+      {
+        const std::vector<size_t> &x = found->second.chosen;
+        std::vector<size_t> open_positions, open_values;
+        size_t i = 0, j = 0;
+        while ((i < n) && (j < n))
+        {
+          if (x[i] == sorted[j])
+          {
+            placed[i] = sorted[j];
+            ++i;
+            ++j;
+          }
+          else if (x[i] < sorted[j])
+            open_positions.push_back(i++);
+          else
+            open_values.push_back(sorted[j++]);
+        }
+        while (i < n)
+          open_positions.push_back(i++);
+        while (j < n)
+          open_values.push_back(sorted[j++]);
+        for (size_t k = 0; k < open_positions.size(); ++k)
+          placed[open_positions[k]] = open_values[k];
+      }
+    }
+    // a uniformly random order, the same in both chains
+    std::vector<size_t> permutation(n);
+    for (size_t k = 0; k < n; ++k)
+      permutation[k] = k;
+    for (size_t k = n; k > 1; --k)
+      std::swap(permutation[k - 1], permutation[std::min(size_t(runif(order)*double(k)), k - 1)]);
+    for (size_t k = 0; k < n; ++k)
+      indices[first + k] = placed[permutation[k]];
+  }
+  // (UM-26; Xu, Fjelde, Sutton & Ge 2021, section 3.2) a draw of one of
+  // several points (a column each): coupled maximally, or, with transport,
+  // by the W2 coupling, the optimal transport plan P between X's
+  // probabilities and Y's for the cost |x_i - y_j|^2, Y's index drawn from
+  // P's row of X's index (so Y's index has Y's law: P's columns sum to it)
+  size_t couple_one_transport(const std::string &key, const arma::colvec &probabilities, const arma::mat &points, size_t index)
+  {
+    if (!this->transport)
+      return this->couple_one(key, probabilities, index);
+    if (!this->following)
+    {
+      Record &record = this->records[key];
+      record.probabilities = probabilities;
+      record.chosen.assign(1, index);
+      record.points = points;
+      return index;
+    }
+    auto found = this->records.find(key);
+    if ((found == this->records.end()) || (found->second.chosen.size() != 1) ||
+        (found->second.points.n_rows != points.n_rows) || (found->second.points.n_cols != found->second.probabilities.n_elem) ||
+        (points.n_cols != probabilities.n_elem))
+      return index;
+    const Record &x = found->second;
+    arma::mat D(x.points.n_cols, points.n_cols);
+    for (arma::uword i = 0; i < x.points.n_cols; ++i)
+      for (arma::uword j = 0; j < points.n_cols; ++j)
+        D(i, j) = arma::accu(arma::square(x.points.col(i) - points.col(j)));
+    const arma::mat plan = transport_plan(x.probabilities, probabilities, D);
+    const size_t i = x.chosen[0];
+    const double row = (i < plan.n_rows) ? arma::accu(plan.row(i)) : 0.0;
+    if (!(row > 0.0))
+      return index;
+    const double u = runif(this->generator)*row;
+    double total = 0.0;
+    for (arma::uword j = 0; j < plan.n_cols; ++j)
+    {
+      total += plan(i, j);
+      if ((u < total) && (plan(i, j) > 0.0))
+        return j;
+    }
+    for (arma::uword j = plan.n_cols; j > 0; --j)
+      if (plan(i, j - 1) > 0.0)
+        return j - 1;
+    return index;
+  }
   size_t couple_one(const std::string &key, const arma::colvec &probabilities, size_t index)
   {
     std::vector<size_t> indices(1, index);
@@ -100,6 +213,12 @@ struct CoupledCategoricalDraws
     return indices[0];
   }
 };
+
+// (UM-25) the record of the coupled step a kernel is making a proposal for
+// (NULL outside one): set by ProposalKernel::build_coupled around the
+// kernel's move_into, for kernels that couple a choice of their own
+// (couples_by_choice); per thread, so parallel pairs do not share it
+CoupledCategoricalDraws*& coupled_proposal_choice();
 
 }
 

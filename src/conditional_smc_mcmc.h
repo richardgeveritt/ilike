@@ -180,8 +180,11 @@ protected:
   bool resampling_scheme_given = false;
   // (made at the first move from the factor's filter; a run changes it)
   mutable std::unique_ptr<ParticleFilter> filter;
-  // (UM-8.6) during a coupled step: its draws (not owned; NULL otherwise)
+  // (UM-8.6) during a coupled step: its draws (not owned; NULL otherwise);
+  // (UM-17) on a kept run, the reference's draw from the current run has a
+  // record of its own (its keys are those of the new path's draw)
   mutable CoupledCategoricalDraws* coupled_draws = NULL;
+  mutable CoupledCategoricalDraws* coupled_reference_draws = NULL;
   // (CS2b-4)
   bool on_model_variable = false;
   LatentCandidates candidates;

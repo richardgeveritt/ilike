@@ -788,7 +788,8 @@ double SMCOutput::calculate_latest_log_normalising_constant_ratio()
     {
       // (P7) use = adaptation: a smoothed copy for the adaptors only
       generation.adaptation_log_weights = generation.unnormalised_log_weights;
-      generation.raw_pareto_k = pareto_smooth_log_weights(generation.adaptation_log_weights);
+      generation.raw_pareto_k = pareto_smooth_log_weights_above(generation.adaptation_log_weights,
+                                                                this->estimator->get_pareto_smoothing_above());
       smooth = false;
     }
     else if (when != 0)
@@ -800,7 +801,8 @@ double SMCOutput::calculate_latest_log_normalising_constant_ratio()
       smooth = ((when == 1) == resample);
     }
     if (smooth)
-      generation.raw_pareto_k = pareto_smooth_log_weights(generation.unnormalised_log_weights);
+      generation.raw_pareto_k = pareto_smooth_log_weights_above(generation.unnormalised_log_weights,
+                                                                this->estimator->get_pareto_smoothing_above());
   }
   return this->all_particles.back().calculate_log_normalising_constant();
 }
@@ -1570,6 +1572,13 @@ void SMCOutput::write_to_file(const std::string &dir_name,
                    this->all_particles[deque_index].normalised_log_weights);
       h5_write_vec(iter_grp, "unnormalised_log_weights",
                    this->all_particles[deque_index].unnormalised_log_weights);
+      // (generalised-bayes.md GB-16b) the weights before this generation's
+      // reweighting: those of its points at the previous target, where a moved
+      // generation's factor records are (continue_SMC without stored simulations)
+      if (this->all_particles[deque_index].previous_normalised_log_weights.n_elem ==
+          this->all_particles[deque_index].normalised_log_weights.n_elem)
+        h5_write_vec(iter_grp, "previous_normalised_log_weights",
+                     this->all_particles[deque_index].previous_normalised_log_weights);
       // (TW5) with a look-ahead, the generation approximates the filtering
       // distribution times H_t: its filtering weights are W_t / H_t
       {

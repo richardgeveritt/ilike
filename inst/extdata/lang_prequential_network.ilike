@@ -1,0 +1,59 @@
+// A prequential scoring-rule posterior for a neural network that forecasts the
+// transitions of a Markov decision process, as in generalised Bayesian deep
+// reinforcement learning. The state moves nonlinearly with the action a[t]
+// (either -1 or 1); the model forecasts the next state as the current state
+// plus the output of a network with one hidden layer of six tanh units, whose
+// inputs are the state and the action, plus noise with standard deviation 0.3.
+// The network's 25 weights and biases are w, each with a standard normal prior.
+// The data are three episodes of twenty steps, stacked: rows = scored lists the
+// rows scored, every row but each episode's first.
+//
+// The forecast is written as a generator (forecast = network, noise =
+// normal(1)): the forecast is a smooth function of the weights and one normal
+// per row, so gradient = autodiff(reverse) gives the gradient of the energy
+// score with respect to all 25 weights in one reverse sweep per forecast. SMC
+// over the data takes in the rows scored in order, with twenty unadjusted
+// Langevin moves per step whose friction adapts to the gradient's noise (each
+// gradient comes from new forecasts), their step scale set from the particles.
+// Zeroth-order gradients (gradient = zeroth_order(..., factors = all) in the
+// move) also work, but on this model each costs about as much as the exact one
+// and is far noisier.
+data {
+  s = [0.000, -0.484, -1.837, -1.831, -0.947, -0.514, -0.439, -1.328, -1.947, -1.660,
+       -2.066, -1.785, -0.412, -0.649, -0.802, -0.623, -0.461, -0.055, -0.667, -1.659,
+       0.000, 0.705, 1.859, 1.659, 0.867, 1.538, 1.586, 1.519, 1.783, 0.618,
+       0.828, 1.977, 0.910, 0.549, 1.711, 1.634, 0.882, 0.474, 1.320, 0.690,
+       0.000, -0.667, -1.653, -1.405, -0.311, -1.080, -1.045, -1.115, -1.903, -0.631,
+       -0.240, -0.753, -0.565, -1.765, -1.704, -0.901, -2.077, -1.920, -1.040, -1.750]
+  a = [1, -1, -1, 1, 1, 1, -1, -1, -1, -1, -1, 1, 1, 1, 1, 1, 1, -1, -1, 1,
+       1, 1, 1, -1, 1, 1, 1, 1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, 1,
+       -1, -1, -1, 1, -1, 1, -1, -1, 1, 1, -1, 1, -1, -1, 1, -1, -1, 1, -1, -1]
+  scored = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+            22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+            42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
+}
+model {
+  for (j in 1:25) w[j] ~ norm(0, 1)
+  factor f = sbi(energy_score(50), forecast = cpp::network, noise = normal(1), gradient = autodiff(reverse), data = s, rows = scored)
+}
+algorithm smc {
+  move m = unadjusted(adaptive_langevin(w, step = 0.1), smc_adapt = gaussian())
+  termination = iterations(20)
+  sequence = data(fraction, [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], factors = [f], order = given)
+  target = cess(0.9)
+  particles = 100
+}
+cpp {
+// the forecast of the state in row t (rows numbered from 1) from the state and
+// action in the row before it, given one standard normal u: w[1:6] and w[7:12]
+// weigh the state and the action into the six hidden units, w[13:18] are their
+// biases, w[19:24] weigh their outputs and w[25] is the output's bias
+template <class T> std::vector<T> network(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data, int t)
+{
+  double s = data["s"](t - 2), a = data["a"](t - 2);
+  T change = parameters["w"][24];
+  for (int k = 0; k < 6; ++k)
+    change += parameters["w"][18 + k] * tanh(parameters["w"][k] * s + parameters["w"][6 + k] * a + parameters["w"][12 + k]);
+  return std::vector<T>{s + change + 0.3 * u(0)};
+}
+}

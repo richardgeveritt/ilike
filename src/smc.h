@@ -79,6 +79,10 @@ public:
   // (RL2, continue_SMC) the stored run's prequential term losses of factor f
   // (from 0), one row per given particle, put back before the first evaluation
   void set_initial_terms(size_t factor, const arma::mat &terms) { this->initial_terms[factor] = terms; }
+  // (generalised-bayes.md GB4-R) and each particle's draw seed of a forecast's
+  // rows (two columns: its high and low 32 bits; NaN when not kept)
+  void set_initial_row_seeds(size_t factor, const arma::mat &seeds) { this->initial_row_seeds[factor] = seeds; }
+  void set_initial_row_gradients(size_t factor, const arma::mat &gradients) { this->initial_row_gradients[factor] = gradients; }
   // (smc2.md CF, continue_SMC) a filter factor f (from 0) that follows the data
   // sequence, at the stored run's end: each given particle's filter, restored
   // before the first evaluation. For a particle filter: points (one column
@@ -108,6 +112,13 @@ public:
     arma::mat noise;
     size_t rows = 0;
     std::vector<arma::uword> variable_sizes; // (the variables' sizes in a simulation, when the file gives them)
+    // (generalised-bayes.md GB-19 S3b4) a scoring rule with covariates: the
+    // stored simulations are of the old rows only, so the particles draw new
+    // ones of all the rows and are weighted by the exchange of the two
+    bool exchange = false;
+    // (GB-16b) or, from a factor that kept no simulations, each particle's
+    // stored estimate at the start target, the exchange's reference
+    arma::colvec reference;
   };
   void set_initial_simulations(size_t factor, const StoredSimulations &stored) { this->initial_simulations[factor] = stored; }
   // (GB-16) the factors are told when the final generation is written
@@ -213,6 +224,10 @@ public:
     this->pareto_smoothing_when = when_in;
   }
   bool is_pareto_smoothing() const { return this->pareto_smoothing; }
+  // (smoothing = pareto(above = a)) smooth a generation only when its raw
+  // k-hat is at least a (-inf: always)
+  void set_pareto_smoothing_above(double above_in) { this->pareto_smoothing_above = above_in; }
+  double get_pareto_smoothing_above() const { return this->pareto_smoothing_above; }
   int get_pareto_smoothing_when() const { return this->pareto_smoothing_when; }
   // whether resample() would resample this generation by the run's rule
   bool wants_resampling(const Particles &generation) const;
@@ -577,6 +592,7 @@ protected:
   bool resampling_scheme_given = false;
   bool pareto_smoothing = false;
   int pareto_smoothing_when = 0;
+  double pareto_smoothing_above = -arma::datum::inf;
   ResamplingScheme conditional_scheme() const;
 
   void make_copy(const SMC &another);
@@ -609,6 +625,8 @@ protected:
   bool initial_particles_once = false;      // (U4: set_initial_particles, for the next run only)
   bool initial_from_first_target = false;
   std::map<size_t, arma::mat> initial_terms; // (RL2)
+  std::map<size_t, arma::mat> initial_row_seeds; // (GB4-R)
+  std::map<size_t, arma::mat> initial_row_gradients; // (GB4-R)
   std::map<size_t, StoredFilters> initial_filters; // (smc2.md CF)
   std::map<size_t, StoredSimulations> initial_simulations; // (GB-16)
   std::map<size_t, double> restored_shifts; // (GB-16) per restored factor: its values' common shift from the stored ones

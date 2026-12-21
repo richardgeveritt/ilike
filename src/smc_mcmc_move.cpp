@@ -1,3 +1,4 @@
+#include "coupled_draws.h"
 #include "nan_weights.h"
 #include "reproject_transformation.h"
 #include "model_jump_transformation.h"
@@ -929,7 +930,10 @@ arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, c
   if (last.normalised_log_weights.n_elem != this->number_of_particles)
     Rcpp::stop("A conditional run's last generation has " + std::to_string(last.normalised_log_weights.n_elem) + " weights, not " +
                std::to_string(this->number_of_particles) + ".");
-  const size_t k = LatentCandidates::draw_from(*this->rng, arma::rowvec(last.normalised_log_weights.t()));
+  size_t k = LatentCandidates::draw_from(*this->rng, arma::rowvec(last.normalised_log_weights.t()));
+  // (unbiased MCMC, UM-17) in a coupled step, the final draw coupled maximally
+  if (this->coupled_draws != NULL)
+    k = this->coupled_draws->couple_one("final", probabilities_of_log_weights(last.normalised_log_weights), k);
   // (CS2b-3: a generation made by waste-free chains may be kept flat)
   const Parameters point = this->point_of(last, k);
   if (chosen != NULL)
@@ -2220,7 +2224,43 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
       Rcpp::stop("A conditional run with waste-free chains: the reference chain does not fit the chains of the run.");
     const size_t r = this->reference_rows[generation - 1];
     plan.ancestors[0] = r;
-    if (!this->is_resampling_scheme_given() || (this->get_resampling_scheme() == ResamplingScheme::multinomial))
+    const bool multinomial = !this->is_resampling_scheme_given() || (this->get_resampling_scheme() == ResamplingScheme::multinomial);
+    if ((this->coupled_draws != NULL) && !multinomial)
+    {
+      // (unbiased MCMC, UM-21) a coupled run with a scheme that draws its
+      // ancestors jointly: as below (the rows in a uniformly random order
+      // for stratified, then the scheme conditional on chain 0 keeping row
+      // r), with the order and the scheme's uniforms from fresh streams
+      // seeded from the run's generator, which is then used by the same
+      // amount whatever the weights; the other chains' ancestors put in a
+      // uniformly random order, recorded (chain X) or paired with X's (chain
+      // Y), as conditional_resample does (UM-20)
+      RandomNumberGenerator rows, common, extra, order;
+      rows.seed(size_t((*this->rng)()));
+      common.seed(size_t((*this->rng)()));
+      extra.seed(size_t((*this->rng)()));
+      order.seed(size_t((*this->rng)()));
+      std::vector<size_t> row_order(N);
+      for (size_t i = 0; i < N; ++i)
+        row_order[i] = i;
+      if (this->get_resampling_scheme() == ResamplingScheme::stratified)
+        for (size_t i = N; i > 1; --i)
+          std::swap(row_order[i - 1], row_order[std::min(size_t(runif(rows)*double(i)), i - 1)]);
+      arma::colvec shuffled(N);
+      size_t r_at = 0;
+      for (size_t i = 0; i < N; ++i)
+      {
+        shuffled[i] = weights[row_order[i]];
+        if (row_order[i] == r)
+          r_at = i;
+      }
+      std::vector<size_t> drawn;
+      coupled_conditional_resample_ancestors_at(this->get_resampling_scheme(), shuffled/arma::accu(shuffled), r_at, common, extra, drawn, M);
+      for (size_t m = 0; m < M; ++m)
+        plan.ancestors[m] = row_order[drawn[m]];
+      this->coupled_draws->arrange("waste-free " + std::to_string(generation), plan.ancestors, 1, order);
+    }
+    else if (multinomial)
     {
       // the other chains multinomially (each independently, from its own
       // stored uniform)
@@ -2232,6 +2272,10 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
           a = a + 1;
         plan.ancestors[m] = a;
       }
+      // (unbiased MCMC, UM-21) a coupled run: these independent draws
+      // recorded (chain X) or coupled maximally with X's (chain Y)
+      if (this->coupled_draws != NULL)
+        this->coupled_draws->couple("waste-free " + std::to_string(generation), weights/arma::accu(weights), plan.ancestors, 1);
     }
     else
     {
@@ -2950,8 +2994,13 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     
     // (dev/plan.md 3.21 (c5)) the chains' iterations need not be stored when
     // the output is not written: only their final states are used (MCMC runs
-    // and waste-free SMC use them all)
-    this->mcmc->set_store_iterations(this->chains_only || (this->waste_free_chains > 0) || this->outputs_written);
+    // and waste-free SMC use them all). (UM-18, a fault found on the way) A
+    // kept run (integrate u with smc(…, keep = true)) is read again by
+    // conditional_smc and sample_path, so its points are stored whether or not
+    // the output is written: before, with write_factor_output = FALSE (the
+    // default of unbiased_MCMC) its stored generations had no points.
+    this->mcmc->set_store_iterations(this->chains_only || (this->waste_free_chains > 0) || this->outputs_written ||
+                                     (this->lag == SMC::all_generations));
     this->mcmc->set_store_final_only(this->final_states_only()); // (WP)
     // (dev/plan.md 3.21 (c3)) adaptive_iterations: a pilot pass of one
     // iteration first
@@ -3272,7 +3321,7 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     this->update_annealed_surrogates(*current_particles); // (DA2)
     this->choose_screen_tolerance(*current_particles); // (DA4)
     Particles* next_particles = current_state->add_particles(current_particles);
-    this->mcmc->set_store_iterations(this->chains_only || this->outputs_written); // (c5: stored only when written)
+    this->mcmc->set_store_iterations(this->chains_only || this->outputs_written || (this->lag == SMC::all_generations)); // (c5: stored only when written; UM-18: or kept)
     this->mcmc->set_store_final_only(this->final_states_only()); // (WP)
     this->start_adaptive_moves(); // (dev/plan.md 3.21 (c3))
     // (CS2b-3; dev/efficiency.md W3) waste-free chains in the runs of this
@@ -4070,7 +4119,7 @@ namespace ilike
 
 // (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.1)
 
-void SMCMCMCMove::set_coupled_pairs(size_t length, size_t lag)
+void SMCMCMCMove::set_coupled_pairs(size_t length, size_t lag, const std::vector<std::string> &unmoved, size_t cap)
 {
   if ((this->number_of_particles % 2) != 0)
     Rcpp::stop("unbiased MCMC: the chains come in pairs (an even number of chains).");
@@ -4101,6 +4150,17 @@ void SMCMCMCMove::set_coupled_pairs(size_t length, size_t lag)
   this->coupled_pairs.reset(new CoupledPairs());
   this->coupled_pairs->length = length;
   this->coupled_pairs->lag = lag;
+  this->coupled_pairs->unmoved = unmoved;
+  if ((cap > 0) && ((cap < length) || (cap <= lag)))
+    Rcpp::stop("unbiased MCMC: the cap is at least the length and more than the lag.");
+  this->coupled_pairs->cap = cap;
+}
+
+const std::vector<bool>& SMCMCMCMove::get_pairs_met() const
+{
+  if (!this->coupled_pairs)
+    Rcpp::stop("SMCMCMCMove::get_pairs_met: not a run of coupled pairs.");
+  return this->coupled_pairs->met;
 }
 
 const std::vector<size_t>& SMCMCMCMove::get_meeting_times() const
@@ -4130,6 +4190,28 @@ void SMCMCMCMove::move_coupled_pairs(Particles* next_particles,
   meeting_times.assign(P, 0);
   const size_t length = this->coupled_pairs->length;
   const size_t lag = this->coupled_pairs->lag;
+  const size_t cap = this->coupled_pairs->cap;
+  // (one char per pair, written by the pair's own thread; std::vector<bool>
+  // packs bits, which threads must not write side by side)
+  std::vector<char> met(P, 1);
+
+  // (UM-10) a variable that no move changes keeps each chain's starting value,
+  // so a pair whose chains start apart in it could never meet: refused here,
+  // before any pair runs (and outside the parallel loop)
+  for (const std::string &v : this->coupled_pairs->unmoved)
+    for (size_t p = 0; p < P; ++p)
+    {
+      const Particle &x = (*current_particles)[current_particles->ancestor_variables[2*p]]->back();
+      const Particle &y = (*current_particles)[current_particles->ancestor_variables[2*p + 1]]->back();
+      const arma::mat* a = x.parameters.find_vector(v);
+      const arma::mat* b = y.parameters.find_vector(v);
+      if ((a == NULL) || (b == NULL))
+        continue;
+      if ((a->n_rows == b->n_rows) && (a->n_cols == b->n_cols) && arma::approx_equal(*a, *b, "absdiff", 0.0))
+        continue;
+      Rcpp::stop("unbiased MCMC: no move changes " + v + ", and the two chains of a pair start with different values of it, so "
+                 "they could never meet. Add a move on " + v + ", or start every chain at the same value of it (initial_values).");
+    }
 
   RandomNumberGenerator first_stream(*worker->get_rng());
   first_stream.seed(worker->get_seed());
@@ -4157,8 +4239,10 @@ void SMCMCMCMove::move_coupled_pairs(Particles* next_particles,
                          }
                          MoveOutput* x_output = NULL;
                          MoveOutput* y_output = NULL;
+                         bool pair_met = true;
                          meeting_times[p] = this->mcmc->run_coupled_pair(local_rng, std::move(x), std::move(y), length, lag,
-                                                                         &x_output, &y_output);
+                                                                         cap, pair_met, &x_output, &y_output);
+                         met[p] = pair_met ? 1 : 0;
                          x_output->back().target_evaluated = x_output->back().get_cached_likelihoods(this->index.get());
                          y_output->back().target_evaluated = y_output->back().get_cached_likelihoods(this->index.get());
                          x_output->back().previous_self = &ancestor_x;
@@ -4173,6 +4257,7 @@ void SMCMCMCMove::move_coupled_pairs(Particles* next_particles,
                      if (this->progress_counts_iterations)
                        ProgressReporter::instance().update(double(std::min(P, chunks_done*B))*double(length));
                    });
+  this->coupled_pairs->met.assign(met.begin(), met.end());
 
   // as SMCWorker::move
   worker->set_seed(worker->get_seed() + N);

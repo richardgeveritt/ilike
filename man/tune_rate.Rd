@@ -66,7 +66,9 @@ row depends on into the row (lagged values as data, e.g. \code{data = list(y = y
 }
 \value{
 A list: \code{scores}, a data frame with a row per rate (\code{rate}, \code{score}, its standard deviation
-\code{score_sd} over the repeats, and each parameter's posterior mean and standard deviation, \code{mean_theta},
+\code{score_sd} over the repeats, \code{khat}, the Pareto shape of the weights of the first run's particles at that
+rate (each rate's posterior is the run's particles reweighted to it, before that rate's moves; above 0.7 that
+reweighting is unreliable: add rates in between, or more particles), and each parameter's posterior mean and standard deviation, \code{mean_theta},
 \code{sd_theta}, … for the first run); \code{rate}, the rate with the smallest mean score; and \code{posteriors},
 for each rate, the first run's particles (\code{points}, a list of named lists) and their normalised
 \code{log_weights}.

@@ -2,7 +2,8 @@
 // x of the linear-Gaussian model in lang_algorithmic_inner.ilike (x_1 ~ N(0, 1), x_t = a x_(t-1) + N(0, 0.5),
 // y_t ~ N(x_t, 1)) is moved by conditional SMC with backward sampling, and a by a random walk. In each pair the two
 // chains' particle filters use the same random numbers, and their ancestors, final particle and backward draws come
-// from maximal couplings, so the chains meet. Coupling needs multinomial resampling. Run
+// from maximal couplings, so the chains meet. Multinomial resampling couples each ancestor maximally; the other
+// schemes are coupled too, through common random numbers, but their ancestors agree less often. Run
 //   unbiased_MCMC(recipe, results_name = "s")
 //   output = load_unbiased_mcmc_output("s")
 //   unbiased_estimate(output, "a"); unbiased_estimate(output, "x", 3)   # posterior means of a and of x_3

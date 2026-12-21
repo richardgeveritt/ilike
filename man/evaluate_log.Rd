@@ -54,7 +54,7 @@ evaluate_log(
 
 \item{grain_size}{(optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).}
 
-\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to use (needed when the recipe has several). Of its settings, evaluation takes those it has, such as seed, and ignores those of the algorithm itself, such as particles.}
 }
 \value{
 Estimate of the marginal likelihood.

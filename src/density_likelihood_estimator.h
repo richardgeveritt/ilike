@@ -35,10 +35,16 @@ public:
   // value is recomputed from the particle's simulations at each target
   void set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in = false, size_t seed_in = 0);
   bool is_data_tempered() const { return !this->tempering_variable.empty(); }
+  // (generalised-bayes.md GB4-L) a prequential rule whose forecasts are drawn
+  // one row at a time, under SMC over the data: each row's forecasts are
+  // drawn when the row first enters the target
+  bool draws_rows_when_in() const;
   // (generalised-bayes.md GB-19 S2) for the gradient through the simulations
   void set_simulation_functions(GeneratorJacobianPtr generator_jacobian_in, SummaryJacobianPtr summary_jacobian_in,
                                 SimulateModelPtr generator_simulate_in);
-  void set_generator_jacobian_given_data(GeneratorJacobianGivenDataPtr jacobian_in); // (GB-19 S3)
+  void set_generator_vjp(GeneratorVJPPtr vjp_in); // (GB-21)
+  void set_simulation_given_data(std::shared_ptr<const SimulationGivenData> given_in,
+                                 SummaryJacobianPtr summary_jacobian_in); // (GB-19 S3)
   void tempering_point(const Parameters &parameters, size_t terms, long &k, double &r) const;
   // (GB6) debias = block_poisson(blocks = L, mean = m, pilots = R,
   // correlated): an unbiased (possibly negative) estimate of exp(-rate *
@@ -152,6 +158,13 @@ protected:
   size_t point_columns = 0;
   // (RL2) a prequential rule's term losses, one row per particle written
   std::vector<double> pending_terms;
+  std::vector<double> pending_row_seeds; // (GB4-R) two per record
+  // (GB4-R) the parameters whose gradient a forecast's record keeps (those of
+  // the model, for a factor with a gradient), their sizes, and the buffer
+  std::vector<std::string> gradient_record_variables;
+  std::vector<size_t> gradient_record_sizes;
+  size_t gradient_record_size = 0;
+  std::vector<double> pending_row_gradients;
   size_t term_columns = 0;
 public:
   // (generalised-bayes.md GB-16) store_output = TRUE: each output keeps its

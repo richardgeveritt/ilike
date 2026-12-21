@@ -253,6 +253,234 @@ void conditional_resample_ancestors(ResamplingScheme scheme,
 }
 
 
+// (UM-20) tilted_uniform with its two uniforms given: c chooses the part,
+// u places the point in it (the same law)
+static double tilted_uniform_of(double c, double u, double n1)
+{
+  if (n1 <= 1.0)
+    return n1*u;
+  const double k = std::floor(n1), r = n1 - k;
+  if (c < r*(k + 1.0)/n1)
+    return r*u;
+  return r + (1.0 - r)*u;
+}
+
+void coupled_conditional_resample_ancestors(ResamplingScheme scheme,
+                                            const arma::colvec &W,
+                                            RandomNumberGenerator &common,
+                                            RandomNumberGenerator &extra,
+                                            std::vector<size_t> &ancestors,
+                                            size_t draws_in)
+{
+  // (UM-21) M draws from the N weights (M = N unless given)
+  const size_t N = W.n_elem;
+  const size_t M = (draws_in == 0) ? N : draws_in;
+  ancestors.assign(M, 0);
+  if ((N == 0) || (M == 0))
+    return;
+  const arma::colvec cumulative = arma::cumsum(W);
+  const double n1 = double(M)*W[0];
+  std::vector<size_t> all;
+  switch (scheme)
+  {
+    case ResamplingScheme::multinomial:
+    {
+      for (size_t i = 1; i < M; ++i)
+        ancestors[i] = first_at_least(cumulative, runif(common));
+      std::sort(ancestors.begin() + 1, ancestors.end());
+      return;
+    }
+    case ResamplingScheme::systematic:
+    {
+      const double u = runif(common), c = runif(extra);
+      const double U = tilted_uniform_of(c, u, n1);
+      std::vector<double> v(M);
+      for (size_t i = 0; i < M; ++i)
+        v[i] = (U + double(i))/double(M);
+      ancestors_of_sorted_points(cumulative, v, all);
+      break;
+    }
+    case ResamplingScheme::stratified:
+    {
+      // one uniform per stratum from common, in order; the stratum at the
+      // edge of 0's interval tilted, its choice from extra
+      const size_t edge = (n1 <= 1.0) ? 0 : size_t(std::floor(n1));
+      const double c = runif(extra);
+      std::vector<double> v(M);
+      for (size_t i = 0; i < M; ++i)
+      {
+        const double u = runif(common);
+        v[i] = (((i == edge) ? tilted_uniform_of(c, u, n1) : u) + double(i))/double(M);
+      }
+      ancestors_of_sorted_points(cumulative, v, all);
+      break;
+    }
+    case ResamplingScheme::residual:
+    {
+      // (as conditional_resample_ancestors) the reference one of 0's fixed
+      // copies with probability floor(N W^0)/(N W^0), else one of the drawn
+      // ones; the drawn ones from common, in order
+      arma::colvec remainders;
+      residual_parts(W, M, all, remainders);
+      const size_t f0 = size_t(std::count(all.begin(), all.end(), size_t(0)));
+      const bool reference_fixed = (runif(extra)*n1 < double(f0));
+      size_t draws = M - all.size();
+      if (!reference_fixed)
+        draws = (draws > 0) ? draws - 1 : 0;
+      if (draws > 0)
+      {
+        const arma::colvec r_cumulative = arma::cumsum(remainders/arma::accu(remainders));
+        for (size_t i = 0; i < draws; ++i)
+          all.push_back(first_at_least(r_cumulative, runif(common)));
+      }
+      // the reference's copy of 0 (removed below) added when it is a drawn one
+      if (!reference_fixed)
+        all.push_back(0);
+      break;
+    }
+  }
+  // the others: every ancestor but one copy of 0 (the reference's), sorted
+  std::sort(all.begin(), all.end());
+  if (all.empty() || (all[0] != 0))
+  {
+    // (rounding at the edge of 0's interval, of probability zero)
+    if (all.empty())
+      all.push_back(0);
+    else
+      all[0] = 0;
+    std::sort(all.begin(), all.end());
+  }
+  all.resize(M, all.back());
+  for (size_t i = 1; i < M; ++i)
+    ancestors[i] = all[i];
+}
+
+// (UM-21) as conditional_resample_ancestors_at, with the uniforms of the
+// points from common (in a fixed order) and the choices from extra; the law
+// of the multiset is that function's (a uniform that the tilted draw would
+// have replaced by a fresh one is used to place the point instead: it is
+// uniform and used for nothing else)
+void coupled_conditional_resample_ancestors_at(ResamplingScheme scheme,
+                                               const arma::colvec &W,
+                                               size_t reference,
+                                               RandomNumberGenerator &common,
+                                               RandomNumberGenerator &extra,
+                                               std::vector<size_t> &ancestors,
+                                               size_t draws_in)
+{
+  const size_t N = W.n_elem;
+  const size_t M = (draws_in == 0) ? N : draws_in;
+  const size_t r = reference;
+  if ((N == 0) || (M == 0))
+  {
+    ancestors.assign(M, 0);
+    return;
+  }
+  if ((r == 0) || (scheme == ResamplingScheme::multinomial) || (scheme == ResamplingScheme::residual))
+  {
+    // (as conditional_resample_ancestors_at: r and 0 swap labels, which these
+    // schemes do not see; with r = 0 any scheme is the version above)
+    arma::colvec swapped = W;
+    std::swap(swapped[0], swapped[r]);
+    std::vector<size_t> drawn;
+    coupled_conditional_resample_ancestors(scheme, swapped, common, extra, drawn, M);
+    ancestors.resize(M);
+    for (size_t m = 0; m < M; ++m)
+      ancestors[m] = (drawn[m] == 0) ? r : ((drawn[m] == r) ? 0 : drawn[m]);
+    std::sort(ancestors.begin() + 1, ancestors.end());
+    return;
+  }
+  const arma::colvec cumulative = arma::cumsum(W);
+  const double L = double(M)*cumulative[r - 1];
+  const double R = double(M)*cumulative[r];
+  std::vector<double> v(M);
+  if (scheme == ResamplingScheme::systematic)
+  {
+    auto copies = [&](double U) { return std::ceil(R - U) - std::ceil(L - U); };
+    std::vector<double> cuts = {0.0, L - std::floor(L), R - std::floor(R), 1.0};
+    std::sort(cuts.begin(), cuts.end());
+    std::vector<double> mass(3);
+    double total = 0.0;
+    for (size_t j = 0; j < 3; ++j)
+    {
+      const double length = cuts[j + 1] - cuts[j];
+      mass[j] = (length > 0.0) ? length*std::max(0.0, copies(0.5*(cuts[j] + cuts[j + 1]))) : 0.0;
+      total += mass[j];
+    }
+    const double u = runif(common);
+    double pick = runif(extra)*total;
+    size_t j = 0;
+    while ((j < 2) && (pick >= mass[j]))
+    {
+      pick -= mass[j];
+      ++j;
+    }
+    const double U = cuts[j] + (cuts[j + 1] - cuts[j])*u;
+    for (size_t i = 0; i < M; ++i)
+      v[i] = (U + double(i))/double(M);
+  }
+  else
+  {
+    // stratified
+    std::vector<double> u(M);
+    for (size_t i = 0; i < M; ++i)
+      u[i] = runif(common);
+    const double pick_uniform = runif(extra);
+    const size_t a = size_t(std::floor(L));
+    const size_t b = size_t(std::floor(R));
+    if (a == b)
+    {
+      if (a < M)
+        u[a] = (L - double(a)) + (R - L)*u[a];
+    }
+    else
+    {
+      const bool left_partial = (L != std::floor(L));
+      const bool right_partial = (R != std::floor(R)) && (b < M);
+      const double first_full = left_partial ? double(a + 1) : double(a);
+      const double k = std::max(0.0, double(b) - first_full);
+      const double p_l = left_partial ? 1.0 - (L - double(a)) : 0.0;
+      const double p_r = right_partial ? (R - double(b)) : 0.0;
+      double mass[4];
+      for (int xl = 0; xl < 2; ++xl)
+        for (int xr = 0; xr < 2; ++xr)
+          mass[2*xl + xr] = (k + xl + xr)*(xl ? p_l : 1.0 - p_l)*(xr ? p_r : 1.0 - p_r);
+      const double total = mass[0] + mass[1] + mass[2] + mass[3];
+      double pick = pick_uniform*total;
+      int c = 0;
+      while ((c < 3) && (pick >= mass[c]))
+      {
+        pick -= mass[c];
+        ++c;
+      }
+      const int xl = c/2, xr = c % 2;
+      if (left_partial)
+        u[a] = xl ? (L - double(a)) + p_l*u[a] : (L - double(a))*u[a];
+      if (right_partial)
+        u[b] = xr ? p_r*u[b] : p_r + (1.0 - p_r)*u[b];
+    }
+    for (size_t i = 0; i < M; ++i)
+      v[i] = (u[i] + double(i))/double(M);
+  }
+  std::vector<size_t> all;
+  ancestors_of_sorted_points(cumulative, v, all);
+  // draw 0 is r; the others every ancestor but one copy of r, sorted
+  ancestors.assign(M, r);
+  bool removed = false;
+  size_t i = 1;
+  for (size_t m = 0; m < M; ++m)
+  {
+    if (!removed && (all[m] == r))
+    {
+      removed = true;
+      continue;
+    }
+    if (i < M)
+      ancestors[i++] = all[m];
+  }
+  std::sort(ancestors.begin() + 1, ancestors.end());
+}
+
 // (C385, dev/algorithms/conditional-smc.md D1) the conditional version with
 // the reference at any position r of the weights' order, for a population
 // whose order is not the reference's (waste-free chains: the reference's row

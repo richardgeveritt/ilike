@@ -18,6 +18,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <regex>
 
 #include "ilike_language.h"
 #include "builtin_registry.h"
@@ -893,7 +894,12 @@ private:
       {"nonlinear_gaussian_data_covariance", "parameters"}, {"nonlinear_gaussian_transition_covariance", "parameters"},
       {"mcmc_weights", ""},
       {"generator_simulate", "parameters, u"}, {"generator_jacobian", "variable, parameters, u"}, // (GB-18)
-      {"summary_jacobian", "data"}}; // (GB-19 S2)
+      {"summary_jacobian", "data"}, // (GB-19 S2)
+      {"simulate_given_data", "parameters, data"}, {"generator_simulate_given_data", "parameters, u, data"}, // (GB-19 S3b3)
+      {"generator_jacobian_given_data", "variable, parameters, u, data"},
+      {"forecast_simulate", "parameters, data, t"}, {"forecast_generator_simulate", "parameters, u, data, t"}, // (GB4-M)
+      {"forecast_jacobian", "variable, parameters, u, data, t"},
+      {"generator_noise", "seed"}, {"generator_noise_given_data", "seed, data"}, {"forecast_noise", "seed, data, t"}}; // (GB-22)
     auto found = table.find(role);
     return found == table.end() ? std::string("") : found->second;
   }
@@ -1000,8 +1006,15 @@ private:
     std::string language = this->foreign_languages.at(foreign_base(expression)["namespace"].as_string());
     std::string text;
     // (GB-18) a generator's noise, u, is its own argument, not a parameter
-    if ((role == "generator_simulate") || (role == "generator_jacobian"))
+    if ((role == "generator_simulate") || (role == "generator_jacobian") || (role == "generator_simulate_given_data") ||
+        (role == "generator_jacobian_given_data"))
       this->foreign_role_names = {"u"};
+    // (GB4-M) one row at a time: t, the row drawn
+    if ((role == "forecast_simulate") || (role == "forecast_generator_simulate") || (role == "forecast_jacobian"))
+      this->foreign_role_names = {"u", "t"};
+    // (GB-22) a noise function's seed (and t)
+    if ((role == "generator_noise") || (role == "generator_noise_given_data") || (role == "forecast_noise"))
+      this->foreign_role_names = {"seed", "t"};
     if (kind_of(expression) == "name")
       text = expression["name"].as_string() + "(" + default_arguments(role) + ")";
     else
@@ -2383,7 +2396,8 @@ private:
   // autodiff(forward)); autodiff(finite_difference): central differences of the
   // factor's gradient, which must be a C++ function (written by the user or
   // generated), each element moved as for gradients. autodiff(reverse)
-  // (forward-over-reverse, stage D4) is not written.
+  // (forward-over-reverse, stage D4, C1510): reverse_second_gradient, one
+  // VarDual evaluation and sweep per column of the Hessian.
   RecipeValue generated_second_gradient(const RecipeValue &where, const std::string &backend, Arguments &arguments,
                                         const RecipeValue &gradient_placeholder, bool prior)
   {
@@ -2391,8 +2405,6 @@ private:
     std::string h = "ilike_generated_second_gradient_" + std::to_string(++this->generated_count);
     std::string signature = "arma::mat " + h + "(const std::string &variable1, const std::string &variable2, const Parameters &parameters" +
                             std::string(prior ? "" : ", const Data &data") + ")\n{\n";
-    if (backend == "reverse")
-      this->error(where, "second_gradient = autodiff(reverse) is not written yet: use autodiff (forward mode, by hyper-dual numbers).");
     if (backend == "finite_difference")
     {
       if (!gradient_placeholder.is_list() || !gradient_placeholder.contains("ilike_function"))
@@ -2417,8 +2429,22 @@ private:
                          "or autodiff(finite_difference), which differences the gradient.");
     std::string f = this->cpp_function(log, "log");
     bool takes_data = find_cpp_function_signature(this->user_code, f).find("Data") != std::string::npos;
-    this->generated_code += signature + "  return forward_second_gradient([&](const ParametersT<Dual2> &p) { return ::" + f +
-                            "<Dual2>(p" + std::string(takes_data ? ", data" : "") + "); }, variable1, variable2, parameters);\n}\n\n";
+    // (C1520) plain autodiff chooses by size, as gradients do: forward mode
+    // for a variable1 of fewer than 10 elements (the crossover measured at
+    // 8 to 10), forward-over-reverse from 10
+    auto call = [&](bool reverse) {
+      const std::string number = reverse ? "VarDual" : "Dual2";
+      return std::string(reverse ? "reverse" : "forward") + "_second_gradient([&](const ParametersT<" + number + "> &p) { return ::" + f +
+             "<" + number + ">(p" + std::string(takes_data ? ", data" : "") + "); }, variable1, variable2, parameters)";
+    };
+    std::string body;
+    if (backend == "reverse")
+      body = "  return " + call(true) + ";\n";
+    else if (backend == "forward")
+      body = "  return " + call(false) + ";\n";
+    else
+      body = "  if (parameters[variable1].n_elem < 10)\n    return " + call(false) + ";\n  return " + call(true) + ";\n";
+    this->generated_code += signature + body + "}\n\n";
     return this->placeholder(h, "evaluate_second_gradient_log_" + suffix);
   }
 
@@ -19670,8 +19696,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                            "const Parameters &parameters), or autodiff.");
       return this->placeholder(this->cpp_function(second, "second_gradient"), "transition_hessian");
     }
-    if ((backend == "reverse") || (backend == "finite_difference"))
-      this->error(where, "a transition's second_gradient = autodiff(" + backend + ") is not available: use autodiff (forward mode, by hyper-dual numbers).");
+    if (backend == "finite_difference")
+      this->error(where, "a transition's second_gradient = autodiff(finite_difference) is not available: use autodiff (forward mode, by hyper-dual numbers) "
+                         "or autodiff(reverse).");
     if (!arguments.has("log"))
       this->error(where, "second_gradient = autodiff differentiates the log density, so the log density is needed too: "
                          "density(simulate = …, log = …, gradient = autodiff, second_gradient = autodiff).");
@@ -19687,16 +19714,32 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->transition_unseeded_emitted = true;
     }
     const std::string h = "ilike_generated_second_gradient_" + std::to_string(++this->generated_count);
-    this->generated_code +=
-      "arma::mat " + h + "(const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters)\n{\n"
-      "  const arma::mat &x1 = parameters[variable1];\n  const arma::mat &x2 = parameters[variable2];\n"
+    const std::string signature = "(const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters)\n{\n";
+    const std::string seeds =
       "  const std::string &proposed1 = (proposed_parameters.find_vector(variable1) != NULL) ? variable1 : ilike_unseeded_variable;\n"
-      "  const std::string &proposed2 = (proposed_parameters.find_vector(variable2) != NULL) ? variable2 : ilike_unseeded_variable;\n"
-      "  arma::mat block(x1.n_elem, x2.n_elem);\n  const bool same = (variable1 == variable2);\n"
-      "  for (arma::uword i = 0; i < x1.n_elem; ++i)\n    for (arma::uword j = same ? i : 0; j < x2.n_elem; ++j)\n    {\n"
-      "      block(i, j) = ::" + f + "<Dual2>(ParametersT<Dual2>(proposed_parameters, proposed1, i, proposed2, j), "
-      "ParametersT<Dual2>(parameters, variable1, i, variable2, j)).d12;\n"
-      "      if (same)\n        block(j, i) = block(i, j);\n    }\n  return block;\n}\n\n";
+      "  const std::string &proposed2 = (proposed_parameters.find_vector(variable2) != NULL) ? variable2 : ilike_unseeded_variable;\n";
+    // forward mode, by hyper-dual numbers: one evaluation per entry, each
+    // parameter seeded in both arguments where present
+    const std::string forward = (backend == "forward") ? h : (h + "_forward");
+    if (backend != "reverse")
+      this->generated_code +=
+        "arma::mat " + forward + signature +
+        "  const arma::mat &x1 = parameters[variable1];\n  const arma::mat &x2 = parameters[variable2];\n" + seeds +
+        "  arma::mat block(x1.n_elem, x2.n_elem);\n  const bool same = (variable1 == variable2);\n"
+        "  for (arma::uword i = 0; i < x1.n_elem; ++i)\n    for (arma::uword j = same ? i : 0; j < x2.n_elem; ++j)\n    {\n"
+        "      block(i, j) = ::" + f + "<Dual2>(ParametersT<Dual2>(proposed_parameters, proposed1, i, proposed2, j), "
+        "ParametersT<Dual2>(parameters, variable1, i, variable2, j)).d12;\n"
+        "      if (same)\n        block(j, i) = block(i, j);\n    }\n  return block;\n}\n\n";
+    // (C1510) autodiff(reverse): forward-over-reverse, the proposed
+    // parameters seeded as the parameters are (p.on), one column per sweep;
+    // (C1520) plain autodiff: forward mode below 10 elements of variable1
+    if (backend != "forward")
+      this->generated_code +=
+        "arma::mat " + h + signature +
+        ((backend == "reverse") ? std::string() : "  if (parameters[variable1].n_elem < 10)\n    return " + forward + "(variable1, variable2, proposed_parameters, parameters);\n") +
+        seeds +
+        "  return reverse_second_gradient([&](const ParametersT<VarDual> &p) { return ::" + f +
+        "<VarDual>(p.on(proposed_parameters, proposed1, proposed2), p); }, variable1, variable2, parameters);\n}\n\n";
     return this->placeholder(h, "transition_hessian");
   }
 
@@ -20280,10 +20323,12 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   // automatic differentiation (one Dual evaluation of h per element), which
   // gives the scoring rule the exact gradient of its estimate
   void generator_functions(const RecipeValue &call, const RecipeValue &method, Arguments &arguments, RecipeValue &factor,
-                           const std::vector<std::string> &covariates = std::vector<std::string>())
+                           const std::vector<std::string> &covariates = std::vector<std::string>(), bool given_data_in = false,
+                           const std::string &rows_variable = std::string(), bool per_row = false)
   {
     // (GB-19 S3) with covariates the generator, its noise and its Jacobian read the data
-    const bool given_data = !covariates.empty();
+    // (GB4-M: or given the data without covariates; per_row: h(parameters, u, data, t) draws row t, as a forecast)
+    const bool given_data = given_data_in || !covariates.empty() || per_row;
     std::string rule = method.is_null() ? std::string() : this->builtin_name(method);
     // (generalised-bayes.md GB-19 S1) a generator is a simulator written x = h(theta, u):
     // for every estimator of the sbi kinds that simulates data (not ienki_abc,
@@ -20297,6 +20342,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                         "wasserstein_abc, mmd_abc).");
     if (!arguments.has("generator") || !arguments.has("noise"))
       this->error(call, "sbi(…, generator = cpp::h, noise = cpp::draw_u): both the generator and its noise are needed.");
+    if (per_row && (rule != "energy_score") && (rule != "kernel_score"))
+      this->error(call, "sbi(…): a generator drawing one row at a time, h(parameters, u, data, t), is for energy_score(…) or kernel_score(…), "
+                        "which score each row against its forecasts.");
     const bool summarised = arguments.has("summaries");
     // (GB-19 S1) data = y or data = [y, z]: a generator of several variables
     // returns them by name (C++: std::map<std::string, std::vector<T>>; R:
@@ -20329,10 +20377,14 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     const bool foreign_generator = this->is_foreign(arguments.named["generator"]);
     const bool has_gradient = arguments.has("gradient");
     const bool autodiff_gradient = has_gradient && !this->autodiff_backend(arguments.named["gradient"]).empty();
-    if (autodiff_gradient && (this->autodiff_backend(arguments.named["gradient"]) != "auto") &&
-        (this->autodiff_backend(arguments.named["gradient"]) != "forward"))
-      this->error(arguments.named["gradient"], "sbi(…, gradient = autodiff): the generator's Jacobian is taken in forward mode "
-                  "(gradient = autodiff or autodiff(forward)).");
+    // (generalised-bayes.md GB-21) autodiff(reverse): the vector-Jacobian
+    // product the estimators need, in one reverse sweep per simulation,
+    // instead of the Jacobian (one forward evaluation per parameter element)
+    const std::string backend = autodiff_gradient ? this->autodiff_backend(arguments.named["gradient"]) : std::string();
+    if (autodiff_gradient && (backend != "auto") && (backend != "forward") && (backend != "reverse"))
+      this->error(arguments.named["gradient"], "sbi(…, gradient = autodiff): the generator is differentiated in forward mode "
+                  "(gradient = autodiff or autodiff(forward)) or reverse mode (autodiff(reverse)).");
+    const bool reverse = (backend == "reverse");
     // (GB-19 S2) an ABC likelihood has a gradient with a Gaussian kernel
     // (gaussian_abc, or wasserstein_abc / mmd_abc with kernel = gaussian); a
     // uniform kernel is a step
@@ -20373,8 +20425,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(arguments.named["gradient"], "sbi(…, summaries = s, gradient = …): the gradient through summaries needs their Jacobian: "
                   "write s as a template (template <class T> std::vector<T> s(const std::vector<T> &x)), or give it, summaries_gradient = J_s.");
     // (a Jacobian is used by a scoring rule or a synthetic likelihood, through the summaries' Jacobian when there are summaries)
-    // (GB-19 S3: with covariates, for a scoring rule only so far)
-    const bool wants_jacobian = (scoring || (((rule == "sl") || gaussian_kernel) && !given_data)) && (!summarised || summary_jacobian);
+    // (GB-19 S3b1: with covariates too)
+    const bool wants_jacobian = (scoring || (rule == "sl") || gaussian_kernel) && (!summarised || summary_jacobian);
     if (summarised)
     {
       const std::string kk = std::to_string(++this->generated_count);
@@ -20415,11 +20467,36 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->error(noise, "sbi(…, noise = normal(d)): d, the number of standard normals each simulation takes, is a whole number of at least 1.");
       noise_dimension = d(0);
     }
-    if ((noise_dimension == 0.0) && this->is_foreign(noise))
-      this->error(noise, "sbi(…, noise = …): the noise is drawn in C++ (noise = cpp::draw_u) or by ilike (noise = normal(d)).");
-    const std::string draw = (noise_dimension > 0.0) ? std::string() : this->cpp_function(arguments.named["noise"], "noise");
-    if (given_data && !draw.empty() && (find_cpp_function_signature(this->user_code, draw).find("Data") == std::string::npos))
-      this->error(noise, "sbi(…, covariates = …, noise = cpp::" + draw + "): with covariates the noise of a whole data set is drawn "
+    // (generalised-bayes.md GB-22) the noise drawn by a function in R, Python
+    // or Julia: called with seed, a number drawn from the run's stream for
+    // each draw, which it seeds its own generator with (so that draws repeat
+    // from the run's seed: replays, rows drawn late), and data (and t) as the
+    // C++ form has them. Its C++ wrapper (made by the R binding) has the name
+    // given here, declared now: the generated simulators call it
+    const bool foreign_noise = (noise_dimension == 0.0) && this->is_foreign(noise);
+    std::string draw;
+    if (foreign_noise)
+    {
+      draw = "ilike_foreign_noise_" + std::to_string(++this->generated_count);
+      const std::string role = per_row ? "forecast_noise" : (given_data ? "generator_noise_given_data" : "generator_noise");
+      this->generated_code += "arma::colvec " + draw + "(RandomNumberGenerator &rng" +
+                              std::string(per_row ? ", const Data &data, int t" : (given_data ? ", const Data &data" : "")) + ");\n\n";
+      RecipeValue noise_function = this->foreign_placeholder(noise, role, "");
+      noise_function.push_back(RecipeValue(draw), "cpp_name");
+      factor.push_back(noise_function, "generator_noise_function");
+    }
+    else
+      draw = (noise_dimension > 0.0) ? std::string() : this->cpp_function(arguments.named["noise"], "noise");
+    if (given_data && !per_row && (noise_dimension > 0.0) && rows_variable.empty())
+      this->error(noise, "sbi(…, noise = normal(d)): given the data, d normals are drawn for each row, and the rows are counted on the "
+                  "first covariate or the first data variable compared; name the covariates (covariates = x), or draw the noise "
+                  "with a function, noise = cpp::draw_u.");
+    if (per_row && !draw.empty() && !foreign_noise && !this->sbi_function_takes(noise, "t", "noise"))
+      this->error(noise, "sbi(…, noise = cpp::" + draw + "): a generator drawing one row at a time draws that row's noise, "
+                  "arma::colvec " + draw + "(RandomNumberGenerator &rng, const Data &data, int t) (or noise = normal(d), d standard "
+                  "normals per row).");
+    else if (given_data && !per_row && !draw.empty() && !foreign_noise && (find_cpp_function_signature(this->user_code, draw).find("Data") == std::string::npos))
+      this->error(noise, "sbi(…, covariates = …, noise = cpp::" + draw + "): given the data the noise of a whole data set is drawn "
                   "given the data, arma::colvec " + draw + "(RandomNumberGenerator &rng, const Data &data) (or noise = normal(d), "
                   "d standard normals per row).");
     const std::string k = std::to_string(++this->generated_count);
@@ -20433,12 +20510,24 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (autodiff_gradient)
         this->error(arguments.named["gradient"], "sbi(…, gradient = autodiff): automatic differentiation needs the generator written "
                     "in C++ as a template; for a generator in another language, give its Jacobian (gradient = J(variable, parameters, u)).");
-      RecipeValue simulator = this->foreign_placeholder(arguments.named["generator"], "generator_simulate", y);
+      // (GB-19 S3b3) with covariates, given the data: h(parameters, u, data),
+      // J(variable, parameters, u, data); normal(d) is d normals per row of
+      // the first covariate
+      if (reverse)
+        this->error(arguments.named["gradient"], "sbi(…, gradient = autodiff(reverse)): automatic differentiation needs the generator "
+                    "written in C++ as a template; for a generator in another language, give its Jacobian (gradient = J(…)).");
+      // (GB4-M) one row at a time: h(parameters, u, data, t) and J(variable, parameters, u, data, t)
+      const std::string simulate_role = per_row ? "forecast_generator_simulate"
+                                              : (given_data ? "generator_simulate_given_data" : "generator_simulate");
+      const std::string jacobian_role = per_row ? "forecast_jacobian" : (given_data ? "generator_jacobian_given_data" : "generator_jacobian");
+      RecipeValue simulator = this->foreign_placeholder(arguments.named["generator"], simulate_role, y);
       simulator.push_back(RecipeValue(noise_dimension), "noise_dimension");
       simulator.push_back(RecipeValue(draw), "noise_function");
-      factor.push_back(simulator, "simulate_data_model");
+      if (given_data && !per_row)
+        simulator.push_back(RecipeValue(rows_variable), "noise_rows");
+      factor.push_back(simulator, per_row ? "forecast_simulate" : (given_data ? "simulate_given_data" : "simulate_data_model"));
       if (has_gradient && wants_jacobian)
-        factor.push_back(this->function_placeholder(arguments.named["gradient"], "generator_jacobian", "gradient"), "generator_jacobian");
+        factor.push_back(this->function_placeholder(arguments.named["gradient"], jacobian_role, "gradient"), jacobian_role);
       if (noise_dimension > 0.0)
         factor.push_back(RecipeValue(noise_dimension), "generator_noise_dimension");
       return;
@@ -20484,12 +20573,65 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     }
     // (a template generator is called at double; a plain one, returning a
     // vector (std::vector<double> or arma::colvec) or the variables by name, as it is)
-    const std::string data_argument = given_data ? ", data" : "";
+    const std::string data_argument = per_row ? ", data, t" : (given_data ? ", data" : "");
     const std::string call_h = template_generator ? "::" + h + "<double>(ParametersT<double>(parameters), u" + data_argument + ")"
                                                   : "::" + h + "(parameters, u" + data_argument + ")";
     // (GB-19 S3) normal(d) with covariates: d standard normals per row of the (first) covariate
-    const std::string normals = given_data ? std::to_string(size_t(noise_dimension)) + "*data[\"" + covariates[0] + "\"].n_rows"
-                                           : std::to_string(size_t(noise_dimension));
+    const std::string normals = (given_data && !per_row) ? std::to_string(size_t(noise_dimension)) + "*data[\"" + rows_variable + "\"].n_rows"
+                                                         : std::to_string(size_t(noise_dimension));
+    // (GB-21) the vector-Jacobian product's code: adjoint' (d x / d variable)
+    // by one reverse sweep through h at Var (the extra arguments: ", data", ", data, t" or none)
+    auto vjp_code = [&](const std::string &name, const std::string &extra_parameters, const std::string &extra_arguments) {
+      return "arma::mat " + name + "(const std::string &variable, const Parameters &parameters, const arma::colvec &u" + extra_parameters +
+             ", const arma::colvec &adjoint)\n{\n"
+             "  return reverse_gradient([&](const ParametersT<Var> &p) {\n"
+             "    std::vector<Var> x = ilike_generated_flat(std::vector<std::string>" + names_code + ", ::" + h + "<Var>(p, u" + extra_arguments + "));\n"
+             "    if (x.size() != adjoint.n_elem)\n"
+             "      Rcpp::stop(\"the generator's vector-Jacobian product: the simulation has \" + std::to_string(x.size()) + \" elements, the adjoint \" + std::to_string(adjoint.n_elem) + \".\");\n"
+             "    Var s(0.0);\n    for (size_t r = 0; r < x.size(); ++r)\n      s += x[r]*adjoint(r);\n    return s; }, variable, parameters);\n}\n\n";
+    };
+    const std::string vjp = "ilike_generator_vjp_" + k;
+    const bool generated_vjp_function = reverse && wants_jacobian && template_generator;
+    if (reverse && !template_generator)
+      this->error(arguments.named["generator"], "sbi(…, gradient = autodiff(reverse)): the generator is a template on the number type "
+                  "(see ilike_autodiff.h).");
+    if (per_row)
+    {
+      // (generalised-bayes.md GB4-M) row t drawn on its own, as a forecast:
+      // its simulator (ForecastSimulator stacks the rows and their noise) and
+      // its Jacobian at that row's noise (assembled over the rows in the library)
+      this->generated_code +=
+        "Data " + simulate + "(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)\n{\n" +
+        ((noise_dimension > 0.0) ? "  arma::colvec u = arma::colvec(rnorm(rng, " + normals + "));\n"
+                                 : "  arma::colvec u = ::" + draw + "(rng, data, t);\n") +
+        "  Data output;\n"
+        "  ilike_generated_into(output, std::vector<std::string>" + names_code + ", " + call_h + ");\n"
+        "  output[\"ilike_noise\"] = u;\n"
+        "  return output;\n}\n\n";
+      const bool generated = wants_jacobian && template_generator && (!has_gradient || autodiff_gradient) && !reverse;
+      if (generated_vjp_function)
+      {
+        this->generated_code += vjp_code(vjp, ", const Data &data, int t", ", data, t");
+        factor.push_back(this->placeholder(vjp, "forecast_vjp"), "forecast_vjp");
+      }
+      if (generated)
+        this->generated_code +=
+          "arma::mat " + jacobian + "(const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t)\n{\n"
+          "  const arma::uword elements = parameters[variable].n_elem;\n"
+          "  arma::mat output;\n"
+          "  for (arma::uword e = 0; e < elements; ++e)\n  {\n"
+          "    std::vector<Dual> x = ilike_generated_flat(std::vector<std::string>" + names_code + ", ::" + h +
+          "<Dual>(ParametersT<Dual>(parameters, variable, e), u, data, t));\n"
+          "    if (e == 0)\n      output.zeros(x.size(), elements);\n"
+          "    for (arma::uword r = 0; r < x.size(); ++r)\n      output(r, e) = x[r].derivative;\n  }\n"
+          "  return output;\n}\n\n";
+      factor.push_back(this->placeholder(simulate, "forecast_simulate"), "forecast_simulate");
+      if (generated)
+        factor.push_back(this->placeholder(jacobian, "forecast_jacobian"), "forecast_jacobian");
+      else if (has_gradient && wants_jacobian && !reverse)
+        factor.push_back(this->function_placeholder(arguments.named["gradient"], "forecast_jacobian", "gradient"), "forecast_jacobian");
+      return;
+    }
     this->generated_code +=
       "Data " + simulate + "(RandomNumberGenerator &rng, const Parameters &parameters" +
       (given_data ? ", const Data &data" : "") + ")\n{\n" +
@@ -20506,7 +20648,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       "  ilike_generated_into(output, std::vector<std::string>" + names_code + ", " + call_h + ");\n"
       "  output[\"ilike_noise\"] = u;\n"
       "  return output;\n}\n\n";
-    const bool generated_jacobian = wants_jacobian && template_generator && (!has_gradient || autodiff_gradient);
+    const bool generated_jacobian = wants_jacobian && template_generator && (!has_gradient || autodiff_gradient) && !reverse;
+    if (generated_vjp_function)
+      this->generated_code += vjp_code(vjp, given_data ? ", const Data &data" : "", given_data ? ", data" : "");
     if (generated_jacobian)
       this->generated_code +=
         "arma::mat " + jacobian + "(const std::string &variable, const Parameters &parameters, const arma::colvec &u" +
@@ -20523,9 +20667,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     {
       // (GB-19 S3) the simulator and the Jacobian given the data
       factor.push_back(this->placeholder(simulate, "simulate_given_data"), "simulate_given_data");
+      if (generated_vjp_function)
+        factor.push_back(this->placeholder(vjp, "generator_vjp_given_data"), "generator_vjp_given_data");
       if (generated_jacobian)
         factor.push_back(this->placeholder(jacobian, "generator_jacobian_given_data"), "generator_jacobian_given_data");
-      else if (has_gradient && wants_jacobian)
+      else if (has_gradient && wants_jacobian && !reverse)
         factor.push_back(this->function_placeholder(arguments.named["gradient"], "generator_jacobian_given_data", "gradient"),
                          "generator_jacobian_given_data");
       if (noise_dimension > 0.0)
@@ -20533,9 +20679,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       return;
     }
     factor.push_back(this->placeholder(simulate, "generator_simulate"), "simulate_data_model");
+    if (generated_vjp_function)
+      factor.push_back(this->placeholder(vjp, "generator_vjp"), "generator_vjp");
     if (generated_jacobian)
       factor.push_back(this->placeholder(jacobian, "generator_jacobian"), "generator_jacobian");
-    else if (has_gradient && wants_jacobian)
+    else if (has_gradient && wants_jacobian && !reverse)
       factor.push_back(this->function_placeholder(arguments.named["gradient"], "generator_jacobian", "gradient"), "generator_jacobian");
     if (noise_dimension > 0.0)
       factor.push_back(RecipeValue(noise_dimension), "generator_noise_dimension");
@@ -20585,23 +20733,50 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return out;
   }
 
-  // (generalised-bayes.md GB-19 S3) sbi(…, covariates = x | [x, w]): the
-  // covariates' names, with what is not available with them refused
+  // (generalised-bayes.md GB4-M) whether a function of an sbi factor takes
+  // the data ("data") or the row it draws ("t"): in C++ by its parameters,
+  // in another language by the arguments of its call
+  bool sbi_function_takes(const RecipeValue &expression, const std::string &what, const std::string &role)
+  {
+    if (this->is_foreign(expression))
+    {
+      if (kind_of(expression) != "call")
+        return false;
+      const RecipeValue &given = expression["arguments"];
+      for (size_t i = 0; i < given.size(); ++i)
+        if ((kind_of(given[i]) == "name") && given[i]["namespace"].as_string().empty() && (given[i]["name"].as_string() == what))
+          return true;
+      return false;
+    }
+    const std::string signature = find_cpp_function_signature(this->user_code, this->cpp_function(expression, role));
+    const size_t open = signature.find('(');
+    const std::string parameters = (open == std::string::npos) ? signature : signature.substr(open);
+    if (what == "data")
+      return parameters.find("Data") != std::string::npos;
+    return std::regex_search(parameters, std::regex("\\bint\\b"));
+  }
+
+  // (generalised-bayes.md GB-19 S3; GB4-M) a simulator given the data:
+  // the covariates' names (sbi(…, covariates = x | [x, w]), optional), with
+  // what is not available given the data refused
   std::vector<std::string> sbi_covariates(const RecipeValue &call, const RecipeValue &method, Arguments &arguments)
   {
-    const RecipeValue &given = arguments.named["covariates"];
     std::vector<std::string> names;
-    if (kind_of(given) == "name")
-      names.push_back(given["name"].as_string());
-    else if (kind_of(given) == "vector")
-      for (size_t i = 0; i < given["elements"].size(); ++i)
-      {
-        if (kind_of(given["elements"][i]) != "name")
-          this->error(given, "sbi(…, covariates = …): the covariates are a data variable or a list of them (covariates = [x, w]).");
-        names.push_back(given["elements"][i]["name"].as_string());
-      }
-    else
-      this->error(given, "sbi(…, covariates = …): the covariates are a data variable or a list of them (covariates = [x, w]).");
+    const RecipeValue &given = arguments.has("covariates") ? arguments.named["covariates"] : call;
+    if (arguments.has("covariates"))
+    {
+      if (kind_of(given) == "name")
+        names.push_back(given["name"].as_string());
+      else if (kind_of(given) == "vector")
+        for (size_t i = 0; i < given["elements"].size(); ++i)
+        {
+          if (kind_of(given["elements"][i]) != "name")
+            this->error(given, "sbi(…, covariates = …): the covariates are a data variable or a list of them (covariates = [x, w]).");
+          names.push_back(given["elements"][i]["name"].as_string());
+        }
+      else
+        this->error(given, "sbi(…, covariates = …): the covariates are a data variable or a list of them (covariates = [x, w]).");
+    }
     std::set<std::string> compared;
     const RecipeValue &data_variable = arguments.named["data"];
     if (kind_of(data_variable) == "name")
@@ -20619,35 +20794,21 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                     "the data variables compared with its simulations.");
     }
     if (method.is_null())
-      this->error(given, "sbi(…, covariates = …): covariates go with a simulation-based method (e.g. sbi(energy_score(100), …)).");
+      this->error(given, "sbi(…): a simulator given the data goes with a simulation-based method (e.g. sbi(energy_score(100), …)).");
     const std::string rule = this->builtin_name(method);
     const bool scoring = (rule == "energy_score") || (rule == "kernel_score") || (rule == "mmd");
     if (rule == "mmd")
-      this->error(method, "sbi(mmd(…), covariates = …): with covariates each row is scored against its own simulations, and with "
-                  "one observation per row the MMD is the kernel score up to a constant: use kernel_score(…).");
+      this->error(method, "sbi(mmd(…), …): given the data (with covariates, or forecasts) each row is scored against its own simulations, "
+                  "and with one observation per row the MMD is the kernel score up to a constant: use kernel_score(…).");
     if (rule == "ienki_abc")
-      this->error(given, "sbi(ienki_abc(…), covariates = …): not available.");
+      this->error(given, "sbi(ienki_abc(…), …): a simulator given the data is not available.");
     if (scoring && arguments.has("summaries"))
-      this->error(arguments.named["summaries"], "sbi(" + rule + "(…), covariates = …, summaries = …): with covariates a scoring rule "
-                  "scores each row of the data against its simulations, so it takes no summaries (a synthetic likelihood or an ABC "
-                  "likelihood does).");
-    if (arguments.has("debias"))
-      this->error(arguments.named["debias"], "sbi(…, covariates = …, debias = …): a scoring rule with covariates cannot be debiased yet.");
-    if (arguments.has("random_numbers"))
-      this->error(arguments.named["random_numbers"], "sbi(…, covariates = …, random_numbers = …): quasi-random noise with covariates is "
-                  "not available yet.");
-    if (arguments.has("gradient") && !scoring)
-      this->error(arguments.named["gradient"], "sbi(" + rule + "(…), covariates = …, gradient = …): with covariates, the gradient is "
-                  "available for a scoring rule (energy_score, kernel_score) for now; for this likelihood, give the move "
-                  "gradient = zeroth_order(…).");
-    if (arguments.has("summaries_gradient"))
-      this->error(arguments.named["summaries_gradient"], "sbi(…, covariates = …, summaries_gradient = …): gradients through summaries "
-                  "with covariates are not available yet.");
-    for (const char* key : {"simulate", "generator", "noise", "gradient", "summaries"})
-      if (arguments.has(key) && this->is_foreign(arguments.named[key]))
-        this->error(arguments.named[key], "sbi(…, covariates = …): with covariates the simulator, the generator, its noise and "
-                    "Jacobian and the summaries are C++ functions for now (cpp::f).");
-    if (arguments.has("summaries"))
+      this->error(arguments.named["summaries"], "sbi(" + rule + "(…), summaries = …): given the data (with covariates, or forecasts) a "
+                  "scoring rule scores each row of the data against its simulations, so it takes no summaries (a synthetic likelihood "
+                  "or an ABC likelihood does).");
+    // (GB-19 S3b3) the simulator, the generator and its Jacobian, the
+    // summaries and their Jacobian may be in R, Python or Julia, given the data
+    if (!names.empty() && arguments.has("summaries") && !this->is_foreign(arguments.named["summaries"]))
     {
       const std::string s = this->cpp_function(arguments.named["summaries"], "summaries");
       if (find_cpp_function_signature(this->user_code, s).find("std::vector<T>") != std::string::npos)
@@ -20662,7 +20823,18 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   {
     Arguments arguments = this->split_arguments(call);
     this->allow_only(call, arguments, {"method", "simulate", "data", "summaries", "summaries_gradient", "rate", "generator", "noise", "gradient", "forecast", "from", "debias", "seeds",
-                                       "random_numbers", "covariates"}, 1);
+                                       "random_numbers", "covariates", "rows"}, 1);
+    // (generalised-bayes.md GB4-M) forecast = f is a simulator drawing one row
+    // at a time, simulate = f with f(rng, parameters, data, t); with noise, a
+    // generator drawing one row at a time, generator = h with h(parameters, u, data, t)
+    const bool named_forecast = arguments.has("forecast");
+    if (named_forecast)
+    {
+      if (arguments.has("simulate") || arguments.has("generator"))
+        this->error(call, "sbi(…, forecast = …): the forecast is the simulator (drawing one row at a time), so it replaces simulate and generator.");
+      arguments.named[arguments.has("noise") ? "generator" : "simulate"] = arguments.named["forecast"];
+      arguments.named.erase("forecast");
+    }
     // (generalised-bayes.md GB-18) gradient = …: the generator's Jacobian, the user's own or by autodiff
     if (arguments.has("gradient") && !arguments.has("generator"))
       this->error(arguments.named["gradient"], "sbi(…, gradient = …): the gradient is the Jacobian of a generator "
@@ -20713,59 +20885,124 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     if (!method.is_null() && !role_exists(this->builtin_name(method), BuiltinRole::SBILikelihood))
       find_builtin(this->builtin_name(method), BuiltinRole::SBILikelihood); // (the registry's message)
     const bool generator = arguments.has("generator") || arguments.has("noise");
-    // (GB4) sbi(energy_score(m) | kernel_score(m), forecast = cpp::f, data = y,
-    // from = k): a prequential scoring rule, the sum over rows t >= k of the
-    // score of the model's one-step-ahead forecasts of row t at row t, with
-    //   Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
-    // drawing row t (numbered from 1) from the rows before it
-    if (arguments.has("forecast") || arguments.has("from"))
-    {
-      std::string rule = method.is_null() ? std::string() : this->builtin_name(method);
-      if ((rule != "energy_score") && (rule != "kernel_score"))
-        this->error(call, "sbi(…, forecast = …): a prequential scoring rule is energy_score(…) or kernel_score(…).");
-      if (!arguments.has("forecast"))
-        this->error(call, "sbi(…, from = …): from goes with a forecast (forecast = cpp::f).");
-      if (arguments.has("simulate") || generator || arguments.has("summaries"))
-        this->error(call, "sbi(…, forecast = …): a forecast replaces simulate (and takes no generator or summaries yet).");
-      if (arguments.has("covariates"))
-        this->error(arguments.named["covariates"], "sbi(…, forecast = …, covariates = …): a forecast is given the whole data already "
-                    "(it reads the rows before the one it forecasts, and any other data variable).");
-      const RecipeValue &data_variable = arguments.named["data"];
-      if (kind_of(data_variable) != "name")
-        this->error(call, "sbi(…, forecast = …): data is one data variable (data = y), its rows the times.");
-      double from = 1.0;
-      if (arguments.has("from"))
-      {
-        arma::mat value;
-        if (!this->numeric(arguments.named["from"], value) || (value.n_elem != 1) || !(value(0) >= 1.0) ||
-            (value(0) != std::floor(value(0))))
-          this->error(arguments.named["from"], "from is the first row forecast, a whole number from 1.");
-        from = value(0);
-      }
-      RecipeValue factor = RecipeValue::list();
-      this->cpp_function(arguments.named["forecast"], "the forecast"); // (a C++ function, for now)
-      factor.push_back(this->function_placeholder(arguments.named["forecast"], "forecast_simulate", "forecast"), "forecast_simulate");
-      factor.push_back(RecipeValue(from), "forecast_from");
-      factor.push_back(this->builtin_node(method, false), "sbi_likelihood");
-      factor.push_back(this->placeholder(this->generate_string_function(data_variable["name"].as_string()), "data_variable"),
-                       "data_variable");
-      return factor;
-    }
     if (generator && arguments.has("simulate"))
       this->error(call, "sbi: the simulator is either simulate = cpp::f or a generator (generator = cpp::h, noise = cpp::draw_u), not both.");
     if (!arguments.has("simulate") && !generator)
       this->error(call, "sbi: the simulator is missing (simulate = cpp::f).");
     if (!arguments.has("data"))
       this->error(call, "sbi: the data variable is missing (data = y).");
-    // (generalised-bayes.md GB-19 S3) covariates = x or [x, w]: data variables
-    // given to the simulator and not compared; a simulation is a whole data
-    // set drawn at the observed covariates
+    // (generalised-bayes.md GB4-M) a simulator given the data: it takes the
+    // data (C++: a Data parameter; another language: data among the call's
+    // arguments), or covariates are named. Drawing one row at a time (an int
+    // t too; forecast = …) it is the rows-independent form, a prequential
+    // scoring rule's forecasts: row t from the observed rows before it.
+    const std::string simulator_key = generator ? "generator" : "simulate";
+    const RecipeValue *simulator_expression = arguments.has(simulator_key) ? &arguments.named[simulator_key] : NULL;
+    const bool checkable = (simulator_expression != NULL) &&
+                           (this->is_foreign(*simulator_expression) || (foreign_base(*simulator_expression)["namespace"].as_string() == "cpp"));
+    const bool per_row = checkable && this->sbi_function_takes(*simulator_expression, "t", simulator_key);
+    const bool given_data = per_row || arguments.has("covariates") || (checkable && this->sbi_function_takes(*simulator_expression, "data", simulator_key));
+    // from = k: the first row scored (rows numbered from 1), for a scoring rule scored row by row
+    double from = 1.0;
+    if (arguments.has("from"))
+    {
+      std::string rule = method.is_null() ? std::string() : this->builtin_name(method);
+      if (!given_data || ((rule != "energy_score") && (rule != "kernel_score")))
+        this->error(arguments.named["from"], "sbi(…, from = k): the first row scored, for energy_score(…) or kernel_score(…) with a "
+                    "simulator given the data (forecasts drawn one row at a time, f(rng, parameters, data, t), or whole data sets, "
+                    "f(rng, parameters, data)).");
+      arma::mat value;
+      if (!this->numeric(arguments.named["from"], value) || (value.n_elem != 1) || !(value(0) >= 1.0) ||
+          (value(0) != std::floor(value(0))))
+        this->error(arguments.named["from"], "from is the first row forecast, a whole number from 1.");
+      from = value(0);
+    }
+    // (generalised-bayes.md RL1) rows = r: the rows scored, listed in the data
+    // variable r (increasing, from 1), for forecasts drawn one row at a time;
+    // for instance all the rows of a trajectory of several episodes but each
+    // episode's first state, which no forecast from the rows before it predicts
+    std::string rows_listed;
+    if (arguments.has("rows"))
+    {
+      const RecipeValue &r = arguments.named["rows"];
+      if (!per_row)
+        this->error(r, "sbi(…, rows = r): the rows scored, for a simulator drawing one row at a time (a forecast, "
+                       "f(rng, parameters, data, t)).");
+      if (arguments.has("from"))
+        this->error(r, "sbi(…, rows = r): give either the rows scored (rows = r) or the first row scored (from = k), not both.");
+      if ((kind_of(r) != "name") || !this->data_names.count(r["name"].as_string()))
+        this->error(r, "sbi(…, rows = r): r is a data variable listing the rows scored (whole numbers from 1, increasing), so that "
+                       "new data can extend it.");
+      rows_listed = r["name"].as_string();
+    }
+    if (per_row)
+    {
+      // (GB4, GB4-M) one row at a time: a prequential scoring rule, the sum
+      // over rows t >= from of the score of the forecasts of row t at row t
+      std::string rule = method.is_null() ? std::string() : this->builtin_name(method);
+      if ((rule != "energy_score") && (rule != "kernel_score"))
+        this->error(call, "sbi(…): a simulator drawing one row at a time (a forecast) is for energy_score(…) or kernel_score(…), which "
+                          "score each row against its forecasts.");
+      if (arguments.has("summaries"))
+        this->error(arguments.named["summaries"], "sbi(…, summaries = …): a scoring rule scores each forecast row against its row, so it "
+                    "takes no summaries.");
+      if (arguments.has("covariates"))
+        this->error(arguments.named["covariates"], "sbi(…, covariates = …): a simulator drawing one row at a time reads the data itself "
+                    "(the rows before the one it draws, and any other data variable), so it needs no covariates.");
+      if (arguments.has("random_numbers"))
+        this->error(arguments.named["random_numbers"], "sbi(…, random_numbers = …): quasi-random noise is not available for a simulator "
+                    "drawing one row at a time.");
+      if (arguments.has("debias"))
+        this->error(arguments.named["debias"], "sbi(…, debias = …): a scoring rule of forecasts drawn one row at a time cannot be debiased yet.");
+      const RecipeValue &data_variable = arguments.named["data"];
+      if (kind_of(data_variable) != "name")
+        this->error(call, "sbi(…, forecast = …): data is one data variable (data = y), its rows the times.");
+      RecipeValue factor = RecipeValue::list();
+      if (generator)
+        this->generator_functions(call, method, arguments, factor, std::vector<std::string>(), true, data_variable["name"].as_string(), true);
+      else if (this->is_foreign(arguments.named["simulate"]))
+        factor.push_back(this->foreign_placeholder(arguments.named["simulate"], "forecast_simulate", data_variable["name"].as_string()),
+                         "forecast_simulate");
+      else
+        factor.push_back(this->function_placeholder(arguments.named["simulate"], "forecast_simulate", "simulate"), "forecast_simulate");
+      factor.push_back(RecipeValue(from), "forecast_from");
+      if (!rows_listed.empty())
+        factor.push_back(RecipeValue(rows_listed), "forecast_rows"); // (RL1)
+      factor.push_back(this->builtin_node(method, false), "sbi_likelihood");
+      factor.push_back(this->placeholder(this->generate_string_function(data_variable["name"].as_string()), "data_variable"),
+                       "data_variable");
+      return factor;
+    }
+    if (named_forecast)
+      this->error(call, "sbi(…, forecast = f): a forecast draws one row, f(rng, parameters, data, t) (or, with noise, "
+                        "h(parameters, u, data, t)).");
+    // (generalised-bayes.md GB-19 S3; GB4-M) given the data: a simulation is a
+    // whole data set drawn at the data; covariates = x or [x, w] (optional)
+    // are data variables given to the simulator and not compared, copied into
+    // each simulation
     std::vector<std::string> covariates;
-    if (arguments.has("covariates"))
+    std::string rows_variable;
+    if (given_data)
+    {
       covariates = this->sbi_covariates(call, method, arguments);
+      // (normal(d): d normals per row, the rows counted on the first covariate, or else the first compared data variable)
+      if (!covariates.empty())
+        rows_variable = covariates[0];
+      else
+      {
+        const RecipeValue &data_variable = arguments.named["data"];
+        const RecipeValue &first = (kind_of(data_variable) == "vector") ? data_variable["elements"][0] : data_variable;
+        if ((kind_of(first) == "name") && this->data_names.count(first["name"].as_string()))
+          rows_variable = first["name"].as_string();
+      }
+    }
     RecipeValue factor = RecipeValue::list();
+    if (given_data && (from > 1.0))
+      factor.push_back(RecipeValue(from), "rows_from"); // (GB4-M) the first row scored of a whole data set
+    if (given_data)
+      factor.push_back(RecipeValue(rows_variable), "sbi_rows");
     if (generator)
-      this->generator_functions(call, method, arguments, factor, covariates);
+      this->generator_functions(call, method, arguments, factor, covariates, given_data, rows_variable);
     // (abc.md QM-A recommendation 2) random_numbers = rqmc: the simulations'
     // noise (noise = normal(d)) from a scrambled Sobol' point set
     if (arguments.has("random_numbers"))
@@ -20803,7 +21040,20 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         factor.push_back(RecipeValue(scramble), "sbi_random_numbers");
       }
     }
-    if (!generator && !covariates.empty())
+    if (!generator && given_data && this->is_foreign(arguments.named["simulate"]))
+    {
+      // (GB-19 S3b3) f(parameters, data) in R, Python or Julia: the simulated
+      // data variables, by name (one may be a plain vector)
+      const RecipeValue &data_variable = arguments.named["data"];
+      std::string y;
+      if (kind_of(data_variable) == "name")
+        y = data_variable["name"].as_string();
+      else if (kind_of(data_variable) == "vector")
+        for (size_t i = 0; i < data_variable["elements"].size(); ++i)
+          y += (i ? ";" : "") + data_variable["elements"][i]["name"].as_string();
+      factor.push_back(this->foreign_placeholder(arguments.named["simulate"], "simulate_given_data", y), "simulate_given_data");
+    }
+    else if (!generator && given_data)
     {
       // (GB-19 S3) Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)
       const std::string f = this->cpp_function(arguments.named["simulate"], "simulate");
@@ -22241,9 +22491,29 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     }
     if (!call["namespace"].as_string().empty() && (call["namespace"].as_string() != "ilike"))
       return; // (a proposal written by the user: what it moves is not known)
+    // (UM-13) density(simulate = …, log = …): a proposal written by the user
+    if (f == "density")
+      return;
+    // (UM-13) moves built around a proposal: what the proposal changes (its
+    // own argument, positional or proposal = …; every proposal of
+    // delayed_rejection's stages), and averaged's latent z, which it takes along
+    static const std::set<std::string> around = {"multiple_try", "delayed_rejection", "averaged", "exchange", "annealed"};
+    if (around.count(f))
+    {
+      for (size_t k = 0; k < arguments.size(); ++k)
+      {
+        const std::string key = (k < keys.size()) ? keys[k] : "";
+        if ((key == "proposal") || (key.empty() && ((k == 0) || (f == "delayed_rejection"))))
+          this->moved_variables(arguments[k], found);
+        else if ((f == "averaged") && (key == "latent") && (kind_of(arguments[k]) == "name") && arguments[k]["namespace"].as_string().empty())
+          found.insert(arguments[k]["name"].as_string());
+      }
+      return;
+    }
     std::function<void(const RecipeValue &)> names = [&](const RecipeValue &e) {
       std::string kind = kind_of(e);
-      if (kind == "name")
+      // (UM-13) a variable is a name in no namespace (cpp::f is a function)
+      if ((kind == "name") && e["namespace"].as_string().empty())
         found.insert(e["name"].as_string());
       else if (kind == "index")
         names(e["target"]);
@@ -25412,6 +25682,64 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     if ((kind_of(call) != "call") || !call.contains("arguments"))
       return this->lower_move_kind(statement, name, call);
     {
+      // (unbiased MCMC, unbiased-mcmc.md UM-11) changes = [x, y]: the
+      // variables a move with the user's own proposal changes, which the
+      // lowering cannot read from the function. Taken off the call; it fills
+      // only the move's record of what it changes (Move::moved), which only
+      // unbiased MCMC's check of variables no move changes uses (the move's
+      // default factors stay every factor).
+      const RecipeValue &arguments = call["arguments"];
+      const std::vector<std::string> keys = arguments.names();
+      RecipeValue rest = RecipeValue::list(), changes;
+      for (size_t i = 0; i < arguments.size(); ++i)
+      {
+        const std::string key = (i < keys.size()) ? keys[i] : "";
+        if (key == "changes")
+        {
+          if (!changes.is_null())
+            this->error(arguments[i], "changes = … is given twice.");
+          changes = arguments[i];
+        }
+        else
+          rest.push_back(arguments[i], key);
+      }
+      if (!changes.is_null())
+      {
+        const std::string function = call["function"].as_string();
+        static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh"};
+        if (!call["namespace"].as_string().empty() || !takes.count(function))
+          this->error(changes, "changes = [...] is an option of metropolis, metropolis_hastings and independent_mh moves "
+                               "with a proposal written by the user.");
+        const RecipeValue without = call_with(call, function, rest);
+        std::set<std::string> known;
+        this->moved_variables(without, known);
+        if (!known.empty())
+          this->error(changes, "changes = [...] is for a proposal written by the user; this move's proposal already says what it changes.");
+        std::vector<RecipeValue> items;
+        if (kind_of(changes) == "vector")
+          for (size_t k = 0; k < changes["elements"].size(); ++k)
+            items.push_back(changes["elements"][k]);
+        else
+          items.push_back(changes);
+        const std::vector<std::string> parameters = this->model_parameter_names();
+        std::set<std::string> listed;
+        for (const RecipeValue &item : items)
+        {
+          if ((kind_of(item) != "name") || !item["namespace"].as_string().empty())
+            this->error(item, "changes = [x, y]: the names of the model's variables the move changes (whole variables).");
+          const std::string v = item["name"].as_string();
+          if (std::find(parameters.begin(), parameters.end(), v) == parameters.end())
+            this->error(item, "changes = [...]: " + v + " is not a variable of the model.");
+          listed.insert(v);
+        }
+        if (listed.empty())
+          this->error(changes, "changes = [x, y]: the names of the model's variables the move changes (whole variables).");
+        Move move = this->lower_move(statement, name, without);
+        move.moved = listed;
+        return move;
+      }
+    }
+    {
       // (unbiased MCMC, unbiased-mcmc.md UM-7 (C)) coupling = automatic |
       // reflection | maximal | maximal(eta = e) | common: how the move's
       // proposals are coupled in unbiased MCMC's pairs of chains. Taken off the
@@ -25435,8 +25763,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (!coupling.is_null())
       {
         const std::string usage = "coupling = automatic (the default: the proposal's own choice), reflection (Gaussian "
-                                  "proposals), maximal, maximal(eta = e) with 0 < e <= 1, or common (the same random numbers "
-                                  "for both chains)";
+                                  "proposals), maximal, maximal(eta = e) with 0 < e <= 1, common (the same random numbers "
+                                  "for both chains), or w2 (hmc(…, sampling = multinomial): its point coupled by optimal transport)";
         const std::string function = call["function"].as_string();
         static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh"};
         if (!call["namespace"].as_string().empty() || !takes.count(function))
@@ -25460,7 +25788,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           if ((kind_of(coupling) != "name") || !coupling["namespace"].as_string().empty())
             this->error(coupling, usage + ".");
           const std::string kind = coupling["name"].as_string();
-          if ((kind != "automatic") && (kind != "reflection") && (kind != "maximal") && (kind != "common"))
+          if ((kind != "automatic") && (kind != "reflection") && (kind != "maximal") && (kind != "common") && (kind != "w2"))
             this->error(coupling, usage + ".");
           entry.push_back(RecipeValue(kind), "kind");
         }
@@ -28308,7 +28636,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                                   "Pareto distribution fitted to them (Pareto smoothed importance sampling); "
                                   "pareto(when = resampling) or pareto(when = not_resampling) smooths only at the steps that "
                                   "resample, or only at those that do not; pareto(use = adaptation) gives the smoothed weights "
-                                  "only to the adaptation of the moves, the estimates keeping the raw ones.";
+                                  "only to the adaptation of the moves, the estimates keeping the raw ones; pareto(above = 0.5) "
+                                  "smooths only the generations whose raw weights' Pareto k-hat is at least 0.5 (with any of these).";
         std::string encoded;
         if ((kind_of(value) == "name") && (value["name"].as_string() == "pareto"))
           encoded = "pareto";
@@ -28320,6 +28649,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           bool for_adaptation = false;
           for (size_t k = 0; k < arguments.size(); ++k)
           {
+            // above = a: smooth only the generations whose raw k-hat is at least a
+            if ((k < keys.size()) && (keys[k] == "above"))
+            {
+              arma::mat number;
+              if (!this->numeric(arguments[k], number) || (number.n_elem != 1) || !std::isfinite(number(0)))
+                this->error(value, "smoothing = pareto(above = a): a is a number, the k-hat from which a generation is smoothed (e.g. 0.5).");
+              method("smoothing_above", RecipeValue(number(0)));
+              continue;
+            }
             if ((k >= keys.size()) || ((keys[k] != "when") && (keys[k] != "use")) || (kind_of(arguments[k]) != "name"))
               this->error(value, usage);
             if (keys[k] == "use")
@@ -28583,11 +28921,12 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         // estimator = … (path, corrected_path, … for SMC and IENKI) is the
         // ordinary run-time setting below (C1021: this branch had taken every
         // estimator = … and refused estimator = path).
-        const std::string usage = "estimator = unbiased(burn_in = k, length = l, lag = L): the burn-in k, the length l >= k and "
-                                  "the lag L >= 1 of unbiased MCMC's pairs of chains";
+        const std::string usage = "estimator = unbiased(burn_in = k, length = l, lag = L, cap = T): the burn-in k, the length l >= k, "
+                                  "the lag L >= 1 of unbiased MCMC's pairs of chains, and (optional) the cap T on each pair's "
+                                  "meeting time";
         Arguments given = this->split_arguments(value);
-        this->allow_only(value, given, {"burn_in", "length", "lag"}, 3);
-        const std::vector<std::string> names = {"burn_in", "length", "lag"};
+        this->allow_only(value, given, {"burn_in", "length", "lag", "cap"}, 3);
+        const std::vector<std::string> names = {"burn_in", "length", "lag", "cap"};
         RecipeValue entry = RecipeValue::list();
         entry.push_back(RecipeValue(std::string("unbiased")), "type");
         for (size_t k = 0; k < names.size(); ++k)
@@ -29111,6 +29450,41 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       }
     if (subspace_points.size() > 0)
       algorithm.push_back(subspace_points, "subspace_points");
+    // (unbiased MCMC, unbiased-mcmc.md UM-10) the model's random variables
+    // that no move of the cycle changes, when every move says what it changes
+    // (a proposal written by the user does not): unbiased_MCMC refuses a pair
+    // whose chains start apart in one, since they could never meet. Only when
+    // there are moves and some variable is left (other runners ignore it).
+    {
+      bool known = !ordered.empty();
+      std::set<std::string> changed;
+      std::vector<std::string> unknown;
+      for (const Move *m : ordered)
+      {
+        if (m->moved.empty())
+        {
+          known = false;
+          // (the message is for a proposal written by the user, which
+          // changes = [...] can describe; other moves are left silent)
+          if (m->entry.is_list() && (m->entry.contains("simulate_m_proposal") || m->entry.contains("simulate_mh_proposal") ||
+                                     m->entry.contains("simulate_imh_proposal")))
+            unknown.push_back(m->name);
+        }
+        changed.insert(m->moved.begin(), m->moved.end());
+      }
+      // (UM-11) and the moves with a proposal written by the user that do not
+      // say what they change, for unbiased_MCMC's message that the check is off
+      if (!unknown.empty())
+        algorithm.push_back(RecipeValue(unknown), "unknown_changes");
+      std::vector<std::string> unmoved;
+      if (known)
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.op == "~") && !st.observed && !this->integrated_variables.count(st.variable) && !changed.count(st.variable) &&
+              (std::find(unmoved.begin(), unmoved.end(), st.variable) == unmoved.end()))
+            unmoved.push_back(st.variable);
+      if (!unmoved.empty())
+        algorithm.push_back(RecipeValue(unmoved), "unmoved_variables");
+    }
     algorithm.push_back(settings, "settings");
     return algorithm;
   }

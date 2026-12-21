@@ -757,7 +757,8 @@ namespace ilike
                                                            size_t prequential_from_in,
                                                            size_t copies_in,
                                                            const std::vector<std::string> &copy_variables_in,
-                                                           bool covariate_rows_in)
+                                                           bool covariate_rows_in,
+                                                           const std::string &rows_variable_in)
   {
     IndependentProposalKernel *model_simulator = simulate_model_in;
     if (summary_statistics_in != NULL)
@@ -772,6 +773,7 @@ namespace ilike
                                                                                      rate_in);
     // (GB4) prequential: the rows forecast (before prepare, which reads them)
     density_estimator->set_prequential(prequential_from_in);
+    density_estimator->set_rows_variable(rows_variable_in); // (RL1) rows = r: the rows scored, listed
     // (GB-19 S3) with covariates: scored row by row, each simulation a whole data set
     if (covariate_rows_in)
       density_estimator->set_covariate_rows();

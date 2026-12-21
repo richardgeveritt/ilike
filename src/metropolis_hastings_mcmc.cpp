@@ -416,9 +416,9 @@ bool MetropolisHastingsMCMC::takes_acceptance_stages(std::string &why) const
     return false;
   }
   const HMCProposalKernel* kernel = dynamic_cast<const HMCProposalKernel*>(this->proposal.get());
-  if ((kernel != NULL) && (kernel->get_chances() > 0))
+  if ((kernel != NULL) && kernel->decides_acceptance())
   {
-    why = "extra chances (chances = c) decide inside the trajectory";
+    why = "extra chances (chances = c) and multinomial sampling (sampling = multinomial) decide inside the trajectory";
     return false;
   }
   return true;
@@ -427,10 +427,10 @@ bool MetropolisHastingsMCMC::takes_acceptance_stages(std::string &why) const
 bool MetropolisHastingsMCMC::takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
 {
   const HMCProposalKernel* kernel = dynamic_cast<const HMCProposalKernel*>(this->proposal.get());
-  if ((kernel != NULL) && (kernel->get_chances() > 0))
+  if ((kernel != NULL) && kernel->decides_acceptance())
   {
-    why = "extra chances (chances = c) decide inside the trajectory with the Metropolis rule; "
-          "write chances = 0 to use another rule";
+    why = "extra chances (chances = c) and multinomial sampling (sampling = multinomial) decide inside the trajectory; "
+          "write chances = 0 and sampling = end to use another rule";
     return false;
   }
   if (test.is_portkey() && (typeid(*this) != typeid(MetropolisHastingsMCMC)))

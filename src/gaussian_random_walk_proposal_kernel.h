@@ -59,7 +59,10 @@ public:
   
   std::vector<std::string> get_variables() const;
   bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
-                        arma::colvec &mean, arma::mat &covariance) const; // (TW-S3)
+                        arma::colvec &mean, arma::mat &covariance) const;
+  // (UM-19) the moments above on the kernel's scale, with a transform too
+  bool proposal_scale_gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                       arma::colvec &mean, arma::mat &covariance) const; // (TW-S3)
   
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   

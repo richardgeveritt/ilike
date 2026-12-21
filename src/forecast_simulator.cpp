@@ -51,29 +51,54 @@ void ForecastSimulator::make_copy(const ForecastSimulator &another)
   this->forecast_data = another.forecast_data;
   this->variable = another.variable;
   this->from = another.from;
+  this->rows_variable = another.rows_variable;
 }
 
 Parameters ForecastSimulator::independent_simulate(RandomNumberGenerator &rng,
                                                    const Parameters &conditioned_on_parameters) const
 {
   const Data &data = *this->forecast_data;
-  const arma::uword rows = data[this->variable].n_rows;
-  if ((this->from < 1) || (this->from > rows))
-    Rcpp::stop("a prequential scoring rule: from = " + std::to_string(this->from) + " is not a row of " + this->variable +
-               " (rows 1 to " + std::to_string(rows) + ").");
+  // (RL1) the rows forecast, term by term: from `from` on, or those listed by rows = r
+  const std::vector<arma::uword> rows = this->rows_forecast();
+  const arma::uword terms = rows.size();
   arma::mat forecasts;
-  for (arma::uword t = this->from; t <= rows; ++t)
+  // (generalised-bayes.md GB4-G) a forecast generator's rows' noise, in turn
+  arma::colvec noise;
+  for (arma::uword k = 0; k < terms; ++k)
   {
+    const arma::uword t = rows[k];
     Data drawn = this->forecast(rng, conditioned_on_parameters, data, int(t));
+    if (const arma::mat* u = static_cast<const Parameters&>(drawn).find_vector("ilike_noise"))
+    {
+      if (k == 0)
+        noise.set_size(terms*u->n_elem);
+      if (noise.n_elem != terms*u->n_elem)
+        Rcpp::stop("a prequential forecast written as a generator: the noise of row " + std::to_string(t) + " has " +
+                   std::to_string(u->n_elem) + " numbers, and each row's must have the same number.");
+      if (u->n_elem > 0)
+        noise.subvec(k*u->n_elem, (k + 1)*u->n_elem - 1) = arma::vectorise(*u);
+    }
     arma::rowvec row = arma::vectorise(drawn[this->variable]).t();
-    if (t == this->from)
-      forecasts.set_size(rows - this->from + 1, row.n_elem);
+    if (k == 0)
+      forecasts.set_size(terms, row.n_elem);
     if (row.n_elem != forecasts.n_cols)
       Rcpp::stop("a prequential scoring rule: the forecast of row " + std::to_string(t) + " has " +
                  std::to_string(row.n_elem) + " elements, others " + std::to_string(forecasts.n_cols) + ".");
-    forecasts.row(t - this->from) = row;
+    forecasts.row(k) = row;
   }
-  return Parameters(this->variable, forecasts);
+  Parameters output(this->variable, forecasts);
+  if (noise.n_elem > 0)
+    output["ilike_noise"] = noise;
+  return output;
+}
+
+void ForecastSimulator::simulate_row(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters, arma::uword t,
+                                     arma::rowvec &row, arma::colvec &noise) const
+{
+  Data drawn = this->forecast(rng, conditioned_on_parameters, *this->forecast_data, int(t));
+  row = arma::vectorise(drawn[this->variable]).t();
+  const arma::mat* u = static_cast<const Parameters&>(drawn).find_vector("ilike_noise");
+  noise = (u != NULL) ? arma::colvec(arma::vectorise(*u)) : arma::colvec();
 }
 
 void ForecastSimulator::independent_simulate_many(RandomNumberGenerator &rng,

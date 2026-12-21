@@ -538,7 +538,14 @@ public:
   // (particles 2i and 2i + 1: X and Y of pair i), each run as a lagged coupled
   // pair (MCMC::run_coupled_pair) to time length with the lag; the meeting
   // times, by pair, after the run
-  void set_coupled_pairs(size_t length, size_t lag);
+  // unmoved: the model's random variables that no move of the cycle changes
+  // (from the language; empty when not known), refused at the start when a
+  // pair's chains differ in one (they could never meet)
+  void set_coupled_pairs(size_t length, size_t lag,
+                         const std::vector<std::string> &unmoved = std::vector<std::string>(),
+                         size_t cap = 0);
+  // (UM-12) whether each pair met before the cap (all true without a cap)
+  const std::vector<bool>& get_pairs_met() const;
   const std::vector<size_t>& get_meeting_times() const;
   // (dev/plan.md 3.21 (c2')) move the particles only at the steps where they
   // are resampled, as in SMC^2 (Chopin et al. 2013): at the other steps they
@@ -596,6 +603,9 @@ protected:
     size_t length = 0;
     size_t lag = 1;
     std::vector<size_t> meeting_times;
+    std::vector<std::string> unmoved;
+    size_t cap = 0;
+    std::vector<bool> met;
   };
   std::unique_ptr<CoupledPairs> coupled_pairs;
   bool move_only_after_resampling = false;

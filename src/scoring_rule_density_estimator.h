@@ -6,6 +6,7 @@
 using namespace Rcpp;
 
 #include "density_estimator.h"
+#include "scored_rows.h"
 
 namespace ilike
 {
@@ -90,7 +91,8 @@ public:
   // (GB-19 S3) data: the data, for a generator given it (covariates)
   arma::mat gradient_of_log(const std::string &variable, const Parameters &parameters,
                             const arma::mat &x, const arma::mat &noise, const arma::mat &y,
-                            const arma::colvec &c = arma::colvec(), const Data* data = NULL) const;
+                            const arma::colvec &c = arma::colvec(), arma::mat* whole = NULL,
+                            const arma::colvec &c_whole = arma::colvec()) const;
   // d loss / d x_a for each simulation a (m x d), equal weights
   arma::mat loss_gradient_in_simulations(const arma::mat &x, const arma::mat &y, const arma::colvec &c = arma::colvec()) const;
   // (GB-19 S3) the same for the rule as it is used: row by row (prequential,
@@ -107,7 +109,18 @@ public:
   // (GB-19 S3) with covariates: each simulation is a whole data set at the
   // observed covariates, scored row by row as a prequential rule from row 1;
   // the rows are exchangeable, so data tempering may take them in a random order
-  void set_covariate_rows() { this->prequential_from = 1; this->covariate_rows = true; }
+  // (GB-19 S3; GB4-M: from the given first row scored, 1 by default)
+  void set_covariate_rows() { if (this->prequential_from == 0) this->prequential_from = 1; this->covariate_rows = true; }
+  size_t get_prequential_from() const { return this->prequential_from; }
+  // (generalised-bayes.md RL1) sbi(…, rows = r): a prequential rule scores
+  // only the rows listed in the data variable r (term j is the j-th listed)
+  void set_rows_variable(const std::string &rows_variable_in) { this->rows_variable = rows_variable_in; }
+  // (GB4-M) where row t's forecasts are in a simulation scored row by row:
+  // element (t, c) at offset + t + c * stride, with stride the simulation's
+  // rows (a whole data set at the data has every row; a simulation drawn row
+  // by row has the rows scored only) and offset its rows before the first
+  // scored; checked and returned here
+  arma::uword row_stride(const arma::mat &x, const arma::mat &y) const;
   bool has_covariate_rows() const { return this->covariate_rows; }
   bool has_tempering_order() const { return !this->tempering_order.empty(); }
   // (GB5) pro(…): the simulations are `copies` blocks of equal size, one per
@@ -148,6 +161,7 @@ protected:
   bool prepared;
   size_t prequential_from = 0;                     // (GB4) 0: not prequential
   bool covariate_rows = false;                     // (GB-19 S3)
+  std::string rows_variable;                       // (RL1) empty: rows from prequential_from on
   size_t copies = 1;                               // (GB5)
   std::vector<std::string> copy_variables;         // (GB10)
   std::vector<size_t> tempering_order;             // (GB11) empty: the rows' order

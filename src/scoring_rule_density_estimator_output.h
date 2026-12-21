@@ -32,6 +32,19 @@ public:
   // (GB3) the gradient of the log of the factor (-rate * loss) with respect to
   // variable, at the parameters the simulations were made at
   arma::mat gradient_of_log(const std::string &variable, const Parameters &parameters, const Data &data) const;
+  // (generalised-bayes.md GB4-R) the same, rows whose forecasts are not
+  // drawn left out, and the part of the rows wholly in (in whole)
+  arma::mat gradient_of_log(const std::string &variable, const Parameters &parameters, const Data &data, arma::mat* whole) const;
+  // each row's weight in the target (1 for every row when not tempered)
+  arma::colvec row_weights(arma::uword n) const;
+  // (generalised-bayes.md GB4-L) a forecast's rows drawn when they enter the
+  // sequence: m simulations of `columns` numbers, none drawn (NaN); then term
+  // t's m forecasts (m x d) and noise (m x q, or empty) put in, its cached
+  // term cleared, the others kept
+  void start_rows(arma::uword m, arma::uword columns);
+  void fill_row(arma::uword t, arma::uword terms, const arma::mat &values, const arma::mat &row_noise);
+  const arma::mat &get_simulations() const { return this->simulations; }
+  const arma::mat &get_noise() const { return this->noise; }
 
 protected:
 

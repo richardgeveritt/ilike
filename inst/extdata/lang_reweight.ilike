@@ -1,0 +1,28 @@
+// Reusing one posterior sample for nearby posteriors, without new runs.
+//
+// After the MCMC run below,
+//   recipe = compile("lang_reweight.ilike")
+//   MCMC(recipe, results_name = "chain")
+//   reweight("chain", recipe, list(rate = c(0.7, 1.4, 0.05)), factor = "y", burn_in = 1000)$cases
+//   reweight("chain", recipe, list(prior_power = c(0.5, 2)), burn_in = 1000)$cases
+//   leave_out("chain", recipe, "y", burn_in = 1000)
+// reweight the chain's points to the posterior at other learning rates of the
+// likelihood, or with the prior raised to a power; leave_out gives each
+// observation's log predictive density given the posterior without it (the
+// last observation is an outlier). Each case has the Pareto k-hat of its
+// weights and their effective sample size: a case marked unreliable (k-hat
+// above about 0.7, or fewer than 100 effective points; here rate 0.05 and the
+// outlier) needs a run of its own. The likelihood's loop runs over length(y),
+// so it is split into one term per observation.
+data {
+  y = [0.3, 1.1, -0.4, 2.0, 0.9, 1.6, 0.2, 1.4, 9.0]
+}
+model {
+  mu ~ norm(0, 2)
+  for (i in 1:length(y)) y[i] ~ norm(mu, 1)
+  rate y = 1
+}
+algorithm mcmc {
+  move = metropolis(norm_rw(mu, 0.6))
+  termination = iterations(21000)
+}

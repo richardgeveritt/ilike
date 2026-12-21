@@ -18,8 +18,11 @@ namespace ilike
 //   get closer, but in continuous spaces do not meet);
 // - common_draw: one draw for both chains (an independent proposal, whose
 //   law does not depend on the chain: its maximal coupling);
-// - none: the kernel cannot be coupled.
-enum class CouplingKind : unsigned char { automatic, reflection, maximal, common, common_draw, none };
+// - none: the kernel cannot be coupled;
+// - w2 (UM-26): common random numbers, with a kernel's own choice among
+//   points (multinomial HMC's point of the trajectory) coupled by the W2
+//   optimal transport coupling instead of the maximal one.
+enum class CouplingKind : unsigned char { automatic, reflection, maximal, common, common_draw, none, w2 };
 
 struct Coupling
 {
@@ -37,6 +40,7 @@ inline std::string coupling_name(CouplingKind kind)
     case CouplingKind::maximal: return "maximal";
     case CouplingKind::common: return "common";
     case CouplingKind::common_draw: return "common draw";
+    case CouplingKind::w2: return "w2";
     default: return "none";
   }
 }

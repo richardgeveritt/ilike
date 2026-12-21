@@ -105,6 +105,7 @@ calibrate_rate = function(recipe,
   if (!is.numeric(current_rate) || length(current_rate) != 1 || !(current_rate > 0))
     stop("calibrate_rate: current_rate is the positive rate the loss factor was compiled with.", call. = FALSE)
   number = rate_factor_number(recipe, factor, "factor")
+  rate_covariates_given(recipe, number, data, "calibrate_rate", "data")
   draws = rate_prior_draws(recipe, if (method == "reference") 2 * pairs else pairs, seed, model_parameter_list)
   # (GB13) a pro(…) factor is calibrated on its diagonal, all copies equal: there its target is the m-th power of
   # the generalised posterior at rate w/m, so the rules give that posterior's rate w_G and pro's rate is m w_G. The
@@ -116,6 +117,12 @@ calibrate_rate = function(recipe,
       stop("calibrate_rate(method = \"coverage\") is not for a pro(...) factor: a predictively oriented posterior is meant not to ",
            "concentrate on one parameter value, which coverage calibration assumes. Use \"reference\", \"unit_information\", ",
            "\"information\", or tune_rate.", call. = FALSE)
+    # (generalised-bayes.md GB-12; owner, 2026-12-20: "Keep, with a warning") the rules are for Gibbs posteriors of one
+    # parameter value; on PrO they are applied on the diagonal, where they have no stated meaning in the PrO papers
+    warning(paste("calibrate_rate: factor ", number, " is a predictively oriented posterior (pro(...)). The rules of calibrate_rate ",
+                  "are for generalised posteriors of one parameter value; here they are applied where all the copies are equal, ",
+                  "which the PrO papers give no grounds for. tune_rate, which chooses the rate by how well the posterior ",
+                  "predicts held-out data, is the principled choice for a PrO rate.", sep = ""), call. = FALSE)
     current_rate = pro$rate
     draws = lapply(draws, rate_pro_first_copy, pro)
   }
@@ -292,12 +299,7 @@ rate_information = function(prepared, number, minimiser, template, data, step, c
     if (is.null(data))
       stop("calibrate_rate(method = \"information\"): the loss is not written as model statements, so give its data, one ",
            "observation per row (data = list(y = y)), to evaluate it at one observation at a time.", call. = FALSE)
-    n = NROW(data[[1]])
-    sapply(seq_len(n), function(i) {
-      one = prepared$recipe
-      one$data_override = lapply(data, function(v) if (is.matrix(v)) v[i, , drop = FALSE] else v[i])
-      -do_evaluate_log(one, prepared$model_parameter_list, list(), point, number, "", seed) / current_rate
-    })
+    -rate_factor_at_rows(prepared, number, list(point), data, seed, "calibrate_rate(method = \"information\")")[1, ] / current_rate
   }
   x = unlist(minimiser)
   p = length(x)
@@ -366,6 +368,23 @@ MASS_ginv = function(S)
 }
 
 # a factor's number (from 1), from its name or number
+# (generalised-bayes.md GB-19 S3b2) a factor with covariates (sbi(..., covariates = x)) simulates at them, so data
+# given for it (test or training rows, rows to divide into folds or to resample) carries the covariates' rows with
+# the responses'
+rate_covariates_given = function(recipe, number, data, who, what)
+{
+  covariates = if (is.list(recipe$factor[[number]])) recipe$factor[[number]]$sbi_covariates else NULL
+  if (is.null(data) || is.null(covariates))
+    return(invisible(NULL))
+  covariates = strsplit(covariates, ";", fixed = TRUE)[[1]]
+  missing = setdiff(covariates, names(data))
+  if (length(missing) > 0)
+    stop(paste(who, ": the factor simulates its data at its covariates (", paste(covariates, collapse = ", "), "), so ", what,
+               " gives their rows with the responses' (", what, " = list(..., ", missing[1], " = ...)); missing: ",
+               paste(missing, collapse = ", "), ".", sep = ""), call. = FALSE)
+  invisible(NULL)
+}
+
 rate_factor_number = function(recipe, factor, what)
 {
   names = recipe$factor_names
@@ -507,7 +526,9 @@ rate_unflatten = function(x, template)
 #'   test rows are scored as the model scores them alone, given the parameters: for a time series, write the past a
 #'   row depends on into the row (lagged values as data, e.g. \code{data = list(y = y[-1], x = y[-n])}).
 #' @return A list: \code{scores}, a data frame with a row per rate (\code{rate}, \code{score}, its standard deviation
-#' \code{score_sd} over the repeats, and each parameter's posterior mean and standard deviation, \code{mean_theta},
+#' \code{score_sd} over the repeats, \code{khat}, the Pareto shape of the weights of the first run's particles at that
+#' rate (each rate's posterior is the run's particles reweighted to it, before that rate's moves; above 0.7 that
+#' reweighting is unreliable: add rates in between, or more particles), and each parameter's posterior mean and standard deviation, \code{mean_theta},
 #' \code{sd_theta}, … for the first run); \code{rate}, the rate with the smallest mean score; and \code{posteriors},
 #' for each rate, the first run's particles (\code{points}, a list of named lists) and their normalised
 #' \code{log_weights}.
@@ -547,15 +568,10 @@ tune_rate = function(recipe,
     n = NROW(data[[1]])
     if (any(sapply(data, NROW) != n))
       stop("tune_rate: the variables of data have different numbers of rows.", call. = FALSE)
+    rate_covariates_given(recipe, rate_factor_number(recipe, factor, "factor"), data, "tune_rate", "data")
     if (!is.numeric(folds) || (length(folds) != 1) || (folds < 2) || (folds > n) || (folds != round(folds)))
       stop(paste("tune_rate: folds is a whole number from 2 to the number of observations (", n, ").", sep = ""), call. = FALSE)
-    # (the folds by R's generator, seeded here; the caller's state is put back)
-    saved = if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL
-    on.exit(if (!is.null(saved)) assign(".Random.seed", saved, envir = globalenv()), add = TRUE)
-    set.seed(seed)
-    # random: folds of (nearly) equal size in a random order; contiguous and forward: K blocks of consecutive rows,
-    # of sizes differing by at most one, in the rows' order
-    assignment = if (split == "random") sample(rep(seq_len(folds), length.out = n)) else ceiling(seq_len(n) * folds / n)
+    assignment = rate_fold_assignment(n, folds, split, seed)
     rows_of = function(v, rows) if (is.matrix(v)) v[rows, , drop = FALSE] else v[rows]
     # forward: block k is predicted from blocks 1 to k - 1 only, so the first block is never a test
     tested = if (split == "forward") seq_len(folds)[-1] else seq_len(folds)
@@ -578,6 +594,8 @@ tune_rate = function(recipe,
     stop("tune_rate: test is a named list of the test data's variables (e.g. test = list(y = c(...))).", call. = FALSE)
   rates = sort(unique(rates))
   number = rate_factor_number(recipe, factor, "factor")
+  rate_covariates_given(recipe, number, test, "tune_rate", "test")
+  rate_covariates_given(recipe, number, train, "tune_rate", "train")
   # (GB13) a pro(…) factor's own rate is the recipe's (its default, copies, is not 1)
   pro = rate_pro_info(recipe, number)
   if (!is.null(pro))
@@ -593,26 +611,11 @@ tune_rate = function(recipe,
     if (score == "factor")
       return(do_predictive_score(prepared$recipe, prepared$model_parameter_list, unname(posterior$points),
                                  posterior$log_weights, number, points, test, run_seed))
-    n_test = NROW(test[[1]])
+    values = rate_factor_at_rows(prepared, number, posterior$points, test, run_seed, "tune_rate: score = \"log\"") / current_rate
     total = 0
-    for (i in seq_len(n_test))
+    for (i in seq_len(ncol(values)))
     {
-      row = lapply(test, function(v) if (is.matrix(v)) v[i, , drop = FALSE] else v[i])
-      one = prepared$recipe
-      one$data_override = row
-      # (GB12, S2-a) a likelihood written as statements follows the test row only if its loop runs over the data's
-      # size (length(y)), read at run time; a loop to a number or a constant fails here
-      l = tryCatch(sapply(posterior$points, function(p) do_evaluate_log(one, prepared$model_parameter_list, list(), p, number, "",
-                                                                        run_seed)) / current_rate,
-                   error = function(e) {
-                     if (grepl("outside the variable|same size", conditionMessage(e)))
-                       stop(paste("tune_rate: score = \"log\" evaluates the factor at one test observation at a time, so a ",
-                                  "likelihood written as statements must loop over the data's size, for (i in 1:length(y)), ",
-                                  "not over a number or a constant, and its size must not be fixed elsewhere in the model (",
-                                  conditionMessage(e), ")", sep = ""), call. = FALSE)
-                     stop(e)
-                   })
-      a = posterior$log_weights + l
+      a = posterior$log_weights + values[, i]
       total = total - (max(a) + log(sum(exp(a - max(a)))))
     }
     total
@@ -628,7 +631,8 @@ tune_rate = function(recipe,
       scores[j, r] = score_one(posteriors[[j]], seed + 1000 * (r - 1) + j)
   }
   table = data.frame(rate = rates, score = rowMeans(scores),
-                     score_sd = if (repeats > 1) apply(scores, 1, stats::sd) else NA_real_)
+                     score_sd = if (repeats > 1) apply(scores, 1, stats::sd) else NA_real_,
+                     khat = vapply(first, function(p) if (is.null(p$khat)) NA_real_ else p$khat, numeric(1)))
   for (j in seq_along(rates))
   {
     w = exp(first[[j]]$log_weights)
@@ -642,6 +646,45 @@ tune_rate = function(recipe,
     }
   }
   list(scores = table, rate = rates[which.min(table$score)], posteriors = first)
+}
+
+# (GB20 stage 1; from tune_rate's log score, GB12) a factor's value at each point (the result's rows) with one row of
+# data at a time (its columns): data_override holds that row. A likelihood written as statements follows the row only
+# if its loop runs over the data's size (length(y)), read at run time; a loop to a number or a constant fails here.
+# Shared by tune_rate (score = "log"), calibrate_rate (method = "information") and leave_out.
+rate_factor_at_rows = function(prepared, number, points, data, seed, who)
+{
+  n = NROW(data[[1]])
+  out = matrix(0, length(points), n)
+  for (i in seq_len(n))
+  {
+    one = prepared$recipe
+    one$data_override = lapply(data, function(v) if (is.matrix(v)) v[i, , drop = FALSE] else v[i])
+    out[, i] = tryCatch(vapply(points, function(p) do_evaluate_log(one, prepared$model_parameter_list, list(), p, number, "", seed),
+                               numeric(1)),
+                        error = function(e) {
+                          if (grepl("outside the variable|same size", conditionMessage(e)))
+                            stop(paste(who, " evaluates the factor at one observation at a time, so a ",
+                                       "likelihood written as statements must loop over the data's size, for (i in 1:length(y)), ",
+                                       "not over a number or a constant, and its size must not be fixed elsewhere in the model (",
+                                       conditionMessage(e), ")", sep = ""), call. = FALSE)
+                          stop(e)
+                        })
+  }
+  out
+}
+
+# (GB14, GB20 stage 1) each of n rows' fold, from 1 to folds: random, folds of (nearly) equal size in a random order
+# (R's generator, seeded here; the caller's state is put back); contiguous and forward, K blocks of consecutive rows,
+# of sizes differing by at most one, in the rows' order. Shared by tune_rate and leave_out.
+rate_fold_assignment = function(n, folds, split, seed)
+{
+  if (split != "random")
+    return(ceiling(seq_len(n) * folds / n))
+  saved = if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL
+  on.exit(if (!is.null(saved)) assign(".Random.seed", saved, envir = globalenv()), add = TRUE)
+  set.seed(seed)
+  sample(rep(seq_len(folds), length.out = n))
 }
 
 # (GB2b, GB2d) the SMC section `algorithm`, which anneals the loss factor
@@ -690,7 +733,9 @@ rate_path_run = function(recipe, algorithm, path, rates, model_parameter_list, r
     log_weights = sapply(particles, function(p) p$LogWeight[1])
     log_weights = log_weights - max(log_weights)
     log_weights = log_weights - log(sum(exp(log_weights)))
-    list(points = lapply(particles, rate_point), log_weights = unname(log_weights))
+    # (GB20-4) the k-hat of this target's weights, as the output records it (of the raw weights when smoothed)
+    khat = if ("ParetoK" %in% names(rows)) as.numeric(rows$ParetoK[1]) else NA_real_
+    list(points = lapply(particles, rate_point), log_weights = unname(log_weights), khat = khat)
   })
 }
 

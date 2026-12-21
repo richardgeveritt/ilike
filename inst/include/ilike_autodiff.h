@@ -16,7 +16,9 @@
 //   derivative in one direction, one evaluation per element.
 // For second derivatives (second_gradient = autodiff) the
 // same template is instantiated with Dual2 (hyper-dual numbers):
-// one evaluation gives one entry of the Hessian.
+// one evaluation gives one entry of the Hessian; with
+// second_gradient = autodiff(reverse), with VarDual (forward-over-reverse):
+// one evaluation and one sweep give one column.
 
 #ifndef ILIKE_AUTODIFF_H
 #define ILIKE_AUTODIFF_H
@@ -131,84 +133,106 @@ inline Dual2 &Dual2::operator/=(const Dual2 &b) { *this = *this / b; return *thi
 
 // --- reverse mode: numbers recorded on a tape -------------------------------------
 
+// (forward-over-reverse) the reverse-mode number is a template on the number
+// S it carries: double for gradients (Var), and Dual for second derivatives
+// (VarDual), whose values and partials carry their derivative in one
+// direction, so that the sweep back along the tape gives the gradient's
+// derivative in that direction, a column of the Hessian
+
+// helper: S in a parameter that does not take part in deducing S
+template <class S> struct ad_identity { typedef S type; };
+
 // one operation: the result's parents (-1: none) and its partial derivative
 // with respect to each
-struct TapeNode
+template <class S> struct TapeNodeT
 {
   int a;
   int b;
-  double da;
-  double db;
+  S da;
+  S db;
 };
+typedef TapeNodeT<double> TapeNode;
 
-// the tape of the current thread (its capacity is kept between gradients)
-inline std::vector<TapeNode> &reverse_tape()
+// the tape of the current thread, one for each S (its capacity is kept
+// between gradients)
+template <class S> inline std::vector<TapeNodeT<S>> &reverse_tape_of()
 {
-  thread_local std::vector<TapeNode> tape;
+  thread_local std::vector<TapeNodeT<S>> tape;
   return tape;
 }
+inline std::vector<TapeNode> &reverse_tape() { return reverse_tape_of<double>(); }
 
 // a value, its place on the tape (-1 for a constant, which is not recorded)
 // and the tape (carried, so that an operation does not look up the thread's
 // tape, a call on some platforms, for every operation)
-struct Var
+template <class S> struct VarT
 {
-  double value;
+  S value;
   int index;
-  std::vector<TapeNode> *tape;
-  Var(double value_in = 0.0) : value(value_in), index(-1), tape(nullptr) {}
-  Var(double value_in, int index_in, std::vector<TapeNode> *tape_in) : value(value_in), index(index_in), tape(tape_in) {}
-  Var &operator+=(const Var &b);
-  Var &operator-=(const Var &b);
-  Var &operator*=(const Var &b);
-  Var &operator/=(const Var &b);
+  std::vector<TapeNodeT<S>> *tape;
+  VarT(double value_in = 0.0) : value(value_in), index(-1), tape(nullptr) {}
+  template <class U = S, typename std::enable_if<!std::is_same<U, double>::value, int>::type = 0>
+  VarT(const S &value_in) : value(value_in), index(-1), tape(nullptr) {}
+  VarT(const S &value_in, int index_in, std::vector<TapeNodeT<S>> *tape_in) : value(value_in), index(index_in), tape(tape_in) {}
+  VarT &operator+=(const VarT &b);
+  VarT &operator-=(const VarT &b);
+  VarT &operator*=(const VarT &b);
+  VarT &operator/=(const VarT &b);
 };
+typedef VarT<double> Var;
+typedef VarT<Dual> VarDual;
 
-inline Var var_unary(double value, const Var &a, double da)
+template <class S>
+inline VarT<S> var_unary(typename ad_identity<S>::type value, const VarT<S> &a, typename ad_identity<S>::type da)
 {
   if (a.index < 0)
-    return Var(value);
-  a.tape->push_back(TapeNode{a.index, -1, da, 0.0});
-  return Var(value, (int)a.tape->size() - 1, a.tape);
+    return VarT<S>(value);
+  a.tape->push_back(TapeNodeT<S>{a.index, -1, da, S(0.0)});
+  return VarT<S>(value, (int)a.tape->size() - 1, a.tape);
 }
 
-inline Var var_binary(double value, const Var &a, double da, const Var &b, double db)
+template <class S>
+inline VarT<S> var_binary(typename ad_identity<S>::type value, const VarT<S> &a, typename ad_identity<S>::type da,
+                          const VarT<S> &b, typename ad_identity<S>::type db)
 {
   if (a.index < 0)
     return var_unary(value, b, db);
   if (b.index < 0)
     return var_unary(value, a, da);
-  a.tape->push_back(TapeNode{a.index, b.index, da, db});
-  return Var(value, (int)a.tape->size() - 1, a.tape);
+  a.tape->push_back(TapeNodeT<S>{a.index, b.index, da, db});
+  return VarT<S>(value, (int)a.tape->size() - 1, a.tape);
 }
 
-inline Var operator+(const Var &a) { return a; }
-inline Var operator-(const Var &a) { return var_unary(-a.value, a, -1.0); }
-inline Var operator+(const Var &a, const Var &b) { return var_binary(a.value + b.value, a, 1.0, b, 1.0); }
-inline Var operator+(const Var &a, double b) { return var_unary(a.value + b, a, 1.0); }
-inline Var operator+(double a, const Var &b) { return var_unary(a + b.value, b, 1.0); }
-inline Var operator-(const Var &a, const Var &b) { return var_binary(a.value - b.value, a, 1.0, b, -1.0); }
-inline Var operator-(const Var &a, double b) { return var_unary(a.value - b, a, 1.0); }
-inline Var operator-(double a, const Var &b) { return var_unary(a - b.value, b, -1.0); }
-inline Var operator*(const Var &a, const Var &b) { return var_binary(a.value * b.value, a, b.value, b, a.value); }
-inline Var operator*(const Var &a, double b) { return var_unary(a.value * b, a, b); }
-inline Var operator*(double a, const Var &b) { return var_unary(a * b.value, b, a); }
-inline Var operator/(const Var &a, const Var &b) { return var_binary(a.value / b.value, a, 1.0 / b.value, b, -a.value / (b.value * b.value)); }
-inline Var operator/(const Var &a, double b) { return var_unary(a.value / b, a, 1.0 / b); }
-inline Var operator/(double a, const Var &b) { return var_unary(a / b.value, b, -a / (b.value * b.value)); }
-inline Var &Var::operator+=(const Var &b) { *this = *this + b; return *this; }
-inline Var &Var::operator-=(const Var &b) { *this = *this - b; return *this; }
-inline Var &Var::operator*=(const Var &b) { *this = *this * b; return *this; }
-inline Var &Var::operator/=(const Var &b) { *this = *this / b; return *this; }
+template <class S> inline VarT<S> operator+(const VarT<S> &a) { return a; }
+template <class S> inline VarT<S> operator-(const VarT<S> &a) { return var_unary(-a.value, a, -1.0); }
+template <class S> inline VarT<S> operator+(const VarT<S> &a, const VarT<S> &b) { return var_binary(a.value + b.value, a, 1.0, b, 1.0); }
+template <class S> inline VarT<S> operator+(const VarT<S> &a, double b) { return var_unary(a.value + b, a, 1.0); }
+template <class S> inline VarT<S> operator+(double a, const VarT<S> &b) { return var_unary(a + b.value, b, 1.0); }
+template <class S> inline VarT<S> operator-(const VarT<S> &a, const VarT<S> &b) { return var_binary(a.value - b.value, a, 1.0, b, -1.0); }
+template <class S> inline VarT<S> operator-(const VarT<S> &a, double b) { return var_unary(a.value - b, a, 1.0); }
+template <class S> inline VarT<S> operator-(double a, const VarT<S> &b) { return var_unary(a - b.value, b, -1.0); }
+template <class S> inline VarT<S> operator*(const VarT<S> &a, const VarT<S> &b) { return var_binary(a.value * b.value, a, b.value, b, a.value); }
+template <class S> inline VarT<S> operator*(const VarT<S> &a, double b) { return var_unary(a.value * b, a, b); }
+template <class S> inline VarT<S> operator*(double a, const VarT<S> &b) { return var_unary(a * b.value, b, a); }
+template <class S> inline VarT<S> operator/(const VarT<S> &a, const VarT<S> &b) { return var_binary(a.value / b.value, a, 1.0 / b.value, b, -a.value / (b.value * b.value)); }
+template <class S> inline VarT<S> operator/(const VarT<S> &a, double b) { return var_unary(a.value / b, a, 1.0 / b); }
+template <class S> inline VarT<S> operator/(double a, const VarT<S> &b) { return var_unary(a / b.value, b, -a / (b.value * b.value)); }
+template <class S> inline VarT<S> &VarT<S>::operator+=(const VarT<S> &b) { *this = *this + b; return *this; }
+template <class S> inline VarT<S> &VarT<S>::operator-=(const VarT<S> &b) { *this = *this - b; return *this; }
+template <class S> inline VarT<S> &VarT<S>::operator*=(const VarT<S> &b) { *this = *this * b; return *this; }
+template <class S> inline VarT<S> &VarT<S>::operator/=(const VarT<S> &b) { *this = *this / b; return *this; }
 
-inline Var dual_function(const Var &a, double value, double slope) { return var_unary(value, a, slope); }
+template <class S> inline VarT<S> dual_function(const VarT<S> &a, typename ad_identity<S>::type value, typename ad_identity<S>::type slope)
+{
+  return var_unary(value, a, slope);
+}
 
 // --- what the two types share ------------------------------------------------------
 
 inline double value_of(double a) { return a; }
 inline double value_of(const Dual &a) { return a.value; }
-inline double value_of(const Var &a) { return a.value; }
 inline double value_of(const Dual2 &a) { return a.value; }
+template <class S> inline double value_of(const VarT<S> &a) { return value_of(a.value); }
 
 // comparisons compare values (a branch on a value is constant near it)
 #define ILIKE_AD_COMPARISON(N, op) \
@@ -220,6 +244,7 @@ inline double value_of(const Dual2 &a) { return a.value; }
   ILIKE_AD_COMPARISON(N, >=) ILIKE_AD_COMPARISON(N, ==) ILIKE_AD_COMPARISON(N, !=)
 ILIKE_AD_COMPARISONS(Dual)
 ILIKE_AD_COMPARISONS(Var)
+ILIKE_AD_COMPARISONS(VarDual)
 ILIKE_AD_COMPARISONS(Dual2)
 #undef ILIKE_AD_COMPARISONS
 #undef ILIKE_AD_COMPARISON
@@ -249,7 +274,6 @@ ILIKE_AD_COMPARISONS(Dual2)
   } \
   inline N pow(double a, const N &b) { double p = std::pow(a, b.value); return dual_function(b, p, p * std::log(a)); }
 ILIKE_AD_FUNCTIONS(Dual)
-ILIKE_AD_FUNCTIONS(Var)
 #undef ILIKE_AD_FUNCTIONS
 
 // digamma, for the generated second derivatives of model statements
@@ -308,14 +332,53 @@ inline Dual pow(const Dual &a, const Dual &b)
   double from_b = (b.derivative == 0.0) ? 0.0 : p * std::log(a.value) * b.derivative;
   return Dual(p, from_a + from_b);
 }
-inline Var pow(const Var &a, const Var &b)
+
+// trigamma, the slope of digamma on reverse-mode numbers
+inline double trigamma(double a) { return boost::math::trigamma(a); }
+inline Dual trigamma(const Dual &a) { return dual_function(a, boost::math::trigamma(a.value), boost::math::polygamma(2, a.value)); }
+
+// the functions on reverse-mode numbers: f(a) = f(a.value), with slope
+// f'(a.value), both computed on S (double, or Dual for second derivatives)
+template <class S> inline VarT<S> exp(const VarT<S> &a) { using std::exp; S e = exp(a.value); return var_unary(e, a, e); }
+template <class S> inline VarT<S> log(const VarT<S> &a) { using std::log; return var_unary(log(a.value), a, 1.0 / a.value); }
+template <class S> inline VarT<S> sqrt(const VarT<S> &a) { using std::sqrt; S r = sqrt(a.value); return var_unary(r, a, 0.5 / r); }
+template <class S> inline VarT<S> log1p(const VarT<S> &a) { using std::log1p; return var_unary(log1p(a.value), a, 1.0 / (1.0 + a.value)); }
+template <class S> inline VarT<S> expm1(const VarT<S> &a) { using std::expm1; using std::exp; return var_unary(expm1(a.value), a, exp(a.value)); }
+template <class S> inline VarT<S> sin(const VarT<S> &a) { using std::sin; using std::cos; return var_unary(sin(a.value), a, cos(a.value)); }
+template <class S> inline VarT<S> cos(const VarT<S> &a) { using std::sin; using std::cos; return var_unary(cos(a.value), a, -sin(a.value)); }
+template <class S> inline VarT<S> tan(const VarT<S> &a) { using std::tan; S t = tan(a.value); return var_unary(t, a, 1.0 + t * t); }
+template <class S> inline VarT<S> sinh(const VarT<S> &a) { using std::sinh; using std::cosh; return var_unary(sinh(a.value), a, cosh(a.value)); }
+template <class S> inline VarT<S> cosh(const VarT<S> &a) { using std::sinh; using std::cosh; return var_unary(cosh(a.value), a, sinh(a.value)); }
+template <class S> inline VarT<S> tanh(const VarT<S> &a) { using std::tanh; S t = tanh(a.value); return var_unary(t, a, 1.0 - t * t); }
+template <class S> inline VarT<S> atan(const VarT<S> &a) { using std::atan; return var_unary(atan(a.value), a, 1.0 / (1.0 + a.value * a.value)); }
+template <class S> inline VarT<S> abs(const VarT<S> &a) { return (a.value < 0.0) ? -a : a; } // (one-sided at 0)
+template <class S> inline VarT<S> fabs(const VarT<S> &a) { return abs(a); }
+template <class S> inline VarT<S> lgamma(const VarT<S> &a) { using std::lgamma; return var_unary(lgamma(a.value), a, digamma(a.value)); }
+template <class S> inline VarT<S> digamma(const VarT<S> &a) { return var_unary(digamma(a.value), a, trigamma(a.value)); }
+template <class S> inline VarT<S> pow(const VarT<S> &a, double b)
 {
-  if (b.index < 0)
-    return pow(a, b.value);
-  if (a.index < 0)
-    return pow(a.value, b);
-  double p = std::pow(a.value, b.value);
-  return var_binary(p, a, b.value * std::pow(a.value, b.value - 1.0), b, p * std::log(a.value));
+  using std::pow;
+  if (b == 0.0)
+    return VarT<S>(1.0);
+  return var_unary(pow(a.value, b), a, b * pow(a.value, b - 1.0));
+}
+template <class S> inline VarT<S> pow(double a, const VarT<S> &b) { using std::pow; S p = pow(a, b.value); return var_unary(p, b, p * std::log(a)); }
+
+// whether a number carries a derivative (an exponent that does not is a
+// constant: the log term is skipped, so a negative base is fine)
+inline bool carries_derivative(double) { return false; }
+inline bool carries_derivative(const Dual &a) { return a.derivative != 0.0; }
+
+template <class S> inline VarT<S> pow(const VarT<S> &a, const VarT<S> &b)
+{
+  using std::pow;
+  using std::log;
+  if ((b.index < 0) && !carries_derivative(b.value))
+    return pow(a, value_of(b.value));
+  if ((a.index < 0) && !carries_derivative(a.value))
+    return pow(value_of(a.value), b);
+  S p = pow(a.value, b.value);
+  return var_binary(p, a, b.value * pow(a.value, b.value - 1.0), b, p * log(a.value));
 }
 
 // --- log densities (as the double versions in distributions.h) ---------------------
@@ -324,7 +387,7 @@ inline Var pow(const Var &a, const Var &b)
 // (no type, so the double versions are chosen, when no argument is one)
 template <class T> struct is_autodiff : std::false_type {};
 template <> struct is_autodiff<Dual> : std::true_type {};
-template <> struct is_autodiff<Var> : std::true_type {};
+template <class S> struct is_autodiff<VarT<S>> : std::true_type {};
 template <> struct is_autodiff<Dual2> : std::true_type {};
 struct autodiff_none {}; // (an argument that is neither a number nor the autodiff type)
 template <class N, class T, class = void> struct autodiff_join { typedef autodiff_none type; };
@@ -543,6 +606,58 @@ private:
   std::vector<TapeNode> *tape;
 };
 
+// the elements of a variable as VarDuals (second derivatives by
+// forward-over-reverse): those of variable1 are the tape's leaves 0, 1, ...;
+// element j of variable2 carries derivative 1 (the others 0); a variable may
+// be both
+class VarDualMatrix
+{
+public:
+  VarDualMatrix(const arma::mat &values_in, std::vector<TapeNodeT<Dual>> *tape_in, arma::uword seeded_in)
+    : n_rows(values_in.n_rows), n_cols(values_in.n_cols), n_elem(values_in.n_elem), values(&values_in), tape(tape_in), seeded(seeded_in) {}
+  VarDual operator[](arma::uword i) const
+  {
+    Dual v((*this->values)(i), (i == this->seeded) ? 1.0 : 0.0);
+    return (this->tape != nullptr) ? VarDual(v, (int)i, this->tape) : VarDual(v);
+  }
+  VarDual operator()(arma::uword i) const { return (*this)[i]; }
+  VarDual operator()(arma::uword row, arma::uword column) const { return (*this)[row + column * this->n_rows]; }
+  const arma::uword n_rows;
+  const arma::uword n_cols;
+  const arma::uword n_elem;
+private:
+  const arma::mat *values;
+  std::vector<TapeNodeT<Dual>> *tape; // (nullptr: not variable1)
+  arma::uword seeded;                 // (none: not variable2)
+};
+
+// with VarDual: the derivatives with respect to every element of variable1,
+// carrying their derivative with respect to element j of variable2
+template <> class ParametersT<VarDual>
+{
+public:
+  ParametersT(const Parameters &parameters_in, const std::string &variable1_in, std::vector<TapeNodeT<Dual>> *tape_in,
+              const std::string &variable2_in, arma::uword j_in)
+    : parameters(parameters_in), variable1(variable1_in), variable2(variable2_in), tape(tape_in), j(j_in) {}
+  VarDualMatrix operator[](const std::string &name) const
+  {
+    return VarDualMatrix(this->parameters[name], (name == this->variable1) ? this->tape : nullptr,
+                         (name == this->variable2) ? this->j : std::numeric_limits<arma::uword>::max());
+  }
+  // the same seeds on other parameters (a transition's proposed parameters),
+  // under the names they have there
+  ParametersT<VarDual> on(const Parameters &other, const std::string &other1, const std::string &other2) const
+  {
+    return ParametersT<VarDual>(other, other1, this->tape, other2, this->j);
+  }
+private:
+  const Parameters &parameters;
+  const std::string &variable1;
+  const std::string &variable2;
+  std::vector<TapeNodeT<Dual>> *tape;
+  arma::uword j;
+};
+
 // --- maps written as templates --------------------------------------------------------
 
 // what a map written as a template returns (rj(…, gradient = autodiff)): each
@@ -668,6 +783,52 @@ arma::mat reverse_gradient(F f, const std::string &variable, const Parameters &p
   for (arma::uword k = 0; k < x.n_elem; ++k)
     gradient(k) = adjoint[k];
   return gradient;
+}
+
+// second derivatives by forward-over-reverse: the block d^2 f / d variable1
+// d variable2 (one row per element of variable1, one column per element of
+// variable2), one column per evaluation: f is evaluated on VarDuals, element
+// j of variable2 carrying derivative 1, recording its operations, and the
+// sweep back along the tape, on Duals, gives each adjoint (the derivative of
+// f in an element of variable1) with its derivative in element j. So the
+// Hessian of a variable of d elements takes d evaluations and sweeps, where
+// hyper-dual numbers take d(d + 1)/2 evaluations; for a variable with itself
+// the block is made symmetric (it is, up to rounding)
+template <class F>
+arma::mat reverse_second_gradient(F f, const std::string &variable1, const std::string &variable2, const Parameters &parameters)
+{
+  const arma::mat &x1 = parameters[variable1];
+  const arma::mat &x2 = parameters[variable2];
+  arma::mat block(x1.n_elem, x2.n_elem, arma::fill::zeros);
+  std::vector<TapeNodeT<Dual>> &tape = reverse_tape_of<Dual>();
+  thread_local std::vector<Dual> adjoint;
+  for (arma::uword j = 0; j < x2.n_elem; ++j)
+  {
+    tape.clear();
+    for (arma::uword k = 0; k < x1.n_elem; ++k)
+      tape.push_back(TapeNodeT<Dual>{-1, -1, Dual(0.0), Dual(0.0)}); // (the leaves)
+    VarDual result = f(ParametersT<VarDual>(parameters, variable1, &tape, variable2, j));
+    if (result.index < 0)
+      continue; // (the result does not depend on variable1)
+    adjoint.assign(tape.size(), Dual(0.0));
+    adjoint[result.index] = Dual(1.0);
+    for (int i = result.index; i >= (int)x1.n_elem; --i)
+    {
+      const Dual a = adjoint[i];
+      if ((a.value == 0.0) && (a.derivative == 0.0))
+        continue;
+      const TapeNodeT<Dual> &node = tape[i];
+      if (node.a >= 0)
+        adjoint[node.a] += node.da * a;
+      if (node.b >= 0)
+        adjoint[node.b] += node.db * a;
+    }
+    for (arma::uword k = 0; k < x1.n_elem; ++k)
+      block(k, j) = adjoint[k].derivative;
+  }
+  if (variable1 == variable2)
+    block = 0.5 * (block + block.t());
+  return block;
 }
 
 }

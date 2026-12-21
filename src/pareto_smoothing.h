@@ -29,6 +29,11 @@ double pareto_k_hat(const arma::colvec &log_weights);
 // +inf weight, fewer than 25 finite weights) or there is no tail (-inf).
 double pareto_smooth_log_weights(arma::colvec &log_weights);
 
+// (smoothing = pareto(above = a)) the same, but only when the raw weights'
+// k-hat is at least above (from -inf: always, as pareto_smooth_log_weights).
+// Returns the raw k-hat either way.
+double pareto_smooth_log_weights_above(arma::colvec &log_weights, double above);
+
 // (P7 stage 2, the target role of khat(c), following the CESS) k-hat of the
 // distribution of values (log_values: a step's incremental log weights) in
 // which particle i has probability proportional to exp(log_particle_weights[i])

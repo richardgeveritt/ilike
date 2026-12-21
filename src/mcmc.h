@@ -28,6 +28,26 @@ class ProposalKernel;
 class BernoulliFactory;
 class AcceptanceStages;
 
+// (unbiased MCMC, unbiased-mcmc.md UM-8.4) the generators and seed counters
+// of a particle's factors, when one is an estimate: set to two fresh seeds
+// before X's step (fresh), to the same again before Y's (repeat), and to new
+// fresh seeds after, so that the two chains' estimates draw the same random
+// numbers and no chain reuses numbers it used before. The generator objects
+// are set (not redirected), so an output that keeps a pointer to one keeps a
+// valid one.
+struct EstimateStreams
+{
+  std::vector<RandomNumberGenerator*> generators;
+  std::vector<size_t*> seeds;
+  size_t generator_seed = 0;
+  size_t counter = 0;
+  size_t number_of_factors = 0;
+  explicit EstimateStreams(const Particle &particle);
+  bool empty() const { return this->generators.empty() && this->seeds.empty(); }
+  void fresh(RandomNumberGenerator &rng);
+  void repeat();
+};
+
 class MCMC : public Kernel
 {
   
@@ -331,12 +351,16 @@ public:
   // (UM-1) a lagged pair: x alone for lag steps, then coupled steps of
   // (X_t, Y_{t-lag}) until they meet, then x alone until time length. The
   // outputs hold X_0, ..., X_{max(length, tau)} and Y_0, ..., Y_{tau - lag}
-  // (the starting states stored); returns the meeting time tau.
+  // (the starting states stored); returns the meeting time tau. (UM-12) With
+  // cap > 0 (at least length and lag + 1), the coupled steps also stop at time
+  // cap: then met is set false and the time returned is cap.
   size_t run_coupled_pair(RandomNumberGenerator &rng,
                           Particle &&x,
                           Particle &&y,
                           size_t length,
                           size_t lag,
+                          size_t cap,
+                          bool &met,
                           MoveOutput** x_output,
                           MoveOutput** y_output) const;
 

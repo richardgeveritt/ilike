@@ -1,0 +1,48 @@
+// A prequential scoring-rule posterior for the transitions of a small Markov
+// decision process, as in generalised Bayesian reinforcement learning: the
+// state moves as s[t + 1] = s[t] + theta a[t] + noise, with the action a[t]
+// either -1 or 1 and noise with standard deviation 0.5. The data are three
+// episodes of ten steps, stacked: s holds the states and a the action taken
+// in each state. The model is fitted by how well its one-step-ahead forecasts
+// score: the energy score of 50 forecasts of each state from the state and
+// action before it. Each episode starts again from 0, so its first state is
+// not a forecast of the previous episode's last: rows = scored lists the rows
+// scored, every row but the episodes' first. When a new episode arrives,
+// continue_SMC adds its states, actions and rows scored to the fit.
+//
+// SMC over the data takes in the rows scored in order, annealing each in, with
+// five unadjusted Langevin moves per step whose friction adapts to a noisy
+// gradient (here a zeroth-order estimate from 4 random directions, the
+// forecasts at both ends of each drawn from the same random numbers), their
+// step scale set from the particles.
+data {
+  s = [0, -1.14, -2.398, -3.175, -3.142, -2.122, -1.645, -2.17, -2.844, -3.365,
+       0, -0.723, 0.221, 0.09, 0.249, 0.946, 1.622, 2.608, 2.014, 1.443,
+       0, 0.841, 1.68, 2.178, 1.92, 2.007, 2.201, 2.315, 2.825, 2.223]
+  a = [1, -1, -1, 1, 1, 1, -1, -1, -1, -1,
+       -1, 1, 1, 1, 1, 1, 1, -1, -1, 1,
+       1, 1, 1, -1, 1, 1, 1, 1, -1, -1]
+  scored = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+            22, 23, 24, 25, 26, 27, 28, 29, 30]
+}
+model {
+  theta ~ norm(0, 1)
+  factor f = sbi(energy_score(50), forecast = cpp::forecast_s, data = s, rows = scored)
+}
+algorithm smc {
+  move m = unadjusted(adaptive_langevin(theta, step = 0.5, gradient = zeroth_order(mu = 1e-4, repeats = 4, common = true)), smc_adapt = gaussian())
+  termination = iterations(5)
+  sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [f], order = given)
+  target = cess(0.9)
+  particles = 300
+}
+cpp {
+// one forecast of the state in row t (rows numbered from 1) from the state
+// and action in the row before it
+Data forecast_s(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
+{
+  arma::colvec s(1);
+  s(0) = data["s"](t - 2) + parameters["theta"][0] * data["a"](t - 2) + rnorm(rng, 0.0, 0.5);
+  return Data("s", s);
+}
+}

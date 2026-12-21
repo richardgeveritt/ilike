@@ -139,6 +139,18 @@ public:
   // stays). With c = 0 it is hmc. The kernel decides, so adaptors that read
   // the acceptance probability are refused with it.
   void set_chances(size_t chances_in) { this->chances = chances_in; }
+  // (unbiased-mcmc.md UM-25; Betancourt 2017, Xu et al. 2021 section 2.2)
+  // hmc(…, sampling = multinomial): the trajectory is L leapfrog steps with a
+  // uniformly random number of them forward (0, …, L) and the rest backward
+  // from the start, and the proposal is one of its L + 1 points, chosen with
+  // probability proportional to exp(log pi - K) at it; the kernel is then
+  // pi-invariant by itself, so the point is proposed with ratio +Inf
+  // (accepted). A point past a divergence has weight 0.
+  void set_multinomial(bool multinomial_in) { this->multinomial = multinomial_in; }
+  bool get_multinomial() const { return this->multinomial; }
+  // (UM-25) in unbiased MCMC its choice of point is coupled maximally between
+  // the chains (Xu et al. 2021), by exact class
+  bool couples_by_choice() const { return this->multinomial && (typeid(*this) == typeid(HMCProposalKernel)); }
   // (Z3, dev/algorithms/optimisation.md) gradient = zeroth_order(…) or
   // spsa(…): the gradient estimated from evaluations of the move's (exact)
   // factors, with directions drawn once per trajectory and used at every
@@ -147,6 +159,9 @@ public:
   void set_spsa(const SimultaneousPerturbation &spsa_in) { this->spsa = spsa_in; }
   const SimultaneousPerturbation& get_spsa() const { return this->spsa; }
   size_t get_chances() const { return this->chances; }
+  // (C518, UM-25) the kernel decides acceptance itself (extra chances, or
+  // multinomial sampling, always accepted)
+  bool decides_acceptance() const { return (this->chances > 0) || this->multinomial; }
   // (C504, hug(…, metric = hessian, epsilon = e)) HugHess: the velocity drawn
   // from N(0, Sigma(x0)) and each reflection made with Sigma(x') at its point,
   // Sigma(x) from the Hessian (LocalMetric); the ratio then keeps
@@ -258,6 +273,7 @@ protected:
   double metric_epsilon = 1e-3;
   bool hierarchical = false; // (C508)
   size_t chances = 0; // (C518)
+  bool multinomial = false; // (UM-25)
   SimultaneousPerturbation spsa; // (Z3) inactive while spsa.c = 0
   HierarchicalMetric hierarchical_metric;
   std::unique_ptr<Index> index;

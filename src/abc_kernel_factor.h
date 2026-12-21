@@ -63,6 +63,8 @@ namespace ilike
     // scale in input (+inf if not known): a bound used to stop an ABC
     // estimate early
     virtual double log_maximum(const Parameters &input) const { return arma::datum::inf; }
+    // (generalised-bayes.md GB-21) the variables the kernel compares
+    const std::vector<std::string> &get_data_variables() const { return this->data_variables; }
 
   protected:
     void make_copy(const ABCKernelFactor &another);

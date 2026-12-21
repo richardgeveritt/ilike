@@ -1,6 +1,8 @@
 #include "block_poisson.h"
 #include "unnormalised_normaliser_estimator_output.h"
 #include "unnormalised_normaliser_estimator.h"
+#include "ilike_hdf5_utils.h"
+#include "filesystem.h"
 
 namespace ilike
 {
@@ -306,18 +308,33 @@ arma::mat UnnormalisedNormaliserEstimatorOutput::subsample_get_gradient_of_log(c
   return this->get_gradient_of_log(variable, x);
 }
 
-// (the estimate is not written to the results: its value is part of the
-// target, which is)
 void UnnormalisedNormaliserEstimatorOutput::forget_you_were_already_written_to_file()
 {
 }
 
+// (generalised-bayes.md GB-16c) each particle's estimate (its log), one record
+// per particle written, so that continue_SMC can weigh new estimates against
+// it (the exchange step); buffered, one write per generation
 void UnnormalisedNormaliserEstimatorOutput::close_ofstreams()
 {
+  if (this->estimator->pending_values.empty() || this->estimator->record_path.empty())
+    return;
+  std::shared_ptr<HighFive::File> file = h5_open_or_create(this->estimator->record_path);
+  h5_append_doubles(*file, "log_likelihood", this->estimator->pending_values);
+  this->estimator->pending_values.clear();
+  this->estimator->record_path.clear();
 }
 
 void UnnormalisedNormaliserEstimatorOutput::write_to_file(const std::string &directory_name, const std::string &index)
 {
+  if (this->estimator->record_path.empty())
+  {
+    const std::string folder = directory_name + "_normaliser";
+    if (!directory_exists(folder))
+      make_directory(folder);
+    this->estimator->record_path = folder + "/output.h5";
+  }
+  this->estimator->pending_values.push_back(this->log_likelihood);
 }
 
 }

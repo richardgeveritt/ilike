@@ -821,6 +821,13 @@ test_that("conditional_smc on an SMC sampler: refusals, and the move changes onl
   o = ilike::load_mcmc_output("csmc_output")
   expect_true(all(o$Value[o$ParameterName == "theta"] == 0.5))
   expect_gt(length(unique(o$Value[o$ParameterName == "u"])), 50)
+  # (a fault found while coupling this move for unbiased MCMC: with the factors' outputs not written, the kept
+  # run's generations had no points, and the move stopped with "a stored generation's particle 0 has no point")
+  unlink("csmc_output", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(csmc_sampler_model("conditional_smc(u)", iterations = 20))),
+                               results_name = "csmc_output", seed = 1, write_factor_output = FALSE,
+                               initial_values = list(list(theta = 0.5, u = matrix(0, 1, 1)))))
+  expect_gt(nrow(ilike::load_mcmc_output("csmc_output")), 0)
 })
 
 test_that("conditional_smc on an SMC sampler, alone and with PMMH, has the exact posterior", {

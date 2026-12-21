@@ -39,6 +39,9 @@ public:
                                  std::vector<Parameters> &output) const;
   Parameters subsample_independent_simulate(RandomNumberGenerator &rng,
                                             const Parameters &conditioned_on_parameters) const;
+  // (GB-19 S3b2) other data, whose covariates the simulations are drawn at
+  // (a predictive score's test data)
+  void set_data(Data* data_in) { this->simulator_data = data_in; }
 
 protected:
 

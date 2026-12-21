@@ -59,7 +59,8 @@ compile and see.
    `pareto(when = not_resampling)` smooths only at the steps that resample,
    or only at those that do not; `pareto(use = adaptation)` smooths only
    the weights the moves' adaptation, or adaptive IS's proposal fits, read (the
-   estimates stay exact); it rarely helps. Not with `is(…, by = element)`. In SMC with MCMC moves each row is a particle (its
+   estimates stay exact); it rarely helps. `pareto(above = 0.5)` smooths only the
+   generations whose raw k-hat is at least 0.5. Not with `is(…, by = element)`. In SMC with MCMC moves each row is a particle (its
    move's final state) with its `LogWeight`, and a target's weights sum to 1;
    with `waste_free_chains` every state of a chain is a particle.
 
@@ -79,9 +80,13 @@ compile and see.
   exact factors, prequential scoring rules (their old terms are kept) and SMC^2 filters (`pf`, `kf`,
   `enkf`, `forward` taken in by the data sequence: each row one more observation, `last_index`
   raised for you; no `order = given` needed; not `path = x`; an HMM written as statements only
-  with loops to `length(y)`); sbi factors (sl, scoring rules, ABC kernels) only if their estimator
-  has `store_output = TRUE` in the run continued (its final simulations are written and put back),
-  and a kernel score or mmd needs `bandwidth = ...`. `ssm(..., last_index = length(y) - 1, ...)` reads
+  with loops to `length(y)`); sbi factors (sl, scoring rules, ABC kernels): with `store_output = TRUE`
+  their final simulations are put back exactly; with FALSE (default) the continuation restarts from the
+  previous point of the sequence and draws new simulations (exchange weights, some ESS lost, a warning;
+  with a filter in the sequence it starts where the run ended: only for estimates outside the sequence), so use TRUE in a run you will continue (FALSE: smaller files);
+  the continuation's own run keeps its simulations by default (`continue_SMC(..., store_output = TRUE)`);
+  a kernel score or mmd needs `bandwidth = ...`. wasserstein_abc, mmd_abc, `integrate u with is(...)` and
+  `normaliser = sav(...)` outside the sequence continue by the exchange restart (warning); debias refused. `ssm(..., last_index = length(y) - 1, ...)` reads
   the number of times from the data at run time.
 - Distributions are named as in R without the `d`/`r` prefix and use R's
   parameterisation: `norm(mean, sd)` takes a **standard deviation** (not a
@@ -165,7 +170,9 @@ compile and see.
   in inner files a measurement reading the previous state is `factor obs = density(log = cpp::f, …, previous = [x])`,
   its functions reading `parameters["previous_x"]` (no term at the first time: give the first observation its own factor),
   exact with `predictions_per_update`/`bridges` for one or several variables; a transition written as
-  `density(simulate = …, log = cpp::g, gradient = autodiff, second_gradient = autodiff)` (g a template) gives exact Hessians too;
+  `density(simulate = …, log = cpp::g, gradient = autodiff, second_gradient = autodiff)` (g a template) gives exact Hessians too
+  (plain `autodiff` uses forward mode below 10 elements and forward-over-reverse from 10, for factors and transitions;
+  `autodiff(forward)`/`autodiff(reverse)` force one);
   exact Hessians on both routes (statements: through the vectors' elements);
   its maximum likelihood estimate: `move a = lbfgs(θ, factors = [lik])` run with `maximise()`, with its exact Hessian
   (standard errors) when measurements have `second_gradient = autodiff` and P is numbers/an expression/a template;
@@ -284,22 +291,34 @@ compile and see.
   iteration; in MCMC() it is ON by default for estimated surrogates (an estimate that can be 0 otherwise biases
   the chain); do not set refresh = false with an ABC/sbi surrogate. Off by default in SMC (not needed).
 - Unbiased MCMC (pairs of coupled chains with a lag, unbiased estimates whatever the start): an
-  algorithm section with `estimator = unbiased(burn_in = k, length = l, lag = L)` and `pairs = n`,
+  algorithm section with `estimator = unbiased(burn_in = k, length = l, lag = L)` and `pairs = n`
+  (optional `cap = T` stops pairs not met by T; the estimate is then refused unless
+  `capped = "truncate"`, which is biased and warns; or `workers = W, budget = B` instead of pairs:
+  each worker runs pairs until its cost reaches B, and unbiased_estimate averages per worker,
+  which is unbiased; never pool the kept pairs yourself),
   and NO `termination`, run with `unbiased_MCMC()` (`MCMC()` refuses it). Moves: `metropolis`,
   `metropolis_hastings`, `independent_mh`, `nuts`, `exchange`, `averaged`, `gibbs`, moves on elements
-  (`for (j in 1:n) move …`, coupled element by element), `conditional_smc(x, …, resampling_scheme =
-  multinomial)` (coupled conditional particle filters; `lang_unbiased_smoothing.ilike`) and sweeps of them, with `coupling = reflection |
+  (`for (j in 1:n) move …`, coupled element by element), `conditional_smc(x, …)` (coupled conditional
+  particle filters, with any resampling scheme; `lang_unbiased_smoothing.ilike`; also on a model variable
+  with bridges, on pf(…, path = x)'s kept run and on integrate u with smc(…, keep = true)'s), `conditional_is(u, points = N)`
+  and sweeps of them, with `coupling = reflection |
   maximal | maximal(eta = e) | common` (default automatic: reflection for norm_rw/mvnorm_rw/langevin,
   maximal for other proposals with a density, one draw for independent proposals). `metropolis_hastings(hmc(…))`
   and `nuts` couple by common random numbers, which never meet alone: add a small-step random walk
-  (`weights = [0.9, 0.1]` or a sweep). Estimated likelihoods (pf(inner), integrate … with is, sbi) work:
+  (`weights = [0.9, 0.1]` or a sweep). `hmc(…, sampling = multinomial)` (a point of the trajectory
+  chosen by its density, always accepted) couples its choice maximally and is far less sensitive to
+  the integration time; prefer it unless the integration time is very short. `coupling = w2` on that move
+  couples the point by optimal transport (Xu et al.'s W2) instead; it can help on targets that are not
+  log-concave. Estimated likelihoods (pf(inner), integrate … with is, sbi) work:
   both chains' estimates get the same random numbers (`lang_unbiased_pseudo_marginal.ilike`). Refused: adapting,
   unadjusted moves, gibbs with free labels, locally_balanced, elements limited by an indicator,
-  state-making steps (multiple_try, latent, jumps), other move kinds,
-  transforms (except coupling = common). Read with
-  `load_unbiased_mcmc_output()` (signed weights), `unbiased_estimate(output, "mu", h = …)` and
+  state-making steps (multiple_try, latent, jumps), other move kinds. Moves on a transformed scale
+  (transform = log(x), ...) are coupled on that scale. Read with
+  `load_unbiased_mcmc_output()` (signed weights), `unbiased_estimate(output, "mu", h = …)` (or, for a function
+  of several variables, `unbiased_estimate(output, h = function(s) s$mu * s$tau)`, s a named list) and
   `meeting_times()`. A variable no move changes must get one value for all chains (initial_values), or
-  the chains never meet. Tuning: `t = tune_unbiased_MCMC(recipe, algorithm = …)` runs the pilot (lag 1,
+  the chains never meet (unbiased_MCMC stops with "no move changes v"; a move whose proposal you wrote
+  yourself needs `changes = [theta]` on the move for this check, and the run says so if it is missing). Tuning: `t = tune_unbiased_MCMC(recipe, algorithm = …)` runs the pilot (lag 1,
   burn_in 0, length 0) and suggests `t$burn_in` (99% quantile of tau - 1), `t$lag = burn_in`,
   `t$length = 10 burn_in`. `coupling_bounds(folder)` bounds the TV and W1 distance of the chain at each
   time k from the posterior (from meeting times; unreliable if every chain starts in one mode of a
@@ -308,7 +327,7 @@ compile and see.
   r/(1 + r), Barker's rule, instead of min(1, r). It never beats the default when the target
   can be evaluated; it is for likelihoods that can only be simulated as coin flips. It is not
   the `barker(…)` proposal. Random-walk adaptors then target 0.158 by default. Not with
-  `delayed_rejection`, `hmc(…, chances > 0)`, `bouncy`, or moves with no accept step.
+  `delayed_rejection`, `hmc(…, chances > 0)`, `hmc(…, sampling = multinomial)`, `bouncy`, or moves with no accept step.
   A likelihood known only as coin flips: `factor f = bernoulli_factory(flip = cpp::f,
   log_bound = cpp::b, bound = upper)`, with `bool f(RandomNumberGenerator &rng, const Parameters
   &parameters, const Data &data)` heads with probability L/b (`bound = lower`: b <= L, heads with
@@ -363,16 +382,42 @@ compile and see.
   kernel_score; mmd refused). Generator form: `h(parameters, u, data)`, `noise = normal(d)` is d normals PER
   ROW, Jacobian `J(variable, parameters, u, data)` (`lang_energy_score_covariates.ilike`). sl/ABC compare the
   simulated responses or summaries `Data s(const Data &data)` reading x and y; wasserstein_abc/mmd_abc compare
-  (x, y) rows. With covariates for now: C++ functions only, gradients only for scoring rules, no rqmc,
-  debias, pro or continue_SMC.
+  (x, y) rows. Gradients for sl and Gaussian-kernel ABC too (summaries reading x: give
+  `summaries_gradient = J_s`, columns = elements of y only). R/Python/Julia: `simulate = r::f(parameters, data)`,
+  `generator = r::h(parameters, u, data)`, `gradient = r::J(variable, parameters, u, data)`. rqmc, debias,
+  pro and continue_SMC work. tune_rate/calibrate_rate: give x WITH y in test/data/train
+  (`test = list(y = ..., x = ...)`), else refused. No summaries for a scoring rule with covariates; no
+  template summaries with covariates.
   The exact scoring-rule posterior (not its approximation for this number of simulations):
   `sbi(…, debias = block_poisson(blocks = 20, mean = 1, pilots = 1, correlated = true))`, an
   unbiased, possibly negative estimate of exp(-w * loss); MCMC records each iteration's `Sign`, so
   average with signs (`signed_mean`); raise blocks * mean when the loss's estimates are noisy.
   Prequential (time series): `sbi(energy_score(50), forecast = cpp::f, data = y, from = 2)` with
   `Data f(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)` drawing
-  row t (from 1) from the rows before it; SMC over the data needs `order = given`:
+  row t (from 1) from the rows before it (`simulate = cpp::f` with that signature is the same). SMC over the
+  data takes the terms in any order; continue_SMC needs `order = given`:
   `sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [s], order = given)` (`lang_prequential.ilike`).
+  Episodes (reinforcement learning): `rows = r`, a data variable listing the rows scored (from 1, increasing), in place
+  of `from`, e.g. every row but each episode's first state; continue_SMC needs the new rows of r too, numbered among all
+  rows: `continue_SMC(res, list(s = s_new, a = a_new, r = 22:30), recipe, results_name = "next")` (`lang_prequential_mdp.ilike`).
+  From R: `smc_draws(results, n)` (equal-weight draws of the final generation, a list of named lists);
+  `simulate_forecast(recipe, parameters, t, data = ..., n)` (draws of row t from the forecast, e.g. the next state, with
+  the action just chosen in the data); `thompson_sampling(results, q, n = 1, ...)` averages `q(parameters, ...)` (one
+  value per action, your own policy evaluation) over n draws and returns `$action`: n = 1 Thompson sampling, n > 1
+  expected Thompson sampling. The loop (play, append, continue_SMC) is the user's R code.
+  A neural-network forecast: a template generator per row, `forecast = cpp::network, noise = normal(1),
+  gradient = autodiff(reverse)`, weights in one vector (`for (j in 1:25) w[j] ~ norm(0, 1)`), moved by
+  `unadjusted(adaptive_langevin(w, step = 0.1), smc_adapt = gaussian())` with many moves per step (`iterations(20)`)
+  (`lang_prequential_network.ilike`). zeroth_order on a factor with an exact gradient needs `factors = all`, and is
+  much worse there.
+  Generator gradients: forward mode by default; `gradient = autodiff(reverse)` in sbi(...) for many parameters.
+  Noise in R/Python/Julia: `noise = r::draw(seed)` (also `(seed, data)` with covariates, `(seed, data, t)` per row): the
+  function MUST seed its own generator with `seed` (`set.seed(seed)`; `numpy.random.default_rng(seed)`).
+  As a generator (gradients): `forecast = cpp::h, noise = normal(d)`, template
+  `h(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data, int t)` returning row t; given
+  Jacobian `J(variable, parameters, u, data, t)`; R: `forecast = r::h(parameters, u, data, t)`. A simulator
+  taking the data `f(rng, parameters, data)` needs no `covariates`; with `from = k` it is scored from row k.
+  Under SMC over the data a one-row-at-a-time forecast draws each row only when it enters (automatic, exact).
   Predictively oriented (PrO) posteriors: `factor f = pro(y, copies = 4, rate = w)` wrapping a likelihood
   written as statements (log score) or an sbi scoring rule; every parameter needs a statement
   prior (nothing in a parameters section): a scalar `mu ~ norm(0, 3)` becomes `copies` elements; a
@@ -399,7 +444,14 @@ compile and see.
   factor is named as in the model; `current_rate` is the rate it was compiled with. By held-out
   predictions: `tune_rate(recipe, "g", rates = c(0.25, 1, 4), test = list(y = …), train = list(y = …),
   algorithm = "smc")` (the section anneals g alone: `annealing(power, [0, 1], factors = [g])`;
-  `score = "log"` for a power posterior; `repeats = 2` gives score_sd: compare rates by more than it).
+  `score = "log"` for a power posterior; `repeats = 2` gives score_sd: compare rates by more than it;
+  its `khat` column flags a rate whose reweighted particles are unreliable).
+- To reuse one posterior sample without a new run: `reweight(sample, recipe, list(rate = c(…)),
+  factor = "g")` (or `list(prior_power = c(…))`, `list(add = list(y = …))`, or a function of the
+  point giving the log ratio), and `leave_out(sample, recipe, "lik")` for leave-one-out (or
+  `folds = K`) predictive accuracy; `sample` is an output folder or loaded output. Trust a case only
+  if `reliable` (k-hat below about 0.7 and ESS at least 100); otherwise run the sampler for it.
+  `smoothing = "pareto"` is optional and rarely changes the answer.
 - MCMC needs at least one `move` and a `termination` in its algorithm section;
   `MCMC` also needs `initial_values` unless the prior can be simulated from.
 - To find a mode or a maximum likelihood, use an optimiser move, which is a

@@ -271,10 +271,8 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
     out
   }
   particles = lapply(sort(unique(final$Particle)), function(k) point(final[final$Particle == k, ]))
-  # (the section's SMC settings, particles and so on, are not evaluate_log's)
-  bare = recipe
-  bare$algorithms[[name]]$settings = NULL
-  objectives = vapply(particles, function(p) evaluate_log(bare, parameters = p, index = index, model_parameter_list = model_parameter_list,
+  # (evaluate_log leaves the section's SMC settings, particles and so on, to the SMC, C1661)
+  objectives = vapply(particles, function(p) evaluate_log(recipe, parameters = p, index = index, model_parameter_list = model_parameter_list,
                                                          algorithm = name), 0.0)
   best = which.max(objectives)
   variables = unique(final$ParameterName)
@@ -304,7 +302,7 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
     result$refine_iterations = polished$iterations
     return(result)
   }
-  result$hessian = tryCatch(evaluate_hessian_log(bare, parameters = particles[[best]], variables = variables, index = index,
+  result$hessian = tryCatch(evaluate_hessian_log(recipe, parameters = particles[[best]], variables = variables, index = index,
                                                  model_parameter_list = model_parameter_list, algorithm = name),
                             error = function(e) { warning(paste("maximise: no Hessian:", conditionMessage(e)), call. = FALSE); NULL })
   result

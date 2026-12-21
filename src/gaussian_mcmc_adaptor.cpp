@@ -147,8 +147,9 @@ void GaussianMCMCAdaptor::bind()
   // covariance: only the step (scale) is adapted
   // (C518) extra chances: the kernel decides, so the acceptance read here is 0 or 1
   if (const HMCProposalKernel* hmc = dynamic_cast<const HMCProposalKernel*>(this->proposal))
-    if (hmc->get_chances() > 0)
-      Rcpp::stop("MCMC adaptor: hmc(…, chances = c) decides acceptance itself, so its step is not adapted (give chances = 0 to adapt).");
+    if (hmc->decides_acceptance())
+      Rcpp::stop("MCMC adaptor: hmc(…, chances = c) and hmc(…, sampling = multinomial) decide acceptance themselves, so their step "
+                 "is not adapted (give chances = 0 and sampling = end to adapt, then use the step found).");
   if (this->proposal->uses_local_metric() && (this->method != GaussianAdaptationMethod::SCALE))
     Rcpp::stop("MCMC adaptor: the proposal's metric is local (metric = hessian or hierarchical), so it has no covariance to adapt; adapt its step with scale().");
   for (auto i=this->states.begin(); i!=this->states.end(); ++i)

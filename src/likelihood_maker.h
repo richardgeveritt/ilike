@@ -271,7 +271,8 @@ class IndependentProposalKernel; // (L6: the model simulator of an sbi likelihoo
                                                              size_t prequential_from_in = 0,
                                                              size_t copies_in = 1,
                                                            const std::vector<std::string> &copy_variables_in = std::vector<std::string>(),
-                                                           bool covariate_rows_in = false);
+                                                           bool covariate_rows_in = false,
+                                                           const std::string &rows_variable_in = std::string());
 
     // (GB7) ABC on a discrepancy between whole data sets (wasserstein_abc,
     // mmd_abc): a fixed tolerance, or one an SMC sequence sets (adaptive)

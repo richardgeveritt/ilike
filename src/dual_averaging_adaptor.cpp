@@ -65,8 +65,9 @@ HMCProposalKernel* DualAveragingAdaptor::kernel() const
   HMCProposalKernel* kernel = dynamic_cast<HMCProposalKernel*>(this->proposal);
   if (kernel == NULL)
     Rcpp::stop("dual_averaging adapts the step of ilike::hmc and ilike::nuts.");
-  if (kernel->get_chances() > 0)
-    Rcpp::stop("dual_averaging: hmc(…, chances = c) decides acceptance itself, so its step is not adapted (give chances = 0 to adapt).");
+  if (kernel->decides_acceptance())
+    Rcpp::stop("dual_averaging: hmc(…, chances = c) and hmc(…, sampling = multinomial) decide acceptance themselves, so their step "
+               "is not adapted (give chances = 0 and sampling = end to adapt, then use the step found).");
   // (C504) the mass windows set a global covariance, which a local metric has not
   if ((this->mass != "none") && kernel->uses_local_metric())
     Rcpp::stop("dual_averaging: with a local metric (metric = hessian or hierarchical) there is no mass matrix to estimate: use mass = none.");

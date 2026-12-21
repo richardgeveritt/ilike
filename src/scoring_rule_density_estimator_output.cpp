@@ -1,6 +1,8 @@
 #include "scoring_rule_density_estimator_output.h"
 #include "scoring_rule_density_estimator.h"
 #include "utils.h"
+#include <algorithm>
+#include <cmath>
 
 namespace ilike
 {
@@ -74,14 +76,89 @@ void ScoringRuleDensityEstimatorOutput::fit(const std::vector<Parameters> &point
     this->noise.reset();
 }
 
+void ScoringRuleDensityEstimatorOutput::start_rows(arma::uword m, arma::uword columns)
+{
+  this->weights.reset();
+  this->n = m;
+  this->term_losses.reset();
+  this->simulations = arma::mat(m, columns, arma::fill::value(arma::datum::nan));
+  this->noise.reset();
+}
+
+void ScoringRuleDensityEstimatorOutput::fill_row(arma::uword t, arma::uword terms, const arma::mat &values, const arma::mat &row_noise)
+{
+  const arma::uword d = values.n_cols;
+  if ((values.n_rows != this->simulations.n_rows) || (terms*d != this->simulations.n_cols))
+    Rcpp::stop("a forecast drawn when its row enters: row " + std::to_string(t + 1) + "'s forecasts have " + std::to_string(d) +
+               " element(s) each, and the simulations " + std::to_string(this->simulations.n_cols) + " for " + std::to_string(terms) + " rows.");
+  for (arma::uword c = 0; c < d; ++c)
+    this->simulations.col(t + c*terms) = values.col(c);
+  const arma::uword q = row_noise.n_cols;
+  if (q > 0)
+  {
+    if (this->noise.n_elem == 0)
+      this->noise = arma::mat(values.n_rows, terms*q, arma::fill::value(arma::datum::nan));
+    if (this->noise.n_cols != terms*q)
+      Rcpp::stop("a forecast written as a generator: row " + std::to_string(t + 1) + "'s noise has " + std::to_string(q) +
+                 " numbers, and each row's must have the same number.");
+    this->noise.cols(t*q, (t + 1)*q - 1) = row_noise;
+  }
+  if (t < this->term_losses.n_elem)
+    this->term_losses(t) = arma::datum::nan;
+}
+
 arma::mat ScoringRuleDensityEstimatorOutput::gradient_of_log(const std::string &variable, const Parameters &parameters,
                                                             const Data &data) const
 {
   if (this->weights.n_elem != 0)
     Rcpp::stop("the gradient of a scoring rule from weighted simulations is not available.");
+  // (generalised-bayes.md GB4-L) forecasts drawn when their rows enter, none in yet: no term, no gradient
+  if ((this->noise.n_elem == 0) && (this->simulations.n_elem > 0) &&
+      std::all_of(this->simulations.begin(), this->simulations.end(), [](double v) { return std::isnan(v); }))
+    return arma::zeros(arma::size(parameters[variable]));
   const arma::mat y = this->estimator->observation_rows(data);
   return this->estimator->gradient_of_log(variable, parameters, this->simulations, this->noise, y,
-                                          this->tempering_weights(y.n_rows), &data);
+                                          this->tempering_weights(y.n_rows));
+}
+
+arma::colvec ScoringRuleDensityEstimatorOutput::row_weights(arma::uword n) const
+{
+  arma::colvec c = this->tempering_weights(n);
+  if (c.n_elem == 0)
+  {
+    // (a prequential rule without a tempering order: the first k whole, the next at the share)
+    c = arma::colvec(n, arma::fill::ones);
+    if ((this->active_terms >= 0) && (this->estimator->is_prequential()) && !this->estimator->has_tempering_order())
+      for (arma::uword t = 0; t < n; ++t)
+        c(t) = (t < arma::uword(this->active_terms)) ? 1.0 : ((t == arma::uword(this->active_terms)) ? this->active_share : 0.0);
+  }
+  return c;
+}
+
+arma::mat ScoringRuleDensityEstimatorOutput::gradient_of_log(const std::string &variable, const Parameters &parameters,
+                                                            const Data &data, arma::mat* whole) const
+{
+  if (this->weights.n_elem != 0)
+    Rcpp::stop("the gradient of a scoring rule from weighted simulations is not available.");
+  const arma::mat y = this->estimator->observation_rows(data);
+  arma::colvec c = this->row_weights(y.n_rows);
+  // (rows whose forecasts are not drawn are left out)
+  const arma::uword stride = (y.n_cols > 0) ? this->simulations.n_cols/y.n_cols : 0;
+  bool any = false;
+  for (arma::uword t = 0; t < c.n_elem; ++t)
+  {
+    if ((this->simulations.n_rows > 0) && (stride == y.n_rows) && std::isnan(this->simulations(0, t)))
+      c(t) = 0.0;
+    any = any || (c(t) > 0.0);
+  }
+  if (!any)
+  {
+    if (whole != NULL)
+      *whole = arma::zeros(arma::size(parameters[variable]));
+    return arma::zeros(arma::size(parameters[variable]));
+  }
+  const arma::colvec c_whole = arma::conv_to<arma::colvec>::from(c == 1.0);
+  return this->estimator->gradient_of_log(variable, parameters, this->simulations, this->noise, y, c, whole, c_whole);
 }
 
 // (GB11) under data tempering (an active count set), the observation weights;
@@ -101,10 +178,7 @@ double ScoringRuleDensityEstimatorOutput::evaluate(const Data &point) const
       Rcpp::stop("a prequential scoring rule from weighted simulations is not available.");
     arma::mat y = this->estimator->observation_rows(point);
     const arma::uword terms = y.n_rows;
-    if (this->simulations.n_cols != terms*y.n_cols)
-      Rcpp::stop("a scoring rule scored row by row (prequential, or with covariates): each simulation has " +
-                 std::to_string(this->simulations.n_cols) + " elements, but the " + std::to_string(terms) +
-                 " rows of the data have " + std::to_string(terms*y.n_cols) + ".");
+    this->estimator->row_stride(this->simulations, y); // (checks the simulation's size)
     const size_t k = (this->active_terms < 0) ? size_t(terms) : std::min(size_t(this->active_terms), size_t(terms));
     const double r = (k < terms) ? this->active_share : 0.0;
     if (this->term_losses.n_elem != terms)

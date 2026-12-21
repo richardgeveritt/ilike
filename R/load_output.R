@@ -699,8 +699,9 @@ load_smc_output = function(results_directory,
     all_output$Chain = as.integer(all_output$Chain)
   }
 
-  # (AS2a) theta of a reparameterised model, from a and i
-  if (nesting_level == 0)
+  # (AS2a) theta of a reparameterised model, from a and i (skipped when the
+  # caller knows the run has none: unbiased MCMC's budget rounds, UM-24)
+  if ((nesting_level == 0) && !isTRUE(ilike_loading$no_reparameterisation))
     all_output = add_reparameterised_variable(all_output, description, wide = wide)
   # (U7 stage 2) the entries of a variable padded to a model indicator beyond
   # its value, missing (load_mcmc_output does this itself, C314)
@@ -782,6 +783,13 @@ load_mcmc_output = function(results_directory,
   }
   return(output)
 }
+
+# (unbiased-mcmc.md UM-24) set while unbiased MCMC loads the rounds of a run
+# under a budget after the first, when the first round's file shows the run
+# has no reparameterised variable: load_smc_output then does not open the
+# file again to look for one. (Each opening's close runs a full garbage
+# collection in hdf5r, which made loading a run of many rounds slow.)
+ilike_loading <- new.env()
 
 # (dev/plan.md 3.22 U6, C314) A model with an indicator k ~ categorical(…)
 # and variables whose loops run to k stores those variables padded to k's

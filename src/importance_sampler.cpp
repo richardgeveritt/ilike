@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "annealed_likelihood_estimator_output.h"
 #include "annealed_likelihood_estimator.h"
 #include "importance_sampler.h"
@@ -551,6 +552,8 @@ namespace ilike
     this->abc_generator_jacobian = another.abc_generator_jacobian; // (GB-19 S2)
     this->abc_summary_jacobian = another.abc_summary_jacobian;
     this->abc_generator_simulate = another.abc_generator_simulate;
+    this->abc_given_data = another.abc_given_data; // (GB-19 S3b1)
+    this->abc_generator_vjp = another.abc_generator_vjp; // (GB-21)
   }
 
   // (generalised-bayes.md GB-16) an ABC likelihood's records: the estimate of
@@ -691,9 +694,47 @@ namespace ilike
       const arma::mat* noise = point.find_vector("ilike_noise");
       if (noise == NULL)
         Rcpp::stop("the gradient of an ABC likelihood: a simulation's noise was not kept.");
-      const arma::rowvec kernel = abc->get_abc_kernel()->log_kernel_gradient(point);
-      const arma::mat jacobian = simulation_jacobian(this->abc_generator_jacobian, this->abc_summary_jacobian, this->abc_generator_simulate,
-                                                     variable, x, arma::vectorise(*noise));
+      arma::rowvec kernel = abc->get_abc_kernel()->log_kernel_gradient(point);
+      // (generalised-bayes.md GB-21) a reverse-mode vector-Jacobian product:
+      // the kernel's derivative (its covariates' columns dropped, when it
+      // compares (covariate, response) rows) times the generator's Jacobian, in one sweep
+      if ((this->abc_generator_vjp != NULL) || (this->abc_given_data && ((this->abc_given_data->vjp != NULL) || (this->abc_given_data->forecast_vjp != NULL))))
+      {
+        if (this->abc_given_data && !this->abc_given_data->covariates.empty())
+        {
+          const std::vector<std::string> &compared = abc->get_abc_kernel()->get_data_variables();
+          if (std::find(compared.begin(), compared.end(), this->abc_given_data->covariates[0]) != compared.end())
+          {
+            arma::uword covariate_elements = 0;
+            for (const std::string &covariate : this->abc_given_data->covariates)
+              covariate_elements += (*this->abc_given_data->data)[covariate].n_elem;
+            kernel = kernel.tail(kernel.n_elem - covariate_elements);
+          }
+        }
+        const arma::rowvec part = this->abc_given_data
+          ? simulation_vjp_given_data(*this->abc_given_data, this->abc_summary_jacobian, variable, x, arma::vectorise(*noise), w*kernel)
+          : simulation_vjp(this->abc_generator_jacobian, this->abc_generator_vjp, this->abc_summary_jacobian, this->abc_generator_simulate,
+                           variable, x, arma::vectorise(*noise), w*kernel);
+        if (part.n_elem != value.n_elem)
+          Rcpp::stop("the gradient of an ABC likelihood: a simulation's vector-Jacobian product has the wrong size.");
+        total += part;
+        continue;
+      }
+      const arma::mat jacobian = this->abc_given_data
+        ? simulation_jacobian_given_data(*this->abc_given_data, this->abc_summary_jacobian, variable, x, arma::vectorise(*noise))
+        : simulation_jacobian(this->abc_generator_jacobian, this->abc_summary_jacobian, this->abc_generator_simulate,
+                              variable, x, arma::vectorise(*noise));
+      // (GB-19 S3b1) a discrepancy compares (covariate, response) rows, the
+      // covariates' columns first: their Jacobian is zero, so their part of
+      // the kernel's derivative is dropped
+      if (this->abc_given_data && (kernel.n_elem > jacobian.n_rows))
+      {
+        arma::uword covariate_elements = 0;
+        for (const std::string &covariate : this->abc_given_data->covariates)
+          covariate_elements += (*this->abc_given_data->data)[covariate].n_elem;
+        if (kernel.n_elem == jacobian.n_rows + covariate_elements)
+          kernel = kernel.tail(jacobian.n_rows);
+      }
       if ((jacobian.n_rows != kernel.n_elem) || (jacobian.n_cols != value.n_elem))
         Rcpp::stop("the gradient of an ABC likelihood: a simulation's Jacobian has the wrong size.");
       total += w*kernel*jacobian;
@@ -997,7 +1038,7 @@ namespace ilike
       // (P7 stage 3) integrate u with is(…, smoothing = pareto)
       double raw_pareto_k = arma::datum::nan;
       if (this->pareto_smoothing && (this->pareto_smoothing_when == 0))
-        raw_pareto_k = pareto_smooth_log_weights(values);
+        raw_pareto_k = pareto_smooth_log_weights_above(values, this->pareto_smoothing_above);
       generation.raw_pareto_k = raw_pareto_k;
       log_likelihood = log_sum_exp(values) - std::log(double(n));
       // (AS6) keep = true: the points' weights at the caller's current power,

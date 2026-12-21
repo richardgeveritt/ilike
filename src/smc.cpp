@@ -242,6 +242,7 @@ void SMC::make_copy(const SMC &another)
   this->resampling_scheme_given = another.resampling_scheme_given;
   this->pareto_smoothing = another.pareto_smoothing;
   this->pareto_smoothing_when = another.pareto_smoothing_when;
+  this->pareto_smoothing_above = another.pareto_smoothing_above;
   this->lag_proposed = another.lag_proposed;
   this->proposal_is_evaluated = another.proposal_is_evaluated;
   this->proposed_particles_inputted = another.proposed_particles_inputted;
@@ -1056,11 +1057,31 @@ void SMC::finish_initial_particles(Particles &particles)
       if (AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output))
         output = annealed->get_inner_output();
       DensityLikelihoodEstimatorOutput* density = dynamic_cast<DensityLikelihoodEstimatorOutput*>(output);
+      // (generalised-bayes.md GB4-R) with the stored draw seed: the old rows
+      // with a stored term kept (their forecasts not drawn; their part of the
+      // gradient the stored one, when kept), the others drawn again from it.
+      // (A factor kept with seeds drew nothing at the restart; a particle whose
+      // record has no seed draws its forecasts now, as the restart did before.)
+      auto seeds = this->initial_row_seeds.find(item.first);
+      const bool seeded = (seeds != this->initial_row_seeds.end());
+      if ((density != NULL) && seeded && ((seeds->second.n_rows != particles.size()) || (seeds->second.n_cols != 2) ||
+                                          !seeds->second.row(i).is_finite()))
+        density->simulate(particles[i]->back().parameters.merge(this->sequencer.schedule_parameters));
+      else if ((density != NULL) && seeded)
+      {
+        auto gradients = this->initial_row_gradients.find(item.first);
+        const arma::rowvec gradient = ((gradients != this->initial_row_gradients.end()) && (gradients->second.n_rows == particles.size()))
+                                      ? arma::rowvec(gradients->second.row(i)) : arma::rowvec();
+        density->restore_row_seed((uint64_t(seeds->second(i, 0)) << 32) | uint64_t(seeds->second(i, 1)), item.second.row(i),
+                                  gradient, particles[i]->back().parameters, item.first + 1);
+      }
       if ((density == NULL) || !density->set_stored_terms(item.second.row(i)))
         Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a prequential scoring rule, so it has no stored terms.");
     }
   }
   this->initial_terms.clear();
+  this->initial_row_seeds.clear();
+  this->initial_row_gradients.clear();
   // (smc2.md CF) a continuation's filters at the stored run's end
   for (const auto &item : this->initial_filters)
   {
@@ -1128,9 +1149,22 @@ void SMC::finish_initial_particles(Particles &particles)
   // each particle's estimate made again from the stored run's simulations
   std::map<size_t, StoredSimulations> restored_simulations;
   restored_simulations.swap(this->initial_simulations);
+  // (GB-19 S3b4) per exchanged factor, each particle's value at the old rows
+  // from its stored simulations
+  std::map<size_t, arma::colvec> exchanged_values;
   for (const auto &item : restored_simulations)
   {
     const StoredSimulations &stored = item.second;
+    // (generalised-bayes.md GB-16b) a factor that kept no simulations: the
+    // stored estimates are the exchange's references, and nothing is put back
+    if (stored.exchange && (stored.reference.n_elem > 0))
+    {
+      if (stored.reference.n_elem != particles.size())
+        Rcpp::stop("continue_SMC: the stored estimates of factor " + std::to_string(item.first + 1) + " are " +
+                   std::to_string(stored.reference.n_elem) + ", for " + std::to_string(particles.size()) + " particles.");
+      exchanged_values[item.first] = stored.reference;
+      continue;
+    }
     if ((stored.simulations.n_rows != particles.size()) ||
         (stored.rows == 0) || (stored.simulations.n_cols % stored.rows != 0) ||
         ((stored.noise.n_elem > 0) && ((stored.noise.n_rows != particles.size()) || (stored.noise.n_cols % stored.rows != 0))))
@@ -1149,7 +1183,15 @@ void SMC::finish_initial_particles(Particles &particles)
       DensityLikelihoodEstimatorOutput* density = dynamic_cast<DensityLikelihoodEstimatorOutput*>(output);
       SMCOutput* run = dynamic_cast<SMCOutput*>(output);
       ImportanceSampler* abc = (run != NULL) ? dynamic_cast<ImportanceSampler*>(run->get_likelihood_estimator()) : NULL;
-      if (density != NULL)
+      if (stored.exchange)
+      {
+        if (density == NULL)
+          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a scoring rule with covariates.");
+        if (i == 0)
+          exchanged_values[item.first] = arma::colvec(particles.size());
+        exchanged_values[item.first](i) = density->value_at_old_rows(simulations);
+      }
+      else if (density != NULL)
       {
         const arma::mat noise = (noise_columns > 0) ? arma::mat(arma::reshape(stored.noise.row(i), noise_columns, stored.rows).t()) : arma::mat();
         density->restore_simulations(simulations, noise, stored.variable_sizes, particles[i]->back().parameters);
@@ -1170,6 +1212,25 @@ void SMC::finish_initial_particles(Particles &particles)
     this->sequencer.set_last_value(this->sequencer.first_point());
     for (size_t i = 0; i < particles.size(); ++i)
       particles[i]->back().previous_target_evaluated = particles[i]->back().evaluate_likelihoods(index);
+    // (generalised-bayes.md GB-19 S3b4, the SMC^2 exchange step) a scoring
+    // rule with covariates has drawn new simulations s' of all the rows; the
+    // stored s, of the old rows, is distributed as the stored run's last
+    // target says given theta, so weighting by exp(V(theta, s') - V(theta, s))
+    // at that target (the old rows) makes (theta, s') distributed as it says
+    // too. The weight goes into the first step's: the particle's previous
+    // target is taken as its value with s, so the step's incremental weight
+    // is the usual one times the exchange's
+    for (const auto &item : exchanged_values)
+      for (size_t i = 0; i < particles.size(); ++i)
+      {
+        VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[i]->back().factor_variables.get());
+        LikelihoodEstimatorOutput* output = (variables != NULL) ? variables->get_output(item.first) : NULL;
+        if (AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output))
+          output = annealed->get_inner_output();
+        if (output == NULL)
+          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " has no output to weigh.");
+        particles[i]->back().previous_target_evaluated -= output->log_likelihood - item.second(i);
+      }
     // (smc2.md CF; found by the mixed-sequence tests, 2026-12-19) a filter
     // commits an observation at the start of the step after the one that
     // weighted it (advance_inner_states). A stored run that ended on its
@@ -1186,7 +1247,7 @@ void SMC::finish_initial_particles(Particles &particles)
     // restored values at the old rows differ from the stored run's by one
     // constant: kept, for continue_SMC to move the stored evidence by it
     for (const auto &item : restored_simulations)
-      if (particles.size() > 0)
+      if ((particles.size() > 0) && !item.second.exchange)
       {
         VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[0]->back().factor_variables.get());
         LikelihoodEstimatorOutput* output = variables->get_output(item.first);
@@ -1197,6 +1258,8 @@ void SMC::finish_initial_particles(Particles &particles)
       }
     this->sequencer.set_last_value(next);
   }
+  else if (!exchanged_values.empty())
+    Rcpp::stop("continue_SMC: new simulations at the restart need the run to start from the stored run's last target.");
   this->initial_particles.clear();
   this->proposed_particles_inputted = false;
   this->initial_particles_once = false;
@@ -1385,6 +1448,11 @@ void SMC::simulate_proposal(SMCOutput* current_state)
     // back from the stored run in finish_initial_particles
     std::vector<size_t> restored;
     for (const auto &item : this->initial_simulations)
+      if (!item.second.exchange) // (GB-19 S3b4: those draw new simulations of all the rows)
+        restored.push_back(item.first);
+    // (generalised-bayes.md GB4-R) and a forecast factor kept with its seeds:
+    // its old rows are kept or drawn again from them in finish_initial_particles
+    for (const auto &item : this->initial_row_seeds)
       restored.push_back(item.first);
     if (!restored.empty() && this->factors)
       this->factors->set_skipped_simulations(restored);
@@ -1518,11 +1586,30 @@ void SMC::conditional_resample(Particles &generation, size_t g)
   arma::colvec w = arma::exp(generation.normalised_log_weights - generation.normalised_log_weights.max());
   // (C366) the run's scheme, conditional on particle 0 keeping ancestor 0
   // (resampling_scheme.cpp; multinomial draws exactly as before)
-  conditional_resample_ancestors(this->conditional_scheme(), w / arma::accu(w), *this->rng, generation.ancestor_variables);
-  // (unbiased MCMC, UM-8.6) a coupled run: the ancestors of particles 1, ...,
-  // N - 1 recorded (chain X) or coupled maximally with X's (chain Y)
-  if (this->coupled_draws != NULL)
-    this->coupled_draws->couple("resample " + std::to_string(g), w / arma::accu(w), generation.ancestor_variables, 1);
+  const ResamplingScheme scheme = this->conditional_scheme();
+  if ((this->coupled_draws != NULL) && (scheme != ResamplingScheme::multinomial))
+  {
+    // (unbiased MCMC, UM-20) a coupled run with a scheme that draws its
+    // ancestors jointly: the scheme's uniforms from fresh streams seeded from
+    // the run's generator (the same in both chains, and the run's own stream
+    // used by the same amount whatever the weights), then the ancestors of
+    // particles 1, ..., N - 1 put in a uniformly random order, recorded
+    // (chain X) or paired with X's (chain Y)
+    RandomNumberGenerator common, extra, order;
+    common.seed(size_t((*this->rng)()));
+    extra.seed(size_t((*this->rng)()));
+    order.seed(size_t((*this->rng)()));
+    coupled_conditional_resample_ancestors(scheme, w / arma::accu(w), common, extra, generation.ancestor_variables);
+    this->coupled_draws->arrange("arrange " + std::to_string(g), generation.ancestor_variables, 1, order);
+  }
+  else
+  {
+    conditional_resample_ancestors(scheme, w / arma::accu(w), *this->rng, generation.ancestor_variables);
+    // (unbiased MCMC, UM-8.6) a coupled run: the ancestors of particles 1, ...,
+    // N - 1 recorded (chain X) or coupled maximally with X's (chain Y)
+    if (this->coupled_draws != NULL)
+      this->coupled_draws->couple("resample " + std::to_string(g), w / arma::accu(w), generation.ancestor_variables, 1);
+  }
   // (CS5) ancestor sampling: particle 0's ancestor drawn with probability
   // proportional to w_g^j p(x_{g+1}^ref | x_g^j) (Lindsten, Jordan & Schön
   // 2014), the reference's next state put in a copy of particle 0's variables

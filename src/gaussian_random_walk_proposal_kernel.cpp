@@ -325,6 +325,14 @@ bool GaussianRandomWalkProposalKernel::gaussian_moments(const Particle &from, st
 {
   if (this->get_transform() != NULL)
     return false;
+  return this->proposal_scale_gaussian_moments(from, variables, mean, covariance);
+}
+
+// (UM-19) on the kernel's own scale (the transformed one with a transform:
+// the walk is Gaussian there, centred at the transformed point)
+bool GaussianRandomWalkProposalKernel::proposal_scale_gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                                                       arma::colvec &mean, arma::mat &covariance) const
+{
   const Parameters &at = from.get_transformed_parameters(this);
   std::vector<arma::colvec> means;
   std::vector<arma::mat> covariances;

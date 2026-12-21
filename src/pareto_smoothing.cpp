@@ -250,6 +250,22 @@ double weighted_pareto_k_hat(const arma::colvec &log_values,
 
 }
 
+namespace ilike
+{
+
+double pareto_smooth_log_weights_above(arma::colvec &log_weights, double above)
+{
+  if (above == -arma::datum::inf)
+    return pareto_smooth_log_weights(log_weights);
+  // (the fit once to decide, and again to smooth when the tail is heavy enough)
+  const double k = pareto_k_hat(log_weights);
+  if (!std::isnan(k) && (k >= above))
+    pareto_smooth_log_weights(log_weights);
+  return k;
+}
+
+}
+
 // (P7) for R: load_smc_output's ParetoK column, and the tests
 // [[Rcpp::export]]
 double do_pareto_k_hat(const arma::colvec &log_weights)

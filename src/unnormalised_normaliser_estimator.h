@@ -192,6 +192,11 @@ protected:
 
   friend UnnormalisedNormaliserEstimatorOutput;
 
+  // (generalised-bayes.md GB-16c) each written particle's estimate, buffered
+  // for one write per generation (continue_SMC's exchange step reads them)
+  std::vector<double> pending_values;
+  std::string record_path;
+
   void specific_change_data(Data* new_data);
 
   // log Zhat(end) relative to the base measure: an SMC from the base measure

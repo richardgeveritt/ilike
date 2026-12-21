@@ -45,6 +45,35 @@ void conditional_resample_ancestors(ResamplingScheme scheme,
                                     std::vector<size_t> &ancestors,
                                     size_t draws = 0);
 
+// (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-20) the conditional
+// scheme's ancestors for one chain of a coupled pair, with the reference
+// first: ancestors[0] = 0 and ancestors[1..N-1] the others in increasing
+// order. Stratified, systematic and residual (multinomial as well, though its
+// coupled runs use the per-index maximal coupling instead). Each stratum's,
+// each systematic point's and each residual draw's uniform comes from
+// `common` in a fixed order, and the choices that tilt a scheme towards the
+// reference's copies from `extra`, so that two chains given generators with
+// the same seeds use the same uniform for the same purpose whatever their
+// weights (common random numbers). The law is that of
+// conditional_resample_ancestors's multiset.
+void coupled_conditional_resample_ancestors(ResamplingScheme scheme,
+                                            const arma::colvec &W,
+                                            RandomNumberGenerator &common,
+                                            RandomNumberGenerator &extra,
+                                            std::vector<size_t> &ancestors,
+                                            size_t draws = 0);
+
+// (UM-21) the same with M draws (M = N unless given) and the reference at
+// any position r of the weights' order (as conditional_resample_ancestors_at):
+// ancestors[0] = r, ancestors[1..M-1] the others in increasing order
+void coupled_conditional_resample_ancestors_at(ResamplingScheme scheme,
+                                               const arma::colvec &W,
+                                               size_t reference,
+                                               RandomNumberGenerator &common,
+                                               RandomNumberGenerator &extra,
+                                               std::vector<size_t> &ancestors,
+                                               size_t draws = 0);
+
 // (C385) the same with the reference at any position of the weights' order
 // (draw 0's ancestor is `reference`), M draws (M = N unless given)
 void conditional_resample_ancestors_at(ResamplingScheme scheme,

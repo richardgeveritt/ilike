@@ -15,6 +15,7 @@ continue_SMC(
   number_of_particles = NULL,
   model_parameter_list = list(),
   seed = NULL,
+  store_output = TRUE,
   ...
 )
 }
@@ -42,6 +43,11 @@ observation in turn).}
 \item{model_parameter_list}{(optional) Values for the constants of the model.}
 
 \item{seed}{(optional) The seed of the random numbers.}
+
+\item{store_output}{(optional) Whether the continuation's simulation-based factors keep their final
+simulations (\code{store_output} of their estimators, for this run only; default TRUE), so that the
+continuation can itself be continued exactly. FALSE writes much smaller result files, and a later
+continuation then draws new simulations at its restart, losing effective sample size there.}
 
 \item{...}{Other arguments of \code{\link{SMC_with_MCMC}}.}
 }
@@ -79,11 +85,18 @@ when compiling are refused (a hidden Markov model written with loops to the data
 or the ABC kernels \code{euclidean_uniform_abc}, \code{lp_uniform_abc}, \code{gaussian_abc}, in the data sequence
 or outside it) continues exactly when its estimator was given \code{store_output = TRUE}: the run continued then wrote
 each final particle's simulations (and a generator's noise), and each particle's estimate is made again from them,
-so that it is the stored run's. With \code{store_output = FALSE} (the default) only the estimates are written, and
-the factor is refused. A kernel score's or MMD's bandwidth must be given (\code{bandwidth = ...}): the default, the
+so that it is the stored run's. With \code{store_output = FALSE} (the default) only the estimates are written,
+which keeps the result files small: the continuation then starts from the run's previous point of the sequence
+(where the final particles' records and the weights written with them are) and takes its last step again, each
+particle drawing new simulations weighted by the exchange of its stored estimate for theirs. That is exact, but
+it loses effective sample size at the restart, and \code{continue_SMC} warns of it. The continuation's own run
+keeps its simulations unless \code{store_output = FALSE} is given here. A kernel score's or MMD's bandwidth must be given (\code{bandwidth = ...}): the default, the
 median distance between observations, changes with new rows. For an MMD, whose term in the observations only is
-that of all the data, the stored total log evidence is moved to the new data's term. Other estimated factors
-(debiased estimates, \code{is(...)} likelihoods, \code{normaliser = sav(...)}) are refused. A sequence that takes in only filters needs no \code{order = given}: a filter takes in its
+that of all the data, the stored total log evidence is moved to the new data's term. The ABC likelihoods on
+discrepancies (\code{wasserstein_abc}, \code{mmd_abc}), importance sampling likelihoods (\code{integrate u with
+is(...)}, not \code{by = element}) and normalising constants' estimates (\code{normaliser = sav(...)}) outside
+the data sequence keep only their estimates: they continue from the previous point of the sequence by the
+exchange step, with a warning. Debiased estimates (\code{debias = ...}) are refused. A sequence that takes in only filters needs no \code{order = given}: a filter takes in its
 observations in time order. The recipe must have the stored run's data: a run over the data keeps a record of
 them (each variable's rows and two sums), and a recipe with other data, or the same rows in another order, is
 refused. Continuations can be

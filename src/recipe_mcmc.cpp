@@ -618,8 +618,10 @@ static void set_move_coupling(MCMC *mcmc, const RecipeValue &proposal_info) {
     coupling.kind = CouplingKind::maximal;
   else if (kind == "common")
     coupling.kind = CouplingKind::common;
+  else if (kind == "w2")
+    coupling.kind = CouplingKind::w2;
   else
-    stop("coupling = " + kind + ": the couplings are automatic, reflection, maximal (or maximal(eta = …)) and common.");
+    stop("coupling = " + kind + ": the couplings are automatic, reflection, maximal (or maximal(eta = …)), common and w2.");
   if (entry.contains("eta"))
   {
     coupling.eta = entry["eta"].as_double();
@@ -2434,6 +2436,10 @@ void apply_pareto_smoothing(SMC *smc, const RecipeValue &model, bool can_resampl
         Rcpp::stop("smoothing = pareto(when = ...): importance sampling never resamples; use smoothing = pareto, or "
                    "smoothing = pareto(use = adaptation) with adaptive importance sampling.");
       smc->set_pareto_smoothing(true, when);
+      // smoothing = pareto(above = a): only the generations whose raw k-hat is at least a (an entry of its own)
+      for (size_t j = 0; j < method_info.size(); ++j)
+        if (method_info[j].contains("smoothing_above"))
+          smc->set_pareto_smoothing_above(method_info[j]["smoothing_above"].as_double());
       return;
     }
   }

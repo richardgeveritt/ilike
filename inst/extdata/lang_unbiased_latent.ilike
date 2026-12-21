@@ -1,0 +1,36 @@
+// Unbiased MCMC with conditional importance sampling on a latent variable. theta ~ N(0, 3^2),
+// u[t] ~ N(theta, 1), y[t] ~ N(u[t], 1), t = 1, 2, 3: so y[t] given theta is N(theta, 2), and
+// E(theta | y) = 1.1793 and E(u[1] | y) = (E(theta | y) + y[1])/2 = 1.1397. conditional_is(u, points = 5)
+// keeps the current u as one of 5 candidates, draws the others from u's distribution given theta, and keeps
+// one by the weights. In a pair of chains the candidates are drawn from the same random numbers and the kept
+// one is chosen by a maximal coupling, so that the chains can meet in u. Run
+//   unbiased_MCMC(recipe, results_name = "u", algorithm = "block")
+//   output = load_unbiased_mcmc_output("u")
+//   unbiased_estimate(output, "theta")
+//   unbiased_estimate(output, "u", 1)
+
+data {
+  y = [1.1, 2.3, 0.4]
+}
+
+model {
+  theta ~ norm(0, 3)
+  for (t in 1:3) u[t] ~ norm(theta, 1)
+  for (t in 1:3) y[t] ~ norm(u[t], 1)
+}
+
+// u drawn again as a whole
+algorithm block {
+  move c = conditional_is(u, points = 5, by = block)
+  move m = metropolis(norm_rw(theta, 1))
+  estimator = unbiased(burn_in = 0, length = 0, lag = 1)
+  pairs = 1000
+}
+
+// each element of u drawn again on its own (the elements are independent given theta)
+algorithm element {
+  move c = conditional_is(u, points = 5, by = element)
+  move m = metropolis(norm_rw(theta, 1))
+  estimator = unbiased(burn_in = 0, length = 0, lag = 1)
+  pairs = 1000
+}

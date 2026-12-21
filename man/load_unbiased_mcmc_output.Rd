@@ -4,15 +4,17 @@
 \alias{load_unbiased_mcmc_output}
 \title{Load the output of unbiased MCMC}
 \usage{
-load_unbiased_mcmc_output(results_directory, nonzero = TRUE)
+load_unbiased_mcmc_output(results_directory, nonzero = TRUE, capped = "refuse")
 }
 \arguments{
 \item{results_directory}{The folder unbiased_MCMC wrote (its results_name, in its results_path).}
 
 \item{nonzero}{(optional) If TRUE (the default), keep only the atoms whose weight is not zero (the states before the burn-in, and the states of Y beyond the bias correction, have weight zero).}
+
+\item{capped}{(optional) What to do when some pairs did not meet by the cap of unbiased_MCMC: "refuse" (the default: there is no unbiased estimate) or "truncate" (weight each such pair as if it met at the cap; the estimate is then biased, and a warning says so).}
 }
 \value{
-A data frame with columns Pair, Chain ("X" or "Y"), Time (0 is the starting state), Weight, ParameterName, Dimension and Value, with attributes burn_in, length, lag and meeting_times.
+A data frame with columns Pair, Chain ("X" or "Y"), Time (0 is the starting state), Weight, ParameterName, Dimension and Value, with attributes burn_in, length, lag, cap, meeting_times (NA for a pair stopped at the cap) and truncated (TRUE when such pairs were weighted as met at the cap).
 }
 \description{
 Reads the chains written by unbiased_MCMC as the atoms of the unbiased

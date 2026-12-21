@@ -10,6 +10,9 @@
 #include "scoring_rule_density_estimator.h"
 #include "ilike_hdf5_utils.h"
 #include "utils.h"
+#include "forecast_simulator.h"
+#include <algorithm>
+#include <cmath>
 
 namespace ilike
 {
@@ -103,6 +106,10 @@ void DensityLikelihoodEstimatorOutput::make_copy(const DensityLikelihoodEstimato
   this->block_pending = another.block_pending;
   this->block_value = another.block_value;
   this->block_sign = another.block_sign;
+  if (another.rows_drawn) // (GB4-L)
+    this->rows_drawn.reset(new RowsDrawn(*another.rows_drawn));
+  else
+    this->rows_drawn.reset();
 }
 
 void DensityLikelihoodEstimatorOutput::simulate()
@@ -126,9 +133,173 @@ void DensityLikelihoodEstimatorOutput::simulate(const Parameters &conditioned_on
     return;
   }
   this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
+  // (generalised-bayes.md GB4-L) a forecast's rows are drawn when they enter:
+  // here only those in at this target (all of them when the parameters do
+  // not say where in the sequence they are)
+  if (this->estimator->draws_rows_when_in() &&
+      (conditioned_on_parameters.find_vector(this->estimator->tempering_variable) != NULL))
+  {
+    ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
+    const ScoringRuleDensityEstimator* estimator = dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
+    const arma::mat y = estimator->observation_rows(*this->estimator->data);
+    this->rows_drawn.reset(new RowsDrawn());
+    // (the seed the worker's draw would have used; then the counter moved on
+    // by the estimate's simulations, as the worker moves it)
+    size_t* counter = this->estimator->get_seed_pointer();
+    this->rows_drawn->seed = (counter != NULL) ? uint64_t(*counter) : uint64_t((*this->estimator->rng)());
+    if (counter != NULL)
+      *counter = *counter + this->estimator->number_of_points;
+    this->rows_drawn->drawn.assign(y.n_rows, 0);
+    rule->start_rows(this->estimator->number_of_points, y.n_rows*y.n_cols);
+    this->set_active_terms(conditioned_on_parameters); // (which draws the rows in)
+    this->end_draw(this->estimator->get_seed_pointer());
+    return;
+  }
+  this->rows_drawn.reset();
   this->estimator->the_worker->simulate(this,
                                         conditioned_on_parameters);
   this->end_draw(this->estimator->get_seed_pointer());
+}
+
+// (GB4-L) splitmix64's finaliser: a seed for simulation j's forecasts of row t
+static uint64_t row_seed(uint64_t seed, uint64_t j, uint64_t t)
+{
+  uint64_t z = seed + 0x9e3779b97f4a7c15ULL*(1 + j) + 0xbf58476d1ce4e5b9ULL*(1 + t);
+  z = (z ^ (z >> 30))*0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27))*0x94d049bb133111ebULL;
+  return z ^ (z >> 31);
+}
+
+void DensityLikelihoodEstimatorOutput::draw_rows_in(const Parameters &parameters)
+{
+  ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
+  const ScoringRuleDensityEstimator* estimator = dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
+  const ForecastSimulator* forecast = dynamic_cast<const ForecastSimulator*>(this->estimator->proposal.get());
+  if ((rule == NULL) || (estimator == NULL) || (forecast == NULL))
+    Rcpp::stop("a forecast drawn when its row enters: the estimator is not a prequential scoring rule.");
+  std::vector<char> &drawn = this->rows_drawn->drawn;
+  const arma::uword terms = drawn.size();
+  const size_t k = (rule->active_terms < 0) ? size_t(terms) : std::min(size_t(rule->active_terms), size_t(terms));
+  const double r = (k < terms) ? rule->active_share : 0.0;
+  const arma::colvec c = estimator->has_tempering_order() ? estimator->observation_weights(terms, long(k), r) : arma::colvec();
+  bool any = false;
+  for (arma::uword t = 0; t < terms; ++t)
+  {
+    const bool in = (c.n_elem > 0) ? (c(t) > 0.0) : ((t < k) || ((t == k) && (r > 0.0)));
+    if (!in || drawn[t])
+      continue;
+    this->draw_row(t, parameters);
+    any = true;
+  }
+  if (any)
+    this->keep_drawn_simulations();
+}
+
+void DensityLikelihoodEstimatorOutput::draw_row(arma::uword t, const Parameters &parameters)
+{
+  ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
+  const ForecastSimulator* forecast = dynamic_cast<const ForecastSimulator*>(this->estimator->proposal.get());
+  std::vector<char> &drawn = this->rows_drawn->drawn;
+  const arma::uword terms = drawn.size();
+  const arma::uword m = this->estimator->number_of_points;
+  RandomNumberGenerator generator(*this->estimator->rng);
+  arma::mat values, row_noise;
+  // (generalised-bayes.md RL1) term t's row of the data: from `from` on, or the t-th listed by rows = r
+  const std::vector<arma::uword> rows = forecast->rows_forecast();
+  if ((t >= rows.size()) || (rows.size() != terms))
+    Rcpp::stop("a forecast drawn when its row enters: the rows scored have changed since the forecasts began.");
+  const arma::uword data_row = rows[t];
+  for (arma::uword j = 0; j < m; ++j)
+  {
+    generator.seed(row_seed(this->rows_drawn->seed, j, t));
+    arma::rowvec row;
+    arma::colvec u;
+    forecast->simulate_row(generator, parameters, data_row, row, u);
+    if (j == 0)
+    {
+      values.set_size(m, row.n_elem);
+      row_noise.set_size(m, u.n_elem);
+    }
+    if ((row.n_elem != values.n_cols) || (u.n_elem != row_noise.n_cols))
+      Rcpp::stop("a forecast drawn when its row enters: row " + std::to_string(data_row) +
+                 "'s forecasts differ in size between simulations.");
+    values.row(j) = row;
+    if (u.n_elem > 0)
+      row_noise.row(j) = u.t();
+  }
+  rule->fill_row(t, terms, values, row_noise);
+  drawn[t] = 1;
+  this->rows_drawn->gradient.clear(); // (GB4-R: the rows in have changed)
+}
+
+long DensityLikelihoodEstimatorOutput::whole_rows() const
+{
+  const ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
+  const size_t terms = this->prequential_terms();
+  if ((rule == NULL) || (terms == 0))
+    return -1;
+  return long(arma::accu(rule->row_weights(terms) == 1.0));
+}
+
+void DensityLikelihoodEstimatorOutput::restore_row_seed(uint64_t seed, const arma::rowvec &stored, const arma::rowvec &stored_gradient,
+                                                        const Parameters &parameters, size_t factor)
+{
+  if (!this->estimator->draws_rows_when_in())
+    return;
+  ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
+  const ScoringRuleDensityEstimator* estimator = dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
+  const arma::mat y = estimator->observation_rows(*this->estimator->data);
+  this->rows_drawn.reset(new RowsDrawn());
+  this->rows_drawn->seed = seed;
+  this->rows_drawn->drawn.assign(y.n_rows, 0);
+  rule->start_rows(this->estimator->number_of_points, y.n_rows*y.n_cols);
+  // (generalised-bayes.md GB4-R) the gradient of the kept rows, variable by
+  // variable, where the stored run's moves computed it for the record's state
+  // (a discrete variable, or one no gradient move used, has none: missing, it
+  // is not kept, and a request for it draws the old rows again)
+  if ((stored_gradient.n_elem == this->estimator->gradient_record_size) && (stored_gradient.n_elem > 0))
+  {
+    arma::uword at = 0;
+    for (size_t v = 0; v < this->estimator->gradient_record_variables.size(); ++v)
+    {
+      const std::string &name = this->estimator->gradient_record_variables[v];
+      const arma::mat &value = parameters[name];
+      if (value.n_elem != this->estimator->gradient_record_sizes[v])
+        Rcpp::stop("continue_SMC: the stored gradient of " + name + " has " + std::to_string(this->estimator->gradient_record_sizes[v]) +
+                   " elements, and the parameter " + std::to_string(value.n_elem) + ".");
+      arma::mat part = stored_gradient.subvec(at, at + value.n_elem - 1);
+      part.reshape(value.n_rows, value.n_cols);
+      if (part.is_finite())
+        this->rows_drawn->stored_gradient[name] = part;
+      at += value.n_elem;
+    }
+  }
+  // the old rows with a stored term are kept (not drawn); the others (those
+  // the stored run's last step took in after its last move, or held in part
+  // there) are drawn again from the seed, as they were drawn
+  (void)factor;
+  for (arma::uword t = 0; (t < stored.n_elem) && (t < y.n_rows); ++t)
+  {
+    if (std::isfinite(stored(t)))
+      this->rows_drawn->drawn[t] = 2;
+    else
+      this->draw_row(t, parameters);
+  }
+  this->keep_drawn_simulations();
+}
+
+void DensityLikelihoodEstimatorOutput::keep_drawn_simulations()
+{
+  if (!(this->estimator->store_output || this->estimator->density_estimator->has_generator_jacobian()))
+    return;
+  const ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
+  this->stored_simulations = rule->get_simulations();
+  this->stored_noise = rule->get_noise();
+  if (this->estimator->simulation_variable_sizes.empty())
+    this->estimator->simulation_variable_sizes.push_back(this->stored_simulations.n_cols);
+  this->estimator->simulation_rows = this->stored_simulations.n_rows;
+  this->estimator->simulation_columns = this->stored_simulations.n_cols;
+  this->estimator->noise_columns = this->stored_noise.n_cols;
 }
 
 void DensityLikelihoodEstimatorOutput::evaluate_smcfixed_part(const Parameters &parameters)
@@ -163,6 +334,9 @@ void DensityLikelihoodEstimatorOutput::set_active_terms(const Parameters &parame
       this->estimator->tempering_point(parameters, estimator->number_of_terms(*this->estimator->data), k, r);
       rule->active_terms = k;
       rule->active_share = r;
+      // (generalised-bayes.md GB4-L) the rows entering now drawn
+      if (this->rows_drawn)
+        this->draw_rows_in(parameters);
     }
 }
 
@@ -224,6 +398,35 @@ arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::strin
   if (this->estimator->block_poisson)
     Rcpp::stop("debias = block_poisson(…): gradients of the debiased estimate are not available.");
   this->set_active_terms(x); // (GB11: the gradient of the tempered loss)
+  // (generalised-bayes.md GB4-R) a forecast's rows drawn when they enter:
+  // rows kept from a stored run contribute the stored gradient (or, without
+  // it for this variable, are drawn again from their seed); the gradient of
+  // the rows wholly in is kept for the record
+  if (this->rows_drawn)
+    if (const ScoringRuleDensityEstimatorOutput* rule =
+          dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get()))
+    {
+      bool kept = std::find(this->rows_drawn->drawn.begin(), this->rows_drawn->drawn.end(), char(2)) != this->rows_drawn->drawn.end();
+      auto stored = this->rows_drawn->stored_gradient.find(variable);
+      if (kept && (stored == this->rows_drawn->stored_gradient.end()))
+      {
+        for (arma::uword t = 0; t < this->rows_drawn->drawn.size(); ++t)
+          if (this->rows_drawn->drawn[t] == 2)
+            this->draw_row(t, x);
+        this->keep_drawn_simulations();
+        kept = false;
+      }
+      arma::mat whole;
+      arma::mat gradient = rule->gradient_of_log(variable, x, *this->estimator->data, &whole);
+      if (kept)
+      {
+        gradient += stored->second;
+        whole += stored->second;
+      }
+      this->rows_drawn->gradient[variable] = whole;
+      this->rows_drawn->gradient_whole = this->whole_rows();
+      return gradient;
+    }
   if (const ScoringRuleDensityEstimatorOutput* rule =
         dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get()))
     return rule->gradient_of_log(variable, x, *this->estimator->data);
@@ -234,7 +437,7 @@ arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::strin
   // simulation's Jacobian (the summaries' and the generator's)
   if (const GaussianDensityEstimator* gaussian = dynamic_cast<const GaussianDensityEstimator*>(this->estimator->density_estimator.get()))
   {
-    if (gaussian->get_generator_jacobian() == NULL)
+    if (!gaussian->has_generator_jacobian())
       Rcpp::stop("the gradient of a synthetic likelihood needs its simulator written as a generator with a Jacobian (sbi(sl(…), "
                  "generator = h, noise = …), with h a template or gradient = J(variable, parameters, u)).");
     if (gaussian->get_unbiased())
@@ -257,10 +460,11 @@ arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::strin
     for (arma::uword j = 0; j < s.n_rows; ++j)
     {
       const arma::colvec v = a/m + (2.0/(m - 1.0))*A*(s.row(j).t() - mu);
-      const arma::mat jacobian = gaussian->simulation_jacobian_at(variable, x, arma::colvec(u.row(j).t()));
-      if ((jacobian.n_rows != v.n_elem) || (jacobian.n_cols != value.n_elem))
+      // (GB-21: through the vector-Jacobian product, one reverse sweep, when the generator has one)
+      const arma::rowvec part = gaussian->simulation_vjp_at(variable, x, arma::colvec(u.row(j).t()), v.t());
+      if (part.n_elem != value.n_elem)
         Rcpp::stop("the gradient of a synthetic likelihood: a simulation's Jacobian has the wrong size.");
-      total += v.t()*jacobian;
+      total += part;
     }
     arma::mat gradient = total;
     gradient.reshape(value.n_rows, value.n_cols);
@@ -353,6 +557,26 @@ double DensityLikelihoodEstimatorOutput::restored_value_shift() const
   return rule->observation_term_shift(*this->estimator->data, k);
 }
 
+double DensityLikelihoodEstimatorOutput::value_at_old_rows(const arma::mat &simulations) const
+{
+  const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
+  if ((rule == NULL) || !rule->has_covariate_rows())
+    Rcpp::stop("continue_SMC: new simulations at the restart are for a scoring rule with covariates.");
+  const arma::mat y = rule->observation_rows(*this->estimator->data);
+  const arma::uword d = y.n_cols;
+  // (GB4-M) a whole data set has the rows before the first scored too
+  const arma::uword earlier = arma::uword(rule->get_prequential_from()) - 1;
+  if ((d == 0) || (simulations.n_cols % d != 0) || (simulations.n_cols/d <= earlier) || (simulations.n_cols/d - earlier > y.n_rows))
+    Rcpp::stop("continue_SMC: the stored simulations have " + std::to_string(simulations.n_cols) + " elements, not a whole number of "
+               "rows of the data, at most its " + std::to_string(y.n_rows + earlier) + ".");
+  // (the old rows are the data's first: the continuation appends the new ones)
+  const arma::mat old = y.rows(0, simulations.n_cols/d - earlier - 1);
+  double total = 0.0;
+  for (arma::uword t = 0; t < old.n_rows; ++t)
+    total += rule->prequential_term(simulations, old, t);
+  return -total;
+}
+
 void DensityLikelihoodEstimatorOutput::subsample_fit(const std::vector<Parameters> &points)
 {
   if (this->subsample_density_estimator_output!=NULL)
@@ -414,7 +638,9 @@ size_t DensityLikelihoodEstimatorOutput::compact_size() const
 {
   // log-likelihood, time, (GB-16) with store_output = TRUE the simulations
   // and a generator's noise, and (RL2) a prequential rule's terms
-  return 2 + stored_simulation_size(this->estimator) + this->prequential_terms();
+  // (GB4-R) and a forecast's draw seed, as two numbers
+  return 2 + stored_simulation_size(this->estimator) + this->prequential_terms() +
+         (this->estimator->draws_rows_when_in() ? 2 + this->estimator->gradient_record_size : 0); // (GB4-R: and its gradient)
 }
 
 void DensityLikelihoodEstimatorOutput::compact_values(double *values) const
@@ -444,8 +670,37 @@ void DensityLikelihoodEstimatorOutput::compact_values(double *values) const
     const ScoringRuleDensityEstimatorOutput* output = dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
     const arma::colvec empty;
     const arma::colvec &losses = (output != NULL) ? output->get_term_losses() : empty;
+    // (GB4-R) with rows drawn as they enter, the terms of the rows wholly in
+    // only: a row held in part is drawn again at a continuation
+    const arma::colvec in = (this->rows_drawn && (output != NULL)) ? output->row_weights(terms) : arma::colvec();
     for (size_t t = 0; t < terms; ++t)
-      values[offset++] = (losses.n_elem == terms) ? losses(t) : arma::datum::nan;
+      values[offset++] = ((losses.n_elem == terms) && ((in.n_elem == 0) || (in(t) == 1.0))) ? losses(t) : arma::datum::nan;
+  }
+  // (generalised-bayes.md GB4-R) the draw seed of a forecast's rows: its
+  // high and low 32 bits (exact as doubles), NaN when this estimate drew all
+  // its rows at once
+  if (this->estimator->draws_rows_when_in())
+  {
+    values[offset++] = this->rows_drawn ? double(this->rows_drawn->seed >> 32) : arma::datum::nan;
+    values[offset++] = this->rows_drawn ? double(this->rows_drawn->seed & 0xffffffffULL) : arma::datum::nan;
+    // (GB4-R) the gradient of the rows wholly in, as the last gradient
+    // computed (NaN when none was, or rows have come in wholly since)
+    const bool current = this->rows_drawn && (this->rows_drawn->gradient_whole >= 0) &&
+                         (this->rows_drawn->gradient_whole == this->whole_rows());
+    for (size_t v = 0; v < this->estimator->gradient_record_variables.size(); ++v)
+    {
+      // (the variable's size from the setup's parameters: the record has a fixed width)
+      const size_t size = this->estimator->gradient_record_sizes[v];
+      bool have = false;
+      std::map<std::string, arma::mat>::const_iterator found;
+      if (current)
+      {
+        found = this->rows_drawn->gradient.find(this->estimator->gradient_record_variables[v]);
+        have = (found != this->rows_drawn->gradient.end()) && (found->second.n_elem == size);
+      }
+      for (size_t e = 0; e < size; ++e)
+        values[offset++] = have ? found->second(e) : arma::datum::nan;
+    }
   }
 }
 
@@ -475,11 +730,19 @@ void DensityLikelihoodEstimatorOutput::write_compact_values(const std::string &d
     this->estimator->pending_noise.insert(this->estimator->pending_noise.end(), values + 2 + s, values + 2 + simulation_size);
   }
   (void)n;
+  // (GB4-R: the last values, the seed's two and the gradient's)
+  const size_t gradients = this->estimator->draws_rows_when_in() ? this->estimator->gradient_record_size : 0;
+  const size_t seeds = this->estimator->draws_rows_when_in() ? 2 : 0;
   if (terms > 0)
   {
     this->estimator->term_columns = terms;
-    this->estimator->pending_terms.insert(this->estimator->pending_terms.end(), values + n - terms, values + n);
+    this->estimator->pending_terms.insert(this->estimator->pending_terms.end(), values + n - gradients - seeds - terms,
+                                          values + n - gradients - seeds);
   }
+  if (seeds > 0)
+    this->estimator->pending_row_seeds.insert(this->estimator->pending_row_seeds.end(), values + n - gradients - 2, values + n - gradients);
+  if (gradients > 0)
+    this->estimator->pending_row_gradients.insert(this->estimator->pending_row_gradients.end(), values + n - gradients, values + n);
 }
 
 void DensityLikelihoodEstimatorOutput::forget_you_were_already_written_to_file()
@@ -512,6 +775,12 @@ void DensityLikelihoodEstimatorOutput::close_ofstreams()
     if (!this->estimator->pending_terms.empty())
       h5_append_rows(*file, "term_losses", this->estimator->pending_terms, this->estimator->term_columns);
     this->estimator->pending_terms.clear();
+    if (!this->estimator->pending_row_seeds.empty()) // (GB4-R)
+      h5_append_rows(*file, "row_seeds", this->estimator->pending_row_seeds, 2);
+    this->estimator->pending_row_seeds.clear();
+    if (!this->estimator->pending_row_gradients.empty()) // (GB4-R)
+      h5_append_rows(*file, "row_gradients", this->estimator->pending_row_gradients, this->estimator->gradient_record_size);
+    this->estimator->pending_row_gradients.clear();
     this->estimator->pending_log_likelihoods.clear();
     this->estimator->pending_times.clear();
     this->estimator->pending_points.clear();

@@ -1,3 +1,4 @@
+#include "transport_plan.h"
 #include "pro_factors.h"
 #include "discrepancy.h"
 #include "plate_likelihood_estimator.h"
@@ -12,6 +13,7 @@
 #include <set>
 #include "vector_factor_variables.h"
 #include "recipe_internal.h"
+#include "forecast_simulator.h"
 #include "dc_smc.h"
 #include "quadratic_policy.h"
 #include "recipe_from_r.h"
@@ -786,13 +788,16 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
 // (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-1, UM-8.1) pairs of
 // chains, each pair run as a lagged coupled pair to time length; the chains
 // are written as MCMC's (pair i's X as chain 2i - 1 and its Y as chain 2i),
-// with their starting states. Returns the meeting times, by pair.
+// with their starting states. Returns the meeting times, by pair (NA for a
+// pair stopped at the cap, UM-12; cap 0: none).
 // [[Rcpp::export]]
 Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                                      const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_values,
                                      const Rcpp::List &mcmc_termination_method_R,
                                      const Rcpp::List &mcmc_weights_method_R, size_t number_of_pairs,
                                      size_t length, size_t lag,
+                                     const std::vector<std::string> &unmoved_variables,
+                                     size_t cap,
                                      bool parallel_in, size_t grain_size_in,
                                      const std::string &results_name_in, size_t seed) {
   RecipeValue model = recipe_from_R(model_R);
@@ -873,7 +878,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   apply_output_options(model, alg, results_name_in);
   alg->set_chains_only(true);
   alg->set_field_starts(read_field_starts(model));
-  alg->set_coupled_pairs(length, lag);
+  alg->set_coupled_pairs(length, lag, unmoved_variables, cap);
 
   reset_nan_weight_count();
   SMCOutput *output = alg->run();
@@ -884,10 +889,12 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   if (strcmp(results_name_in.c_str(), "") != 0)
     output->write(results_name_in.c_str());
 
+  // (UM-12) a pair stopped at the cap has no meeting time: NA
   const std::vector<size_t> &meeting_times = alg->get_meeting_times();
+  const std::vector<bool> &met = alg->get_pairs_met();
   Rcpp::IntegerVector result(meeting_times.size());
   for (size_t p = 0; p < meeting_times.size(); ++p)
-    result[p] = int(meeting_times[p]);
+    result[p] = ((p < met.size()) && !met[p]) ? NA_INTEGER : int(meeting_times[p]);
   delete full_index; // MCMC moves keep their own copies of it
   return result;
 }
@@ -1747,6 +1754,10 @@ Rcpp::NumericVector do_smc_mcmc_move(
     {
       Rcpp::List item = terms[k];
       alg->set_initial_terms(size_t(Rcpp::as<int>(item["factor"]) - 1), Rcpp::as<arma::mat>(item["values"]));
+      if (item.containsElementNamed("row_seeds")) // (GB4-R)
+        alg->set_initial_row_seeds(size_t(Rcpp::as<int>(item["factor"]) - 1), Rcpp::as<arma::mat>(item["row_seeds"]));
+      if (item.containsElementNamed("row_gradients")) // (GB4-R)
+        alg->set_initial_row_gradients(size_t(Rcpp::as<int>(item["factor"]) - 1), Rcpp::as<arma::mat>(item["row_gradients"]));
     }
   }
   // (smc2.md CF) and the filters at the stored run's end, per filter factor
@@ -1782,6 +1793,10 @@ Rcpp::NumericVector do_smc_mcmc_move(
       if (item.containsElementNamed("variable_sizes"))
         for (double size : Rcpp::as<std::vector<double>>(item["variable_sizes"]))
           stored.variable_sizes.push_back(arma::uword(size));
+      if (item.containsElementNamed("exchange"))
+        stored.exchange = Rcpp::as<bool>(item["exchange"]);
+      if (item.containsElementNamed("reference"))
+        stored.reference = Rcpp::as<arma::colvec>(item["reference"]);
       alg->set_initial_simulations(size_t(Rcpp::as<int>(item["factor"]) - 1), stored);
     }
   }
@@ -4046,6 +4061,43 @@ Rcpp::List do_get_data(const Rcpp::List &model_R)
   return out;
 }
 
+// (generalised-bayes.md RL3) n draws of row t (from 1) from a prequential
+// factor's forecast (factor_in, from 1), at each of the points in
+// parameters_in, given the model's data (with any data_override applied):
+// one n x d matrix per point. simulate_forecast() in R.
+// [[Rcpp::export]]
+Rcpp::List do_simulate_forecast(const Rcpp::List &model_R, int factor_in, const Rcpp::List &parameters_in, int t, int n, size_t seed)
+{
+  RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue &factors = model["factor"];
+  RecipeValue factor = factors[factor_in - 1];
+  if (!factor.contains("forecast_simulate"))
+    Rcpp::stop("simulate_forecast: factor " + std::to_string(factor_in) + " is not a scoring rule of forecasts drawn one row at a time.");
+  ForecastPtr forecast = factor["forecast_simulate"].function_pointer<ForecastPtr>();
+  const std::string variable = factor["data_variable"].function_pointer<StringPtr>()();
+  Data data = get_data(model);
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Rcpp::List out(parameters_in.size());
+  for (R_xlen_t p = 0; p < parameters_in.size(); ++p)
+  {
+    Parameters parameters = list_to_parameters(Rcpp::as<Rcpp::List>(parameters_in[p]));
+    arma::mat draws;
+    for (int i = 0; i < n; ++i)
+    {
+      Data drawn = forecast(rng, parameters, data, t);
+      const arma::rowvec row = arma::vectorise(drawn[variable]).t();
+      if (i == 0)
+        draws.set_size(n, row.n_elem);
+      if (row.n_elem != draws.n_cols)
+        Rcpp::stop("simulate_forecast: the forecasts of row " + std::to_string(t) + " differ in size.");
+      draws.row(i) = row;
+    }
+    out[p] = Rcpp::wrap(draws);
+  }
+  return out;
+}
+
 // (C960) the generated functions held by factor factor_in (from 1, a plate
 // of model statements) and by a duplicate of it: for the test that a copy
 // keeps them all
@@ -4978,4 +5030,12 @@ arma::colvec do_selected_variances(const arma::mat &P, const arma::mat &U, const
   if (llt.info() != Eigen::Success)
     Rcpp::stop("do_selected_variances: P is not positive definite.");
   return selected_variances(llt, U, A);
+}
+
+// (unbiased-mcmc.md UM-26) the optimal transport plan, for the tests (not
+// exported: ilike:::ilike_transport_plan)
+// [[Rcpp::export]]
+arma::mat ilike_transport_plan(const arma::colvec &mu, const arma::colvec &nu, const arma::mat &D)
+{
+  return ilike::transport_plan(mu, nu, D);
 }

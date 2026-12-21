@@ -13,8 +13,8 @@ do_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_v
     invisible(.Call(`_ilike_do_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed))
 }
 
-do_unbiased_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_unbiased_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, parallel_in, grain_size_in, results_name_in, seed)
+do_unbiased_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed) {
+    .Call(`_ilike_do_unbiased_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed)
 }
 
 do_mcmc_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed) {
@@ -109,6 +109,10 @@ do_get_data <- function(model_R) {
     .Call(`_ilike_do_get_data`, model_R)
 }
 
+do_simulate_forecast <- function(model_R, factor_in, parameters_in, t, n, seed) {
+    .Call(`_ilike_do_simulate_forecast`, model_R, factor_in, parameters_in, t, n, seed)
+}
+
 do_plate_functions <- function(model_R, model_parameters_R, factor_in) {
     .Call(`_ilike_do_plate_functions`, model_R, model_parameters_R, factor_in)
 }
@@ -151,6 +155,10 @@ do_inla_points <- function(model_R, model_parameters_R, algorithm_parameter_list
 
 do_selected_variances <- function(P, U, A) {
     .Call(`_ilike_do_selected_variances`, P, U, A)
+}
+
+ilike_transport_plan <- function(mu, nu, D) {
+    .Call(`_ilike_ilike_transport_plan`, mu, nu, D)
 }
 
 covariance_tools_check <- function(points, weights, block_size) {

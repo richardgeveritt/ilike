@@ -110,6 +110,10 @@ test_that("second_gradient = autodiff gives the exact Hessian of a log density w
   expect_equal(ilike:::evaluate_hessian_log(model, list(theta = c(0.7, -0.3)), "theta"), hessian_exact(0.7, -0.3), tolerance = 1e-12)
   writeLines(hessian_template_model("autodiff(forward)"), f)
   expect_equal(ilike:::evaluate_hessian_log(ilike::compile(f), list(theta = c(0.7, -0.3)), "theta"), hessian_exact(0.7, -0.3), tolerance = 1e-12)
+  # (C1510) autodiff(reverse): forward-over-reverse, one sweep per column
+  writeLines(hessian_template_model("autodiff(reverse)"), f)
+  expect_silent(model <- ilike::compile(f))
+  expect_equal(ilike:::evaluate_hessian_log(model, list(theta = c(0.7, -0.3)), "theta"), hessian_exact(0.7, -0.3), tolerance = 1e-12)
 })
 
 test_that("the functions and densities of the hyper-dual numbers have the right second derivatives", {
@@ -130,6 +134,34 @@ test_that("the functions and densities of the hyper-dual numbers have the right 
   expect_true(all(checked$error < 1e-6))
   h = ilike:::evaluate_hessian_log(model, list(a = 1.3, b = c(0.8, 0.4)), c("a", "b"))
   expect_equal(h, t(h), tolerance = 1e-12)
+  # (C1510) the same functions on forward-over-reverse numbers: the same Hessian, a with itself, b with
+  # itself and across (an element of b both a leaf of the tape and carrying the derivative)
+  lines = readLines(f)
+  lines[2] = "  factor lik = density(log = cpp::log_lik, gradient = autodiff(reverse), second_gradient = autodiff(reverse))"
+  writeLines(lines, f)
+  expect_equal(ilike:::evaluate_hessian_log(ilike::compile(f), list(a = 1.3, b = c(0.8, 0.4)), c("a", "b")), h, tolerance = 1e-12)
+})
+
+test_that("by default, second_gradient = autodiff uses forward-over-reverse for a variable of 10 elements or more", {
+  # (C1520) the generated Hessian chooses by the size of the first variable, as gradients do; the modes agree
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  model = function(second)
+    c("model {", paste0("  factor lik = density(log = cpp::log_lik, gradient = autodiff, second_gradient = ", second, ")"), "}", "cpp {",
+      "template <class T> T log_lik(const ParametersT<T> &parameters)",
+      "{ const auto &a = parameters[\"a\"]; const auto &b = parameters[\"b\"]; T s = 0, out = 0;",
+      "  for (arma::uword j = 0; j < b.n_elem; ++j) { s += exp(b[j] * 0.3 * a[j % a.n_elem]); out -= 0.5 * b[j] * b[j] * (j + 1.0); }",
+      "  return out + log(s) + a[0] * a[a.n_elem - 1]; }", "}")
+  p = list(a = c(0.2, -0.4, 0.7), b = seq(-1, 1, length.out = 12))
+  hessians = list()
+  for (second in c("autodiff", "autodiff(forward)", "autodiff(reverse)"))
+  {
+    writeLines(model(second), f)
+    hessians[[second]] = ilike:::evaluate_hessian_log(ilike::compile(f), p, c("a", "b"))
+  }
+  expect_equal(hessians[["autodiff"]], hessians[["autodiff(forward)"]], tolerance = 1e-12)
+  expect_equal(hessians[["autodiff"]], hessians[["autodiff(reverse)"]], tolerance = 1e-12)
+  expect_equal(dim(hessians[["autodiff"]]), c(15, 15))
 })
 
 test_that("second_gradient = autodiff(finite_difference) differences a gradient written in C++", {
@@ -143,8 +175,6 @@ test_that("second_gradient = autodiff(finite_difference) differences a gradient 
 test_that("second_gradient = autodiff is refused where it cannot be used", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
-  writeLines(hessian_template_model("autodiff(reverse)"), f)
-  expect_error(ilike::compile(f), "autodiff(reverse) is not written yet", fixed = TRUE)
   # (not a template)
   writeLines(hessian_model(second = "autodiff"), f)
   expect_error(ilike::compile(f), "needs the log density written in C++ as a template", fixed = TRUE)

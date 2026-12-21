@@ -351,13 +351,34 @@ namespace ilike
       if ((generator_jacobian_in != NULL) && (this->lag == 0))
         this->set_lag(1);
     }
-    bool gradient_available(const std::string &variable) const { return this->abc_records && (this->abc_generator_jacobian != NULL); }
-    bool has_abc_gradient() const { return this->abc_records && (this->abc_generator_jacobian != NULL); }
+    // (GB-19 S3b1) with covariates: the generator's Jacobian and simulator given the data
+    void set_simulation_given_data(std::shared_ptr<const SimulationGivenData> given_in, SummaryJacobianPtr summary_jacobian_in)
+    {
+      this->abc_given_data = given_in;
+      this->abc_summary_jacobian = summary_jacobian_in;
+      if (given_in && given_in->has_jacobian() && (this->lag == 0))
+        this->set_lag(1);
+    }
+    bool gradient_available(const std::string &variable) const { return this->has_abc_gradient(); }
+    bool has_abc_gradient() const
+    {
+      return this->abc_records && ((this->abc_generator_jacobian != NULL) || (this->abc_generator_vjp != NULL) ||
+                                   (this->abc_given_data && this->abc_given_data->has_jacobian()));
+    }
+    // (GB-21) a generator's reverse-mode vector-Jacobian product
+    void set_generator_vjp(GeneratorVJPPtr vjp_in)
+    {
+      this->abc_generator_vjp = vjp_in;
+      if ((vjp_in != NULL) && (this->lag == 0))
+        this->set_lag(1);
+    }
     arma::mat abc_gradient_of_log(const Parameters &x, const std::string &variable, SMCOutput *own);
   protected:
     GeneratorJacobianPtr abc_generator_jacobian = NULL;
     SummaryJacobianPtr abc_summary_jacobian = NULL;
     SimulateModelPtr abc_generator_simulate = NULL;
+    std::shared_ptr<const SimulationGivenData> abc_given_data; // (GB-19 S3b1; null without covariates)
+    GeneratorVJPPtr abc_generator_vjp = NULL; // (GB-21)
     bool abc_records = false;
     bool abc_store_simulations = false;
     bool writing_final_generation = false;

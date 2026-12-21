@@ -1205,6 +1205,12 @@ test_that("forward(inner): previous = [x] with predictions per update for a stat
     expect_equal(H[1, 1], (brute(0.3 + hh) - 2*brute(0.3) + brute(0.3 - hh))/hh^2, tolerance = 1e-5)
     expect_equal(H[1, 3], (brute(0.3 + hh, mu + e2) - brute(0.3 + hh, mu - e2) - brute(0.3 - hh, mu + e2) + brute(0.3 - hh, mu - e2))/(4*hh^2),
                  tolerance = 1e-5)
+    # (C1510) second_gradient = autodiff(reverse): the same second derivatives by forward-over-reverse
+    lines = readLines(file.path(dirname(written), "inner.ilike"))
+    lines = sub("second_gradient = autodiff)", "second_gradient = autodiff(reverse))", lines, fixed = TRUE)
+    writeLines(lines, file.path(dirname(written), "inner.ilike"))
+    r = suppressMessages(ilike::compile(written))
+    expect_equal(ilike:::evaluate_hessian_log(r, parameters = list(p = 0.3, mu = mu), variables = c("p", "mu")), H, tolerance = 1e-10)
   }
   # the same second derivatives written by hand, second_gradient = cpp::h2
   written = fs_prev_files(factor = "forward(inner, states = 3)",
@@ -1225,7 +1231,7 @@ test_that("forward(inner): previous = [x] with predictions per update for a stat
   H = ilike:::evaluate_hessian_log(r, parameters = list(p = 0.3, mu = mu), variables = c("p", "mu"))
   expect_equal(H[1, 1], (brute(0.3 + hh) - 2*brute(0.3) + brute(0.3 - hh))/hh^2, tolerance = 1e-5)
   bad = readLines(file.path(dirname(written), "inner.ilike"))
-  bad = ifelse(grepl("^  transition", bad), sub("second_gradient = cpp::h2\\)", "second_gradient = autodiff(reverse))", bad), bad)
+  bad = ifelse(grepl("^  transition", bad), sub("second_gradient = cpp::h2\\)", "second_gradient = autodiff(finite_difference))", bad), bad)
   writeLines(bad, file.path(dirname(written), "inner.ilike"))
-  expect_error(suppressMessages(ilike::compile(written)), "autodiff\\(reverse\\) is not available")
+  expect_error(suppressMessages(ilike::compile(written)), "autodiff\\(finite_difference\\) is not available")
 })

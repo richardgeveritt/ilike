@@ -438,12 +438,227 @@ test_that("prequential scoring rules are refused where they do not apply", {
   expect_error(ilike::compile(gb_forecast_file("energy_score(5)", point, from = 0)), "whole number from 1")
   recipe = ilike::compile(gb_forecast_file("energy_score(5)", point, from = 11))
   expect_error(ilike::evaluate_log(recipe, parameters = list(phi = 0.4), index = 2), "is not a row of y")
-  # data tempering takes the terms in time order
+  # (GB4-M) data tempering takes the terms in a random order too: each conditions on observed rows only
   random = ilike::compile(gb_forecast_file("energy_score(5)", point,
     c("algorithm smc {", "  move m = metropolis(norm_rw(phi, 0.2))", "  sequence = data(fraction, [0, 0.5, 1], factors = [s])",
       "  particles = 20", "}")))
-  expect_error(ilike::SMC_with_MCMC(random, results_name = "gb_random_order", seed = 1), "time order")
-  unlink("gb_random_order", recursive = TRUE)
+  on.exit(unlink("gb_random_order", recursive = TRUE), add = TRUE)
+  expect_true(is.finite(suppressMessages(ilike::SMC_with_MCMC(random, results_name = "gb_random_order", seed = 1))))
+})
+
+# (generalised-bayes.md RL1) rows = r: a prequential rule scores only the rows listed in the data variable r
+gb_rows_file = function(rows, factor_rows = "rows = r", extra = character(0), y = gb_ar_y)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "]"), paste0("  r = [", paste(rows, collapse = ", "), "] }"),
+               "model {", "  phi ~ norm(0, 1)",
+               paste0("  factor s = sbi(energy_score(5), forecast = cpp::forecast_y, data = y, ", factor_rows, ")"), "}", extra,
+               "cpp {", "Data forecast_y(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)",
+               "{", "  arma::colvec y(1);", "  y(0) = parameters[\"phi\"][0] * data[\"y\"](t - 2);", "  return Data(\"y\", y);", "}",
+               "}"), f)
+  f
+}
+
+test_that("rows = r scores the rows listed: equal to from = k for k..T, and to the listed rows' terms, against R", {
+  phi = 0.4; y = gb_ar_y; n = length(y)
+  term = function(t) 2 * abs(y[t] - phi * y[t - 1])
+  point = "parameters[\"phi\"][0] * data[\"y\"](t - 2)"
+  from3 = ilike::evaluate_log(ilike::compile(gb_forecast_file("energy_score(5)", point, from = 3)), parameters = list(phi = phi), index = 2)
+  rows3 = ilike::evaluate_log(ilike::compile(gb_rows_file(3:n)), parameters = list(phi = phi), index = 2)
+  expect_equal(rows3, from3, tolerance = 1e-12)
+  # two episodes stacked, rows 1-5 and 6-10: row 6 starts the second, so it is not scored
+  listed = c(2:5, 7:10)
+  expect_equal(ilike::evaluate_log(ilike::compile(gb_rows_file(listed)), parameters = list(phi = phi), index = 2),
+               -sum(sapply(listed, term)), tolerance = 1e-12)
+})
+
+test_that("rows = r is refused where it does not apply", {
+  expect_error(ilike::compile(gb_rows_file(2:10, "rows = r, from = 2")), "not both")
+  expect_error(ilike::compile(gb_rows_file(2:10, "rows = [2, 3]")), "data variable")
+  for (bad in list(c(2, 4, 3), c(2, 2, 3), c(0, 2), c(2, 11), c(2.5, 3)))
+    expect_error(ilike::evaluate_log(ilike::compile(gb_rows_file(bad)), parameters = list(phi = 0.4), index = 2), "rows = r")
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.2, 0.9, 0.1]", "  r = [2, 3] }", "model {", "  phi ~ norm(0, 1)",
+               "  factor s = sbi(energy_score(5), simulate = cpp::sim, data = y, rows = r)", "}", "cpp {",
+               "Data sim(RandomNumberGenerator &rng, const Parameters &parameters)",
+               "{ return Data(\"y\", arma::colvec(1, arma::fill::value(parameters[\"phi\"][0]))); }", "}"), f)
+  expect_error(ilike::compile(f), "one row at a time")
+})
+
+# (generalised-bayes.md RL3) smc_draws, simulate_forecast and thompson_sampling
+test_that("smc_draws resamples the final generation; simulate_forecast and thompson_sampling, against R", {
+  on.exit(unlink("gb_draws", recursive = TRUE), add = TRUE)
+  f = gb_rows_file(c(2:5, 7:10), extra = c("algorithm smc {", "  move m = metropolis(norm_rw(phi, 0.2))",
+                                         "  sequence = data(fraction, [0, 0.5, 1], factors = [s], order = given)",
+                                         "  particles = 30", "}"))
+  recipe = ilike::compile(f)
+  unlink("gb_draws", recursive = TRUE)
+  suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "gb_draws", seed = 1))
+  o = ilike::load_smc_output("gb_draws")
+  last = o[o$Target == max(o$Target) & o$Iteration == max(o$Iteration[o$Target == max(o$Target)]), ]
+  w = exp(last$LogWeight - max(last$LogWeight)); w = w / sum(w)
+  set.seed(2)
+  draws = ilike::smc_draws("gb_draws", 1000)
+  expect_length(draws, 1000)
+  expect_identical(names(draws[[1]]), "phi")
+  # systematic resampling: each particle drawn floor(n w) or ceiling(n w) times
+  counts = sapply(last$Value, function(v) sum(sapply(draws, function(p) p$phi) == v))
+  expect_true(all(counts >= floor(1000 * w) & counts <= ceiling(1000 * w)))
+  # the forecast of row 11 (beyond the data) from row 10, at each point: phi y[10] (point forecasts)
+  x = ilike::simulate_forecast(recipe, list(phi = 0.4), t = 11, n = 2)
+  expect_equal(x, matrix(0.4 * gb_ar_y[10], 2, 1), tolerance = 1e-12)
+  several = ilike::simulate_forecast(recipe, draws[1:3], t = 4, data = list(y = gb_ar_y * 2))
+  expect_equal(unlist(several), sapply(draws[1:3], function(p) p$phi) * 2 * gb_ar_y[3], tolerance = 1e-12)
+  expect_error(ilike::simulate_forecast(recipe, list(phi = 0.4), t = 0), "whole number from 1")
+  expect_error(ilike::simulate_forecast(recipe, list(phi = 0.4), t = 3, factor = 1), "not a scoring rule")
+  # thompson_sampling averages q over smc_draws' points
+  q = function(p, scale) c(up = scale * p$phi, down = -scale * p$phi)
+  set.seed(3); ts = ilike::thompson_sampling("gb_draws", q, n = 40, scale = 2)
+  set.seed(3); phi = sapply(ilike::smc_draws("gb_draws", 40), function(p) p$phi)
+  expect_equal(unname(ts$values), c(2 * mean(phi), -2 * mean(phi)), tolerance = 1e-12)
+  expect_identical(ts$action, if (mean(phi) > 0) "up" else "down")
+  expect_length(ilike::thompson_sampling("gb_draws", q, scale = 1)$draws, 1)
+  calls = 0
+  uneven = function(p) { calls <<- calls + 1; if (calls == 1) 1 else c(1, 2) }
+  expect_error(ilike::thompson_sampling("gb_draws", uneven, n = 2), "one value per action")
+})
+
+# (generalised-bayes.md GB4-M) one route for simulators given the data: a forecast is a simulator drawing one row at a
+# time, f(rng, parameters, data, t), and with noise a generator h(parameters, u, data, t); a whole data set given the
+# data needs no covariates; from = k for both
+gb_route_cpp = c(
+  "Data point_t(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)",
+  "{ arma::colvec y(1); y(0) = parameters[\"phi\"][0] * data[\"y\"](t - 2); return Data(\"y\", y); }",
+  "Data point_all(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)",
+  "{ arma::colvec y = arma::vectorise(data[\"y\"]), x(y.n_elem); x(0) = 0.0; for (arma::uword i = 1; i < y.n_elem; ++i) x(i) = parameters[\"phi\"][0] * y(i - 1); return Data(\"y\", x); }",
+  "Data noisy_t(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)",
+  "{ arma::colvec u = arma::colvec(rnorm(rng, 1)); arma::colvec y(1); y(0) = parameters[\"phi\"][0] * data[\"y\"](t - 2) + u(0); return Data(\"y\", y); }",
+  "template <class T> std::vector<T> gen_t(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data, int t)",
+  "{ return std::vector<T>(1, parameters[\"phi\"][0] * data[\"y\"](t - 2) + u(0)); }",
+  "arma::mat J_t(const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t)",
+  "{ return arma::mat(1, 1, arma::fill::value(data[\"y\"](t - 2))); }",
+  "template <class T> std::vector<T> gen_all(const ParametersT<T> &parameters, const arma::colvec &u, const Data &data)",
+  "{ arma::colvec y = arma::vectorise(data[\"y\"]); std::vector<T> x(y.n_elem); x[0] = T(u(0)); for (arma::uword i = 1; i < y.n_elem; ++i) x[i] = parameters[\"phi\"][0] * y(i - 1) + u(i); return x; }")
+gb_route_r = c("r {",
+  "point_r = function(parameters, data, t) as.numeric(parameters$phi) * as.vector(data$y)[t - 1]",
+  "gen_r = function(parameters, u, data, t) as.numeric(parameters$phi) * as.vector(data$y)[t - 1] + u",
+  "J_r = function(variable, parameters, u, data, t) matrix(as.vector(data$y)[t - 1], 1, 1)", "}")
+gb_route_file = function(factor, extra = character(0))
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(gb_ar_y, collapse = ", "), "] }"), "model {", "  phi ~ norm(0, 1)",
+               paste0("  factor s = sbi(", factor, ")"), "}", extra, "cpp {", gb_route_cpp, "}"), f)
+  f
+}
+
+test_that("forecasts are simulators given the data: one row at a time or whole data sets, generators, gradients", {
+  p = list(phi = 0.4)
+  ev = function(factor, extra = character(0)) ilike::evaluate_log(ilike::compile(gb_route_file(factor, extra)), parameters = p, index = 2, seed = 3)
+  y = gb_ar_y; n = length(y)
+  exact = -2 * sum(abs(y[-1] - 0.4 * y[-n]))
+  # forecast = f is a simulator drawing one row at a time; a whole data set given the data, scored from row 2, is the same
+  expect_equal(ev("energy_score(5), forecast = cpp::point_t, data = y, from = 2"), exact, tolerance = 1e-12)
+  expect_equal(ev("energy_score(5), simulate = cpp::point_t, data = y, from = 2"), exact, tolerance = 1e-12)
+  expect_equal(ev("energy_score(5), simulate = cpp::point_all, data = y, from = 2"), exact, tolerance = 1e-12)
+  expect_equal(ev("energy_score(5), simulate = r::point_r(parameters, data, t), data = y, from = 2", gb_route_r), exact, tolerance = 1e-12)
+  # a forecast written as a generator (forecast = h, noise = …, or generator = h) is the forecast with the same normals
+  noisy = ev("energy_score(20), forecast = cpp::noisy_t, data = y, from = 2")
+  expect_equal(ev("energy_score(20), forecast = cpp::gen_t, noise = normal(1), data = y, from = 2"), noisy, tolerance = 1e-12)
+  expect_equal(ev("energy_score(20), generator = cpp::gen_t, noise = normal(1), data = y, from = 2"), noisy, tolerance = 1e-12)
+  expect_equal(ev("energy_score(20), forecast = r::gen_r(parameters, u, data, t), noise = normal(1), data = y, from = 2", gb_route_r),
+               noisy, tolerance = 1e-12)
+  # gradients: automatic differentiation of each row, the user's row Jacobian in C++ and in R, and a whole data set's
+  g = function(factor, extra = character(0)) ilike::check_gradient(ilike::compile(gb_route_file(factor, extra)), p, index = 2)
+  auto = g("energy_score(20), forecast = cpp::gen_t, noise = normal(1), data = y, from = 2")
+  expect_true(all(auto$error < 1e-6)); expect_true(all(abs(auto$gradient) > 1e-3))
+  expect_equal(g("energy_score(20), forecast = cpp::gen_t, noise = normal(1), gradient = cpp::J_t, data = y, from = 2")$gradient,
+               auto$gradient, tolerance = 1e-10)
+  expect_equal(g("energy_score(20), forecast = r::gen_r(parameters, u, data, t), noise = normal(1), gradient = r::J_r(variable, parameters, u, data, t), data = y, from = 2",
+                 gb_route_r)$gradient, auto$gradient, tolerance = 1e-10)
+  whole = g("kernel_score(20, bandwidth = 1), generator = cpp::gen_all, noise = normal(1), data = y, from = 2")
+  expect_true(all(whole$error < 1e-6)); expect_true(all(abs(whole$gradient) > 1e-3))
+  # refused: covariates or quasi-random noise with a simulator drawing one row at a time, from for sl, a forecast of one argument too few
+  refused = function(factor, message) expect_error(ilike::compile(gb_route_file(factor)), message)
+  refused("energy_score(5), forecast = cpp::point_t, data = y, covariates = y", "needs no covariates")
+  refused("energy_score(20), forecast = cpp::gen_t, noise = normal(1), data = y, random_numbers = rqmc", "quasi-random")
+  refused("sl(20), simulate = cpp::point_all, data = y, from = 2", "the first row scored")
+  refused("energy_score(5), forecast = cpp::point_all, data = y", "draws one row")
+})
+
+test_that("under SMC over the data, a forecast's rows are drawn when they enter", {
+  # (GB4-L) 20 particles, 3 forecasts, rows 2 to 9, the sequence [0, 0.5, 1] with one move after each step: rows 6 to 9
+  # are drawn only when they enter at 1 (20 particles x 3, and the setup's one), not for every proposal before
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [0.2, 0.9, 0.1, -0.6, 0.3, 1.4, 1.1, 0.2, -0.3] }", "model {", "  phi ~ norm(0, 1)",
+               "  factor s = sbi(energy_score(3), forecast = cpp::fy, data = y, from = 2)", "}",
+               "algorithm smc {", "  move = metropolis(norm_rw(phi, 0.3))", "  termination = iterations(1)",
+               "  sequence = data(fraction, [0, 0.5, 1], factors = [s], order = given)", "  particles = 20", "}", "cpp {",
+               "Data fy(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)",
+               "{ arma::colvec y(1); y(0) = parameters[\"phi\"][0] * data[\"y\"](t - 2) + rnorm(rng, 0.0, 1.0); Rcpp::Rcout << \"ilike-forecast \" << t << \" \" << y(0) << std::endl; return Data(\"y\", y); }",
+               "}"), f)
+  on.exit(unlink("gb_rows_in", recursive = TRUE), add = TRUE)
+  unlink("gb_rows_in", recursive = TRUE)
+  out = capture.output(z <- suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = "gb_rows_in", seed = 1)))
+  drawn = do.call(rbind, strsplit(sub("ilike-forecast ", "", out[grepl("ilike-forecast", out)]), " "))
+  rows = table(as.integer(drawn[, 1]))
+  expect_equal(as.vector(rows[as.character(6:9)]), rep(61, 4))
+  expect_true(all(rows[as.character(2:5)] > 61))
+  # each particle's forecasts of a row drawn late have random numbers of their own: distinct but for the copies a
+  # resampling made, which share their state (as when every row is drawn at once); with one seed for every particle
+  # there would be 4
+  expect_gt(length(unique(drawn[drawn[, 1] == "9", 2])), 30)
+  expect_true(is.finite(z))
+})
+
+test_that("a forecast generator under SMC over the data, its rows drawn as they enter: Langevin moves against the exact posterior", {
+  skip_on_cran()
+  set.seed(7)
+  y = numeric(30); for (t in 2:30) y[t] = 0.6 * y[t - 1] + rnorm(1)
+  y = round(y, 3)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  phi ~ norm(0, 1)",
+               "  factor s = sbi(energy_score(50), forecast = cpp::gen_t, noise = normal(1), data = y, from = 2)", "}",
+               "algorithm smc {", "  move m = metropolis_hastings(langevin(phi, [[0.02]], 1), smc_adapt = gaussian())",
+               "  sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [s])", "  target = cess(0.9)", "  particles = 500", "}",
+               "cpp {", gb_route_cpp, "}"), f)
+  on.exit(unlink("gb_rows_langevin", recursive = TRUE), add = TRUE)
+  unlink("gb_rows_langevin", recursive = TRUE)
+  ilike::SMC_with_MCMC(ilike::compile(f), results_name = "gb_rows_langevin", seed = 1)
+  o = ilike::load_smc_output("gb_rows_langevin")
+  last = o[o$Target == max(o$Target) & o$Iteration == max(o$Iteration[o$Target == max(o$Target)]) & o$ParameterName == "phi", ]
+  w = exp(last$LogWeight - max(last$LogWeight)); w = w / sum(w)
+  m_smc = sum(w * last$Value); s_smc = sqrt(sum(w * (last$Value - m_smc)^2))
+  score = function(p) { z = y[-1] - p * y[-30]; sum(2 * (2 * dnorm(z) + z * (2 * pnorm(z) - 1)) - 2 / sqrt(pi)) }
+  grid = seq(-1, 2, length = 3001)
+  log_post = dnorm(grid, 0, 1, log = TRUE) - sapply(grid, score)
+  q = exp(log_post - max(log_post)); q = q / sum(q)
+  m = sum(grid * q); s = sqrt(sum((grid - m)^2 * q))
+  expect_equal(m_smc, m, tolerance = 0.05)
+  expect_equal(s_smc, s, tolerance = 0.15)
+})
+
+test_that("a prequential energy score written as a generator: Langevin moves against the exact posterior", {
+  skip_on_cran()
+  set.seed(7)
+  y = numeric(30); for (t in 2:30) y[t] = 0.6 * y[t - 1] + rnorm(1)
+  y = round(y, 3)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  phi ~ norm(0, 1)",
+               "  factor s = sbi(energy_score(50), forecast = cpp::gen_t, noise = normal(1), data = y, from = 2)", "}",
+               "algorithm mcmc {", "  move m = metropolis_hastings(langevin(phi, [[0.02]], 1))", "  termination = iterations(20000)", "}",
+               "cpp {", gb_route_cpp, "}"), f)
+  on.exit(unlink("gb_route_langevin", recursive = TRUE), add = TRUE)
+  unlink("gb_route_langevin", recursive = TRUE)
+  ilike::MCMC(ilike::compile(f), results_name = "gb_route_langevin", seed = 1, initial_values = list(list(phi = 0.5)))
+  o = ilike::load_mcmc_output("gb_route_langevin")
+  v = o$Value[o$Iteration > 1000]
+  score = function(p) { z = y[-1] - p * y[-30]; sum(2 * (2 * dnorm(z) + z * (2 * pnorm(z) - 1)) - 2 / sqrt(pi)) }
+  grid = seq(-1, 2, length = 3001)
+  log_post = dnorm(grid, 0, 1, log = TRUE) - sapply(grid, score)
+  q = exp(log_post - max(log_post)); q = q / sum(q)
+  m = sum(grid * q); s = sqrt(sum((grid - m)^2 * q))
+  expect_equal(mean(v), m, tolerance = 0.05)
+  expect_equal(sd(v), s, tolerance = 0.15)
 })
 
 test_that("SMC over the data on a prequential energy-score posterior agrees with the exact one", {
@@ -1365,6 +1580,8 @@ test_that("tune_rate's log score needs a statement likelihood to loop over lengt
   writeLines(sub("for (i in 1:n)", "for (i in 1:length(s))", readLines(f), fixed = TRUE), f)
   test = c(0.1, 0.9, 2.2)
   tuned = ilike::tune_rate(f, "f", rates = c(0.5, 1), test = list(s = test), algorithm = "rates", score = "log")
+  # (GB20-4) each rate's k-hat, as the SMC output records it
+  expect_true(is.numeric(tuned$scores$khat) && length(tuned$scores$khat) == 2)
   for (j in 1:2)
   {
     posterior = tuned$posteriors[[j]]
@@ -1411,20 +1628,22 @@ test_that("pro without rate has rate = copies; calibrate_rate through the diagon
                3 * sum(sapply(y, function(v) log(mean(dnorm(v, mu, 1))))), tolerance = 1e-12)
   # the reference rule with the model's own likelihood (a model without pro) as reference: m exactly
   plain = ilike::compile(gb_pro_file(c("  mu ~ norm(0, 2)", "  for (i in 1:n) y[i] ~ norm(mu, 1)")))
-  matched = ilike::calibrate_rate(three, "f", method = "reference", reference = "y", reference_recipe = plain, pairs = 20)
+  # (calibrate_rate warns that its rules have no stated meaning for PrO)
+  expect_warning(matched <- ilike::calibrate_rate(three, "f", method = "reference", reference = "y", reference_recipe = plain, pairs = 20),
+                 "predictively oriented")
   expect_equal(matched$rate, 3, tolerance = 1e-10)
   expect_equal(matched$gibbs_rate, 1, tolerance = 1e-10)
   # information and unit information: the diagonal's losses are the likelihood's, so the Gibbs rate is the plain
   # model's own (compiled as a rate-1 loss: the same likelihood with rate y = 1)
   plain_rated = ilike::compile(gb_pro_file(c("  mu ~ norm(0, 2)", "  for (i in 1:n) y[i] ~ norm(mu, 1)", "  rate y = 1")))
-  pro_result = ilike::calibrate_rate(three, "f", method = "information", minimiser = list(mu = mean(y)))
+  pro_result = suppressWarnings(ilike::calibrate_rate(three, "f", method = "information", minimiser = list(mu = mean(y))))
   plain_result = ilike::calibrate_rate(plain_rated, "y", method = "information", minimiser = list(mu = mean(y)))
   expect_equal(pro_result$gibbs_rate, plain_result$rate, tolerance = 1e-6)
   expect_equal(pro_result$rate, 3 * plain_result$rate, tolerance = 1e-6)
   # unit information: the loss at the minimiser is the likelihood's exactly; the prior's term is a Monte Carlo
   # average over prior draws (E log{pi(0) / pi(mu)} = 1/2 for N(0, 2^2)), each copy's prior counted once
-  pro_result = ilike::calibrate_rate(three, "f", method = "unit_information", observations = length(y),
-                                     minimiser = list(mu = mean(y)), pairs = 2000)
+  pro_result = suppressWarnings(ilike::calibrate_rate(three, "f", method = "unit_information", observations = length(y),
+                                                      minimiser = list(mu = mean(y)), pairs = 2000))
   plain_result = ilike::calibrate_rate(plain_rated, "y", method = "unit_information", observations = length(y),
                                        minimiser = list(mu = mean(y)), pairs = 20)
   expect_equal(pro_result$unit_loss, plain_result$unit_loss, tolerance = 1e-10)
@@ -1579,6 +1798,12 @@ gb_cov_cpp = c("cpp {",
   # (summaries reading the covariates: the least-squares line and the residuals' sd, under the name data = y gives)
   "Data ols(const Data &data)",
   "{ arma::colvec x = arma::vectorise(data[\"x\"]), y = arma::vectorise(data[\"y\"]); double mx = arma::mean(x), my = arma::mean(y); double b = arma::dot(x - mx, y - my) / arma::dot(x - mx, x - mx); arma::colvec r = y - my - b * (x - mx); arma::rowvec s = {my - b * mx, b, arma::stddev(r)}; Data out; out[\"y\"] = arma::mat(s); return out; }",
+  # (their Jacobian in y, one column per element of y: d(intercept, slope, sd)/dy)
+  "arma::mat Jols(const Data &data)",
+  "{ arma::colvec x = arma::vectorise(data[\"x\"]), y = arma::vectorise(data[\"y\"]); double n = x.n_elem, mx = arma::mean(x), my = arma::mean(y); arma::colvec dx = x - mx; double sxx = arma::dot(dx, dx), b = arma::dot(dx, y - my) / sxx; arma::colvec r = y - my - b * dx; double sd = arma::stddev(r); arma::mat J(3, x.n_elem); J.row(1) = (dx / sxx).t(); J.row(0) = 1.0 / n - mx * J.row(1); J.row(2) = (r / ((n - 1.0) * sd)).t(); return J; }",
+  # (no noise: the line itself, for pro's copies)
+  "Data line(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)",
+  "{ arma::colvec x = arma::vectorise(data[\"x\"]); Data out; out[\"y\"] = parameters[\"a\"][0] + parameters[\"b\"][0] * x; return out; }",
   "Data old(RandomNumberGenerator &rng, const Parameters &parameters) { Data out; out[\"y\"] = arma::zeros(6); return out; }", "}")
 gb_cov_file = function(factor, extra = character(0))
 {
@@ -1625,12 +1850,226 @@ test_that("covariates: the refusals", {
   refused("  factor s = sbi(energy_score(20), simulate = cpp::sim, data = y, covariates = a)", "not a data variable")
   refused("  factor s = sbi(energy_score(20), simulate = cpp::sim, data = [x, y], covariates = x)", "in data too")
   refused("  factor s = sbi(energy_score(20), simulate = cpp::old, data = y, covariates = x)", "given the data")
-  refused("  factor s = sbi(sl(20), generator = cpp::gen, noise = normal(1), data = y, covariates = x, gradient = autodiff)", "zeroth_order")
-  refused("  factor s = sbi(energy_score(20), simulate = r::f(parameters, data), data = y, covariates = x)", "C\\+\\+ functions")
-  refused("  factor s = sbi(energy_score(20), generator = cpp::gen, noise = normal(1), data = y, covariates = x, random_numbers = rqmc)", "quasi-random")
+  refused("  factor s = sbi(euclidean_uniform_abc(20, tolerance_variable = epsilon, tolerance = 1), generator = cpp::gen, noise = normal(1), data = y, covariates = x, gradient = autodiff)", "uniform kernel")
+  refused("  factor s = sbi(sl(20), generator = cpp::gen, noise = normal(1), data = y, covariates = x, summaries = cpp::ols, gradient = autodiff)", "needs their Jacobian")
 })
 
-test_that("covariates: a regression by the energy score, Langevin moves with its gradient against Metropolis moves", {
+test_that("covariates: gradients of sl and the Gaussian-kernel ABC likelihoods match finite differences", {
+  p = list(a = 0.3, b = 1.4)
+  grad = function(kind, extra = "", generator = "noise = normal(1)")
+    ilike::check_gradient(ilike::compile(gb_cov_file(paste0("  factor s = sbi(", kind, ", generator = cpp::gen, ", generator,
+                                                           ", data = y, covariates = x", extra, ")"))), p, index = 3)
+  checked = function(g)
+  {
+    expect_true(all(g$error < 1e-6))
+    expect_true(all(abs(g$gradient) > 1e-3))
+  }
+  # sl on the responses themselves, and on summaries reading the covariates (their Jacobian given)
+  checked(grad("sl(20)"))
+  with_summaries = grad("sl(20)", ", summaries = cpp::ols, summaries_gradient = cpp::Jols")
+  checked(with_summaries)
+  # the user's Jacobian of the generator gives automatic differentiation's
+  expect_equal(grad("sl(20)", ", summaries = cpp::ols, summaries_gradient = cpp::Jols, gradient = cpp::J")$gradient,
+               with_summaries$gradient, tolerance = 1e-10)
+  checked(grad("gaussian_abc(number_of_points = 20, tolerance_variable = epsilon, tolerance = 0.7)", ", summaries = cpp::ols, summaries_gradient = cpp::Jols"))
+  # the discrepancies compare (covariate, response) rows: the covariates' part of the kernel's derivative is dropped
+  checked(grad("wasserstein_abc(20, tolerance_variable = epsilon, tolerance = 2, kernel = gaussian)"))
+  checked(grad("mmd_abc(20, tolerance_variable = epsilon, tolerance = 1, kernel = gaussian)"))
+})
+
+gb_cov_r = c("r {",
+  "line_r = function(parameters, data) list(y = as.numeric(parameters$a) + as.numeric(parameters$b) * as.vector(data$x))",
+  "gen_r = function(parameters, u, data) as.numeric(parameters$a) + as.numeric(parameters$b) * as.vector(data$x) + 0.5 * u",
+  "J_r = function(variable, parameters, u, data) if (variable == 'a') matrix(1, length(data$x), 1) else matrix(as.vector(data$x), ncol = 1)",
+  "Jols_r = function(data) { x = as.vector(data$x); y = as.vector(data$y); n = length(x); dx = x - mean(x); sxx = sum(dx^2)",
+  "  b = sum(dx * (y - mean(y))) / sxx; r = y - mean(y) - b * dx; rbind(1 / n - mean(x) * dx / sxx, dx / sxx, r / ((n - 1) * sd(r))) }",
+  "ols_r = function(data) { x = as.vector(data$x); y = as.vector(data$y); f = lm.fit(cbind(1, x), y); list(y = c(f$coefficients, sd(f$residuals))) }", "}")
+
+test_that("covariates: simulators, generators and Jacobians in R or Python given the data give the C++ functions' values and gradients", {
+  p = list(a = 0.3, b = 1.4)
+  recipe = function(factor) ilike::compile(gb_cov_file(paste0("  factor s = sbi(", factor, ", data = y, covariates = x)"), gb_cov_r))
+  ev = function(factor) ilike::evaluate_log(recipe(factor), parameters = p, index = 3, seed = 5)
+  expect_equal(ev("energy_score(4), simulate = r::line_r(parameters, data)"), ev("energy_score(4), simulate = cpp::line"), tolerance = 1e-12)
+  # (summaries in R read the simulation's covariates too)
+  expect_equal(ev("sl(20), simulate = cpp::sim, summaries = r::ols_r(data)"), ev("sl(20), simulate = cpp::sim, summaries = cpp::ols"), tolerance = 1e-12)
+  # (the generator's normals are ilike's, normal(1) one per row, so the same in R and in C++)
+  for (kind in c("energy_score(20)", "sl(20), summaries = cpp::ols", "gaussian_abc(number_of_points = 20, tolerance_variable = epsilon, tolerance = 0.7), summaries = cpp::ols"))
+    expect_equal(ev(paste0(kind, ", generator = r::gen_r(parameters, u, data), noise = normal(1)")),
+                 ev(paste0(kind, ", generator = cpp::gen, noise = normal(1)")), tolerance = 1e-12)
+  g = function(factor) ilike::check_gradient(recipe(factor), p, index = 3)$gradient
+  expect_equal(g("energy_score(20), generator = r::gen_r(parameters, u, data), noise = normal(1), gradient = r::J_r(variable, parameters, u, data)"),
+               g("energy_score(20), generator = cpp::gen, noise = normal(1)"), tolerance = 1e-10)
+  expect_equal(g("sl(20), generator = r::gen_r(parameters, u, data), noise = normal(1), gradient = r::J_r(variable, parameters, u, data), summaries = cpp::ols, summaries_gradient = r::Jols_r(data)"),
+               g("sl(20), generator = cpp::gen, noise = normal(1), summaries = cpp::ols, summaries_gradient = cpp::Jols"), tolerance = 1e-10)
+  skip_if_not(reticulate::py_available(initialize = TRUE) && reticulate::py_module_available("numpy"))
+  python = ilike::compile(gb_cov_file("  factor s = sbi(energy_score(20), generator = py::gen_p(parameters, u, data), noise = normal(1), data = y, covariates = x)",
+                                      c("py {", "import numpy", "def gen_p(parameters, u, data):",
+                                        "    x = numpy.asarray(data['x']).flatten()",
+                                        "    return numpy.asarray(parameters['a']).item() + numpy.asarray(parameters['b']).item() * x + 0.5 * numpy.atleast_1d(u)", "}")))
+  expect_equal(ilike::evaluate_log(python, parameters = p, index = 3, seed = 5), ev("energy_score(20), generator = cpp::gen, noise = normal(1)"), tolerance = 1e-12)
+})
+
+# (generalised-bayes.md GB-21) gradient = autodiff(reverse): each simulation's vector-Jacobian product in one reverse
+# sweep, instead of the Jacobian; the same gradients as forward mode, wherever a generator's gradient is taken
+test_that("reverse-mode generators give forward mode's gradients: scoring rules, sl through summaries, ABC, covariates, forecasts", {
+  same = function(forward, reverse, file, p, index)
+    expect_equal(ilike::check_gradient(ilike::compile(file(reverse)), p, index = index)$gradient,
+                 ilike::check_gradient(ilike::compile(file(forward)), p, index = index)$gradient, tolerance = 1e-10)
+  rev = function(f) sub("noise = normal\\(([0-9]+)\\)", "noise = normal(\\1), gradient = autodiff(reverse)", f)
+  # a generator of a whole data set's summaries (sl and the energy score through template summaries)
+  for (rule in c("energy_score(20)", "sl(20)"))
+  {
+    f = paste0("  factor s = sbi(", rule, ", generator = cpp::gy, noise = normal(6), data = y, summaries = cpp::st)")
+    same(f, rev(f), gb_sum_file, list(mu = 0.4, ls = -0.2), 3)
+  }
+  # with covariates: the energy score row by row, sl on summaries with their Jacobian given, Gaussian and Wasserstein ABC
+  p = list(a = 0.3, b = 1.4)
+  for (kind in c("energy_score(20)", "sl(20), summaries = cpp::ols, summaries_gradient = cpp::Jols",
+                 "gaussian_abc(number_of_points = 20, tolerance_variable = epsilon, tolerance = 0.7), summaries = cpp::ols, summaries_gradient = cpp::Jols",
+                 "wasserstein_abc(20, tolerance_variable = epsilon, tolerance = 2, kernel = gaussian)"))
+  {
+    f = paste0("  factor s = sbi(", kind, ", generator = cpp::gen, noise = normal(1), data = y, covariates = x)")
+    same(f, rev(f), gb_cov_file, p, 3)
+  }
+  # a forecast drawn one row at a time
+  f = "energy_score(20), forecast = cpp::gen_t, noise = normal(1), data = y, from = 2"
+  same(f, rev(f), gb_route_file, list(phi = 0.4), 2)
+  # (a generator that is not a template cannot be differentiated)
+  expect_error(ilike::compile(gb_cov_file("  factor s = sbi(energy_score(20), simulate = cpp::sim, data = y, covariates = x, gradient = autodiff(reverse))")),
+               "gradient")
+})
+
+# (generalised-bayes.md RL4) a neural-network forecast (lang_prequential_network.ilike: one hidden layer, 25 weights in
+# one vector parameter, episodes scored with rows = r): the reverse-mode gradient of the energy score against finite
+# differences and against forward mode. The fit itself (SMC with the thermostat on these gradients, and on zeroth-order
+# ones) is in the book; its sampler's statistical check is the MDP test in test-continue-smc.R.
+test_that("a neural-network forecast: reverse-mode gradients of its 25 weights match finite differences and forward mode", {
+  # (the file as it stands, its SMC section included: evaluation takes none of the SMC's settings, C1661)
+  file = system.file("extdata", "lang_prequential_network.ilike", package = "ilike")
+  lines = readLines(file)
+  copy = function(lines) { f = tempfile(fileext = ".ilike"); writeLines(lines, f); ilike::compile(f) }
+  set.seed(4); p = list(w = rnorm(25))
+  reverse = ilike::check_gradient(file, p, index = 2)
+  expect_length(reverse$gradient, 25)
+  expect_true(all(reverse$error < 1e-6)); expect_true(all(abs(reverse$gradient) > 1e-3))
+  forward = sub(", gradient = autodiff(reverse)", "", lines, fixed = TRUE)
+  expect_equal(ilike::check_gradient(copy(forward), p, index = 2)$gradient, reverse$gradient, tolerance = 1e-10)
+})
+
+# (generalised-bayes.md GB-22) a generator's noise drawn by a function in R or Python, which ilike calls with seed (drawn
+# from the run's stream for each draw) and seeds its own generator with
+gb_noise_r = c("r {",
+  "draw_r = function(seed) { set.seed(seed); rnorm(1) }",
+  "draw_c = function(seed, data) { set.seed(seed); rnorm(length(data$x)) }",
+  "draw_t = function(seed, data, t) { set.seed(seed); rnorm(1) }", "}")
+
+test_that("a generator's noise drawn in R or Python, seeded from the run: repeatable, with exact gradients", {
+  # a plain generator, one with covariates, and a forecast one row at a time, each with noise drawn in R
+  user = ilike::compile(gb_user_file("  factor s = sbi(energy_score(20), generator = cpp::h, noise = r::draw_r(seed), data = y)",
+                                     c("cpp {", gb_user_template, "}", gb_noise_r)))
+  covariates = ilike::compile(gb_cov_file("  factor s = sbi(energy_score(20), generator = cpp::gen, noise = r::draw_c(seed, data), data = y, covariates = x)",
+                                          gb_noise_r))
+  forecast = ilike::compile(gb_route_file("energy_score(20), forecast = cpp::gen_t, noise = r::draw_t(seed, data, t), data = y, from = 2", gb_noise_r))
+  for (case in list(list(r = user, p = list(mu = 0.5, ls = 0.2), index = 3), list(r = covariates, p = list(a = 0.3, b = 1.4), index = 3),
+                    list(r = forecast, p = list(phi = 0.4), index = 2)))
+  {
+    # (the same seed, the same draws: the estimate repeats; another seed, other draws)
+    one = ilike::evaluate_log(case$r, parameters = case$p, index = case$index, seed = 5)
+    expect_identical(ilike::evaluate_log(case$r, parameters = case$p, index = case$index, seed = 5), one)
+    expect_false(identical(ilike::evaluate_log(case$r, parameters = case$p, index = case$index, seed = 6), one))
+    g = ilike::check_gradient(case$r, case$p, index = case$index)
+    expect_true(all(g$error < 1e-6))
+  }
+  # an SMC over the data, whose forecasts' rows are drawn as they enter (each row from its own seed): run twice, the same
+  f = tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [", paste(gb_ar_y, collapse = ", "), "] }"), "model {", "  phi ~ norm(0, 1)",
+               "  factor s = sbi(energy_score(5), forecast = cpp::gen_t, noise = r::draw_t(seed, data, t), data = y, from = 2)", "}",
+               "algorithm smc {", "  move m = metropolis(norm_rw(phi, 0.3))", "  termination = iterations(1)",
+               "  sequence = data(fraction, [0, 0.5, 1], factors = [s], order = given)", "  particles = 20", "}",
+               "cpp {", gb_route_cpp, "}", gb_noise_r), f)
+  on.exit(unlink(c("gb_noise_a", "gb_noise_b"), recursive = TRUE), add = TRUE)
+  r = ilike::compile(f)
+  za = suppressMessages(ilike::SMC_with_MCMC(r, results_name = "gb_noise_a", seed = 3))
+  zb = suppressMessages(ilike::SMC_with_MCMC(r, results_name = "gb_noise_b", seed = 3))
+  expect_identical(as.numeric(za), as.numeric(zb))
+  skip_if_not(reticulate::py_available(initialize = TRUE) && reticulate::py_module_available("numpy"))
+  python = ilike::compile(gb_user_file("  factor s = sbi(energy_score(20), generator = cpp::h, noise = py::draw_p(seed), data = y)",
+                                       c("cpp {", gb_user_template, "}", "py {", "import numpy",
+                                         "def draw_p(seed):", "    return numpy.random.default_rng(seed).normal(size = 1)", "}")))
+  p = list(mu = 0.5, ls = 0.2)
+  expect_identical(ilike::evaluate_log(python, parameters = p, index = 3, seed = 5), ilike::evaluate_log(python, parameters = p, index = 3, seed = 5))
+  expect_true(all(ilike::check_gradient(python, p, index = 3)$error < 1e-6))
+})
+
+test_that("covariates: quasi-random noise, pro's copies and the predictive score at test covariates", {
+  x = c(0.1, 0.5, 0.9, 1.3, 1.7, 2.1); y = c(0.4, 1.0, 1.9, 2.2, 3.1, 3.6)
+  pairs = function(s, f) sapply(seq_len(nrow(s)), function(i) { d = outer(s[i, ], s[i, ], f); sum(d) - sum(diag(d)) }) / (ncol(s) * (ncol(s) - 1))
+  energy = function(s, y) sum(2 * rowMeans(abs(s - y)) - pairs(s, function(p, q) abs(p - q)))
+  # random_numbers = rqmc: d normals per row from the quasi-random points; the estimate varies less over seeds
+  values = function(extra) sapply(1:30, function(seed) ilike::evaluate_log(ilike::compile(gb_cov_file(
+    paste0("  factor s = sbi(energy_score(16), generator = cpp::gen, noise = normal(1), data = y, covariates = x", extra, ")"))),
+    parameters = list(a = 0.3, b = 1.4), index = 3, seed = seed))
+  quasi = values(", random_numbers = rqmc"); independent = values("")
+  expect_true(all(is.finite(quasi)))
+  expect_lt(sd(quasi), 0.7 * sd(independent))
+  # pro(…): each copy draws whole data sets at the covariates; row i is scored against the copies' pooled draws
+  recipe = ilike::compile(gb_cov_file(c("  factor s = sbi(energy_score(3), simulate = cpp::line, data = y, covariates = x)",
+                                        "  factor f = pro(s, copies = 2, rate = 2)")))
+  a = c(0.3, 0.6); b = c(1.4, 1.0)
+  l1 = a[1] + b[1] * x; l2 = a[2] + b[2] * x
+  # (the pairs stratified over the copies, as without covariates: within a copy 0, between copies |l1 - l2| / 2)
+  loss = sum(sapply(1:6, function(i) 2 * mean(abs(c(rep(l1[i], 3), rep(l2[i], 3)) - y[i])) - abs(l1[i] - l2[i]) / 2))
+  expect_equal(ilike::evaluate_log(recipe, parameters = list(a = a, b = b), index = 2), -2 * loss, tolerance = 1e-12)
+  # the predictive score of test rows: each particle's simulations at the test covariates, row t against y_t
+  recipe = ilike::compile(gb_cov_file("  factor s = sbi(energy_score(4), simulate = cpp::det, data = y, covariates = x)"))
+  prepared = ilike:::prepare_recipe(recipe, NULL, list())
+  test = list(x = c(0.3, 1.0, 2.5), y = c(0.7, 1.5, 4.0))
+  particles = list(list(a = 0.3, b = 1.4), list(a = 0.1, b = 1.6))
+  score = ilike:::do_predictive_score(prepared$recipe, prepared$model_parameter_list, particles, log(c(0.5, 0.5)), 3, 4, test, 1)
+  # (det's four simulations are the four values of z in some order, whatever they follow)
+  sims = do.call(cbind, lapply(particles, function(p) sapply(c(-1.5, -0.5, 0.5, 1.5), function(z) p$a + p$b * test$x + z * (1 + 0.1 * (0:2)))))
+  expect_equal(score, energy(sims, test$y), tolerance = 1e-12)
+})
+
+test_that("covariates: tune_rate and calibrate_rate take the covariates' rows with the responses'", {
+  r = ilike::compile(gb_cov_file("  factor s = sbi(energy_score(10), simulate = cpp::sim, data = y, covariates = x)",
+                                 c("algorithm smc {", "  move = metropolis(mvnorm_rw([a, b], 0.05 * diag(2)))", "  termination = iterations(2)",
+                                   "  sequence = annealing(power, [0, 0.5, 1], factors = [s])", "  particles = 50", "}")))
+  scores = ilike::tune_rate(r, "s", rates = c(0.5, 1), test = list(y = c(0.6, 2.9), x = c(0.2, 1.9)), algorithm = "smc", points = 10)$scores
+  expect_true(all(is.finite(scores$score)))
+  expect_error(ilike::tune_rate(r, "s", rates = c(0.5, 1), test = list(y = c(0.6, 2.9)), algorithm = "smc"), "missing: x")
+  expect_error(ilike::tune_rate(r, "s", rates = c(0.5, 1), algorithm = "smc", folds = 2, data = list(y = c(0.4, 1.0, 1.9, 2.2))), "missing: x")
+  expect_error(ilike::calibrate_rate(r, "s", method = "coverage", data = list(y = c(0.4, 1.0, 1.9, 2.2)), algorithm = "smc", rates = c(0.5, 2)),
+               "missing: x")
+})
+
+test_that("covariates: a debiased energy score, signed MCMC against the exact posterior on a grid", {
+  skip_on_cran()
+  on.exit(unlink("gb_cov_debias", recursive = TRUE), add = TRUE)
+  x = c(0.1, 0.5, 0.9, 1.3, 1.7, 2.1); y = c(0.4, 1.0, 1.9, 2.2, 3.1, 3.6)
+  # the energy score of N(a + b x_i, 0.5^2) at y_i, summed over rows: 2 E|X - y| - E|X - X'|
+  score = function(a, b) { z = (y - a - b * x) / 0.5; sum(0.5 * (2 * (2 * dnorm(z) + z * (2 * pnorm(z) - 1)) - 2 / sqrt(pi))) }
+  g = seq(-2.5, 3, length = 221); h = seq(-0.5, 3.5, length = 161)
+  lp = outer(g, h, Vectorize(function(a, b) dnorm(a, 0, 3, log = TRUE) + dnorm(b, 0, 3, log = TRUE) - score(a, b)))
+  q = exp(lp - max(lp)); q = q / sum(q)
+  ma = sum(g * rowSums(q)); mb = sum(h * colSums(q))
+  sa = sqrt(sum((g - ma)^2 * rowSums(q))); sb = sqrt(sum((h - mb)^2 * colSums(q)))
+  unlink("gb_cov_debias", recursive = TRUE)
+  r = ilike::compile(gb_cov_file("  factor s = sbi(energy_score(20), simulate = cpp::sim, data = y, covariates = x, debias = block_poisson(blocks = 20))",
+                                 c("algorithm mcmc {", "  move m = metropolis(mvnorm_rw([a, b], [[0.17, -0.1], [-0.1, 0.1]]))",
+                                   "  termination = iterations(30000)", "}")))
+  ilike::MCMC(r, results_name = "gb_cov_debias", seed = 1, initial_values = list(list(a = 0.3, b = 1.4)))
+  o = ilike::load_mcmc_output("gb_cov_debias")
+  for (v in c("a", "b"))
+  {
+    k = o[o$ParameterName == v & o$Iteration > 2000, ]
+    m = sum(k$Sign * k$Value) / sum(k$Sign)
+    expect_equal(m, if (v == "a") ma else mb, tolerance = 0.1 * (if (v == "a") sa else sb) / abs(if (v == "a") ma else mb))
+    expect_equal(sqrt(sum(k$Sign * (k$Value - m)^2) / sum(k$Sign)), if (v == "a") sa else sb, tolerance = 0.1)
+  }
+})
+
+test_that("covariates: a regression by the energy score and by sl, Langevin moves with their gradients against Metropolis moves", {
   skip_on_cran()
   run = function(factor, move, name)
   {
@@ -1641,15 +2080,22 @@ test_that("covariates: a regression by the energy score, Langevin moves with its
     o = ilike::load_mcmc_output(name)
     o[o$Iteration > 2000, ]
   }
-  langevin = run("  factor s = sbi(energy_score(20), generator = cpp::gen, noise = normal(1), data = y, covariates = x)",
-                 "metropolis_hastings(langevin([a, b], cov = diag(2), scale = 0.3))", "gb_cov_langevin")
-  metropolis = run("  factor s = sbi(energy_score(20), simulate = cpp::sim, data = y, covariates = x)",
-                   "metropolis(mvnorm_rw([a, b], 0.05 * diag(2)))", "gb_cov_metropolis")
-  for (v in c("a", "b"))
-  {
-    l = langevin$Value[langevin$ParameterName == v]; m = metropolis$Value[metropolis$ParameterName == v]
-    # (the same pseudo-marginal target, by two different moves)
-    expect_lt(abs(mean(l) - mean(m)), 0.15 * sd(m))
-    expect_equal(sd(l), sd(m), tolerance = 0.15)
-  }
+  compare = function(langevin, metropolis)
+    for (v in c("a", "b"))
+    {
+      l = langevin$Value[langevin$ParameterName == v]; m = metropolis$Value[metropolis$ParameterName == v]
+      # (the same pseudo-marginal target, by two different moves)
+      expect_lt(abs(mean(l) - mean(m)), 0.15 * sd(m))
+      expect_equal(sd(l), sd(m), tolerance = 0.15)
+    }
+  compare(run("  factor s = sbi(energy_score(20), generator = cpp::gen, noise = normal(1), data = y, covariates = x)",
+              "metropolis_hastings(langevin([a, b], cov = diag(2), scale = 0.3))", "gb_cov_langevin"),
+          run("  factor s = sbi(energy_score(20), simulate = cpp::sim, data = y, covariates = x)",
+              "metropolis(mvnorm_rw([a, b], 0.05 * diag(2)))", "gb_cov_metropolis"))
+  # a synthetic likelihood of summaries reading the covariates, through their Jacobian
+  # (a proposal shaped like the posterior: with diag(2) the pseudo-marginal chain sticks, its effective sample size a few hundred)
+  compare(run("  factor s = sbi(sl(20), generator = cpp::gen, noise = normal(1), data = y, covariates = x, summaries = cpp::ols, summaries_gradient = cpp::Jols)",
+              "metropolis_hastings(langevin([a, b], cov = [[0.17, -0.1], [-0.1, 0.1]], scale = 1.2))", "gb_cov_sl_langevin"),
+          run("  factor s = sbi(sl(20), simulate = cpp::sim, data = y, covariates = x, summaries = cpp::ols)",
+              "metropolis(mvnorm_rw([a, b], 0.05 * diag(2)))", "gb_cov_sl_metropolis"))
 })

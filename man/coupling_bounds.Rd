@@ -28,4 +28,9 @@ from max(tau) - L on. A larger lag usually gives tighter bounds.
 The bounds are estimates from the pairs run: with a multimodal target and
 every chain started in one mode, the chains can meet quickly in that mode
 and the bounds can be small and wrong. Start the chains spread out.
+
+For a run with a budget (workers and budget in unbiased_MCMC), the bounds
+come from each worker's first pair only: a worker's later pairs were kept
+only when they ended within its budget, so their meeting times are not a
+sample of the meeting time, while its first pair always ran to its end.
 }

@@ -162,14 +162,10 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
       this->filter->set_resampling_scheme(this->resampling_scheme);
   }
   // (unbiased MCMC, UM-8.6) a coupled step: the filter's draws recorded or
-  // coupled; independent (multinomial) ancestors are needed for that
+  // coupled (multinomial ancestors each coupled maximally; UM-20 the other
+  // schemes' with common uniforms and a common order)
   if (this->coupled_draws != NULL)
-  {
-    if (!this->ancestor_sampling && (this->filter->get_resampling_scheme() != ResamplingScheme::multinomial))
-      Rcpp::stop(who + ": unbiased MCMC couples conditional SMC with multinomial resampling (each ancestor an independent draw, "
-                 "coupled maximally): give resampling_scheme = multinomial, or use path = ancestor_sampling.");
     this->filter->set_coupled_draws(this->coupled_draws);
-  }
   else
     this->filter->set_coupled_draws(NULL);
   // ((B3) the path: one variable per state variable of the inner file)
@@ -214,8 +210,6 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
 // run is an SMC sampler's (its final points are x's values)
 Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng, const Particle &particle) const
 {
-  if (this->coupled_draws != NULL)
-    Rcpp::stop("unbiased MCMC: conditional SMC on a kept pseudo-marginal run (pf(..., path = ...)) cannot be coupled yet.");
   const std::string who = "conditional_smc(" + LatentCandidates::listed(this->variable) + ", …)";
   // ((B3) pf(…, path = [x, v]): the path's state variables, drawn together)
   const std::vector<std::string> names = LatentCandidates::split_names(this->variable);
@@ -256,7 +250,7 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   // k given the current run (the reference: a path of that run), by its ancestors
   Parameters visible_storage;
   const Parameters &conditioned = filter->visible(moved.parameters, visible_storage);
-  std::vector<size_t> reference_indices = current->select_path(rng, false, conditioned);
+  std::vector<size_t> reference_indices = current->select_path(rng, false, conditioned, this->coupled_reference_draws);
   std::vector<Parameters> reference(T);
   for (size_t t = 0; t < T; ++t)
   {
@@ -277,6 +271,9 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
     SchemeGuard scheme_guard{filter, filter->get_resampling_scheme(), filter->is_resampling_scheme_given()};
     if (this->resampling_scheme_given)
       filter->set_resampling_scheme(this->resampling_scheme);
+    // (UM-17) in a coupled step, the conditional run's resampling coupled
+    struct ClearCoupled { SMC* smc; ~ClearCoupled() { smc->set_coupled_draws(NULL); } } clear_coupled{filter};
+    filter->set_coupled_draws(this->coupled_draws);
     run.reset(filter->run(conditioned));
   }
   run->write_to_file_flag = false;
@@ -284,7 +281,7 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
     Rcpp::stop(who + ": the conditional run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(T) + ".");
   // the new value: a filter's path (one row per time), or a sampler's final point
-  std::vector<size_t> chosen = run->select_path(rng, this->backward, conditioned);
+  std::vector<size_t> chosen = run->select_path(rng, this->backward, conditioned, this->coupled_draws);
   std::vector<arma::mat> paths;
   Parameters point;
   if (particle_filter == NULL)
@@ -358,9 +355,10 @@ Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, 
     Rcpp::stop(who + ": " + std::to_string(starts.size()) + " starting points for " + std::to_string(this->particles) + " particles.");
   Particle chosen_particle;
   arma::mat chosen = estimated.empty()
-    ? this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning)
+    ? this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning,
+                                            NULL, std::vector<size_t>(), NULL, this->coupled_draws)
     : this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning,
-                                            &particle, estimated, &chosen_particle);
+                                            &particle, estimated, &chosen_particle, this->coupled_draws);
   if ((chosen.n_rows != current->n_rows) || (chosen.n_cols != current->n_cols))
     Rcpp::stop(who + ": the sampler's point of " + this->variable + " has another size than " + this->variable + ".");
   if (arma::approx_equal(chosen, *current, "absdiff", 0.0))
@@ -416,17 +414,6 @@ bool ConditionalSMCMCMC::can_couple(std::string &why) const
 {
   if (typeid(*this) != typeid(ConditionalSMCMCMC))
     return MCMC::can_couple(why);
-  if (this->on_model_variable)
-  {
-    why = "conditional_smc on a model variable (with bridges) cannot be coupled yet";
-    return false;
-  }
-  if (this->resampling_scheme_given && (this->resampling_scheme != ResamplingScheme::multinomial) && !this->ancestor_sampling)
-  {
-    why = "conditional_smc is coupled with multinomial resampling (each ancestor an independent draw, coupled maximally): give "
-          "resampling_scheme = multinomial";
-    return false;
-  }
   if (this->adapts())
   {
     why = "the move adapts as the chain runs; the kernel of a coupled pair must stay the same";
@@ -441,12 +428,26 @@ void ConditionalSMCMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
                                                Particle &scratch_x,
                                                Particle &scratch_y) const
 {
-  const CompleteDataSSMFactor* ssm = this->find_factor(x);
-  RandomNumberGenerator* filter_rng = ssm->get_filter()->get_rng_pointer();
-  size_t* filter_seed = ssm->get_filter()->get_seed_pointer();
   // the filter's random numbers from the same fresh seeds in both runs (the
   // particles propagated with common random numbers), the move's own from one
-  // fresh stream
+  // fresh stream. (UM-17) On a path of ssm(…) the filter is the move's copy of
+  // the factor's: its generator and seed counter set here. On a kept run
+  // (pf(…, path = x)) it is the factor's own, whose sources EstimateStreams
+  // sets with those of any other estimated factor; on a model variable the
+  // conditional sampler draws from the move's stream.
+  RandomNumberGenerator* filter_rng = NULL;
+  size_t* filter_seed = NULL;
+  if (!this->on_model_variable)
+  {
+    const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(x.factor_variables.get());
+    const LikelihoodEstimatorOutput* output = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
+    if (dynamic_cast<const SMCOutput*>(output) == NULL)
+    {
+      const CompleteDataSSMFactor* ssm = this->find_factor(x);
+      filter_rng = ssm->get_filter()->get_rng_pointer();
+      filter_seed = ssm->get_filter()->get_seed_pointer();
+    }
+  }
   const size_t generator_seed = size_t(rng()), counter = size_t(rng()), move_seed = size_t(rng());
   auto set_sources = [&](size_t a, size_t b) {
     if (filter_rng != NULL)
@@ -454,20 +455,31 @@ void ConditionalSMCMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
     if (filter_seed != NULL)
       *filter_seed = b;
   };
-  CoupledCategoricalDraws draws;
+  CoupledCategoricalDraws draws, reference_draws;
   draws.generator.seed(size_t(rng()));
-  struct Clear { const ConditionalSMCMCMC* move; ~Clear() { move->coupled_draws = NULL; } } clear{this};
+  reference_draws.generator.seed(size_t(rng()));
+  EstimateStreams estimates(x);
+  estimates.fresh(rng);
+  struct Clear
+  {
+    const ConditionalSMCMCMC* move;
+    ~Clear() { move->coupled_draws = NULL; move->coupled_reference_draws = NULL; }
+  } clear{this};
   this->coupled_draws = &draws;
+  this->coupled_reference_draws = &reference_draws;
   set_sources(generator_seed, counter);
   RandomNumberGenerator stream_x;
   stream_x.seed(move_seed);
   Particle moved_x = this->move(stream_x, x);
   draws.following = true;
+  reference_draws.following = true;
   set_sources(generator_seed, counter);
+  estimates.repeat();
   RandomNumberGenerator stream_y;
   stream_y.seed(move_seed);
   Particle moved_y = this->move(stream_y, y);
   set_sources(size_t(rng()), size_t(rng()));
+  estimates.fresh(rng);
   x = std::move(moved_x);
   y = std::move(moved_y);
 }
@@ -477,25 +489,34 @@ void ConditionalSMCMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
 namespace ilike
 {
 
-// (UM-8.6) at the start of a coupled pair, before any move: the filter's
-// resampling scheme (the move's, or else the state-space factor's own filter's)
-// must give independent ancestors, and the path must not be a kept
-// pseudo-marginal run's. (Made here, not only in a coupled step, so that the
+// (UM-8.6) at the start of a coupled pair, before any move: the refusals that
+// depend on what the move runs on (since UM-20 every resampling scheme is
+// coupled, so none is about the scheme). (Made here, not only in a coupled step, so that the
 // refusal does not depend on whether a run reaches one: a pair can meet
 // without any.)
 void ConditionalSMCMCMC::check_coupled_start(const Particle &x) const
 {
+  // (UM-17) on a model variable: any resampling scheme (UM-20)
   if (this->on_model_variable)
     return;
   const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(x.factor_variables.get());
   const LikelihoodEstimatorOutput* output = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
-  if (dynamic_cast<const SMCOutput*>(output) != NULL)
-    Rcpp::stop("unbiased MCMC: conditional SMC on a kept pseudo-marginal run (pf(..., path = ...)) cannot be coupled yet.");
-  const CompleteDataSSMFactor* ssm = this->find_factor(x);
-  const ResamplingScheme scheme = this->resampling_scheme_given ? this->resampling_scheme : ssm->get_filter()->get_resampling_scheme();
-  if (!this->ancestor_sampling && (scheme != ResamplingScheme::multinomial))
-    Rcpp::stop("conditional_smc(" + ssm->label() + ", ...): unbiased MCMC couples conditional SMC with multinomial resampling (each "
-               "ancestor an independent draw, coupled maximally): give resampling_scheme = multinomial, or use path = ancestor_sampling.");
+  // (UM-17) on a kept run: a particle filter's (pf(…, path = x)) or (UM-18)
+  // an SMC sampler's (integrate u with smc(…, keep = true)), whose random
+  // numbers, its inner moves' included, all come from the factor's generator
+  // and seed counter (the estimate sources the coupled step sets in common),
+  // (any resampling scheme since UM-20)
+  if (const SMCOutput* kept = dynamic_cast<const SMCOutput*>(output))
+  {
+    const SMC* run = dynamic_cast<const SMC*>(kept->get_likelihood_estimator());
+    const std::string who = "conditional_smc(" + LatentCandidates::listed(this->variable) + ", ...)";
+    if (run == NULL)
+      Rcpp::stop("unbiased MCMC: " + who + ": the kept run is not an SMC algorithm's.");
+    return;
+  }
+  // (on a path of ssm(…): any resampling scheme since UM-20; ancestor
+  // sampling's own need for multinomial is the filter's refusal)
+  this->find_factor(x);
 }
 
 }

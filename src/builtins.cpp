@@ -1184,7 +1184,9 @@ static std::vector<Builtin> make_registry()
                    optional("jitter", T::Real, RecipeValue(0.0), "each trajectory's step drawn uniformly from [step (1 - jitter), step (1 + jitter)]").at_least(0.0),
                    optional("max_steps", T::Integer, "with length: at most this many leapfrog steps (L = max(1, min(max_steps, round(length/step))))").at_least(1.0),
                    // (C518; Campos & Sanz-Serna 2015; 2012.14881 section 6.3)
-                   optional("chances", T::Integer, RecipeValue(0.0), "extra chances: after a rejected trajectory, up to this many more of the same length from its end, the first that passes the same uniform accepted").at_least(0.0)};
+                   optional("chances", T::Integer, RecipeValue(0.0), "extra chances: after a rejected trajectory, up to this many more of the same length from its end, the first that passes the same uniform accepted").at_least(0.0),
+                   // (UM-25; Betancourt 2017; Xu et al. 2021)
+                   optional("sampling", T::String, RecipeValue(std::string("end")), "end (propose the trajectory's end, accepted or rejected) or multinomial (a uniformly random part of the steps backward, and a point of the trajectory chosen with probability proportional to its joint density)")};
     b.roles = {R::MHProposal, R::UnadjustedProposal};
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       if (a.given("steps") == a.given("length"))
@@ -1203,6 +1205,12 @@ static std::vector<Builtin> make_registry()
       HMCProposalKernel *kernel = new HMCProposalKernel(a.variable("variable"), mass, step, steps);
       kernel->set_jitter(jitter);
       kernel->set_chances(size_t(a.integer("chances")));
+      const std::string sampling = a.string("sampling");
+      if ((sampling != "end") && (sampling != "multinomial"))
+        Rcpp::stop("ilike::hmc: sampling is end or multinomial.");
+      if ((sampling == "multinomial") && (a.integer("chances") > 0))
+        Rcpp::stop("ilike::hmc: sampling = multinomial chooses a point of the trajectory, and is always accepted: it does not go with chances.");
+      kernel->set_multinomial(sampling == "multinomial");
       kernel->set_spsa(read_gradient_perturbation(a, "ilike::hmc")); // (Z3)
       return kernel; };
     add_spsa_arguments(b);

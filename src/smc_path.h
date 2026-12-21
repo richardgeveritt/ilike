@@ -16,6 +16,7 @@ namespace ilike
 {
 
 class SMCMCMCMove;
+struct CoupledCategoricalDraws;
 class Particle;
 class Factors;
 class Index;
@@ -91,10 +92,12 @@ public:
   // (C2) estimated: the factors reading the variable that are estimates;
   // chain: the chain's particle, whose estimates start the reference; chosen:
   // given the chosen particle, with its estimates (of this sampler's factors)
+  // (unbiased MCMC, UM-17) coupled: during a coupled step, the run's
+  // resampling and final draws recorded (X) or coupled (Y)
   arma::mat conditional_state(RandomNumberGenerator &rng, const Parameters &state, const std::string &variable,
                               const std::vector<arma::mat> &starts, const ParticleTuning* tuning = NULL,
                               const Particle* chain = NULL, const std::vector<size_t> &estimated = std::vector<size_t>(),
-                              Particle* chosen = NULL) const;
+                              Particle* chosen = NULL, CoupledCategoricalDraws* coupled = NULL) const;
 
   // (A2) the path's moves are these moves of the caller's cycle (an annealed
   // move's kernel), not its own

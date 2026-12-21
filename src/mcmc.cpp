@@ -597,42 +597,31 @@ static bool parameters_equal(const Particle &x, const Particle &y)
   return true;
 }
 
-// (UM-8.4) the generators and seed counters of the particle's factors, when
-// one is an estimate: set to two fresh seeds before X's proposal and decision,
-// to the same again before Y's, and to new fresh seeds after, so that the two
-// chains' estimates draw the same random numbers and no chain reuses numbers
-// it used before. The generator objects are set (not redirected), so an
-// output that keeps a pointer to one keeps a valid one.
-struct EstimateStreams
+// (UM-8.4) EstimateStreams, declared in mcmc.h (shared with conditional_is's
+// coupled step, UM-16)
+EstimateStreams::EstimateStreams(const Particle &particle)
 {
-  std::vector<RandomNumberGenerator*> generators;
-  std::vector<size_t*> seeds;
-  size_t generator_seed = 0;
-  size_t counter = 0;
-  size_t number_of_factors = 0;
-  explicit EstimateStreams(const Particle &particle)
-  {
-    if ((particle.factor_variables != NULL) && (particle.factor_variables->get_factors() != NULL) &&
-        particle.factor_variables->get_factors()->any_estimate())
-      particle.factor_variables->get_factors()->estimate_sources(this->generators, this->seeds, this->number_of_factors);
-  }
-  bool empty() const { return this->generators.empty() && this->seeds.empty(); }
-  void fresh(RandomNumberGenerator &rng)
-  {
-    if (this->empty())
-      return;
-    this->generator_seed = size_t(rng());
-    this->counter = size_t(rng());
-    this->repeat();
-  }
-  void repeat()
-  {
-    for (RandomNumberGenerator* generator : this->generators)
-      generator->seed(this->generator_seed);
-    for (size_t* seed : this->seeds)
-      *seed = this->counter;
-  }
-};
+  if ((particle.factor_variables != NULL) && (particle.factor_variables->get_factors() != NULL) &&
+      particle.factor_variables->get_factors()->any_estimate())
+    particle.factor_variables->get_factors()->estimate_sources(this->generators, this->seeds, this->number_of_factors);
+}
+
+void EstimateStreams::fresh(RandomNumberGenerator &rng)
+{
+  if (this->empty())
+    return;
+  this->generator_seed = size_t(rng());
+  this->counter = size_t(rng());
+  this->repeat();
+}
+
+void EstimateStreams::repeat()
+{
+  for (RandomNumberGenerator* generator : this->generators)
+    generator->seed(this->generator_seed);
+  for (size_t* seed : this->seeds)
+    *seed = this->counter;
+}
 
 void MCMC::coupled_step(RandomNumberGenerator &rng,
                         Particle &x,
@@ -723,11 +712,16 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
                               Particle &&y,
                               size_t length,
                               size_t lag,
+                              size_t cap,
+                              bool &met,
                               MoveOutput** x_output,
                               MoveOutput** y_output) const
 {
   if (lag < 1)
     Rcpp::stop("unbiased MCMC: the lag is at least 1.");
+  if ((cap > 0) && ((cap < length) || (cap <= lag)))
+    Rcpp::stop("unbiased MCMC: the cap is at least the length and more than the lag.");
+  met = true;
   if (!x.parameters.get_nonfixed_any_variables().empty())
     Rcpp::stop("unbiased MCMC: the model has variables that are not numbers (matrices), whose equality the pair cannot check yet.");
   std::unique_ptr<StandardMCMCOutput> x_chain(this->initialise_mcmc_output());
@@ -758,6 +752,12 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   // coupled steps of (X_t, Y_{t - lag}) until X_t = Y_{t - lag}
   while (!chains_have_met(x, y))
   {
+    // (UM-12) the cap: the pair stops unmet (X has run to cap >= length)
+    if ((cap > 0) && (t >= cap))
+    {
+      met = false;
+      break;
+    }
     move->coupled_move_in_place(rng, x, y, scratch_x, scratch_y);
     t = t + 1;
     x.tell_factors_to_forget_they_were_already_written_to_file();

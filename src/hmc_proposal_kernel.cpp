@@ -1,3 +1,4 @@
+#include "coupled_draws.h"
 #include "hmc_proposal_kernel.h"
 #include "factor_variables.h"
 #include "index.h"
@@ -67,6 +68,7 @@ void HMCProposalKernel::make_copy(const HMCProposalKernel &another)
   this->hierarchical = another.hierarchical;
   this->hierarchical_metric = another.hierarchical_metric;
   this->chances = another.chances;
+  this->multinomial = another.multinomial;
   this->spsa = another.spsa;
   if (another.index != NULL)
     this->index.reset(another.index->duplicate());
@@ -318,6 +320,96 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   // ((Z3) not with a zeroth-order gradient: the cached one used other directions)
   arma::colvec g = ((cache != NULL) && !this->spsa.active() && cache->holds(x0)) ? cache->gradient : this->gradient_at(particle, current, x);
   bool finite = g.is_finite();
+  // (UM-25) multinomial HMC: L steps split at random between forward and
+  // backward, and a point of the trajectory chosen by its joint density
+  if (this->multinomial)
+  {
+    if (this->hierarchical || (this->chances > 0))
+      Rcpp::stop("ilike::hmc: sampling = multinomial does not go with chances or metric = hierarchical.");
+    refuse_estimated_factors(particle, this->index.get(), "ilike::hmc(…, sampling = multinomial)");
+    const size_t L = number_of_steps;
+    const size_t forward = std::min(size_t(runif(rng)*double(L + 1)), L);
+    const size_t backward = L - forward;
+    // the points by time, -backward, …, forward, at positions 0, …, L;
+    // a point not reached (past a divergence) keeps weight 0
+    std::vector<arma::colvec> xs(L + 1), gs(L + 1);
+    arma::colvec joint(L + 1);
+    joint.fill(-arma::datum::inf);
+    xs[backward] = x0;
+    gs[backward] = g;
+    if (finite)
+      joint[backward] = this->target_at(particle, current, x0) - kinetic(r);
+    auto integrate = [&](arma::colvec y, arma::colvec p, arma::colvec h, size_t count, int direction) {
+      for (size_t l = 1; (l <= count) && h.is_finite(); ++l)
+      {
+        p = p + (0.5*eps)*h;
+        y = y + eps*apply_c(p);
+        double log_density;
+        if (this->spsa.active())
+        {
+          log_density = y.is_finite() ? this->target_at(particle, current, y) : -arma::datum::inf;
+          h = y.is_finite() ? this->gradient_at(particle, current, y) : arma::colvec();
+        }
+        else
+        {
+          std::shared_ptr<Particle> point;
+          log_density = this->log_density_and_gradient_at(particle, current, y, this->index.get(), this->index.get(), point, h);
+        }
+        p = p + (0.5*eps)*h;
+        if (!y.is_finite() || !h.is_finite() || !p.is_finite() || std::isnan(log_density))
+          return;
+        const size_t at = size_t(int(backward) + direction*int(l));
+        xs[at] = y;
+        gs[at] = h;
+        joint[at] = log_density - kinetic(p);
+      }
+    };
+    if (finite)
+    {
+      integrate(x0, r, g, forward, 1);
+      integrate(x0, -r, g, backward, -1);
+    }
+    Parameters output;
+    if (!std::isfinite(joint.max()))
+    {
+      log_ratio = -arma::datum::inf;
+      output.set_stacked(this->variable, x0, current);
+      return output;
+    }
+    const arma::colvec probabilities = probabilities_of_log_weights(joint);
+    const double u = runif(rng);
+    size_t k = 0;
+    double total = probabilities[0];
+    while ((k + 1 < L + 1) && (u >= total))
+    {
+      ++k;
+      total += probabilities[k];
+    }
+    if (!(probabilities[k] > 0.0))
+      k = backward;
+    // (unbiased MCMC) the choice coupled maximally with the other chain's
+    if (CoupledCategoricalDraws* coupled = coupled_proposal_choice())
+    {
+      // (UM-26) with coupling = w2, by optimal transport between the points
+      arma::mat points;
+      if (coupled->transport)
+      {
+        points.set_size(x0.n_elem, L + 1);
+        for (size_t at = 0; at <= L; ++at)
+          points.col(at) = xs[at].is_empty() ? x0 : xs[at];
+      }
+      k = coupled->couple_one_transport("hmc point", probabilities, points, k);
+    }
+    log_ratio = arma::datum::inf;
+    output.set_stacked(this->variable, xs[k], current);
+    if (end != NULL)
+    {
+      end->x = xs[k];
+      end->gradient = gs[k];
+      end->valid = true;
+    }
+    return output;
+  }
   if (this->hierarchical)
   {
     // (C508) the hierarchical metric: p ~ N(0, M(x0)), its explicit leapfrog,

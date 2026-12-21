@@ -1,3 +1,4 @@
+#include <typeinfo>
 #include "conditional_importance_mcmc.h"
 #include "particle.h"
 #include "index.h"
@@ -58,6 +59,13 @@ MetropolisHastingsMCMC* ConditionalImportanceMCMC::metropolis_hastings_mcmc_dupl
 Particle ConditionalImportanceMCMC::move(RandomNumberGenerator &rng,
                                          const Particle &particle) const
 {
+  return this->move_coupled(rng, particle, NULL);
+}
+
+Particle ConditionalImportanceMCMC::move_coupled(RandomNumberGenerator &rng,
+                                                 const Particle &particle,
+                                                 CoupledCategoricalDraws* coupled) const
+{
   // (dev/algorithms/conditional-smc.md C4) factors reading u that are
   // estimates: each candidate carries its own (by = block)
   const std::vector<size_t> estimated = this->candidates.estimated_factors(particle);
@@ -81,6 +89,8 @@ Particle ConditionalImportanceMCMC::move(RandomNumberGenerator &rng,
     for (size_t t = 0; t < log_weights.n_rows; ++t)
     {
       chosen[t] = LatentCandidates::draw_from(rng, log_weights.row(t));
+      if (coupled != NULL)
+        chosen[t] = coupled->couple_one("element " + std::to_string(t), probabilities_of_log_weights(log_weights.row(t).t()), chosen[t]);
       changed = changed || (chosen[t] != 0);
     }
     if (changed)
@@ -90,7 +100,9 @@ Particle ConditionalImportanceMCMC::move(RandomNumberGenerator &rng,
   {
     std::vector<Particle> trials;
     const arma::rowvec log_weights = this->candidates.block_log_weights_with_estimates(particle, points, estimated, trials);
-    const size_t k = LatentCandidates::draw_from(rng, log_weights);
+    size_t k = LatentCandidates::draw_from(rng, log_weights);
+    if (coupled != NULL)
+      k = coupled->couple_one("block", probabilities_of_log_weights(log_weights.t()), k);
     if (k != 0)
     {
       changed = true;
@@ -100,7 +112,9 @@ Particle ConditionalImportanceMCMC::move(RandomNumberGenerator &rng,
   else
   {
     const arma::rowvec log_weights = this->candidates.block_log_weights(particle, points);
-    const size_t k = LatentCandidates::draw_from(rng, log_weights);
+    size_t k = LatentCandidates::draw_from(rng, log_weights);
+    if (coupled != NULL)
+      k = coupled->couple_one("block", probabilities_of_log_weights(log_weights.t()), k);
     if (k != 0)
     {
       changed = true;
@@ -143,6 +157,60 @@ Particle ConditionalImportanceMCMC::subsample_move(RandomNumberGenerator &rng,
                                                    const Particle &particle) const
 {
   Rcpp::stop("conditional_is with subsampling is not available.");
+}
+
+// (unbiased MCMC, unbiased-mcmc.md UM-15)
+
+bool ConditionalImportanceMCMC::can_couple(std::string &why) const
+{
+  // by exact class, as the other moves
+  if (typeid(*this) != typeid(ConditionalImportanceMCMC))
+    return MCMC::can_couple(why);
+  if (this->adapts())
+  {
+    why = "the move adapts as the chain runs; the kernel of a coupled pair must stay the same";
+    return false;
+  }
+  return true;
+}
+
+void ConditionalImportanceMCMC::check_coupled_start(const Particle &x) const
+{
+  // (UM-16) factors reading u that are estimates: each candidate draws its
+  // own, from the factors' sources, which the coupled step gives both chains
+  // in common; the kinds conditional_is does not take are refused here, at
+  // the start of the pair, not in its first step
+  const std::vector<size_t> estimated = this->candidates.estimated_factors(x);
+  if (!estimated.empty() && this->by_element)
+    Rcpp::stop("conditional_is(" + this->candidates.get_variable() + ", …, by = element): factor " + std::to_string(estimated[0] + 1) +
+               ", which reads " + this->candidates.get_variable() + ", is an estimate, which reads all of " + this->candidates.get_variable() +
+               " (not one element at a time); use by = block.");
+}
+
+void ConditionalImportanceMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
+                                                      Particle &x,
+                                                      Particle &y,
+                                                      Particle &scratch_x,
+                                                      Particle &scratch_y) const
+{
+  // one stream for both chains' candidates and draws (common random numbers);
+  // Y's coupled indices from a stream of their own; (UM-16) the estimates of
+  // factors reading u, made for each candidate, from the same sources in both
+  // chains (as the Metropolis-Hastings coupled step's), and from new ones after
+  const size_t seed = size_t(rng());
+  CoupledCategoricalDraws coupled;
+  coupled.generator.seed(size_t(rng()));
+  EstimateStreams estimates(x);
+  estimates.fresh(rng);
+  RandomNumberGenerator stream_x;
+  stream_x.seed(seed);
+  x = this->move_coupled(stream_x, x, &coupled);
+  coupled.following = true;
+  estimates.repeat();
+  RandomNumberGenerator stream_y;
+  stream_y.seed(seed);
+  y = this->move_coupled(stream_y, y, &coupled);
+  estimates.fresh(rng);
 }
 
 }

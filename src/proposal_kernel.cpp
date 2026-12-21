@@ -1,3 +1,4 @@
+#include "coupled_draws.h"
 #include <math.h>
 #include "proposal_kernel.h"
 #include "likelihood_estimator_output.h"
@@ -704,6 +705,9 @@ CouplingKind ProposalKernel::resolved_coupling(const Coupling &coupling) const
              ? CouplingKind::maximal : CouplingKind::none;
     case CouplingKind::common:
       return CouplingKind::common;
+    case CouplingKind::w2:
+      // (UM-26) common random numbers, the kernel's own choice by W2
+      return this->couples_by_choice() ? CouplingKind::common : CouplingKind::none;
     case CouplingKind::common_draw:
       return (natural == CouplingKind::common_draw) ? CouplingKind::common_draw : CouplingKind::none;
     default:
@@ -715,12 +719,8 @@ bool ProposalKernel::can_couple(const Coupling &coupling, std::string &why) cons
 {
   // (UM-8.3) common random numbers go through the kernel's own move_into, so a
   // transform or fresh inactive coordinates need nothing more
+  // (UM-19) a transform: the proposals are coupled on the kernel's own scale
   const bool common = (this->resolved_coupling(coupling) == CouplingKind::common);
-  if ((this->transform != NULL) && !common)
-  {
-    why = "its proposal is made on a transformed scale (transform = ...), which unbiased MCMC can couple only with coupling = common yet";
-    return false;
-  }
   if ((this->fresh_inactive != NULL) && !common)
   {
     why = "its proposal draws fresh coordinates of a subspace, which unbiased MCMC cannot couple yet";
@@ -745,6 +745,8 @@ bool ProposalKernel::can_couple(const Coupling &coupling, std::string &why) cons
             "or Langevin proposal); use coupling = maximal";
     else if (coupling.kind == CouplingKind::maximal)
       why = "coupling = maximal needs a proposal drawn from a density it gives (hmc and nuts are coupled by common random numbers, coupling = common)";
+    else if (coupling.kind == CouplingKind::w2)
+      why = "coupling = w2 couples the point that hmc(…, sampling = multinomial) chooses from its trajectory; other proposals have no such choice";
     else
       why = "coupling = " + coupling_name(coupling.kind) + " is not available for its proposal";
     return false;
@@ -755,6 +757,19 @@ bool ProposalKernel::can_couple(const Coupling &coupling, std::string &why) cons
     return false;
   }
   return true;
+}
+
+// (UM-19) the coupled draws of a kernel with a transform
+Parameters ProposalKernel::coupled_model_point(const Particle &particle, const Parameters &simulated) const
+{
+  Parameters point = particle.parameters;
+  point.deep_overwrite_with_variables_in_argument((this->transform == NULL) ? simulated : this->on_model_scale(particle, simulated));
+  return point;
+}
+
+double ProposalKernel::proposal_scale_log_density(const Parameters &proposed, const Parameters &old) const
+{
+  return this->specific_evaluate_kernel(Particle(proposed), Particle(old));
 }
 
 // the stacked vector of variables, as matrices shaped like those of like
@@ -787,9 +802,13 @@ static bool reflection_draw(const ProposalKernel &kernel, RandomNumberGenerator 
   std::vector<std::string> variables_x, variables_y;
   arma::colvec mean_x, mean_y;
   arma::mat covariance_x, covariance_y;
-  if (!kernel.gaussian_moments(x, variables_x, mean_x, covariance_x) ||
-      !kernel.gaussian_moments(y, variables_y, mean_y, covariance_y))
+  // (UM-19) on the kernel's own scale (the transformed one, with a transform)
+  if (!kernel.proposal_scale_gaussian_moments(x, variables_x, mean_x, covariance_x) ||
+      !kernel.proposal_scale_gaussian_moments(y, variables_y, mean_y, covariance_y))
     return false;
+  const bool transformed = (kernel.get_transform() != NULL);
+  const Parameters &like_x = transformed ? x.get_transformed_parameters(&kernel) : x.parameters;
+  const Parameters &like_y = transformed ? y.get_transformed_parameters(&kernel) : y.parameters;
   if ((variables_x != variables_y) || (mean_x.n_elem != mean_y.n_elem) || (covariance_x.n_rows != covariance_y.n_rows) ||
       !arma::approx_equal(covariance_x, covariance_y, "reldiff", 1e-12))
     return false;
@@ -800,7 +819,7 @@ static bool reflection_draw(const ProposalKernel &kernel, RandomNumberGenerator 
   arma::colvec z(d);
   for (arma::uword i = 0; i < d; ++i)
     z(i) = rnorm(rng);
-  x_star = unstack_like(mean_x + L*z, variables_x, x.parameters);
+  x_star = unstack_like(mean_x + L*z, variables_x, like_x);
   const arma::colvec delta = arma::solve(arma::trimatl(L), mean_x - mean_y);
   const double length = arma::norm(delta);
   if (length == 0.0)
@@ -819,7 +838,7 @@ static bool reflection_draw(const ProposalKernel &kernel, RandomNumberGenerator 
   }
   const arma::colvec e = delta/length;
   const arma::colvec reflected = z - 2.0*arma::dot(e, z)*e;
-  y_star = unstack_like(mean_y + L*reflected, variables_y, y.parameters);
+  y_star = unstack_like(mean_y + L*reflected, variables_y, like_y);
   same = false;
   return true;
 }
@@ -831,14 +850,22 @@ static void maximal_draw(const ProposalKernel &kernel, RandomNumberGenerator &rn
                          Parameters &x_star, Parameters &y_star, bool &same)
 {
   const double log_eta = log(eta);
+  // (UM-19) with a transform the draws are on the kernel's scale: each chain's
+  // point is the draw mapped to the model's scale from that chain, and the
+  // densities compared are the kernel's on its own scale (no Jacobian), those
+  // of the two laws being coupled. Without one, as before.
+  const bool transformed = (kernel.get_transform() != NULL);
+  auto log_q = [&](const Parameters &star, const Particle &from) {
+    if (transformed)
+      return kernel.proposal_scale_log_density(kernel.coupled_model_point(from, star), from.parameters);
+    Parameters at = from.parameters;
+    at.deep_overwrite_with_variables_in_argument(star);
+    return kernel.evaluate_kernel(at, from.parameters);
+  };
   x_star = kernel.simulate(rng, x);
   {
-    Parameters at_x = x.parameters;
-    at_x.deep_overwrite_with_variables_in_argument(x_star);
-    Parameters at_y = y.parameters;
-    at_y.deep_overwrite_with_variables_in_argument(x_star);
-    const double log_q_x = kernel.evaluate_kernel(at_x, x.parameters);
-    const double log_q_y = kernel.evaluate_kernel(at_y, y.parameters);
+    const double log_q_x = log_q(x_star, x);
+    const double log_q_y = log_q(x_star, y);
     if (log(runif(rng)) <= std::min(log_eta, log_q_y - log_q_x))
     {
       same = true;
@@ -849,12 +876,8 @@ static void maximal_draw(const ProposalKernel &kernel, RandomNumberGenerator &rn
   for (size_t attempts = 1; ; ++attempts)
   {
     y_star = kernel.simulate(rng, y);
-    Parameters at_x = x.parameters;
-    at_x.deep_overwrite_with_variables_in_argument(y_star);
-    Parameters at_y = y.parameters;
-    at_y.deep_overwrite_with_variables_in_argument(y_star);
-    const double log_q_x = kernel.evaluate_kernel(at_x, x.parameters);
-    const double log_q_y = kernel.evaluate_kernel(at_y, y.parameters);
+    const double log_q_x = log_q(y_star, x);
+    const double log_q_y = log_q(y_star, y);
     if (log(runif(rng)) > log_eta + log_q_x - log_q_y)
       return;
     if ((attempts % 100000) == 0)
@@ -882,6 +905,12 @@ void ProposalKernel::coupled_proposals(RandomNumberGenerator &rng,
       // step, so a chain never reuses random numbers it used before
       proposals.common = true;
       proposals.seed = size_t(rng());
+      if (this->couples_by_choice())
+      {
+        proposals.choice = std::make_shared<CoupledCategoricalDraws>();
+        proposals.choice->generator.seed(size_t(rng()));
+        proposals.choice->transport = (coupling.kind == CouplingKind::w2);
+      }
       break;
     case CouplingKind::reflection:
       if (!reflection_draw(*this, rng, x, y, proposals.x_star, proposals.y_star, proposals.same))
@@ -905,10 +934,30 @@ void ProposalKernel::build_coupled(const CoupledProposals &proposals,
   {
     RandomNumberGenerator stream;
     stream.seed(proposals.seed);
+    if (proposals.choice != NULL)
+    {
+      // (UM-25) X's choice recorded, Y's coupled with it
+      proposals.choice->following = second;
+      struct Clear { ~Clear() { coupled_proposal_choice() = NULL; } } clear;
+      coupled_proposal_choice() = proposals.choice.get();
+      this->move_into(stream, from, new_outputs_index, scratch);
+      return;
+    }
     this->move_into(stream, from, new_outputs_index, scratch);
     return;
   }
   this->into_from(from, (second && !proposals.same) ? proposals.y_star : proposals.x_star, new_outputs_index, scratch);
+}
+
+}
+
+namespace ilike
+{
+
+CoupledCategoricalDraws*& coupled_proposal_choice()
+{
+  thread_local CoupledCategoricalDraws* choice = NULL;
+  return choice;
 }
 
 }

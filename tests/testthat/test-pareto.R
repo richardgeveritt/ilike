@@ -296,6 +296,32 @@ test_that("smoothing = pareto keeps the raw weights' k-hat as ParetoK", {
   expect_false(isTRUE(all.equal(ilike:::do_pareto_k_hat(smoothed$LogWeight), raw$ParetoK[1])))
 })
 
+test_that("smoothing = pareto(above = a): smooths only a generation whose raw k-hat is at least a", {
+  # heavy-tailed weights (k-hat about 0.8): above = 0.5 smooths, as smoothing = pareto does; above = 1.5 does not,
+  # as the raw weights; the particle filter with light-tailed (bootstrap) weights is never smoothed at above = 0.5
+  dir = tempfile(); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  heavy = c("model {", "  x ~ norm(0, 1)", "  factor tilt += 0.4 * x^2", "}")
+  g = file.path(dir, "heavy.ilike")
+  evidence = function(section) {
+    writeLines(c(heavy, section), g)
+    as.numeric(suppressMessages(ilike::IS(ilike::compile(g), number_of_importance_points = 500, seed = 1)))
+  }
+  raw = evidence(character(0))
+  always = evidence(c("algorithm is {", "  smoothing = pareto", "}"))
+  expect_false(identical(raw, always))
+  expect_identical(evidence(c("algorithm is {", "  smoothing = pareto(above = 0.5)", "}")), always)
+  expect_identical(evidence(c("algorithm is {", "  smoothing = pareto(above = 1.5)", "}")), raw)
+  f = file.path(dir, "apf.ilike")
+  writeLines(c(readLines(system.file("extdata", "lang_ssm_apf.ilike", package = "ilike")),
+               "algorithm above {", "  particles = 100", "  smoothing = pareto(above = 0.5)", "}"), f)
+  recipe = ilike::compile(f)
+  expect_identical(as.numeric(suppressMessages(ilike::PF(recipe, algorithm = "above", seed = 1))),
+                   as.numeric(suppressMessages(ilike::PF(recipe, algorithm = "bootstrap", seed = 1))))
+  writeLines(c(heavy, "algorithm is {", "  smoothing = pareto(above = high)", "}"), g)
+  expect_error(ilike::compile(g), "a is a number")
+})
+
 test_that("all_of(c1, c2): the smallest score; the same as one criterion when both are the same", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(c(f, "pareto_all"), recursive = TRUE), add = TRUE)

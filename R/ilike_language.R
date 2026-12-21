@@ -31,6 +31,12 @@ internal_roles <- list(
   # (GB-19 S3) with covariates: the simulator given the data, and the generator's Jacobian given it
   simulate_given_data = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),
   generator_jacobian_given_data = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data"),
+  # (GB4-M) a generator drawing one row at a time: row t's Jacobian at its noise
+  forecast_jacobian = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t"),
+  # (GB-21) reverse mode: a generator's vector-Jacobian product, adjoint' (d x / d variable)
+  generator_vjp = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const arma::colvec &adjoint"),
+  generator_vjp_given_data = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, const arma::colvec &adjoint"),
+  forecast_vjp = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t, const arma::colvec &adjoint"),
   # (GB4) a prequential scoring rule's one-step-ahead forecast of row t
   forecast_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t"),
   # (SD1) the functions of x ~ sde(…): A or Sigma, the nonlinear drift, its flow and inverse, the flow's log-Jacobian
@@ -705,8 +711,14 @@ settable_arguments <- function(formal_names)
 # argument of the same name (or short name), unless it was given in the call
 # (dev/ilike-language.md 4.7). given: the names of the arguments in the call;
 # env: the calling function's environment; formal_names: its arguments.
-apply_algorithm_settings <- function(settings, given, env, formal_names)
+# unknown: "refuse" (an algorithm runner: a setting it does not have is a typo,
+# or a section written for another algorithm) or "ignore" (evaluate_log: it
+# borrows the section of whatever algorithm the file runs, so it takes the
+# settings it has, seed above all, and leaves the algorithm's own, particles
+# and so on, to that algorithm; C1661).
+apply_algorithm_settings <- function(settings, given, env, formal_names, unknown = c("refuse", "ignore"))
 {
+  unknown = match.arg(unknown)
   if (length(settings) == 0)
     return(invisible(NULL))
   settable = settable_arguments(formal_names)
@@ -716,6 +728,8 @@ apply_algorithm_settings <- function(settings, given, env, formal_names)
     for (f in settable)
       if (key %in% setting_aliases(f))
         target = f
+    if (is.null(target) && (unknown == "ignore"))
+      next
     if (is.null(target))
       stop(paste("The setting ", key, " in the algorithm section is not a setting of this algorithm (settings: ",
                  paste(sapply(settable, function(f) setting_aliases(f)[length(setting_aliases(f))]), collapse = ", "),
@@ -811,7 +825,8 @@ is_foreign_placeholder <- function(x)
 foreign_key <- function(p)
 {
   # (generalised-bayes.md GB-18) a generator's simulator also by its noise
-  paste(p$role, p$output, p$expression, if (!is.null(p$noise_dimension)) paste(p$noise_dimension, p$noise_function), sep = "\r")
+  paste(p$role, p$output, p$expression, if (!is.null(p$noise_dimension)) paste(p$noise_dimension, p$noise_function, p$noise_rows),
+        if (!is.null(p$cpp_name)) p$cpp_name, sep = "\r")
 }
 
 # (GB-18) a scoring rule's generator in another language (role
@@ -821,15 +836,93 @@ foreign_key <- function(p)
 # function of variable, parameters and u evaluating the call (in R, or calling
 # the Python or Julia function loaded into R), and the C++ function calling it,
 # with the signature of the role
+# (GB-19 S3b3) with covariates, given the data: the simulator f(parameters,
+# data) (role simulate_given_data), the generator h(parameters, u, data) (role
+# generator_simulate_given_data; normal(d) draws d normals per row of the first
+# covariate) and its Jacobian J(variable, parameters, u, data), the data a named
+# list (a dict in Python)
 generator_foreign_wrapper <- function(p, expression, number)
 {
   r_name = paste("ilike_generator_function_", number, sep = "")
-  arguments = if (p$role == "summary_jacobian") "function(data) " else "function(variable, parameters, u) "
+  given_data = p$role %in% c("simulate_given_data", "generator_simulate_given_data", "generator_jacobian_given_data")
+  # (GB4-M) one row at a time: the row t too
+  per_row = p$role %in% c("forecast_simulate", "forecast_generator_simulate", "forecast_jacobian")
+  arguments = if (p$role == "summary_jacobian") "function(data) "
+              else if (p$role == "simulate_given_data") "function(parameters, data) "
+              else if (p$role == "forecast_simulate") "function(parameters, data, t) "
+              else if (per_row) "function(variable, parameters, u, data, t) "
+              else if (given_data) "function(variable, parameters, u, data) "
+              else "function(variable, parameters, u) "
   assign(r_name, eval(parse(text = paste(arguments, expression, sep = "")), envir = globalenv()), envir = globalenv())
   name = paste(p$role, number, sep = "")
   call_r = paste('Function f(Environment::global_env()["', r_name, '"]); Function as_matrix("as.matrix");', sep = "")
   u_value = "NumericVector(u.begin(), u.end())"
-  if (p$role == "generator_simulate")
+  data_argument = if (per_row) ", parameters_to_list(data), t" else if (given_data) ", parameters_to_list(data)" else ""
+  data_signature = if (per_row) ", const Data &data, int t" else if (given_data) ", const Data &data" else ""
+  # (GB-19 S1) the data variables (several separated by ";"): one vector for
+  # one variable, or a named list (a dict in Python) of them
+  into_output = function(what)
+    c(paste("  const std::vector<std::string> names = ", paste("{", paste('"', strsplit(p$output, ";", fixed = TRUE)[[1]], '"', sep = "", collapse = ", "), "}", sep = ""), ";", sep = ""),
+      "  Data output;",
+      "  if (Rf_isNewList(x))",
+      "  {",
+      "    List values(x);",
+      "    for (const std::string &v : names)",
+      "    {",
+      "      if (!values.containsElementNamed(v.c_str()))",
+      paste("        Rcpp::stop(\"the ", what, " gave no values for the data variable \" + v + \".\");", sep = ""),
+      "      NumericVector one = as<NumericVector>(values[v]);",
+      "      output[v] = arma::colvec(one.begin(), one.size());",
+      "    }",
+      "  }",
+      "  else",
+      "  {",
+      "    if (names.size() != 1)",
+      paste("      Rcpp::stop(\"a ", what, " of several data variables returns them by name (a named list, or a dict in Python).\");", sep = ""),
+      "    NumericVector one = as<NumericVector>(x);",
+      "    output[names[0]] = arma::colvec(one.begin(), one.size());",
+      "  }")
+  # (GB-22) a generator's noise drawn by a function in another language: called with seed (drawn from the run's
+  # stream for each draw: the function seeds its own generator with it), data and t; its C++ wrapper has the name
+  # the lowering declared (the generated simulators call it)
+  if (p$role %in% c("generator_noise", "generator_noise_given_data", "forecast_noise"))
+  {
+    assign(r_name, eval(parse(text = paste("function(seed, data = NULL, t = NULL) ", expression, sep = "")), envir = globalenv()),
+           envir = globalenv())
+    name = p$cpp_name
+    extra = switch(p$role, generator_noise = "", generator_noise_given_data = ", const Data &data", forecast_noise = ", const Data &data, int t")
+    call_args = switch(p$role, generator_noise = "", generator_noise_given_data = ", Named(\"data\") = parameters_to_list(data)",
+                       forecast_noise = ", Named(\"data\") = parameters_to_list(data), Named(\"t\") = t")
+    signature = paste("arma::colvec (*funcPtr)(RandomNumberGenerator &rng", extra, ")", sep = "")
+    code = c(paste("arma::colvec ", name, "(RandomNumberGenerator &rng", extra, ")", sep = ""), "{",
+             paste("  ", call_r, sep = ""),
+             "  // (a seed from the run's stream, a whole number below 2^31: R's set.seed and numpy take it, as an integer)",
+             "  const int seed = int(rng() % 2147483647ULL);",
+             paste("  NumericVector x = as<NumericVector>(f(Named(\"seed\") = seed", call_args, "));", sep = ""),
+             "  return arma::colvec(x.begin(), x.size());", "}", "")
+    getter = paste(name, "getXPtr", sep = "_")
+    code = c(code, "// [[Rcpp::export]]", paste("SEXP ", getter, "() {", sep = ""),
+             paste("  typedef ", signature, ";", sep = ""),
+             paste("  return XPtr<funcPtr>(new funcPtr(&", name, "));", sep = ""), "}", "")
+    return(list(code = code, getter = list(getter = getter, type = 0, cpp_name = name)))
+  }
+  if (p$role == "forecast_simulate")
+  {
+    signature = "Data (*funcPtr)(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)"
+    code = c(paste("Data ", name, "(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)", sep = ""), "{",
+             paste("  ", call_r, sep = ""),
+             "  SEXP x = f(parameters_to_list(parameters), parameters_to_list(data), t);",
+             into_output("forecast"), "  return output;", "}", "")
+  }
+  else if (p$role == "simulate_given_data")
+  {
+    signature = "Data (*funcPtr)(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)"
+    code = c(paste("Data ", name, "(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data)", sep = ""), "{",
+             paste("  ", call_r, sep = ""),
+             "  SEXP x = f(parameters_to_list(parameters), parameters_to_list(data));",
+             into_output("simulator"), "  return output;", "}", "")
+  }
+  else if (p$role %in% c("generator_simulate", "generator_simulate_given_data", "forecast_generator_simulate"))
   {
     # (GB-19 S2) a simulation made again from its noise (ilike_given_noise), for its gradient
     draw = c("  arma::colvec u;", "  const arma::mat* ilike_replay = parameters.find_vector(\"ilike_given_noise\");",
@@ -837,38 +930,16 @@ generator_foreign_wrapper <- function(p, expression, number)
              if (as.numeric(p$noise_dimension) > 0)
                c("  const arma::mat* ilike_given = parameters.find_vector(\"ilike_standard_normals\");",
                  "  if (ilike_given != NULL)", "    u = arma::vectorise(*ilike_given);",
-                 paste("  else", "\n    u = arma::colvec(rnorm(rng, ", as.integer(p$noise_dimension), "));", sep = ""))
+                 paste("  else", "\n    u = arma::colvec(rnorm(rng, ", as.integer(p$noise_dimension),
+                       if (given_data) paste('*data["', p$noise_rows, '"].n_rows', sep = ""), "));", sep = ""))
              else
-               paste("  u = ::", p$noise_function, "(rng);", sep = ""),
+               paste("  u = ::", p$noise_function, "(rng", if (per_row) ", data, t" else if (given_data) ", data", ");", sep = ""),
              "  }")
-    signature = "Data (*funcPtr)(RandomNumberGenerator &rng, const Parameters &parameters)"
-    # (GB-19 S1) the data variables (several separated by ";"): one vector for
-    # one variable, or a named list (a dict in Python) of them
-    variables = strsplit(p$output, ";", fixed = TRUE)[[1]]
-    names_code = paste("{", paste('"', variables, '"', sep = "", collapse = ", "), "}", sep = "")
-    code = c(paste("Data ", name, "(RandomNumberGenerator &rng, const Parameters &parameters)", sep = ""), "{", draw,
+    signature = paste("Data (*funcPtr)(RandomNumberGenerator &rng, const Parameters &parameters", data_signature, ")", sep = "")
+    code = c(paste("Data ", name, "(RandomNumberGenerator &rng, const Parameters &parameters", data_signature, ")", sep = ""), "{", draw,
              paste("  ", call_r, sep = ""),
-             paste("  SEXP x = f(std::string(\"\"), parameters_to_list(parameters), ", u_value, ");", sep = ""),
-             paste("  const std::vector<std::string> names = ", names_code, ";", sep = ""),
-             "  Data output;",
-             "  if (Rf_isNewList(x))",
-             "  {",
-             "    List values(x);",
-             "    for (const std::string &v : names)",
-             "    {",
-             "      if (!values.containsElementNamed(v.c_str()))",
-             "        Rcpp::stop(\"the generator gave no values for the data variable \" + v + \".\");",
-             "      NumericVector one = as<NumericVector>(values[v]);",
-             "      output[v] = arma::colvec(one.begin(), one.size());",
-             "    }",
-             "  }",
-             "  else",
-             "  {",
-             "    if (names.size() != 1)",
-             "      Rcpp::stop(\"a generator of several data variables returns them by name (a named list, or a dict in Python).\");",
-             "    NumericVector one = as<NumericVector>(x);",
-             "    output[names[0]] = arma::colvec(one.begin(), one.size());",
-             "  }",
+             paste("  SEXP x = f(std::string(\"\"), parameters_to_list(parameters), ", u_value, data_argument, ");", sep = ""),
+             into_output("generator"),
              "  output[\"ilike_noise\"] = u;", "  return output;", "}", "")
   }
   else if (p$role == "summary_jacobian")
@@ -882,10 +953,10 @@ generator_foreign_wrapper <- function(p, expression, number)
   }
   else
   {
-    signature = "arma::mat (*funcPtr)(const std::string &variable, const Parameters &parameters, const arma::colvec &u)"
-    code = c(paste("arma::mat ", name, "(const std::string &variable, const Parameters &parameters, const arma::colvec &u)", sep = ""), "{",
+    signature = paste("arma::mat (*funcPtr)(const std::string &variable, const Parameters &parameters, const arma::colvec &u", data_signature, ")", sep = "")
+    code = c(paste("arma::mat ", name, "(const std::string &variable, const Parameters &parameters, const arma::colvec &u", data_signature, ")", sep = ""), "{",
              paste("  ", call_r, sep = ""),
-             paste("  NumericMatrix j = NumericMatrix(as_matrix(f(variable, parameters_to_list(parameters), ", u_value, ")));", sep = ""),
+             paste("  NumericMatrix j = NumericMatrix(as_matrix(f(variable, parameters_to_list(parameters), ", u_value, data_argument, ")));", sep = ""),
              "  return arma::mat(j.begin(), j.nrow(), j.ncol(), true);", "}", "")
   }
   getter = paste(name, "getXPtr", sep = "_")
@@ -988,7 +1059,10 @@ generate_foreign_wrappers <- function(x, constants, declared, external_packages,
     .ilike_env$foreign_count = if (is.null(.ilike_env$foreign_count)) 1 else .ilike_env$foreign_count + 1
     number = 100000 + .ilike_env$foreign_count
     # (GB-18) a scoring rule's generator and its Jacobian: wrapped here, not by the old format's blocks
-    if (p$role %in% c("generator_simulate", "generator_jacobian", "summary_jacobian"))
+    if (p$role %in% c("generator_simulate", "generator_jacobian", "summary_jacobian", "simulate_given_data",
+                      "generator_simulate_given_data", "generator_jacobian_given_data", "forecast_simulate",
+                      "forecast_generator_simulate", "forecast_jacobian", "generator_noise", "generator_noise_given_data",
+                      "forecast_noise"))
     {
       wrapper = generator_foreign_wrapper(p, expression, number)
       code = c(code, wrapper$code)

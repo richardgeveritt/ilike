@@ -71,8 +71,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // do_unbiased_mcmc
-Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& initial_values, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, size_t number_of_pairs, size_t length, size_t lag, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
-RcppExport SEXP _ilike_do_unbiased_mcmc(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP initial_valuesSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP number_of_pairsSEXP, SEXP lengthSEXP, SEXP lagSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
+Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& initial_values, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, size_t number_of_pairs, size_t length, size_t lag, const std::vector<std::string>& unmoved_variables, size_t cap, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
+RcppExport SEXP _ilike_do_unbiased_mcmc(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP initial_valuesSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP number_of_pairsSEXP, SEXP lengthSEXP, SEXP lagSEXP, SEXP unmoved_variablesSEXP, SEXP capSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -85,11 +85,13 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< size_t >::type number_of_pairs(number_of_pairsSEXP);
     Rcpp::traits::input_parameter< size_t >::type length(lengthSEXP);
     Rcpp::traits::input_parameter< size_t >::type lag(lagSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type unmoved_variables(unmoved_variablesSEXP);
+    Rcpp::traits::input_parameter< size_t >::type cap(capSEXP);
     Rcpp::traits::input_parameter< bool >::type parallel_in(parallel_inSEXP);
     Rcpp::traits::input_parameter< size_t >::type grain_size_in(grain_size_inSEXP);
     Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
     Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_unbiased_mcmc(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, parallel_in, grain_size_in, results_name_in, seed));
+    rcpp_result_gen = Rcpp::wrap(do_unbiased_mcmc(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -527,6 +529,22 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_simulate_forecast
+Rcpp::List do_simulate_forecast(const Rcpp::List& model_R, int factor_in, const Rcpp::List& parameters_in, int t, int n, size_t seed);
+RcppExport SEXP _ilike_do_simulate_forecast(SEXP model_RSEXP, SEXP factor_inSEXP, SEXP parameters_inSEXP, SEXP tSEXP, SEXP nSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< int >::type t(tSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_simulate_forecast(model_R, factor_in, parameters_in, t, n, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
 // do_plate_functions
 Rcpp::List do_plate_functions(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, int factor_in);
 RcppExport SEXP _ilike_do_plate_functions(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP factor_inSEXP) {
@@ -713,6 +731,19 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const arma::mat& >::type U(USEXP);
     Rcpp::traits::input_parameter< const arma::mat& >::type A(ASEXP);
     rcpp_result_gen = Rcpp::wrap(do_selected_variances(P, U, A));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ilike_transport_plan
+arma::mat ilike_transport_plan(const arma::colvec& mu, const arma::colvec& nu, const arma::mat& D);
+RcppExport SEXP _ilike_ilike_transport_plan(SEXP muSEXP, SEXP nuSEXP, SEXP DSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::colvec& >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< const arma::colvec& >::type nu(nuSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type D(DSEXP);
+    rcpp_result_gen = Rcpp::wrap(ilike_transport_plan(mu, nu, D));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -914,7 +945,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_importance_sampler", (DL_FUNC) &_ilike_do_importance_sampler, 8},
     {"_ilike_do_importance_sampler_with_fixed_params", (DL_FUNC) &_ilike_do_importance_sampler_with_fixed_params, 9},
     {"_ilike_do_mcmc", (DL_FUNC) &_ilike_do_mcmc, 11},
-    {"_ilike_do_unbiased_mcmc", (DL_FUNC) &_ilike_do_unbiased_mcmc, 13},
+    {"_ilike_do_unbiased_mcmc", (DL_FUNC) &_ilike_do_unbiased_mcmc, 15},
     {"_ilike_do_mcmc_with_fixed_params", (DL_FUNC) &_ilike_do_mcmc_with_fixed_params, 12},
     {"_ilike_do_smc_mcmc_move", (DL_FUNC) &_ilike_do_smc_mcmc_move, 15},
     {"_ilike_do_dc_smc", (DL_FUNC) &_ilike_do_dc_smc, 13},
@@ -938,6 +969,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_predictive_score", (DL_FUNC) &_ilike_do_predictive_score, 8},
     {"_ilike_do_evaluate_terms", (DL_FUNC) &_ilike_do_evaluate_terms, 5},
     {"_ilike_do_get_data", (DL_FUNC) &_ilike_do_get_data, 1},
+    {"_ilike_do_simulate_forecast", (DL_FUNC) &_ilike_do_simulate_forecast, 6},
     {"_ilike_do_plate_functions", (DL_FUNC) &_ilike_do_plate_functions, 3},
     {"_ilike_do_discrepancy", (DL_FUNC) &_ilike_do_discrepancy, 8},
     {"_ilike_do_evaluate_log_with_fixed_params", (DL_FUNC) &_ilike_do_evaluate_log_with_fixed_params, 8},
@@ -949,6 +981,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_laplace", (DL_FUNC) &_ilike_do_laplace, 15},
     {"_ilike_do_inla_points", (DL_FUNC) &_ilike_do_inla_points, 16},
     {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
+    {"_ilike_ilike_transport_plan", (DL_FUNC) &_ilike_ilike_transport_plan, 3},
     {"_ilike_covariance_tools_check", (DL_FUNC) &_ilike_covariance_tools_check, 3},
     {"_ilike_do_pareto_k_hat", (DL_FUNC) &_ilike_do_pareto_k_hat, 1},
     {"_ilike_do_pareto_smooth_log_weights", (DL_FUNC) &_ilike_do_pareto_smooth_log_weights, 1},

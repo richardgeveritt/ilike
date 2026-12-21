@@ -45,3 +45,30 @@ test_that("evaluate_log index selects factors by their 1-based position in the f
   expect_error(evaluate_cut_model_factors(5), "between 1 and 4")
   expect_error(evaluate_cut_model_factors(0), "between 1 and 4")
 })
+
+# (C1661) evaluate_log on a file whose algorithm section is an SMC's (or any other algorithm's): it takes the
+# settings it has (seed, ...) and leaves the rest (particles, ...) to that algorithm, which still refuses a setting
+# it does not have. Short: one compile, no runs.
+test_that("evaluate_log leaves an algorithm section's own settings to its algorithm", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 2)", "}",
+               "algorithm smc {", "  move = metropolis(norm_rw(theta, 1))", "  termination = iterations(2)",
+               "  sequence = annealing(power, [0, 1])", "  particles = 100", "}",
+               "algorithm typo {", "  move = metropolis(norm_rw(theta, 1))", "  termination = iterations(2)",
+               "  sequence = annealing(power, [0, 1])", "  particls = 100", "}"), f)
+  r = ilike::compile(f)
+  truth = dnorm(0.3, 0, 1, log = TRUE) + dnorm(1, 0.3, 2, log = TRUE)
+  expect_equal(ilike::evaluate_log(r, parameters = list(theta = 0.3), algorithm = "smc"), truth, tolerance = 1e-12)
+  expect_equal(ilike::evaluate_log(r, parameters = list(theta = 0.3), algorithm = "typo"), truth, tolerance = 1e-12)
+  expect_error(ilike::SMC_with_MCMC(r, algorithm = "typo"), "The setting particls in the algorithm section is not a setting")
+  # a setting evaluation has is still taken from the section, unless given in the call
+  apply_seed = function(seed = NULL, particles = NULL, given = character(0))
+  {
+    ilike:::apply_algorithm_settings(list(seed = 5, particles = 100, other = 1), given, environment(), c("parameters", "seed"),
+                                     unknown = "ignore")
+    seed
+  }
+  expect_equal(apply_seed(), 5)
+  expect_equal(apply_seed(seed = 7, given = "seed"), 7)
+})

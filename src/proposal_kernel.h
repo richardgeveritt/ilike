@@ -56,8 +56,13 @@ class ProposalKernel;
 void repoint_proposal_parameters(ProposalKernel* kernel, const Parameters* from, Parameters* to);
 
 // (unbiased MCMC, UM-8.4) the coupled proposals of one step of a pair of chains
+struct CoupledCategoricalDraws;
+
 struct CoupledProposals
 {
+  // (UM-25) with common random numbers, the record by which a kernel that
+  // couples a choice of its own (couples_by_choice) couples it (NULL else)
+  std::shared_ptr<CoupledCategoricalDraws> choice;
   Parameters x_star;
   Parameters y_star;
   // y's proposal is x's
@@ -327,12 +332,30 @@ public:
   // the kind that will be made
   bool can_couple(const Coupling &coupling, std::string &why) const;
   CouplingKind resolved_coupling(const Coupling &coupling) const;
+  // (UM-19) the kernel's Gaussian law from `from` on its own (possibly
+  // transformed) scale, for the reflection coupling of proposals made there;
+  // gaussian_moments without a transform by default (kernels whose moments
+  // on the transformed scale are known say so)
+  virtual bool proposal_scale_gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                               arma::colvec &mean, arma::mat &covariance) const
+  {
+    return (this->transform == NULL) && this->gaussian_moments(from, variables, mean, covariance);
+  }
+  // (UM-19) for a kernel with a transform: the point whose simulated values
+  // (on the kernel's scale) are `simulated`, on the model's scale, from
+  // `particle`; and the log density of the kernel's draw on its own scale
+  // (no Jacobian), from `old` to `proposed` (both on the model's scale)
+  Parameters coupled_model_point(const Particle &particle, const Parameters &simulated) const;
+  double proposal_scale_log_density(const Parameters &proposed, const Parameters &old) const;
   // (UM-8.4) proposals from x and from y, drawn jointly (each from this
   // kernel's law from its own chain), in two parts: coupled_proposals draws
   // them (for common random numbers, only the seed of the step's stream), and
   // build_coupled builds one chain's proposal in its scratch particle as
   // move_into does (second: y's). When they coincide, y's proposal is x's
   // (the same values).
+  // (UM-25) whether, with common random numbers, the kernel also couples a
+  // choice of its own maximally (multinomial HMC's point of the trajectory)
+  virtual bool couples_by_choice() const { return false; }
   void coupled_proposals(RandomNumberGenerator &rng,
                          const Particle &x,
                          const Particle &y,

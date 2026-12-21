@@ -43,7 +43,9 @@ void RQMCNoiseSimulator::independent_simulate_many(RandomNumberGenerator &rng,
                                                    std::vector<Parameters> &output) const
 {
   if (this->dimension > RQMCPoints::maximum_coordinates())
-    Rcpp::stop("sbi(…, noise = normal(d), random_numbers = rqmc): d is at most " + std::to_string(RQMCPoints::maximum_coordinates()) + ".");
+    Rcpp::stop("sbi(…, noise = normal(d), random_numbers = rqmc): a simulation takes " + std::to_string(this->dimension) +
+               " standard normals (d, times the rows of the covariates when there are covariates), and at most " +
+               std::to_string(RQMCPoints::maximum_coordinates()) + " can be quasi-random.");
   RQMCPoints points;
   points.key = rng();
   points.scramble = this->scramble;

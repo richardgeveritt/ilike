@@ -15,7 +15,7 @@
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,
 #' @param seed (optional) The seed for the random number generator.
 #' @param grain_size (optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
-#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to use (needed when the recipe has several). Of its settings, evaluation takes those it has, such as seed, and ignores those of the algorithm itself, such as particles.
 #' @return Estimate of the marginal likelihood.
 #' @export
 evaluate_log = function(recipe,
@@ -54,7 +54,11 @@ evaluate_log = function(recipe,
   prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
   recipe = prepared$recipe
   model_parameter_list = prepared$model_parameter_list
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  # (C1661) the section's settings that evaluation has (seed, grain_size, ...)
+  # are taken; the rest (particles, iterations, ...) are its algorithm's, not
+  # evaluation's, and are left to it
+  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())),
+                           unknown = "ignore")
 
   if (!results_name == "")
     results_directory = make_results_directory(results_name,results_path)

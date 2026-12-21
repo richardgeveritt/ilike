@@ -634,17 +634,33 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           size_t prequential_from = 0;
           if (current_factor.contains("forecast_simulate"))
             prequential_from = size_t(current_factor["forecast_from"].as_double());
+          else if (current_factor.contains("rows_from")) // (GB4-M) a whole data set given the data, scored from row k
+            prequential_from = size_t(current_factor["rows_from"].as_double());
+          // (generalised-bayes.md RL1) sbi(…, rows = r): the rows forecast, listed in the data variable r
+          const std::string forecast_rows = current_factor.contains("forecast_rows") ? current_factor["forecast_rows"].as_string() : std::string();
           // (GB5) pro(…): the simulations of the mixture over the copies
           const size_t pro_copies = current_factor.contains("pro_copies") ? size_t(current_factor["pro_copies"].as_double()) : 0;
           // (generalised-bayes.md GB-19 S3) sbi(…, covariates = x): the
           // simulator reads the data, a whole data set at its covariates
           const bool with_covariates = current_factor.contains("simulate_given_data");
           auto make_model_simulator = [&]() -> IndependentProposalKernel* {
-            if (with_covariates && (pro_copies > 0))
-              Rcpp::stop("pro(sbi(…, covariates = …)): copies of a simulation-based factor with covariates are not available yet.");
             if (with_covariates)
-              return new DataSimulator(current_factor["simulate_given_data"].function_pointer<SimulateModelGivenDataPtr>(), data_in,
-                                       split(current_factor["sbi_covariates"].as_string(), ';'));
+            {
+              // (GB-19 S3b2) a whole data set at the covariates, its noise
+              // quasi-random (d normals per row), and for pro(…) at each copy
+              // (GB4-M: covariates are optional; the rows are counted on the variable the lowering names)
+              const std::vector<std::string> covariates =
+                current_factor.contains("sbi_covariates") ? split(current_factor["sbi_covariates"].as_string(), ';') : std::vector<std::string>();
+              IndependentProposalKernel* simulator =
+                new DataSimulator(current_factor["simulate_given_data"].function_pointer<SimulateModelGivenDataPtr>(), data_in, covariates);
+              if (current_factor.contains("sbi_random_numbers"))
+                simulator = new RQMCNoiseSimulator(simulator,
+                                                   size_t(current_factor["generator_noise_dimension"].as_double())*(*data_in)[current_factor["sbi_rows"].as_string()].n_rows,
+                                                   int(current_factor["sbi_random_numbers"].as_double()));
+              if (pro_copies > 0)
+                simulator = new CopiesSimulator(simulator, pro_copies, current_factor["pro_variables"].as_strings());
+              return simulator;
+            }
             if (pro_copies > 0)
             {
               IndependentProposalKernel* inner = current_factor.contains("sbi_engine")
@@ -656,8 +672,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               return new CopiesSimulator(inner, pro_copies, current_factor["pro_variables"].as_strings());
             }
             if (current_factor.contains("forecast_simulate"))
-              return new ForecastSimulator(current_factor["forecast_simulate"].function_pointer<ForecastPtr>(), data_in,
-                                           current_factor["data_variable"].function_pointer<StringPtr>()(), prequential_from);
+            {
+              ForecastSimulator* forecast = new ForecastSimulator(current_factor["forecast_simulate"].function_pointer<ForecastPtr>(), data_in,
+                                                                  current_factor["data_variable"].function_pointer<StringPtr>()(), prequential_from);
+              forecast->set_rows_variable(forecast_rows); // (RL1)
+              return forecast;
+            }
             if (current_factor.contains("sbi_engine"))
               return new EngineModelSimulator(
                 make_smc_path(rng_in, seed_in, data_in, model, model_parameters, current_factor["sbi_engine"].as_string(), "draw", 1, 1,
@@ -1125,7 +1145,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     v_statistic, rate, store_output, parallel, grain_size, generator_jacobian, prequential_from,
                     (pro_copies > 0) ? pro_copies : 1,
                     (pro_copies > 0) ? current_factor["pro_variables"].as_strings() : std::vector<std::string>(),
-                    with_covariates);
+                    with_covariates, forecast_rows);
               }
               // (GB6) debias = block_poisson(…)
               if (current_factor.contains("sbi_debias")) {
@@ -1156,26 +1176,63 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           // simulations for the caller's final generation (continue_SMC)
           // (GB-19 S2) a generator's simulator and Jacobian, and the
           // summaries' Jacobian, for the gradient through the simulations
+          // (S3b1: with covariates, given the data, the factor's own)
+          const SummaryJacobianPtr summary_jacobian =
+              current_factor.contains("summary_jacobian") ? current_factor["summary_jacobian"].function_pointer<SummaryJacobianPtr>() : NULL;
+          std::shared_ptr<SimulationGivenData> given_data;
+          if (current_factor.contains("generator_jacobian_given_data") || current_factor.contains("generator_vjp_given_data")) {
+            given_data = std::make_shared<SimulationGivenData>();
+            if (current_factor.contains("generator_jacobian_given_data"))
+              given_data->jacobian = current_factor["generator_jacobian_given_data"].function_pointer<GeneratorJacobianGivenDataPtr>();
+            if (current_factor.contains("generator_vjp_given_data")) // (GB-21: reverse mode)
+              given_data->vjp = current_factor["generator_vjp_given_data"].function_pointer<GeneratorVJPGivenDataPtr>();
+            given_data->simulate = current_factor["simulate_given_data"].function_pointer<SimulateModelGivenDataPtr>();
+            if (current_factor.contains("sbi_covariates"))
+              given_data->covariates = split(current_factor["sbi_covariates"].as_string(), ';');
+            given_data->data = data_in;
+          }
+          // (generalised-bayes.md GB4-G) a forecast generator's per-row Jacobian
+          if (current_factor.contains("forecast_jacobian") || current_factor.contains("forecast_vjp")) {
+            given_data = std::make_shared<SimulationGivenData>();
+            if (current_factor.contains("forecast_jacobian"))
+              given_data->forecast_jacobian = current_factor["forecast_jacobian"].function_pointer<ForecastJacobianPtr>();
+            if (current_factor.contains("forecast_vjp")) // (GB-21: reverse mode)
+              given_data->forecast_vjp = current_factor["forecast_vjp"].function_pointer<ForecastVJPPtr>();
+            given_data->forecast_variable = current_factor["data_variable"].function_pointer<StringPtr>()();
+            given_data->forecast_from = size_t(current_factor["forecast_from"].as_double());
+            given_data->forecast_rows_variable = forecast_rows; // (RL1)
+            given_data->data = data_in;
+          }
           if (DensityLikelihoodEstimator* density = dynamic_cast<DensityLikelihoodEstimator*>(new_likelihood_estimator)) {
-            if (current_factor.contains("generator_jacobian_given_data")) // (GB-19 S3)
-              density->set_generator_jacobian_given_data(
-                  current_factor["generator_jacobian_given_data"].function_pointer<GeneratorJacobianGivenDataPtr>());
+            if (given_data) // (GB-19 S3)
+              density->set_simulation_given_data(given_data, summary_jacobian);
             if (current_factor.contains("generator_jacobian"))
               density->set_simulation_functions(
                   current_factor["generator_jacobian"].function_pointer<GeneratorJacobianPtr>(),
                   current_factor.contains("summary_jacobian") ? current_factor["summary_jacobian"].function_pointer<SummaryJacobianPtr>() : NULL,
                   simulate_data_model_in);
+            // (generalised-bayes.md GB-21) gradient = autodiff(reverse): the generator's vector-Jacobian product
+            if (current_factor.contains("generator_vjp")) {
+              density->set_simulation_functions(NULL, summary_jacobian, simulate_data_model_in);
+              density->set_generator_vjp(current_factor["generator_vjp"].function_pointer<GeneratorVJPPtr>());
+            }
           }
           if (ImportanceSampler* abc = dynamic_cast<ImportanceSampler*>(new_likelihood_estimator)) {
             const RecipeValue &sbi_parameters = current_factor["sbi_likelihood"]["parameters"];
             abc->set_abc_records(sbi_parameters.is_list() && sbi_parameters.contains("store_output") &&
                                  sbi_parameters["store_output"].as_bool());
+            if (given_data) // (GB-19 S3b1) with covariates
+              abc->set_simulation_given_data(given_data, summary_jacobian);
             // (GB-19 S2) a Gaussian-kernel ABC likelihood's gradient through its generator
             if (current_factor.contains("generator_jacobian"))
               abc->set_simulation_functions(
                   current_factor["generator_jacobian"].function_pointer<GeneratorJacobianPtr>(),
                   current_factor.contains("summary_jacobian") ? current_factor["summary_jacobian"].function_pointer<SummaryJacobianPtr>() : NULL,
                   simulate_data_model_in);
+            if (current_factor.contains("generator_vjp")) { // (GB-21)
+              abc->set_simulation_functions(NULL, summary_jacobian, simulate_data_model_in);
+              abc->set_generator_vjp(current_factor["generator_vjp"].function_pointer<GeneratorVJPPtr>());
+            }
           }
           if (current_factor.contains("bernoulli_factory")) {
             const std::string label = "factor " + std::to_string(i + 1);
@@ -1839,6 +1896,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // (P7 stage 3) is(…, smoothing = pareto)
               if (is_params[6].as_string() == "pareto")
                 inner_is->set_pareto_smoothing(true);
+              // (generalised-bayes.md GB-16c) each caller's point writes the
+              // estimate (one number, as an ABC likelihood with store_output
+              // = FALSE), so that continue_SMC can weigh new estimates against
+              // it; with keep = true the sampler writes its points instead (as before)
+              if (!bool(is_params[3]))
+                inner_is->set_abc_records(false);
               // (dev/algorithms/abc.md QM-A1) random_numbers = rqmc: the points
               // from u's transform of randomised Sobol' points, set up as
               // given points (so kept whole)

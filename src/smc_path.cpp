@@ -269,7 +269,8 @@ double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
 
 arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameters &state, const std::string &variable,
                                      const std::vector<arma::mat> &starts, const ParticleTuning* tuning,
-                                     const Particle* chain, const std::vector<size_t> &estimated, Particle* chosen_particle) const
+                                     const Particle* chain, const std::vector<size_t> &estimated, Particle* chosen_particle,
+                                     CoupledCategoricalDraws* coupled) const
 {
   if (this->smc == NULL)
     Rcpp::stop("conditional_smc(" + variable + ", …): the move's sampler was not built.");
@@ -314,6 +315,9 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
     p[variable] = start;
     points.push_back(std::move(p));
   }
+  // (UM-17) the coupled draws on the leased run only for this run
+  struct ClearCoupled { SMCMCMCMove* smc; ~ClearCoupled() { smc->set_coupled_draws(NULL); } } clear_coupled{run_smc};
+  run_smc->set_coupled_draws(coupled);
   arma::mat chosen = run_smc->run_conditionally_from(points, variable, chain, estimated, chosen_particle);
   run_smc->set_caller_tuning(NULL);
   return chosen;
