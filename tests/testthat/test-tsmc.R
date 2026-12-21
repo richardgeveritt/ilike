@@ -305,6 +305,191 @@ test_that("moves on elements skip the entries beyond the model indicator", {
   expect_gt(length(unique(mu$Value[mu$Dimension == 1])), 20)
 })
 
+# (C1765) a random walk on the whole padded vector mu leaves the entries
+# beyond the model indicator unchanged (they are in no factor; before, they
+# drifted): k fixed at 1, mu[2] and mu[3] keep their initial values while
+# mu[1] moves, for norm_rw and mvnorm_rw, in metropolis and metropolis_hastings
+test_that("a random walk on a whole padded vector leaves the entries beyond the model indicator unchanged", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "tsmc_whole"), recursive = TRUE), add = TRUE)
+  lines = tsmc_model("models(k, [1, 2], transform = birth_death(k, [mu]))")$lines
+  a = which(lines == "algorithm smc {")
+  for (move in c("metropolis(norm_rw(mu, 0.7))", "metropolis(mvnorm_rw(mu, [[0.5, 0.1, 0.1], [0.1, 0.5, 0.1], [0.1, 0.1, 0.5]]))",
+                 "metropolis_hastings(norm_rw(mu, 0.7))",
+                 # (C1766) Langevin with a dense mass: the active block of the mass
+                 "metropolis_hastings(langevin(mu, [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]], 0.3))",
+                 # (C1767) HMC and NUTS: the trajectory on the active entries alone
+                 "metropolis_hastings(hmc(mu, step = 0.2, steps = 5, mass = [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]]))",
+                 "nuts(mu, step = 0.3)",
+                 # (C1768) pCN, pCN-MALA, hop, the thermostat and sgd
+                 "metropolis_hastings(pcn(mu, mean = [0, 0, 0], cov = [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]], rho = 0.5))",
+                 "metropolis_hastings(pcn_mala(mu, mean = [0, 0, 0], cov = [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]], delta = 0.5))",
+                 "metropolis_hastings(hop(mu, lambda = 1, kappa = 0.5, cov = [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]]))",
+                 "unadjusted(adaptive_langevin(mu, step = 0.05, mass = [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]]))",
+                 "sgd(mu, rate = 0.05)",
+                 # (C1769) hug, the PDMPs and discrete bouncy
+                 "metropolis_hastings(hug(mu, step = 0.2, steps = 5, mass = [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]]))",
+                 "zig_zag(mu, time = 1)", "bps(mu, time = 1, refresh = 1, mass = [[1, 0.5, 0.2], [0.5, 1, 0.3], [0.2, 0.3, 1]])",
+                 "boomerang(mu, time = 1, refresh = 1)", "local_bps(mu, time = 1)", "bouncy(mu, step = 0.3)",
+                 # (C1771) the position-dependent metrics
+                 "metropolis_hastings(hmc(mu, step = 0.2, steps = 5, metric = hierarchical(blocks = [block([mu], features = [1], phi = [0.5])])))",
+                 "nuts(mu, step = 0.3, metric = hierarchical(blocks = [block([mu], features = [1], phi = [0.5])]))",
+                 "metropolis_hastings(langevin(mu, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0.3, metric = hierarchical(blocks = [block([mu], features = [1], phi = [0.5])])))",
+                 "metropolis_hastings(hop(mu, lambda = 1, kappa = 0.5, metric = hessian))",
+                 "metropolis_hastings(hug(mu, step = 0.2, steps = 5, metric = hessian))"))
+  {
+    writeLines(c(lines[1:(a - 1)], "algorithm mcmc {", paste0("  move w = ", move), "  termination = iterations(200)", "}"), f)
+    unlink("tsmc_whole", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "tsmc_whole", seed = 1,
+                                 initial_values = list(list(k = 1, mu = c(0.1, 5, 7)))))
+    o = ilike::load_smc_output("tsmc_whole", ggmcmc = FALSE, ggsmc = FALSE, ilike.output = TRUE, as.mcmc = TRUE)
+    mu = o[o$ParameterName == "mu", ]
+    expect_true(all(mu$Value[mu$Dimension == 2] == 5) && all(mu$Value[mu$Dimension == 3] == 7), label = move)
+    expect_gt(length(unique(mu$Value[mu$Dimension == 1])), 20)
+  }
+})
+
+# (C1767) NUTS on the whole padded vector: the inactive entries' constant
+# momentum made them move in straight lines, so the U-turn criterion never
+# stopped the tree (k = 1: mean depth 8.5, mostly the maximum of 10, against
+# 2.2 with mu of one entry); now the trajectory is on the active entries alone
+test_that("NUTS on a whole padded vector builds trees as for the active entries alone", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "tsmc_nuts_depth"), recursive = TRUE), add = TRUE)
+  lines = tsmc_model("models(k, [1, 2], transform = birth_death(k, [mu]))")$lines
+  a = which(lines == "algorithm smc {")
+  writeLines(c(lines[1:(a - 1)], "algorithm mcmc {", "  move w = nuts(mu, step = 0.3)", "  termination = iterations(300)", "}"), f)
+  unlink("tsmc_nuts_depth", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "tsmc_nuts_depth", seed = 1,
+                               initial_values = list(list(k = 1, mu = c(0.1, 5, 7)))))
+  expect_lt(mean(ilike::load_mcmc_diagnostics("tsmc_nuts_depth")$tree_depth), 4)
+})
+
+# (C1766) Langevin on the whole padded vector, with a dense mass, moves the
+# active entries with the active block of the mass, and its MH ratio uses the
+# density of that step: at k = 1 the chain's mu[1] has the exact conditional
+# posterior N(mean[1], var) (a wrong density would bias it)
+test_that("moves on a whole padded vector, with flat and position-dependent metrics, target the active entries' posterior", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "tsmc_langevin_k1"), recursive = TRUE), add = TRUE)
+  model = tsmc_model("models(k, [1, 2], transform = birth_death(k, [mu]))")
+  lines = model$lines
+  a = which(lines == "algorithm smc {")
+  writeLines(c(lines[1:(a - 1)], "algorithm mcmc {",
+               "  move w = metropolis_hastings(langevin(mu, [[1, 0.9, 0.5], [0.9, 1, 0.6], [0.5, 0.6, 1]], 0.4))",
+               "  termination = iterations(10000)", "}"), f)
+  unlink("tsmc_langevin_k1", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "tsmc_langevin_k1", seed = 1,
+                               initial_values = list(list(k = 1, mu = c(0.1, 5, 7)))))
+  o = ilike::load_smc_output("tsmc_langevin_k1", ggmcmc = FALSE, ggsmc = FALSE, ilike.output = TRUE, as.mcmc = TRUE)
+  mu1 = o$Value[(o$ParameterName == "mu") & (o$Dimension == 1)][-(1:1000)]
+  # (an absolute tolerance on the mean, which is near 0.2: 0.06 is about 4
+  # Monte Carlo standard errors of these chains; the posterior sd is 0.45)
+  expect_lt(abs(mean(mu1) - model$mean[1]), 0.06)
+  expect_equal(var(mu1), model$var, tolerance = 0.1)
+  # (C1767) NUTS, with a dense mass: the trajectory on the active block
+  writeLines(c(lines[1:(a - 1)], "algorithm mcmc {",
+               "  move w = nuts(mu, step = 0.3, mass = [[1, 0.9, 0.5], [0.9, 1, 0.6], [0.5, 0.6, 1]])",
+               "  termination = iterations(5000)", "}"), f)
+  unlink("tsmc_langevin_k1", recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "tsmc_langevin_k1", seed = 1,
+                               initial_values = list(list(k = 1, mu = c(0.1, 5, 7)))))
+  o = ilike::load_smc_output("tsmc_langevin_k1", ggmcmc = FALSE, ggsmc = FALSE, ilike.output = TRUE, as.mcmc = TRUE)
+  mu = o[o$ParameterName == "mu", ]
+  expect_true(all(mu$Value[mu$Dimension == 2] == 5) && all(mu$Value[mu$Dimension == 3] == 7))
+  mu1 = mu$Value[mu$Dimension == 1][-(1:500)]
+  # (seed 1 gives 0.24 against 0.21; over 20,000 iterations, seeds 1-3 gave
+  # 0.220, 0.205, 0.209, and unpadded NUTS 0.218, 0.214, 0.211)
+  expect_lt(abs(mean(mu1) - model$mean[1]), 0.06)
+  expect_equal(var(mu1), model$var, tolerance = 0.1)  # (C1768) pCN, pCN-MALA and hop, each with a dense covariance: their
+  # densities over the active block
+  dense = "[[1, 0.9, 0.5], [0.9, 1, 0.6], [0.5, 0.6, 1]]"
+  for (move in c(paste0("metropolis_hastings(pcn(mu, mean = [0, 0, 0], cov = ", dense, ", rho = 0.6))"),
+                 paste0("metropolis_hastings(pcn_mala(mu, mean = [0, 0, 0], cov = ", dense, ", delta = 0.5))"),
+                 paste0("metropolis_hastings(hop(mu, lambda = 1, kappa = 0.5, cov = ", dense, "))"),
+                 # (C1769) hug, zig-zag and BPS: on the active block (hug with
+                 # hop, as in the paper: hug moves along a contour of the
+                 # target, so on one active entry it alone stays where it is)
+                 paste0("metropolis_hastings(hug(mu, step = 0.3, steps = 5, mass = ", dense, "))\n",
+                        "  move h = metropolis_hastings(hop(mu, lambda = 1, kappa = 0.5, cov = ", dense, "))"),
+                 paste0("zig_zag(mu, time = 1, mass = ", dense, ", rotation = cholesky)"),
+                 paste0("bps(mu, time = 1, refresh = 1, mass = ", dense, ")"),
+                 # (C1771) the position-dependent metrics
+                 "nuts(mu, step = 0.3, metric = hierarchical(blocks = [block([mu], features = [1], phi = [0.5])]))",
+                 "metropolis_hastings(langevin(mu, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0.5, metric = hierarchical(blocks = [block([mu], features = [1], phi = [0.5])])))",
+                 paste0("metropolis_hastings(hug(mu, step = 0.3, steps = 5, metric = hessian))\n",
+                        "  move h = metropolis_hastings(hop(mu, lambda = 1, kappa = 0.5, metric = hessian))")))
+  {
+    writeLines(c(lines[1:(a - 1)], "algorithm mcmc {", paste0("  move w = ", move), "  termination = iterations(10000)", "}"), f)
+    unlink("tsmc_langevin_k1", recursive = TRUE)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "tsmc_langevin_k1", seed = 1,
+                                 initial_values = list(list(k = 1, mu = c(0.1, 5, 7)))))
+    o = ilike::load_smc_output("tsmc_langevin_k1", ggmcmc = FALSE, ggsmc = FALSE, ilike.output = TRUE, as.mcmc = TRUE)
+    mu = o[o$ParameterName == "mu", ]
+    expect_true(all(mu$Value[mu$Dimension == 2] == 5) && all(mu$Value[mu$Dimension == 3] == 7), label = move)
+    mu1 = mu$Value[mu$Dimension == 1][-(1:1000)]
+    expect_lt(abs(mean(mu1) - model$mean[1]), 0.06, label = move)
+    expect_equal(var(mu1), model$var, tolerance = 0.1, label = move)
+  }
+})
+
+# (C1768, C1771) the masks of proximal Langevin (prox = prior: a Laplace
+# prior has a prox map) and of Langevin with metric = expanded_mean (a
+# positive variable: gamma priors, exponential data), on padded variables:
+# k fixed at 1, the inactive entries keep their values, and the active one
+# has its exact posterior (the gamma's conjugate moments; the Laplace prior's
+# by quadrature)
+padded_model = function(prior, likelihood, Y)
+{
+  mat = function(M) paste0("[", paste(apply(M, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+  c(paste0("data { y = ", mat(Y), " }"), "model {", "  k ~ categorical([0.5, 0.3, 0.2])",
+    paste0("  for (j in 1:k) ", prior), paste0("  for (j in 1:k) for (i in 1:", nrow(Y), ") ", likelihood), "}")
+}
+padded_y = matrix(c(0.4, 1.1, 0.7, 2.0, 0.3, 0.9, 1.6, 0.5, 1.2, 0.8, 0.2, 1.4), 4, 3)
+padded_run = function(lines, move, iterations, start, name)
+{
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  writeLines(c(lines, "algorithm mcmc {", paste0("  move w = ", move), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  unlink(name, recursive = TRUE)
+  suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = name, seed = 1, initial_values = list(start)))
+  o = ilike::load_smc_output(name, ggmcmc = FALSE, ggsmc = FALSE, ilike.output = TRUE, as.mcmc = TRUE)
+  o[o$ParameterName == names(start)[2], ]
+}
+padded_gamma = padded_model("th[j] ~ gamma(2, 1)", "y[i, j] ~ exp(th[j])", padded_y)
+padded_laplace = padded_model("b[j] ~ laplace(0, 0.5)", "y[i, j] ~ norm(b[j], 1)", padded_y)
+padded_expanded = "metropolis_hastings(langevin(th, 1, 0.2, metric = expanded_mean))"
+padded_prox = "metropolis_hastings(langevin(b, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0.6, prox = prior))"
+
+test_that("expanded_mean and proximal Langevin on a padded variable leave the inactive entries unchanged", {
+  th = padded_run(padded_gamma, padded_expanded, 200, list(k = 1, th = c(1, 5, 7)), "padded_expanded")
+  expect_true(all(th$Value[th$Dimension == 2] == 5) && all(th$Value[th$Dimension == 3] == 7))
+  expect_gt(length(unique(th$Value[th$Dimension == 1])), 20)
+  b = padded_run(padded_laplace, padded_prox, 200, list(k = 1, b = c(0.1, 5, 7)), "padded_prox")
+  expect_true(all(b$Value[b$Dimension == 2] == 5) && all(b$Value[b$Dimension == 3] == 7))
+  expect_gt(length(unique(b$Value[b$Dimension == 1])), 20)
+})
+
+test_that("expanded_mean and proximal Langevin on a padded variable target the active entry's posterior", {
+  skip_on_cran()
+  # th[1] | k = 1 ~ gamma(2 + 4, 1 + sum(y[, 1]))
+  shape = 2 + 4; rate = 1 + sum(padded_y[, 1])
+  th = padded_run(padded_gamma, padded_expanded, 20000, list(k = 1, th = c(1, 5, 7)), "padded_expanded")
+  th1 = th$Value[th$Dimension == 1][-(1:1000)]
+  expect_lt(abs(mean(th1) - shape/rate), 0.1*sqrt(shape)/rate)
+  expect_equal(var(th1), shape/rate^2, tolerance = 0.1)
+  # b[1] | k = 1: prior laplace(0, 0.5), y[, 1] ~ norm(b[1], 1); moments by quadrature
+  t = seq(-6, 6, length.out = 200001)
+  w = exp(-abs(t)/0.5 + sapply(t, function(s) sum(dnorm(padded_y[, 1], s, 1, log = TRUE))))
+  w = w/sum(w)
+  m = sum(w*t); sd = sqrt(sum(w*(t - m)^2))
+  b = padded_run(padded_laplace, padded_prox, 20000, list(k = 1, b = c(0.1, 5, 7)), "padded_prox")
+  b1 = b$Value[b$Dimension == 1][-(1:1000)]
+  expect_lt(abs(mean(b1) - m)/sd, 0.1)
+  expect_lt(abs(sd(b1)/sd - 1), 0.1)
+})
+
 # (C469, U7 item 7) the paper's mixtures: the galaxy data with the split of
 # Richardson & Green as the user's map, its routes (the merge's pair)
 # declared (inst/extdata/tsmc_galaxy.ilike, also the book's example). The

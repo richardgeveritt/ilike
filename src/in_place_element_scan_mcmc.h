@@ -61,10 +61,25 @@ struct CoupledElementDraws
     double second = 0.0;
     double value = 0.0;
     std::vector<double> uniforms;
+    // (UM-27.3) X's uniform of a draw over states (for common random
+    // numbers); the element, and X's value of it after its update (for
+    // maximal_then_common)
+    double uniform = 0.0;
+    size_t row = 0;
+    size_t column = 0;
+    double after = 0.0;
   };
+  // (UM-27.3) how Y follows: maximal couplings (the default), common random
+  // numbers (Y's draw F_Y^-1(F_X(X's draw))), or maximal until the first
+  // element whose two values differ, then common for the rest of the scan
+  enum Mode : unsigned char { maximal, common, maximal_then_common };
+  Mode mode = maximal;
+  bool switched = false;
   bool following = false;
   std::vector<Record> records;
   size_t position = 0;
+  // whether Y follows this element by common random numbers
+  bool common_now() const { return this->following && ((this->mode == common) || this->switched); }
   // X: a new record; Y: X's record for the same element
   Record& next()
   {
@@ -126,7 +141,7 @@ public:
   // (unbiased MCMC, unbiased-mcmc.md UM-8.5) X's scan recording its draws,
   // then Y's following them (maximal couplings of each element's draws)
   bool can_couple(std::string &why) const;
-  bool can_meet() const { return true; }
+  bool can_meet() const;
   void coupled_move_in_place(RandomNumberGenerator &rng,
                              Particle &x,
                              Particle &y,

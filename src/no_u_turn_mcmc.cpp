@@ -74,6 +74,10 @@ NoUTurnMCMC::State NoUTurnMCMC::leaf(const Particle &particle, const Parameters 
                                      const HierarchicalMetric *metric, double &joint) const
 {
   const HMCProposalKernel* kernel = this->hamiltonian();
+  // (C1767) the entries beyond a model indicator: velocity 0 there, so they
+  // never move and add nothing to the U-turn criterion
+  const arma::uvec inactive_entries = (metric != NULL) ? arma::uvec() : kernel->trajectory_inactive(particle);
+  const arma::uvec* inactive = (inactive_entries.n_elem > 0) ? &inactive_entries : NULL;
   State next;
   next.r = from.r;
   next.x = from.x;
@@ -83,7 +87,7 @@ NoUTurnMCMC::State NoUTurnMCMC::leaf(const Particle &particle, const Parameters 
   else
   {
     next.r = from.r + (0.5*step)*from.gradient;
-    next.x = from.x + step*kernel->velocity(next.r);
+    next.x = from.x + step*kernel->velocity(next.r, inactive);
   }
   // the log density and its gradient in one pass over the terms (C222)
   next.log_density = kernel->log_density_and_gradient_at(particle, base, next.x, this->index.get(),
@@ -100,8 +104,8 @@ NoUTurnMCMC::State NoUTurnMCMC::leaf(const Particle &particle, const Parameters 
   else
   {
     next.r = next.r + (0.5*step)*next.gradient;
-    next.v = kernel->velocity(next.r);
-    joint = next.log_density - kernel->kinetic(next.r);
+    next.v = kernel->velocity(next.r, inactive);
+    joint = next.log_density - kernel->kinetic(next.r, inactive);
   }
   if (!finite || !next.r.is_finite() || std::isnan(joint))
     joint = -arma::datum::inf;
@@ -112,11 +116,13 @@ void NoUTurnMCMC::start_state(RandomNumberGenerator &rng, const Particle &partic
                               const HierarchicalMetric *metric, double &joint0) const
 {
   const HMCProposalKernel* kernel = this->hamiltonian();
-  start.r = (metric != NULL) ? metric->draw_momentum(rng, start.x) : kernel->draw_momentum(rng, start.x.n_elem);
+  const arma::uvec inactive_entries = (metric != NULL) ? arma::uvec() : kernel->trajectory_inactive(particle); // (C1767)
+  const arma::uvec* inactive = (inactive_entries.n_elem > 0) ? &inactive_entries : NULL;
+  start.r = (metric != NULL) ? metric->draw_momentum(rng, start.x) : kernel->draw_momentum(rng, start.x.n_elem, inactive);
   start.log_density = particle.get_cached_likelihoods(this->index.get()) + kernel->log_jacobian(base);
   start.gradient = kernel->gradient_at(particle, base, start.x);
-  start.v = (metric != NULL) ? metric->velocity(start.x, start.r) : kernel->velocity(start.r);
-  joint0 = start.log_density - ((metric != NULL) ? metric->kinetic(start.x, start.r) : kernel->kinetic(start.r));
+  start.v = (metric != NULL) ? metric->velocity(start.x, start.r) : kernel->velocity(start.r, inactive);
+  joint0 = start.log_density - ((metric != NULL) ? metric->kinetic(start.x, start.r) : kernel->kinetic(start.r, inactive));
 }
 
 NoUTurnMCMC::Tree NoUTurnMCMC::build_tree(RandomNumberGenerator &rng,
@@ -275,7 +281,10 @@ Particle NoUTurnMCMC::stan_transition(RandomNumberGenerator &rng,
   // (C510) the hierarchical metric, laid out for this point's block
   HierarchicalMetric layout;
   if (kernel->get_hierarchical())
+  {
     layout = kernel->hierarchical_layout(base);
+    layout.set_inactive(start.x.n_elem, kernel->trajectory_inactive(particle)); // (C1771)
+  }
   const HierarchicalMetric *metric = kernel->get_hierarchical() ? &layout : NULL;
   double joint0;
   this->start_state(rng, particle, base, start, metric, joint0);
@@ -355,7 +364,10 @@ Particle NoUTurnMCMC::transition(RandomNumberGenerator &rng,
     eps = tuning[0];
   HierarchicalMetric layout;
   if (kernel->get_hierarchical())
+  {
     layout = kernel->hierarchical_layout(base);
+    layout.set_inactive(start.x.n_elem, kernel->trajectory_inactive(particle)); // (C1771)
+  }
   const HierarchicalMetric *metric = kernel->get_hierarchical() ? &layout : NULL;
   double joint0;
   this->start_state(rng, particle, base, start, metric, joint0);

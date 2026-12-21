@@ -74,6 +74,17 @@ void GaussianDensityEstimatorOutput::fit(const std::vector<Parameters> &points,
   this->covariance_estimator->fit(matrix_points, exp(normalised_log_weights));
 }
 
+// (dev/efficiency.md, parallel sbi factors) the fitted mean and covariance
+// are this output's own; only the settings are read from the estimator
+bool GaussianDensityEstimatorOutput::repoint_estimator(DensityEstimator* estimator_in)
+{
+  GaussianDensityEstimator* estimator = dynamic_cast<GaussianDensityEstimator*>(estimator_in);
+  if (estimator == NULL)
+    return false;
+  this->estimator = estimator;
+  return true;
+}
+
 double GaussianDensityEstimatorOutput::evaluate(const Data &point) const
 {
   size_t d = this->mean_estimator->estimated.n_rows;

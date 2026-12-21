@@ -76,6 +76,15 @@ public:
   // MH has sim prop and eval prop, t**ake in params. Use current value in acceptance, Set current value if accepted.
   // Proposal needs to call simulate in all llhdoutputs
   
+  // (PS-7) any of its kernels
+  bool reads_sequence() const
+  {
+    for (const auto &kernel : this->all_kernels)
+      if (kernel->reads_sequence())
+        return true;
+    return false;
+  }
+
 protected:
   
   void make_copy(const CompositeIndependentProposalKernel &another);

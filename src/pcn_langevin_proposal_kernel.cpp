@@ -147,11 +147,22 @@ arma::colvec PCNLangevinProposalKernel::proposal_mean(const Particle &particle) 
                std::to_string(this->mean.n_elem) + ".");
   GradientEstimatorOutput* gradient_estimator_output = particle.get_gradient_estimator_output(this);
   arma::colvec gradient = arma::vectorise(gradient_estimator_output->get_gradient_of_log(this->variable, this->index.get(), particle));
+  const arma::uvec inactive = this->inactive_entries(particle, this->variable, gradient.n_elem); // (C1768)
+  if (inactive.n_elem > 0)
+    gradient.elem(inactive).zeros();
   // DPhi = -(grad log pi - grad log N(u; m, C)) = -grad log pi - C^-1 (u - m)
   arma::colvec dphi = -gradient - this->inverse_covariance*(u - this->mean);
   double a_p, b_p, c_p;
   this->coefficients(particle, a_p, b_p, c_p);
   return this->mean + a_p*(u - this->mean) - b_p*(this->covariance*dphi);
+}
+
+bool PCNLangevinProposalKernel::set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  if ((typeid(*this) != typeid(PCNLangevinProposalKernel)) || (variable != this->variable))
+    return false;
+  this->enable_active_indicator(variable, indicator, dimension);
+  return true;
 }
 
 double PCNLangevinProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
@@ -162,6 +173,10 @@ double PCNLangevinProposalKernel::specific_evaluate_kernel(const Particle &propo
   this->coefficients(old_particle, a_p, b_p, c_p);
   arma::colvec proposed = proposed_particle.get_transformed_parameters(this).get_colvec(this->variable);
   arma::colvec mean_q = this->proposal_mean(old_particle);
+  // (C1768) the active block's density
+  const arma::uvec inactive = this->inactive_entries(old_particle, this->variable, proposed.n_elem);
+  if (inactive.n_elem > 0)
+    return active_gaussian_log_density(proposed, mean_q, (c_p*c_p)*this->covariance, inactive);
   if (c_p == this->c)
     return dmvnorm_using_precomp(proposed, mean_q, this->inverse_step_covariance, this->log_det_step_covariance);
   // (C460) the step covariance c^2 C at the particle's own c
@@ -177,8 +192,9 @@ Parameters PCNLangevinProposalKernel::simulate(RandomNumberGenerator &rng,
   double a_p, b_p, c_p;
   this->coefficients(particle, a_p, b_p, c_p);
   Parameters output;
-  output.set_stacked(this->variable, rmvnorm_using_lower_chol(rng, this->proposal_mean(particle), this->lower_chol, c_p),
-                     particle.get_transformed_parameters(this));
+  arma::colvec step = rmvnorm_using_lower_chol(rng, this->proposal_mean(particle), this->lower_chol, c_p);
+  this->keep_inactive(particle, this->variable, step, particle.get_transformed_parameters(this).get_colvec(this->variable)); // (C1768)
+  output.set_stacked(this->variable, step, particle.get_transformed_parameters(this));
   return output;
 }
 
@@ -189,8 +205,25 @@ void PCNLangevinProposalKernel::simulate_into(RandomNumberGenerator &rng,
   this->refresh_reference();
   double a_p, b_p, c_p;
   this->coefficients(particle, a_p, b_p, c_p);
-  target.write(this->variable, rmvnorm_using_lower_chol(rng, this->proposal_mean(particle), this->lower_chol, c_p),
-               particle.get_transformed_parameters(this));
+  arma::colvec step = rmvnorm_using_lower_chol(rng, this->proposal_mean(particle), this->lower_chol, c_p);
+  this->keep_inactive(particle, this->variable, step, particle.get_transformed_parameters(this).get_colvec(this->variable)); // (C1768)
+  target.write(this->variable, step, particle.get_transformed_parameters(this));
+}
+
+
+// (UM-29) the step's Gaussian at a point (the plain kernel)
+bool PCNLangevinProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                                 arma::colvec &mean_out, arma::mat &covariance_out) const
+{
+  if ((this->reference_basis != NULL) || (this->get_transform() != NULL))
+    return false;
+  this->refresh_reference();
+  double a_p, b_p, c_p;
+  this->coefficients(from, a_p, b_p, c_p);
+  variables = {this->variable};
+  mean_out = this->proposal_mean(from);
+  covariance_out = (c_p*c_p)*this->covariance;
+  return true;
 }
 
 }

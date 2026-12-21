@@ -57,14 +57,36 @@ arma::mat ThermostatProposalKernel::inverse_mass(arma::uword n) const
   return C;
 }
 
-arma::colvec ThermostatProposalKernel::draw_momentum(RandomNumberGenerator &rng, arma::uword n) const
+arma::colvec ThermostatProposalKernel::draw_momentum(RandomNumberGenerator &rng, arma::uword n, const arma::uvec* inactive) const
 {
   const GaussianProposalInfo &info = this->proposal_info.begin()->second;
   arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
   if (info.get_covariance().n_rows == 1)
-    return z/std::sqrt(info.get_covariance()(0, 0));
+  {
+    arma::colvec r = z/std::sqrt(info.get_covariance()(0, 0));
+    if (inactive != NULL)
+      r.elem(*inactive).zeros(); // (C1768)
+    return r;
+  }
   // C = L L': L^-T z ~ N(0, C^-1)
-  return arma::solve(arma::trimatu(info.get_chol_lower().t()), z);
+  if (inactive == NULL)
+    return arma::solve(arma::trimatu(info.get_chol_lower().t()), z);
+  // (C1768) N(0, C_aa^-1) on the active entries, from their normals
+  const arma::uvec active = active_complement(n, *inactive);
+  arma::colvec r(n, arma::fill::zeros);
+  if (active.n_elem == 0)
+    return r;
+  const arma::mat lower = arma::chol(arma::mat(info.get_covariance().submat(active, active)), "lower");
+  r.elem(active) = arma::solve(arma::trimatu(lower.t()), arma::colvec(z.elem(active)));
+  return r;
+}
+
+bool ThermostatProposalKernel::set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  if ((typeid(*this) != typeid(ThermostatProposalKernel)) || (variable != this->variable))
+    return false;
+  this->enable_active_indicator(variable, indicator, dimension);
+  return true;
 }
 
 Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
@@ -74,16 +96,26 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
   const Parameters &current = particle.get_transformed_parameters(this);
   arma::colvec q = current.get_colvec(this->variable);
   const arma::uword n = q.n_elem;
-  const arma::mat C = this->inverse_mass(n);
+  arma::mat C = this->inverse_mass(n);
   const double h = this->step;
-  const double d = double(n);
+  double d = double(n);
+  // (C1768) the entries beyond a model indicator: C's rows and columns 0
+  // there (no velocity), momentum, force and noise 0, d the active count
+  const arma::uvec inactive_entries = this->inactive_entries(particle, this->variable, n);
+  const arma::uvec* inactive = (inactive_entries.n_elem > 0) ? &inactive_entries : NULL;
+  if (inactive != NULL)
+  {
+    C.rows(inactive_entries).zeros();
+    C.cols(inactive_entries).zeros();
+    d = double(n - inactive_entries.n_elem);
+  }
 
   // (p, xi) kept from the last iteration; else p ~ N(0, M), xi at the value
   // it settles at with an exact gradient, sigma^2/2
   arma::colvec p, xi_kept;
   bool fresh = !find_move_state(particle, this->key + "_p", n, p);
   if (fresh)
-    p = this->draw_momentum(rng, n);
+    p = this->draw_momentum(rng, n, inactive);
   double xi = find_move_state(particle, this->key + "_xi", 1, xi_kept) ? xi_kept(0) : 0.5*this->sigma*this->sigma;
   if (this->fixed_friction)
     xi = this->friction; // (C588) SGHMC
@@ -114,7 +146,7 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
       else
         g = this->gradient_for(rng, particle, this->variable);
       if (this->gradient_noise > 0.0)
-        g = g + (std::sqrt(2.0)*this->gradient_noise)*this->draw_momentum(rng, n);
+        g = g + (std::sqrt(2.0)*this->gradient_noise)*this->draw_momentum(rng, n, inactive);
       return g;
     };
     // (Z6) a zeroth-order gradient from b >= 2 random directions: the
@@ -140,7 +172,7 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
       F = 0.5*(Fa + Fb);
       variance = 0.25*arma::square(Fa - Fb);
     }
-    const double b_draw = 0.5*h*arma::mean(C.diag() % variance);
+    const double b_draw = 0.5*h*arma::accu(C.diag() % variance)/d; // ((C1768) over the active entries: their mean)
     // the running mean (sum and count kept in the move state)
     if (!find_move_state(particle, this->key + "_b", 2, noise_state))
       noise_state = arma::zeros(2);
@@ -155,10 +187,15 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
     if (F.n_elem != n)
       Rcpp::stop("ilike::" + this->name + ": the gradient does not match the size of " + this->variable + ".");
     if (this->gradient_noise > 0.0)
-      F = F + this->gradient_noise*this->draw_momentum(rng, n);
+      F = F + this->gradient_noise*this->draw_momentum(rng, n, inactive);
   }
   if (!F.is_finite())
     Rcpp::stop("ilike::" + this->name + ": the gradient of the target is not finite (try a smaller step).");
+  if (inactive != NULL)
+  {
+    F.elem(inactive_entries).zeros(); // (C1768)
+    p.elem(inactive_entries).zeros();
+  }
   const arma::colvec F_start = F; // (C534: recorded with zero_variance = true)
   auto kinetic2 = [&]() -> double { return arma::dot(p, C*p); }; // p' M^-1 p
 
@@ -170,14 +207,14 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
       xi = xi + (0.5*h/this->mu)*(kinetic2() - d);       // D
     const double decay = std::exp(-xi*h);
     const double spread = (std::fabs(xi*h) > 1e-12) ? std::sqrt((1.0 - std::exp(-2.0*xi*h))/(2.0*xi)) : std::sqrt(h);
-    p = decay*p + (sigma_now*spread)*this->draw_momentum(rng, n);   // O
+    p = decay*p + (sigma_now*spread)*this->draw_momentum(rng, n, inactive);   // O
     if (!this->fixed_friction)
       xi = xi + (0.5*h/this->mu)*(kinetic2() - d);       // D
     q = q + (0.5*h)*(C*p);                               // A
   }
   else
   {
-    p = p + h*F - (h*xi)*p + (std::sqrt(h)*sigma_now)*this->draw_momentum(rng, n);
+    p = p + h*F - (h*xi)*p + (std::sqrt(h)*sigma_now)*this->draw_momentum(rng, n, inactive);
     q = q + h*(C*p);
     if (!this->fixed_friction)
       xi = xi + (h/this->mu)*(kinetic2() - d);
@@ -217,7 +254,16 @@ void ThermostatProposalKernel::fill_diagnostics(const Particle &moved, double* r
   if (std::find(names.begin(), names.end(), this->key + "_p") != names.end())
   {
     const arma::colvec p = arma::vectorise((*moved.move_state)[this->key + "_p"]);
-    row[1] = arma::dot(p, this->inverse_mass(p.n_elem)*p)/double(p.n_elem);
+    // ((C1768) over the active entries: p is 0 at the others)
+    const double active_count = double(p.n_elem - this->inactive_entries(moved, this->variable, p.n_elem).n_elem);
+    arma::mat C = this->inverse_mass(p.n_elem);
+    const arma::uvec inactive = this->inactive_entries(moved, this->variable, p.n_elem);
+    if (inactive.n_elem > 0)
+    {
+      C.rows(inactive).zeros();
+      C.cols(inactive).zeros();
+    }
+    row[1] = (active_count > 0.0) ? arma::dot(p, C*p)/active_count : arma::datum::nan;
   }
   if (this->estimate_noise)
   {

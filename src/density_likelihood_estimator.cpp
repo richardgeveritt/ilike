@@ -9,6 +9,10 @@
 #include "independent_proposal_kernel.h"
 #include "scoring_rule_density_estimator.h"
 #include "forecast_simulator.h"
+#include "custom_independent_proposal_kernel.h"
+#include "data_simulator.h"
+#include "pro_factors.h"
+#include <typeinfo>
 #include "block_poisson.h"
 #include "density_estimator_output.h"
 #include "utils.h"
@@ -101,6 +105,27 @@ LikelihoodEstimator* DensityLikelihoodEstimator::duplicate() const
   return( new DensityLikelihoodEstimator(*this));
 }
 
+// (dev/efficiency.md, parallel sbi factors) simulators known to keep no state
+// between simulations, and to draw only from the generator they are given
+static bool simulates_without_state(const IndependentProposalKernel* simulator)
+{
+  if (simulator == NULL)
+    return false;
+  const std::type_info &kind = typeid(*simulator);
+  if ((kind == typeid(CustomIndependentProposalKernel)) || (kind == typeid(ForecastSimulator)) ||
+      (kind == typeid(DataSimulator)))
+    return true;
+  if (kind == typeid(CopiesSimulator))
+    return simulates_without_state(static_cast<const CopiesSimulator*>(simulator)->get_inner());
+  return false;
+}
+
+bool DensityLikelihoodEstimator::supports_parallel_copies() const
+{
+  return simulates_without_state(this->proposal.get()) &&
+    ((this->subsample_proposal == NULL) || simulates_without_state(this->subsample_proposal.get()));
+}
+
 void DensityLikelihoodEstimator::make_copy(const DensityLikelihoodEstimator &another)
 {
   if (another.density_estimator!=NULL)
@@ -150,6 +175,20 @@ void DensityLikelihoodEstimator::make_copy(const DensityLikelihoodEstimator &ano
   this->block_poisson_pilots = another.block_poisson_pilots;
   this->block_poisson_mean = another.block_poisson_mean;
   this->block_poisson_correlated = another.block_poisson_correlated;
+  // (dev/efficiency.md, parallel sbi factors) the layout of the outputs'
+  // records, found by setup or by the first outputs, so that a copy's outputs
+  // make records of the same size as the original's (the values waiting to
+  // be written stay with the original)
+  this->gradient_record_variables = another.gradient_record_variables;
+  this->gradient_record_sizes = another.gradient_record_sizes;
+  this->gradient_record_size = another.gradient_record_size;
+  this->point_columns = another.point_columns;
+  this->term_columns = another.term_columns;
+  this->writing_final_generation = another.writing_final_generation;
+  this->simulation_rows = another.simulation_rows;
+  this->simulation_columns = another.simulation_columns;
+  this->noise_columns = another.noise_columns;
+  this->simulation_variable_sizes = another.simulation_variable_sizes;
 }
 
 // double DensityLikelihoodEstimator::estimate_log_likelihood(const List &inputs,

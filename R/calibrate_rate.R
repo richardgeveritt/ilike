@@ -412,14 +412,15 @@ rate_prior_numbers = function(recipe)
 
 # draws from the prior, by importance sampling with the prior as proposal: a
 # list of points (named lists)
-rate_prior_draws = function(recipe, n, seed, model_parameter_list)
+rate_prior_draws = function(recipe, n, seed, model_parameter_list, fixed_parameter_list = list())
 {
   recipe$algorithms = list() # (the prior's draws, whatever the recipe's sections)
   folder = tempfile("ilike_rate_")
   on.exit(unlink(folder, recursive = TRUE), add = TRUE)
   suppressMessages(utils::capture.output(
     IS(recipe, results_path = dirname(folder), results_name = basename(folder), number_of_importance_points = n,
-       model_parameter_list = model_parameter_list, seed = seed, progress = FALSE)))
+       model_parameter_list = model_parameter_list, seed = seed, progress = FALSE,
+       fixed_parameter_list = fixed_parameter_list)))
   output = load_smc_output(folder)
   output = output[output$Iteration == max(output$Iteration), ]
   lapply(split(output, output$Particle), function(particle) {

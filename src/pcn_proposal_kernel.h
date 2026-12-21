@@ -30,6 +30,14 @@ class PCNProposalKernel : public ProposalKernel
 {
 public:
 
+  // (C1768) on a whole variable in loops to a model indicator: the step drawn
+  // in full, the entries beyond the indicator then put back, and the density
+  // that of the active block, N(m_a + rho (u_a - m_a), (1 - rho^2) cov_aa):
+  // pCN on the active entries alone (by exact class; not on a subspace or
+  // with a Laplace approximation)
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
+
+
   PCNProposalKernel();
   virtual ~PCNProposalKernel();
   PCNProposalKernel(const std::string &variable_in, const arma::colvec &mean_in,
@@ -106,6 +114,17 @@ protected:
   double rho_at(const Particle &particle) const;
 public:
   bool is_on_subspace() const { return this->on_subspace != NULL; }
+  // (unbiased-mcmc.md UM-29) the proposal N(m + rho (u - m), (1 - rho^2) cov)
+  // at a point, for the couplings of unbiased MCMC (reflection; maximal from
+  // the density): the plain kernel only (not about a Laplace approximation
+  // or on a subspace, whose draws are made otherwise)
+  bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                        arma::colvec &mean_out, arma::mat &covariance_out) const;
+  CouplingKind natural_coupling() const
+  {
+    return ((typeid(*this) == typeid(PCNProposalKernel)) && (this->laplace == NULL) && (this->on_subspace == NULL))
+           ? CouplingKind::reflection : CouplingKind::none;
+  }
   const std::string &get_moved_variable() const { return this->variable; }
 protected:
   std::shared_ptr<SubspaceBasis> on_subspace;   // (AS8) the inactive block of this subspace

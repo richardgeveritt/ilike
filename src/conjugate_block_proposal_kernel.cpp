@@ -1,4 +1,6 @@
 #include "conjugate_block_proposal_kernel.h"
+#include "coupled_draws.h" // (UM-30) coupled_block_draw
+#include <boost/math/special_functions/gamma.hpp>
 #include "conjugate_fit.h"
 
 namespace ilike
@@ -61,6 +63,26 @@ Parameters DirichletBlockProposalKernel::trajectory(RandomNumberGenerator &rng,
   for (arma::uword k = 0; k < K; ++k)
     x[k] = rgamma(rng, alpha[k], 1.0);
   x = x/arma::accu(x);
+  // (UM-30) in a coupled pair (common random numbers): Y's draw from the
+  // maximal coupling once its conditional agrees with X's up to rounding
+  if (coupled_proposal_choice() != NULL)
+  {
+    auto log_q = [](const arma::colvec &v, const arma::colvec &a) {
+      if (arma::any(v <= 0.0))
+        return -arma::datum::inf;
+      double value = boost::math::lgamma(arma::accu(a)) + arma::accu((a - 1.0) % arma::log(v));
+      for (arma::uword k = 0; k < a.n_elem; ++k)
+        value -= boost::math::lgamma(a[k]);
+      return value;
+    };
+    auto draw = [&](RandomNumberGenerator &generator) {
+      arma::colvec w(K);
+      for (arma::uword k = 0; k < K; ++k)
+        w[k] = rgamma(generator, alpha[k], 1.0);
+      return arma::colvec(w/arma::accu(w));
+    };
+    coupled_block_draw("dirichlet block", alpha, x, log_q, draw);
+  }
   // log q(p) - log q(p*), q = Dirichlet(alpha)
   log_ratio = arma::accu(c % (arma::log(p) - arma::log(x)));
   Parameters output;
@@ -134,6 +156,30 @@ Parameters NormalInverseGammaBlockProposalKernel::trajectory(RandomNumberGenerat
   double v = 1.0/rgamma(rng, shape, scale);
   double m = -gamma/(2.0*delta);
   double mu = rnorm(rng, m, std::sqrt(-v/(2.0*delta)));
+  // (UM-30) in a coupled pair (common random numbers): Y's draw from the
+  // maximal coupling once its conditional agrees with X's up to rounding.
+  // The law (shape, scale, m, delta): v inverse gamma, mu given v normal
+  if (coupled_proposal_choice() != NULL)
+  {
+    arma::colvec law = {shape, scale, m, delta};
+    arma::colvec value = {mu, v};
+    auto log_q = [](const arma::colvec &w, const arma::colvec &l) {
+      const double a = l[0], b = l[1], centre = l[2], d = l[3], mean_value = w[0], variance = w[1];
+      if (!(variance > 0.0))
+        return -arma::datum::inf;
+      return a*std::log(b) - boost::math::lgamma(a) - (a + 1.0)*std::log(variance) - b/variance +
+             dnorm(mean_value, centre, std::sqrt(-variance/(2.0*d)));
+    };
+    auto draw = [&](RandomNumberGenerator &generator) {
+      const double w_v = 1.0/rgamma(generator, shape, scale);
+      return arma::colvec({rnorm(generator, m, std::sqrt(-w_v/(2.0*delta))), w_v});
+    };
+    if (coupled_block_draw("normal-inverse-gamma block", law, value, log_q, draw))
+    {
+      mu = value[0];
+      v = value[1];
+    }
+  }
   // log q(mu0, v0) - log q(mu, v), q proportional to the fitted density
   auto log_q = [&](double a, double b) {
     if (!(b > 0.0))

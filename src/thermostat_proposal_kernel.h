@@ -40,6 +40,14 @@ namespace ilike
 class ThermostatProposalKernel : public LangevinProposalKernel
 {
 public:
+
+  // (C1768) on a whole variable in loops to a model indicator: the dynamics on
+  // the active entries alone, with the active block of the inverse mass (the
+  // momentum, the force and the noise 0 at the entries beyond the indicator,
+  // which never move, and d their number in the friction's equation; by exact
+  // class)
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
+
   enum class Integrator { badodab, pad };
   ThermostatProposalKernel(const std::string &variable_in, const arma::mat &mass_in, double step_in,
                            double sigma_in, double mu_in, Integrator integrator_in, double gradient_noise_in,
@@ -82,7 +90,7 @@ protected:
   std::string key;             // its (p, xi) in a particle's move state
 
   arma::mat inverse_mass(arma::uword n) const;  // C, n x n
-  arma::colvec draw_momentum(RandomNumberGenerator &rng, arma::uword n) const; // N(0, C^-1)
+  arma::colvec draw_momentum(RandomNumberGenerator &rng, arma::uword n, const arma::uvec* inactive = NULL) const; // N(0, C^-1)
 };
 
 }

@@ -7,6 +7,7 @@
 #include "single_point_move_output.h"
 #include "utils.h"
 #include "nan_weights.h"
+#include <sstream>
 
 namespace ilike
 {
@@ -514,8 +515,44 @@ arma::rowvec Ensemble::get_output_lengths() const
   return output_lengths;
 }
 
+// (C1761) The ensemble Kalman update uses the mean and covariance of all the
+// members' predicted measurements, so one member whose measurement is NaN or
+// infinite (a measurement function or simulator undefined there, e.g. the
+// square root of a negative value) makes every member's shift and weight NaN.
+// A member cannot be given weight zero alone, as a particle can (owner: stop
+// with an error). Before, IENKI returned NaN silently, or, with an adaptive
+// sequence, looped for ever.
+static void stop_if_measurements_not_finite(const std::vector<arma::mat> &measurements,
+                                            const arma::mat &members)
+{
+  for (size_t i=0; i<measurements.size(); ++i)
+  {
+    if (measurements[i].is_finite())
+      continue;
+    for (arma::uword r=0; r<measurements[i].n_rows; ++r)
+    {
+      if (measurements[i].row(r).is_finite())
+        continue;
+      std::ostringstream message;
+      message << "ensemble Kalman methods: the predicted measurement of ensemble member " << (r+1) << " (of "
+              << measurements[i].n_rows << ") is not finite (NaN or infinite), and the update uses every member's, so the "
+              << "ensemble cannot be updated";
+      if (r < members.n_rows)
+      {
+        message << "; the member's values are";
+        for (arma::uword c=0; c<members.n_cols; ++c)
+          message << " " << members(r,c);
+      }
+      message << ". The measurement function or simulator should be defined wherever the prior puts mass (a transform of "
+              << "the parameters can keep them in its support).";
+      Rcpp::stop(message.str());
+    }
+  }
+}
+
 void Ensemble::find_measurement_covariances()
 {
+  stop_if_measurements_not_finite(this->packed_measurement_states, this->packed_members);
   this->Cxys.clear();
   this->myys.clear();
   this->Cyys.clear();
@@ -545,6 +582,7 @@ void Ensemble::find_measurement_covariances()
 
 void Ensemble::find_measurement_covariances(const Parameters &conditioned_on_parameters)
 {
+  stop_if_measurements_not_finite(this->packed_measurement_states, this->packed_members);
   this->Cxys.clear();
   this->myys.clear();
   this->Cyys.clear();

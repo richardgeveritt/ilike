@@ -172,13 +172,56 @@ test_that("parallel runs refuse models that call R, and warn when a run cannot b
   expect_error(ilike::IS(compile_old(system.file("extdata", "test_rforms_gaussian_posterior.ilike", package = "ilike")),
                          number_of_importance_points = 10, parallel = TRUE),
                "cannot be called from parallel threads")
-  # a synthetic likelihood's estimator cannot be copied per thread: the run
-  # is sequential, with the sequential results
+  # (C1970) a synthetic likelihood's estimator is copied per group of chunks:
+  # the run is parallel, with the sequential results (until C1970 it was
+  # sequential, with a warning)
   recipe = compile_old(system.file("extdata", "test_sbi_sl.ilike", package = "ilike"))
   z_seq = ilike::IS(recipe, number_of_importance_points = 20, seed = 1, grain_size = 8)
-  expect_warning(z_par <- ilike::IS(recipe, number_of_importance_points = 20, seed = 1, grain_size = 8, parallel = TRUE),
-                 "done sequentially")
+  expect_no_warning(z_par <- ilike::IS(recipe, number_of_importance_points = 20, seed = 1, grain_size = 8, parallel = TRUE))
   expect_identical(z_par, z_seq)
+})
+
+# (C1970) simulation-based density factors (synthetic likelihoods, scoring
+# rules, forecasts) in parallel: each group of chunks moves its particles with
+# its own copy of the factor, drawing from the chunk's stream, and the outputs
+# kept are pointed back at the original, so parallel = sequential exactly.
+test_that("simulation-based density factors give exactly the sequential results in parallel", {
+  skip_on_cran() # slow (over 3 s); runs on CI and locally
+
+  names = c("sbi_mcmc_s", "sbi_mcmc_p", "sbi_net_s", "sbi_net_p")
+  model = tempfile(fileext = ".ilike")
+  network = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(names, model, network), recursive = TRUE), add = TRUE)
+  ext = function(f) system.file("extdata", f, package = "ilike")
+
+  # pseudo-marginal MCMC on a synthetic likelihood, four chains
+  writeLines(c(readLines(ext("test_sbi_sl.ilike")),
+               "algorithm a { move m = metropolis(norm_rw(theta, 0.5))", "  termination = iterations(100) }"), model)
+  recipe = suppressMessages(ilike::compile(model))
+  initial = lapply(c(0.2, 0.4, 0.6, 0.8), function(theta) list(theta = theta))
+  ilike::MCMC(recipe, results_name = "sbi_mcmc_s", initial_values = initial, seed = 1, grain_size = 1)
+  expect_no_warning(ilike::MCMC(recipe, results_name = "sbi_mcmc_p", initial_values = initial, seed = 1,
+                                grain_size = 1, parallel = TRUE))
+  mcmc = function(name) { o = ilike::load_mcmc_output(name); o[, setdiff(names(o), "Time")] }
+  expect_identical(mcmc("sbi_mcmc_p"), mcmc("sbi_mcmc_s"))
+
+  # SMC over the data on a prequential energy score with a network forecast
+  # (rows drawn as they enter, reverse-mode gradients, the thermostat's moves,
+  # whose momentum and friction each particle keeps), cut to two fractions,
+  # two moves and 40 particles (too few for the example's smc_adapt, left out)
+  text = readLines(ext("lang_prequential_network.ilike"))
+  text = sub("termination = iterations(20)", "termination = iterations(2)", text, fixed = TRUE)
+  text = sub("[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]", "[0, 0.1, 0.2]", text, fixed = TRUE)
+  text = sub("particles = 100", "particles = 40", text, fixed = TRUE)
+  text = sub(", smc_adapt = gaussian()", "", text, fixed = TRUE)
+  writeLines(text, network)
+  recipe = suppressMessages(ilike::compile(network))
+  z_seq = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "sbi_net_s", seed = 2, grain_size = 8))
+  # (the first generation is simulated sequentially, hence the warning)
+  z_par = suppressWarnings(suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "sbi_net_p", seed = 2,
+                                                                 grain_size = 8, parallel = TRUE)))
+  expect_identical(z_par, z_seq)
+  expect_identical(loaded_without_time("sbi_net_p"), loaded_without_time("sbi_net_s"))
 })
 
 
@@ -402,4 +445,20 @@ test_that("a copy of a factor written as statements keeps every generated functi
   }
   expect_true(all(c("rows_gradients", "term_gradients") %in% ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, 2)$original))
   expect_true("summary" %in% ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, 3)$original)
+})
+
+# (C1764) MCMC with given initial values evaluates them as its first
+# generation, which cannot be simulated in chunks; that cheap step alone made
+# a parallel run warn that part of it was sequential, though its chains ran
+# in parallel
+test_that("MCMC with given initial values and parallel = TRUE does not warn that it ran sequentially", {
+  f = tempfile(fileext = ".ilike")
+  name = basename(tempfile("par_given_"))
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  writeLines(c("data { y = [0.5, 1.0, 1.5] }",
+               "model { theta ~ norm(0, 10); for (i in 1:3) y[i] ~ norm(theta, 1) }",
+               "algorithm a { move m = metropolis(norm_rw(theta, 1))", "  termination = iterations(50) }"), f)
+  r = suppressMessages(ilike::compile(f))
+  expect_no_warning(suppressMessages(ilike::MCMC(r, results_name = name, number_of_chains = 4,
+                                                 initial_values = rep(list(list(theta = 0)), 4), parallel = TRUE, seed = 1)))
 })

@@ -75,6 +75,8 @@ public:
   void set_proposal_parameters(Parameters* proposal_parameters_in);
   // (GB-19 S3b2) the inner simulator's data (with covariates, it simulates at them)
   void set_data(Data* data_in) { this->inner->set_data(data_in); }
+  // (dev/efficiency.md, parallel sbi factors) the simulator of each copy
+  const IndependentProposalKernel* get_inner() const { return this->inner.get(); }
 protected:
   void make_copy(const CopiesSimulator &another);
   std::shared_ptr<IndependentProposalKernel> inner;

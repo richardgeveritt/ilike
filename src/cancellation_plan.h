@@ -56,6 +56,10 @@ struct TargetSpecification
   bool level_set = false;
   std::string level_set_variable;
   std::string level_set_objective = "likelihood";
+  // (path-sampling.md PS-7) the model's prior reads the variable of sequence =
+  // parameter(s, …): it changes along the sequence, so it does not cancel
+  // with the prior as proposal beyond the first weights
+  bool prior_reads_sequence = false;
 };
 
 // the options of a data tempering sequence, data(variable, schedule, factors,

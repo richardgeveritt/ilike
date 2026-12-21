@@ -1,3 +1,4 @@
+#include "annealed_likelihood_estimator.h"
 #include "transport_plan.h"
 #include "pro_factors.h"
 #include "discrepancy.h"
@@ -662,7 +663,10 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   // Check if the prior is the proposal: affects what llhd_estimators we
   // include.
 
-  RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, RecipeValue::list());
+  // (path-sampling.md PS-2) path_sampling(method = "mcmc"): the section's
+  // annealed factors held at one power for the whole run (set below)
+  const RecipeValue held_annealing = model.contains("ilike_held_annealing") ? model["ilike_held_annealing"] : RecipeValue::list();
+  RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, held_annealing);
   std::vector<std::string> sequencer_types = sequencer_info[0];
   std::vector<std::string> sequencer_variables = sequencer_info[1];
   std::vector<std::vector<double>> sequencer_schedules = sequencer_info[2];
@@ -697,6 +701,13 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
       factors_affected_by_smc_sequence,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
+  if (model.contains("ilike_held_constant_power"))
+  {
+    const double held_power = model["ilike_held_constant_power"].as_double();
+    for (LikelihoodEstimator* estimator : likelihood_estimators)
+      if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
+        annealed->hold_at(held_power);
+  }
 
   MCMC *the_mcmc =
       make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
@@ -815,7 +826,13 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   std::vector<Data> data_created_in_get_likelihood_estimators;
   std::vector<Data> data_created_in_get_measurement_covariance_estimators;
 
-  RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, RecipeValue::list());
+  // (UM-28) a section's annealing (sequence = annealing(power, …, factors =
+  // […])), passed by unbiased_MCMC: its factors raised to the power each
+  // chain holds in its parameters (its starting value of the sequence's
+  // variable, which no move changes), as SMC's annealing raises them to the
+  // power of its current target; none otherwise
+  const RecipeValue annealing = model.contains("ilike_held_annealing") ? model["ilike_held_annealing"] : RecipeValue::list();
+  RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, annealing);
   std::vector<std::string> sequencer_types = sequencer_info[0];
   std::vector<std::string> sequencer_variables = sequencer_info[1];
   std::vector<std::vector<double>> sequencer_schedules = sequencer_info[2];
@@ -2464,7 +2481,11 @@ do_enki(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
 
+  // (C1761) the ensembles' weight updates count NaN weights (C570), but this
+  // entry point never reset or reported the count
+  reset_nan_weight_count();
   EnsembleKalmanOutput *output = alg->run();
+  warn_if_nan_weights();
 
   if (!write_to_file_at_each_iteration) {
     if (strcmp(results_name_in.c_str(), "") != 0)
@@ -2914,7 +2935,9 @@ Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const R
     alg->set_smoother(std::vector<std::string>{"ilike_enkf_smoother"},
                       model.contains("enk_smoother_lag") ? size_t(model["enk_smoother_lag"].as_double()) : 0);
 
+  reset_nan_weight_count(); // (C1761)
   EnsembleKalmanOutput *output = alg->run();
+  warn_if_nan_weights();
 
   if (!write_to_file_at_each_iteration) {
     if (strcmp(results_name_in.c_str(), "") != 0)
@@ -2970,8 +2993,10 @@ Rcpp::NumericVector do_ensemble_kalman_filter_with_fixed_params(
     alg->set_smoother(std::vector<std::string>{"ilike_enkf_smoother"},
                       model.contains("enk_smoother_lag") ? size_t(model["enk_smoother_lag"].as_double()) : 0);
 
+  reset_nan_weight_count(); // (C1761)
   EnsembleKalmanOutput *output =
       alg->run(list_to_parameters(fixed_parameter_list));
+  warn_if_nan_weights();
 
   if (!write_to_file_at_each_iteration) {
     if (strcmp(results_name_in.c_str(), "") != 0)

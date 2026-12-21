@@ -32,6 +32,11 @@ class HopProposalKernel : public LangevinProposalKernel
 {
 public:
 
+  // (C1768) hop on the active entries alone, with the active block of Sigma
+  // (by exact class; not with metric = hessian)
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
+
+
   HopProposalKernel();
   virtual ~HopProposalKernel();
   HopProposalKernel(const std::string &variable_in, const arma::mat &covariance_in,
@@ -52,6 +57,23 @@ public:
   // its square root; the reverse density uses Sigma(y) at the proposed point
   void set_hessian_metric(double epsilon_in) { this->hessian_metric = true; this->metric_epsilon = epsilon_in; }
   bool uses_local_metric() const { return this->hessian_metric; }
+  // (unbiased-mcmc.md UM-31, UM-35) the proposal N(x, R B R'/s^2) at a point,
+  // R = L (cov) or the Hessian metric's root, for unbiased MCMC (in place of
+  // Langevin's, whose drift is not hop's); with a model indicator, of the
+  // whole vector, zero outside the active block. Its covariance
+  // depends on the point, so its natural coupling is the maximal one (from
+  // its density), and gcrn (each chain's own square root) is available;
+  // gcrefl, a reflection in one metric, is not
+  bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                        arma::colvec &mean_out, arma::mat &covariance_out) const;
+  CouplingKind natural_coupling() const { return this->plain_for_coupling() ? CouplingKind::maximal : CouplingKind::none; }
+  bool couples_by_gradient() const { return this->plain_for_coupling(); }
+  // (UM-35) with a model indicator hop draws on the active block alone
+  bool draws_on_active_block() const { return this->has_active_indicator(); }
+private:
+  // ((UM-35) with the Hessian metric and with a model indicator too)
+  bool plain_for_coupling() const { return typeid(*this) == typeid(HopProposalKernel); }
+public:
 
 protected:
 
@@ -74,9 +96,13 @@ protected:
   // u and s as above, and lambda and mu (with the particle's esjd multiplier)
   // (C504) with metric = hessian, `local` is the local metric (valid) and
   // `lower` is not used
+  // ((C1768) active: the entries in the target when the variable is in loops
+  // to a model indicator (x, lower and the gradient are then those of the
+  // active block: hop on the active entries alone); empty when all are)
   void geometry(const Particle &particle, arma::colvec &x, arma::mat &lower,
-                arma::colvec &u, double &s, double &lambda, double &mu, LocalMetric &local) const;
-  LocalMetric metric_at(const Particle &particle) const;
+                arma::colvec &u, double &s, double &lambda, double &mu, LocalMetric &local, arma::uvec &active) const;
+  // ((C1771) active: the Hessian's block for those entries)
+  LocalMetric metric_at(const Particle &particle, const arma::uvec* active = NULL) const;
   arma::colvec draw(RandomNumberGenerator &rng, const Particle &particle) const;
 
   void make_copy(const HopProposalKernel &another);

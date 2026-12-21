@@ -24,6 +24,16 @@ public:
   Kernel* duplicate() const { return new DiscreteBouncyProposalKernel(*this); }
   ProposalKernel* proposal_kernel_duplicate() const { return new DiscreteBouncyProposalKernel(*this); }
   double get_persistence() const { return this->persistence; }
+  // (C1769) on a variable in loops to a model indicator: momentum, velocity
+  // and gradient 0 at the entries beyond it, so they stay where they are and
+  // the reflections are in the active block, with its block of C
+  bool set_active_indicator(const std::string &variable_in, const std::string &indicator, size_t dimension)
+  {
+    if ((typeid(*this) != typeid(DiscreteBouncyProposalKernel)) || (variable_in != this->get_variable()))
+      return false;
+    this->enable_active_indicator(variable_in, indicator, dimension);
+    return true;
+  }
   // (C526) the second stage: normal (C520: 2012.14881's "Bouncy I" as
   // written, the reflection of -p at y1), outer (Sherlock & Thiery 2017:
   // the reflection of p at y1) or inner (Vanetti et al. 2017, "Bouncy II":

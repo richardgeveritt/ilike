@@ -53,7 +53,7 @@ unbiased_MCMC(
 
 \item{budget}{(optional) With workers: each worker's budget, a total cost (steps of one chain's kernel, a coupled step counting as two). A pair that would end past it is stopped and left out, except a worker's first pair, which is always kept. Not with pairs or cap.}
 
-\item{initial_values}{(optional) A list of initial values: one (every chain starts there), or one per chain (two per pair: X then Y of each pair). If not given, each chain starts at an independent draw from the recipe's is_proposal, or from the prior if it has none.}
+\item{initial_values}{(optional) A list of initial values: one (every chain starts there), or one per chain (two per pair: X then Y of each pair). With a section's sequence = parameter(s, ...), s is held at the value each chain starts with (both chains of a pair the same), which initial_values must give. If not given, each chain starts at an independent draw from the recipe's is_proposal, or from the prior if it has none. The estimate is unbiased only if the X and Y chains start from the same distribution, so with one value per chain the X chains' values and the Y chains' must be the same values, in any order across pairs (otherwise the run is refused): to start from draws x_1, ..., x_n of your own, start the X chain of pair p at x_p and its Y chain at another pair's draw, e.g. x_(p + 1) (x_1 for the last pair).}
 
 \item{parallel}{(optional) If TRUE, chunks of grain_size pairs run in parallel threads; the results are those of the sequential run with the same seed and grain_size.}
 
@@ -125,15 +125,42 @@ hmc and nuts (common random numbers: a common momentum, Heng and Jacob
 meet, so with hmc or nuts the algorithm needs a move that can, such as a
 random walk with small steps in a random sweep (weights) or a sweep.
 The coupling of a move can be chosen with its coupling argument
-(coupling = reflection, maximal, maximal(eta = e) or common; for
+(coupling = reflection, maximal, maximal(eta = e) or common;
+reflection(accept = maximal) and maximal(accept = maximal) also couple the
+accept decisions so that the whole step's coupling is maximal, Wang,
+O'Leary and Jacob 2021; for
 hmc(..., sampling = multinomial), w2 couples its chosen point by optimal
-transport instead of maximally). Likelihoods
+transport instead of maximally). For a Gaussian random walk (norm_rw,
+mvnorm_rw), coupling = gcrn or gcrefl (Papp and Sherlock 2024) couples the
+two proposals along the target's gradient at each chain's point, so that
+the chains tend to accept together and contract, which the default
+reflection-maximal coupling does poorly for targets that are much longer
+in some directions than others, in many dimensions; once the chains are
+within a distance d of each other (in units of the proposal's standard
+deviations, switch = d, default 1) the reflection-maximal coupling makes
+them meet. gcrn moves both chains the same amount along their own
+gradients; gcrefl starts from the reflection and corrects it along the
+gradients. They need the target's gradient (one more gradient per chain
+and step). Likelihoods
 that are estimates (an inner particle filter or importance sampler, a
 simulator) are given the same random numbers in both chains, so that the
 chains can meet (Middleton et al. 2020). Gibbs moves and moves on
 elements are coupled element by element: each element's two draws (over
 its states, from its normal, gamma, inverse gamma or beta conditional, or
-a random-walk step) come from a maximal coupling of the two chains' laws.
+a random-walk step) come from a maximal coupling of the two chains' laws;
+with coupling = common on the move they use the same random numbers (the
+same quantile of each chain's law), and with coupling =
+maximal_then_common they are coupled maximally until the first element
+whose two values differ, then by common random numbers for the rest of
+the scan (Biswas, Bhattacharya, Jacob and Johndrow 2022). gibbs on a
+whole vector with a normal conditional uses the same normal numbers in
+both chains while their conditionals differ, and the maximal coupling once
+they agree up to rounding. bps and boomerang moves (with refresh above 0)
+are coupled at their velocity refreshments, which happen at the same times
+in both chains: each new pair of velocities is drawn so that the chains
+aim at the same point with positive probability, and when neither bounces
+before the next refreshment they meet there, positions and velocities
+(Corenflos, Sutton and Chopin, arXiv 2306.15422). zig_zag is refused.
 conditional_smc is coupled as coupled conditional particle filters (Jacob,
 Lindsten and Schon 2020; with backward sampling, Lee, Singh and Vihola
 2020): both filters use the same random numbers, and their ancestors,

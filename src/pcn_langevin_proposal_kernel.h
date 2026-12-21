@@ -25,6 +25,15 @@ class PCNLangevinProposalKernel : public LangevinProposalKernel
 {
 public:
 
+  // (C1768) on a whole variable in loops to a model indicator: the gradient 0
+  // at the entries beyond the indicator, the step drawn in full and those
+  // entries put back, the density over the active block. The mean is
+  // m + (a + b)(u - m) + b C g, so its active part, m_a + (a + b)(u_a - m_a)
+  // + b C_aa g_a, does not read the inactive entries: pCN-MALA on the active
+  // entries with the active block of C (by exact class)
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
+
+
   PCNLangevinProposalKernel();
   virtual ~PCNLangevinProposalKernel();
   PCNLangevinProposalKernel(const std::string &variable_in, const arma::colvec &mean_in,
@@ -58,6 +67,16 @@ public:
   // the other block (from the basis, made again whenever the basis changes);
   // refused when that prior's mean depends on the other block
   void set_subspace_reference(std::shared_ptr<SubspaceBasis> basis_in, const std::string &block_in);
+  // (unbiased-mcmc.md UM-29) the proposal N(mean, c^2 C) at a point, for the
+  // couplings of unbiased MCMC (in place of Langevin's, whose drift is not
+  // this kernel's): the plain kernel only (not on a subspace)
+  bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                        arma::colvec &mean_out, arma::mat &covariance_out) const;
+  CouplingKind natural_coupling() const
+  {
+    return ((typeid(*this) == typeid(PCNLangevinProposalKernel)) && (this->reference_basis == NULL))
+           ? CouplingKind::reflection : CouplingKind::none;
+  }
 protected:
   std::shared_ptr<SubspaceBasis> reference_basis;
   std::string reference_block;

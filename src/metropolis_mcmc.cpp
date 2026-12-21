@@ -490,6 +490,13 @@ bool MetropolisMCMC::can_couple(std::string &why) const
     why = "the move adapts as the chain runs; the kernel of a coupled pair must stay the same";
     return false;
   }
+  // (UM-27.2) accept = maximal maps the decision's one uniform: Metropolis's
+  // rule, with no stages and no Bernoulli factory
+  if (this->coupling.maximal_accept && (!this->acceptance.is_metropolis() || this->has_acceptance_stages() || (this->factory != NULL)))
+  {
+    why = "accept = maximal needs the Metropolis accept rule, with no stages (screen) and no bernoulli_factory factors";
+    return false;
+  }
   return this->proposal->can_couple(this->coupling, why);
 }
 
@@ -521,7 +528,8 @@ void MetropolisMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
                        proposed.set_acceptance(this->proposal.get(),true);
                        this->refresh_cut_factors(proposed);
                        this->check_carried_over_factors(proposed, this->index.get());
-                     });
+                     },
+                     this->index.get());
 }
 
 }

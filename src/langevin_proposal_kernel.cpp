@@ -3,6 +3,7 @@
 #include "factor_variables.h"
 #include <iterator>
 #include "langevin_proposal_kernel.h"
+#include "proximal_langevin_proposal_kernel.h" // (C1768, typeid)
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 #include "distributions.h"
@@ -173,24 +174,35 @@ arma::colvec LangevinProposalKernel::inverse_masses(const std::string &variable,
 }
 
 arma::colvec LangevinProposalKernel::hierarchical_draw(RandomNumberGenerator &rng, const std::string &variable, const Parameters &base,
-                                                       const arma::colvec &x, double scale, const arma::colvec &gradient) const
+                                                       const arma::colvec &x, double scale, const arma::colvec &gradient,
+                                                       const arma::uvec &inactive) const
 {
+  arma::colvec y;
   if (this->expanded_mean)
   {
     // (C591) G^-1 = diag(x), Gamma = 1, mirrored at 0
     if (arma::any(x <= 0.0))
       Rcpp::stop("langevin(..., metric = expanded_mean): " + variable + " must be positive.");
     const arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(x.n_elem, 1)));
-    return arma::abs(x + (0.5*scale)*(x % gradient + 1.0) + arma::sqrt(scale*x) % z);
+    y = arma::abs(x + (0.5*scale)*(x % gradient + 1.0) + arma::sqrt(scale*x) % z);
   }
-  const arma::colvec c = this->inverse_masses(variable, base, x);
-  const arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(x.n_elem, 1)));
-  return x + (0.5*scale)*(c % gradient) + std::sqrt(scale)*(arma::sqrt(c) % z);
+  else
+  {
+    const arma::colvec c = this->inverse_masses(variable, base, x);
+    const arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(x.n_elem, 1)));
+    y = x + (0.5*scale)*(c % gradient) + std::sqrt(scale)*(arma::sqrt(c) % z);
+  }
+  if (inactive.n_elem > 0)
+    y.elem(inactive) = x.elem(inactive); // (C1771)
+  return y;
 }
 
 double LangevinProposalKernel::hierarchical_log_density(const std::string &variable, const Parameters &base, const arma::colvec &x,
-                                                        double scale, const arma::colvec &gradient, const arma::colvec &proposed) const
+                                                        double scale, const arma::colvec &gradient, const arma::colvec &proposed,
+                                                        const arma::uvec &inactive) const
 {
+  // (C1771) the entries counted: all, or the active ones
+  arma::uvec counted = (inactive.n_elem > 0) ? active_complement(x.n_elem, inactive) : arma::regspace<arma::uvec>(0, x.n_elem - 1);
   if (this->expanded_mean)
   {
     // (C591) the reflected normal's density: N(y; m, s x) + N(-y; m, s x)
@@ -198,7 +210,7 @@ double LangevinProposalKernel::hierarchical_log_density(const std::string &varia
       return -arma::datum::inf;
     const arma::colvec m = x + (0.5*scale)*(x % gradient + 1.0), v = scale*x;
     double total = 0.0;
-    for (arma::uword i = 0; i < x.n_elem; ++i)
+    for (arma::uword i : counted)
     {
       const double e1 = -0.5*std::pow(proposed(i) - m(i), 2)/v(i), e2 = -0.5*std::pow(proposed(i) + m(i), 2)/v(i);
       const double top = std::max(e1, e2);
@@ -206,8 +218,8 @@ double LangevinProposalKernel::hierarchical_log_density(const std::string &varia
     }
     return total;
   }
-  const arma::colvec c = this->inverse_masses(variable, base, x);
-  const arma::colvec r = proposed - (x + (0.5*scale)*(c % gradient));
+  const arma::colvec c = arma::colvec(this->inverse_masses(variable, base, x).elem(counted));
+  const arma::colvec r = arma::colvec(proposed.elem(counted)) - (arma::colvec(x.elem(counted)) + (0.5*scale)*(c % arma::colvec(gradient.elem(counted))));
   return arma::accu(-0.5*arma::log(2.0*M_PI*scale*c) - 0.5*arma::square(r)/(scale*c));
 }
 
@@ -295,20 +307,13 @@ double LangevinProposalKernel::specific_evaluate_kernel(const Particle &proposed
     {
       output = output + this->hierarchical_log_density(i->first, old_particle.get_transformed_parameters(this), mean, scale,
                                                        this->density_gradient(old_particle, i->first),
-                                                       proposed_particle.get_transformed_parameters(this).get_colvec(i->first));
+                                                       proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
+                                                       this->inactive_entries(old_particle, i->first, mean.n_elem)); // (C1771)
       continue;
     }
     check_proposal_size(i->first, mean.n_elem, i->second.get_covariance().n_rows, "covariance");
-    double dim = double(mean.n_rows);
-    output = output + dmvnorm_using_precomp(proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
-                                            this->drift(old_particle, i->first, mean, scale, i->second.get_covariance(),
-                                                        this->density_gradient(old_particle, i->first)),
-                                            // (the precision of the step actually taken: with the
-                                            // particle's own multiplier, as the mean and the log
-                                            // determinant; it used the base scale, so with esjd the
-                                            // density was wrong and the move not exact)
-                                            (1.0/scale)*i->second.get_inv(),
-                                            dim*log(scale)+i->second.get_logdet());
+    output = output + this->step_log_density(old_particle, i->first, proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
+                                             mean, scale, i->second);
   }
   return output;
 }
@@ -330,20 +335,13 @@ double LangevinProposalKernel::specific_subsample_evaluate_kernel(const Particle
     {
       output = output + this->hierarchical_log_density(i->first, old_particle.get_transformed_parameters(this), mean, scale,
                                                        this->density_gradient(old_particle, i->first),
-                                                       proposed_particle.get_transformed_parameters(this).get_colvec(i->first));
+                                                       proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
+                                                       this->inactive_entries(old_particle, i->first, mean.n_elem)); // (C1771)
       continue;
     }
     check_proposal_size(i->first, mean.n_elem, i->second.get_covariance().n_rows, "covariance");
-    double dim = double(mean.n_rows);
-    output = output + dmvnorm_using_precomp(proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
-                                            this->drift(old_particle, i->first, mean, scale, i->second.get_covariance(),
-                                                        this->density_gradient(old_particle, i->first)),
-                                            // (the precision of the step actually taken: with the
-                                            // particle's own multiplier, as the mean and the log
-                                            // determinant; it used the base scale, so with esjd the
-                                            // density was wrong and the move not exact)
-                                            (1.0/scale)*i->second.get_inv(),
-                                            dim*log(scale)+i->second.get_logdet());
+    output = output + this->step_log_density(old_particle, i->first, proposed_particle.get_transformed_parameters(this).get_colvec(i->first),
+                                             mean, scale, i->second);
   }
   return output;
 }
@@ -365,14 +363,18 @@ void LangevinProposalKernel::simulate_into(RandomNumberGenerator &rng,
     if (this->position_metric()) // (C590, C591)
     {
       target.write(i->first, this->hierarchical_draw(rng, i->first, particle.get_transformed_parameters(this), mean, scale,
-                                                     this->gradient_for(rng, particle, i->first)), particle.get_transformed_parameters(this));
+                                                     this->gradient_for(rng, particle, i->first),
+                                                     this->inactive_entries(particle, i->first, mean.n_elem)), // (C1771)
+                   particle.get_transformed_parameters(this));
       continue;
     }
     check_proposal_size(i->first, mean.n_elem, i->second.get_covariance().n_rows, "covariance");
-    target.write(i->first, rmvnorm_using_lower_chol(rng,
-                                                       this->drift(particle, i->first, mean, scale, i->second.get_covariance(),
-                                                                   this->gradient_for(rng, particle, i->first)),
-                                                       i->second.get_chol_lower(), sqrt(scale)), particle.get_transformed_parameters(this));
+    arma::colvec step = rmvnorm_using_lower_chol(rng,
+                                                 this->drift(particle, i->first, mean, scale, i->second.get_covariance(),
+                                                             this->active_gradient(particle, i->first, this->gradient_for(rng, particle, i->first))),
+                                                 i->second.get_chol_lower(), sqrt(scale));
+    this->keep_inactive(particle, i->first, step, mean); // (C1766)
+    target.write(i->first, step, particle.get_transformed_parameters(this));
   }
 }
 
@@ -393,14 +395,18 @@ Parameters LangevinProposalKernel::simulate(RandomNumberGenerator &rng,
     if (this->position_metric()) // (C590, C591)
     {
       output.set_stacked(i->first, this->hierarchical_draw(rng, i->first, particle.get_transformed_parameters(this), mean, scale,
-                                                           this->gradient_for(rng, particle, i->first)), particle.get_transformed_parameters(this));
+                                                           this->gradient_for(rng, particle, i->first),
+                                                           this->inactive_entries(particle, i->first, mean.n_elem)), // (C1771)
+                         particle.get_transformed_parameters(this));
       continue;
     }
     check_proposal_size(i->first, mean.n_elem, i->second.get_covariance().n_rows, "covariance");
-    output.set_stacked(i->first, rmvnorm_using_lower_chol(rng,
-                                          this->drift(particle, i->first, mean, scale, i->second.get_covariance(),
-                                                      this->gradient_for(rng, particle, i->first)),
-                                          i->second.get_chol_lower(), sqrt(scale)), particle.get_transformed_parameters(this));
+    arma::colvec step = rmvnorm_using_lower_chol(rng,
+                                                 this->drift(particle, i->first, mean, scale, i->second.get_covariance(),
+                                                             this->active_gradient(particle, i->first, this->gradient_for(rng, particle, i->first))),
+                                                 i->second.get_chol_lower(), sqrt(scale));
+    this->keep_inactive(particle, i->first, step, mean); // (C1766)
+    output.set_stacked(i->first, step, particle.get_transformed_parameters(this));
   }
   return output;
 }
@@ -420,17 +426,20 @@ Particle LangevinProposalKernel::move(RandomNumberGenerator &rng,
     double scale = i->second.get_double_scale();
     if (const double* tuning = this->tuning_values(particle))
       scale = scale*tuning[0]*tuning[0];
-    const arma::colvec g = this->gradient_for(rng, particle, i->first);
+    const arma::colvec g = this->active_gradient(particle, i->first, this->gradient_for(rng, particle, i->first)); // (C1766)
     used.push_back(std::make_pair(i->first, std::make_pair(mean, g)));
     if (this->position_metric()) // (C590, C591)
     {
-      output.set_stacked(i->first, this->hierarchical_draw(rng, i->first, particle.get_transformed_parameters(this), mean, scale, g),
+      output.set_stacked(i->first, this->hierarchical_draw(rng, i->first, particle.get_transformed_parameters(this), mean, scale, g,
+                                                           this->inactive_entries(particle, i->first, mean.n_elem)), // (C1771)
                          particle.get_transformed_parameters(this));
       continue;
     }
     check_proposal_size(i->first, mean.n_elem, i->second.get_covariance().n_rows, "covariance");
-    output.set_stacked(i->first, rmvnorm_using_lower_chol(rng, this->drift(particle, i->first, mean, scale, i->second.get_covariance(), g),
-                                                          i->second.get_chol_lower(), sqrt(scale)), particle.get_transformed_parameters(this));
+    arma::colvec step = rmvnorm_using_lower_chol(rng, this->drift(particle, i->first, mean, scale, i->second.get_covariance(), g),
+                                                 i->second.get_chol_lower(), sqrt(scale));
+    this->keep_inactive(particle, i->first, step, mean); // (C1766)
+    output.set_stacked(i->first, step, particle.get_transformed_parameters(this));
   }
   Particle next = this->proposed_from(particle, output, new_outputs_index);
   for (const auto &u : used)
@@ -637,6 +646,48 @@ GaussianProposalInfo* LangevinProposalKernel::get_gaussian_proposal_info(const s
   return &found->second;
 }
 
+bool LangevinProposalKernel::set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  // ((C1768) proximal Langevin too: it changes only the drift, and its prox,
+  // even one that couples coordinates, sees inactive entries fixed and the
+  // same in both directions of the ratio)
+  if (((typeid(*this) != typeid(LangevinProposalKernel)) && (typeid(*this) != typeid(ProximalLangevinProposalKernel))) ||
+      (this->proposal_info.find(variable) == this->proposal_info.end()))
+    return false;
+  this->enable_active_indicator(variable, indicator, dimension);
+  return true;
+}
+
+arma::colvec LangevinProposalKernel::active_gradient(const Particle &particle, const std::string &variable, arma::colvec gradient) const
+{
+  if (this->position_metric())
+    return gradient;
+  const arma::uvec inactive = this->inactive_entries(particle, variable, gradient.n_elem);
+  if (inactive.n_elem > 0)
+    gradient.elem(inactive).zeros();
+  return gradient;
+}
+
+// (C1766) the step from old_particle drawn in full from N(drift, scale M),
+// with the gradient zero at the inactive entries, and those entries then put
+// back: the active entries' law is the marginal N(drift_a, scale M_aa), and
+// drift_a = x_a + scale M_aa g_a / 2 uses only the active block of the mass,
+// so this is the Langevin step on the active entries alone. Its density is
+// over them (the inactive entries are equal in both directions)
+double LangevinProposalKernel::step_log_density(const Particle &old_particle, const std::string &variable, const arma::colvec &proposed,
+                                                const arma::colvec &mean, double scale, const GaussianProposalInfo &info) const
+{
+  const arma::colvec centre = this->drift(old_particle, variable, mean, scale, info.get_covariance(),
+                                          this->active_gradient(old_particle, variable, this->density_gradient(old_particle, variable)));
+  const arma::uvec inactive = this->position_metric() ? arma::uvec() : this->inactive_entries(old_particle, variable, mean.n_elem);
+  if (inactive.n_elem == 0)
+    // (the precision of the step actually taken: with the particle's own
+    // multiplier, as the mean and the log determinant; it used the base
+    // scale, so with esjd the density was wrong and the move not exact)
+    return dmvnorm_using_precomp(proposed, centre, (1.0/scale)*info.get_inv(), double(mean.n_rows)*log(scale)+info.get_logdet());
+  return active_gaussian_log_density(proposed, centre, scale*info.get_covariance(), inactive); // (C1768: shared)
+}
+
 // (O2) the log of the kernel's factors at the point z of variable (on the
 // kernel's scale): a new particle there (proposed_from), so a random factor
 // (a particle filter, ABC, …) is estimated anew. No log|dx/dz|.
@@ -715,7 +766,7 @@ bool LangevinProposalKernel::gaussian_moments(const Particle &from, std::vector<
     arma::colvec x = at.get_colvec(v);
     if (info.get_covariance().n_rows != x.n_elem)
       return false;
-    means.push_back(this->drift(from, v, x, scale, info.get_covariance(), this->density_gradient(from, v)));
+    means.push_back(this->drift(from, v, x, scale, info.get_covariance(), this->active_gradient(from, v, this->density_gradient(from, v))));
     covariances.push_back(scale*info.get_covariance());
   }
   stack_gaussian_blocks(means, covariances, mean, covariance);

@@ -73,6 +73,25 @@ void ParameterParticleSimulator::make_copy(const ParameterParticleSimulator &ano
   this->likelihood_estimators = another.likelihood_estimators;
 }
 
+// (path-sampling.md PS-7) a proposal that reads the sequence's values (a prior
+// reading s of sequence = parameter(s, …)) is given them, with the
+// conditioned-on parameters when there are any; others draw as before
+static Parameters draw_given_sequence(const IndependentProposalKernel* proposal, RandomNumberGenerator &rng,
+                                      const Parameters* conditioned_on_parameters, const Parameters &sequencer_parameters)
+{
+  if (conditioned_on_parameters == NULL)
+    return proposal->independent_simulate(rng, sequencer_parameters);
+  return proposal->independent_simulate(rng, conditioned_on_parameters->merge(sequencer_parameters));
+}
+
+static Parameters draw_given_sequence_at(const IndependentProposalKernel* proposal, RandomNumberGenerator &rng, size_t position,
+                                         const Parameters* conditioned_on_parameters, const Parameters &sequencer_parameters)
+{
+  if (conditioned_on_parameters == NULL)
+    return proposal->independent_simulate_at(rng, position, sequencer_parameters);
+  return proposal->independent_simulate_at(rng, position, conditioned_on_parameters->merge(sequencer_parameters));
+}
+
 Particle ParameterParticleSimulator::simulate(RandomNumberGenerator &rng,
                                               const Factors* factors,
                                               const std::vector<const ProposalKernel*>* proposals_to_transform_for,
@@ -104,7 +123,8 @@ Particle ParameterParticleSimulator::simulate(RandomNumberGenerator &rng,
 
   // Outputs are created here, with memory managed by Particle hereafter.
 
-  return Particle(this->proposal->independent_simulate(rng),
+  return Particle(this->proposal->reads_sequence() ? draw_given_sequence(this->proposal.get(), rng, NULL, sequencer_parameters)
+                                                  : this->proposal->independent_simulate(rng),
                   factors,
                   proposals_to_transform_for,
                   proposals_to_find_gradient_for,
@@ -126,8 +146,10 @@ Particle ParameterParticleSimulator::simulate(RandomNumberGenerator &rng,
   // Need to have made output before now (means we need to have already made the particle, since this stores the llhd estimator outputs that know how to do the simulation). Then call simulate_auxiliary_variables on this (don't need estimator here in this case).
 
   // Outputs are created here, with memory managed by Particle hereafter.
-  return Particle(this->proposal->independent_simulate(rng,
-                                                       conditioned_on_parameters),
+  return Particle(this->proposal->reads_sequence() ? draw_given_sequence(this->proposal.get(), rng, &conditioned_on_parameters,
+                                                                         sequencer_parameters)
+                                                  : this->proposal->independent_simulate(rng,
+                                                                                         conditioned_on_parameters),
                   factors,
                   proposals_to_transform_for,
                   proposals_to_find_gradient_for,
@@ -204,7 +226,8 @@ void ParameterParticleSimulator::simulate_into(RandomNumberGenerator &rng,
                                                const Parameters &sequencer_parameters) const
 {
   // as simulate(...): Particle(simulated, factors, ..., sequencer_parameters)
-  target.refill(this->proposal->independent_simulate(rng),
+  target.refill(this->proposal->reads_sequence() ? draw_given_sequence(this->proposal.get(), rng, NULL, sequencer_parameters)
+                                                 : this->proposal->independent_simulate(rng),
                 factors,
                 proposals_to_transform_for,
                 proposals_to_find_gradient_for,
@@ -220,8 +243,10 @@ void ParameterParticleSimulator::simulate_into(RandomNumberGenerator &rng,
                                                const Parameters &sequencer_parameters) const
 {
   // as simulate(..., conditioned_on_parameters, sequencer_parameters)
-  target.refill(this->proposal->independent_simulate(rng,
-                                                     conditioned_on_parameters),
+  target.refill(this->proposal->reads_sequence() ? draw_given_sequence(this->proposal.get(), rng, &conditioned_on_parameters,
+                                                                       sequencer_parameters)
+                                                 : this->proposal->independent_simulate(rng,
+                                                                                        conditioned_on_parameters),
                 factors,
                 proposals_to_transform_for,
                 proposals_to_find_gradient_for,
@@ -253,7 +278,8 @@ Particle ParameterParticleSimulator::simulate_at(size_t position,
                                                  const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
                                                  const Parameters &sequencer_parameters) const
 {
-  return Particle(this->proposal->independent_simulate_at(rng, position),
+  return Particle(this->proposal->reads_sequence() ? draw_given_sequence_at(this->proposal.get(), rng, position, NULL, sequencer_parameters)
+                                                  : this->proposal->independent_simulate_at(rng, position),
                   factors,
                   proposals_to_transform_for,
                   proposals_to_find_gradient_for,
@@ -268,7 +294,9 @@ Particle ParameterParticleSimulator::simulate_at(size_t position,
                                                  const Parameters &conditioned_on_parameters,
                                                  const Parameters &sequencer_parameters) const
 {
-  return Particle(this->proposal->independent_simulate_at(rng, position, conditioned_on_parameters),
+  return Particle(this->proposal->reads_sequence() ? draw_given_sequence_at(this->proposal.get(), rng, position, &conditioned_on_parameters,
+                                                                            sequencer_parameters)
+                                                  : this->proposal->independent_simulate_at(rng, position, conditioned_on_parameters),
                   factors,
                   proposals_to_transform_for,
                   proposals_to_find_gradient_for,
@@ -284,7 +312,8 @@ void ParameterParticleSimulator::simulate_into_at(size_t position,
                                                   const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
                                                   const Parameters &sequencer_parameters) const
 {
-  target.refill(this->proposal->independent_simulate_at(rng, position),
+  target.refill(this->proposal->reads_sequence() ? draw_given_sequence_at(this->proposal.get(), rng, position, NULL, sequencer_parameters)
+                                                 : this->proposal->independent_simulate_at(rng, position),
                 factors,
                 proposals_to_transform_for,
                 proposals_to_find_gradient_for,
@@ -300,7 +329,9 @@ void ParameterParticleSimulator::simulate_into_at(size_t position,
                                                   const Parameters &conditioned_on_parameters,
                                                   const Parameters &sequencer_parameters) const
 {
-  target.refill(this->proposal->independent_simulate_at(rng, position, conditioned_on_parameters),
+  target.refill(this->proposal->reads_sequence() ? draw_given_sequence_at(this->proposal.get(), rng, position, &conditioned_on_parameters,
+                                                                          sequencer_parameters)
+                                                 : this->proposal->independent_simulate_at(rng, position, conditioned_on_parameters),
                 factors,
                 proposals_to_transform_for,
                 proposals_to_find_gradient_for,

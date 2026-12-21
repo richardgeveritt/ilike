@@ -20,6 +20,13 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
   // rule (ii): an importance proposal that is the prior simulates exactly
   // from the priors, so they cancel with it in the weights
   const bool priors_cancel = importance_proposal.simulates_priors;
+  // (path-sampling.md PS-7) a prior that reads the variable of sequence =
+  // parameter(s, …) changes along it: with the prior (at the first value) as
+  // the proposal, it stays in the weights, and the proposal's density (the
+  // prior at the first value, read at the particle) is taken off the first
+  // weights, where the two cancel; each later weight then has the prior's
+  // ratio between successive values of s
+  const bool prior_moves = priors_cancel && target.prior_reads_sequence && target.sequence && !target.annealing;
 
   for (size_t i = 0; i < target.kinds.size(); ++i)
   {
@@ -56,7 +63,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
                      " is a prior that is also used as the importance proposal, so it "
                      "cancels and cannot be annealed. Remove it from the factors to "
                      "anneal, or give an is_proposal.");
-        factor.in_weight = !priors_cancel;
+        factor.in_weight = !priors_cancel || prior_moves;
         factor.in_without_priors = false;
         if (target.data_tempering)
           factor.fixed_in_smc = true; // (data tempering leaves the priors unchanged)
@@ -135,7 +142,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
                  "listed with factors = [...] (the path goes from the from factors to the listed ones).");
 
   // rule (ii) again: the prior as proposal is not evaluated in the first weights
-  plan.proposal_is_evaluated = kernel_density_is_evaluated(importance_proposal);
+  plan.proposal_is_evaluated = kernel_density_is_evaluated(importance_proposal) || prior_moves;
   return plan;
 }
 

@@ -46,6 +46,11 @@ public:
 
   virtual Parameters independent_simulate(RandomNumberGenerator &rng) const=0;
 
+  // (path-sampling.md PS-7) whether the draw needs the sequence's values (a
+  // prior that reads the variable of sequence = parameter(s, …)): the particle
+  // simulator then passes them as conditioned_on_parameters
+  virtual bool reads_sequence() const { return false; }
+
   // (unbiased MCMC, unbiased-mcmc.md UM-2) the law of an independent proposal does not
   // depend on the chain, so one draw for both chains is its maximal coupling
   CouplingKind natural_coupling() const { return CouplingKind::common_draw; }

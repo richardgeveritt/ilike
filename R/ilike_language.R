@@ -165,6 +165,10 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   # (notes from the lowering: gradients by finite differences, dev/plan.md 3.10)
   for (note in unlist(lowered$notes))
     message(note)
+  # (path-sampling.md PS-8) warnings from the lowering (e.g. a sequence's
+  # factors = [...] that leaves out a factor reading its variable)
+  for (w in unlist(lowered$warnings))
+    warning(w, call. = FALSE)
   code_for_signatures = paste(lowered$user_code, lowered$generated_code, sep = "\n")
   # (internal, for tests and as a way out: options(ilike.plate_factors = FALSE)
   # evaluates factors from model statements whole, as in I4a)
@@ -325,6 +329,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   recipe$factor_names = lowered$factor_names # (GB2) the factors' names by number
   recipe$fixed_sizes = lowered$fixed_sizes # (S2-a) the data whose size the model fixes when compiling
   recipe$loop_sizes = lowered$loop_sizes # (state-space.md RS) the data read to their end by loops over a number
+  recipe$variable_supports = lowered$variable_supports # (path-sampling.md PS-4) the parameters' supports, for bridge_sampling
   recipe$constant_types = lowered$constant_types
   recipe$language = "ilike"
   recipe$uses_r_functions = isTRUE(lowered$uses_foreign)

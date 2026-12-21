@@ -208,9 +208,12 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   if (this->jitter > 0.0)
     eps = eps * (1.0 + this->jitter * (2.0 * runif(rng) - 1.0));
   // (C508: a hierarchical metric draws its own momentum, from N(0, M(x0)))
-  arma::colvec r = this->hierarchical ? arma::colvec(n, arma::fill::zeros) : this->draw_momentum(rng, n);
-  auto apply_c = [&](const arma::colvec &v) -> arma::colvec { return this->velocity(v); };
-  auto kinetic = [&](const arma::colvec &v) -> double { return this->kinetic(v); };
+  // (C1767) the entries beyond a model indicator: momentum and velocity 0 there
+  const arma::uvec inactive_entries = this->trajectory_inactive(particle);
+  const arma::uvec* inactive = (inactive_entries.n_elem > 0) ? &inactive_entries : NULL;
+  arma::colvec r = this->hierarchical ? arma::colvec(n, arma::fill::zeros) : this->draw_momentum(rng, n, inactive);
+  auto apply_c = [&](const arma::colvec &v) -> arma::colvec { return this->velocity(v, inactive); };
+  auto kinetic = [&](const arma::colvec &v) -> double { return this->kinetic(v, inactive); };
   double start = kinetic(r);
   // (Z3) a zeroth-order gradient: this trajectory's directions, drawn once
   if (this->spsa.active())
@@ -223,7 +226,23 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   if (this->bounce && this->hessian_metric)
   {
     // (C504) HugHess: v0 ~ N(0, Sigma(x0)), reflections with Sigma at their points
-    LocalMetric start_metric = this->metric_at(particle, current, x0);
+    // ((C1771) with entries beyond a model indicator: on the active sub-vector,
+    // the local metric from the Hessian's block for it at the whole point)
+    const bool masked = (inactive_entries.n_elem > 0);
+    const arma::uvec act = masked ? active_complement(n, inactive_entries) : arma::uvec();
+    auto full = [&](const arma::colvec &a) -> arma::colvec {
+      if (!masked)
+        return a;
+      arma::colvec f = x0;
+      f.elem(act) = a;
+      return f; };
+    auto sub = [&](const arma::colvec &f) -> arma::colvec { return masked ? arma::colvec(f.elem(act)) : f; };
+    auto metric_of = [&](const arma::colvec &a) -> LocalMetric {
+      if (!masked)
+        return this->metric_at(particle, current, a);
+      return LocalMetric::from_hessian(arma::mat(this->hessian_at(particle, current, full(a)).submat(act, act)), this->metric_epsilon); };
+    x = sub(x0);
+    LocalMetric start_metric = metric_of(x);
     Parameters output;
     if (!start_metric.valid)
     {
@@ -231,17 +250,17 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
       output.set_stacked(this->variable, x0, current);
       return output;
     }
-    arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
+    arma::colvec z = sub(arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1))));
     arma::colvec v = start_metric.root_times(z);
     const double start_log_q = start_metric.log_density(v);
     bool finite_bounce = true;
     for (size_t l = 0; (l < number_of_steps) && finite_bounce; ++l)
     {
       x = x + (0.5*eps)*v;
-      arma::colvec g = x.is_finite() ? this->gradient_at(particle, current, x) : arma::colvec();
+      arma::colvec g = x.is_finite() ? sub(this->gradient_at(particle, current, full(x))) : arma::colvec();
       LocalMetric metric;
       if (x.is_finite() && g.is_finite())
-        metric = this->metric_at(particle, current, x);
+        metric = metric_of(x);
       finite_bounce = metric.valid;
       if (!finite_bounce)
         break;
@@ -254,7 +273,7 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
     }
     LocalMetric end_metric;
     if (finite_bounce)
-      end_metric = this->metric_at(particle, current, x);
+      end_metric = metric_of(x);
     if (!finite_bounce || !end_metric.valid)
     {
       log_ratio = -arma::datum::inf;
@@ -262,7 +281,7 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
       return output;
     }
     log_ratio = end_metric.log_density(v) - start_log_q;
-    output.set_stacked(this->variable, x, current);
+    output.set_stacked(this->variable, full(x), current);
     return output;
   }
   if (this->bounce)
@@ -271,7 +290,7 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
     // x0 or at the end (so nothing for the cache, C496)
     bool finite_bounce = true;
     for (size_t l = 0; (l < number_of_steps) && finite_bounce; ++l)
-      finite_bounce = this->bounce_step(particle, current, x, r, eps);
+      finite_bounce = this->bounce_step(particle, current, x, r, eps, inactive);
     Parameters output;
     // (C542, mcmc-kernels.md L4) extra chances, as hmc's (C518): the end,
     // then up to `chances` continuations of the same number of bounces, each
@@ -293,7 +312,7 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
         if (chance == this->chances)
           break;
         for (size_t l = 0; (l < number_of_steps) && finite_bounce; ++l)
-          finite_bounce = this->bounce_step(particle, current, x, r, eps);
+          finite_bounce = this->bounce_step(particle, current, x, r, eps, inactive);
       }
       if (!found)
       {
@@ -415,6 +434,7 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
     // (C508) the hierarchical metric: p ~ N(0, M(x0)), its explicit leapfrog,
     // and the kinetic energy with log|M(x)| / 2 at each end
     HierarchicalMetric metric = this->hierarchical_layout(current);
+    metric.set_inactive(n, inactive_entries); // (C1771)
     r = metric.draw_momentum(rng, x0);
     start = metric.kinetic(x0, r);
     for (size_t l = 0; (l < number_of_steps) && finite; ++l)
@@ -575,20 +595,22 @@ LocalMetric HMCProposalKernel::metric_at(const Particle &particle, const Paramet
 }
 
 bool HMCProposalKernel::bounce_step(const Particle &particle, const Parameters &base,
-                                    arma::colvec &x, arma::colvec &r, double eps) const
+                                    arma::colvec &x, arma::colvec &r, double eps, const arma::uvec* inactive) const
 {
-  x = x + (0.5*eps)*this->velocity(r);
+  x = x + (0.5*eps)*this->velocity(r, inactive);
   if (!x.is_finite())
     return false;
   arma::colvec g = this->gradient_at(particle, base, x);
   if (!g.is_finite())
     return false;
+  if (inactive != NULL)
+    g.elem(*inactive).zeros(); // (C1769)
   // C g, and g' C g; g' C r = (C g)' r, since C is symmetric
-  arma::colvec cg = this->velocity(g);
+  arma::colvec cg = this->velocity(g, inactive);
   double gcg = arma::dot(g, cg);
   if (gcg > 0.0)
     r = r - (2.0*arma::dot(cg, r)/gcg)*g;
-  x = x + (0.5*eps)*this->velocity(r);
+  x = x + (0.5*eps)*this->velocity(r, inactive);
   return x.is_finite() && r.is_finite();
 }
 
@@ -600,24 +622,78 @@ void HMCProposalKernel::check_size(arma::uword n) const
 }
 
 // r ~ N(0, C^-1): r = L^-T z with C = L L' (c^-1/2 z for C = c I)
-arma::colvec HMCProposalKernel::draw_momentum(RandomNumberGenerator &rng, arma::uword n) const
+arma::colvec HMCProposalKernel::draw_momentum(RandomNumberGenerator &rng, arma::uword n, const arma::uvec* inactive) const
 {
   const arma::mat &covariance = this->info.get_covariance();
   arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
   if (covariance.n_rows == 1)
-    return z/std::sqrt(covariance(0, 0));
-  return arma::solve(arma::trimatu(this->info.get_chol_lower().t()), z);
+  {
+    arma::colvec r = z/std::sqrt(covariance(0, 0));
+    if (inactive != NULL)
+      r.elem(*inactive).zeros(); // (C1767)
+    return r;
+  }
+  if (inactive == NULL)
+    return arma::solve(arma::trimatu(this->info.get_chol_lower().t()), z);
+  // (C1767) r_a ~ N(0, C_aa^-1) from the same n normals' active entries
+  const arma::uvec active = active_complement(n, *inactive);
+  arma::colvec r(n, arma::fill::zeros);
+  if (active.n_elem == 0)
+    return r;
+  const arma::mat lower = arma::chol(arma::mat(covariance.submat(active, active)), "lower");
+  r.elem(active) = arma::solve(arma::trimatu(lower.t()), arma::colvec(z.elem(active)));
+  return r;
 }
 
-arma::colvec HMCProposalKernel::velocity(const arma::colvec &r) const
+arma::colvec HMCProposalKernel::velocity(const arma::colvec &r, const arma::uvec* inactive) const
 {
   const arma::mat &covariance = this->info.get_covariance();
-  return (covariance.n_rows == 1) ? arma::colvec(covariance(0, 0)*r) : arma::colvec(covariance*r);
+  if (covariance.n_rows == 1)
+  {
+    arma::colvec v = covariance(0, 0)*r;
+    if (inactive != NULL)
+      v.elem(*inactive).zeros(); // (C1767)
+    return v;
+  }
+  if (inactive == NULL)
+    return arma::colvec(covariance*r);
+  // (C1767) C_aa r_a, and 0 at the inactive entries
+  const arma::uvec active = active_complement(r.n_elem, *inactive);
+  arma::colvec v(r.n_elem, arma::fill::zeros);
+  if (active.n_elem > 0)
+    v.elem(active) = covariance.submat(active, active)*arma::colvec(r.elem(active));
+  return v;
 }
 
-double HMCProposalKernel::kinetic(const arma::colvec &r) const
+double HMCProposalKernel::kinetic(const arma::colvec &r, const arma::uvec* inactive) const
 {
-  return 0.5*arma::dot(r, this->velocity(r));
+  const arma::colvec v = this->velocity(r, inactive);
+  if (inactive == NULL)
+    return 0.5*arma::dot(r, v);
+  // (C1767) over the active entries (r there is not used: it is 0 at the
+  // start and changes only by the gradient, which is 0 there)
+  const arma::uvec active = active_complement(r.n_elem, *inactive);
+  return 0.5*arma::dot(arma::colvec(r.elem(active)), arma::colvec(v.elem(active)));
+}
+
+bool HMCProposalKernel::set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  // ((C1769) hug's bounce steps too; (C1771) and HugHess and the hierarchical metric)
+  if ((typeid(*this) != typeid(HMCProposalKernel)) || (variable != this->variable))
+    return false;
+  this->enable_active_indicator(variable, indicator, dimension);
+  return true;
+}
+
+arma::uvec HMCProposalKernel::trajectory_inactive(const Particle &particle) const
+{
+  // ((C1769) bounce steps (hug) are masked too; (C1771) and the hierarchical
+  // metric, through HierarchicalMetric::set_inactive, and the Hessian metric)
+  (void)0;
+  const arma::mat* value = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
+  if (value == NULL)
+    return arma::uvec();
+  return this->inactive_entries(particle, this->variable, value->n_elem);
 }
 
 double HMCProposalKernel::log_density_at(const Particle &particle,

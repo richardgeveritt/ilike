@@ -77,6 +77,10 @@ TargetSpecification target_specification(
     from_numbers = model["annealing_from"].as_doubles();
   if (model.contains("factor")) {
     RecipeValue factors = model["factor"];
+    // (PS-7) a prior drawn given the sequence's values
+    for (size_t i = 0; i < factors.size(); ++i)
+      if (factors[i].is_list() && factors[i].contains("prior_reads_sequence"))
+        target.prior_reads_sequence = true;
     for (size_t j = 0; j < factors_affected_by_smc_sequence.size(); ++j) {
       if ((factors_affected_by_smc_sequence[j] < 0) ||
           (size_t(factors_affected_by_smc_sequence[j]) >= factors.size()))

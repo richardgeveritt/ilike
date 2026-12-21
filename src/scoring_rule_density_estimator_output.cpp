@@ -170,6 +170,17 @@ arma::colvec ScoringRuleDensityEstimatorOutput::tempering_weights(arma::uword n)
   return this->estimator->observation_weights(n, this->active_terms, this->active_share);
 }
 
+// (dev/efficiency.md, parallel sbi factors) the simulations, noise and
+// cached terms are this output's own; the rule is read from the estimator
+bool ScoringRuleDensityEstimatorOutput::repoint_estimator(DensityEstimator* estimator_in)
+{
+  ScoringRuleDensityEstimator* estimator = dynamic_cast<ScoringRuleDensityEstimator*>(estimator_in);
+  if (estimator == NULL)
+    return false;
+  this->estimator = estimator;
+  return true;
+}
+
 double ScoringRuleDensityEstimatorOutput::evaluate(const Data &point) const
 {
   if (this->estimator->is_prequential())

@@ -88,6 +88,32 @@ public:
   // for the features written as expressions
   std::map<std::string, std::pair<arma::uword, arma::uword>> offsets; // name -> (offset, size)
   std::map<std::string, std::pair<arma::uword, arma::uword>> shapes;  // name -> (rows, columns)
+  // (C1771) the entries beyond a model indicator (for one trajectory): their
+  // momentum, velocity and kicks 0, and their kinetic energy and log mass left
+  // out of H, so the dynamics are RMHMC on the other entries (whose masses
+  // still read only the other blocks); empty when all are active
+  arma::uvec inactive;
+  arma::uvec inactive_flag; // 1 at the inactive entries of the stacked vector
+  void set_inactive(arma::uword n, const arma::uvec &inactive_in)
+  {
+    this->inactive = inactive_in;
+    this->inactive_flag.reset();
+    if (inactive_in.n_elem > 0)
+    {
+      this->inactive_flag.zeros(n);
+      this->inactive_flag.elem(inactive_in).ones();
+    }
+  }
+  // 1 at block b's active elements, 0 at its inactive ones
+  arma::colvec active_weights(size_t b) const
+  {
+    arma::colvec w(this->positions[b].n_elem, arma::fill::ones);
+    if (this->inactive.n_elem > 0)
+      for (arma::uword i = 0; i < w.n_elem; ++i)
+        if (this->inactive_flag(this->positions[b](i)))
+          w(i) = 0.0;
+    return w;
+  }
 
   // the layout of `block` (variables stacked in their order in the name) at `base`
   void setup(const std::string &block, const std::vector<std::string> &names, const Parameters &base)
@@ -275,8 +301,11 @@ public:
   arma::colvec force(const arma::colvec &x, const arma::colvec &g) const
   {
     arma::colvec out = g;
+    // ((C1771) the log masses of the active elements only)
     for (size_t b = 0; b < this->blocks.size(); ++b)
-      out -= 0.5*this->weighted_gradient(b, x, arma::colvec(this->positions[b].n_elem, arma::fill::ones));
+      out -= 0.5*this->weighted_gradient(b, x, this->active_weights(b));
+    if (this->inactive.n_elem > 0)
+      out.elem(this->inactive).zeros();
     return out;
   }
 
@@ -286,9 +315,11 @@ public:
   {
     const arma::uvec &positions = this->positions[b];
     const arma::colvec inverse = arma::exp(-this->log_masses(b, x));
-    const arma::colvec pb = p.elem(positions);
+    const arma::colvec pb = arma::colvec(p.elem(positions)) % this->active_weights(b); // ((C1771) 0 at inactive elements)
     x.elem(positions) += h*(inverse%pb);
     p += (0.5*h)*this->weighted_gradient(b, x, pb%pb%inverse);
+    if (this->inactive.n_elem > 0)
+      p.elem(this->inactive).zeros();
   }
 
   // the order of the flows: the blocks in reverse of the order written
@@ -319,6 +350,8 @@ public:
     arma::colvec p = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(x.n_elem, 1)));
     for (size_t b = 0; b < this->blocks.size(); ++b)
       p.elem(this->positions[b]) %= arma::exp(0.5*this->log_masses(b, x));
+    if (this->inactive.n_elem > 0)
+      p.elem(this->inactive).zeros(); // (C1771)
     return p;
   }
 
@@ -328,6 +361,8 @@ public:
     arma::colvec v = p;
     for (size_t b = 0; b < this->blocks.size(); ++b)
       v.elem(this->positions[b]) %= arma::exp(-this->log_masses(b, x));
+    if (this->inactive.n_elem > 0)
+      v.elem(this->inactive).zeros(); // (C1771)
     return v;
   }
 
@@ -339,7 +374,7 @@ public:
     {
       const arma::colvec log_m = this->log_masses(b, x);
       const arma::colvec pb = p.elem(this->positions[b]);
-      out += 0.5*arma::accu(pb%pb%arma::exp(-log_m) + log_m);
+      out += 0.5*arma::accu((pb%pb%arma::exp(-log_m) + log_m) % this->active_weights(b)); // ((C1771) the active elements)
     }
     return out;
   }

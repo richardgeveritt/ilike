@@ -67,6 +67,14 @@ public:
   // (unbiased MCMC, unbiased-mcmc.md UM-2) coupled steps of the parts
   bool can_couple(std::string &why) const;
   bool can_meet() const;
+  // (UM-27.6) every part's kept state equal
+  bool kept_states_equal(const Particle &x, const Particle &y) const
+  {
+    for (const auto &move : this->moves)
+      if (!move->kept_states_equal(x, y))
+        return false;
+    return true;
+  }
   void check_coupled_start(const Particle &x) const;
   void coupled_move_in_place(RandomNumberGenerator &rng,
                              Particle &x,

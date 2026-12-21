@@ -30,6 +30,12 @@ public:
   Kernel* duplicate() const;
   ProposalKernel* proposal_kernel_duplicate() const;
   Parameters trajectory(RandomNumberGenerator &rng, const Particle &particle, double &log_ratio) const;
+  // (unbiased-mcmc.md UM-30) coupled by common random numbers, with the
+  // maximal coupling once the two chains' conditionals agree (as the normal
+  // block, UM-27.3)
+  CouplingKind natural_coupling() const { return (typeid(*this) == typeid(DirichletBlockProposalKernel)) ? CouplingKind::common : CouplingKind::none; }
+  bool couples_by_choice() const { return typeid(*this) == typeid(DirichletBlockProposalKernel); }
+  bool common_can_meet() const { return typeid(*this) == typeid(DirichletBlockProposalKernel); }
 };
 
 // gibbs([mu, v]) on a mean and a variance with a normal-inverse-gamma full
@@ -52,6 +58,10 @@ public:
   Kernel* duplicate() const;
   ProposalKernel* proposal_kernel_duplicate() const;
   Parameters trajectory(RandomNumberGenerator &rng, const Particle &particle, double &log_ratio) const;
+  // (UM-30) as the Dirichlet block
+  CouplingKind natural_coupling() const { return (typeid(*this) == typeid(NormalInverseGammaBlockProposalKernel)) ? CouplingKind::common : CouplingKind::none; }
+  bool couples_by_choice() const { return typeid(*this) == typeid(NormalInverseGammaBlockProposalKernel); }
+  bool common_can_meet() const { return typeid(*this) == typeid(NormalInverseGammaBlockProposalKernel); }
 protected:
   bool mean_first;
 };

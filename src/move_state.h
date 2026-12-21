@@ -65,7 +65,12 @@ inline void keep_move_state(Particle &particle, const std::string &key, const ar
 {
   std::shared_ptr<Parameters> state = (particle.move_state != NULL) ? std::make_shared<Parameters>(*particle.move_state)
                                                                      : std::make_shared<Parameters>();
-  (*state)[key] = value;
+  // (C1970) a new matrix, not a write through the old one: the copied state
+  // shares its matrices with the old state (Parameters copies are shallow),
+  // which the particle's copies keep. Writing through it gave a resampled
+  // particle's siblings the first one's momentum (and raced when they moved
+  // in parallel threads).
+  state->overwrite_variable(key, value);
   particle.move_state = state;
 }
 

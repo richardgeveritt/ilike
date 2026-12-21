@@ -119,6 +119,12 @@ public:
 
   GaussianProposalInfo* get_gaussian_proposal_info(const std::string &variable);
 
+  // (C1766, owner: "Active block of mass") on a whole variable in loops to a
+  // model indicator, the step moves only the active entries, with the active
+  // block of the mass: by exact class, and not with a position-dependent
+  // metric (hierarchical, expanded_mean)
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
+
   // (C590, RL in dev/algorithms/mcmc-kernels.md) langevin(…, metric =
   // hierarchical(…)): Riemannian MALA (under metropolis_hastings) and SGLD
   // (under unadjusted) with V2's metric, whose masses are diagonal and depend
@@ -189,14 +195,26 @@ protected:
   bool hierarchical = false;     // (C590)
   bool expanded_mean = false;    // (C591)
   bool position_metric() const { return this->hierarchical || this->expanded_mean; }
+  // (C1766) the gradient with its inactive entries zero (they are in no
+  // factor, so it is zero there already; made exact, so that the drift of the
+  // active entries uses only the active block of the mass), and the step's log
+  // density over the active entries alone, N(drift_a, scale M_aa)
+  arma::colvec active_gradient(const Particle &particle, const std::string &variable, arma::colvec gradient) const;
+  double step_log_density(const Particle &old_particle, const std::string &variable, const arma::colvec &proposed,
+                          const arma::colvec &mean, double scale, const GaussianProposalInfo &info) const;
   HierarchicalMetric hierarchical_metric;
   // (C590) M(x)^-1's diagonal for the block at x (laid out at base)
   arma::colvec inverse_masses(const std::string &variable, const Parameters &base, const arma::colvec &x) const;
   // (C590) a draw of the step, and its log density, with the metric
+  // ((C1771) inactive: the entries beyond a model indicator; the metric is
+  // diagonal, so the step factorises over the entries given x: the draw puts
+  // those entries back, and the density is over the others)
   arma::colvec hierarchical_draw(RandomNumberGenerator &rng, const std::string &variable, const Parameters &base,
-                                 const arma::colvec &x, double scale, const arma::colvec &gradient) const;
+                                 const arma::colvec &x, double scale, const arma::colvec &gradient,
+                                 const arma::uvec &inactive = arma::uvec()) const;
   double hierarchical_log_density(const std::string &variable, const Parameters &base, const arma::colvec &x, double scale,
-                                  const arma::colvec &gradient, const arma::colvec &proposed) const;
+                                  const arma::colvec &gradient, const arma::colvec &proposed,
+                                  const arma::uvec &inactive = arma::uvec()) const;
   SimultaneousPerturbation spsa; // (O2) inactive while spsa.c = 0
   // (O2) the log of the kernel's factors at the point z of variable (a new
   // particle there); (Z2) of the factors of index, if given

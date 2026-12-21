@@ -138,6 +138,14 @@ void PCNProposalKernel::make_copy(const PCNProposalKernel &another)
   this->laplace_cols = another.laplace_cols;
 }
 
+bool PCNProposalKernel::set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  if ((typeid(*this) != typeid(PCNProposalKernel)) || (variable != this->variable) || (this->on_subspace != NULL) || (this->laplace != NULL))
+    return false;
+  this->enable_active_indicator(variable, indicator, dimension);
+  return true;
+}
+
 double PCNProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                                          const Particle &old_particle) const
 {
@@ -182,6 +190,10 @@ double PCNProposalKernel::specific_evaluate_kernel(const Particle &proposed_part
   // from the kernel's own (old_particle and proposed_particle share the
   // tuning, so the same rho in both directions)
   double r = this->rho_at(old_particle);
+  // (C1768) the active block's density
+  const arma::uvec inactive = this->inactive_entries(old_particle, this->variable, x.n_elem);
+  if (inactive.n_elem > 0)
+    return active_gaussian_log_density(x, m + r*(u - m), (1.0 - r*r)*(this->lower_chol*this->lower_chol.t()), inactive);
   if (r == this->rho)
     return dmvnorm_using_precomp(x, m + r*(u - m), this->inverse_step_cov, this->log_det_step_cov);
   double factor = (1.0 - this->rho*this->rho)/(1.0 - r*r);
@@ -227,6 +239,7 @@ Parameters PCNProposalKernel::simulate(RandomNumberGenerator &rng,
   }
   const Parameters &current = particle.get_transformed_parameters(this);
   arma::colvec x = pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho_at(particle));
+  this->keep_inactive(particle, this->variable, x, current.get_colvec(this->variable)); // (C1768)
   Parameters output;
   output.set_stacked(this->variable, x, current);
   return output;
@@ -250,7 +263,9 @@ void PCNProposalKernel::simulate_into(RandomNumberGenerator &rng,
     return;
   }
   const Parameters &current = particle.get_transformed_parameters(this);
-  target.write(this->variable, pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho_at(particle)), current);
+  arma::colvec x = pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho_at(particle));
+  this->keep_inactive(particle, this->variable, x, current.get_colvec(this->variable)); // (C1768)
+  target.write(this->variable, x, current);
 }
 
 Parameters PCNProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
@@ -313,6 +328,25 @@ bool PCNProposalKernel::can_be_evaluated() const
 
 void PCNProposalKernel::set_data(Data* data_in)
 {
+}
+
+
+// (UM-29) the step's Gaussian at a point (the plain kernel), on its own scale
+bool PCNProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
+                                         arma::colvec &mean_out, arma::mat &covariance_out) const
+{
+  if ((this->laplace != NULL) || this->on_subspace || (this->get_transform() != NULL))
+    return false;
+  const Parameters &current = from.get_transformed_parameters(this);
+  const arma::colvec u = current.get_colvec(this->variable);
+  const arma::colvec m = this->mean_at(current);
+  if (u.n_elem != m.n_elem)
+    return false;
+  const double r = this->rho_at(from);
+  variables = {this->variable};
+  mean_out = m + r*(u - m);
+  covariance_out = (1.0 - r*r)*(this->lower_chol*this->lower_chol.t());
+  return true;
 }
 
 }

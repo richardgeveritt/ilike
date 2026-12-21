@@ -1,6 +1,7 @@
 #include "gaussian_noise_proposal_kernel.h" // (TW-S3: stack_gaussian_blocks, sorted_keys)
 #include <iterator>
 #include "gaussian_random_walk_proposal_kernel.h"
+#include "coupled_draws.h" // (C1810) coupled_proposal_unmasked
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 #include "distributions.h"
@@ -138,6 +139,18 @@ void GaussianRandomWalkProposalKernel::make_copy(const GaussianRandomWalkProposa
   this->proposal_info = another.proposal_info;
 }
 
+bool GaussianRandomWalkProposalKernel::set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  // (by exact class: the componentwise and principal-components subclasses
+  // simulate otherwise)
+  if ((typeid(*this) != typeid(GaussianRandomWalkProposalKernel)) || (this->proposal_info.find(variable) == this->proposal_info.end()))
+    return false;
+  this->enable_active_indicator(variable, indicator, dimension);
+  return true;
+}
+
+// ((C1765, C1810) keep_inactive and mask_coupled: ProposalKernel's, C1766)
+
 double GaussianRandomWalkProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                                   const Particle &old_particle) const
 {
@@ -194,7 +207,10 @@ void GaussianRandomWalkProposalKernel::simulate_into(RandomNumberGenerator &rng,
        ++i)
   {
     const Parameters &current = particle.get_transformed_parameters(this);
-    target.write(i->first, random_walk_step(rng, i->first, current.get_colvec(i->first), i->second, this->tuning_values(particle)), current);
+    const arma::colvec from = current.get_colvec(i->first);
+    arma::colvec step = random_walk_step(rng, i->first, from, i->second, this->tuning_values(particle));
+    this->keep_inactive(particle, i->first, step, from); // (C1765)
+    target.write(i->first, step, current);
   }
 }
 
@@ -207,7 +223,10 @@ Parameters GaussianRandomWalkProposalKernel::simulate(RandomNumberGenerator &rng
        ++i)
   {
     const Parameters &current = particle.get_transformed_parameters(this);
-    output.set_stacked(i->first, random_walk_step(rng, i->first, current.get_colvec(i->first), i->second, this->tuning_values(particle)), current);
+    const arma::colvec from = current.get_colvec(i->first);
+    arma::colvec step = random_walk_step(rng, i->first, from, i->second, this->tuning_values(particle));
+    this->keep_inactive(particle, i->first, step, from); // (C1765)
+    output.set_stacked(i->first, step, current);
   }
   return output;
 }

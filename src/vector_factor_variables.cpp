@@ -514,6 +514,10 @@ arma::mat VectorFactorVariables::direct_subsample_get_gradient_of_log(const std:
 arma::mat VectorFactorVariables::direct_get_gradient_of_log(const Index* index,
                                                             const std::string &variable) const
 {
+  // (C1762) every caller passes an index today; a future NULL stops with a
+  // message instead of crashing
+  if (index==NULL)
+    Rcpp::stop("VectorFactorVariables::direct_get_gradient_of_log: internal: no index of factors given (for all factors, use the version without an index).");
   arma::mat current_parameter = this->particle->parameters[variable];
   arma::mat result(current_parameter.n_rows,current_parameter.n_cols);
   for (auto i=index->begin();

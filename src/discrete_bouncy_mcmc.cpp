@@ -96,20 +96,27 @@ Particle DiscreteBouncyMCMC::move(RandomNumberGenerator &rng,
   kernel->check_size(n);
   const double eps = kernel->step_size();
   const double rho = kernel->get_persistence();
+  // (C1769) the entries beyond a model indicator
+  const arma::uvec inactive_entries = kernel->trajectory_inactive(particle);
+  const arma::uvec* inactive = (inactive_entries.n_elem > 0) ? &inactive_entries : NULL;
+  auto active_gradient = [&](arma::colvec g) -> arma::colvec {
+    if (inactive != NULL)
+      g.elem(inactive_entries).zeros();
+    return g; };
 
   // the momentum kept from the last iteration, or a fresh one
   arma::colvec p;
   const bool found = find_move_state(particle, this->key, n, p);
   if (!found)
-    p = kernel->draw_momentum(rng, n);
+    p = kernel->draw_momentum(rng, n, inactive);
   // 1. refresh (keeps N(0, C^-1))
   if (rho < 1.0)
-    p = rho*p + std::sqrt(1.0 - rho*rho)*kernel->draw_momentum(rng, n);
+    p = rho*p + std::sqrt(1.0 - rho*rho)*kernel->draw_momentum(rng, n, inactive);
 
   const double log_pi_x = nan_as_zero_target(particle.get_cached_likelihoods(index)); // (C572) NaN is zero density
 
   // 2. y1 = x + e C p
-  const arma::colvec y1 = x + eps*kernel->velocity(p);
+  const arma::colvec y1 = x + eps*kernel->velocity(p, inactive);
   std::shared_ptr<Particle> point1;
   const double log_pi_y1 = nan_as_zero_target(kernel->log_density_at(particle, current, y1, index, new_outputs, point1));
   const double log_a1 = log_alpha(log_pi_x, log_pi_y1);
@@ -133,15 +140,15 @@ Particle DiscreteBouncyMCMC::move(RandomNumberGenerator &rng,
     // reverse path, from (x, -w), would have rejected x - e C w
     if ((log_pi_x == -arma::datum::inf) || (log_a1 == 0.0))
       return rejected;
-    const arma::colvec gx = kernel->gradient_at(particle, current, x);
+    const arma::colvec gx = active_gradient(kernel->gradient_at(particle, current, x));
     if (!gx.is_finite())
       return rejected;
     arma::colvec w = p;
-    const arma::colvec cgx = kernel->velocity(gx);
+    const arma::colvec cgx = kernel->velocity(gx, inactive);
     const double gcgx = arma::dot(gx, cgx);
     if (gcgx > 0.0)
       w = w - (2.0*arma::dot(cgx, w)/gcgx)*gx;
-    const arma::colvec back = x - eps*kernel->velocity(w);
+    const arma::colvec back = x - eps*kernel->velocity(w, inactive);
     std::shared_ptr<Particle> point_back;
     const double log_pi_back = nan_as_zero_target(kernel->log_density_at(particle, current, back, index, new_outputs, point_back));
     const double log_u = std::log(runif(rng));
@@ -157,16 +164,16 @@ Particle DiscreteBouncyMCMC::move(RandomNumberGenerator &rng,
   }
   if ((log_pi_y1 == -arma::datum::inf) || !y1.is_finite())
     return rejected;
-  const arma::colvec g = kernel->gradient_at(particle, current, y1);
+  const arma::colvec g = active_gradient(kernel->gradient_at(particle, current, y1));
   if (!g.is_finite())
     return rejected;
   // (C526) outer reflects p, normal (C520) -p
   arma::colvec w = (kernel->bounce == DiscreteBouncyProposalKernel::Bounce::outer) ? arma::colvec(p) : arma::colvec(-p);
-  const arma::colvec cg = kernel->velocity(g);
+  const arma::colvec cg = kernel->velocity(g, inactive);
   const double gcg = arma::dot(g, cg);
   if (gcg > 0.0)
     w = w - (2.0*arma::dot(cg, w)/gcg)*g;
-  const arma::colvec y2 = y1 + eps*kernel->velocity(w);
+  const arma::colvec y2 = y1 + eps*kernel->velocity(w, inactive);
   std::shared_ptr<Particle> point2;
   const double log_pi_y2 = nan_as_zero_target(kernel->log_density_at(particle, current, y2, index, new_outputs, point2));
   const double log_u = std::log(runif(rng));

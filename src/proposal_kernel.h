@@ -289,6 +289,20 @@ public:
   virtual void set_index(Index* index_in)=0;
   
   virtual void set_index_if_null(Index* index_in)=0;
+
+  // (C1765) the moved variable's entries beyond a model indicator's value
+  // (variable in loops to k) are in no factor: a kernel that can leaves them
+  // unchanged, and returns true; by default the kernel moves them as before
+  // (valid, since they are in no factor, but they drift)
+  virtual bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension) { return false; }
+  // (C1810) whether set_active_indicator took effect; and, for coupled
+  // proposals drawn from the kernel's unmasked law (coupled_proposals), each
+  // chain's proposal masked by its own indicator (y's proposal made explicit
+  // when the masks part it from x's)
+  // ((C1766) shared by the kernels that take an indicator: the random walk
+  // and Langevin; they call enable_active_indicator)
+  bool has_active_indicator() const { return !this->active_indicator.empty(); }
+  void mask_coupled(const Particle &x, const Particle &y, CoupledProposals &proposals) const;
   
   int get_instance_index() const;
   // a particle's own tuning values for this kernel (esjd in SMC, C211), or
@@ -346,7 +360,7 @@ public:
   // `particle`; and the log density of the kernel's draw on its own scale
   // (no Jacobian), from `old` to `proposed` (both on the model's scale)
   Parameters coupled_model_point(const Particle &particle, const Parameters &simulated) const;
-  double proposal_scale_log_density(const Parameters &proposed, const Parameters &old) const;
+  double proposal_scale_log_density(const Parameters &proposed, const Particle &old) const;
   // (UM-8.4) proposals from x and from y, drawn jointly (each from this
   // kernel's law from its own chain), in two parts: coupled_proposals draws
   // them (for common random numbers, only the seed of the step's stream), and
@@ -356,11 +370,32 @@ public:
   // (UM-25) whether, with common random numbers, the kernel also couples a
   // choice of its own maximally (multinomial HMC's point of the trajectory)
   virtual bool couples_by_choice() const { return false; }
+  // (UM-27.2) whether the kernel takes the couplings along the target's
+  // gradient (gcrn, gcrefl): a Gaussian random walk
+  virtual bool couples_by_gradient() const { return false; }
+  // (UM-27.3) whether, with common random numbers, two different chains can
+  // still meet through this kernel: an exact draw from a full conditional
+  // that depends only on the other variables (a Gibbs block), coupled
+  // maximally once the two chains' conditionals agree
+  virtual bool common_can_meet() const { return false; }
+  // (UM-35) whether, with a model indicator, the kernel draws on the active
+  // block alone (hop), rather than drawing the whole vector and putting the
+  // inactive entries back: two chains with different active blocks then have
+  // proposals on different coordinates, and are drawn independently
+  virtual bool draws_on_active_block() const { return false; }
+  // (UM-27.2) target_index: the factors of the move's target, whose gradient
+  // gcrn and gcrefl use (NULL for other couplings)
   void coupled_proposals(RandomNumberGenerator &rng,
                          const Particle &x,
                          const Particle &y,
                          const Coupling &coupling,
-                         CoupledProposals &proposals) const;
+                         CoupledProposals &proposals,
+                         const Index* target_index = NULL) const;
+  // (UM-27.2) for accept = maximal: r = q_m/q at each chain's own proposal
+  // (q_m the smaller of the two chains' proposal densities there), from the
+  // kernel's densities on its own scale
+  void maximal_accept_ratios(const Particle &x, const Particle &y, const CoupledProposals &proposals,
+                             double &ratio_x, double &ratio_y) const;
   void build_coupled(const CoupledProposals &proposals,
                      bool second,
                      const Particle &from,
@@ -373,6 +408,28 @@ public:
   // Proposal needs to call simulate in all llhdoutputs
   
 protected:
+
+  // (C1765, C1766) the indicator set by set_active_indicator, and the masks
+  // that read it: the entries of the active variable (on the kernel's scale,
+  // stacked as get_colvec) at or beyond the indicator's value in its rows
+  // (dimension 0) or columns (1); empty if none, or if the shapes do not
+  // match (a transform that changes the size)
+  void enable_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
+  arma::uvec inactive_entries(const Particle &particle, const std::string &variable, arma::uword size) const;
+  // the inactive entries of proposed set back to current (not while
+  // coupled_proposals draws from the unmasked law)
+  void keep_inactive(const Particle &particle, const std::string &variable,
+                     arma::colvec &proposed, const arma::colvec &current) const;
+  // (C1768) the entries of 0, …, n - 1 not in inactive; and log N(x; mean,
+  // covariance) over those entries alone (the marginal of a Gaussian step
+  // whose inactive entries are then put back)
+  static arma::uvec active_complement(arma::uword n, const arma::uvec &inactive);
+  static double active_gaussian_log_density(const arma::colvec &x, const arma::colvec &mean,
+                                            const arma::mat &covariance, const arma::uvec &inactive);
+  std::string active_variable;
+  std::string active_indicator;
+  size_t active_dimension = 0;
+
   
   friend CompositeProposalKernel;
   friend CompositeIndependentProposalKernel;

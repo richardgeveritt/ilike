@@ -10,6 +10,8 @@ using namespace Rcpp;
 namespace ilike
 {
 
+class DensityEstimator;
+
 class DensityEstimatorOutput
 {
   
@@ -28,6 +30,12 @@ public:
   void fit(const std::vector<Parameters> &points);
   
   virtual double evaluate(const Parameters &point) const=0;
+
+  // (dev/efficiency.md, parallel sbi factors) point this output at
+  // estimator_in, the same estimator in another copy of the factors (after a
+  // parallel group's moves, made with the group's copy). False if this kind
+  // of output cannot be repointed.
+  virtual bool repoint_estimator(DensityEstimator* estimator_in) { return false; }
   
 protected:
   

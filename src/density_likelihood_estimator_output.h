@@ -46,6 +46,9 @@ public:
   void subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters);
   
   LikelihoodEstimator* get_likelihood_estimator() const;
+  // (dev/efficiency.md, parallel sbi factors) to the same factor in another
+  // copy of the factors, its density estimators included
+  bool repoint_estimator(LikelihoodEstimator* estimator_in);
   
   arma::mat get_gradient_of_log(const std::string &variable,
                                 const Parameters &x);

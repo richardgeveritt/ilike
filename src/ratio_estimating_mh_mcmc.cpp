@@ -347,6 +347,19 @@ bool RatioEstimatingMHMCMC::can_couple(std::string &why) const
     why = "the move adapts as the chain runs; the kernel of a coupled pair must stay the same";
     return false;
   }
+  // (UM-27.2) gcrn and gcrefl follow the target's gradient, which a ratio
+  // estimated by auxiliary draws does not give
+  if (this->coupling.maximal_accept)
+  {
+    why = "accept = maximal is not available for a move that estimates its ratio (exchange, averaged)";
+    return false;
+  }
+  if ((this->coupling.kind == CouplingKind::gcrn) || (this->coupling.kind == CouplingKind::gcrefl))
+  {
+    why = "coupling = " + coupling_name(this->coupling.kind) + " follows the target's gradient, which a move that estimates its "
+          "ratio (exchange, averaged) does not have; use reflection or maximal";
+    return false;
+  }
   return this->proposal->can_couple(this->coupling, why);
 }
 

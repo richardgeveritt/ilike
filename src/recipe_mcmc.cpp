@@ -194,6 +194,16 @@ IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model,
           if (proposal != NULL) {
             proposals.push_back(proposal);
           }
+        } else if (current_factor.contains("prior_reads_sequence") && current_factor.contains("evaluate_log_prior") &&
+                   current_factor.contains("simulate_prior_given")) {
+          // (PS-7) the prior drawn given the sequence's values
+          static Parameters no_sequence_proposal_parameters;
+          SequenceGivenPriorProposalKernel *given = new SequenceGivenPriorProposalKernel(
+              current_factor["simulate_prior_given"].function_pointer<SimulateIndependentProposalPtr>(),
+              current_factor["evaluate_log_prior"].function_pointer<EvaluateLogDistributionPtr>());
+          given->set_proposal_parameters(&no_sequence_proposal_parameters);
+          proposal = given;
+          proposals.push_back(proposal);
         } else if (current_factor.contains("latent_field_prior") && current_factor.contains("evaluate_log_prior") &&
                    current_factor.contains("simulate_prior_given")) {
           // (L4) a latent field's prior, drawn given the parameters drawn
@@ -257,6 +267,16 @@ get_prior_as_simulate_only_proposal(const RecipeValue &model,
           if (proposal != NULL) {
             proposals.push_back(proposal);
           }
+        } else if (current_factor.contains("prior_reads_sequence") && current_factor.contains("evaluate_log_prior") &&
+                   current_factor.contains("simulate_prior_given")) {
+          // (PS-7) the prior drawn given the sequence's values
+          static Parameters no_sequence_proposal_parameters;
+          SequenceGivenPriorProposalKernel *given = new SequenceGivenPriorProposalKernel(
+              current_factor["simulate_prior_given"].function_pointer<SimulateIndependentProposalPtr>(),
+              current_factor["evaluate_log_prior"].function_pointer<EvaluateLogDistributionPtr>());
+          given->set_proposal_parameters(&no_sequence_proposal_parameters);
+          proposal = given;
+          proposals.push_back(proposal);
         } else if (current_factor.contains("simulate_prior_given")) {
           // the prior of a variable integrated out (dev/plan.md 3.21, step
           // (b)), simulated given the outer parameters: the kernel merges
@@ -320,6 +340,16 @@ static ProposalKernel *make_choice_proposal(const RecipeValue &node, const Recip
   return choice;
 }
 
+// (C1765) a move on a whole variable in loops to a model indicator: the
+// lowering's active_indicator and active_dimension on the proposal's entry;
+// kernels that can leave the entries beyond the indicator unchanged
+static void set_proposal_active_indicator(ProposalKernel *proposal, const RecipeValue &proposal_info) {
+  if ((proposal == NULL) || !proposal_info.is_list() || !proposal_info.contains("active_indicator"))
+    return;
+  proposal->set_active_indicator(proposal_info["variables"].as_string(), proposal_info["active_indicator"].as_string(),
+                                 size_t(proposal_info["active_dimension"].as_double()));
+}
+
 ProposalKernel *get_mh_proposal(const RecipeValue &current_proposal,
                                 const RecipeValue &model_parameters, Data *data) {
   ProposalKernel *proposal;
@@ -332,6 +362,7 @@ ProposalKernel *get_mh_proposal(const RecipeValue &current_proposal,
       } else if (proposal_info.contains("type") &&
           proposal_info.contains("variables")) {
         proposal = make_builtin_proposal(proposal_info, BuiltinRole::MHProposal, model_parameters);
+        set_proposal_active_indicator(proposal, proposal_info);
       } else {
         stop("Missing information for proposal in model file.");
       }
@@ -426,6 +457,7 @@ ProposalKernel *get_unadjusted_proposal(const RecipeValue &current_proposal,
       if (proposal_info.contains("type") &&
           proposal_info.contains("variables")) {
         proposal = make_builtin_proposal(proposal_info, BuiltinRole::UnadjustedProposal, model_parameters);
+        set_proposal_active_indicator(proposal, proposal_info); // (C1766)
       } else {
         stop("Missing information for proposal in model file.");
       }
@@ -536,6 +568,7 @@ SymmetricProposalKernel *get_m_proposal(const RecipeValue &current_proposal,
       if (proposal_info.contains("type") &&
           proposal_info.contains("variables")) {
         proposal = make_builtin_symmetric_proposal(proposal_info, BuiltinRole::MProposal, model_parameters);
+        set_proposal_active_indicator(proposal, proposal_info);
       } else {
         stop("Missing information for proposal in model file.");
       }
@@ -620,8 +653,24 @@ static void set_move_coupling(MCMC *mcmc, const RecipeValue &proposal_info) {
     coupling.kind = CouplingKind::common;
   else if (kind == "w2")
     coupling.kind = CouplingKind::w2;
+  else if (kind == "gcrn")
+    coupling.kind = CouplingKind::gcrn;
+  else if (kind == "gcrefl")
+    coupling.kind = CouplingKind::gcrefl;
+  else if (kind == "maximal_then_common")
+    coupling.kind = CouplingKind::maximal_then_common;
   else
-    stop("coupling = " + kind + ": the couplings are automatic, reflection, maximal (or maximal(eta = …)), common and w2.");
+    stop("coupling = " + kind + ": the couplings are automatic, reflection, maximal (or maximal(eta = …)), common, w2, gcrn, gcrefl "
+         "and maximal_then_common.");
+  // (UM-27.2) reflection(accept = maximal), maximal(accept = maximal)
+  if (entry.contains("accept"))
+    coupling.maximal_accept = (entry["accept"].as_string() == "maximal");
+  if (entry.contains("switch"))
+  {
+    coupling.switch_distance = entry["switch"].as_double();
+    if (!(coupling.switch_distance > 0.0) || !std::isfinite(coupling.switch_distance))
+      stop("coupling = " + kind + "(switch = …): switch is a positive distance.");
+  }
   if (entry.contains("eta"))
   {
     coupling.eta = entry["eta"].as_double();
@@ -1591,7 +1640,16 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
         const size_t factor = size_t(settings["factor"].as_double()) - 1;
         const bool backward = settings["backward"].as_bool();
         InvolutionProposalKernel *kernel = new InvolutionProposalKernel();
-        if (several)
+        // (UM-27.6) pimh(x): a fresh run proposed, then x drawn from it
+        const bool independent = settings.contains("independent") && settings["independent"].as_bool();
+        if (independent)
+        {
+          if (several)
+            mcmc = new ParticleIndependentMCMC(1, kernel, variable, factor, backward);
+          else
+            mcmc = new ParticleIndependentMCMC(termination_method, kernel, variable, factor, backward);
+        }
+        else if (several)
           mcmc = new SamplePathMCMC(1, kernel, variable, factor, backward);
         else
           mcmc = new SamplePathMCMC(termination_method, kernel, variable, factor, backward);
@@ -2176,6 +2234,8 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
               // (C468) entries beyond the model indicator's value skipped
               if (elements.contains("active_indicator"))
                 scan->set_active_indicator(elements["active_indicator"].as_string(), size_t(elements["active_dimension"].as_double()));
+              // (unbiased MCMC, UM-27.3) the move's coupling = … for its element draws
+              set_move_coupling(scan, current_proposal_info);
               mcmc = scan;
               move_factors.push_back(set_move_factor_indices(mcmc, current_proposal_info, "m", full_index,
                                                              check_factor_index, simulate_m_proposal_index + 1, appended));

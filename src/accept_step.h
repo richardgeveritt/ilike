@@ -53,17 +53,39 @@ public:
   // (BA-2) the generator of the decision's other draws (the Bernoulli
   // factory's portkey coin and flips): the move's, by default
   RandomNumberGenerator& generator() { return *this->rng; }
+  // (UM-27.2, Wang, O'Leary & Jacob 2021, Algorithm 5) the decision's first
+  // uniform u mapped for this chain of a coupled pair, with r = q_m/q at the
+  // chain's proposal (q its proposal density there, q_m the proposal
+  // coupling's density on the diagonal, the smaller of the two chains'):
+  // equal proposals, u r (accept with probability min(1, a/r)); different
+  // ones, u + (1 - u) r (accept with probability (a - r)^+/(1 - r)). Each
+  // chain's acceptance probability is kept, and the whole transition's
+  // coupling is maximal when the proposals' is.
+  void set_maximal_accept(bool same_in, double ratio_in) { this->mapped = true; this->same = same_in; this->ratio = ratio_in; }
+private:
+  double map(double u)
+  {
+    if (!this->mapped)
+      return u;
+    this->mapped = false;
+    return this->same ? u*this->ratio : u + (1.0 - u)*this->ratio;
+  }
+public:
+  double mapped_next() { return this->map(this->next()); }
 private:
   RandomNumberGenerator* rng;
   std::vector<double>* shared = NULL;
   size_t position = 0;
+  bool mapped = false;
+  bool same = false;
+  double ratio = 1.0;
 };
 
 // The test (the rule and its threshold) is in acceptance_test.h. The move's
 // threshold, drawn from the decision's uniforms.
 inline double draw_threshold(const AcceptanceTest &test, AcceptUniforms &uniforms)
 {
-  return test.threshold(uniforms.next());
+  return test.threshold(uniforms.mapped_next());
 }
 
 struct AcceptOutcome

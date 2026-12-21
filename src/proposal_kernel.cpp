@@ -95,6 +95,9 @@ void ProposalKernel::make_copy(const ProposalKernel &another)
     this->transform.reset();
   this->fresh_inactive = another.fresh_inactive;
   this->fresh_rho = another.fresh_rho;
+  this->active_variable = another.active_variable; // (C1765)
+  this->active_indicator = another.active_indicator;
+  this->active_dimension = another.active_dimension;
   this->fresh_tuning_index = another.fresh_tuning_index;
 
   this->instance_index = another.instance_index;
@@ -189,6 +192,106 @@ double ProposalKernel::fresh_inactive_log_density(const Parameters &proposed) co
   for (arma::uword n = 0; n < T.n_rows; ++n)
     total += this->fresh_inactive->prior_log_density(T.row(n).t());
   return total - double(T.n_rows)*this->fresh_inactive->active_prior_log_density(T.row(0).t());
+}
+
+void ProposalKernel::enable_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  this->active_variable = variable;
+  this->active_indicator = indicator;
+  this->active_dimension = dimension;
+}
+
+// (C1765, C1766; moved here from the random walk to share it with Langevin)
+arma::uvec ProposalKernel::inactive_entries(const Particle &particle, const std::string &variable, arma::uword size) const
+{
+  if (this->active_indicator.empty() || (variable != this->active_variable))
+    return arma::uvec();
+  const Parameters &model_parameters = static_cast<const Parameters&>(particle.parameters);
+  const arma::mat* k = model_parameters.find_vector(this->active_indicator);
+  const arma::mat* value = model_parameters.find_vector(variable);
+  if ((k == NULL) || (k->n_elem == 0) || (value == NULL) || (value->n_elem != size))
+    return arma::uvec();
+  const double active = (*k)(0);
+  const arma::uword rows = value->n_rows;
+  std::vector<arma::uword> inactive;
+  for (arma::uword j = 0; j < size; ++j)
+  {
+    const arma::uword position = (this->active_dimension == 0) ? (j % rows) : (j / rows);
+    if (double(position) >= active)
+      inactive.push_back(j);
+  }
+  return arma::uvec(inactive);
+}
+
+// (C1765) the entries at or beyond the indicator's value k keep their current
+// values. The full step is drawn first, so the active entries' step is the
+// marginal of the kernel's step (for the random walk: symmetric, as the joint
+// one is; for Langevin with the gradient zero at the inactive entries: the
+// Langevin step on the active block, C1766)
+void ProposalKernel::keep_inactive(const Particle &particle, const std::string &variable,
+                                   arma::colvec &proposed, const arma::colvec &current) const
+{
+  if (coupled_proposal_unmasked() || (current.n_elem != proposed.n_elem))
+    return;
+  const arma::uvec inactive = this->inactive_entries(particle, variable, proposed.n_elem);
+  if (inactive.n_elem > 0)
+    proposed.elem(inactive) = current.elem(inactive);
+}
+
+arma::uvec ProposalKernel::active_complement(arma::uword n, const arma::uvec &inactive)
+{
+  arma::uvec is_inactive(n, arma::fill::zeros);
+  is_inactive.elem(inactive).ones();
+  return arma::find(is_inactive == 0);
+}
+
+double ProposalKernel::active_gaussian_log_density(const arma::colvec &x, const arma::colvec &mean,
+                                                   const arma::mat &covariance, const arma::uvec &inactive)
+{
+  const arma::uvec active = active_complement(x.n_elem, inactive);
+  if (active.n_elem == 0)
+    return 0.0;
+  const arma::mat block = (covariance.n_rows == 1) ? arma::mat(covariance(0, 0)*arma::eye(active.n_elem, active.n_elem))
+                                                   : arma::mat(covariance.submat(active, active));
+  double log_det = 0.0, sign = 0.0;
+  arma::log_det(log_det, sign, block);
+  return dmvnorm_using_precomp(arma::colvec(x.elem(active)), arma::colvec(mean.elem(active)), arma::inv_sympd(block), log_det);
+}
+
+// (C1810) each chain's coupled proposal (on the kernel's scale) masked by its
+// own indicator, from its own current value; the proposals are the same only
+// if they still are after the masks
+void ProposalKernel::mask_coupled(const Particle &x, const Particle &y, CoupledProposals &proposals) const
+{
+  if (this->active_indicator.empty())
+    return;
+  // (deep copies: Parameters share their matrices, so masking one chain's
+  // proposal in place would change the other's, or a matrix a particle holds)
+  if (proposals.same)
+    proposals.y_star = proposals.x_star.deep_copy();
+  else
+    proposals.y_star = proposals.y_star.deep_copy();
+  proposals.x_star = proposals.x_star.deep_copy();
+  auto mask = [&](const Particle &from, Parameters &star) {
+    if (star.find_vector(this->active_variable) == NULL)
+      return;
+    const Parameters &current = from.get_transformed_parameters(this);
+    arma::mat value = star[this->active_variable];
+    arma::colvec stacked = arma::vectorise(value);
+    this->keep_inactive(from, this->active_variable, stacked, current.get_colvec(this->active_variable));
+    star[this->active_variable] = arma::reshape(stacked, value.n_rows, value.n_cols);
+  };
+  mask(x, proposals.x_star);
+  mask(y, proposals.y_star);
+  bool equal = true;
+  for (auto v = proposals.x_star.vector_begin(); v != proposals.x_star.vector_end(); ++v)
+  {
+    const arma::mat &a = *v->second.first;
+    const arma::mat* b = proposals.y_star.find_vector(v->first);
+    if ((b == NULL) || (a.n_elem != b->n_elem) || arma::any(arma::vectorise(a) != arma::vectorise(*b)))
+      equal = false;
+  }
+  proposals.same = equal;
 }
 
 Particle ProposalKernel::move_to(const Particle &particle, const Parameters &point) const
@@ -710,6 +813,15 @@ CouplingKind ProposalKernel::resolved_coupling(const Coupling &coupling) const
       return this->couples_by_choice() ? CouplingKind::common : CouplingKind::none;
     case CouplingKind::common_draw:
       return (natural == CouplingKind::common_draw) ? CouplingKind::common_draw : CouplingKind::none;
+    case CouplingKind::gcrn:
+      // (UM-27.2) a Gaussian random walk; (UM-31) hop, whose covariance
+      // depends on the point (natural maximal): gcrn with each chain's own
+      // square root of its covariance
+      return (((natural == CouplingKind::reflection) || (natural == CouplingKind::maximal)) && this->couples_by_gradient())
+             ? coupling.kind : CouplingKind::none;
+    case CouplingKind::gcrefl:
+      // (a reflection in one metric: the two chains' covariances the same)
+      return ((natural == CouplingKind::reflection) && this->couples_by_gradient()) ? coupling.kind : CouplingKind::none;
     default:
       return CouplingKind::none;
   }
@@ -731,10 +843,18 @@ bool ProposalKernel::can_couple(const Coupling &coupling, std::string &why) cons
     why = "its proposal adapts as the chain runs; the kernel of a coupled pair must stay the same (adapt it in a separate run, then give the tuned values)";
     return false;
   }
+  // (C1810) accept = maximal compares the two chains' proposal densities of
+  // the whole variable, which are not those of proposals that keep the
+  // entries beyond a model indicator
+  if (coupling.maximal_accept && this->has_active_indicator())
+  {
+    why = "accept = maximal cannot be used on a proposal over a vector padded beyond a model indicator (only the entries in use move)";
+    return false;
+  }
   const CouplingKind natural = this->natural_coupling();
   if (natural == CouplingKind::none)
   {
-    why = "unbiased MCMC cannot couple its proposal yet (it couples random walks, Langevin and Barker proposals, uniform and "
+    why = "unbiased MCMC cannot couple its proposal yet (it couples random walks, Langevin, pcn, pcn_mala, hop and Barker proposals, uniform and "
           "mirror proposals, independent proposals, proposals written with a density, and hmc)";
     return false;
   }
@@ -747,6 +867,18 @@ bool ProposalKernel::can_couple(const Coupling &coupling, std::string &why) cons
       why = "coupling = maximal needs a proposal drawn from a density it gives (hmc and nuts are coupled by common random numbers, coupling = common)";
     else if (coupling.kind == CouplingKind::w2)
       why = "coupling = w2 couples the point that hmc(…, sampling = multinomial) chooses from its trajectory; other proposals have no such choice";
+    else if (coupling.maximal_accept)
+      why = "accept = maximal goes with coupling = reflection(accept = maximal) or maximal(accept = maximal), on a proposal with a density";
+    else if (coupling.kind == CouplingKind::maximal_then_common)
+      why = "coupling = maximal_then_common is for moves on elements (gibbs or a random walk in a loop over a variable's elements)";
+    else if (coupling.kind == CouplingKind::gcrn)
+      why = "coupling = gcrn couples a Gaussian random walk (norm_rw, mvnorm_rw) or hop along the target's gradient; for other "
+            "proposals use reflection or maximal";
+    else if (coupling.kind == CouplingKind::gcrefl)
+      why = std::string("coupling = gcrefl couples a Gaussian random walk (norm_rw, mvnorm_rw) along the target's gradient (a "
+            "reflection in the walk's one metric)") + ((this->natural_coupling() == CouplingKind::maximal) ?
+            "; for a proposal whose covariance depends on the point, such as hop, use gcrn or maximal" :
+            "; for other proposals use reflection or maximal");
     else
       why = "coupling = " + coupling_name(coupling.kind) + " is not available for its proposal";
     return false;
@@ -755,6 +887,17 @@ bool ProposalKernel::can_couple(const Coupling &coupling, std::string &why) cons
   {
     why = "its coupling needs the proposal's density, which this proposal does not give";
     return false;
+  }
+  // (UM-27.2) accept = maximal: a proposal coupling that is maximal (the
+  // reflection-maximal or the maximal one, eta = 1), and the proposal's density
+  if (coupling.maximal_accept)
+  {
+    const CouplingKind kind = this->resolved_coupling(coupling);
+    if (((kind != CouplingKind::reflection) && (kind != CouplingKind::maximal)) || (coupling.eta != 1.0) || !this->can_be_evaluated())
+    {
+      why = "accept = maximal needs the proposals coupled maximally (reflection, or maximal with eta = 1) and the proposal's density";
+      return false;
+    }
   }
   return true;
 }
@@ -767,9 +910,9 @@ Parameters ProposalKernel::coupled_model_point(const Particle &particle, const P
   return point;
 }
 
-double ProposalKernel::proposal_scale_log_density(const Parameters &proposed, const Parameters &old) const
+double ProposalKernel::proposal_scale_log_density(const Parameters &proposed, const Particle &old) const
 {
-  return this->specific_evaluate_kernel(Particle(proposed), Particle(old));
+  return this->specific_evaluate_kernel(Particle(proposed), old);
 }
 
 // the stacked vector of variables, as matrices shaped like those of like
@@ -856,11 +999,13 @@ static void maximal_draw(const ProposalKernel &kernel, RandomNumberGenerator &rn
   // of the two laws being coupled. Without one, as before.
   const bool transformed = (kernel.get_transform() != NULL);
   auto log_q = [&](const Parameters &star, const Particle &from) {
+    // (C1830) the chain's own particle as the old point: a kernel whose
+    // density needs the gradient there (Langevin) reads it from the particle
     if (transformed)
-      return kernel.proposal_scale_log_density(kernel.coupled_model_point(from, star), from.parameters);
+      return kernel.proposal_scale_log_density(kernel.coupled_model_point(from, star), from);
     Parameters at = from.parameters;
     at.deep_overwrite_with_variables_in_argument(star);
-    return kernel.evaluate_kernel(at, from.parameters);
+    return kernel.evaluate_kernel(Particle(at), from);
   };
   x_star = kernel.simulate(rng, x);
   {
@@ -885,13 +1030,204 @@ static void maximal_draw(const ProposalKernel &kernel, RandomNumberGenerator &rn
   }
 }
 
+// (UM-27.2) the gradient of the log target (the factors of index) at a chain's
+// point, on the kernel's own scale, stacked in the order of variables: the
+// direct gradient, mapped to a transformed scale as the direct gradient
+// estimator does it (DirectGradientEstimatorOutput::get_gradient_of_log)
+static arma::colvec stacked_target_gradient(const ProposalKernel &kernel, const Particle &particle,
+                                            const std::vector<std::string> &variables, const Index* index)
+{
+  Transform* transform = kernel.get_transform();
+  std::vector<arma::colvec> parts;
+  arma::uword total = 0;
+  for (const std::string &variable : variables)
+  {
+    std::string model_variable = variable;
+    if (transform != NULL)
+      transform->model_variable_of(variable, model_variable);
+    arma::mat gradient = particle.direct_get_gradient_of_log(model_variable, index);
+    if (transform != NULL)
+    {
+      if (!transform->gradient_to_transformed(variable, particle.get_transformed_parameters(&kernel), gradient))
+        gradient = arma::reshape(arma::vectorise(gradient)*transform->inverse_jacobian(particle.get_transformed_parameters(&kernel)),
+                                 gradient.n_rows, gradient.n_cols);
+    }
+    parts.push_back(arma::vectorise(gradient));
+    total += parts.back().n_elem;
+  }
+  arma::colvec stacked(total);
+  arma::uword offset = 0;
+  for (const arma::colvec &part : parts)
+  {
+    if (part.n_elem > 0)
+      stacked.subvec(offset, offset + part.n_elem - 1) = part;
+    offset += part.n_elem;
+  }
+  return stacked;
+}
+
+// (UM-27.2) a unit vector, or zero for a null one (the paper's convention: the
+// coupling then falls back to common random numbers (gcrn) or reflection
+// (gcrefl) in that direction)
+static arma::colvec unit_or_zero(const arma::colvec &v)
+{
+  const double length = arma::norm(v);
+  return ((length > 0.0) && std::isfinite(length)) ? arma::colvec(v/length) : arma::colvec(v.n_elem, arma::fill::zeros);
+}
+
+// (UM-27.2) Papp & Sherlock (2024): proposals x* = m_x + L z_x and y* = m_y +
+// L z_y of N(m, L L') coupled through the noise. While |L^-1 (m_x - m_y)| >
+// switch_distance:
+// - gcrn (section 3.3, Appendix B.2): z_x = z - (n_x'z) n_x + z1 n_x, the same
+//   for y, with n = L' grad log pi / |L' grad log pi| at each chain's point,
+//   so that both chains move the same amount along their own gradient (and
+//   tend to accept together, which contracts them);
+// - gcrefl (section 6.3): the reflection z_y = z - 2 (e'z) e, e the unit
+//   vector along L^-1 (m_x - m_y), corrected along e_x = the part of n_x
+//   orthogonal to e (and e_y) as above.
+// Each z_x and z_y is N(0, I), so each chain's proposal has its own law; the
+// choice between these and the reflection-maximal coupling depends on (x, y)
+// only, which keeps both laws (UM-27.2, the note on choosing a coupling by
+// distance). Within switch_distance the reflection-maximal coupling, which
+// can make the proposals equal. False when the kernel does not give the
+// moments, or the covariances differ (then the caller uses the maximal
+// coupling).
+static bool gradient_draw(const ProposalKernel &kernel, RandomNumberGenerator &rng, const Particle &x, const Particle &y,
+                          const Coupling &coupling, const Index* index, Parameters &x_star, Parameters &y_star, bool &same)
+{
+  std::vector<std::string> variables_x, variables_y;
+  arma::colvec mean_x, mean_y;
+  arma::mat covariance_x, covariance_y;
+  if (!kernel.proposal_scale_gaussian_moments(x, variables_x, mean_x, covariance_x) ||
+      !kernel.proposal_scale_gaussian_moments(y, variables_y, mean_y, covariance_y))
+    return false;
+  if ((variables_x != variables_y) || (mean_x.n_elem != mean_y.n_elem) || (covariance_x.n_rows != covariance_y.n_rows))
+    return false;
+  // (UM-31) covariances that differ between the chains (hop's, which depend
+  // on the point): gcrn with each chain's own square root, its proposal
+  // m_x + L_x z_x of the right law for any z_x ~ N(0, I); within
+  // switch_distance (in either chain's metric) the maximal coupling, which
+  // can make the proposals equal (the caller's fallback)
+  if (!arma::approx_equal(covariance_x, covariance_y, "reldiff", 1e-12))
+  {
+    if (coupling.kind != CouplingKind::gcrn)
+      return false;
+    // (UM-35) a square root of each covariance: its Cholesky factor, or for a
+    // degenerate one (zero on the entries beyond a model indicator) the
+    // symmetric root; distances through the pseudo-inverse
+    auto root = [](const arma::mat &covariance, arma::mat &L) {
+      if (arma::chol(L, covariance, "lower"))
+        return true;
+      arma::colvec values;
+      arma::mat vectors;
+      if (!arma::eig_sym(values, vectors, 0.5*(covariance + covariance.t())))
+        return false;
+      values.elem(arma::find(values < 0.0)).zeros();
+      L = vectors*arma::diagmat(arma::sqrt(values))*vectors.t();
+      return true;
+    };
+    arma::mat L_x, L_y;
+    if (!root(covariance_x, L_x) || !root(covariance_y, L_y))
+      return false;
+    const double distance = std::min(arma::norm(arma::pinv(L_x)*(mean_x - mean_y)), arma::norm(arma::pinv(L_y)*(mean_x - mean_y)));
+    if (distance <= coupling.switch_distance)
+      return false;
+    const bool transformed = (kernel.get_transform() != NULL);
+    const Parameters &like_x = transformed ? x.get_transformed_parameters(&kernel) : x.parameters;
+    const Parameters &like_y = transformed ? y.get_transformed_parameters(&kernel) : y.parameters;
+    const arma::colvec n_x = unit_or_zero(L_x.t()*stacked_target_gradient(kernel, x, variables_x, index));
+    const arma::colvec n_y = unit_or_zero(L_y.t()*stacked_target_gradient(kernel, y, variables_y, index));
+    if ((n_x.n_elem != mean_x.n_elem) || (n_y.n_elem != mean_y.n_elem))
+      Rcpp::stop("coupling = gcrn: the target's gradient does not match the proposed variables.");
+    const arma::uword d = mean_x.n_elem;
+    arma::colvec z(d);
+    for (arma::uword i = 0; i < d; ++i)
+      z(i) = rnorm(rng);
+    const double z1 = rnorm(rng);
+    const arma::colvec z_x = z - arma::dot(n_x, z)*n_x + z1*n_x;
+    const arma::colvec z_y = z - arma::dot(n_y, z)*n_y + z1*n_y;
+    x_star = unstack_like(mean_x + L_x*z_x, variables_x, like_x);
+    y_star = unstack_like(mean_y + L_y*z_y, variables_y, like_y);
+    same = false;
+    return true;
+  }
+  arma::mat L;
+  if (!arma::chol(L, covariance_x, "lower"))
+    return false;
+  const arma::colvec delta = arma::solve(arma::trimatl(L), mean_x - mean_y);
+  const double distance = arma::norm(delta);
+  if (distance <= coupling.switch_distance)
+    return reflection_draw(kernel, rng, x, y, x_star, y_star, same);
+  const bool transformed = (kernel.get_transform() != NULL);
+  const Parameters &like_x = transformed ? x.get_transformed_parameters(&kernel) : x.parameters;
+  const Parameters &like_y = transformed ? y.get_transformed_parameters(&kernel) : y.parameters;
+  const arma::colvec n_x = unit_or_zero(L.t()*stacked_target_gradient(kernel, x, variables_x, index));
+  const arma::colvec n_y = unit_or_zero(L.t()*stacked_target_gradient(kernel, y, variables_y, index));
+  if ((n_x.n_elem != mean_x.n_elem) || (n_y.n_elem != mean_y.n_elem))
+    Rcpp::stop("coupling = " + coupling_name(coupling.kind) + ": the target's gradient does not match the proposed variables.");
+  const arma::uword d = mean_x.n_elem;
+  arma::colvec z(d);
+  for (arma::uword i = 0; i < d; ++i)
+    z(i) = rnorm(rng);
+  const double z1 = rnorm(rng);
+  arma::colvec z_x, z_y;
+  if (coupling.kind == CouplingKind::gcrn)
+  {
+    z_x = z - arma::dot(n_x, z)*n_x + z1*n_x;
+    z_y = z - arma::dot(n_y, z)*n_y + z1*n_y;
+  }
+  else
+  {
+    const arma::colvec e = delta/distance;
+    const arma::colvec e_x = unit_or_zero(n_x - arma::dot(e, n_x)*e);
+    const arma::colvec e_y = unit_or_zero(n_y - arma::dot(e, n_y)*e);
+    z_x = z - arma::dot(e_x, z)*e_x + z1*e_x;
+    const arma::colvec reflected = z - 2.0*arma::dot(e, z)*e;
+    z_y = reflected - arma::dot(e_y, reflected)*e_y + z1*e_y;
+  }
+  x_star = unstack_like(mean_x + L*z_x, variables_x, like_x);
+  y_star = unstack_like(mean_y + L*z_y, variables_y, like_y);
+  same = false;
+  return true;
+}
+
 void ProposalKernel::coupled_proposals(RandomNumberGenerator &rng,
                                        const Particle &x,
                                        const Particle &y,
                                        const Coupling &coupling,
-                                       CoupledProposals &proposals) const
+                                       CoupledProposals &proposals,
+                                       const Index* target_index) const
 {
   proposals = CoupledProposals();
+  // (C1810, C1765) a kernel that leaves the entries beyond a model indicator
+  // unchanged: the coupling is of the unmasked laws (the joint random walk,
+  // whose densities the maximal coupling compares), and each chain's
+  // proposal is then masked by its own indicator, a map of that chain's
+  // proposal alone, so each chain's law is the masked one it has without the
+  // coupling. Common random numbers go through move_into, which masks.
+  const bool masked = this->has_active_indicator() && (this->resolved_coupling(coupling) != CouplingKind::common);
+  struct Unmask
+  {
+    bool on;
+    explicit Unmask(bool on_in) : on(on_in) { if (on) coupled_proposal_unmasked() = true; }
+    ~Unmask() { if (on) coupled_proposal_unmasked() = false; }
+  } unmask(masked);
+  // (UM-35) a kernel drawing on the active block alone, two chains with
+  // different active blocks: independent draws (a valid coupling; such
+  // chains cannot meet at this step anyway)
+  if (masked && this->draws_on_active_block())
+  {
+    const arma::uword size = x.get_transformed_parameters(this).get_colvec(this->active_variable).n_elem;
+    const arma::uvec inactive_x = this->inactive_entries(x, this->active_variable, size);
+    const arma::uvec inactive_y = this->inactive_entries(y, this->active_variable, size);
+    if ((inactive_x.n_elem != inactive_y.n_elem) || arma::any(inactive_x != inactive_y))
+    {
+      proposals.x_star = this->simulate(rng, x);
+      proposals.y_star = this->simulate(rng, y);
+      proposals.same = false;
+      return;
+    }
+  }
   switch (this->resolved_coupling(coupling))
   {
     case CouplingKind::common_draw:
@@ -919,9 +1255,44 @@ void ProposalKernel::coupled_proposals(RandomNumberGenerator &rng,
     case CouplingKind::maximal:
       maximal_draw(*this, rng, x, y, coupling.eta, proposals.x_star, proposals.y_star, proposals.same);
       break;
+    case CouplingKind::gcrn:
+    case CouplingKind::gcrefl:
+      if (!gradient_draw(*this, rng, x, y, coupling, target_index, proposals.x_star, proposals.y_star, proposals.same))
+        maximal_draw(*this, rng, x, y, 1.0, proposals.x_star, proposals.y_star, proposals.same);
+      break;
     default:
       Rcpp::stop("unbiased MCMC: a proposal that cannot be coupled was asked for coupled proposals.");
   }
+  if (masked)
+  {
+    coupled_proposal_unmasked() = false;
+    this->mask_coupled(x, y, proposals);
+  }
+}
+
+void ProposalKernel::maximal_accept_ratios(const Particle &x, const Particle &y, const CoupledProposals &proposals,
+                                           double &ratio_x, double &ratio_y) const
+{
+  const bool transformed = (this->get_transform() != NULL);
+  auto log_q = [&](const Parameters &star, const Particle &from) {
+    // (C1830) the chain's own particle as the old point: a kernel whose
+    // density needs the gradient there (Langevin) reads it from the particle
+    if (transformed)
+      return this->proposal_scale_log_density(this->coupled_model_point(from, star), from);
+    Parameters at = from.parameters;
+    at.deep_overwrite_with_variables_in_argument(star);
+    return this->evaluate_kernel(Particle(at), from);
+  };
+  auto ratio = [](double own, double other) {
+    // q_m/q = min(1, q_other/q) at the chain's proposal
+    if (!(own > -arma::datum::inf))
+      return 1.0;
+    return std::exp(std::min(0.0, other - own));
+  };
+  const Parameters &x_star = proposals.x_star;
+  const Parameters &y_star = proposals.same ? proposals.x_star : proposals.y_star;
+  ratio_x = ratio(log_q(x_star, x), log_q(x_star, y));
+  ratio_y = ratio(log_q(y_star, y), log_q(y_star, x));
 }
 
 void ProposalKernel::build_coupled(const CoupledProposals &proposals,
@@ -958,6 +1329,12 @@ CoupledCategoricalDraws*& coupled_proposal_choice()
 {
   thread_local CoupledCategoricalDraws* choice = NULL;
   return choice;
+}
+
+bool& coupled_proposal_unmasked()
+{
+  thread_local bool unmasked = false;
+  return unmasked;
 }
 
 }

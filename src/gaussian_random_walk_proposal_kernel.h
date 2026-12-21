@@ -81,6 +81,8 @@ public:
   // (unbiased MCMC, unbiased-mcmc.md UM-2) by exact class: a subclass does not inherit it
   
   CouplingKind natural_coupling() const { return (typeid(*this) == typeid(GaussianRandomWalkProposalKernel)) ? CouplingKind::reflection : CouplingKind::none; }
+  // (UM-27.2) gcrn and gcrefl (Papp & Sherlock 2024), by exact class too
+  bool couples_by_gradient() const { return typeid(*this) == typeid(GaussianRandomWalkProposalKernel); }
   
   void set_data(Data* data_in);
   
@@ -90,6 +92,12 @@ public:
   // Proposal needs to call simulate in all llhdoutputs
 
   GaussianProposalInfo* get_gaussian_proposal_info(const std::string &variable);
+
+  // (C1765) the entries of variable beyond the indicator's value are left
+  // unchanged: the step's other entries are a draw from the marginal of the
+  // random walk, still symmetric, so the move stays exact
+  // ((C1766) the mask, and its coupled form, are ProposalKernel's)
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
 
 protected:
 

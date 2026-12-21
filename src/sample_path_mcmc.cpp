@@ -286,3 +286,166 @@ Particle SamplePathMCMC::subsample_move(RandomNumberGenerator &rng,
 }
 
 }
+
+#include "vector_index.h"
+
+namespace ilike
+{
+
+// (unbiased MCMC, UM-27.6) sample_path in a pair of chains: both draw from one
+// stream, so that from equal runs they draw equal paths
+bool SamplePathMCMC::can_couple(std::string &why) const
+{
+  return true;
+}
+
+void SamplePathMCMC::coupled_move_in_place(RandomNumberGenerator &rng, Particle &x, Particle &y,
+                                           Particle &scratch_x, Particle &scratch_y) const
+{
+  const size_t seed = size_t(rng());
+  RandomNumberGenerator stream_x;
+  stream_x.seed(seed);
+  x = SamplePathMCMC::move(stream_x, x);
+  RandomNumberGenerator stream_y;
+  stream_y.seed(seed);
+  y = SamplePathMCMC::move(stream_y, y);
+}
+
+// (UM-27.6) pimh(x)
+
+ParticleIndependentMCMC::ParticleIndependentMCMC()
+:SamplePathMCMC()
+{
+}
+
+ParticleIndependentMCMC::ParticleIndependentMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,
+                                                 const std::string &variable_in, size_t factor_in, bool backward_in)
+:SamplePathMCMC(number_of_iterations_in, proposal_in, variable_in, factor_in, backward_in)
+{
+}
+
+ParticleIndependentMCMC::ParticleIndependentMCMC(MCMCTermination* termination_in, ProposalKernel* proposal_in,
+                                                 const std::string &variable_in, size_t factor_in, bool backward_in)
+:SamplePathMCMC(termination_in, proposal_in, variable_in, factor_in, backward_in)
+{
+}
+
+ParticleIndependentMCMC::~ParticleIndependentMCMC()
+{
+}
+
+ParticleIndependentMCMC::ParticleIndependentMCMC(const ParticleIndependentMCMC &another)
+:SamplePathMCMC(another)
+{
+}
+
+void ParticleIndependentMCMC::operator=(const ParticleIndependentMCMC &another)
+{
+  if (this == &another)
+    return;
+  SamplePathMCMC::operator=(another);
+}
+
+Kernel* ParticleIndependentMCMC::duplicate() const
+{
+  return new ParticleIndependentMCMC(*this);
+}
+
+MCMC* ParticleIndependentMCMC::mcmc_duplicate() const
+{
+  return new ParticleIndependentMCMC(*this);
+}
+
+MetropolisHastingsMCMC* ParticleIndependentMCMC::metropolis_hastings_mcmc_duplicate() const
+{
+  return new ParticleIndependentMCMC(*this);
+}
+
+void ParticleIndependentMCMC::step(Particle &particle, double log_u, RandomNumberGenerator &path_rng) const
+{
+  const std::string who = "pimh(" + LatentCandidates::listed(this->variable) + ", …)";
+  VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
+  LikelihoodEstimatorOutput* current = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
+  if (dynamic_cast<SMCOutput*>(current) == NULL)
+    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an inner sampler to propose afresh.");
+  const double old_log = current->log_likelihood;
+  // the proposal: a new run of the factor at the current parameters, drawn
+  // by the inner sampler from the factor's own stream (the estimator's
+  // generator and seed counter, as for any new estimate)
+  std::unique_ptr<LikelihoodEstimatorOutput> old = factor_variables->replace_with_new_output(this->factor, particle.parameters);
+  VectorIndex one(std::vector<size_t>(1, this->factor));
+  const double new_log = factor_variables->evaluate_likelihoods(&one);
+  const double log_ratio = new_log - old_log;
+  // (a current estimate of zero is always left; a new one of zero never taken)
+  const bool accept = (old_log == -arma::datum::inf) ? (new_log > -arma::datum::inf)
+                    : (!std::isnan(log_ratio) && (log_u <= log_ratio));
+  if (!accept)
+  {
+    factor_variables->put_back_output(this->factor, std::move(old));
+    particle.set_acceptance(this->proposal.get(), false);
+    return;
+  }
+  particle.target_evaluated = particle.target_evaluated + log_ratio;
+  // x from the new run, by its final weights (and its ancestors or backward
+  // sampling): sample_path's draw
+  particle = SamplePathMCMC::move(path_rng, particle);
+  particle.set_acceptance(this->proposal.get(), true);
+}
+
+Particle ParticleIndependentMCMC::move(RandomNumberGenerator &rng, const Particle &particle) const
+{
+  Particle moved = particle;
+  const double log_u = log(runif(rng));
+  this->step(moved, log_u, rng);
+  return moved;
+}
+
+void ParticleIndependentMCMC::move_in_place(RandomNumberGenerator &rng, Particle &particle) const
+{
+  const double log_u = log(runif(rng));
+  this->step(particle, log_u, rng);
+}
+
+void ParticleIndependentMCMC::move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch) const
+{
+  const double log_u = log(runif(rng));
+  this->step(particle, log_u, rng);
+}
+
+void ParticleIndependentMCMC::adaptive_move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch)
+{
+  const double log_u = log(runif(rng));
+  this->step(particle, log_u, rng);
+}
+
+bool ParticleIndependentMCMC::can_couple(std::string &why) const
+{
+  return true;
+}
+
+// (Middleton et al. 2019, Algorithm 3) the chains' new runs from the same
+// random numbers (the estimate's streams set alike for both, as for the
+// estimates of a coupled pseudo-marginal step), one accept uniform and one
+// stream for the path: when both accept, their runs and paths are the same
+// (with the same parameters), and they have met
+void ParticleIndependentMCMC::coupled_move_in_place(RandomNumberGenerator &rng, Particle &x, Particle &y,
+                                                    Particle &scratch_x, Particle &scratch_y) const
+{
+  EstimateStreams estimates(x);
+  if (estimates.empty())
+    Rcpp::stop("pimh(" + LatentCandidates::listed(this->variable) + ", …): in unbiased MCMC the new runs of the two chains need the same "
+               "random numbers, and factor " + std::to_string(this->factor + 1) + " draws from no stream the coupling can reach.");
+  estimates.fresh(rng);
+  const double log_u = log(runif(rng));
+  const size_t path_seed = size_t(rng());
+  RandomNumberGenerator path_x;
+  path_x.seed(path_seed);
+  this->step(x, log_u, path_x);
+  estimates.repeat();
+  RandomNumberGenerator path_y;
+  path_y.seed(path_seed);
+  this->step(y, log_u, path_y);
+  estimates.fresh(rng);
+}
+
+}

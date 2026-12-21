@@ -64,6 +64,14 @@ namespace ilike
 class OptimiserProposalKernel : public LangevinProposalKernel
 {
 public:
+
+  // (C1768) on a whole variable in loops to a model indicator: the step on the
+  // active entries alone (the gradient 0 at the others, as an exact one is but
+  // a zeroth-order estimate is not; the curvature's block there the identity,
+  // so the Newton direction on the active block is unchanged; and those
+  // entries kept; by exact class)
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
+
   enum class Method { sgd, adam, newton, lbfgs };
   typedef CurvatureMap HessianMap; // (stochastic_approximation.h)
   OptimiserProposalKernel(const std::string &variable_in, Method method_in, const arma::mat &mass_in,

@@ -107,6 +107,9 @@ compile and see.
   `lang_cpp_prior.ilike`. A target of NaN there (a prior of -Inf plus a
   likelihood that is NaN) counts as zero density, with a warning from IS and
   SMC that is expected in that case.
+  Ensemble Kalman methods (EnKF, IENKI, MFDS, `enkf`) instead stop with an
+  error if a member's predicted measurement is NaN: keep the measurement
+  function defined where the prior has mass (e.g. `transform = auto`).
 - Settings are expressions known before the run: no arithmetic on parameters
   outside model statements.
 - Values the user should be able to change (proposal scales, numbers of
@@ -298,31 +301,74 @@ compile and see.
   which is unbiased; never pool the kept pairs yourself),
   and NO `termination`, run with `unbiased_MCMC()` (`MCMC()` refuses it). Moves: `metropolis`,
   `metropolis_hastings`, `independent_mh`, `nuts`, `exchange`, `averaged`, `gibbs`, moves on elements
-  (`for (j in 1:n) move …`, coupled element by element), `conditional_smc(x, …)` (coupled conditional
+  (`for (j in 1:n) move …`, coupled element by element: maximally by default, or `coupling = common` /
+  `maximal_then_common` on the move, e.g. `gibbs(theta[j], coupling = maximal_then_common)`; `gibbs(beta)` on a whole
+  vector with a normal conditional couples automatically; Dirichlet and normal-inverse-gamma blocks are refused;
+  `coupling = reflection(accept = maximal)` (or `maximal(accept = maximal)`) also couples the accept decisions (modest
+  gain; Metropolis rule only); `bps`/`boomerang` with `refresh > 0` couple at refreshments (give `time` a few times 1/refresh); zig_zag and
+  local_bps are refused), `conditional_smc(x, …)` (coupled conditional
   particle filters, with any resampling scheme; `lang_unbiased_smoothing.ilike`; also on a model variable
   with bridges, on pf(…, path = x)'s kept run and on integrate u with smc(…, keep = true)'s), `conditional_is(u, points = N)`
   and sweeps of them, with `coupling = reflection |
   maximal | maximal(eta = e) | common` (default automatic: reflection for norm_rw/mvnorm_rw/langevin,
-  maximal for other proposals with a density, one draw for independent proposals). `metropolis_hastings(hmc(…))`
+  maximal for other proposals with a density, one draw for independent proposals). For a norm_rw/mvnorm_rw
+  on a target much longer in some directions than others in many dimensions, try `coupling = gcrefl` (or
+  `gcrn`; `gcrefl(switch = d)`: coupled along the gradient until within d proposal standard deviations,
+  then reflection-maximal; needs the target's gradient; in few dimensions reflection is better). `hop` couples
+  maximally by default; use `coupling = gcrn` for it in many dimensions (gcrefl refused); also with metric = hessian
+  and on padded vectors. pcn, pcn_mala and the
+  gibbs blocks (normal, Dirichlet, normal-inverse-gamma) are coupled too. `metropolis_hastings(hmc(…))`
   and `nuts` couple by common random numbers, which never meet alone: add a small-step random walk
   (`weights = [0.9, 0.1]` or a sweep). `hmc(…, sampling = multinomial)` (a point of the trajectory
   chosen by its density, always accepted) couples its choice maximally and is far less sensitive to
   the integration time; prefer it unless the integration time is very short. `coupling = w2` on that move
   couples the point by optimal transport (Xu et al.'s W2) instead; it can help on targets that are not
-  log-concave. Estimated likelihoods (pf(inner), integrate … with is, sbi) work:
+  log-concave. `pimh(x)` (a new run of the factor pf(inner, …, path = x) accepted by the ratio of
+  estimates, then x drawn from it; x read by no other factor) couples so the chains meet; with
+  `unbiased_MCMC(…, write_factor_output = TRUE)`, `unbiased_estimate(folder, "x", t, rao_blackwell = TRUE)`
+  averages each state's whole run (far smaller standard error) (`lang_unbiased_pimh.ilike`).
+  Estimated likelihoods (pf(inner), integrate … with is, sbi) work:
   both chains' estimates get the same random numbers (`lang_unbiased_pseudo_marginal.ilike`). Refused: adapting,
   unadjusted moves, gibbs with free labels, locally_balanced, elements limited by an indicator,
   state-making steps (multiple_try, latent, jumps), other move kinds. Moves on a transformed scale
   (transform = log(x), ...) are coupled on that scale. Read with
   `load_unbiased_mcmc_output()` (signed weights), `unbiased_estimate(output, "mu", h = …)` (or, for a function
   of several variables, `unbiased_estimate(output, h = function(s) s$mu * s$tau)`, s a named list) and
-  `meeting_times()`. A variable no move changes must get one value for all chains (initial_values), or
+  `meeting_times()`. `unbiased_estimate(..., method = "median_of_means")` is robust to heavy tails;
+  `unbiased_estimate(output, h = function(s) c(s$a, s$b), g = function(m) m[1]/m[2])` is unbiased for a
+  smooth g of expectations (if it says it needs more pairs, run that many; never change seed or groups after
+  seeing results). With one initial value per chain, the X chains' values and the Y chains' must be the same
+  values in some order (else refused, as the estimate would be biased).
+  A variable no move changes must get one value for all chains (initial_values), or
   the chains never meet (unbiased_MCMC stops with "no move changes v"; a move whose proposal you wrote
   yourself needs `changes = [theta]` on the move for this check, and the run says so if it is missing). Tuning: `t = tune_unbiased_MCMC(recipe, algorithm = …)` runs the pilot (lag 1,
   burn_in 0, length 0) and suggests `t$burn_in` (99% quantile of tau - 1), `t$lag = burn_in`,
-  `t$length = 10 burn_in`. `coupling_bounds(folder)` bounds the TV and W1 distance of the chain at each
+  `t$length = 10 burn_in`. `coupling_bounds(folder)` bounds the TV, W1 and (loosely) W2 distance of the chain at each
   time k from the posterior (from meeting times; unreliable if every chain starts in one mode of a
-  multimodal target) (`lang_unbiased_mcmc.ilike`).
+  multimodal target), with standard errors, a sharper TV bound `TVCraiuMeng`, and `metric = "l1"` or a
+  function(x, y) for W1 (`lang_unbiased_mcmc.ilike`). `smc_bias_bound(log_evidence)` bounds the TV bias of an SMC
+  or IS sampler's weighted sample from independent runs' log evidence (e.g. `sapply(1:R, function(s) IS(r, …, seed = s))`).
+  `path_sampling(recipe, algorithm = …, method = "unbiased" | "mcmc" | "smc")` estimates log Z by path sampling along the
+  section's `sequence = annealing(power, [0, 1], factors = [y] [, from = [z]])` (exact factors only): "unbiased" (default)
+  is unbiased for log Z, each pair of unbiased MCMC at its own power (section with `estimator = unbiased(…)`;
+  `powers = "tuned"` pilots the density of the powers); "mcmc" is power posteriors on a grid (section with a
+  termination); "smc" is SMC_with_MCMC(…, estimator = "path"). `bridge_sampling(recipe, algorithm = …)` (an MCMC
+  section) estimates log Z by Meng and Wong's bridge sampling with a normal fitted to half the posterior draws:
+  very precise when the posterior is near normal; real scalar or vector parameters only (bounded ones, by their prior,
+  are mapped to the real line with the Jacobian; simplex/cov/corr refused). `bridge = "path"` instead bridges
+  between neighbouring powers of the section's annealing path (no normal; for posteriors far from normal), with
+  draws from one MCMC run per power of `grid` (`sampler = "mcmc"`) or one annealing SMC run (`sampler = "smc"`).
+  `grid = "tuned"` places the points from a pilot run (equal thermodynamic length); `attr(, "path_sampling")` is path
+  sampling's estimate from the same draws (compare the two: they disagree when the runs are too short).
+  Along a model parameter the likelihood reads (`sequence = parameter(s, [...], factors = [...])`, e.g. `y[i] ~ norm(mu, s)`),
+  both `bridge_sampling(bridge = "path")` and `path_sampling(method = "mcmc" | "smc")` give log z(s_K) - log z(s_1) and
+  `attr(, "curve")` (the marginal likelihood curve); no move may change s; see `lang_parameter_path.ilike`. List in
+  `factors = [...]` every factor that reads s (compile warns about one left out), or leave factors out. The unbiased
+  method works along s too (a section with `estimator = unbiased(...)` and the sequence; each pair holds its own s);
+  give burn_in and lag of a few meeting times, or the pairs' estimates have heavy tails. Factors reading s must be
+  exact (estimates refused); an integrated variable's prior may read s only with `integrate u with conjugate`. A prior may
+  read s too (`mu ~ norm(0, s)`: p(y | s), the type-II likelihood): then every algorithm section needs that sequence, the
+  prior joins the sequence's factors by itself, and SMC_with_MCMC's evidence at each target is log p(y | s) there.
 - `accept = barker` on a move (`metropolis(q, accept = barker)`) accepts with probability
   r/(1 + r), Barker's rule, instead of min(1, r). It never beats the default when the target
   can be evaluated; it is for likelihoods that can only be simulated as coin flips. It is not

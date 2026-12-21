@@ -62,6 +62,16 @@ public:
   SubsampledGradient subsampled;
   size_t bound_draws = 10;     // with subsample and bound = automatic: the fresh estimates per segment end
   std::vector<std::string> moved_variables() const { return std::vector<std::string>(1, this->variable); }
+  // (C1769) zig-zag, BPS and the Boomerang on a variable in loops to a model
+  // indicator run on the active entries alone (PDMPMCMC::run_process);
+  // local_bps gives the other entries speed 0 (run_local_bps); by exact class
+  bool set_active_indicator(const std::string &variable_in, const std::string &indicator, size_t dimension)
+  {
+    if ((typeid(*this) != typeid(PDMPProposalKernel)) || (variable_in != this->variable))
+      return false;
+    this->enable_active_indicator(variable_in, indicator, dimension);
+    return true;
+  }
   const Index* gradient_index() const { return this->index.get(); }
   size_t get_subsample() const { return this->subsampled.subsample; }
   void set_control_variate(std::shared_ptr<const ControlVariate> control_variate_in) { this->subsampled.control_variate = control_variate_in; }
@@ -83,9 +93,12 @@ public:
                  std::to_string(n) + " elements.");
     return arma::sqrt(arma::colvec(C.diag()));
   }
-  arma::mat velocity_matrix(arma::uword n, bool &is_diagonal) const
+  // ((C1769) active: the entries in the target when the variable is in loops
+  // to a model indicator, M then from C's block for them)
+  arma::mat velocity_matrix(arma::uword n, bool &is_diagonal, const arma::uvec* active = NULL) const
   {
-    const arma::mat &C = this->info.get_covariance();
+    const arma::mat C = ((active != NULL) && (this->info.get_covariance().n_rows > 1))
+      ? arma::mat(this->info.get_covariance().submat(*active, *active)) : this->info.get_covariance();
     is_diagonal = false;
     if (C.n_rows == 1)
     {
@@ -104,6 +117,8 @@ public:
         Rcpp::stop("ilike::zig_zag: rotation = symmetric needs a positive definite covariance (mass, or the one am() learnt).");
       return root;
     }
+    if (active != NULL)
+      return arma::chol(C, "lower"); // (C1769)
     return this->info.get_chol_lower();
   }
 
@@ -260,6 +275,40 @@ public:
   }
 };
 
+// (unbiased MCMC, UM-27.6; Corenflos, Sutton & Chopin, arXiv 2306.15422,
+// section 3.2 and Algorithm 3, after Durmus et al.) the shared state of one
+// coupled step of BPS or the Boomerang in a pair of chains. Refreshment times
+// come from a common stream, as a Poisson process over the window, so both
+// chains refresh at the same times. At each refreshment X draws its new
+// velocity and records its position and its target point u (where it will be
+// at the next refreshment if nothing happens before); Y draws its velocity
+// from the reflection-maximal coupling of the two target points' laws, so
+// with positive probability it aims at X's u. At the next refreshment a
+// chain that has not bounced (nor met a face) since is put on its target
+// exactly: if both aimed at the same u, their positions are equal, and the
+// velocities drawn there are equal too. The stream of the bounces is seeded
+// again at each refreshment from its index, so equal chains stay equal.
+struct PDMPCoupledRun
+{
+  bool following = false;          // Y follows X's records
+  RandomNumberGenerator refresh;   // the refreshment times (common)
+  RandomNumberGenerator bounce;    // the run's other numbers, seeded again at each refreshment
+  size_t bounce_seed = 0;
+  size_t velocity_seed = 0;        // X's velocity at refreshment k: from a stream seeded from k
+  size_t uniform_seed = 0;         // Y's coupling uniform at refreshment k
+  double next_refresh = 0.0;       // the next refreshment's time in the window
+  size_t index = 0;                // refreshments so far
+  bool bounced = false;            // an event other than a refreshment since the last refreshment
+  bool aiming = false;             // the chain has a target point
+  arma::colvec target;
+  // ((UM-36) with a model indicator: active, the entries X's process ran on
+  // at that refreshment; Y couples to a record only with the same entries)
+  struct Record { arma::colvec x, w, z, u; double gap = 0.0; arma::uvec active; };
+  arma::uvec target_active;        // (UM-36) the entries of target
+  std::vector<Record> records;
+  static size_t mix(size_t seed, size_t k) { return seed ^ (0x9E3779B97F4A7C15ULL*(k + 1)); }
+};
+
 // A piecewise-deterministic Markov process run for a time Delta on the move's
 // variable x, the other variables fixed, from (x, v), v kept between
 // iterations in the particle's move_state; the state at Delta is the next
@@ -315,14 +364,28 @@ public:
   // and warms up until its horizon is chosen
   bool adapts() const;
   bool warming_up() const;
+  // (unbiased MCMC, UM-27.6) BPS and the Boomerang, coupled (above); the
+  // velocity is part of the state two chains must share to have met
+  bool can_couple(std::string &why) const;
+  bool can_meet() const { return true; }
+  void coupled_move_in_place(RandomNumberGenerator &rng, Particle &x, Particle &y,
+                             Particle &scratch_x, Particle &scratch_y) const;
+  bool kept_states_equal(const Particle &x, const Particle &y) const;
 
 protected:
   void make_copy(const PDMPMCMC &another);
   // row: the iteration's diagnostics; horizon: t_max for this run (the kernel's
   // if negative); counts: (gradient evaluations, process time) of the run
+  // (UM-27.6) pair: a coupled step's shared state (NULL outside a pair)
   Particle run_process(RandomNumberGenerator &rng, const Particle &particle, double* row,
-                       double horizon = -1.0, double* counts = NULL) const;
+                       double horizon = -1.0, double* counts = NULL, PDMPCoupledRun* pair = NULL) const;
   void tuned_run(RandomNumberGenerator &rng, Particle &particle, Particle &scratch, double* row);
+  // (UM-27.6) a refreshment in a coupled pair: the chain put on its target if
+  // it reached it, the new velocity (X's drawn, Y's coupled with it), the
+  // next refreshment's time, and the bounce stream seeded again
+  void coupled_refresh(PDMPCoupledRun &pair, bool boomerang, bool diagonal, const arma::mat &M, const arma::colvec &centre,
+                       arma::colvec &x, arma::colvec &w, arma::colvec &z, RandomNumberGenerator &rng,
+                       const arma::uvec *active = NULL, arma::uword n_full = 0, arma::colvec *inactive_velocity = NULL) const;
   // (C541, W1-11 (c)) run_process for local BPS
   Particle run_local_bps(RandomNumberGenerator &rng, const Particle &particle, double* row,
                          double horizon, double* counts) const;

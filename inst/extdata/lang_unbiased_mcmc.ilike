@@ -18,7 +18,9 @@ model {
 }
 
 // a random walk; its proposals are coupled by the reflection-maximal coupling (the default for a Gaussian
-// random walk)
+// random walk). For a target much longer in some directions than in others, in many dimensions, coupling = gcrefl
+// on the move (or gcrn) couples the proposals along the target's gradient until the chains are close, which makes
+// them meet much sooner there
 algorithm unbiased {
   move m = metropolis(norm_rw(mu, 0.5))
   estimator = unbiased(burn_in = 50, length = 500, lag = 50)
@@ -48,7 +50,9 @@ algorithm unbiased_hmc {
 
 // Gibbs moves: mu's full conditional is normal; each pair draws its two chains' values from a maximal coupling of
 // their conditionals (here they do not depend on the state, so the chains meet at once). Moves on elements, such as
-// for (j in 1:n) move g = gibbs(z[j]) over a discrete variable's states, are coupled element by element in the same way.
+// for (j in 1:n) move g = gibbs(z[j]) over a discrete variable's states, are coupled element by element in the same way;
+// coupling = common on such a move gives both chains the same random numbers, and coupling = maximal_then_common
+// couples the elements maximally until the first whose two values differ, then by common random numbers.
 algorithm unbiased_gibbs {
   move g = gibbs(mu)
   estimator = unbiased(burn_in = 1, length = 100, lag = 1)

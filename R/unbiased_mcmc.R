@@ -37,15 +37,42 @@
 #' meet, so with hmc or nuts the algorithm needs a move that can, such as a
 #' random walk with small steps in a random sweep (weights) or a sweep.
 #' The coupling of a move can be chosen with its coupling argument
-#' (coupling = reflection, maximal, maximal(eta = e) or common; for
+#' (coupling = reflection, maximal, maximal(eta = e) or common;
+#' reflection(accept = maximal) and maximal(accept = maximal) also couple the
+#' accept decisions so that the whole step's coupling is maximal, Wang,
+#' O'Leary and Jacob 2021; for
 #' hmc(..., sampling = multinomial), w2 couples its chosen point by optimal
-#' transport instead of maximally). Likelihoods
+#' transport instead of maximally). For a Gaussian random walk (norm_rw,
+#' mvnorm_rw), coupling = gcrn or gcrefl (Papp and Sherlock 2024) couples the
+#' two proposals along the target's gradient at each chain's point, so that
+#' the chains tend to accept together and contract, which the default
+#' reflection-maximal coupling does poorly for targets that are much longer
+#' in some directions than others, in many dimensions; once the chains are
+#' within a distance d of each other (in units of the proposal's standard
+#' deviations, switch = d, default 1) the reflection-maximal coupling makes
+#' them meet. gcrn moves both chains the same amount along their own
+#' gradients; gcrefl starts from the reflection and corrects it along the
+#' gradients. They need the target's gradient (one more gradient per chain
+#' and step). Likelihoods
 #' that are estimates (an inner particle filter or importance sampler, a
 #' simulator) are given the same random numbers in both chains, so that the
 #' chains can meet (Middleton et al. 2020). Gibbs moves and moves on
 #' elements are coupled element by element: each element's two draws (over
 #' its states, from its normal, gamma, inverse gamma or beta conditional, or
-#' a random-walk step) come from a maximal coupling of the two chains' laws.
+#' a random-walk step) come from a maximal coupling of the two chains' laws;
+#' with coupling = common on the move they use the same random numbers (the
+#' same quantile of each chain's law), and with coupling =
+#' maximal_then_common they are coupled maximally until the first element
+#' whose two values differ, then by common random numbers for the rest of
+#' the scan (Biswas, Bhattacharya, Jacob and Johndrow 2022). gibbs on a
+#' whole vector with a normal conditional uses the same normal numbers in
+#' both chains while their conditionals differ, and the maximal coupling once
+#' they agree up to rounding. bps and boomerang moves (with refresh above 0)
+#' are coupled at their velocity refreshments, which happen at the same times
+#' in both chains: each new pair of velocities is drawn so that the chains
+#' aim at the same point with positive probability, and when neither bounces
+#' before the next refreshment they meet there, positions and velocities
+#' (Corenflos, Sutton and Chopin, arXiv 2306.15422). zig_zag is refused.
 #' conditional_smc is coupled as coupled conditional particle filters (Jacob,
 #' Lindsten and Schon 2020; with backward sampling, Lee, Singh and Vihola
 #' 2020): both filters use the same random numbers, and their ancestors,
@@ -80,7 +107,7 @@
 #' @param workers (optional) With budget: the number of workers, each running pairs until its budget is spent.
 #' @param budget (optional) With workers: each worker's budget, a total cost (steps of one chain's kernel, a coupled step counting as two). A pair that would end past it is stopped and left out, except a worker's first pair, which is always kept. Not with pairs or cap.
 #' @param cap (optional) A cap T on each pair's meeting time (at least length, and more than lag): a pair whose chains have not met by time T stops there, without a meeting time. No cap by default. A run with pairs stopped at the cap gives no unbiased estimate: load_unbiased_mcmc_output and unbiased_estimate refuse it unless asked for the truncated, biased estimate (capped = "truncate").
-#' @param initial_values (optional) A list of initial values: one (every chain starts there), or one per chain (two per pair: X then Y of each pair). If not given, each chain starts at an independent draw from the recipe's is_proposal, or from the prior if it has none.
+#' @param initial_values (optional) A list of initial values: one (every chain starts there), or one per chain (two per pair: X then Y of each pair). With a section's sequence = parameter(s, ...), s is held at the value each chain starts with (both chains of a pair the same), which initial_values must give. If not given, each chain starts at an independent draw from the recipe's is_proposal, or from the prior if it has none. The estimate is unbiased only if the X and Y chains start from the same distribution, so with one value per chain the X chains' values and the Y chains' must be the same values, in any order across pairs (otherwise the run is refused): to start from draws x_1, ..., x_n of your own, start the X chain of pair p at x_p and its Y chain at another pair's draw, e.g. x_(p + 1) (x_1 for the last pair).
 #' @param parallel (optional) If TRUE, chunks of grain_size pairs run in parallel threads; the results are those of the sequential run with the same seed and grain_size.
 #' @param grain_size (optional) The number of pairs run together, each chunk with its own random-number stream (default 1).
 #' @param store (optional) The names of the variables to write (default NULL: every variable).
@@ -195,6 +222,51 @@ unbiased_MCMC = function(recipe,
            "(for every chain).", call. = FALSE)
   }
 
+  # (UM-28) an annealing sequence in the section: its factors held at each
+  # chain's power, the sequence's variable given in initial_values (which no
+  # move changes); any other sequence is refused
+  annealing = get_smc_sequences(recipe, model_parameter_list)
+  # (path-sampling.md PS-10) sequence = parameter(s, ...): s held at the value
+  # each pair starts with (both chains the same; no move changes it)
+  if (!is.null(annealing) && (base::length(annealing$sequences) == 1) &&
+      identical(as.character(annealing$sequences[[1]]$builtin), "parameter"))
+  {
+    s_name = as.character(annealing$sequences[[1]]$arguments[[1]])
+    if ((base::length(initial_values) == 0) ||
+        any(vapply(initial_values, function(v) (base::length(v[[s_name]]) == 0) || any(!is.finite(as.numeric(v[[s_name]]))), logical(1))))
+      stop("unbiased_MCMC: the section's sequence = parameter(", s_name, ", ...) is held at the value each pair starts with: give ",
+           s_name, " in initial_values (both chains of a pair at the same value).", call. = FALSE)
+    if (base::length(initial_values) == 2*pairs)
+      for (p in seq_len(pairs))
+        if (!isTRUE(all.equal(as.numeric(initial_values[[2*p - 1]][[s_name]]), as.numeric(initial_values[[2*p]][[s_name]]))))
+          stop("unbiased_MCMC: the two chains of pair ", p, " start at different values of ", s_name, ", which they hold (no move ",
+               "changes it): give both the same value.", call. = FALSE)
+    annealing = NULL
+  }
+  if (!is.null(annealing))
+  {
+    kinds = vapply(annealing$sequences, function(s) as.character(s$builtin), character(1))
+    if (any(!(kinds %in% c("annealing", "tempering"))) || (base::length(kinds) != 1))
+      stop("unbiased_MCMC: the section's sequence is ", paste(kinds, collapse = ", "), "; unbiased MCMC takes one annealing(power, ..., ",
+           "factors = [...]) sequence, whose factors it holds at the power each chain starts with (give power in initial_values).",
+           call. = FALSE)
+    power_name = as.character(annealing$sequences[[1]]$arguments[[1]])
+    if ((base::length(initial_values) == 0) || any(vapply(initial_values, function(v) is.null(v[[power_name]]), logical(1))))
+      stop("unbiased_MCMC: the section anneals its factors (sequence = annealing(", power_name, ", ...)): give the power each chain ",
+           "holds them at in initial_values (", power_name, " = ...; both chains of a pair at the same power), or use ",
+           "unbiased_log_evidence.", call. = FALSE)
+    for (v in initial_values)
+      if ((base::length(v[[power_name]]) != 1) || !is.numeric(v[[power_name]]) || !is.finite(v[[power_name]]) || (v[[power_name]] < 0))
+        stop("unbiased_MCMC: ", power_name, " in initial_values is a power, a number 0 or more.", call. = FALSE)
+    # the power under a name of its own: the chains are run by the SMC
+    # machinery, whose default sequence sets a variable called power to 1 in
+    # every particle (the power is not a model variable, and is not written)
+    internal = "ilike_unbiased_power"
+    annealing$sequences[[1]]$arguments[[1]] = internal
+    initial_values = lapply(initial_values, function(v) { v[[internal]] = v[[power_name]]; v[[power_name]] = NULL; v })
+    recipe$ilike_held_annealing = annealing
+  }
+
   if (!is.null(get_method(recipe, "mcmc_termination")))
     stop("unbiased_MCMC: the algorithm has a termination, which unbiased MCMC does not use (each pair runs until its chains meet, ",
          "and to time length): remove it, or give the estimator's settings with estimator = unbiased(burn_in = ..., length = ..., lag = ...).",
@@ -221,6 +293,10 @@ unbiased_MCMC = function(recipe,
     else if (base::length(initial_values) != 2*pairs)
       stop("unbiased_MCMC: initial_values has one initial value (for every chain) or one per chain (two per pair).", call. = FALSE)
     check_initial_values(initial_values, recipe$declarations, model_parameter_list)
+    # (UM-28) path_sampling's starts are independent draws from the prior,
+    # which the check cannot tell from chosen values
+    if (!isTRUE(recipe$ilike_starts_are_draws))
+      check_unbiased_starts(initial_values)
   }
 
   if (!is.null(budget) && (base::length(initial_values) == 1))
@@ -375,6 +451,29 @@ unbiased_mcmc_budget <- function(recipe, model_parameter_list, algorithm_paramet
 
 # The cost of each pair: the number of steps of one chain's kernel, a coupled
 # step counted as two; a pair stopped at the cap (tau NA) ran to the cap.
+# (UM-27.1) The X chains' starting values and the Y chains' must be the same
+# values, in any order across pairs. The estimator telescopes: averaged over
+# pairs, E[H] = m_k + sum_j (m_(k + jL) - m'_(k + (j - 1)L)), where m_t is the
+# average over pairs of E[h(X_t)] and m'_t that of E[h(Y_t)]. With the same
+# starting values m' = m, the sum telescopes to pi(h) exactly; with different
+# ones it does not, and the estimate (and the coupling bounds) are biased.
+check_unbiased_starts <- function(initial_values)
+{
+  if (base::length(initial_values) < 2)
+    return(invisible(NULL))
+  key = vapply(initial_values, function(v) {
+    v = v[order(names(v))]
+    paste(deparse(lapply(v, function(e) if (is.numeric(e)) as.numeric(e) else e), control = "digits17"), collapse = "")
+  }, character(1))
+  is_x = rep(c(TRUE, FALSE), base::length(key)/2)
+  if (!identical(sort(key[is_x]), sort(key[!is_x])))
+    stop("unbiased_MCMC: the X chains and the Y chains must start from the same values (in any order across pairs), or the ",
+         "estimate is biased. Give one initial value for every chain; or, to start from draws x_1, ..., x_n of your own, start ",
+         "the X chain of pair p at x_p and its Y chain at another pair's draw (e.g. x_(p + 1), and x_1 for the last pair).",
+         call. = FALSE)
+  invisible(NULL)
+}
+
 unbiased_cost <- function(tau, l, L, cap)
 {
   end = tau
@@ -582,11 +681,83 @@ load_unbiased_mcmc_budget_output <- function(results_directory, info, nonzero)
 #' @param dimension (optional) The element of the variable (default 1).
 #' @param h (optional) With parameter: a function applied to the element's values (default: the identity, giving the posterior mean); it must act elementwise on a vector. Without parameter: a function of a state (a named list of the stored variables) returning one number.
 #' @param level (optional) The confidence level of the interval (default 0.95).
+#' Two further estimates use the pairs' H as independent unbiased estimates
+#' (for a run with a budget, the workers' averages):
+#'
+#' With method = "median_of_means", the estimate is the median of the means
+#' of K = ceiling(8 log(1/(1 - level))) blocks of consecutive pairs (pairs
+#' beyond a whole number of blocks are left out), which is robust to heavy
+#' tails of H (Lugosi and Mendelson 2019; Deligiannidis, Jacob, Khribch and
+#' Wang 2024, section 6). The interval is the estimate plus or minus
+#' s sqrt(32 log(1/(1 - level))/n), with s the pairs' standard deviation and n
+#' the pairs used: their bound, with the unknown standard deviation estimated.
+#'
+#' With g, the estimate is unbiased for g of the expectation, g(E[f]), for a
+#' smooth function g (Wang and Wang 2022, Algorithm 1): h then returns the
+#' vector f (with parameter, one element), g takes that vector and returns one
+#' number, e.g. the ratio of two expectations with
+#' `h = function(s) c(s$a, s$b)` and `g = function(m) m[1]/m[2]`. A fixed
+#' number of groups is formed, group i of 2^N_i consecutive pairs, with N_i >= 1
+#' drawn from a geometric distribution with success probability p,
+#' independently of the pairs (from seed, without changing R's own random
+#' numbers); pairs after the last group are left out. A group's size has a
+#' heavy tail, so the groups can need more pairs than were run: the call then
+#' stops and says how many are needed. The sizes depend only on seed and
+#' groups, never on the run, so running that many pairs keeps the estimate
+#' unbiased (do not change seed or groups after seeing the results). Each group gives one unbiased estimate W = Delta_N/p_N + g(H_1),
+#' with Delta_N = g(mean of all) - (g(mean of the odd) + g(mean of the
+#' even))/2 and p_N = p (1 - p)^(N - 1); the estimate is their mean, with its
+#' standard error. The default p = 1 - 2^-1.5 makes a group about 4.4 pairs on
+#' average. g must be
+#' smooth near the expectation (differentiable with a Holder continuous
+#' derivative) and H must have more than two moments; see the paper.
+#'
+#' With rao_blackwell = TRUE, for a path x kept by a particle filter
+#' (factor = pf(inner, particles = N, path = x), with x moved by pimh(x) or
+#' drawn by sample_path(x)), each stored state's h(x_t) is replaced by its
+#' expectation over the state's whole filter run, the sum over its particles of
+#' the weight of their ancestral path times h of their value at time t
+#' (Middleton, Deligiannidis, Doucet and Jacob 2019, section 2.3). This is
+#' still unbiased, and much less variable for times near the end of the series,
+#' where the path drawn from a run is one of few. It needs the runs, so run
+#' unbiased_MCMC with write_factor_output = TRUE and give the folder; it is for
+#' a path that no other factor reads (as pimh requires).
+#'
 #' @param capped (optional) When output is a folder: as in load_unbiased_mcmc_output, "refuse" (the default) or "truncate" for a run with pairs stopped at the cap.
-#' @return A data frame with one row: Estimate, StandardError, Lower, Upper and Pairs, with attributes per_pair (each pair's H) and truncated (TRUE for the biased, truncated estimate). For a run with a budget, the estimate is the average over workers of each worker's average of its kept pairs, the standard error comes from the workers' spread, the data frame also has Workers and StandardErrorLargeBudget, and the attribute per_worker holds each worker's average. StandardError (from the workers' spread, which gives the interval) suits many workers; StandardErrorLargeBudget (from the pairs' spread and mean cost) suits few workers with budgets large compared with a pair's cost.
+#' @param rao_blackwell (optional) If TRUE, for a path kept by a particle filter, each state's h(x_t) is replaced by its expectation over the state's filter run (give the folder, parameter and dimension; the run needs write_factor_output = TRUE). Also for a run under a budget (each round's runs; the estimate per worker, as without rao_blackwell).
+#' @param method (optional) "mean" (the default) or "median_of_means".
+#' @param g (optional) A function of the vector of expectations of h, returning one number: the estimate is then of g(E[h]).
+#' @param p (optional) With g: the success probability of the geometric number of levels (default 1 - 2^-1.5).
+#' @param groups (optional) With g: the number of groups (default: the number of pairs, or workers, over twice the expected size of a group, so that about half are used). Choose it before looking at the results.
+#' @param seed (optional) With g: the seed of the draws of the groups' sizes (default 1).
+#' @return A data frame with one row: Estimate, StandardError, Lower, Upper and Pairs, with attributes per_pair (each pair's H) and truncated (TRUE for the biased, truncated estimate). For a run with a budget, the estimate is the average over workers of each worker's average of its kept pairs, the standard error comes from the workers' spread, the data frame also has Workers and StandardErrorLargeBudget, and the attribute per_worker holds each worker's average. StandardError (from the workers' spread, which gives the interval) suits many workers; StandardErrorLargeBudget (from the pairs' spread and mean cost) suits few workers with budgets large compared with a pair's cost. With method = "median_of_means", also Blocks and Used (the pairs, or workers, in the blocks). With g, also Groups and Used, and the attribute per_group (each group's W); per_pair is then a matrix with one column per element of h.
 #' @export
-unbiased_estimate <- function(output, parameter = NULL, dimension = 1, h = identity, level = 0.95, capped = "refuse")
+unbiased_estimate <- function(output, parameter = NULL, dimension = 1, h = identity, level = 0.95, capped = "refuse",
+                              method = "mean", g = NULL, p = 1 - 2^-1.5, groups = NULL, seed = 1, rao_blackwell = FALSE)
 {
+  if (isTRUE(rao_blackwell))
+  {
+    if (!(is.character(output) && (base::length(output) == 1)))
+      stop("unbiased_estimate: rao_blackwell = TRUE reads the particle filter's runs, so give the folder unbiased_MCMC wrote.", call. = FALSE)
+    if (is.null(parameter))
+      stop("unbiased_estimate: rao_blackwell = TRUE estimates h of one element of the path (give parameter and dimension).", call. = FALSE)
+    if (!is.null(g) || (method != "mean"))
+      stop("unbiased_estimate: rao_blackwell = TRUE goes with method = \"mean\" and no g.", call. = FALSE)
+    return(unbiased_rao_blackwell_estimate(output, parameter, dimension, h, level, capped))
+  }
+  if (!(is.character(method) && (base::length(method) == 1) && (method %in% c("mean", "median_of_means"))))
+    stop("unbiased_estimate: method is \"mean\" or \"median_of_means\".", call. = FALSE)
+  if (!is.null(g))
+  {
+    if (!is.function(g))
+      stop("unbiased_estimate: g is a function of the vector of expectations of h, returning one number.", call. = FALSE)
+    if (method != "mean")
+      stop("unbiased_estimate: g goes with method = \"mean\".", call. = FALSE)
+    if ((base::length(p) != 1) || !is.numeric(p) || is.na(p) || !(p > 0.5) || !(p < 1))
+      stop("unbiased_estimate: p is between 1/2 and 1 (above 1/2, a group's expected number of pairs is finite).", call. = FALSE)
+  }
+  if ((base::length(level) != 1) || !is.numeric(level) || !(level > 0) || !(level < 1))
+    stop("unbiased_estimate: level is between 0 and 1.", call. = FALSE)
   if (is.character(output) && (base::length(output) == 1))
     output = load_unbiased_mcmc_output(output, capped = capped)
   meeting_times = attr(output, "meeting_times")
@@ -609,17 +780,52 @@ unbiased_estimate <- function(output, parameter = NULL, dimension = 1, h = ident
     if (!missing(dimension))
       stop("unbiased_estimate: dimension goes with parameter; with h a function of the whole state, h picks the elements.", call. = FALSE)
     state = unbiased_states(output)
-    values = vapply(state$states, function(s) {
-      v = h(s)
-      if ((base::length(v) != 1) || !is.numeric(v) && !is.logical(v))
-        stop("unbiased_estimate: h(state) returns one number.", call. = FALSE)
-      as.numeric(v)
-    }, numeric(1))
+    if (is.null(g))
+    {
+      values = vapply(state$states, function(s) {
+        v = h(s)
+        if ((base::length(v) != 1) || !is.numeric(v) && !is.logical(v))
+          stop("unbiased_estimate: h(state) returns one number.", call. = FALSE)
+        as.numeric(v)
+      }, numeric(1))
+    }
+    else
+    {
+      values = lapply(state$states, function(s) {
+        v = h(s)
+        if ((base::length(v) < 1) || !is.numeric(v) && !is.logical(v))
+          stop("unbiased_estimate: h(state) returns a vector of numbers.", call. = FALSE)
+        as.numeric(v)
+      })
+      lengths = vapply(values, base::length, integer(1))
+      if (any(lengths != lengths[1]))
+        stop("unbiased_estimate: h(state) returns a vector of the same length at every state.", call. = FALSE)
+      values = matrix(unlist(values), ncol = lengths[1], byrow = TRUE)
+    }
     contributions = state$weight*values
     pairs = state$pair
   }
+  if (!is.null(g))
+  {
+    # (UM-27.5) each pair's vector H, one column per element of h
+    sums = rowsum(as.matrix(contributions), pairs, reorder = TRUE)
+    H = matrix(0, P, ncol(sums))
+    H[as.integer(rownames(sums)), ] = sums
+    return(unbiased_function_of_expectations(H, g, p, groups, seed, level, output))
+  }
   H = as.numeric(tapply(contributions, factor(pairs, levels = seq_len(P)), sum))
   H[is.na(H)] = 0
+  if (method == "median_of_means")
+    return(unbiased_median_of_means(H, level, output))
+  unbiased_mean_result(H, output, P, level)
+}
+
+# (UM-22, UM-34) the estimate from each pair's H: their average, or for a run
+# under a budget the average over workers of each worker's average of its
+# kept pairs, with both standard errors (shared by unbiased_estimate and its
+# Rao-Blackwellised form)
+unbiased_mean_result <- function(H, output, P, level)
+{
   worker = attr(output, "worker")
   if (!is.null(worker))
   {
@@ -657,6 +863,299 @@ unbiased_estimate <- function(output, parameter = NULL, dimension = 1, h = ident
     result$StandardErrorLargeBudget = se_budget
     attr(result, "per_worker") = per_worker
   }
+  attr(result, "per_pair") = H
+  attr(result, "truncated") = isTRUE(attr(output, "truncated"))
+  result
+}
+
+# (UM-27.6) Middleton et al. (2019), section 2.3: the Rao-Blackwellised
+# estimator. Each stored state of a chain holds a particle filter run (the
+# factor's nested output: generation 2 of the MCMC output holds every stored
+# state of every chain, chain by chain, its first state included, and the
+# runs are written in the same order, N particles per run at each time t =
+# 1, ..., T; generation 1 holds the first states again). A chain's first
+# state has the path given in initial_values, not one drawn from its run;
+# its value here is still the run's expectation: the estimator is unbiased
+# for any function of the whole state (run and path) applied to every state
+# alike, and the run's expectation of h(x_t) has the same posterior mean as
+# h(x_t). The path drawn from a run is a particle's ancestral path with
+# probability its final weight, so the expectation of h(x_t) given the run is
+# the sum over particles j at time t of w_t^j h(x_t^j), w_t^j the final
+# weights summed over j's descendants at T. Unbiasedness is kept because the
+# path drawn affects nothing that follows when no factor reads it.
+unbiased_rao_blackwell_estimate <- function(results_directory, parameter, dimension, h, level, capped)
+{
+  info = read_unbiased_mcmc_info(results_directory)
+  if (!is.null(info$Budget) && !is.na(info$Budget[1]))
+    return(unbiased_rao_blackwell_budget(results_directory, info, parameter, dimension, h, level))
+  output = load_unbiased_mcmc_output(results_directory, nonzero = FALSE, capped = capped)
+  P = base::length(attr(output, "meeting_times"))
+  # the states: chain number (X of pair p is 2p - 1, Y is 2p) and position
+  # in its chain (Time + 1), for the rows of the element asked for
+  rows = (output$ParameterName == parameter) & (output$Dimension == dimension)
+  if (!any(rows))
+    stop(paste0("unbiased_estimate: the output has no element ", dimension, " of ", parameter, "."), call. = FALSE)
+  chain = 2L*output$Pair[rows] - ifelse(output$Chain[rows] == "X", 1L, 0L)
+  value = rao_blackwell_state_values(file.path(results_directory, "ilike_smc"), chain, output$Time[rows] + 1L,
+                                     output$Value[rows], 2L*P, parameter, dimension, h)
+  contributions = output$Weight[rows]*value
+  H = as.numeric(tapply(contributions, factor(output$Pair[rows], levels = seq_len(P)), sum))
+  H[is.na(H)] = 0
+  unbiased_mean_result(H, output, P, level)
+}
+
+# (UM-34) the Rao-Blackwellised estimate under a budget: each round has its
+# own folder (round_r) whose filter runs are those of every chain of the
+# round, kept or not; each kept pair's H is from its round's runs, with the
+# weights of the budget's loader, and the estimate is the average over
+# workers of each worker's average of its kept pairs (unbiased_mean_result)
+unbiased_rao_blackwell_budget <- function(results_directory, info, parameter, dimension, h, level)
+{
+  k = info$BurnIn[1]
+  l = info$Length[1]
+  L = info$Lag[1]
+  kept = info[info$Kept, , drop = FALSE]
+  P = nrow(kept)
+  H = numeric(P)
+  found = FALSE
+  for (r in sort(unique(kept$Round)))
+  {
+    folder = file.path(results_directory, paste0("round_", r))
+    all_pairs = info[info$Round == r, , drop = FALSE]
+    output = load_mcmc_output(folder)
+    rows = (output$ParameterName == parameter) & (output$Dimension == dimension)
+    if (!any(rows))
+      stop(paste0("unbiased_estimate: the output has no element ", dimension, " of ", parameter, "."), call. = FALSE)
+    found = TRUE
+    chain = as.integer(output$Chain[rows])
+    position = as.integer(output$Iteration[rows])
+    value = rao_blackwell_state_values(file.path(folder, "ilike_smc"), chain, position, output$Value[rows], 2L*nrow(all_pairs),
+                                       parameter, dimension, h)
+    # the kept pairs of the round, and their states' weights
+    in_round = kept[kept$Round == r, , drop = FALSE]
+    pair = match((chain + 1L) %/% 2L, in_round$RoundPair)
+    use = !is.na(pair)
+    index = match(in_round$Pair[pair[use]], kept$Pair)
+    is_x = (chain[use] %% 2L) == 1L
+    time = position[use] - 1L
+    tau = kept$MeetingTime[index]
+    weight = numeric(sum(use))
+    weight[is_x] = unbiased_weights_x(time[is_x], tau[is_x], k, l, L)
+    weight[!is_x] = unbiased_weights_y(time[!is_x], tau[!is_x], k, l, L)
+    sums = tapply(weight*value[use], factor(index, levels = seq_len(P)), sum)
+    sums[is.na(sums)] = 0
+    H = H + as.numeric(sums)
+  }
+  if (!found)
+    stop("unbiased_estimate: the run has no kept pairs.", call. = FALSE)
+  shape = data.frame()
+  attr(shape, "worker") = kept$Worker
+  attr(shape, "workers") = info$Workers[1]
+  attr(shape, "cost") = kept$Cost
+  attr(shape, "budget") = info$Budget[1]
+  attr(shape, "truncated") = FALSE
+  unbiased_mean_result(H, shape, P, level)
+}
+
+# (UM-27.6, UM-34) the expectation of h at each state over its particle
+# filter run: the states' chain numbers (1, ..., chains), positions in their
+# chains (from 1) and values of the element, from the folder base_dir
+# (ilike_smc) whose generation 2 holds every stored state of every chain,
+# chain by chain
+rao_blackwell_state_values <- function(base_dir, chain, position, element_value, chains, parameter, dimension, h)
+{
+  factor_dirs = list.files(file.path(base_dir, "iteration1"), pattern = "^factor[0-9]+_smc$")
+  if (base::length(factor_dirs) == 0)
+    stop("unbiased_estimate: rao_blackwell = TRUE needs each state's filter run: run unbiased_MCMC with write_factor_output = TRUE.",
+         call. = FALSE)
+  states_per_chain = as.integer(tapply(position, factor(chain, levels = seq_len(chains)), max))
+  states_per_chain[is.na(states_per_chain)] = 0L
+  # each state's run in generation 2: after the earlier chains' states
+  offsets = c(0L, cumsum(states_per_chain))
+  run_index = offsets[chain] + position
+  # read the runs of each generation: one factor folder with runs whose
+  # points include the element's values
+  read_runs = function(file)
+  {
+    h5 = hdf5r::H5File$new(file, mode = "r")
+    on.exit(h5$close_all(), add = TRUE)
+    times = sort(as.integer(names(h5[["iteration"]])))
+    points = lapply(times, function(t) as.matrix(h5[[paste0("iteration/", t, "/vector_points")]]$read()))
+    ancestors = lapply(times, function(t) {
+      name = paste0("iteration/", t, "/ancestor_index")
+      if (h5$exists(name)) as.numeric(h5[[name]]$read()) else numeric(0)
+    })
+    # (the final weights, normalised below within each run: the file's
+    # normalised_log_weights of a nested run are not filled in)
+    final = as.numeric(h5[[paste0("iteration/", max(times), "/unnormalised_log_weights")]]$read())
+    list(points = points, ancestors = ancestors, final = final)
+  }
+  for (factor_dir in factor_dirs)
+  {
+    file = file.path(base_dir, "iteration2", factor_dir, "output.h5")
+    if (!file.exists(file))
+      next
+    run = read_runs(file)
+    T_all = base::length(run$points)
+    d = ncol(run$points[[1]])
+    # the element asked for, as (time, state column) of a path stored with one
+    # row per time, column by column
+    t = ((dimension - 1L) %% T_all) + 1L
+    column = ((dimension - 1L) %/% T_all) + 1L
+    if (column > d)
+      next
+    N = nrow(run$points[[1]])/sum(states_per_chain)
+    if ((N < 1) || (N != round(N)))
+      next
+    # each run's smoothing weights at time t, and the weighted h
+    expectation = function(r)
+    {
+      block = (r - 1L)*N + seq_len(N)
+      w = exp(run$final[block] - max(run$final[block]))
+      w = w/sum(w)
+      if (t < T_all)
+        for (s in T_all:(t + 1L))
+        {
+          a = run$ancestors[[s]][block]
+          w = as.numeric(tapply(w, factor(a, levels = 0:(N - 1L)), sum))
+          w[is.na(w)] = 0
+        }
+      sum(w*h(run$points[[t]][block, column]))
+    }
+    value = vapply(seq_along(chain), function(i) expectation(run_index[i]), numeric(1))
+    # (a check of the layout) a state's own value is a particle of its run at
+    # time t, once its chain has left its starting path (from initial_values,
+    # kept until the first acceptance)
+    firsts = which(position == 1L)
+    start_value = element_value[firsts][match(chain, chain[firsts])]
+    later = which((position > 1L) & (element_value != start_value))
+    check = later[seq_len(min(base::length(later), 20L))]
+    ok = vapply(check, function(i) {
+      block = (run_index[i] - 1L)*N + seq_len(N)
+      any(abs(run$points[[t]][block, column] - element_value[i]) <= 1e-10*max(1, abs(element_value[i])))
+    }, logical(1))
+    if (!all(ok))
+      stop("unbiased_estimate: the filter runs in ", factor_dir, " do not hold the states' values of ", parameter,
+           ", so they are not this path's runs.", call. = FALSE)
+    return(value)
+  }
+  stop("unbiased_estimate: no factor's runs hold element ", dimension, " of ", parameter, " (rao_blackwell = TRUE is for a path ",
+       "kept by pf(inner, ..., path = x)).", call. = FALSE)
+}
+
+# (UM-27.5) The independent unbiased estimates of a run: each pair's H, or for
+# a run under a budget each worker's average of its kept pairs (also i.i.d.
+# and unbiased, Glynn and Heidelberger). H is a vector, or a matrix with one
+# row per pair.
+unbiased_units <- function(H, output)
+{
+  worker = attr(output, "worker")
+  if (is.null(worker))
+    return(H)
+  by_worker = factor(worker, levels = seq_len(attr(output, "workers")))
+  if (is.matrix(H))
+  {
+    sums = rowsum(H, by_worker, reorder = TRUE)
+    rownames(sums) = NULL
+    return(sums/as.numeric(table(by_worker)))
+  }
+  as.numeric(tapply(H, by_worker, mean))
+}
+
+# (UM-27.5) Median of means (Lugosi and Mendelson 2019, Theorem 2): K =
+# ceiling(8 log(1/delta)) blocks with delta = 1 - level, and the interval
+# their bound with the standard deviation estimated.
+unbiased_median_of_means <- function(H, level, output)
+{
+  units = unbiased_units(H, output)
+  n_all = base::length(units)
+  delta = 1 - level
+  K = as.integer(ceiling(8*log(1/delta)))
+  m = n_all %/% K
+  if (m < 1)
+    stop(paste0("unbiased_estimate: median of means at level ", level, " needs at least ", K, " ",
+                if (is.null(attr(output, "worker"))) "pairs" else "workers", "."), call. = FALSE)
+  used = units[seq_len(K*m)]
+  means = colMeans(matrix(used, nrow = m))
+  estimate = stats::median(means)
+  s = if (base::length(used) > 1) stats::sd(used) else NA_real_
+  radius = s*sqrt(32*log(1/delta)/base::length(used))
+  result = data.frame(Estimate = estimate, StandardError = s/sqrt(base::length(used)), Lower = estimate - radius,
+                      Upper = estimate + radius, Pairs = base::length(H), Blocks = K, Used = base::length(used))
+  if (!is.null(attr(output, "worker")))
+  {
+    result$Workers = attr(output, "workers")
+    attr(result, "per_worker") = units
+  }
+  attr(result, "per_pair") = H
+  attr(result, "truncated") = isTRUE(attr(output, "truncated"))
+  result
+}
+
+# (UM-27.5) Wang and Wang (2022), Algorithm 1: an unbiased estimate of g(E[H])
+# from independent unbiased H. A fixed number of groups is formed: their
+# numbers of levels N_i >= 1 (geometric, P(N = n) = p (1 - p)^(n - 1)) are
+# drawn first, from their own seed and without touching R's random numbers,
+# and cut the units into consecutive groups of 2^N_i. The number of groups
+# must not depend on the N_i (cutting groups until the units run out would
+# favour small N_i, a bias), so when they need more units than there are the
+# call stops.
+unbiased_function_of_expectations <- function(H, g, p, groups, seed, level, output)
+{
+  units = unbiased_units(H, output)
+  n_all = nrow(units)
+  what = if (is.null(attr(output, "worker"))) "pairs" else "workers"
+  # the expected size of a group, E[2^N] = 2p/(2p - 1)
+  if (is.null(groups))
+    groups = max(1L, as.integer(floor(n_all/(2*2*p/(2*p - 1)))))
+  else if ((base::length(groups) != 1) || !is.numeric(groups) || is.na(groups) || (groups < 1) || (groups != round(groups)))
+    stop("unbiased_estimate: groups is a whole number, 1 or more.", call. = FALSE)
+  else
+    groups = as.integer(groups)
+  has_seed = exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (has_seed)
+    saved = get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  on.exit(if (has_seed) assign(".Random.seed", saved, envir = globalenv()) else
+            if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()), add = TRUE)
+  set.seed(seed)
+  levels = stats::rgeom(groups, p) + 1L
+  used = sum(2^levels)
+  if (used > n_all)
+    stop(paste0("unbiased_estimate: with seed = ", seed, " and groups = ", groups, ", the groups of the estimate of g(E[h]) need ", used,
+                " ", what, ", more than the ", n_all, " run. Run at least ", used, " ", what, " (the groups' sizes come from seed and ",
+                "groups alone, not from the run, so a run with more keeps them and the estimate stays unbiased), or give fewer groups."),
+         call. = FALSE)
+  g_of = function(m) {
+    v = g(m)
+    if ((base::length(v) != 1) || !is.numeric(v))
+      stop("unbiased_estimate: g returns one number.", call. = FALSE)
+    as.numeric(v)
+  }
+  W = numeric(base::length(levels))
+  start = 0
+  for (i in seq_along(levels))
+  {
+    N = levels[i]
+    rows = start + seq_len(2^N)
+    group = units[rows, , drop = FALSE]
+    odd = group[seq(1, 2^N, by = 2), , drop = FALSE]
+    even = group[seq(2, 2^N, by = 2), , drop = FALSE]
+    delta = g_of(colMeans(group)) - (g_of(colMeans(odd)) + g_of(colMeans(even)))/2
+    W[i] = delta/(p*(1 - p)^(N - 1)) + g_of(group[1, ])
+    start = start + 2^N
+  }
+  G = base::length(W)
+  estimate = mean(W)
+  se = if (G > 1) stats::sd(W)/sqrt(G) else NA_real_
+  z = stats::qnorm(1 - (1 - level)/2)
+  result = data.frame(Estimate = estimate, StandardError = se, Lower = estimate - z*se, Upper = estimate + z*se,
+                      Pairs = nrow(H), Groups = G, Used = as.integer(used))
+  if (!is.null(attr(output, "worker")))
+  {
+    result$Workers = attr(output, "workers")
+    attr(result, "per_worker") = units
+  }
+  attr(result, "per_group") = W
   attr(result, "per_pair") = H
   attr(result, "truncated") = isTRUE(attr(output, "truncated"))
   result
@@ -750,12 +1249,42 @@ meeting_times <- function(output)
 #' only when they ended within its budget, so their meeting times are not a
 #' sample of the meeting time, while its first pair always ran to its end.
 #'
-#' @param output The folder unbiased_MCMC wrote; or the output of load_unbiased_mcmc_output (loaded with nonzero = FALSE for the Wasserstein bound); or the data frame unbiased_MCMC returns (meeting times only: the total variation bound alone).
+#' A second total variation bound, TVCraiuMeng, is that of Craiu and Meng
+#' (2022, Theorem 2.1): with J = max(0, ceiling((tau - L - k)/L)), the sum over
+#' j >= 1 of min(P(J >= j), P(J <= j)), which is never more than TV and is
+#' smaller when the meeting times are spread out (poor mixing, or small k). It
+#' is estimated as in their Algorithm 2, with each pair's median of J taken
+#' from the other pairs.
+#'
+#' Each bound is an average over pairs, and comes with its Monte Carlo standard
+#' error (the pairs' standard deviation over the square root of their number;
+#' for TVCraiuMeng, that of the linearised estimator, an approximation).
+#'
+#' W2 is a bound on the 2-Wasserstein distance: each lagged pair
+#' (X_(k + jL), Y_(k + (j - 1)L)) couples the chain's laws at times k + jL and
+#' k + (j - 1)L, so by the triangle inequality W2(pi_k, pi) is at most the sum
+#' over j >= 1 of the square root of E|X_(k + jL) - Y_(k + (j - 1)L)|^2. Each
+#' expectation is the mean over the pairs, so the estimate is a little low
+#' (Jensen's inequality) and consistent as the pairs grow; its standard error
+#' is from the delta method. Since W1 <= W2, it bounds W1 too, though it can
+#' be larger than the W1 bound (the two are different constructions).
+#'
+#' The Wasserstein bound is over the stored variables only (store in
+#' unbiased_MCMC), for the distance chosen by metric: "euclidean" (the
+#' default), "l1" (the sum of the absolute differences, under which the bound
+#' covers the mean of every stored element at once), or a function of two
+#' states x and y (numeric vectors of the stored elements, in the same order)
+#' returning their distance.
+#'
+#' @param output The folder unbiased_MCMC wrote; or the output of load_unbiased_mcmc_output (loaded with nonzero = FALSE for the Wasserstein bound); or the data frame unbiased_MCMC returns (meeting times only: the total variation bounds alone).
 #' @param k (optional) The times at which to give the bounds (default: 0 to max(tau) - L).
-#' @return A data frame with columns k, TV (the bound, which can exceed 1), TVBound (min(1, TV)) and, when the chains are available, W1.
+#' @param metric (optional) The distance of the Wasserstein bound: "euclidean" (the default), "l1", or a function(x, y) of two numeric vectors.
+#' @return A data frame with columns k, TV (the bound, which can exceed 1), TVBound (min(1, TV)), TVStandardError, TVCraiuMeng, TVCraiuMengStandardError and, when the chains are available, W1, W1StandardError, W2 and W2StandardError.
 #' @export
-coupling_bounds <- function(output, k = NULL)
+coupling_bounds <- function(output, k = NULL, metric = "euclidean")
 {
+  if (!is.function(metric) && !(is.character(metric) && (base::length(metric) == 1) && (metric %in% c("euclidean", "l1"))))
+    stop("coupling_bounds: metric is \"euclidean\", \"l1\", or a function(x, y) returning the distance of two states.", call. = FALSE)
   # (UM-22, UM-23) a run under a budget keeps a worker's later pairs only
   # when they end in time, so those meeting times are short-biased; each
   # worker's first pair is always run to its end and kept, so the bounds come
@@ -801,12 +1330,24 @@ coupling_bounds <- function(output, k = NULL)
          call. = FALSE)
   if (is.null(k))
     k = 0:max(0, max(tau) - L)
-  TV = sapply(k, function(kk) mean(pmax(0, ceiling((tau - L - kk)/L))))
-  result = data.frame(k = k, TV = TV, TVBound = pmin(1, TV))
+  P = base::length(tau)
+  standard_error = function(v) if (P > 1) stats::sd(v)/sqrt(P) else NA_real_
+  # J is a nondecreasing function of tau at every k, so with tau sorted once
+  # every J is sorted (the bounds and their standard errors do not depend on
+  # the pairs' order)
+  # (one k at a time, so that only one J is held)
+  sorted_tau = sort(tau)
+  total_variation = vapply(k, function(kk) {
+    J = pmax(0, ceiling((sorted_tau - L - kk)/L))
+    b = craiu_meng_bound(J)
+    c(mean(J), standard_error(J), b$estimate, standard_error(b$terms))
+  }, numeric(4))
+  TV = total_variation[1, ]
+  result = data.frame(k = k, TV = TV, TVBound = pmin(1, TV), TVStandardError = total_variation[2, ],
+                      TVCraiuMeng = total_variation[3, ], TVCraiuMengStandardError = total_variation[4, ])
   if (!is.null(chains))
   {
     key = paste(chains$ParameterName, chains$Dimension)
-    P = base::length(tau)
     # each pair's distances d_t = |X_t - Y_(t - L)|, t = L, ..., tau - 1
     distances = vector("list", P)
     for (p in seq_len(P))
@@ -822,20 +1363,95 @@ coupling_bounds <- function(output, k = NULL)
         columns = intersect(colnames(X), colnames(Y))
         times = as.character(L:(tau[p] - 1))
         difference = X[times, columns, drop = FALSE] - Y[times, columns, drop = FALSE]
-        d = sqrt(rowSums(difference^2, na.rm = TRUE))
+        if (is.function(metric))
+          d = vapply(seq_along(times), function(i) {
+            x = X[times[i], columns]
+            y = Y[times[i], columns]
+            keep = !is.na(x) & !is.na(y)
+            v = metric(as.numeric(x[keep]), as.numeric(y[keep]))
+            if ((base::length(v) != 1) || !is.numeric(v) || is.na(v) || (v < 0))
+              stop("coupling_bounds: metric(x, y) returns one number, 0 or more.", call. = FALSE)
+            v
+          }, numeric(1))
+        else if (metric == "l1")
+          d = rowSums(abs(difference), na.rm = TRUE)
+        else
+          d = sqrt(rowSums(difference^2, na.rm = TRUE))
       }
       distances[[p]] = d
     }
-    result$W1 = sapply(k, function(kk)
-      mean(sapply(seq_len(P), function(p) {
+    # (one k at a time, so that only one k's sums are held)
+    wasserstein = vapply(k, function(kk) {
+      # each pair's distances at k + jL, j = 1, 2, ... (0 from its meeting on)
+      terms = lapply(seq_len(P), function(p) {
         if (tau[p] <= L)
-          return(0)
+          return(numeric(0))
         t = kk + L*seq_len(max(0, ceiling((tau[p] - kk)/L)))
         t = t[t <= tau[p] - 1]
-        sum(distances[[p]][t - L + 1])
-      })))
+        distances[[p]][t - L + 1]
+      })
+      per_pair = vapply(terms, sum, numeric(1))
+      # (UM-33) W2: the j-th lagged pair (X_(k + jL), Y_(k + (j - 1)L)) is a
+      # coupling of the chain's laws at k + jL and k + (j - 1)L, so by the
+      # triangle inequality W2(pi_k, pi) <= sum over j of the root of
+      # E|X_(k + jL) - Y_(k + (j - 1)L)|^2, each mean over the pairs (an
+      # estimate a little low, by Jensen's inequality, and consistent); its
+      # standard error by the delta method, from each pair's sum over j of
+      # d_j^2/(2 sqrt(m_j))
+      J = max(0L, vapply(terms, base::length, integer(1)))
+      w2 = 0
+      w2_se = NA_real_
+      if (J > 0)
+      {
+        squares = matrix(0, P, J)
+        for (p in seq_len(P))
+          if (base::length(terms[[p]]) > 0)
+            squares[p, seq_along(terms[[p]])] = terms[[p]]^2
+        m = colMeans(squares)
+        w2 = sum(sqrt(m))
+        positive = m > 0
+        influence = if (any(positive)) as.numeric(squares[, positive, drop = FALSE] %*% (1/(2*sqrt(m[positive])))) else rep(0, P)
+        w2_se = standard_error(influence)
+      }
+      else if (P > 1)
+        w2_se = 0
+      c(mean(per_pair), standard_error(per_pair), w2, w2_se)
+    }, numeric(4))
+    result$W1 = wasserstein[1, ]
+    result$W1StandardError = wasserstein[2, ]
+    result$W2 = wasserstein[3, ]
+    result$W2StandardError = wasserstein[4, ]
   }
   result
+}
+
+# (UM-27.4) Craiu and Meng's (2022) total variation bound at one k, from the
+# pairs' J = max(0, ceiling((tau - L - k)/L)), sorted: their Algorithm 2, the
+# estimate of E|J - m_J| + P(J > 0) - max(P(J > m_J), P(J < m_J)) (their
+# (2.6)), with pair q's median m_q the floor of the median of the other pairs'
+# J. Taking out the value at rank r of the sorted J leaves the median at one
+# of two values, by whether r is below or above the middle. The terms are
+# each pair's contribution with the max held at the side it takes (for the
+# standard error); the estimate does not depend on the pairs' order.
+craiu_meng_bound <- function(J)
+{
+  Q = base::length(J)
+  if (Q < 2)
+    return(list(estimate = NA_real_, terms = NA_real_))
+  r = seq_len(Q)
+  if (Q %% 2 == 0)
+    m = ifelse(r > Q/2, J[Q/2], J[Q/2 + 1])
+  else
+  {
+    h = (Q - 1)/2
+    m = (ifelse(r > h, J[h], J[h + 1]) + ifelse(r > h + 1, J[h + 1], J[h + 2]))/2
+  }
+  m = floor(m)
+  above = as.numeric(J > m)
+  below = as.numeric(J < m)
+  side = if (mean(above) >= mean(below)) above else below
+  terms = abs(J - m) + as.numeric(J > 0) - side
+  list(estimate = mean(terms), terms = terms)
 }
 
 #' Choose the settings of unbiased MCMC from a pilot run
@@ -867,4 +1483,73 @@ tune_unbiased_MCMC <- function(recipe, pairs = 100, quantile = 0.99, ...)
          "Rerun with a larger cap.", call. = FALSE)
   k = as.integer(ceiling(stats::quantile(pilot$MeetingTime - 1, quantile, names = FALSE)))
   list(burn_in = k, length = 10L*k, lag = max(k, 1L), meeting_times = pilot, bounds = coupling_bounds(pilot))
+}
+
+#' A bound on the bias of an SMC sampler or importance sampler
+#'
+#' An upper bound on the total variation distance between the law of a point
+#' drawn from the weighted sample of an SMC sampler (or a self-normalised
+#' importance sampler) with N particles and the target, from the distribution
+#' of its estimate of the normalising constant (Biswas, Jacob and Vanetti
+#' 2019, section 4). Particle independent Metropolis-Hastings with the sampler
+#' as its proposal, coupled with lag L, gives the bound
+#' E[(1 - alpha(Z))/(1 - (1 - alpha(Z))^L)], with alpha(z) = E[min(1, Z*/z)]
+#' the chain's mean acceptance probability from an estimate z, Z* a new run's
+#' estimate, and Z the estimate after L - 1 steps of the chain started from a
+#' run. It depends only on the law of the estimate, which independent runs of
+#' the sampler give: run it R times with different seeds (IS or
+#' SMC_with_MCMC, whose value is the run's log estimate) and give their log
+#' estimates.
+#'
+#' alpha is estimated from the other runs (leave one out); with lag > 1 the
+#' estimate after L - 1 steps is drawn by running that chain from each run
+#' with the runs as its proposals (from seed, without changing R's own random
+#' numbers). The result is an average over the runs, with its standard error.
+#' The bound goes to 0 as the estimate's variance does, so it is small when
+#' the sampler's log evidence has a small spread over runs.
+#'
+#' @param log_evidence The log estimates of the normalising constant from independent runs of the sampler (at least 2).
+#' @param lag (optional) The lag L (default 1); larger lags usually give tighter bounds.
+#' @param seed (optional) With lag > 1: the seed of the draws of the chain (default 1).
+#' @return A data frame with one row: Bound (an estimate of the bound, which can exceed 1), TVBound (min(1, Bound)), StandardError and Runs.
+#' @export
+smc_bias_bound <- function(log_evidence, lag = 1, seed = 1)
+{
+  z = as.numeric(log_evidence)
+  if ((base::length(z) < 2) || any(!is.finite(z)))
+    stop("smc_bias_bound: log_evidence is at least two finite log estimates, from independent runs of the sampler.", call. = FALSE)
+  if ((base::length(lag) != 1) || !is.numeric(lag) || (lag < 1) || (lag != round(lag)))
+    stop("smc_bias_bound: lag is a whole number, 1 or more.", call. = FALSE)
+  R = base::length(z)
+  # alpha at an estimate (log value a), from the runs other than `skip`
+  alpha_at = function(a, skip)
+  {
+    others = z[-skip]
+    mean(pmin(1, exp(others - a)))
+  }
+  start = z
+  if (lag > 1)
+  {
+    has_seed = exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+    if (has_seed)
+      saved = get(".Random.seed", envir = globalenv(), inherits = FALSE)
+    on.exit(if (has_seed) assign(".Random.seed", saved, envir = globalenv()) else
+              if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()), add = TRUE)
+    set.seed(seed)
+    # particle independent MH on the estimates, L - 1 steps from each run,
+    # its proposals the other runs
+    for (step in seq_len(lag - 1))
+      for (i in seq_len(R))
+      {
+        proposal = z[sample(seq_len(R)[-i], 1)]
+        if (log(stats::runif(1)) <= proposal - start[i])
+          start[i] = proposal
+      }
+  }
+  terms = vapply(seq_len(R), function(i) {
+    a = alpha_at(start[i], i)
+    (1 - a)/(1 - (1 - a)^lag)
+  }, numeric(1))
+  bound = mean(terms)
+  data.frame(Bound = bound, TVBound = min(1, bound), StandardError = stats::sd(terms)/sqrt(R), Runs = R)
 }

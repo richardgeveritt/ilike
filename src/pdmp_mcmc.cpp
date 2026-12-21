@@ -175,7 +175,7 @@ static double total_rate(PDMPProposalKernel::Process process, const arma::colvec
 }
 
 Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &particle, double* row,
-                               double horizon, double* counts) const
+                               double horizon, double* counts, PDMPCoupledRun* pair) const
 {
   const Index* index = this->index.get();
   const Index* new_outputs = this->get_new_outputs_index(index);
@@ -197,26 +197,65 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
   const bool transformed = (kernel->get_transform() != NULL);
   const Parameters current = transformed ? Parameters(particle.get_transformed_parameters(kernel)) : particle.parameters;
   arma::colvec x = current.get_colvec(kernel->get_variable());
+  const arma::uword n_full = x.n_elem;
+  kernel->check_size(n_full);
+  // (C1769) a variable in loops to a model indicator: the process runs on the
+  // entries in the target alone (x, z, M and the Boomerang's centre theirs,
+  // M from C's block for them); the others are fixed, the gradient is taken
+  // at the whole point and read on the active entries, and the whole vector
+  // is rebuilt for the target, the user's bound and the skeleton
+  const arma::uvec inactive = kernel->trajectory_inactive(particle);
+  const bool masked = (inactive.n_elem > 0);
+  arma::uvec active;
+  if (masked)
+  {
+    arma::uvec is_inactive(n_full, arma::fill::zeros);
+    is_inactive.elem(inactive).ones();
+    active = arma::find(is_inactive == 0);
+  }
+  const arma::colvec x_full = x;
+  auto expand = [&](const arma::colvec &a) -> arma::colvec {
+    if (!masked)
+      return a;
+    arma::colvec f = x_full;
+    f.elem(active) = a;
+    return f; };
+  auto expand_zero = [&](const arma::colvec &a) -> arma::colvec {
+    if (!masked)
+      return a;
+    arma::colvec f(n_full, arma::fill::zeros);
+    f.elem(active) = a;
+    return f; };
+  if (masked)
+    x = arma::colvec(x.elem(active));
   const arma::uword n = x.n_elem;
 
-  kernel->check_size(n);
   // the standardised velocity z kept from the last iteration, or one drawn
   // from mu (C522: z is kept, not v, so speeds learnt while warming up apply)
-  arma::colvec z;
-  if (!find_move_state(particle, this->key, n, z))
+  // ((C1769) kept whole; its active entries used)
+  arma::colvec z, z_full;
+  if (!find_move_state(particle, this->key, n_full, z_full))
   {
     if (zig_zag)
     {
-      z.set_size(n);
-      for (arma::uword i = 0; i < n; ++i)
-        z(i) = (runif(rng) < 0.5) ? -1.0 : 1.0;
+      z_full.set_size(n_full);
+      for (arma::uword i = 0; i < n_full; ++i)
+        z_full(i) = (runif(rng) < 0.5) ? -1.0 : 1.0;
     }
     else
-      z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
+      z_full = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n_full, 1)));
   }
+  z = masked ? arma::colvec(z_full.elem(active)) : z_full;
+  // (UM-36) the inactive entries' velocities, kept with the state (they are
+  // the entries' velocities when they come into use): refreshed with the
+  // others at each full refreshment, so that two coupled chains can make
+  // them equal; their law (N(0, 1), independent of everything) is unchanged
+  arma::colvec inactive_velocity;
+  if (masked)
+    inactive_velocity = arma::colvec(z_full.elem(inactive));
   // (C525) M once per run: C changes only between runs (am adapts after one)
   bool diagonal = false;
-  const arma::mat M = kernel->velocity_matrix(n, diagonal);
+  const arma::mat M = kernel->velocity_matrix(n, diagonal, masked ? &active : NULL); // ((C1769) n: the active count)
   auto velocity_from = [&](const arma::colvec &w) -> arma::colvec {
     return diagonal ? arma::colvec(M.col(0) % w) : arma::colvec(M*w); };
   auto in_z = [&](const arma::colvec &g) -> arma::colvec {
@@ -229,7 +268,9 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
   arma::colvec centre, w;
   if (boomerang)
   {
-    centre = kernel->reference_mean(n);
+    centre = kernel->reference_mean(n_full);
+    if (masked)
+      centre = arma::colvec(centre.elem(active)); // (C1769)
     w = diagonal ? arma::colvec((x - centre)/M.col(0)) : arma::colvec(arma::solve(arma::trimatl(M), x - centre));
   }
   // (C541, W1-11 (a)) the box of x's support, its faces reflecting the path
@@ -281,9 +322,10 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
   // allow_infinite: return a gradient that is not finite (where the density
   // vanishes at a face of the support) instead of stopping
   arma::colvec cached_x, cached_g;
-  auto gradient = [&](const arma::colvec &y, bool allow_infinite) -> arma::colvec {
-    if ((cached_x.n_elem == y.n_elem) && arma::all(cached_x == y))
+  auto gradient = [&](const arma::colvec &y_in, bool allow_infinite) -> arma::colvec {
+    if ((cached_x.n_elem == y_in.n_elem) && arma::all(cached_x == y_in))
       return cached_g;
+    const arma::colvec y = expand(y_in); // ((C1769) the whole point)
     arma::colvec g;
     if (kernel->subsampled.active())
     {
@@ -306,6 +348,8 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
     }
     else
       g = kernel->gradient_at(particle, current, y);
+    if (masked && (g.n_elem == n_full))
+      g = arma::colvec(g.elem(active)); // (C1769)
     evaluations = evaluations + 1;
     if (!g.is_finite())
     {
@@ -314,7 +358,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
       Rcpp::stop(label + ": the gradient of the target is not finite at a point of the path (the samplers need a target with a finite "
                  "gradient inside its support; a support bounded by x's prior is reflected at its faces).");
     }
-    cached_x = y;
+    cached_x = y_in;
     cached_g = g;
     return g;
   };
@@ -323,6 +367,16 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
 
   const double total_time = kernel->random_time ? rexp(rng, kernel->time) : kernel->time;
   double t = 0.0;
+  // (UM-27.6) in a coupled pair: the first refreshment of the window, from
+  // the common stream (memoryless: the law of the chain's refreshments is
+  // the same as drawing one in each segment, as outside a pair)
+  if (pair != NULL)
+  {
+    pair->next_refresh = rexp(pair->refresh, kernel->refresh);
+    pair->index = 0;
+    pair->bounced = false;
+    pair->aiming = false;
+  }
   // (C528) skeleton = true: the run's corners, rows (time, kind, x, v), the
   // time counted from the chain's first run of this move (kept in the state)
   std::vector<double> corners;
@@ -338,8 +392,9 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
       return;
     corners.push_back(clock + t);
     corners.push_back(kind);
-    corners.insert(corners.end(), x.begin(), x.end());
-    corners.insert(corners.end(), v.begin(), v.end());
+    const arma::colvec x_whole = expand(x), v_whole = expand_zero(v); // (C1769)
+    corners.insert(corners.end(), x_whole.begin(), x_whole.end());
+    corners.insert(corners.end(), v_whole.begin(), v_whole.end());
   };
   corner(0.0);
   while (t < total_time)
@@ -456,10 +511,13 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
     {
       // the user's bound, from the parameters at the start of the segment
       Parameters block;
-      block.set_stacked(kernel->get_variable(), x, current);
+      block.set_stacked(kernel->get_variable(), expand(x), current);
       Parameters point = current;
       point.deep_overwrite_with_variables_in_argument(block);
-      bounds = kernel->user_bounds_at(point, v, h, n, label);
+      bounds = kernel->user_bounds_at(point, expand_zero(v), h, n_full, label);
+      // ((C1769) zig-zag's rows, one per coordinate: those of the active ones)
+      if (masked && (bounds.n_rows == n_full) && (n_full > 1))
+        bounds = arma::mat(bounds.rows(active));
       // (the rates at the segment's ends are known: a bound below them is wrong)
       arma::colvec rates0, rates_h;
       rate_after(0.0, g0, &rates0);
@@ -480,7 +538,9 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
     for (arma::uword k = 0; k < bounds.n_rows; ++k)
       arrivals(k) = next_affine_arrival(bounds(k, 0), bounds(k, 1), 0.0, rexp(rng, 1.0));
     // BPS and the Boomerang: a full refreshment, the first event of an independent clock
-    const double refresh_at = ((!zig_zag) && (kernel->refresh > 0.0)) ? rexp(rng, kernel->refresh) : arma::datum::inf;
+    // ((UM-27.6) in a pair, the next of the common refreshment times)
+    const double refresh_at = (pair != NULL) ? (pair->next_refresh - t)
+                            : (((!zig_zag) && (kernel->refresh > 0.0)) ? rexp(rng, kernel->refresh) : arma::datum::inf);
 
     bool event = false;
     while (true)
@@ -494,7 +554,22 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
         // a refreshment before the next proposed time
         advance(refresh_at);
         t = t + refresh_at;
-        z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
+        if (pair != NULL)
+        {
+          t = pair->next_refresh;
+          this->coupled_refresh(*pair, boomerang, diagonal, M, centre, x, w, z, rng, masked ? &active : NULL, n_full,
+                                masked ? &inactive_velocity : NULL);
+          cached_x.reset();
+        }
+        else if (masked)
+        {
+          // (UM-36) the whole velocity, the inactive entries' too
+          const arma::colvec drawn = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n_full, 1)));
+          z = arma::colvec(drawn.elem(active));
+          inactive_velocity = arma::colvec(drawn.elem(inactive));
+        }
+        else
+          z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
         v = velocity_from(z);
         events = events + 1;
         event = true;
@@ -545,6 +620,8 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
         }
         events = events + 1;
         event = true;
+        if (pair != NULL)
+          pair->bounced = true;
         corner(1.0);
         break;
       }
@@ -577,6 +654,8 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
           w = diagonal ? arma::colvec((x - centre)/M.col(0)) : arma::colvec(arma::solve(arma::trimatl(M), x - centre));
         cached_x.reset();
         events = events + 1;
+        if (pair != NULL)
+          pair->bounced = true;
         corner(1.0);
       }
     }
@@ -597,17 +676,24 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
 
   // the state at the end, with its factors evaluated for the moves after this
   std::shared_ptr<Particle> point;
-  const double log_pi = kernel->log_density_at(particle, current, x, index, new_outputs, point);
+  const double log_pi = kernel->log_density_at(particle, current, expand(x), index, new_outputs, point);
   if ((point == NULL) || !std::isfinite(log_pi))
     Rcpp::stop(label + ": the target is not finite where the process ended (the samplers need a target that is positive everywhere).");
   Particle next = *point;
   next.set_acceptance(kernel, true);
-  keep_move_state(next, this->key, z);
+  if (masked)
+  {
+    z_full.elem(active) = z; // (C1769)
+    z_full.elem(inactive) = inactive_velocity; // (UM-36)
+  }
+  else
+    z_full = z;
+  keep_move_state(next, this->key, z_full);
   if (kernel->skeleton)
   {
     t = total_time;
     corner(2.0);
-    const arma::uword width = 2 + 2*n;
+    const arma::uword width = 2 + 2*n_full;
     keep_move_state(next, skeleton_state_prefix() + kernel->get_variable(),
                     arma::mat(arma::mat(corners.data(), width, corners.size()/width).t()));
     keep_move_state(next, this->key + "_clock", arma::mat(1, 1, arma::fill::value(clock + total_time)));
@@ -702,7 +788,15 @@ Particle PDMPMCMC::run_local_bps(RandomNumberGenerator &rng, const Particle &par
   // (C545, mcmc-kernels.md F4) speeds s = sqrt(diag C), C the mass (given, or
   // learnt by am(), whose diagonal is used: a full C would couple every
   // element); v = s z, z ~ N(0, I) kept from the last iteration or drawn
-  const arma::colvec speeds = kernel->local_speeds(n);
+  arma::colvec speeds = kernel->local_speeds(n);
+  // (C1769) the entries beyond a model indicator: speed 0, so they stay where
+  // they are (they are in no factor, so no event or reflection involves them,
+  // and the active entries' process is unchanged)
+  {
+    const arma::uvec inactive = kernel->trajectory_inactive(particle);
+    if (inactive.n_elem > 0)
+      speeds.elem(inactive).zeros();
+  }
   arma::colvec z;
   if (!find_move_state(particle, this->key, n, z))
     z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
@@ -1081,6 +1175,203 @@ void PDMPMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng, Particle &pa
 Particle PDMPMCMC::subsample_move(RandomNumberGenerator &rng, const Particle &particle) const
 {
   Rcpp::stop("zig_zag and bps with subsampling are not available yet.");
+}
+
+}
+
+namespace ilike
+{
+
+// (unbiased MCMC, UM-27.6) BPS and the Boomerang in a pair of chains
+
+void PDMPMCMC::coupled_refresh(PDMPCoupledRun &pair, bool boomerang, bool diagonal, const arma::mat &M, const arma::colvec &centre,
+                               arma::colvec &x, arma::colvec &w, arma::colvec &z, RandomNumberGenerator &rng,
+                               const arma::uvec *active, arma::uword n_full, arma::colvec *inactive_velocity) const
+{
+  // (UM-36) with a model indicator: this chain's active entries (empty
+  // without one), compared with those of X's records
+  const arma::uvec mine = (active != NULL) ? *active : arma::uvec();
+  auto same_entries = [&](const arma::uvec &other) {
+    return (other.n_elem == mine.n_elem) && ((mine.n_elem == 0) || arma::all(other == mine)); };
+  const PDMPProposalKernel* kernel = dynamic_cast<const PDMPProposalKernel*>(this->proposal.get());
+  const arma::uword n = x.n_elem;
+  auto to_z = [&](const arma::colvec &d) -> arma::colvec {
+    return diagonal ? arma::colvec(d/M.col(0)) : arma::colvec(arma::solve(arma::trimatl(M), d)); };
+  auto from_z = [&](const arma::colvec &a) -> arma::colvec {
+    return diagonal ? arma::colvec(M.col(0) % a) : arma::colvec(M*a); };
+  // a chain that aimed at a target and met nothing on the way is there: put
+  // on it exactly (it differs by rounding only), so that two chains that
+  // aimed at the same point are equal
+  if (pair.aiming && !pair.bounced && (pair.target.n_elem == n) && same_entries(pair.target_active))
+  {
+    x = pair.target;
+    if (boomerang)
+      w = to_z(x - centre);
+  }
+  const double gap = rexp(pair.refresh, kernel->refresh);
+  const size_t k = pair.index;
+  // where velocity zz leads after gap with no event: BPS x + gap M zz; the
+  // Boomerang centre + M (w cos gap + zz sin gap)
+  auto target_of = [&](const arma::colvec &zz) -> arma::colvec {
+    if (boomerang)
+      return centre + from_z(w*std::cos(gap) + zz*std::sin(gap));
+    return x + gap*from_z(zz); };
+  RandomNumberGenerator velocity;
+  velocity.seed(PDMPCoupledRun::mix(pair.velocity_seed, k));
+  // ((UM-36) with a model indicator, the whole vector's: the inactive
+  // entries' velocities from the same numbers in both chains)
+  arma::colvec drawn = arma::vectorise(rnorm(velocity, std::pair<size_t, size_t>((active != NULL) ? n_full : n, 1)));
+  if (active != NULL)
+  {
+    arma::uvec is_active(n_full, arma::fill::zeros);
+    is_active.elem(*active).ones();
+    if (inactive_velocity != NULL)
+      *inactive_velocity = arma::colvec(drawn.elem(arma::find(is_active == 0)));
+    drawn = arma::colvec(drawn.elem(*active));
+  }
+  if (!pair.following)
+  {
+    z = drawn;
+    PDMPCoupledRun::Record record;
+    record.x = x;
+    record.w = w;
+    record.z = z;
+    record.u = target_of(z);
+    record.gap = gap;
+    record.active = mine;
+    pair.records.push_back(record);
+    pair.target = record.u;
+    pair.target_active = mine;
+    pair.aiming = true;
+  }
+  else if ((k < pair.records.size()) && same_entries(pair.records[k].active))
+  {
+    // the reflection-maximal coupling of the two target points' laws, in z:
+    // Y's velocity z_X + delta aims at X's target (BPS: delta = M^-1 (x_X -
+    // x_Y)/gap; the Boomerang: (w_X - w_Y) cos(gap)/sin(gap)), taken with
+    // probability min(1, phi(z_X + delta)/phi(z_X)), else z_X reflected in
+    // the hyperplane orthogonal to delta; Y's velocity is N(0, I) either way
+    const PDMPCoupledRun::Record &record = pair.records[k];
+    arma::colvec delta;
+    bool shift = true;
+    if (boomerang)
+    {
+      const double s = std::sin(gap);
+      if (std::abs(s) < 1e-8)
+        shift = false;
+      else
+        delta = (record.w - w)*(std::cos(gap)/s);
+    }
+    else
+      delta = to_z(record.x - x)/gap;
+    pair.aiming = false;
+    if (!shift || !delta.is_finite())
+      z = record.z;
+    else
+    {
+      RandomNumberGenerator uniform;
+      uniform.seed(PDMPCoupledRun::mix(pair.uniform_seed, k));
+      const arma::colvec shifted = record.z + delta;
+      if (std::log(runif(uniform)) - 0.5*arma::dot(record.z, record.z) <= -0.5*arma::dot(shifted, shifted))
+      {
+        z = shifted;
+        pair.target = record.u;
+        pair.target_active = mine;
+        pair.aiming = true;
+      }
+      else
+      {
+        const double length = arma::norm(delta);
+        z = (length > 0.0) ? arma::colvec(record.z - (2.0*arma::dot(delta, record.z)/(length*length))*delta) : record.z;
+      }
+    }
+  }
+  else
+  {
+    z = drawn;
+    pair.aiming = false;
+  }
+  pair.bounced = false;
+  pair.index = k + 1;
+  pair.next_refresh = pair.next_refresh + gap;
+  // (UM-37) the bounce stream, seeded the same in both chains: the coupled
+  // thinning that applies here (common numbers for the proposed bounce times
+  // and their uniforms, so that two chains aiming at one point avoid a bounce
+  // on the way together). Keep it common: with Y's stream independent, mean
+  // meeting times rose from 20.5 to 490 (BPS, d = 20). The paper's maximal
+  // coupling of bounce times (Corenflos, Sutton & Chopin, Alg. 4) is for
+  // clocks that drift apart, which a shared refreshment clock prevents
+  rng.seed(PDMPCoupledRun::mix(pair.bounce_seed, k + 1));
+}
+
+bool PDMPMCMC::can_couple(std::string &why) const
+{
+  const PDMPProposalKernel* kernel = dynamic_cast<const PDMPProposalKernel*>(this->proposal.get());
+  if (kernel == NULL)
+  {
+    why = "the move's kernel is missing";
+    return false;
+  }
+  if (kernel->process == PDMPProposalKernel::Process::zig_zag)
+  {
+    why = "zig_zag cannot be coupled: no coupling that makes two zig-zag processes meet is known (use bps or boomerang)";
+    return false;
+  }
+  if (kernel->process == PDMPProposalKernel::Process::local_bps)
+  {
+    why = "local_bps cannot be coupled yet (use bps or boomerang)";
+    return false;
+  }
+  if (!(kernel->refresh > 0.0))
+  {
+    why = std::string("its chains can meet only at refreshments of the velocity: give refresh = r > 0");
+    return false;
+  }
+  if (kernel->subsampled.active())
+  {
+    why = "subsampled gradients cannot be coupled yet";
+    return false;
+  }
+  if (this->adapts() || kernel->has_mcmc_adaptor())
+  {
+    why = "the move adapts as the chain runs (t_max = tune(…), adapt = …); the kernel of a coupled pair must stay the same";
+    return false;
+  }
+  return true;
+}
+
+// (Corenflos, Sutton & Chopin, Algorithm 3) X runs its window recording its
+// refreshments, then Y with the same streams following them
+void PDMPMCMC::coupled_move_in_place(RandomNumberGenerator &rng, Particle &x, Particle &y,
+                                     Particle &scratch_x, Particle &scratch_y) const
+{
+  PDMPCoupledRun pair;
+  const size_t refresh_seed = size_t(rng());
+  pair.bounce_seed = size_t(rng());
+  pair.velocity_seed = size_t(rng());
+  pair.uniform_seed = size_t(rng());
+  pair.refresh.seed(refresh_seed);
+  pair.bounce.seed(pair.bounce_seed);
+  x = this->run_process(pair.bounce, x, NULL, -1.0, NULL, &pair);
+  pair.following = true;
+  pair.refresh.seed(refresh_seed);
+  pair.bounce.seed(pair.bounce_seed);
+  y = this->run_process(pair.bounce, y, NULL, -1.0, NULL, &pair);
+}
+
+bool PDMPMCMC::kept_states_equal(const Particle &x, const Particle &y) const
+{
+  if ((x.move_state == NULL) || (y.move_state == NULL))
+    return (x.move_state == NULL) && (y.move_state == NULL);
+  const std::vector<std::string> names_x = x.move_state->get_vector_variables();
+  const bool in_x = std::find(names_x.begin(), names_x.end(), this->key) != names_x.end();
+  const std::vector<std::string> names_y = y.move_state->get_vector_variables();
+  const bool in_y = std::find(names_y.begin(), names_y.end(), this->key) != names_y.end();
+  if (!in_x || !in_y)
+    return in_x == in_y;
+  const arma::mat &a = (*x.move_state)[this->key];
+  const arma::mat &b = (*y.move_state)[this->key];
+  return (a.n_rows == b.n_rows) && (a.n_cols == b.n_cols) && arma::approx_equal(a, b, "absdiff", 0.0);
 }
 
 }

@@ -389,6 +389,27 @@ LikelihoodEstimator* DensityLikelihoodEstimatorOutput::get_likelihood_estimator(
   return this->estimator;
 }
 
+// (dev/efficiency.md, parallel sbi factors) an output made by a parallel
+// group's copy of the factors outlives the copy: it and its density
+// estimators' outputs are pointed at the original's (a no-op when they
+// point there already)
+bool DensityLikelihoodEstimatorOutput::repoint_estimator(LikelihoodEstimator* estimator_in)
+{
+  DensityLikelihoodEstimator* estimator = dynamic_cast<DensityLikelihoodEstimator*>(estimator_in);
+  if (estimator == NULL)
+    return false;
+  if ((this->density_estimator_output != NULL) &&
+      ((estimator->density_estimator == NULL) ||
+       !this->density_estimator_output->repoint_estimator(estimator->density_estimator.get())))
+    return false;
+  if ((this->subsample_density_estimator_output != NULL) &&
+      ((estimator->subsample_density_estimator == NULL) ||
+       !this->subsample_density_estimator_output->repoint_estimator(estimator->subsample_density_estimator.get())))
+    return false;
+  this->estimator = estimator;
+  return true;
+}
+
 arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::string &variable,
                                                                 const Parameters &x)
 {

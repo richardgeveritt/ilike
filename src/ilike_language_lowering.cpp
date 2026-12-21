@@ -384,6 +384,28 @@ public:
           names[item.second - 1] = item.first;
       output.push_back(RecipeValue(names), "factor_names");
     }
+    {
+      // (path-sampling.md PS-4) each model parameter's support, as the
+      // automatic transform gives it (log, logit with bounds, lower, upper,
+      // simplex, cov, corr), for the R functions that work on the real line
+      // (bridge_sampling); a parameter with none is not listed (its support
+      // is the real line, or not known). Information only.
+      RecipeValue supports = RecipeValue::list();
+      for (const std::string &name : this->model_parameter_names())
+      {
+        bool rows = false;
+        for (const ModelStatement &st : this->model_statements)
+          if ((st.variable == name) && !st.observed && row_target(st))
+            rows = true;
+        if (rows)
+          continue;
+        RecipeValue item = this->automatic_transform(name);
+        if (!item.is_null())
+          supports.push_back(item, name);
+      }
+      if (supports.size() > 0)
+        output.push_back(supports, "variable_supports");
+    }
     // (S2-a) the data whose size the model fixes when compiling
     std::vector<std::string> fixed;
     for (const std::string &name : this->fixed_sizes)
@@ -421,6 +443,7 @@ public:
     output.push_back(RecipeValue(this->uses_foreign), "uses_foreign");
     output.push_back(RecipeValue(this->element_file), "element_file");
     output.push_back(RecipeValue(this->notes), "notes");
+    output.push_back(RecipeValue(this->warnings), "warnings");
     return output;
   }
 
@@ -489,6 +512,11 @@ private:
   // the model is lowered; k without a statement of its own is set by the
   // sequence (online inference), and padded to this value
   std::map<std::string, size_t> sequence_maxima;
+  // (path-sampling.md PS-7) the variables of the algorithms' sequence =
+  // parameter(s, …), and those of them the outer prior reads (a path
+  // variable: no statement, set by the sequence)
+  std::set<std::string> path_variable_names;
+  std::set<std::string> prior_path_reads;
 
   // model statements (I4a)
   struct ModelLoop { std::string index; RecipeValue from; RecipeValue to; };
@@ -738,6 +766,8 @@ private:
   std::map<std::string, std::string> template_log_wrappers; // "f prior"/"f likelihood" -> double instance
 
   std::vector<std::string> notes;
+  // (path-sampling.md PS-8) warnings for the user, given by compile() with R's warning()
+  std::vector<std::string> warnings;
 
   // --- messages ------------------------------------------------------------------
 
@@ -11963,6 +11993,35 @@ private:
     }
   }
 
+  // (C468, C1765) a variable whose "~" statement loops to a model indicator
+  // k (k ~ categorical(...), or set by sequence = models(k, ...)): its entries
+  // beyond k's value are in no factor. The indicator's name, and which of the
+  // variable's indices (0 rows, 1 columns) runs to it; false if none
+  bool model_indicator_of(const std::string &variable, std::string &indicator, size_t &dimension) const
+  {
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.op != "~") || st.observed || (st.variable != variable))
+        continue;
+      for (const ModelLoop &loop : st.loops)
+      {
+        if ((kind_of(loop.to) != "name") || !loop.to["namespace"].as_string().empty() ||
+            (this->dimension_maximum(loop.to["name"].as_string()) == 0))
+          continue;
+        for (size_t d = 0; (d < st.indices.size()) && (d < 2); ++d)
+          if (is_name_node(st.indices[d], loop.index))
+          {
+            indicator = loop.to["name"].as_string();
+            dimension = d;
+            return true;
+          }
+        return false;
+      }
+      return false;
+    }
+    return false;
+  }
+
   // the size of a variable with "~" statements (a parameter, or data when
   // simulating it): the largest index of its statements, as C++ expressions
   // (dev/plan.md 3.22 U6) the largest value of a model indicator k, from its
@@ -11990,6 +12049,18 @@ private:
 
   // (U7 item 8) whether k is an index set by an algorithm's sequence =
   // models(k, values, …), with no statement of its own in the model
+  // (PS-7) whether s is a path variable: named by an algorithm's sequence =
+  // parameter(s, …), with no statement of its own
+  bool path_variable(const std::string &s) const
+  {
+    if (!this->path_variable_names.count(s))
+      return false;
+    for (const ModelStatement &st : this->model_statements)
+      if (st.variable == s)
+        return false;
+    return true;
+  }
+
   bool sequence_index(const std::string &k) const
   {
     if (!this->sequence_maxima.count(k))
@@ -12021,6 +12092,18 @@ private:
               (kind_of(st["target"]) != "name") || (st["target"]["name"].as_string() != "sequence"))
             continue;
           const RecipeValue &value = st["value"];
+          // (PS-7) sequence = parameter(s, …): s, a path variable if it has no statement
+          if ((kind_of(value) == "call") && value["namespace"].as_string().empty() && (value["function"].as_string() == "parameter"))
+          {
+            const RecipeValue &call_arguments = value["arguments"];
+            if ((call_arguments.size() > 0) && (kind_of(call_arguments[0]) == "name") && call_arguments[0]["namespace"].as_string().empty())
+            {
+              const std::string s_name = call_arguments[0]["name"].as_string();
+              if (!this->data_names.count(s_name) && !this->constant_names.count(s_name))
+                this->path_variable_names.insert(s_name);
+            }
+            continue;
+          }
           if ((kind_of(value) != "call") || !value["namespace"].as_string().empty() || (value["function"].as_string() != "models"))
             continue;
           Arguments arguments = this->split_arguments(value);
@@ -14334,6 +14417,24 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         {
           if (this->sequence_index(name))
             continue; // (U7 item 8: set by the sequence, in the particles as a parameter)
+          // (PS-7) a path variable, set by sequence = parameter(s, …): the
+          // prior is drawn given it
+          if (!inner && this->path_variable(name))
+          {
+            this->prior_path_reads.insert(name);
+            continue;
+          }
+          // (PS-11) the prior of a variable integrated out by importance
+          // sampling or SMC: refused (an SMC run along s reweights each
+          // particle's stored inner draws by the likelihood alone, which
+          // leaves out the prior's change with s; a check gave a curve
+          // that did not move with s). In closed form (conjugate) the prior
+          // reading s is exact and is not an inner prior here.
+          if (inner && this->path_variable(name))
+            this->error(st.node, "the prior of " + st.variable + " reads " + name + ", set by sequence = parameter(" + name +
+                                 ", …), and " + st.variable + " is integrated out by importance sampling or SMC, whose draws would "
+                                 "not follow " + name + " along the sequence. Integrate " + st.variable + " with conjugate where it "
+                                 "applies (exact), or give " + st.variable + " moves of its own.");
           if (!prior_variables.count(name))
             this->error(st.node, "the prior of " + st.variable + " depends on " + name +
                         ", which has no distribution in the model statements (and is not data or a constant).");
@@ -14378,6 +14479,16 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       // (the inner prior given the outer parameters starts from them, and
       // returns only its own variables)
       std::string simulate_body = (inner && reads_outer) ? "Parameters parameters = ilike_given;\n" : "Parameters parameters;\n";
+      // (PS-7) the path variables the prior reads, from the values given (the
+      // sequence's), left out of the draw (the sequence owns them)
+      const bool given_path = !inner && !this->prior_path_reads.empty();
+      if (given_path)
+        for (const std::string &s_name : this->prior_path_reads)
+          simulate_body += "{\n  const arma::mat* ilike_path_value = ilike_given.find_vector(" + quoted(s_name) + ");\n"
+                           "  if (ilike_path_value == NULL)\n    Rcpp::stop(\"the prior reads " + s_name + ", which the algorithm's "
+                           "sequence = parameter(" + s_name + ", ...) sets; to draw from the prior without that sequence, give " +
+                           s_name + " (e.g. in fixed_parameter_list).\");\n"
+                           "  parameters[" + quoted(s_name) + "] = *ilike_path_value;\n}\n";
       std::set<std::string> allocated;
       if (!inner)
       {
@@ -14450,7 +14561,12 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         simulate_body += "return ilike_own;\n";
       }
       else
+      {
+        if (given_path)
+          for (const std::string &s_name : this->prior_path_reads)
+            simulate_body += "parameters.erase_variable(" + quoted(s_name) + ");\n";
         simulate_body += "return parameters;\n";
+      }
       auto indent = [](const std::string &body) {
         std::string out, line;
         std::stringstream lines(body);
@@ -14468,6 +14584,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->deferred_function_code += "Parameters ilike_model_simulate_prior" + suffix +
                                         "(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n" + indent(simulate_body) + "}\n\n";
         factor.push_back(this->placeholder("ilike_model_simulate_prior" + suffix, "simulate_prior_given"), "simulate_prior_given");
+      }
+      else if (given_path)
+      {
+        // (PS-7) drawn given the sequence's values (the engine passes them,
+        // seeing prior_reads_sequence)
+        this->deferred_function_code += "Parameters ilike_model_simulate_prior(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n" +
+                                        indent(simulate_body) + "}\n\n";
+        factor.push_back(this->placeholder("ilike_model_simulate_prior", "simulate_prior_given"), "simulate_prior_given");
+        factor.push_back(RecipeValue(true), "prior_reads_sequence");
       }
       else
       {
@@ -21779,6 +21904,22 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     Arguments arguments = this->split_arguments(call);
     if (arguments.positional.empty())
       this->error(call, call["function"].as_string() + ": the element is missing.");
+    // (unbiased MCMC, UM-27.3) coupling = … on moves on elements: maximal
+    // (the default; automatic and reflection give it too), common, or
+    // maximal_then_common; read only by unbiased MCMC
+    RecipeValue element_coupling;
+    if (arguments.has("coupling"))
+    {
+      const RecipeValue &given = arguments.named["coupling"];
+      const std::string kind = ((kind_of(given) == "name") && given["namespace"].as_string().empty()) ? given["name"].as_string() : std::string();
+      if ((kind != "automatic") && (kind != "reflection") && (kind != "maximal") && (kind != "common") && (kind != "maximal_then_common"))
+        this->error(given, "moves on elements take coupling = maximal (the default: each element's two draws coupled maximally), "
+                           "common (the same random numbers in both chains) or maximal_then_common (maximally until the first "
+                           "element whose two values differ, then common).");
+      element_coupling = RecipeValue::list();
+      element_coupling.push_back(RecipeValue(kind), "kind");
+      arguments.named.erase("coupling");
+    }
     std::string type, scale_name;
     RecipeValue element, scale, support;
     if (gibbs)
@@ -22200,27 +22341,18 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     // (k ~ categorical(…)) beyond k's value are not in the target: the
     // engine skips their updates. The indicator, and which of the element's
     // indices runs to it
-    for (const ModelStatement &st : this->model_statements)
     {
-      if ((st.op != "~") || st.observed || (st.variable != variable))
-        continue;
-      for (const ModelLoop &loop : st.loops)
+      std::string indicator;
+      size_t dimension = 0;
+      if (this->model_indicator_of(variable, indicator, dimension))
       {
-        if ((kind_of(loop.to) != "name") || !loop.to["namespace"].as_string().empty() ||
-            (this->dimension_maximum(loop.to["name"].as_string()) == 0))
-          continue;
-        for (size_t d = 0; (d < st.indices.size()) && (d < 2); ++d)
-          if (is_name_node(st.indices[d], loop.index))
-          {
-            elements.push_back(RecipeValue(loop.to["name"].as_string()), "active_indicator");
-            elements.push_back(RecipeValue(double(d)), "active_dimension");
-            d = 2;
-          }
-        break;
+        elements.push_back(RecipeValue(indicator), "active_indicator");
+        elements.push_back(RecipeValue(double(dimension)), "active_dimension");
       }
-      break;
     }
     move.entry.push_back(elements, "m_elements");
+    if (!element_coupling.is_null())
+      move.entry.push_back(element_coupling, "coupling");
     return move;
   }
 
@@ -23653,6 +23785,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     // the first generation: the prior with k fixed at m1
     if (this->prior_simulate_pieces.empty())
       this->error(call, usage + ": the model needs a prior written as model statements.");
+    if (!this->prior_path_reads.empty()) // (PS-7)
+      this->error(call, usage + ": not available with a prior that reads " + *this->prior_path_reads.begin() +
+                        ", set by sequence = parameter(…).");
     std::string simulate = "ilike_tsmc_simulate_prior_" + k;
     std::string body = "Parameters ilike_tsmc_simulate_prior_" + k + "(RandomNumberGenerator &rng)\n{\n  Parameters parameters;\n"
                        "  parameters[" + quoted(k) + "] = arma::mat(1, 1, arma::fill::value(" + number_text(models[0]) + "));\n";
@@ -24857,18 +24992,27 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   // weights, and back through the ancestors or by backward sampling: the
   // Gibbs draw of the index k on the extended target of PMMH or GIMH
   // (property 4). Always accepted; placed after the moves on the parameters.
-  Move lower_sample_path(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
+  // (UM-27.6) independent = true: move m = pimh(x, path = …), particle
+  // independent Metropolis-Hastings (Andrieu, Doucet & Holenstein 2010;
+  // coupled as Middleton, Deligiannidis, Doucet & Jacob 2019): a fresh run of
+  // the factor that keeps x, at the current parameters, accepted with
+  // probability min(1, its estimate over the current run's), and x drawn
+  // from it as sample_path does. Only from the run of an inner sampler (pf,
+  // or is or smc with keep = true), and only when no other factor reads x
+  // (the ratio of the estimates is then the whole acceptance ratio)
+  Move lower_sample_path(const RecipeValue &statement, const std::string &name, const RecipeValue &call, bool independent = false)
   {
+    const std::string kind = independent ? "pimh" : "sample_path";
     Arguments arguments = this->split_arguments(call);
     this->allow_only(call, arguments, {"variable", "path"}, 1);
     RecipeValue variable = !arguments.positional.empty() ? arguments.positional[0]
                          : (arguments.has("variable") ? arguments.named["variable"] : RecipeValue());
     if (variable.is_null() || (((kind_of(variable) != "name") || !variable["namespace"].as_string().empty()) && (kind_of(variable) != "vector")))
-      this->error(call, "sample_path(x): x, the variable drawn from a factor's current run, is missing (a name, or [x, v] for a path of several state variables).");
+      this->error(call, kind + "(x): x, the variable drawn from a factor's current run, is missing (a name, or [x, v] for a path of several state variables).");
     // (B3) [x, v]: the path of a pf(…) factor with several state variables
-    const std::vector<std::string> names = this->path_names(variable, "sample_path(x): x is a name, or [x, v] for a path of several state variables.");
+    const std::vector<std::string> names = this->path_names(variable, kind + "(x): x is a name, or [x, v] for a path of several state variables.");
     std::string x = joined_names(names);
-    const std::string who = "sample_path(" + listed_names(names) + ", …)";
+    const std::string who = kind + "(" + listed_names(names) + ", …)";
     size_t factor = 0;
     // (B2) a variable (or the list) of integrate [x, u] with laplace(…): the
     // whole latent field drawn, every variable written
@@ -24883,6 +25027,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     }
     if (joint_laplace)
     {
+      if (independent)
+        this->error(call, who + ": a Laplace approximation is not a run to propose afresh; pimh draws a new run of pf(inner, …, path = x), "
+                              "or of integrate x with is(…, keep = true) or smc(…, keep = true).");
       factor = this->factor_numbers.at(this->integrations[0].variable);
       x = joined_names(this->integrations[0].variables);
     }
@@ -24897,6 +25044,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           keep = settings[k]["value"].as_bool();
       const std::string function = method["function"].as_string();
       // (I1, C553) laplace keeps its mode and Gaussian at every point: no keep needed
+      if ((function == "laplace") && independent)
+        this->error(call, who + ": a Laplace approximation is not a run to propose afresh; pimh draws a new run of pf(inner, …, path = x), "
+                              "or of integrate x with is(…, keep = true) or smc(…, keep = true).");
       if (function == "laplace")
         keep = true;
       if (!keep)
@@ -24920,6 +25070,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         {
           if (factor != 0)
             this->error(call, who + ": two factors hold the path " + listed_names(names) + ".");
+          if (independent && (node["type"].as_string() != "pf"))
+            this->error(call, who + ": pimh proposes a new run of a particle filter, pf(inner, particles = N, path = " + listed_names(names) +
+                                  "); " + node["type"].as_string() + "(…) " + ((node["type"].as_string() == "forward") ? "is exact (use sample_path)."
+                                                                                                                     : "is not one."));
           factor = n + 1;
           x = node["parameters"]["path"].as_string(); // (the factor's order of the names)
         }
@@ -24944,6 +25098,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     settings.push_back(RecipeValue(x), "variable");
     settings.push_back(RecipeValue(double(factor)), "factor");
     settings.push_back(RecipeValue(backward), "backward");
+    if (independent)
+      settings.push_back(RecipeValue(true), "independent");
     // the factors reading x (any of its variables) other than the one it comes
     // from (none, usually): never the source, whose estimate the move must not draw again
     std::vector<size_t> numbers;
@@ -24956,10 +25112,18 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if ((n != factor) && reads)
         numbers.push_back(n);
     }
+    if (independent && !numbers.empty())
+      this->error(call, who + ": factor " + std::to_string(numbers[0]) + " reads " + listed_names(names) + ", so the ratio of the run's "
+                            "estimates is not the whole acceptance ratio; pimh needs " + listed_names(names) + " to be read only by the factor "
+                            "whose run it is drawn from.");
     Move move;
     move.name = name;
     move.prefix = "mh";
     move.code = 1;
+    // (UM-27.6) what the move changes, for unbiased MCMC's check of the
+    // variables no move changes
+    for (const std::string &v : names)
+      move.moved.insert(v);
     RecipeValue entry = RecipeValue::list();
     entry.push_back(settings, "sample_path");
     entry.push_back(this->placeholder(this->generate_factor_index_numbers(numbers), "mh_factor_index"), "mh_factor_index");
@@ -25764,31 +25928,76 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       {
         const std::string usage = "coupling = automatic (the default: the proposal's own choice), reflection (Gaussian "
                                   "proposals), maximal, maximal(eta = e) with 0 < e <= 1, common (the same random numbers "
-                                  "for both chains), or w2 (hmc(…, sampling = multinomial): its point coupled by optimal transport)";
+                                  "for both chains), w2 (hmc(…, sampling = multinomial): its point coupled by optimal transport), "
+                                  "gcrn, gcrefl, gcrn(switch = d) or gcrefl(switch = d) with d > 0 (a Gaussian random walk "
+                                  "coupled along the target's gradient until the chains are within d), or, for moves on "
+                                  "elements, maximal_then_common (each element coupled maximally until the first whose two values "
+                                  "differ, then common random numbers); reflection(accept = maximal) or maximal(accept = maximal) "
+                                  "also couple the accept decisions so that the whole step's coupling is maximal";
         const std::string function = call["function"].as_string();
-        static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh"};
+        static const std::set<std::string> takes = {"metropolis", "metropolis_hastings", "independent_mh", "gibbs"};
         if (!call["namespace"].as_string().empty() || !takes.count(function))
-          this->error(coupling, "coupling = … is an option of metropolis, metropolis_hastings and independent_mh moves (unbiased "
-                                "MCMC cannot couple " + function + "(…) yet).");
+          this->error(coupling, "coupling = … is an option of metropolis, metropolis_hastings, independent_mh and gibbs moves "
+                                "(unbiased MCMC cannot couple " + function + "(…) yet).");
         RecipeValue entry = RecipeValue::list();
+        // (UM-27.2) accept = maximal on reflection(…) or maximal(…)
+        auto accept_of = [&](Arguments &given) -> bool {
+          if (!given.has("accept"))
+            return false;
+          const RecipeValue &a = given.named["accept"];
+          if ((kind_of(a) != "name") || !a["namespace"].as_string().empty() || (a["name"].as_string() != "maximal"))
+            this->error(a, "accept = maximal (the accept decisions coupled so that the whole step's coupling is maximal).");
+          return true;
+        };
         if ((kind_of(coupling) == "call") && coupling["namespace"].as_string().empty() &&
             (coupling["function"].as_string() == "maximal"))
         {
           Arguments given = this->split_arguments(coupling);
-          this->allow_only(coupling, given, {"eta"}, 1);
+          this->allow_only(coupling, given, {"eta", "accept"}, 1);
+          const bool accept_maximal = accept_of(given);
           RecipeValue eta = !given.positional.empty() ? given.positional[0] : (given.has("eta") ? given.named["eta"] : RecipeValue());
           arma::mat number;
-          if (eta.is_null() || !this->numeric(eta, number) || (number.n_elem != 1) || !(number(0) > 0.0) || !(number(0) <= 1.0))
+          if (!eta.is_null() && (!this->numeric(eta, number) || (number.n_elem != 1) || !(number(0) > 0.0) || !(number(0) <= 1.0)))
+            this->error(coupling, usage + ".");
+          if (eta.is_null() && !accept_maximal)
             this->error(coupling, usage + ".");
           entry.push_back(RecipeValue(std::string("maximal")), "kind");
-          entry.push_back(RecipeValue(number(0)), "eta");
+          entry.push_back(RecipeValue(eta.is_null() ? 1.0 : number(0)), "eta");
+          if (accept_maximal)
+            entry.push_back(RecipeValue(std::string("maximal")), "accept");
+        }
+        else if ((kind_of(coupling) == "call") && coupling["namespace"].as_string().empty() &&
+                 (coupling["function"].as_string() == "reflection"))
+        {
+          Arguments given = this->split_arguments(coupling);
+          this->allow_only(coupling, given, {"accept"}, 0);
+          if (!accept_of(given))
+            this->error(coupling, usage + ".");
+          entry.push_back(RecipeValue(std::string("reflection")), "kind");
+          entry.push_back(RecipeValue(std::string("maximal")), "accept");
+        }
+        else if ((kind_of(coupling) == "call") && coupling["namespace"].as_string().empty() &&
+                 ((coupling["function"].as_string() == "gcrn") || (coupling["function"].as_string() == "gcrefl")))
+        {
+          // (UM-27.2) gcrn(switch = d), gcrefl(switch = d)
+          Arguments given = this->split_arguments(coupling);
+          this->allow_only(coupling, given, {"switch"}, 1);
+          RecipeValue distance = !given.positional.empty() ? given.positional[0]
+                                                           : (given.has("switch") ? given.named["switch"] : RecipeValue());
+          arma::mat number;
+          if (distance.is_null() || !this->numeric(distance, number) || (number.n_elem != 1) || !(number(0) > 0.0) ||
+              !std::isfinite(number(0)))
+            this->error(coupling, usage + ".");
+          entry.push_back(RecipeValue(coupling["function"].as_string()), "kind");
+          entry.push_back(RecipeValue(number(0)), "switch");
         }
         else
         {
           if ((kind_of(coupling) != "name") || !coupling["namespace"].as_string().empty())
             this->error(coupling, usage + ".");
           const std::string kind = coupling["name"].as_string();
-          if ((kind != "automatic") && (kind != "reflection") && (kind != "maximal") && (kind != "common") && (kind != "w2"))
+          if ((kind != "automatic") && (kind != "reflection") && (kind != "maximal") && (kind != "common") && (kind != "w2") &&
+              (kind != "gcrn") && (kind != "gcrefl") && (kind != "maximal_then_common"))
             this->error(coupling, usage + ".");
           entry.push_back(RecipeValue(kind), "kind");
         }
@@ -26083,6 +26292,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     // integrated out (with keep = true) from the inner sampler's points
     if ((kind_of(call) == "call") && (call["function"].as_string() == "sample_path") && call["namespace"].as_string().empty())
       return this->lower_sample_path(statement, name, call);
+    // (UM-27.6) pimh(x): particle independent Metropolis-Hastings
+    if ((kind_of(call) == "call") && (call["function"].as_string() == "pimh") && call["namespace"].as_string().empty())
+      return this->lower_sample_path(statement, name, call, true);
     // (CS2b-2: conditional_smc(u) may draw a variable integrated out with smc(…, keep = true))
     if ((kind_of(call) == "call") && (call["function"].as_string() == "conditional_smc") && call["namespace"].as_string().empty())
       return this->lower_conditional_smc(statement, name, call);
@@ -27099,6 +27311,19 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       variable = on_subspace ? this->section_subspaces[subspace].variable : node["variables"].as_string();
       if (on_subspace)
         tuned_variable = node["variables"].as_string();
+      // (C1765) a move on a whole variable in loops to a model indicator:
+      // the proposal leaves the entries beyond the indicator unchanged
+      // (kernels that can; ProposalKernel::set_active_indicator)
+      if (!on_subspace)
+      {
+        std::string indicator;
+        size_t dimension = 0;
+        if (this->model_indicator_of(variable, indicator, dimension))
+        {
+          node.push_back(RecipeValue(indicator), "active_indicator");
+          node.push_back(RecipeValue(double(dimension)), "active_dimension");
+        }
+      }
       entry.push_back(node, p + "_proposal");
       if (!hierarchical_spec.is_null())
         entry.push_back(hierarchical_spec, "hierarchical");
@@ -27878,6 +28103,27 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                              "sequence = models(" + kv.first + ", …) (in an SMC algorithm), so an algorithm without it has no value for " +
                              kv.first + ". For inference with " + kv.first + " unknown, give it a distribution, " + kv.first +
                              " ~ categorical([p1, …, pK]).");
+    // (PS-7) a prior that reads s needs s's value: every algorithm has
+    // sequence = parameter(s, …)
+    for (const std::string &s_name : this->prior_path_reads)
+    {
+      bool found = false;
+      const RecipeValue &statements = section["statements"];
+      for (size_t i = 0; i < statements.size(); ++i)
+      {
+        const RecipeValue &st = statements[i];
+        if (!st.contains("target") || !st.contains("value") || (kind_of(st["target"]) != "name") ||
+            (st["target"]["name"].as_string() != "sequence"))
+          continue;
+        const RecipeValue &value = st["value"];
+        if ((kind_of(value) == "call") && (value["function"].as_string() == "parameter") && (value["arguments"].size() > 0) &&
+            (kind_of(value["arguments"][0]) == "name") && (value["arguments"][0]["name"].as_string() == s_name))
+          found = true;
+      }
+      if (!found)
+        this->error(section, "algorithm " + name + ": the prior reads " + s_name + ", which has no distribution; it is set by "
+                             "sequence = parameter(" + s_name + ", …), so an algorithm without that sequence has no value for it.");
+    }
     this->algorithms.push_back(algorithm, name);
   }
 
@@ -28609,6 +28855,46 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           }
           call.set("arguments", kept);
         }
+        // (PS-7) a prior that reads the sequence's variable is among the
+        // factors it changes (its name, model_prior, is not one users give)
+        if ((kind_of(call) == "call") && (call["function"].as_string() == "parameter") && !factor_numbers_value.is_null() &&
+            (call["arguments"].size() > 0) && (kind_of(call["arguments"][0]) == "name") &&
+            this->prior_path_reads.count(call["arguments"][0]["name"].as_string()) && this->factor_numbers.count("model_prior"))
+        {
+          std::vector<double> numbers = static_cast<std::vector<double>>(factor_numbers_value);
+          const double prior_number = double(this->factor_numbers.at("model_prior"));
+          if (std::find(numbers.begin(), numbers.end(), prior_number) == numbers.end())
+            numbers.push_back(prior_number);
+          factor_numbers_value = RecipeValue(numbers);
+        }
+        // (PS-8) a factor written from model statements that reads s but is
+        // not in factors = [...]: its change along the sequence is left out
+        // of the weights, so the targets are not the model at each value of
+        // s. A warning (a list that leaves one out compiled before, and a
+        // factor whose reads are not known, such as a C++ function, is not
+        // checked)
+        if ((kind_of(call) == "call") && (call["function"].as_string() == "parameter") && !factor_numbers_value.is_null() &&
+            (call["arguments"].size() > 0) && (kind_of(call["arguments"][0]) == "name"))
+        {
+          const std::string s_name = call["arguments"][0]["name"].as_string();
+          const std::vector<double> listed = static_cast<std::vector<double>>(factor_numbers_value);
+          std::vector<std::string> missing;
+          for (const auto &kv : this->generated_factor_reads)
+          {
+            if (!kv.second.count(s_name) || (std::find(listed.begin(), listed.end(), double(kv.first)) != listed.end()))
+              continue;
+            std::string factor_name = std::to_string(kv.first);
+            for (const auto &named : this->factor_numbers)
+              if (named.second == kv.first)
+                factor_name = named.first;
+            missing.push_back(factor_name);
+          }
+          for (const std::string &factor_name : missing)
+            this->warnings.push_back("algorithm " + (section["name"].as_string().empty() ? std::string("main") : section["name"].as_string()) + ": factor " + factor_name + " reads " + s_name +
+                                     " but is not in sequence = parameter(" + s_name + ", …, factors = [...]), so its change along "
+                                     "the sequence is left out of the weights and the targets are not the model at each value of " +
+                                     s_name + ". Add it to factors, or leave factors out (every factor is then evaluated again).");
+        }
         RecipeValue node = this->builtin_node(call, true);
         if (!factor_numbers_value.is_null())
         {
@@ -29295,6 +29581,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       // too: a draw of the prior in which each held variable's statements are
       // replaced by its given value; and the held variables' own log prior,
       // for the running estimate's constant log p(theta_0)
+      if (ratio && !this->prior_path_reads.empty()) // (PS-7)
+        this->error(section, "algorithm with " + held_kind + "(…): not available with a prior that reads " +
+                             *this->prior_path_reads.begin() + ", set by sequence = parameter(…).");
       if (ratio && !this->prior_simulate_pieces.empty())
       {
         const std::string k = std::to_string(this->held_start_functions++);

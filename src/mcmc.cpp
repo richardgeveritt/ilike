@@ -444,11 +444,21 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
     // copy of the particle; the state itself is handed over at the end.
     // (Not in an SMC's moves, which use only the final state: c5.)
     if ((this->store_iterations && !this->store_final_only) || adapting || !diagnostics.empty())
+    {
+      // (C1763) an unadjusted move leaves its factors' new outputs
+      // unevaluated; a recorded state's must be evaluated, as the SMC's
+      // in-place chains do (C538), or an inner algorithm's record (an
+      // inner SMC that never ran) cannot be written
+      mcmc_output->get_mcmc()->evaluate_unadjusted_factors(current_particle);
       mcmc_output->record(current_particle);
+    }
   }
   // (WP) an SMC's chain whose output is its final state: that state alone
   if (this->store_iterations && this->store_final_only && !adapting && diagnostics.empty())
+  {
+    mcmc_output->get_mcmc()->evaluate_unadjusted_factors(current_particle); // (C1763)
     mcmc_output->record_final(current_particle);
+  }
   if (adapting)
     mcmc_output->finish_adaptation();
   mcmc_output->set_current(std::move(current_particle));
@@ -631,10 +641,15 @@ void MCMC::coupled_step(RandomNumberGenerator &rng,
                         const ProposalKernel* proposal,
                         const Index* new_outputs_index,
                         const std::function<bool(RandomNumberGenerator&, AcceptUniforms&, const Particle&, Particle&)> &decide,
-                        const std::function<void(Particle&)> &accept) const
+                        const std::function<void(Particle&)> &accept,
+                        const Index* target_index) const
 {
   CoupledProposals proposals;
-  proposal->coupled_proposals(rng, x, y, this->coupling, proposals);
+  proposal->coupled_proposals(rng, x, y, this->coupling, proposals, target_index);
+  // (UM-27.2) accept = maximal: each chain's uniform mapped by its ratio
+  double ratio_x = 1.0, ratio_y = 1.0;
+  if (this->coupling.maximal_accept)
+    proposal->maximal_accept_ratios(x, y, proposals, ratio_x, ratio_y);
   // the decisions' own random numbers: one fresh stream for both chains
   const size_t decision_seed = size_t(rng());
   EstimateStreams estimates(x);
@@ -644,12 +659,16 @@ void MCMC::coupled_step(RandomNumberGenerator &rng,
   RandomNumberGenerator stream_x;
   stream_x.seed(decision_seed);
   AcceptUniforms uniforms_x(rng, &shared);
+  if (this->coupling.maximal_accept)
+    uniforms_x.set_maximal_accept(proposals.same, ratio_x);
   const bool accepted_x = decide(stream_x, uniforms_x, x, scratch_x);
   estimates.repeat();
   proposal->build_coupled(proposals, true, y, new_outputs_index, scratch_y);
   RandomNumberGenerator stream_y;
   stream_y.seed(decision_seed);
   AcceptUniforms uniforms_y(rng, &shared);
+  if (this->coupling.maximal_accept)
+    uniforms_y.set_maximal_accept(proposals.same, ratio_y);
   const bool accepted_y = decide(stream_y, uniforms_y, y, scratch_y);
   estimates.fresh(rng);
   // both chains accepted the same proposal: with the same random numbers their
@@ -750,7 +769,7 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
       check_interrupt();
   }
   // coupled steps of (X_t, Y_{t - lag}) until X_t = Y_{t - lag}
-  while (!chains_have_met(x, y))
+  while (!(chains_have_met(x, y) && move->kept_states_equal(x, y)))
   {
     // (UM-12) the cap: the pair stops unmet (X has run to cap >= length)
     if ((cap > 0) && (t >= cap))

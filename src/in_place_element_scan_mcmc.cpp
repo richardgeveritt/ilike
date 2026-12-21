@@ -1,6 +1,8 @@
 #include <cmath>
 #include "in_place_element_scan_mcmc.h"
 #include "coupled_draws.h"
+#include <boost/math/distributions/gamma.hpp>
+#include <boost/math/distributions/beta.hpp>
 #include "conjugate_fit.h"
 #include "zero_target.h"
 #include "accept_step.h"
@@ -350,6 +352,70 @@ static double follow_or_record(RandomNumberGenerator &rng, CoupledElementDraws::
   }
 }
 
+// (UM-27.3) common random numbers for a continuous law: Y's value is
+// F_Y^-1(F_X(v)), v X's draw from F_X (so uniform F_X(v), and Y's value has
+// Y's law). The quantile functions are Boost's (no R API: the pairs may run
+// in threads); a tail probability is taken on the side it is small, to keep
+// its precision.
+static double common_follow(const CoupledElementDraws::Record &record, CoupledElementDraws::Family family,
+                            double first, double second, double drawn)
+{
+  if (record.family != family)
+    return drawn;
+  const double v = record.value;
+  if ((record.first == first) && (record.second == second))
+    return v;
+  switch (family)
+  {
+    case CoupledElementDraws::normal:
+    case CoupledElementDraws::uniform:
+      // a location and a scale (sd, or half width): the same standardised value
+      return first + second*((v - record.first)/record.second);
+    case CoupledElementDraws::gamma:
+    case CoupledElementDraws::invgamma:
+    {
+      // (shape, rate; an inverse gamma's value is 1/g, g gamma with rate its scale)
+      const double g = (family == CoupledElementDraws::gamma) ? v : 1.0/v;
+      boost::math::gamma_distribution<double> from(record.first, 1.0/record.second), to(first, 1.0/second);
+      const double lower = boost::math::cdf(from, g);
+      double h = (lower <= 0.5) ? boost::math::quantile(to, lower)
+                                : boost::math::quantile(boost::math::complement(to, boost::math::cdf(boost::math::complement(from, g))));
+      return (family == CoupledElementDraws::gamma) ? h : 1.0/h;
+    }
+    case CoupledElementDraws::beta:
+    {
+      boost::math::beta_distribution<double> from(record.first, record.second), to(first, second);
+      const double lower = boost::math::cdf(from, v);
+      return (lower <= 0.5) ? boost::math::quantile(to, lower)
+                            : boost::math::quantile(boost::math::complement(to, boost::math::cdf(boost::math::complement(from, v))));
+    }
+    default:
+      return drawn;
+  }
+}
+
+// X records; Y follows by the maximal coupling, or by common random numbers
+// (UM-27.3) when the scan's coupling says so. Two laws equal up to rounding
+// are followed by the maximal coupling even then: a conditional is fitted
+// from evaluations around the element's own current value, so two chains
+// whose other variables are equal get laws that differ only in their last
+// bits, and the quantile transform would leave their values a rounding error
+// apart for ever, while the maximal coupling keeps X's value with probability
+// min(1, q/p), here almost 1, and is exact. Which of the two couplings is used
+// depends only on the two chains' states, so each chain's law is kept.
+static bool nearly_equal(double a, double b)
+{
+  return std::abs(a - b) <= 1e-8*std::max(std::abs(a), std::abs(b));
+}
+
+static double follow_by_mode(RandomNumberGenerator &rng, CoupledElementDraws &coupled, CoupledElementDraws::Record &record,
+                             CoupledElementDraws::Family family, double first, double second, double drawn)
+{
+  if (coupled.common_now() && !((record.family == family) && nearly_equal(record.first, first) && nearly_equal(record.second, second)))
+    return common_follow(record, family, first, second, drawn);
+  return follow_or_record(rng, record, coupled.following, family, first, second, drawn);
+}
+
 bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
                                            Particle &particle,
                                            bool adapt,
@@ -562,9 +628,30 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
                  std::to_string(x.n_cols) + " column(s).");
     double old_value = x(row, column);
     double denominator = particle.get_cached_likelihoods(move_index);
+    // (UM-27.3) the previous element's outcome: X writes its value after the
+    // update; Y, with maximal_then_common, compares its own and switches to
+    // common random numbers at the first difference (elements are updated
+    // once a scan, so the value now is the value after its update)
+    if ((coupled != NULL) && !coupled->following && !coupled->records.empty())
+    {
+      CoupledElementDraws::Record &previous = coupled->records.back();
+      previous.after = x(previous.row, previous.column);
+    }
+    if ((coupled != NULL) && coupled->following && (coupled->mode == CoupledElementDraws::maximal_then_common) &&
+        !coupled->switched && (coupled->position > 0) && (coupled->position <= coupled->records.size()))
+    {
+      const CoupledElementDraws::Record &previous = coupled->records[coupled->position - 1];
+      if (x(previous.row, previous.column) != previous.after)
+        coupled->switched = true;
+    }
     // (unbiased MCMC, UM-8.5) this element's record: X writes it, Y follows it
     CoupledElementDraws::Record* record = (coupled != NULL) ? &coupled->next() : NULL;
     const bool following = (coupled != NULL) && coupled->following;
+    if ((record != NULL) && !following)
+    {
+      record->row = row;
+      record->column = column;
+    }
 
     // the proposal, and the factors' new outputs, in the order of the moves
     // through proposed particles (so the same random numbers)
@@ -700,9 +787,28 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
           record->family = CoupledElementDraws::categorical;
           record->probabilities = probabilities;
           record->chosen = chosen;
+          record->uniform = u;
         }
         else if ((record->family == CoupledElementDraws::categorical) && (record->probabilities.size() == probabilities.size()))
-          chosen = coupled_categorical(rng, record->probabilities, record->chosen, probabilities);
+        {
+          if (coupled->common_now())
+          {
+            // (UM-27.3) X's uniform through Y's own inverse distribution function
+            chosen = this->states.size() - 1;
+            double cumulative_y = 0.0;
+            for (size_t k = 0; k < this->states.size(); ++k)
+            {
+              cumulative_y = cumulative_y + probabilities[k];
+              if (record->uniform < cumulative_y)
+              {
+                chosen = k;
+                break;
+              }
+            }
+          }
+          else
+            chosen = coupled_categorical(rng, record->probabilities, record->chosen, probabilities);
+        }
       }
       x(row, column) = this->states[chosen];
       set_new_outputs(new_outputs_index, true);
@@ -746,7 +852,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       double mean = old_value - slope/(2.0*A);
       double proposed = rnorm(rng, mean, sd);
       if (record != NULL)
-        proposed = follow_or_record(rng, *record, following, CoupledElementDraws::normal, mean, sd, proposed);
+        proposed = follow_by_mode(rng, *coupled, *record, CoupledElementDraws::normal, mean, sd, proposed);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
       AcceptUniforms uniforms = (record != NULL) ? AcceptUniforms(rng, &record->uniforms) : AcceptUniforms(rng);
@@ -845,9 +951,9 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       else
         proposed = rgamma(rng, first, second);
       if (record != NULL)
-        proposed = follow_or_record(rng, *record, following,
-                                    beta ? CoupledElementDraws::beta : (inverse ? CoupledElementDraws::invgamma : CoupledElementDraws::gamma),
-                                    first, second, proposed);
+        proposed = follow_by_mode(rng, *coupled, *record,
+                                  beta ? CoupledElementDraws::beta : (inverse ? CoupledElementDraws::invgamma : CoupledElementDraws::gamma),
+                                  first, second, proposed);
       x(row, column) = proposed;
       set_new_outputs(new_outputs_index, false);
       AcceptUniforms uniforms = (record != NULL) ? AcceptUniforms(rng, &record->uniforms) : AcceptUniforms(rng);
@@ -899,9 +1005,9 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
                     : (this->step_kind == ElementStep::uniform) ? runif(rng, old_value - scale, old_value + scale)
                     : 1.0 - old_value;
     if ((record != NULL) && (this->step_kind != ElementStep::flip))
-      proposed = follow_or_record(rng, *record, following,
-                                  (this->step_kind == ElementStep::normal) ? CoupledElementDraws::normal : CoupledElementDraws::uniform,
-                                  old_value, scale, proposed);
+      proposed = follow_by_mode(rng, *coupled, *record,
+                                (this->step_kind == ElementStep::normal) ? CoupledElementDraws::normal : CoupledElementDraws::uniform,
+                                old_value, scale, proposed);
     x(row, column) = proposed;
     set_new_outputs(new_outputs_index, false);
     AcceptUniforms uniforms = (record != NULL) ? AcceptUniforms(rng, &record->uniforms) : AcceptUniforms(rng);
@@ -1050,7 +1156,32 @@ bool InPlaceElementScanMCMC::can_couple(std::string &why) const
     why = "the moves on elements adapt as the chain runs; the kernel of a coupled pair must stay the same";
     return false;
   }
+  // (UM-27.3) the couplings of element draws; reflection and maximal (as
+  // before) give the maximal coupling of each element's two draws
+  const CouplingKind kind = this->coupling.kind;
+  if ((kind != CouplingKind::automatic) && (kind != CouplingKind::reflection) && (kind != CouplingKind::maximal) &&
+      (kind != CouplingKind::common) && (kind != CouplingKind::maximal_then_common))
+  {
+    why = "moves on elements take coupling = maximal (the default), common or maximal_then_common, not " + coupling_name(kind);
+    return false;
+  }
   return true;
+}
+
+// (UM-27.3) common random numbers alone bring the chains' elements together
+// only when their laws agree; a draw over states, or a normal, gamma, inverse
+// gamma or beta conditional, whose law depends only on the other variables,
+// then gives equal values, so the scan can still make the chains meet, as
+// Biswas et al.'s common-random-numbers couplings do once the variables it
+// depends on have met. A random-walk step depends on the element's own value:
+// common numbers alone cannot make two different values equal.
+bool InPlaceElementScanMCMC::can_meet() const
+{
+  if (this->coupling.kind != CouplingKind::common)
+    return true;
+  return this->is_gibbs() || (this->step_kind == ElementStep::normal_conditional) ||
+         (this->step_kind == ElementStep::gamma_conditional) || (this->step_kind == ElementStep::invgamma_conditional) ||
+         (this->step_kind == ElementStep::beta_conditional);
 }
 
 void InPlaceElementScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
@@ -1060,6 +1191,9 @@ void InPlaceElementScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
                                                    Particle &scratch_y) const
 {
   CoupledElementDraws draws;
+  draws.mode = (this->coupling.kind == CouplingKind::common) ? CoupledElementDraws::common
+             : (this->coupling.kind == CouplingKind::maximal_then_common) ? CoupledElementDraws::maximal_then_common
+             : CoupledElementDraws::maximal;
   if (this->scan_in_place(rng, x, false, &draws))
   {
     draws.following = true;

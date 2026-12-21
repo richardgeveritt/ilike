@@ -38,6 +38,17 @@ public:
   Kernel* duplicate() const;
   ProposalKernel* proposal_kernel_duplicate() const;
 
+  // (unbiased MCMC, UM-27.3) in a pair of chains: common random numbers (the
+  // same normal numbers through each chain's conditional) while the two
+  // conditionals differ, and the maximal coupling of the two once they agree
+  // up to rounding (the conditional is computed from gradients at the chain's
+  // own value, so equal other variables give conditionals equal only up to
+  // rounding, which the same numbers would leave a rounding error apart).
+  // By exact class.
+  CouplingKind natural_coupling() const { return (typeid(*this) == typeid(NormalBlockProposalKernel)) ? CouplingKind::common : CouplingKind::none; }
+  bool couples_by_choice() const { return typeid(*this) == typeid(NormalBlockProposalKernel); }
+  bool common_can_meet() const { return typeid(*this) == typeid(NormalBlockProposalKernel); }
+
   Parameters trajectory(RandomNumberGenerator &rng,
                         const Particle &particle,
                         double &log_ratio) const;

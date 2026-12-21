@@ -1882,3 +1882,21 @@ test_that("transforms with estimated gradients: SGLD, MALA, Barker and HMC on lo
   expect_gt(mean(a[25001:50000]), 0.99)
   expect_lt(mean(m[25001:50000]), 0)
 })
+
+# (C1763) an unadjusted move's chain stored every iteration without
+# evaluating the factors the move gave new outputs, so an inner SMC in a
+# stored state had never run, and writing the output stopped ("output for
+# SMC iteration 1 is incomplete"); only the final state was evaluated
+test_that("sgd with spsa on a model with an inner SMC writes every stored iteration", {
+  lines = c("data { y = [-2, 1, 2] }",
+            "model {",
+            "  theta ~ unif(-10, 10)",
+            "  for (i in 1:3) x[i] ~ gamma(2, 2)",
+            "  for (i in 1:3) y[i] ~ norm(theta, 1 / sqrt(x[i]))",
+            "  integrate x with smc(particles = 20, move = metropolis(norm_rw(x, 1)), sequence = annealing(power, [0, 0.5, 1]))",
+            "}")
+  o = suppressMessages(op_run(lines, "sgd(theta, rate = 0.01, gradient = spsa(c = 0.05, factors = all))", "op_spsa_inner_smc", 4,
+                              list(theta = 0)))
+  expect_equal(sort(unique(o$Iteration)), 1:4)
+  expect_true(all(is.finite(o$Value[o$ParameterName == "theta"])))
+})

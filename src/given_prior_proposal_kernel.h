@@ -35,6 +35,25 @@ private:
   EvaluateLogDistributionPtr density;
 };
 
+// (path-sampling.md PS-7) the model's prior when it reads the variable s of
+// sequence = parameter(s, …): drawn given the sequence's values (the particle
+// simulator passes them, seeing reads_sequence), with its density read at the
+// full point (which carries s)
+class SequenceGivenPriorProposalKernel : public GivenPriorProposalKernel
+{
+public:
+  SequenceGivenPriorProposalKernel(SimulateIndependentProposalPtr simulate_in, EvaluateLogDistributionPtr density_in)
+    : GivenPriorProposalKernel(simulate_in, density_in) {}
+  SequenceGivenPriorProposalKernel(const SequenceGivenPriorProposalKernel &another)
+    : GivenPriorProposalKernel(another) {}
+
+  Kernel* duplicate() const { return new SequenceGivenPriorProposalKernel(*this); }
+  ProposalKernel* proposal_kernel_duplicate() const { return new SequenceGivenPriorProposalKernel(*this); }
+  IndependentProposalKernel* independent_proposal_kernel_duplicate() const { return new SequenceGivenPriorProposalKernel(*this); }
+
+  bool reads_sequence() const { return true; }
+};
+
 // (ML4b, dev/algorithms/optimisation.md) the first proposal of an SMC whose
 // parameters theta are held (pgd(…, weights = ratio)): the prior drawn with
 // theta given (its start, kept here), and the density of the proposal it

@@ -29,6 +29,7 @@ public:
   void fit(const std::vector<Parameters> &points,
            const arma::colvec &normalised_log_weights);
   double evaluate(const Data &point) const;
+  bool repoint_estimator(DensityEstimator* estimator_in);
   // (GB3) the gradient of the log of the factor (-rate * loss) with respect to
   // variable, at the parameters the simulations were made at
   arma::mat gradient_of_log(const std::string &variable, const Parameters &parameters, const Data &data) const;

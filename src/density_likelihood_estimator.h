@@ -88,6 +88,18 @@ public:
   
   void operator=(const DensityLikelihoodEstimator &another);
   LikelihoodEstimator* duplicate() const;
+  // (dev/efficiency.md, parallel sbi factors) a copy per group of chunks may
+  // run in its own thread: the outputs draw only from the estimator's
+  // generator and seed counter (redirected in the copy) and the estimator is
+  // otherwise read only while they simulate and evaluate (the layout values
+  // an output writes are the same in every copy); the outputs are then
+  // repointed (DensityLikelihoodEstimatorOutput::repoint_estimator)
+  // Only for simulators that keep no state between simulations (a function
+  // of the generator, the forecasts, a data set at covariates, and copies of
+  // these); not for quasi-random noise (its points are dealt in order) or a
+  // simulator that runs a sampler (it draws from the estimator's original
+  // generator), whose runs stay sequential.
+  bool supports_parallel_copies() const;
 
   LikelihoodEstimatorOutput* initialise();
   LikelihoodEstimatorOutput* initialise(const Parameters &parameters);

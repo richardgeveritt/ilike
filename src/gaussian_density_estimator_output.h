@@ -34,6 +34,7 @@ public:
            const arma::colvec &normalised_log_weights);
   
   double evaluate(const Data &point) const;
+  bool repoint_estimator(DensityEstimator* estimator_in);
   
 protected:
   

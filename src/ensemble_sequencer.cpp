@@ -313,6 +313,14 @@ void EnsembleSequencer::find_next_target_bisection(EnsembleKalmanOutput* current
     
   }
 
+  // (C1761) every weight zero even at the smallest step tried: the criterion
+  // is below its target at every next power, so each call would advance by
+  // about 2^-number_of_bisections and the run would never end
+  // (the weights the last trial set: update_weights copied these, NaN as -inf)
+  const arma::colvec last_weights = this->the_worker->get_unnormalised_log_incremental_weights();
+  if (arma::all((last_weights == -arma::datum::inf) || (last_weights != last_weights)))
+    Rcpp::stop("ensemble Kalman inversion: no next target could be chosen, because every ensemble member's weight is zero "
+               "at every next power tried, however close to the current one.");
   this->schedule_difference = this->current_bisect_value - starting_value;
   this->previous_bisect_value = this->current_bisect_value;
   

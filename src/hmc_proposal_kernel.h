@@ -197,17 +197,28 @@ public:
   LocalMetric metric_at(const Particle &particle, const Parameters &base, const arma::colvec &x) const;
   // one bounce step of size eps from (x, r), on the kernel's scale; false if
   // it reached a point that is not finite or whose gradient is not
+  // ((C1769) inactive: the entries beyond a model indicator, as for
+  // velocity; the gradient 0 there, so the reflection is in the active block)
   bool bounce_step(const Particle &particle, const Parameters &base,
-                   arma::colvec &x, arma::colvec &r, double eps) const;
+                   arma::colvec &x, arma::colvec &r, double eps, const arma::uvec* inactive = NULL) const;
   // nuts's variant (C221): false, the paper's (slice sampling, the U-turn
   // criterion on the end points); true, Stan's (multinomial sampling, the
   // generalised criterion)
   bool get_stan_variant() const { return this->stan_variant; }
   void set_stan_variant(bool stan_variant_in) { this->stan_variant = stan_variant_in; }
   void check_size(arma::uword n) const;
-  arma::colvec draw_momentum(RandomNumberGenerator &rng, arma::uword n) const;
-  arma::colvec velocity(const arma::colvec &r) const;
-  double kinetic(const arma::colvec &r) const;
+  // (C1767) with inactive (the entries beyond a model indicator, from
+  // trajectory_inactive), on the active entries alone with the active block
+  // C_aa of C: r_a ~ N(0, C_aa^-1) and r = 0 at the inactive entries, the
+  // velocity C_aa r_a and 0 there (so they never move), K = r_a' C_aa r_a / 2
+  arma::colvec draw_momentum(RandomNumberGenerator &rng, arma::uword n, const arma::uvec* inactive = NULL) const;
+  arma::colvec velocity(const arma::colvec &r, const arma::uvec* inactive = NULL) const;
+  double kinetic(const arma::colvec &r, const arma::uvec* inactive = NULL) const;
+  // (C1767, owner: "make HMC and NUTS use only the active entries") the
+  // block's entries beyond a model indicator at the particle; empty when there
+  // is none, and with bounce steps (hug) or a position-dependent metric
+  arma::uvec trajectory_inactive(const Particle &particle) const;
+  bool set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension);
   // the gradient of the move's log density at the block's value x (on the
   // kernel's scale: with a transform, x is z, and the gradient is that of
   // log pi(x(z)) + log|dx/dz|); `base` is the particle's parameters on that scale

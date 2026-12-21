@@ -1,3 +1,4 @@
+#include "coupled_draws.h"
 #include "normal_block_proposal_kernel.h"
 
 namespace ilike
@@ -88,6 +89,34 @@ Parameters NormalBlockProposalKernel::trajectory(RandomNumberGenerator &rng,
   // log q(x0) - log q(x*), q = N(mean, Q^-1): -|U (x0 - mean)|^2/2 + |z|^2/2
   arma::colvec r0 = upper*(x0 - mean);
   log_ratio = -0.5*arma::dot(r0, r0) + 0.5*arma::dot(z, z);
+  // (unbiased MCMC, UM-27.3) in a coupled pair: both chains drew z from the
+  // same stream (common random numbers). X records its conditional and draw;
+  // Y, when its conditional agrees with X's up to rounding, replaces its draw
+  // by the second half of the maximal coupling of the two (X's draw kept
+  // with probability min(1, q_Y/q_X) there, else a draw from Y's law accepted
+  // where U q_Y > q_X; its extra numbers from the record's generator), and its
+  // ratio is then that of its own law at the new value (only in a coupled
+  // pair: other runs skip this)
+  if (coupled_proposal_choice() != NULL)
+  {
+    // (the law: the mean and the Cholesky factor of the precision, stacked)
+    const arma::uword d = x0.n_elem;
+    const arma::colvec law = arma::join_cols(mean, arma::vectorise(upper));
+    auto log_q = [d](const arma::colvec &v, const arma::colvec &l) {
+      const arma::colvec m = l.head(d);
+      const arma::mat u = arma::reshape(l.tail(d*d), d, d);
+      const arma::colvec r = u*(v - m);
+      return arma::accu(arma::log(u.diag())) - 0.5*arma::dot(r, r);
+    };
+    auto draw = [&](RandomNumberGenerator &generator) {
+      return arma::colvec(mean + arma::solve(arma::trimatu(upper), arma::vectorise(rnorm(generator, std::pair<size_t, size_t>(d, 1)))));
+    };
+    if (coupled_block_draw("normal block", law, x, log_q, draw))
+    {
+      const arma::colvec r = upper*(x - mean);
+      log_ratio = -0.5*arma::dot(r0, r0) + 0.5*arma::dot(r, r);
+    }
+  }
   Parameters output;
   output.set_stacked(this->variable, x, current);
   return output;

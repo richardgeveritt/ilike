@@ -76,3 +76,24 @@ test_that("delayed rejection and bouncy leave a NaN or zero start for a point of
     }
   unlink(f)
 })
+
+test_that("an ensemble member whose predicted measurement is NaN stops IENKI with an error (C1761)", {
+  # sqrt(theta) is NaN for members with theta < 0; the ensemble Kalman update
+  # uses every member's measurement, so the whole ensemble became NaN: IENKI
+  # returned NaN silently, and with target = ess(...) it never ended
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  run = function(algorithm) {
+    writeLines(c("data { y = [0.3, 1.4, 0.9] }",
+                 "model { theta ~ norm(0, 1); factor obs = nonlinear_gaussian(data = y, function = cpp::f, covariance = cpp::cv) }",
+                 "cpp {",
+                 "Data f(const Parameters &parameters) { arma::colvec v(3); v.fill(std::sqrt(parameters[\"theta\"][0])); return Data(\"y\", v); }",
+                 "arma::mat cv(const Parameters &parameters) { return arma::eye(3, 3); }",
+                 "}", algorithm), f)
+    name = basename(tempfile("enki_nan_"))
+    on.exit(unlink(name, recursive = TRUE), add = TRUE)
+    suppressMessages(ilike::IENKI(suppressMessages(ilike::compile(f)), results_name = name, number_of_ensemble_members = 50, seed = 1))
+  }
+  expect_error(run(character(0)), "is not finite (NaN or infinite)", fixed = TRUE)
+  expect_error(run("algorithm enki { target = ess(0.5) }"), "is not finite (NaN or infinite)", fixed = TRUE)
+})

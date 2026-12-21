@@ -66,11 +66,66 @@ public:
     return false;
   }
 
+  // (unbiased MCMC, UM-27.6) both chains draw their paths from one stream
+  // (common random numbers): from equal runs, equal paths. It cannot make
+  // two different chains meet by itself.
+  bool can_couple(std::string &why) const;
+  void coupled_move_in_place(RandomNumberGenerator &rng, Particle &x, Particle &y,
+                             Particle &scratch_x, Particle &scratch_y) const;
+
 protected:
 
   std::string variable;
   size_t factor = 0;
   bool backward = false;
+};
+
+// (UM-27.6) move m = pimh(x, path = ancestral | backward): particle
+// independent Metropolis-Hastings (Andrieu, Doucet & Holenstein 2010). On the
+// extended target of PMMH with the parameters held, the state is the factor's
+// run and the index of the path taken from it; a whole new run, at the
+// current parameters, is proposed from the inner sampler itself and accepted
+// with probability min(1, Z*/Z), its estimate over the current run's; the
+// index is then drawn from the new run's final weights (sample_path's draw),
+// which, as x enters no other factor, is the same as proposing it with the
+// run. Coupled (Middleton, Deligiannidis, Doucet & Jacob 2019): both chains'
+// new runs draw the same random numbers, they share the accept uniform and
+// the path's stream, so they meet when both accept the same run.
+class ParticleIndependentMCMC : public SamplePathMCMC
+{
+public:
+  ParticleIndependentMCMC();
+  ParticleIndependentMCMC(size_t number_of_iterations_in, ProposalKernel* proposal_in,
+                          const std::string &variable_in, size_t factor_in, bool backward_in);
+  ParticleIndependentMCMC(MCMCTermination* termination_in, ProposalKernel* proposal_in,
+                          const std::string &variable_in, size_t factor_in, bool backward_in);
+  virtual ~ParticleIndependentMCMC();
+  ParticleIndependentMCMC(const ParticleIndependentMCMC &another);
+  void operator=(const ParticleIndependentMCMC &another);
+  Kernel* duplicate() const;
+  MCMC* mcmc_duplicate() const;
+  MetropolisHastingsMCMC* metropolis_hastings_mcmc_duplicate() const;
+
+  bool takes_acceptance_rule(const AcceptanceTest &test, std::string &why) const
+  {
+    why = "pimh accepts a new run by the ratio of its estimate to the current one's (Metropolis)";
+    return false;
+  }
+
+  Particle move(RandomNumberGenerator &rng, const Particle &particle) const;
+  void move_in_place(RandomNumberGenerator &rng, Particle &particle) const;
+  void move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch) const;
+  void adaptive_move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch);
+
+  bool can_couple(std::string &why) const;
+  bool can_meet() const { return true; }
+  void coupled_move_in_place(RandomNumberGenerator &rng, Particle &x, Particle &y,
+                             Particle &scratch_x, Particle &scratch_y) const;
+
+private:
+  // one step: a new run of the factor proposed and accepted when log_u <=
+  // log Z* - log Z; on acceptance x drawn from it with path_rng
+  void step(Particle &particle, double log_u, RandomNumberGenerator &path_rng) const;
 };
 
 }

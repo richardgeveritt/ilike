@@ -1,0 +1,41 @@
+// Path sampling for the log evidence: mu ~ N(0, 3^2), y_i ~ N(mu, 1), whose exact log evidence is -7.323. The path
+// raises the likelihood of y to a power from 0 (the prior) to 1 (the posterior), and log Z is the integral over the
+// power of the expected log likelihood under the tempered posterior. Run
+//   path_sampling(recipe, algorithm = "unbiased")                   # unbiased for log Z, with a standard error
+//   path_sampling(recipe, algorithm = "unbiased", powers = "tuned") # the powers' density tuned on a pilot
+//   path_sampling(recipe, algorithm = "grid", method = "mcmc")      # power posteriors on a grid of powers
+//   path_sampling(recipe, algorithm = "smc", method = "smc")        # SMC's path estimator
+//   bridge_sampling(recipe, algorithm = "grid", bridge = "path")    # bridges between neighbouring powers
+//   bridge_sampling(recipe, algorithm = "smc", bridge = "path", sampler = "smc")
+// With annealing(power, [0, 1], factors = [y], from = [z]) the path joins two models, and the estimate is the log
+// ratio of their evidences.
+
+data {
+  y = [1.3, 0.2, 0.9, 1.7, 0.4]
+}
+
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:5) y[i] ~ norm(mu, 1)
+}
+
+// each pair of coupled chains at its own power (unbiased MCMC): burn-in, length and lag of each pair
+algorithm unbiased {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = annealing(power, [0, 1], factors = [y])
+  estimator = unbiased(burn_in = 5, length = 50, lag = 5)
+}
+
+// one MCMC run at each power of the grid
+algorithm grid {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = annealing(power, [0, 1], factors = [y])
+  termination = iterations(5000)
+}
+
+// one SMC run along the schedule
+algorithm smc {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = annealing(power, (0:30/30)^5, factors = [y])
+  particles = 1000
+}

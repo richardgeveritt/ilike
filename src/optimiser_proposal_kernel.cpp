@@ -207,6 +207,14 @@ arma::mat OptimiserProposalKernel::exact_curvature(const Particle &particle, con
   return -0.5*(hessian + hessian.t());
 }
 
+bool OptimiserProposalKernel::set_active_indicator(const std::string &variable, const std::string &indicator, size_t dimension)
+{
+  if ((typeid(*this) != typeid(OptimiserProposalKernel)) || (variable != this->variable))
+    return false;
+  this->enable_active_indicator(variable, indicator, dimension);
+  return true;
+}
+
 Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
                                        const Particle &particle,
                                        const Index* new_outputs_index) const
@@ -335,6 +343,20 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
   if (!g.is_finite())
     Rcpp::stop(std::string(this->name()) + ": the gradient of the objective is not finite" +
                (searching ? std::string(".") : std::string(" (try a smaller rate).")));
+  // (C1768) the entries beyond a model indicator
+  const arma::uvec inactive = this->inactive_entries(particle, this->variable, n);
+  if (inactive.n_elem > 0)
+  {
+    g.elem(inactive).zeros();
+    if (curvature.n_rows == n)
+    {
+      curvature.rows(inactive).zeros();
+      curvature.cols(inactive).zeros();
+      for (arma::uword j : inactive)
+        curvature(j, j) = 1.0;
+    }
+  }
+  auto keep = [&](arma::colvec &next) { if (inactive.n_elem > 0) next.elem(inactive) = z.elem(inactive); };
 
   // (E) the exact optimisers: a direction p, then its length by the line search
   if (searching)
@@ -404,7 +426,8 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
     auto trial = [&](double s) { return this->objective_at(particle, current, z + s*p); };
     const bool found = (arma::norm(p) > 0.0) &&
       backtracking_search(trial, f0, arma::dot(g, p), 1e-4, 1e-12*std::fabs(f0), t, value, halvings);
-    const arma::colvec next_z = found ? arma::colvec(z + t*p) : z;
+    arma::colvec next_z = found ? arma::colvec(z + t*p) : z;
+    keep(next_z); // (C1768)
     state(0) = k + 1.0;
     state(1) = found ? t : 0.0;
     state(2) = arma::norm(g);
@@ -536,6 +559,7 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
   }
   if (blocked)
     next_z = z;
+  keep(next_z); // (C1768)
 
   state(0) = k + 1.0;
   state(1) = a;

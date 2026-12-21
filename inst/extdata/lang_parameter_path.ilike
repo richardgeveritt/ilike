@@ -1,0 +1,39 @@
+// The log marginal likelihood as a function of a model parameter: the noise s of y_i ~ N(mu, s^2), with
+// mu ~ N(0, 3^2). The factors of y read s, and the section's sequence = parameter(s, ...) gives the path from s = 5
+// to s = 1 (factors = [y] names the factors that read s). Run
+//   bridge_sampling(recipe, algorithm = "runs", bridge = "path")             # bridges between neighbouring values
+//   path_sampling(recipe, algorithm = "runs", method = "mcmc")               # the integral of the expected derivative
+//   bridge_sampling(recipe, algorithm = "smc", bridge = "path", sampler = "smc")
+// The estimate is log z(1) - log z(5); attr(result, "curve") gives log z(s) - log z(5) at each value.
+// The prior may read s too (e.g. mu ~ norm(0, s), the marginal likelihood p(y | s) as a function of a
+// hyperparameter): every algorithm section then needs the sequence, which also gives the prior its value of s.
+
+data {
+  y = [1.3, 0.2, 0.9, 1.7, 0.4]
+}
+
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:5) y[i] ~ norm(mu, s)
+}
+
+// one MCMC run at each value of s (s held there: no move changes it)
+algorithm runs {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = parameter(s, (20:4)/4, factors = [y])
+  termination = iterations(2000)
+}
+
+// unbiased MCMC, each pair at its own s (path_sampling(recipe, algorithm = "unbiased", pairs = 1000))
+algorithm unbiased {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = parameter(s, (20:4)/4, factors = [y])
+  estimator = unbiased(burn_in = 50, length = 200, lag = 50)
+}
+
+// one SMC run along s
+algorithm smc {
+  move m = metropolis(norm_rw(mu, 0.8))
+  sequence = parameter(s, (20:4)/4, factors = [y])
+  particles = 500
+}

@@ -2930,8 +2930,10 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     {
       // ((ML1c) not for saem's or pgd's first draw from the prior, whole
       // particles: cheap beside the steps, which are in parallel; nor for
-      // unbiased MCMC's starting points, cheap beside the pairs)
-      if (this->parallel && !this->held_update && !this->coupled_pairs)
+      // unbiased MCMC's starting points, cheap beside the pairs; (C1764,
+      // owner: "Skip first generation") nor given initial values, which are
+      // only evaluated, cheap beside the chains that are run in parallel)
+      if (this->parallel && !this->held_update && !this->coupled_pairs && !this->proposed_particles_inputted)
         this->parallel_refused = true;
       this->simulate_proposal(current_state);
     }

@@ -4,6 +4,7 @@
 #include <RcppArmadillo.h>
 #include <algorithm>
 #include <map>
+#include <functional>
 #include <string>
 #include <vector>
 #include "distributions.h"
@@ -79,6 +80,9 @@ struct CoupledCategoricalDraws
     std::vector<size_t> chosen;
     // (UM-26) the points of X's draw (one column each), for the W2 coupling
     arma::mat points;
+    // (UM-27.3) a Gibbs block's draw: X's conditional (its mean, its draw)
+    // in points, and the Cholesky factor of its precision here
+    arma::mat matrix;
   };
   std::map<std::string, Record> records;
   // the indices from position first on are the draw's
@@ -219,6 +223,61 @@ struct CoupledCategoricalDraws
 // kernel's move_into, for kernels that couple a choice of their own
 // (couples_by_choice); per thread, so parallel pairs do not share it
 CoupledCategoricalDraws*& coupled_proposal_choice();
+
+// (unbiased-mcmc.md UM-27.3, UM-30) a Gibbs block drawn exactly from its full
+// conditional, in a coupled pair by common random numbers: X records its
+// conditional (as the numbers `law`) and its draw under key; Y, when its own
+// conditional agrees with X's up to rounding, replaces its draw by the second
+// half of the maximal coupling of the two laws (X's draw kept with
+// probability min(1, q_Y/q_X) there, else draws from Y's law accepted where
+// U q_Y > q_X; its extra numbers from the record's generator). log_q(value,
+// law) is a law's normalised log density, draw(generator) a draw from Y's
+// law. True when Y's value was replaced (its ratio is then recomputed by the
+// caller).
+inline bool coupled_block_draw(const std::string &key, const arma::colvec &law, arma::colvec &value,
+                               const std::function<double(const arma::colvec&, const arma::colvec&)> &log_q,
+                               const std::function<arma::colvec(RandomNumberGenerator&)> &draw)
+{
+  CoupledCategoricalDraws* coupled = coupled_proposal_choice();
+  if (coupled == NULL)
+    return false;
+  if (!coupled->following)
+  {
+    CoupledCategoricalDraws::Record &record = coupled->records[key];
+    record.points = arma::mat(std::max(law.n_elem, value.n_elem), 2, arma::fill::zeros);
+    record.points.col(0).head(law.n_elem) = law;
+    record.points.col(1).head(value.n_elem) = value;
+    return false;
+  }
+  auto found = coupled->records.find(key);
+  if (found == coupled->records.end())
+    return false;
+  const arma::mat &points = found->second.points;
+  if ((points.n_cols != 2) || (points.n_rows != std::max(law.n_elem, value.n_elem)))
+    return false;
+  const arma::colvec law_x = points.col(0).head(law.n_elem), drawn_x = points.col(1).head(value.n_elem);
+  if (arma::abs(law_x - law).max() > 1e-8*std::max(1.0, arma::abs(law).max()))
+    return false;
+  if (std::log(runif(coupled->generator)) <= log_q(drawn_x, law) - log_q(drawn_x, law_x))
+  {
+    value = drawn_x;
+    return true;
+  }
+  for (size_t attempts = 1; ; ++attempts)
+  {
+    arma::colvec w = draw(coupled->generator);
+    if (std::log(runif(coupled->generator)) + log_q(w, law) > log_q(w, law_x))
+    {
+      value = w;
+      return true;
+    }
+    if ((attempts % 100000) == 0)
+      Rcpp::checkUserInterrupt();
+  }
+}
+// (C1810) while true, a kernel's draws ignore its model indicator (C1765): set
+// by ProposalKernel::coupled_proposals while it couples the unmasked laws
+bool& coupled_proposal_unmasked();
 
 }
 

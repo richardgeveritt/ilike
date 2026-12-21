@@ -335,6 +335,10 @@ public:
     return false;
   }
   virtual bool can_meet() const { return false; }
+  // (UM-27.6) whether two chains with equal parameters are also equal in the
+  // state this move keeps between iterations (a PDMP's velocity); true by
+  // default: moves that keep no state of the chain have nothing to compare
+  virtual bool kept_states_equal(const Particle &x, const Particle &y) const { return true; }
   // (UM-8.6) checks that need a chain's state, made at the start of every
   // coupled pair before any move, so that a refusal does not depend on
   // whether the run reaches a coupled step (stops with the reason); nothing
@@ -401,7 +405,8 @@ protected:
                     const ProposalKernel* proposal,
                     const Index* new_outputs_index,
                     const std::function<bool(RandomNumberGenerator&, AcceptUniforms&, const Particle&, Particle&)> &decide,
-                    const std::function<void(Particle&)> &accept) const;
+                    const std::function<void(Particle&)> &accept,
+                    const Index* target_index = NULL) const;
 
   // Every thin-th iteration of a run is stored.
   size_t thin = 1;

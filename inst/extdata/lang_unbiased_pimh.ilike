@@ -1,0 +1,28 @@
+// Particle independent Metropolis-Hastings (pimh) for the latent path x of the linear-Gaussian model in
+// lang_algorithmic_inner.ilike (x_1 ~ N(0, 1), x_t = a x_(t-1) + N(0, 0.5), y_t ~ N(x_t, 1)), with a held at 0.7: no
+// move changes a, so give it in initial_values. Each step proposes a whole new run of the particle filter and accepts
+// it with probability min(1, its likelihood estimate over the current run's), then draws x from it. In unbiased MCMC
+// the two chains of a pair share each new run's random numbers and the accept uniform, so they meet when both accept
+// the same run. With write_factor_output = TRUE, unbiased_estimate(..., rao_blackwell = TRUE) averages each state's
+// whole run instead of the path drawn from it: unbiased, and much more precise near the end of the series. Run
+//   unbiased_MCMC(recipe, results_name = "p", write_factor_output = TRUE,
+//                 initial_values = list(list(a = 0.7, x = matrix(0, 5, 1))))
+//   unbiased_estimate("p", "x", 5)                          # the smoothing mean of x_5
+//   unbiased_estimate("p", "x", 5, rao_blackwell = TRUE)    # the same, from every state's whole run
+
+import "lang_algorithmic_inner.ilike" as inner
+
+data {
+  y = [0.5, 1.0, 0.2, -0.3, 0.8]
+}
+
+model {
+  a ~ unif(0, 1)
+  factor latent = pf(inner, particles = 20, path = x)
+}
+
+algorithm unbiased {
+  move p = pimh(x)
+  estimator = unbiased(burn_in = 3, length = 10, lag = 3)
+  pairs = 1000
+}

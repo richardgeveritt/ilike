@@ -87,6 +87,19 @@ public:
   // (C465) TSMC gives the jump's annealed likelihood factors their own power
   PowerFunctionPtr get_power_function() const { return this->use_constant ? NULL : this->function_power; }
   void set_power_function(PowerFunctionPtr function_power_in) { this->function_power = function_power_in; this->use_constant = false; }
+  // (path-sampling.md PS-2) held for a whole run at the power its path gives
+  // when the path variable is lambda (lambda for a factor annealed in, 1 -
+  // lambda for one annealed out with from = [...]): a power posterior,
+  // path_sampling(method = "mcmc"). A factor at a constant power keeps it.
+  void hold_at(double lambda)
+  {
+    if (this->use_constant || (this->function_power == NULL))
+      return;
+    Parameters at;
+    at[this->power_variable] = lambda;
+    this->constant_power = this->function_power(at, this->power_variable);
+    this->use_constant = true;
+  }
   // (C452) the power at these parameters (the constant, or the power variable's value)
   double power_at(const Parameters &parameters) const
   {
