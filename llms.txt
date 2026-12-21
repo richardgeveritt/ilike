@@ -165,6 +165,9 @@ the package has:
 - [`active_subspace()`](https://richardgeveritt.github.io/ilike/reference/active_subspace.md)
   : Estimate an active subspace.
 
+- [`bridge_sampling()`](https://richardgeveritt.github.io/ilike/reference/bridge_sampling.md)
+  : Bridge sampling for the log evidence
+
 - [`calibrate_rate()`](https://richardgeveritt.github.io/ilike/reference/calibrate_rate.md)
   : Choose the learning rate of a generalised posterior.
 
@@ -303,6 +306,9 @@ the package has:
 - [`nested_sampling_weights()`](https://richardgeveritt.github.io/ilike/reference/nested_sampling_weights.md)
   : The weighted posterior sample of a nested-sampling run
 
+- [`path_sampling()`](https://richardgeveritt.github.io/ilike/reference/path_sampling.md)
+  : Path sampling for the log evidence
+
 - [`periodogram()`](https://richardgeveritt.github.io/ilike/reference/periodogram.md)
   : The periodogram of a series at the Fourier frequencies
 
@@ -326,6 +332,9 @@ the package has:
 
 - [`skeleton_average()`](https://richardgeveritt.github.io/ilike/reference/skeleton_average.md)
   : Time averages along the skeleton of a piecewise-deterministic move.
+
+- [`smc_bias_bound()`](https://richardgeveritt.github.io/ilike/reference/smc_bias_bound.md)
+  : A bound on the bias of an SMC sampler or importance sampler
 
 - [`smc_draws()`](https://richardgeveritt.github.io/ilike/reference/smc_draws.md)
   : Equal-weight draws from the final generation of an SMC run.

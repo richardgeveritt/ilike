@@ -85,11 +85,12 @@ SMC_with_MCMC(
   written in C++ or with ilike:: built-in functions (not R, Python or
   Julia), and an MCMC termination with a fixed number of iterations;
   factors may be estimates from particle, Kalman or ensemble Kalman
-  filters (as in SMC2), each group of chunks then using its own copy of
-  the filter; otherwise the moves are sequential, with a warning. The
-  simulation of the first generation and the choice of each next target
-  run in parallel too when the moves can; resampling and writing output
-  are sequential.
+  filters (as in SMC2) or simulation-based likelihoods (sbi: synthetic
+  likelihoods, scoring rules, forecasts), each group of chunks then
+  using its own copy of the factor; otherwise the moves are sequential,
+  with a warning. The simulation of the first generation and the choice
+  of each next target run in parallel too when the moves can; resampling
+  and writing output are sequential.
 
 - smc_iterations_to_store:
 

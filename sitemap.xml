@@ -19,6 +19,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/SMC_marginal.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/active_subspace.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/bridge_sampling.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/calibrate_rate.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/check_gradient.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/check_hessian.html</loc></url>
@@ -61,6 +62,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/meeting_times.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/mixture_centres.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/nested_sampling_weights.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/path_sampling.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/periodogram.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/rdtsc_seed.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/recommend_ilike_version.html</loc></url>
@@ -68,6 +70,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/signed_mean.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/simulate_forecast.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/skeleton_average.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/smc_bias_bound.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/smc_draws.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/spectra.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/thompson_sampling.html</loc></url>
