@@ -1728,3 +1728,66 @@ test_that("coupled bps and Boomerang runs on a padded vector give the posterior 
     }
   }
 })
+
+# (UM-38; Deligiannidis, Jacob, Khribch and Wang 2024, Alg. 4) tau_one = TRUE:
+# both chains start at draws from the independent proposal, and X's first
+# step proposes Y_0, so that a pair can meet at the first step
+um_tau_one_recipe = function(move = "independent_mh(mvnorm(mu, [0.45, -0.2, 0.6], [[0.6, 0, 0], [0, 0.6, 0], [0, 0, 0.6]]))", lag = 1)
+{
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = [0.9, -0.4, 1.2] }", "model {", "  for (j in 1:3) mu[j] ~ norm(0, 1)", "  for (j in 1:3) y[j] ~ norm(mu[j], 1)", "}",
+               "algorithm u {", paste0("  move m = ", move), paste0("  estimator = unbiased(burn_in = 0, length = 5, lag = ", lag, ")"), "}"), f)
+  suppressMessages(ilike::compile(f))
+}
+
+test_that("tau_one: the pairs of an independent MH move can meet at the first step, and other moves and lags are refused", {
+  on.exit(unlink("um_tau_one", recursive = TRUE), add = TRUE)
+  unlink("um_tau_one", recursive = TRUE)
+  tau = suppressMessages(ilike::unbiased_MCMC(um_tau_one_recipe(), algorithm = "u", results_name = "um_tau_one", pairs = 50, seed = 1,
+                                              tau_one = TRUE))
+  expect_true(all(tau$Met))
+  expect_gt(mean(tau$MeetingTime == 1), 0.5)
+  expect_error(suppressMessages(ilike::unbiased_MCMC(um_tau_one_recipe(lag = 2), algorithm = "u", pairs = 1, tau_one = TRUE)), "the lag is 1")
+  expect_error(suppressMessages(ilike::unbiased_MCMC(um_tau_one_recipe("metropolis(mvnorm_rw(mu, [[0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5]]))"),
+                                                     algorithm = "u", pairs = 1, tau_one = TRUE)), "independent_mh")
+})
+
+test_that("tau_one is unbiased", {
+  skip_on_cran()
+  on.exit(unlink("um_tau_one", recursive = TRUE), add = TRUE)
+  unlink("um_tau_one", recursive = TRUE)
+  suppressMessages(ilike::unbiased_MCMC(um_tau_one_recipe("independent_mh(mvnorm(mu, [0, 0, 0], [[2, 0, 0], [0, 2, 0], [0, 0, 2]]))"),
+                                        algorithm = "u", results_name = "um_tau_one", pairs = 2000, seed = 2, tau_one = TRUE))
+  o = ilike::load_unbiased_mcmc_output("um_tau_one")
+  for (j in 1:3)
+  {
+    e = ilike::unbiased_estimate(o, "mu", j)
+    expect_lt(abs(e$Estimate - c(0.45, -0.2, 0.6)[j]), 4*e$StandardError, label = j)
+  }
+})
+
+test_that("tau_one with pimh: X's first step proposes Y_0's run and path, so pairs can meet at the first step", {
+  skip_on_cran()
+  on.exit(unlink("um_pimh_tau_one", recursive = TRUE), add = TRUE)
+  r = suppressMessages(ilike::compile(um_pimh_model("pimh(x)")))
+  for (tau_one in c(FALSE, TRUE))
+  {
+    unlink("um_pimh_tau_one", recursive = TRUE)
+    tau = suppressMessages(ilike::unbiased_MCMC(r, results_name = "um_pimh_tau_one", pairs = 1000, burn_in = 0, length = 3, lag = 1,
+                                                seed = 4, initial_values = um_pimh_start, tau_one = tau_one))
+    expect_true(all(tau$Met))
+    if (tau_one)
+      expect_gt(mean(tau$MeetingTime == 1), 0.3)
+    else
+      expect_true(all(tau$MeetingTime >= 2))
+  }
+  # unbiased: the smoothing means against the Kalman smoother
+  exact = um_pimh_smoother()$mean
+  o = ilike::load_unbiased_mcmc_output("um_pimh_tau_one")
+  for (t in c(1, 5))
+  {
+    e = ilike::unbiased_estimate(o, "x", t)
+    expect_lt(abs(e$Estimate - exact[t]), 4*e$StandardError, label = t)
+  }
+})

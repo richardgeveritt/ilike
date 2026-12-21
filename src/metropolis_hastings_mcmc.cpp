@@ -6,6 +6,7 @@
 #include "utils.h"
 #include "metropolis_hastings_mcmc.h"
 #include "zero_target.h"
+#include "independent_proposal_kernel.h"
 #include "normal_block_proposal_kernel.h"
 #include "particle_tuning.h"
 #include "mcmc_adaptor.h"
@@ -596,6 +597,62 @@ void MetropolisHastingsMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
                        this->check_carried_over_factors(proposed, this->index.get());
                      },
                      this->index.get());
+}
+
+
+// (UM-38) X_0 and Y_0: independent draws from the independent proposal q,
+// each built from the chain's given starting point (its other variables)
+bool MetropolisHastingsMCMC::tau_one_starts(RandomNumberGenerator &rng, Particle &x, Particle &y, Particle &scratch_x,
+                                            Particle &scratch_y, Parameters &drawn_y) const
+{
+  // an independent proposal: its draw does not depend on the chain's state, so
+  // Y_0's draw is a draw of X's first proposal
+  if (dynamic_cast<const IndependentProposalKernel*>(this->proposal.get()) == NULL)
+    return false;
+  const Index* new_outputs_index = this->get_new_outputs_index(this->index.get());
+  // (each start's factors evaluated, as an accepted proposal's are by the
+  // decision, so that its cached target is its own)
+  CoupledProposals start;
+  start.x_star = this->proposal->simulate(rng, x);
+  this->proposal->build_coupled(start, false, x, new_outputs_index, scratch_x);
+  scratch_x.evaluate_likelihoods(this->index.get());
+  scratch_x.target_evaluated = scratch_x.get_cached_likelihoods(this->index.get());
+  scratch_x.set_acceptance(this->proposal.get(), true);
+  this->refresh_cut_factors(scratch_x);
+  this->check_carried_over_factors(scratch_x, this->index.get());
+  x.swap(scratch_x);
+  drawn_y = this->proposal->simulate(rng, y);
+  start.x_star = drawn_y;
+  this->proposal->build_coupled(start, false, y, new_outputs_index, scratch_y);
+  scratch_y.evaluate_likelihoods(this->index.get());
+  scratch_y.target_evaluated = scratch_y.get_cached_likelihoods(this->index.get());
+  scratch_y.set_acceptance(this->proposal.get(), true);
+  this->refresh_cut_factors(scratch_y);
+  this->check_carried_over_factors(scratch_y, this->index.get());
+  y.swap(scratch_y);
+  return true;
+}
+
+// (UM-38) X's first step, proposing Y_0's values (a draw from q, independent
+// of X_0): the move's usual decision
+void MetropolisHastingsMCMC::tau_one_first_step(RandomNumberGenerator &rng, Particle &x, const Particle &y,
+                                                const Parameters &drawn_y, Particle &scratch_x) const
+{
+  const Index* new_outputs_index = this->get_new_outputs_index(this->index.get());
+  CoupledProposals given;
+  given.x_star = drawn_y;
+  this->proposal->build_coupled(given, false, x, new_outputs_index, scratch_x);
+  AcceptUniforms uniforms(rng);
+  const bool accepted = decide_by_factors(this->acceptance, uniforms, x, scratch_x, this->index.get(),
+                                          MHLogRatio{this->proposal.get(), x, scratch_x}, true, this->factory.get(),
+                                          this->stages.get()).accepted;
+  if (accepted)
+  {
+    scratch_x.set_acceptance(this->proposal.get(), true);
+    this->refresh_cut_factors(scratch_x);
+    this->check_carried_over_factors(scratch_x, this->index.get());
+    x.swap(scratch_x);
+  }
 }
 
 }

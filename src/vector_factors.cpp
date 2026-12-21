@@ -127,6 +127,16 @@ bool VectorFactors::supports_parallel_copies() const
   return true;
 }
 
+bool VectorFactors::reweights_in_parallel() const
+{
+  for (auto i=this->likelihood_estimators.begin(); i!=this->likelihood_estimators.end(); ++i)
+  {
+    if ((*i==NULL) || !(*i)->reweights_in_parallel())
+      return false;
+  }
+  return true;
+}
+
 void VectorFactors::redirect_random_numbers(RandomNumberGenerator* rng_in,
                                             size_t* seed_in)
 {

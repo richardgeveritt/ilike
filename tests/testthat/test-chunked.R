@@ -207,13 +207,13 @@ test_that("simulation-based density factors give exactly the sequential results 
 
   # SMC over the data on a prequential energy score with a network forecast
   # (rows drawn as they enter, reverse-mode gradients, the thermostat's moves,
-  # whose momentum and friction each particle keeps), cut to two fractions,
-  # two moves and 40 particles (too few for the example's smc_adapt, left out)
+  # whose momentum and friction each particle keeps, its momentum drawn afresh
+  # when smc_adapt changes the mass), cut to two fractions, two moves and 40
+  # particles
   text = readLines(ext("lang_prequential_network.ilike"))
   text = sub("termination = iterations(20)", "termination = iterations(2)", text, fixed = TRUE)
   text = sub("[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]", "[0, 0.1, 0.2]", text, fixed = TRUE)
   text = sub("particles = 100", "particles = 40", text, fixed = TRUE)
-  text = sub(", smc_adapt = gaussian()", "", text, fixed = TRUE)
   writeLines(text, network)
   recipe = suppressMessages(ilike::compile(network))
   z_seq = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "sbi_net_s", seed = 2, grain_size = 8))

@@ -515,6 +515,10 @@ void AnnealedLikelihoodEstimatorOutput::close_ofstreams()
 // same rule as evaluate_smcadaptive_part_given_smcfixed for power 0.
 int AnnealedLikelihoodEstimatorOutput::adaptive_summary_size() const
 {
+  // (PS-12) a power held in each particle: no summary (it would read the
+  // power from the sequence's values)
+  if (this->estimator->power_held_in_particles())
+    return -1;
   if (this->estimator->smcfixed_flag)
     return 1;
   return this->estimator_output->adaptive_summary_size();

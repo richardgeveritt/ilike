@@ -341,6 +341,8 @@ compile and see.
   values in some order (else refused, as the estimate would be biased).
   A variable no move changes must get one value for all chains (initial_values), or
   the chains never meet (unbiased_MCMC stops with "no move changes v"; a move whose proposal you wrote
+  With one `independent_mh` or `pimh` move and lag 1, `unbiased_MCMC(…, tau_one = TRUE)` starts both chains from its
+  proposal and lets X's first step propose Y_0, so pairs can meet at tau = 1 (`initial_values` give only the variables the move holds).
   yourself needs `changes = [theta]` on the move for this check, and the run says so if it is missing). Tuning: `t = tune_unbiased_MCMC(recipe, algorithm = …)` runs the pilot (lag 1,
   burn_in 0, length 0) and suggests `t$burn_in` (99% quantile of tau - 1), `t$lag = burn_in`,
   `t$length = 10 burn_in`. `coupling_bounds(folder)` bounds the TV, W1 and (loosely) W2 distance of the chain at each
@@ -365,7 +367,9 @@ compile and see.
   `attr(, "curve")` (the marginal likelihood curve); no move may change s; see `lang_parameter_path.ilike`. List in
   `factors = [...]` every factor that reads s (compile warns about one left out), or leave factors out. The unbiased
   method works along s too (a section with `estimator = unbiased(...)` and the sequence; each pair holds its own s);
-  give burn_in and lag of a few meeting times, or the pairs' estimates have heavy tails. Factors reading s must be
+  give burn_in and lag of a few meeting times, or the pairs' estimates have heavy tails. `method = "tempering"`:
+  one chain over theta and the path's points (pseudo-prior from a pilot; check `attr(, "visits")`; `rounds = R` refines it).
+  Along a parameter, `attr(, "cdf")` is the posterior cdf of s under a flat prior on its interval. Factors reading s must be
   exact (estimates refused); an integrated variable's prior may read s only with `integrate u with conjugate`. A prior may
   read s too (`mu ~ norm(0, s)`: p(y | s), the type-II likelihood): then every algorithm section needs that sequence, the
   prior joins the sequence's factors by itself, and SMC_with_MCMC's evidence at each target is log p(y | s) there.

@@ -71,6 +71,7 @@ public:
   int terms_read_one_element(const std::string &variable) const { return (this->estimator != NULL) ? this->estimator->terms_read_one_element(variable) : -1; }
   bool supports_parallel_chunks() const;
   bool supports_parallel_copies() const;
+  bool reweights_in_parallel() const { return (this->estimator!=NULL) && this->estimator->reweights_in_parallel(); } // (C2020)
   void redirect_random_numbers(RandomNumberGenerator* rng_in,
                                size_t* seed_in);
 
@@ -100,6 +101,13 @@ public:
     this->constant_power = this->function_power(at, this->power_variable);
     this->use_constant = true;
   }
+  // (path-sampling.md PS-12) the power held in each particle (its own value of
+  // the power variable, which a move may change: simulated tempering), not
+  // set by an SMC sequence: the adaptive summaries, which read the power from
+  // the sequence's values, are then not available (the rich path, which
+  // reads each particle's own, is used)
+  void hold_in_particles() { this->power_in_particles = true; }
+  bool power_held_in_particles() const { return this->power_in_particles && !this->use_constant; }
   // (C452) the power at these parameters (the constant, or the power variable's value)
   double power_at(const Parameters &parameters) const
   {
@@ -121,6 +129,7 @@ protected:
   std::string power_variable;
   double constant_power;
   bool use_constant;
+  bool power_in_particles = false; // (PS-12) the power held in each particle
   // (stage B) a factor that is evaluated only where its power is not 0 (the
   // bridges' factors of annealed reversible jump, which read variables that
   // exist only on the path): at power 0 its value is 0 without evaluating it

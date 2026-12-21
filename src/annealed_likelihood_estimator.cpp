@@ -81,6 +81,7 @@ void AnnealedLikelihoodEstimator::make_copy(const AnnealedLikelihoodEstimator &a
   this->power_variable = another.power_variable;
   this->constant_power = another.constant_power;
   this->use_constant = another.use_constant;
+  this->power_in_particles = another.power_in_particles; // (PS-12)
   this->skip_at_zero = another.skip_at_zero;
 }
 

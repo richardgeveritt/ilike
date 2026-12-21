@@ -97,6 +97,10 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
   arma::colvec q = current.get_colvec(this->variable);
   const arma::uword n = q.n_elem;
   arma::mat C = this->inverse_mass(n);
+  // (C1980) the mass's fingerprint, kept with the momentum: two sums of C
+  // before the entries beyond a model indicator are zeroed (an unchanged
+  // mass gives the same numbers exactly)
+  const arma::colvec mass_stamp = {arma::accu(C), arma::accu(C.diag())};
   const double h = this->step;
   double d = double(n);
   // (C1768) the entries beyond a model indicator: C's rows and columns 0
@@ -112,8 +116,14 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
 
   // (p, xi) kept from the last iteration; else p ~ N(0, M), xi at the value
   // it settles at with an exact gradient, sigma^2/2
-  arma::colvec p, xi_kept;
+  arma::colvec p, xi_kept, stamp_kept;
   bool fresh = !find_move_state(particle, this->key + "_p", n, p);
+  // (C1980) momentum kept from a different mass (smc_adapt's new one at each
+  // SMC step, or a preconditioner set at the end of a warm-up) is drawn
+  // afresh from the current mass, as when a chain starts; the friction is kept
+  if (!fresh && find_move_state(particle, this->key + "_mass", 2, stamp_kept) &&
+      ((stamp_kept(0) != mass_stamp(0)) || (stamp_kept(1) != mass_stamp(1))))
+    fresh = true;
   if (fresh)
     p = this->draw_momentum(rng, n, inactive);
   double xi = find_move_state(particle, this->key + "_xi", 1, xi_kept) ? xi_kept(0) : 0.5*this->sigma*this->sigma;
@@ -229,6 +239,7 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
   if (this->record_gradient)
     this->keep_gradient(next, particle, this->variable, current.get_colvec(this->variable), F_start);
   keep_move_state(next, this->key + "_p", p);
+  keep_move_state(next, this->key + "_mass", mass_stamp); // (C1980)
   keep_move_state(next, this->key + "_xi", arma::mat(1, 1, arma::fill::value(xi)));
   if (this->estimate_noise)
     keep_move_state(next, this->key + "_b", noise_state);

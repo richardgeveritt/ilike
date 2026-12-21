@@ -167,6 +167,11 @@ public:
   // redirect_random_numbers: draw from this generator and seed counter
   // instead (this estimator and every estimator inside it).
   virtual bool supports_parallel_copies() const { return this->supports_parallel_chunks(); }
+  // (C2020) its outputs' SMC-adaptive parts may be evaluated by several
+  // threads at once (an SMC's reweighting at a new target): they draw no
+  // random numbers from the estimator and change nothing shared. Default:
+  // when the outputs may be simulated and evaluated so (supports_parallel_chunks).
+  virtual bool reweights_in_parallel() const { return this->supports_parallel_chunks(); }
   virtual void redirect_random_numbers(RandomNumberGenerator* rng_in,
                                        size_t* seed_in);
   // (C270) the generator and seed counter it draws from (to give an output's

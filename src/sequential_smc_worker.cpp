@@ -9,6 +9,7 @@
 #include "vector_index.h"
 #include "factors.h"
 #include "factor_variables.h"
+#include "chunk_parallel.h"
 
 namespace ilike
 {
@@ -261,7 +262,7 @@ void SequentialSMCWorker::smcadaptive_given_smcfixed_weight(const Index* index,
                                                             Particles &current_particles)
 {
   size_t n = this->get_number_of_particles();
-  for (size_t i = 0; i < n; ++i)
+  auto weigh = [&](size_t i)
   {
     double a = current_particles[i]->back().evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
     double b = current_particles[i]->back().previous_target_evaluated;
@@ -274,7 +275,26 @@ void SequentialSMCWorker::smcadaptive_given_smcfixed_weight(const Index* index,
     {
       this->log_unnormalised_incremental_weights[i] = a - b;
     }
+  };
+  // (C2020) with parallel = TRUE, chunks of grain_size particles in parallel
+  // threads, when the factors' SMC-adaptive parts draw nothing and change
+  // nothing shared (reweights_in_parallel): each particle's weight is then
+  // the sequential one, whatever the threads
+  const SMC* smc = this->the_smc;
+  if (smc->parallel && (n > 1) && (smc->factors != NULL) && smc->factors->reweights_in_parallel())
+  {
+    const size_t B = ((smc->chunk_size == 0) || (smc->chunk_size > n)) ? n : smc->chunk_size;
+    const size_t K = (n + B - 1)/B;
+    run_chunk_groups(0, K, true, smc->number_of_threads,
+                     [&](size_t group, size_t first_chunk, size_t end_chunk)
+                     {
+                       for (size_t i = first_chunk*B; i < std::min(n, end_chunk*B); ++i)
+                         weigh(i);
+                     });
+    return;
   }
+  for (size_t i = 0; i < n; ++i)
+    weigh(i);
 }
 
 void SequentialSMCWorker::smcadaptive_given_smcfixed_evaluate_target(const Index* index,

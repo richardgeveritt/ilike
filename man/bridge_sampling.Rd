@@ -69,6 +69,12 @@ path_sampling gives path sampling's estimate from the same draws (the
 expectation at each point of the derivative of log q along the path, in
 the attribute per_point, by the trapezoidal rule), for comparison.
 
+Along a model parameter, the attribute cdf gives Gelman and Meng's (1998,
+(16)-(17)) estimate of the cdf of s read as having density z(s): the
+posterior cdf of s under a uniform prior on the interval of its values (the
+trapezoidal rule on exp(log z) at the path's values). path_sampling's
+results along a parameter carry it too.
+
 The path can also run along a model parameter that the factors read, with
 sequence = parameter(s, \link{...}, factors = \link{...}) in the section (for
 example the noise s of y\link{i} ~ norm(mu, s); factors names those that read
@@ -88,7 +94,7 @@ with its standard error.}
 
 \item{bridge}{(optional) "normal" (the default: a normal fitted to the posterior draws) or "path" (bridges along the section's annealing path).}
 
-\item{sampler}{(optional) With bridge = "path": "mcmc" (one MCMC run per power of grid, the default) or "smc" (one annealing SMC run).}
+\item{sampler}{(optional) With bridge = "path": "mcmc" (one MCMC run per power of grid, the default), "smc" (one annealing SMC run) or "tempering" (one simulated tempering chain, as path_sampling(method = "tempering"), its draws grouped by the point visited; each point needs 20 visits; its Rao-Blackwellised estimate in the attribute rao_blackwellised, which is to be preferred: the bridges' standard error understates their error, the draws at a point not being contiguous).}
 
 \item{grid}{(optional) With bridge = "path" and sampler = "mcmc": the powers (default (0, 1/20, ..., 1)^5), or along a parameter its values (default the sequence's); or "tuned": as many points, placed from a pilot run (below).}
 

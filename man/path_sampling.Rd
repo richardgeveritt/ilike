@@ -16,13 +16,14 @@ path_sampling(
   level = 0.95,
   seed = 1,
   algorithm = NULL,
+  pilot = 0.2,
   ...
 )
 }
 \arguments{
 \item{recipe}{A compiled ilike recipe, or an ilike file, or a vector of ilike files.}
 
-\item{method}{(optional) "unbiased" (the default), "mcmc" or "smc".}
+\item{method}{(optional) "unbiased" (the default), "mcmc", "smc" or "tempering".}
 
 \item{pairs}{With method = "unbiased": the number of pairs (each with its own power).}
 
@@ -41,6 +42,8 @@ path_sampling(
 \item{seed}{(optional) The seed.}
 
 \item{algorithm}{(optional) The name of the algorithm section.}
+
+\item{pilot}{(optional) With method = "tempering": the share of the section's iterations for the pilot that sets the pseudo-prior (default 0.2).}
 
 \item{...}{Other arguments of unbiased_MCMC, MCMC or SMC_with_MCMC (by method: burn_in, length, lag, parallel, model_parameter_list, ...); not results_name or initial_values.}
 }
@@ -102,6 +105,25 @@ unbiased for log z(s_K) - log z(s_1); per_pair gives each pair's Value, H
 and Density. Its variance depends on the estimator's settings: a burn_in
 and lag long enough for the chains to meet (a few times the meeting time)
 keeps each pair's H from having heavy tails.
+
+method = "tempering": simulated tempering, one MCMC chain over theta and
+the point of the path (the powers of grid, default (0, 1/20, ..., 1)^5, or
+the values of a model parameter s, default the sequence's). The chain is the
+section's moves on theta, at the current point, and a random walk between
+neighbouring points, with a pseudo-prior c on the points (log z at each,
+from bridges on a pilot of a share pilot of the section's iterations) so
+that the chain visits them evenly. The estimate of log z at each point over
+log z at the first is Rao-Blackwellised: c_k - c_1 + log mean p(k | theta) -
+log mean p(1 | theta) over the stored states, p(k | theta) proportional to
+q_k(theta) exp(-c_k); its standard error from batch means. The attributes
+curve, visits (each point's visits), pseudo_prior and bridges_estimate
+(bridges between neighbouring points from the draws at each, when each
+point is visited 20 times or more) go with it. One run replaces the K runs
+of method = "mcmc", but the chain must cross the whole path: check visits.
+With rounds = R (an argument in ...), R - 1 short runs (pilot of the
+section's iterations each) first refine the pseudo-prior, each one's
+Rao-Blackwellised curve becoming the next one's c; every run has c fixed,
+so each is a plain MCMC chain.
 
 With powers = "uniform", q is uniform on \link{0, 1}. With powers = "tuned", a
 pilot runs pilot_pairs pairs at each power of grid, and q is proportional to

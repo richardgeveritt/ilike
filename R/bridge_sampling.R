@@ -75,6 +75,12 @@
 #' expectation at each point of the derivative of log q along the path, in
 #' the attribute per_point, by the trapezoidal rule), for comparison.
 #'
+#' Along a model parameter, the attribute cdf gives Gelman and Meng's (1998,
+#' (16)-(17)) estimate of the cdf of s read as having density z(s): the
+#' posterior cdf of s under a uniform prior on the interval of its values (the
+#' trapezoidal rule on exp(log z) at the path's values). path_sampling's
+#' results along a parameter carry it too.
+#'
 #' The path can also run along a model parameter that the factors read, with
 #' sequence = parameter(s, [...], factors = [...]) in the section (for
 #' example the noise s of y[i] ~ norm(mu, s); factors names those that read
@@ -90,7 +96,7 @@
 #'
 #' @param transform (optional) If TRUE (the default), bounded parameters are mapped to the real line (above).
 #' @param bridge (optional) "normal" (the default: a normal fitted to the posterior draws) or "path" (bridges along the section's annealing path).
-#' @param sampler (optional) With bridge = "path": "mcmc" (one MCMC run per power of grid, the default) or "smc" (one annealing SMC run).
+#' @param sampler (optional) With bridge = "path": "mcmc" (one MCMC run per power of grid, the default), "smc" (one annealing SMC run) or "tempering" (one simulated tempering chain, as path_sampling(method = "tempering"), its draws grouped by the point visited; each point needs 20 visits; its Rao-Blackwellised estimate in the attribute rao_blackwellised, which is to be preferred: the bridges' standard error understates their error, the draws at a point not being contiguous).
 #' @param grid (optional) With bridge = "path" and sampler = "mcmc": the powers (default (0, 1/20, ..., 1)^5), or along a parameter its values (default the sequence's); or "tuned": as many points, placed from a pilot run (below).
 #' @param pilot (optional) With grid = "tuned": the share of the section's iterations for the pilot run (default 0.2).
 #' @param discard (optional) With bridge = "path" and sampler = "mcmc": the share of each run left out (default 0.1).
@@ -302,10 +308,29 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
 bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, initial_values, seed, tolerance, max_iterations,
                                  model_parameter_list, extra)
 {
-  if (!(is.character(sampler) && (base::length(sampler) == 1) && (sampler %in% c("mcmc", "smc"))))
-    stop("bridge_sampling: sampler is \"mcmc\" or \"smc\".", call. = FALSE)
+  if (!(is.character(sampler) && (base::length(sampler) == 1) && (sampler %in% c("mcmc", "smc", "tempering"))))
+    stop("bridge_sampling: sampler is \"mcmc\", \"smc\" or \"tempering\".", call. = FALSE)
   prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
   sequences = get_smc_sequences(prepared$recipe, prepared$model_parameter_list)
+  # (path-sampling.md PS-13) the draws of one simulated tempering chain
+  # (path_sampling(method = "tempering")), grouped by the point visited
+  if (sampler == "tempering")
+  {
+    joint = path_sampling_tempering(recipe, prepared, sequences, grid, if (is.null(extra$pilot)) 0.2 else extra$pilot, discard,
+                                    initial_values, seed, algorithm,
+                                    c(extra[setdiff(names(extra), c("pilot", "rounds"))], list(model_parameter_list = model_parameter_list)),
+                                    if (is.null(extra$rounds)) 1 else extra$rounds)
+    result = attr(joint, "bridges_result")
+    if (is.null(result))
+      stop("bridge_sampling: with sampler = \"tempering\", every point of the path needs 20 visits or more (visits: ",
+           paste(attr(joint, "visits")$Visits, collapse = ", "), "); run the chain longer, or use fewer points.", call. = FALSE)
+    attr(result, "sampler") = "tempering"
+    if (identical(as.character(sequences$sequences[[1]]$builtin), "parameter"))
+      attr(result, "cdf") = path_cdf(attr(result, "curve")) # (PS-14)
+    attr(result, "rao_blackwellised") = joint[, c("Estimate", "StandardError")]
+    attr(result, "visits") = attr(joint, "visits")
+    return(result)
+  }
   kind = if (is.null(sequences) || (base::length(sequences$sequences) != 1)) "" else as.character(sequences$sequences[[1]]$builtin)
   if (!(kind %in% c("annealing", "tempering", "parameter")))
     stop("bridge_sampling: with bridge = \"path\", the algorithm section gives the path with one sequence = annealing(power, ..., ",
@@ -418,50 +443,11 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
   if (annealed && (values[K] < 1))
     total = total + log_mean(log_weights[[K]], (1 - values[K])*U[[K]])
   total = total + start
-  relative = 0
-  relative_by = numeric(K - 1)
-  bridges = data.frame(From = numeric(0), To = numeric(0), LogRatio = numeric(0), Iterations = integer(0), Spread = numeric(0))
-  for (l in seq_len(K - 1))
-  {
-    w0 = normalised(log_weights[[l]])
-    w1 = normalised(log_weights[[l + 1]])
-    log_l0 = forward[[l]]
-    log_l1 = backward[[l + 1]]
-    n0 = effective(l, log_l0)
-    n1 = effective(l + 1, log_l1)
-    s0 = n0/(n0 + n1)
-    s1 = n1/(n0 + n1)
-    shift = stats::median(c(log_l0, log_l1))
-    l0 = exp(log_l0 - shift)
-    l1 = exp(log_l1 - shift)
-    r = 1
-    iterations = 0
-    for (k in seq_len(max_iterations))
-    {
-      r_new = sum(w0*l0/(s1*l0 + s0*r))/sum(w1/(s1*l1 + s0*r))
-      iterations = k
-      converged = abs(log(r_new) - log(r)) < tolerance
-      r = r_new
-      if (!is.finite(r) || converged)
-        break
-    }
-    if (!is.finite(r) || !(r > 0))
-      stop("bridge_sampling: the bridge from ", signif(values[l], 4), " to ", signif(values[l + 1], 4),
-           " failed (no overlap between the draws): use more points along the path.", call. = FALSE)
-    total = total + log(r) + shift
-    # Fruhwirth-Schnatter's relative error of the bridge, from the weighted
-    # variances and effective sizes of the two means
-    f0 = l0/(s1*l0 + s0*r)
-    f1 = 1/(s1*l1 + s0*r)
-    m0 = sum(w0*f0)
-    m1 = sum(w1*f1)
-    relative_by[l] = sum(w0*(f0 - m0)^2)/(n0*m0^2) + sum(w1*(f1 - m1)^2)/(n1*m1^2)
-    relative = relative + relative_by[l]
-    # (PS-9) the spread of the log ratio at the draws on both sides: the
-    # bridge's length along the path, for grid = "tuned"
-    spread = sqrt((sum(w0*(log_l0 - sum(w0*log_l0))^2) + sum(w1*(log_l1 - sum(w1*log_l1))^2))/2)
-    bridges[l, ] = list(values[l], values[l + 1], log(r) + shift, iterations, spread)
-  }
+  chain = bridge_chain(values, forward, backward, log_weights, effective, tolerance, max_iterations)
+  bridges = chain$bridges
+  relative_by = chain$relative_by
+  relative = sum(relative_by)
+  total = total + sum(bridges$LogRatio)
   # (PS-9) path sampling from the same draws: the expectation at each point of
   # d/d lambda log q (U for an annealing path; the derivative in s of the
   # factors that read s, from their gradient, for a parameter path), the
@@ -479,6 +465,8 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
   attr(result, "curve") = data.frame(Value = values, LogRatio = start + c(0, cumsum(bridges$LogRatio)),
                                      StandardError = c(0, sqrt(cumsum(relative_by))))
   attr(result, "sampler") = sampler
+  if (!annealed)
+    attr(result, "cdf") = path_cdf(attr(result, "curve")) # (PS-14)
   attr(result, "path_sampling") = data.frame(Estimate = path_estimate)
   attr(result, "per_point") = data.frame(Value = values, Expectation = expectation)
   result
@@ -504,21 +492,7 @@ bridge_sampling_tuned <- function(recipe, algorithm, sampler, discard, initial_v
   if (is.null(algorithm))
     algorithm = if (base::length(recipe$algorithms) == 1) names(recipe$algorithms) else
       stop("bridge_sampling: name the algorithm section (algorithm = ...).", call. = FALSE)
-  # the pilot's recipe: the section's termination = iterations(n), shortened
-  short = recipe
-  found = FALSE
-  for (k in seq_along(short$algorithms[[algorithm]]$method))
-  {
-    m = short$algorithms[[algorithm]]$method[[k]]
-    if (!is.null(m$mcmc_termination) && identical(m$mcmc_termination$type, "iterations"))
-    {
-      n = as.numeric(m$mcmc_termination$parameters[[1]])
-      short$algorithms[[algorithm]]$method[[k]]$mcmc_termination$parameters[[1]] = max(50, ceiling(pilot*n))
-      found = TRUE
-    }
-  }
-  if (!found)
-    stop("bridge_sampling: grid = \"tuned\" needs the section's termination = iterations(n).", call. = FALSE)
+  short = shorten_iterations(recipe, algorithm, pilot, "bridge_sampling: grid = \"tuned\"")
   first = bridge_sampling_path(short, algorithm, sampler, NULL, discard, initial_values, seed + 1000, tolerance, max_iterations,
                                model_parameter_list, extra)
   bridges = attr(first, "bridges")
@@ -637,5 +611,154 @@ path_check_exact <- function(prepared, point, variable, value, index, seed, who)
   if (is.finite(one) && is.finite(two) && !isTRUE(all.equal(one, two)))
     stop(who, ": along a parameter path the factors that read ", variable, " must be exact; one is an estimate (its value ",
          "changes with the random numbers), and the log of an estimate is biased.", call. = FALSE)
+  invisible(NULL)
+}
+
+# (PS-5, PS-12) Meng and Wong's bridges between neighbouring points of a path,
+# from each point's draws (log weights) and the log ratios of neighbouring
+# densities at them (forward: at point l, log q_(l+1) - log q_l; backward: at
+# point l, log q_l - log q_(l-1)); effective(l, x) is the effective size of
+# point l's draws for the values x. Each bridge's log ratio, its
+# Fruhwirth-Schnatter relative error and its spread (its length along the
+# path)
+bridge_chain <- function(values, forward, backward, log_weights, effective, tolerance, max_iterations)
+{
+  K = base::length(values)
+  normalised = function(lw) { w = exp(lw - max(lw)); w/sum(w) }
+  relative_by = numeric(K - 1)
+  bridges = data.frame(From = numeric(0), To = numeric(0), LogRatio = numeric(0), Iterations = integer(0), Spread = numeric(0))
+  for (l in seq_len(K - 1))
+  {
+    w0 = normalised(log_weights[[l]])
+    w1 = normalised(log_weights[[l + 1]])
+    log_l0 = forward[[l]]
+    log_l1 = backward[[l + 1]]
+    n0 = effective(l, log_l0)
+    n1 = effective(l + 1, log_l1)
+    s0 = n0/(n0 + n1)
+    s1 = n1/(n0 + n1)
+    shift = stats::median(c(log_l0, log_l1))
+    l0 = exp(log_l0 - shift)
+    l1 = exp(log_l1 - shift)
+    r = 1
+    iterations = 0
+    for (k in seq_len(max_iterations))
+    {
+      r_new = sum(w0*l0/(s1*l0 + s0*r))/sum(w1/(s1*l1 + s0*r))
+      iterations = k
+      converged = abs(log(r_new) - log(r)) < tolerance
+      r = r_new
+      if (!is.finite(r) || converged)
+        break
+    }
+    if (!is.finite(r) || !(r > 0))
+      stop("bridge_sampling: the bridge from ", signif(values[l], 4), " to ", signif(values[l + 1], 4),
+           " failed (no overlap between the draws): use more points along the path.", call. = FALSE)
+    # Fruhwirth-Schnatter's relative error of the bridge, from the weighted
+    # variances and effective sizes of the two means
+    f0 = l0/(s1*l0 + s0*r)
+    f1 = 1/(s1*l1 + s0*r)
+    m0 = sum(w0*f0)
+    m1 = sum(w1*f1)
+    relative_by[l] = sum(w0*(f0 - m0)^2)/(n0*m0^2) + sum(w1*(f1 - m1)^2)/(n1*m1^2)
+    # (PS-9) the spread of the log ratio at the draws on both sides: the
+    # bridge's length along the path, for grid = "tuned"
+    spread = sqrt((sum(w0*(log_l0 - sum(w0*log_l0))^2) + sum(w1*(log_l1 - sum(w1*log_l1))^2))/2)
+    bridges[l, ] = list(values[l], values[l + 1], log(r) + shift, iterations, spread)
+  }
+  list(bridges = bridges, relative_by = relative_by)
+}
+
+# (PS-9, PS-12) a pilot's recipe: the section's termination = iterations(n)
+# cut to a share (at least 50)
+shorten_iterations <- function(recipe, algorithm, share, who)
+{
+  short = recipe
+  found = FALSE
+  for (k in seq_along(short$algorithms[[algorithm]]$method))
+  {
+    m = short$algorithms[[algorithm]]$method[[k]]
+    if (!is.null(m$mcmc_termination) && identical(m$mcmc_termination$type, "iterations"))
+    {
+      n = as.numeric(m$mcmc_termination$parameters[[1]])
+      short$algorithms[[algorithm]]$method[[k]]$mcmc_termination$parameters[[1]] = max(50, ceiling(share*n))
+      found = TRUE
+    }
+  }
+  if (!found)
+    stop(who, " needs the section's termination = iterations(n).", call. = FALSE)
+  short
+}
+
+# (path-sampling.md PS-14; Gelman and Meng 1998, (16)-(17)) along a model
+# parameter s, z(s) (the evidence with s held) read as an unnormalised
+# density of s: G(a), its integral from the smallest value of s to a, by the
+# trapezoidal rule on exp(log z) at the path's values (in increasing order),
+# and F(a) = G(a)/G(largest), the posterior cdf of s under a uniform prior on
+# the interval of its values
+path_cdf <- function(curve)
+{
+  o = order(curve$Value)
+  value = curve$Value[o]
+  log_z = curve$LogRatio[o]
+  z = exp(log_z - max(log_z))
+  G = c(0, cumsum(diff(value)*(z[-1] + z[-base::length(z)])/2))
+  data.frame(Value = value, Probability = G/G[base::length(G)])
+}
+
+# (path-sampling.md PS-15) a sequence = parameter(s, values, factors = [...])
+# whose list leaves out a factor that reads s gives the wrong targets (that
+# factor keeps its first value along the sequence). compile() warns for
+# factors written from model statements, whose reads it knows; this checks
+# every factor, at one draw from the prior (at the first value of s): each
+# factor not listed is evaluated at the first and last values of s, and a
+# warning names any whose value changes. Quietly skipped when the prior cannot
+# be drawn from or the factors cannot be evaluated one by one.
+check_sequence_factors <- function(recipe, sequences, model_parameter_list, seed, who)
+{
+  if (is.null(sequences) || (base::length(sequences$sequences) != 1) ||
+      !identical(as.character(sequences$sequences[[1]]$builtin), "parameter"))
+    return(invisible(NULL))
+  listed = sequences$sequences[[1]]$arguments$factors
+  if (is.null(listed) || !is.list(recipe$factor))
+    return(invisible(NULL))
+  variable = as.character(sequences$sequences[[1]]$arguments[[1]])
+  values = as.numeric(sequences$sequences[[1]]$arguments[[2]])
+  values = values[is.finite(values)]
+  if (base::length(values) < 2)
+    return(invisible(NULL))
+  others = setdiff(seq_along(recipe$factor), as.numeric(listed))
+  if (base::length(others) == 0)
+    return(invisible(NULL))
+  if (is.null(seed))
+    seed = 1
+  # (R's random state as it was: the check must not change a seeded run)
+  has_seed = exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (has_seed)
+    saved = get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  on.exit(if (has_seed) assign(".Random.seed", saved, envir = globalenv()) else
+            if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()), add = TRUE)
+  point = tryCatch(rate_prior_draws(path_sampling_prior_recipe(recipe), 1, seed, model_parameter_list,
+                                    fixed_parameter_list = stats::setNames(list(values[1]), variable))[[1]],
+                   error = function(e) NULL)
+  if (is.null(point))
+    return(invisible(NULL))
+  changed = character(0)
+  for (k in others)
+  {
+    at = function(v) {
+      point[[variable]] = v
+      tryCatch(as.numeric(suppressMessages(do_evaluate_log(recipe, model_parameter_list, list(), point, matrix(k), "", seed))),
+               error = function(e) NA_real_)
+    }
+    one = at(values[1])
+    two = at(values[base::length(values)])
+    if (is.finite(one) && is.finite(two) && !isTRUE(all.equal(one, two)))
+      changed = c(changed, if (!is.null(recipe$factor_names)) recipe$factor_names[k] else as.character(k))
+  }
+  if (base::length(changed) > 0)
+    warning(who, ": factor ", paste(changed, collapse = ", "), " changes with ", variable, " but is not in sequence = parameter(",
+            variable, ", ..., factors = [...]), so its change is left out of the weights and the targets are not the model at each value ",
+            "of ", variable, ". Add it to factors, or leave factors out.", call. = FALSE)
   invisible(NULL)
 }

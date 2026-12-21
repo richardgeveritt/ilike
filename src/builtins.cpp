@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "builtin_registry.h"
+#include "grid_kernels.h" // (path-sampling.md PS-12)
 
 #include "gaussian_distribution_factor.h"
 #include "loggaussian_distribution_factor.h"
@@ -1065,6 +1066,32 @@ static std::vector<Builtin> make_registry()
     b.roles = random_walk_roles;
     b.symmetric_proposal = [](const BuiltinArguments &a) -> SymmetricProposalKernel* {
       return new GaussianRandomWalkProposalKernel(a.variable("variable"), a.matrix("cov"), a.real("scale")); };
+    table.push_back(b);
+  }
+  // (path-sampling.md PS-12) a variable on a grid of values: its prior with
+  // log weights (simulated tempering's pseudo-prior), and a walk between
+  // neighbouring values
+  {
+    Builtin b;
+    b.name = "grid";
+    b.description = "a distribution on the values of a grid, with log weights (unnormalised)";
+    b.arguments = {the_variable(), required("values", T::Vector, "the values"),
+                   required("log_weights", T::Vector, "their log weights")};
+    b.roles = distribution_roles;
+    b.prior = [](const BuiltinArguments &a) -> DistributionFactor* {
+      return new GridDistributionFactor(a.variable("variable"), a.vector("values"), a.vector("log_weights")); };
+    b.independent_proposal = [](const BuiltinArguments &a) -> IndependentProposalKernel* {
+      return new GridIndependentProposalKernel(a.variable("variable"), a.vector("values"), a.vector("log_weights")); };
+    table.push_back(b);
+  }
+  {
+    Builtin b;
+    b.name = "grid_rw";
+    b.description = "a random walk to a neighbouring value of a grid (staying put at its ends; symmetric)";
+    b.arguments = {the_variable(), required("values", T::Vector, "the values")};
+    b.roles = {R::MProposal};
+    b.symmetric_proposal = [](const BuiltinArguments &a) -> SymmetricProposalKernel* {
+      return new GridRandomWalkProposalKernel(a.variable("variable"), a.vector("values")); };
     table.push_back(b);
   }
   {

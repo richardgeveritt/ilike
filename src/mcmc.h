@@ -344,6 +344,22 @@ public:
   // whether the run reaches a coupled step (stops with the reason); nothing
   // by default, sweeps ask their parts
   virtual void check_coupled_start(const Particle &x) const {}
+  // (unbiased-mcmc.md UM-38; Deligiannidis, Jacob, Khribch and Wang 2024,
+  // Alg. 4) the pair can meet at tau = 1: X_0 and Y_0 are independent draws
+  // from the move's independent proposal q, and X's step alone (lag 1) takes
+  // Y_0 as its proposal (a draw from q, independent of X_0), so X_1 = Y_0 when
+  // it is accepted. tau_one_starts draws X_0 and Y_0 (into x and y; drawn_y:
+  // Y_0's proposed values) and returns false for a move that cannot;
+  // tau_one_first_step is X's first step from drawn_y (or from y, Y_0, itself).
+  void set_tau_one(bool tau_one_in) { this->tau_one = tau_one_in; }
+  bool get_tau_one() const { return this->tau_one; }
+  virtual bool tau_one_starts(RandomNumberGenerator &rng, Particle &x, Particle &y, Particle &scratch_x, Particle &scratch_y,
+                              Parameters &drawn_y) const { return false; }
+  virtual void tau_one_first_step(RandomNumberGenerator &rng, Particle &x, const Particle &y, const Parameters &drawn_y,
+                                  Particle &scratch_x) const
+  {
+    Rcpp::stop("unbiased MCMC: this move cannot take its first proposal from the other chain.");
+  }
   // one coupled step of the chains x and y: each moves by this move's kernel,
   // jointly (coupled proposals, common uniforms); scratch_x and scratch_y are
   // the chains' scratch particles, as in move_in_place
@@ -390,6 +406,8 @@ protected:
   virtual void apply_gradient_index() {}
   // (unbiased MCMC, UM-2) how its proposals are coupled in a pair of chains
   Coupling coupling;
+  // (UM-38) X_0, Y_0 from the move's proposal, and X's first proposal Y_0
+  bool tau_one = false;
   // (UM-8.4) the coupled step of the Metropolis-type moves: coupled proposals
   // (each chain's built in its scratch), then X's decision and Y's, with
   // common uniforms; decide(stream, uniforms, current, proposed) gives a

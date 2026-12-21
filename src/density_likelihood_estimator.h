@@ -100,6 +100,10 @@ public:
   // simulator that runs a sampler (it draws from the estimator's original
   // generator), whose runs stay sequential.
   bool supports_parallel_copies() const;
+  // (C2020) reweighting at a new target draws nothing from the estimator (a
+  // forecast's rows entering are drawn from each output's own seeds); not
+  // with debias = block_poisson, whose first evaluation draws the blocks' seeds
+  bool reweights_in_parallel() const { return !this->block_poisson; }
 
   LikelihoodEstimatorOutput* initialise();
   LikelihoodEstimatorOutput* initialise(const Parameters &parameters);

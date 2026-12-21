@@ -708,6 +708,15 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
       if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
         annealed->hold_at(held_power);
   }
+  else if (model.contains("ilike_held_annealing"))
+  {
+    // (path-sampling.md PS-12) the power held in each chain's particle (a move
+    // may change it: simulated tempering); the SMC wrapper of plain MCMC must
+    // then not weight from summaries, which read the power from its sequence
+    for (LikelihoodEstimator* estimator : likelihood_estimators)
+      if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
+        annealed->hold_in_particles();
+  }
 
   MCMC *the_mcmc =
       make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
@@ -746,6 +755,11 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   apply_output_options(model, alg, results_name_in);
   alg->set_chains_only(true); // (MCMC: chains, not particles to tune from; C224)
   alg->set_field_starts(read_field_starts(model)); // (L1)
+  // (path-sampling.md PS-12) a power held in each chain's particle: rich
+  // generations (the flat form restores factors from summaries, which read
+  // the power from the sequence's values)
+  if (model.contains("ilike_held_annealing") && !model.contains("ilike_held_constant_power"))
+    alg->set_force_rich_generations(true);
   // (AS13) estimated once, before the first move (SMCMCMCMove::estimate_subspaces)
   if (!subspaces.empty()) {
     if (without_priors_index == NULL)
@@ -896,6 +910,9 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   alg->set_chains_only(true);
   alg->set_field_starts(read_field_starts(model));
   alg->set_coupled_pairs(length, lag, unmoved_variables, cap);
+  // (UM-38) tau = 1 possible
+  if (model.contains("ilike_tau_one") && model["ilike_tau_one"].as_bool())
+    the_mcmc->set_tau_one(true);
 
   reset_nan_weight_count();
   SMCOutput *output = alg->run();
@@ -1013,6 +1030,11 @@ void do_mcmc_with_fixed_params(
   apply_output_options(model, alg, results_name_in);
   alg->set_chains_only(true); // (MCMC: chains, not particles to tune from; C224)
   alg->set_field_starts(read_field_starts(model)); // (L1)
+  // (path-sampling.md PS-12) a power held in each chain's particle: rich
+  // generations (the flat form restores factors from summaries, which read
+  // the power from the sequence's values)
+  if (model.contains("ilike_held_annealing") && !model.contains("ilike_held_constant_power"))
+    alg->set_force_rich_generations(true);
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);

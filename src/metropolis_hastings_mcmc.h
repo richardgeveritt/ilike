@@ -80,6 +80,11 @@ public:
   // then each chain decides with the shared accept step and common uniforms
   bool can_couple(std::string &why) const;
   bool can_meet() const;
+  // (UM-38) tau = 1 possible, for an independent proposal
+  bool tau_one_starts(RandomNumberGenerator &rng, Particle &x, Particle &y, Particle &scratch_x, Particle &scratch_y,
+                      Parameters &drawn_y) const;
+  void tau_one_first_step(RandomNumberGenerator &rng, Particle &x, const Particle &y, const Parameters &drawn_y,
+                          Particle &scratch_x) const;
   void coupled_move_in_place(RandomNumberGenerator &rng,
                              Particle &x,
                              Particle &y,

@@ -637,6 +637,15 @@ protected:
   // (dev/efficiency.md W0) why flat_move_conditions is false, for messages ("" if it is true)
   std::string flat_move_obstacle() const;
   bool can_simulate_flat() const;
+  // (C2020) the first generation kept whole (rich), simulated and its
+  // SMC-fixed parts evaluated in chunks of grain_size, each with its own
+  // stream, in parallel when parallel = TRUE (the factors shared, or a copy
+  // per group of chunks, as rich_chunk_mode says), when nothing between the
+  // simulation and the SMC-fixed parts needs the whole generation
+  bool can_simulate_rich_in_chunks() const;
+  void simulate_rich_in_chunks(SMCOutput* current_state);
+  // set when the first generation's SMC-fixed parts were evaluated with it
+  bool smcfixed_done_in_chunks = false;
   const Index* get_weighting_index() const { return this->index.get(); }
 
   // The per-particle (rich) move path in chunks (dev/plan.md 2.6b, G5): 0

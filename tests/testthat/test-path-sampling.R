@@ -415,3 +415,64 @@ test_that("an integrated variable's prior may read s in closed form; estimated f
   expect_error(ilike::bridge_sampling(r, algorithm = "g", bridge = "path", grid = c(5, 3, 1)), "must be exact")
   expect_error(ilike::path_sampling(r, algorithm = "g", method = "mcmc", grid = c(5, 3, 1)), "must be exact")
 })
+
+# (path-sampling.md PS-12) simulated tempering: one chain over (theta, the
+# point of the path), the section's moves on theta and a random walk between
+# neighbouring points, a pseudo-prior from a pilot's bridges, and the
+# Rao-Blackwellised estimate (bridges from the same draws as a second)
+test_that("path_sampling with method = \"tempering\" runs one chain over the path, along an annealing path and a parameter", {
+  e = ilike::path_sampling(ps_recipe(), algorithm = "grid", method = "tempering", grid = (0:6/6)^3, pilot = 0.05, seed = 1)
+  expect_true(is.finite(e$Estimate) && is.finite(e$StandardError))
+  visits = attr(e, "visits")
+  expect_identical(visits$Value, (0:6/6)^3)
+  expect_true(all(visits$Visits > 0))
+  expect_identical(attr(e, "curve")$LogRatio[1], 0)
+  e = ilike::path_sampling(ps_parameter_recipe(), algorithm = "g", method = "tempering", grid = c(5, 3, 2, 1), pilot = 0.05, seed = 1)
+  expect_true(is.finite(e$Estimate))
+  expect_error(ilike::path_sampling(ps_recipe(), algorithm = "grid", method = "tempering", grid = c(0.1, 1)), "from 0 to 1")
+})
+
+test_that("simulated tempering gives the exact log evidence, along an annealing path and a parameter", {
+  skip_on_cran()
+  e = ilike::path_sampling(ps_recipe(), algorithm = "grid", method = "tempering", seed = 2)
+  expect_lt(abs(e$Estimate - ps_exact_u), max(4*e$StandardError, 0.1))
+  e = ilike::path_sampling(ps_parameter_recipe(), algorithm = "g", method = "tempering", seed = 2)
+  expect_lt(abs(e$Estimate - (ps_log_z_s(1) - ps_log_z_s(5))), max(4*e$StandardError, 0.1))
+})
+
+# (path-sampling.md PS-13 to PS-16) bridges on the tempering chain; the cdf of a
+# parameter path (Gelman and Meng (16)-(17)); the run-time check of a
+# parameter sequence's factors; the pseudo-prior refined in rounds
+test_that("bridges on the tempering chain, the cdf along a parameter, rounds, and the factors check", {
+  e = ilike::bridge_sampling(ps_parameter_recipe(), algorithm = "g", bridge = "path", sampler = "tempering", grid = c(5, 3, 2, 1),
+                             pilot = 0.05, seed = 1)
+  expect_identical(attr(e, "sampler"), "tempering")
+  expect_true(is.finite(e$Estimate) && is.finite(attr(e, "rao_blackwellised")$Estimate))
+  cdf = attr(e, "cdf")
+  expect_identical(cdf$Value, c(1, 2, 3, 5))
+  expect_identical(cdf$Probability[c(1, 4)], c(0, 1))
+  expect_false(is.unsorted(cdf$Probability))
+  p = ilike::path_sampling(ps_parameter_recipe(), algorithm = "g", method = "tempering", grid = c(5, 3, 2, 1), pilot = 0.05,
+                           rounds = 2, seed = 1)
+  expect_identical(attr(p, "rounds"), 2)
+  expect_error(ilike::path_sampling(ps_parameter_recipe(), algorithm = "g", method = "tempering", rounds = 0), "rounds")
+  # a factor written in C++ that reads s but is left out of factors: compile cannot see it, SMC_with_MCMC warns
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "ps_check"), recursive = TRUE), add = TRUE)
+  writeLines(c("data { y = [1.3, 0.2, 0.9] }", "model {", "  mu ~ norm(0, 3)", "  for (i in 1:3) y[i] ~ norm(mu, s)", "  factor zf = cpp::zlik", "}",
+               "cpp {", "double zlik(const Parameters &p, const Data &d) { return dnorm(0.4, p[\"mu\"][0], p[\"s\"][0]); }", "}",
+               "algorithm smc {", "  move m = metropolis(norm_rw(mu, 0.8))", "  sequence = parameter(s, (20:4)/4, factors = [y])", "  particles = 50", "}"), f)
+  r = suppressMessages(ilike::compile(f))
+  unlink("ps_check", recursive = TRUE)
+  expect_warning(suppressMessages(ilike::SMC_with_MCMC(r, results_name = "ps_check", seed = 1)), "factor zf changes with s")
+})
+
+test_that("the cdf along a parameter matches the exact posterior cdf under a flat prior", {
+  skip_on_cran()
+  e = ilike::bridge_sampling(ps_parameter_recipe(), algorithm = "g", bridge = "path", seed = 3)
+  cdf = attr(e, "cdf")
+  fine = seq(1, 5, length.out = 4001)
+  density = exp(vapply(fine, ps_log_z_s, numeric(1)) - ps_log_z_s(1))
+  exact = cumsum(density)/sum(density)
+  expect_lt(max(abs(cdf$Probability - stats::approx(fine, exact, cdf$Value)$y)), 0.02)
+})

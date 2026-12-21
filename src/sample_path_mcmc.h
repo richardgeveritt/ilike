@@ -122,6 +122,15 @@ public:
   void coupled_move_in_place(RandomNumberGenerator &rng, Particle &x, Particle &y,
                              Particle &scratch_x, Particle &scratch_y) const;
 
+  // (UM-38; Deligiannidis, Jacob, Khribch and Wang 2024, Alg. 4) the
+  // proposal is a run of the factor with a path drawn from it: each chain's
+  // start is its own first run, with its path drawn from that run, and X's
+  // first step proposes Y_0's run and path
+  bool tau_one_starts(RandomNumberGenerator &rng, Particle &x, Particle &y, Particle &scratch_x, Particle &scratch_y,
+                      Parameters &drawn_y) const;
+  void tau_one_first_step(RandomNumberGenerator &rng, Particle &x, const Particle &y, const Parameters &drawn_y,
+                          Particle &scratch_x) const;
+
 private:
   // one step: a new run of the factor proposed and accepted when log_u <=
   // log Z* - log Z; on acceptance x drawn from it with path_rng

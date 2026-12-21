@@ -107,6 +107,7 @@
 #' @param workers (optional) With budget: the number of workers, each running pairs until its budget is spent.
 #' @param budget (optional) With workers: each worker's budget, a total cost (steps of one chain's kernel, a coupled step counting as two). A pair that would end past it is stopped and left out, except a worker's first pair, which is always kept. Not with pairs or cap.
 #' @param cap (optional) A cap T on each pair's meeting time (at least length, and more than lag): a pair whose chains have not met by time T stops there, without a meeting time. No cap by default. A run with pairs stopped at the cap gives no unbiased estimate: load_unbiased_mcmc_output and unbiased_estimate refuse it unless asked for the truncated, biased estimate (capped = "truncate").
+#' @param tau_one (optional) If TRUE (default FALSE), for a single independent_mh or pimh move with lag 1: both chains start at independent draws from the move's proposal (for pimh, a run of the filter and a path drawn from it), and X's first step proposes Y_0, so that the chains can meet at the first step (Deligiannidis, Jacob, Khribch and Wang 2024, Algorithm 4); with a good proposal most pairs then cost one step of each chain. The variables the move draws are drawn from its proposal at the start whatever initial_values says; initial_values give the others, which should be the same in every chain.
 #' @param initial_values (optional) A list of initial values: one (every chain starts there), or one per chain (two per pair: X then Y of each pair). With a section's sequence = parameter(s, ...), s is held at the value each chain starts with (both chains of a pair the same), which initial_values must give. If not given, each chain starts at an independent draw from the recipe's is_proposal, or from the prior if it has none. The estimate is unbiased only if the X and Y chains start from the same distribution, so with one value per chain the X chains' values and the Y chains' must be the same values, in any order across pairs (otherwise the run is refused): to start from draws x_1, ..., x_n of your own, start the X chain of pair p at x_p and its Y chain at another pair's draw, e.g. x_(p + 1) (x_1 for the last pair).
 #' @param parallel (optional) If TRUE, chunks of grain_size pairs run in parallel threads; the results are those of the sequential run with the same seed and grain_size.
 #' @param grain_size (optional) The number of pairs run together, each chunk with its own random-number stream (default 1).
@@ -148,7 +149,8 @@ unbiased_MCMC = function(recipe,
                          keep_temporary_recipe_code = FALSE,
                          seed = NULL,
                          progress = getOption("ilike.progress", interactive()),
-                         algorithm = NULL)
+                         algorithm = NULL,
+                         tau_one = FALSE)
 {
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
@@ -267,6 +269,15 @@ unbiased_MCMC = function(recipe,
     recipe$ilike_held_annealing = annealing
   }
 
+  # (unbiased-mcmc.md UM-38; Deligiannidis, Jacob, Khribch and Wang 2024, Alg.
+  # 4) tau = 1 possible: both chains start from the move's independent
+  # proposal, and X's first proposal is Y_0
+  if (!(is.logical(tau_one) && (base::length(tau_one) == 1) && !is.na(tau_one)))
+    stop("unbiased_MCMC: tau_one is TRUE or FALSE.", call. = FALSE)
+  # (the variables the move draws are drawn from its proposal at the start;
+  # initial_values give the others, which should be the same in every chain)
+  if (tau_one)
+    recipe$ilike_tau_one = TRUE
   if (!is.null(get_method(recipe, "mcmc_termination")))
     stop("unbiased_MCMC: the algorithm has a termination, which unbiased MCMC does not use (each pair runs until its chains meet, ",
          "and to time length): remove it, or give the estimator's settings with estimator = unbiased(burn_in = ..., length = ..., lag = ...).",

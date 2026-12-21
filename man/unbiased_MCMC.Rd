@@ -29,7 +29,8 @@ unbiased_MCMC(
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  tau_one = FALSE
 )
 }
 \arguments{
@@ -82,6 +83,8 @@ unbiased_MCMC(
 \item{progress}{(optional) If TRUE, show a progress bar while the algorithm runs.}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run.}
+
+\item{tau_one}{(optional) If TRUE (default FALSE), for a single independent_mh or pimh move with lag 1: both chains start at independent draws from the move's proposal (for pimh, a run of the filter and a path drawn from it), and X's first step proposes Y_0, so that the chains can meet at the first step (Deligiannidis, Jacob, Khribch and Wang 2024, Algorithm 4); with a good proposal most pairs then cost one step of each chain. The variables the move draws are drawn from its proposal at the start whatever initial_values says; initial_values give the others, which should be the same in every chain.}
 }
 \value{
 (invisibly) A data frame with one row per pair: Pair, MeetingTime (tau; NA for a pair stopped at the cap), Met (FALSE for such a pair) and Cost (the number of steps of one chain's kernel, counting a coupled step as two), with attributes burn_in, length, lag and cap. With a budget, also Worker, Round (the pair's place in its worker's sequence) and Kept (whether it counts), with attributes budget and workers; a pair stopped because it would have ended past its worker's budget has MeetingTime NA and Kept FALSE.

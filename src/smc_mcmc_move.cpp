@@ -1781,6 +1781,128 @@ void SMCMCMCMove::repoint_after_drawing_from_group(Particles* next_particles)
       Rcpp::stop("SMCMCMCMove: the factors could not be repointed after the moves.");
 }
 
+// (C2020) as can_simulate_flat, for a generation kept whole: the factors
+// allow chunks (rich_chunk_mode), and nothing between the simulation and the
+// SMC-fixed parts needs the whole generation (subspaces, transformations, the
+// screens' surrogates, latent fields started from the generation, given or
+// copied points, a reference, SAEM's or the score step's update, coupled
+// pairs, draws by position or with a stream per point)
+bool SMCMCMCMove::can_simulate_rich_in_chunks() const
+{
+  return !this->proposed_particles_inputted && (this->particle_simulator != NULL) && (this->initial_points == 0) &&
+    (this->number_of_particles > 0) && this->field_starts.empty() && this->prior_points_subspaces.empty() &&
+    this->transformations.empty() && !this->held_update && !this->coupled_pairs && this->reference.empty() &&
+    ((this->mcmc == NULL) || (this->mcmc->get_surrogate_index() == NULL)) && !this->has_per_point_streams() &&
+    !this->particle_simulator->draws_by_position() && (this->rich_chunk_mode() > 0);
+}
+
+// (C2020) the first generation, kept whole: what SequentialSMCWorker::
+// specific_simulate, SMCWorker::simulate's seed bookkeeping and smcfixed_weight
+// do, grain_size particles at a time, each chunk with its own stream (as
+// simulate_generation_in_chunks does for a flat generation): in mode 2 each
+// group of chunks has its own copy of the factors, each particle's draws
+// from a seed counter set from its chunk's stream (kept for its SMC-fixed
+// part), and the outputs kept are repointed to the main factors
+void SMCMCMCMove::simulate_rich_in_chunks(SMCOutput* current_state)
+{
+  Particles* generation = current_state->add_particles();
+  this->run_started_from_given = false;
+  this->run_started_from_first_target = false;
+  SMCWorker* worker = this->the_worker.get();
+  const size_t N = this->number_of_particles;
+  const size_t B = ((this->chunk_size == 0) || (this->chunk_size > N)) ? N : this->chunk_size;
+  const size_t K = (N + B - 1)/B;
+  const bool copies = (this->rich_chunk_mode() == 2);
+  const bool in_parallel = this->parallel;
+  const Index* index = this->index.get();
+
+  RandomNumberGenerator first_stream(*worker->get_rng());
+  first_stream.seed(worker->get_seed());
+  std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+  // the seed bookkeeping and resampling variables of SMCWorker::simulate
+  worker->set_seed(worker->get_seed() + N);
+  this->rng->seed(worker->get_seed());
+  generation->simulate_resampling_variables(*this->rng);
+  worker->set_seed(worker->get_seed() + N);
+
+  std::vector<std::unique_ptr<MoveOutput>> made(N);
+  run_chunk_groups(0, K, in_parallel, this->number_of_threads,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     std::unique_ptr<Factors> own_factors;
+                     RandomNumberGenerator group_rng;
+                     size_t group_seed = 0;
+                     const Factors* factors_for_group = this->factors.get();
+                     std::unique_ptr<FactorsDrawingFromGroup> drawing;
+                     if (copies && in_parallel)
+                     {
+                       own_factors.reset(this->factors->duplicate());
+                       own_factors->redirect_random_numbers(&group_rng, &group_seed);
+                       factors_for_group = own_factors.get();
+                     }
+                     else if (copies)
+                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed,
+                                                                 this->factor_rng_pointer(), this->factor_seed_pointer()));
+                     Factors* drawing_factors = own_factors ? own_factors.get() : this->factors.get();
+                     std::vector<size_t> point_seeds(B, 0);
+                     for (size_t k = first_chunk; k < end_chunk; ++k)
+                     {
+                       const size_t first = k*B;
+                       const size_t n = std::min(B, N - first);
+                       RandomNumberGenerator local_rng(streams[k]);
+                       std::vector<Particle> particles(n);
+                       for (size_t j = 0; j < n; ++j)
+                       {
+                         if (copies)
+                         {
+                           group_seed = size_t(local_rng());
+                           group_rng.seed(group_seed);
+                         }
+                         particles[j] = this->particle_simulator->simulate(local_rng, factors_for_group,
+                                                                           &this->proposals_to_transform_for,
+                                                                           &this->proposals_to_find_gradient_for,
+                                                                           this->sequencer.schedule_parameters);
+                         if (this->proposal_is_evaluated == true)
+                           particles[j].previous_target_evaluated = this->particle_simulator->evaluate(particles[j]);
+                         // (B2) a variable a factor owns that the draw did not
+                         // give (a latent path), from the chunk's stream
+                         if (factors_for_group->has_missing(particles[j].parameters))
+                         {
+                           drawing_factors->draw_missing(local_rng, particles[j].parameters);
+                           LatentCandidates::remake_stores(particles[j]);
+                         }
+                         if (copies)
+                           point_seeds[j] = group_seed;
+                       }
+                       for (size_t j = 0; j < n; ++j)
+                       {
+                         if (copies)
+                         {
+                           group_seed = point_seeds[j];
+                           group_rng.seed(group_seed);
+                         }
+                         particles[j].evaluate_smcfixed_part_of_likelihoods(index);
+                         // what is kept outlives the group's copy
+                         if (own_factors && (particles[j].factor_variables != NULL) &&
+                             !particles[j].factor_variables->repoint_to(this->factors.get()))
+                           Rcpp::stop("SMCMCMCMove::simulate_rich_in_chunks: the factors could not be repointed.");
+                         made[first + j].reset(new SinglePointMoveOutput(std::move(particles[j])));
+                       }
+                     }
+                   });
+  if (copies && !in_parallel)
+  {
+    for (auto &m : made)
+      if ((m != NULL) && !m->repoint_to(this->factors.get()))
+        Rcpp::stop("SMCMCMCMove::simulate_rich_in_chunks: the factors could not be repointed.");
+  }
+  for (auto &m : made)
+    generation->push_back(m.release());
+  this->complete_first_generation(*generation);
+  generation->initialise_weights(); // (as SMC::simulate_proposal ends)
+  this->smcfixed_done_in_chunks = true;
+}
+
 bool SMCMCMCMove::can_simulate_flat() const
 {
   // the first generation can be simulated flat when the moves can start
@@ -2926,6 +3048,10 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     {
       this->simulate_generation_in_chunks(current_state, NULL, true, this->index.get(), true);
     }
+    else if (this->can_simulate_rich_in_chunks())
+    {
+      this->simulate_rich_in_chunks(current_state); // (C2020)
+    }
     else
     {
       // ((ML1c) not for saem's or pgd's first draw from the prior, whole
@@ -3058,6 +3184,12 @@ void SMCMCMCMove::evaluate_smcfixed_part_smc(SMCOutput* current_state)
   // a flat generation's smcfixed parts were evaluated when it was simulated
   if (current_state->back().is_flat())
     return;
+  // (C2020) so were those of a first generation simulated in chunks
+  if (this->smcfixed_done_in_chunks)
+  {
+    this->smcfixed_done_in_chunks = false;
+    return;
+  }
   this->the_worker->smcfixed_weight(this->index.get(),
                                     current_state->back());
 }

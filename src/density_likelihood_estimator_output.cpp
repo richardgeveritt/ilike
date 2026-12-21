@@ -1,3 +1,4 @@
+#include <mutex>
 #include "density_likelihood_estimator_output.h"
 #include "gaussian_density_estimator.h"
 #include "density_likelihood_estimator.h"
@@ -288,6 +289,13 @@ void DensityLikelihoodEstimatorOutput::restore_row_seed(uint64_t seed, const arm
   this->keep_drawn_simulations();
 }
 
+// (C2020) for the estimator's layout values (keep_drawn_simulations)
+static std::mutex &layout_mutex()
+{
+  static std::mutex mutex;
+  return mutex;
+}
+
 void DensityLikelihoodEstimatorOutput::keep_drawn_simulations()
 {
   if (!(this->estimator->store_output || this->estimator->density_estimator->has_generator_jacobian()))
@@ -295,6 +303,9 @@ void DensityLikelihoodEstimatorOutput::keep_drawn_simulations()
   const ScoringRuleDensityEstimatorOutput* rule = dynamic_cast<const ScoringRuleDensityEstimatorOutput*>(this->density_estimator_output.get());
   this->stored_simulations = rule->get_simulations();
   this->stored_noise = rule->get_noise();
+  // (C2020) outputs reweighted by several threads at once share the
+  // estimator: its layout values are written by one thread at a time
+  std::lock_guard<std::mutex> lock(layout_mutex());
   if (this->estimator->simulation_variable_sizes.empty())
     this->estimator->simulation_variable_sizes.push_back(this->stored_simulations.n_cols);
   this->estimator->simulation_rows = this->stored_simulations.n_rows;

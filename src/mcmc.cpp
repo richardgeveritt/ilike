@@ -96,6 +96,7 @@ void MCMC::make_copy(const MCMC &another)
     this->index_with_cut.reset();
   this->check_factor_index = another.check_factor_index;
   this->move_label = another.move_label;
+  this->tau_one = another.tau_one; // (UM-38)
   this->acceptance = another.acceptance;
   this->factory = another.factory;
   this->screens = another.screens;
@@ -755,13 +756,28 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   // (UM-8.6) refusals that need the chain's state, before any move
   move->check_coupled_start(x);
   Particle scratch_x, scratch_y;
+  // (UM-38) tau = 1 possible: X_0 and Y_0 drawn from the move's proposal, and
+  // X's first step (lag 1) proposes Y_0
+  Parameters drawn_y;
+  const bool tau_one = this->tau_one;
+  if (tau_one)
+  {
+    if (lag != 1)
+      Rcpp::stop("unbiased MCMC: with the first proposal from the other chain (tau = 1 possible), the lag is 1.");
+    if (!move->tau_one_starts(rng, x, y, scratch_x, scratch_y, drawn_y))
+      Rcpp::stop("unbiased MCMC: the first proposal from the other chain (tau = 1 possible) needs one move, independent_mh "
+                 "(a metropolis_hastings move with an independent proposal) or pimh, whose proposal the chains start from.");
+  }
   x_chain->record(x);
   y_chain->record(y);
   size_t t = 0;
   // X alone for lag steps
   while (t < lag)
   {
-    move->move_in_place(rng, x, scratch_x);
+    if (tau_one && (t == 0))
+      move->tau_one_first_step(rng, x, y, drawn_y, scratch_x);
+    else
+      move->move_in_place(rng, x, scratch_x);
     t = t + 1;
     x.tell_factors_to_forget_they_were_already_written_to_file();
     x_chain->record(x);

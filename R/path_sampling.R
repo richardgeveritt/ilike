@@ -54,6 +54,25 @@
 #' and lag long enough for the chains to meet (a few times the meeting time)
 #' keeps each pair's H from having heavy tails.
 #'
+#' method = "tempering": simulated tempering, one MCMC chain over theta and
+#' the point of the path (the powers of grid, default (0, 1/20, ..., 1)^5, or
+#' the values of a model parameter s, default the sequence's). The chain is the
+#' section's moves on theta, at the current point, and a random walk between
+#' neighbouring points, with a pseudo-prior c on the points (log z at each,
+#' from bridges on a pilot of a share pilot of the section's iterations) so
+#' that the chain visits them evenly. The estimate of log z at each point over
+#' log z at the first is Rao-Blackwellised: c_k - c_1 + log mean p(k | theta) -
+#' log mean p(1 | theta) over the stored states, p(k | theta) proportional to
+#' q_k(theta) exp(-c_k); its standard error from batch means. The attributes
+#' curve, visits (each point's visits), pseudo_prior and bridges_estimate
+#' (bridges between neighbouring points from the draws at each, when each
+#' point is visited 20 times or more) go with it. One run replaces the K runs
+#' of method = "mcmc", but the chain must cross the whole path: check visits.
+#' With rounds = R (an argument in ...), R - 1 short runs (pilot of the
+#' section's iterations each) first refine the pseudo-prior, each one's
+#' Rao-Blackwellised curve becoming the next one's c; every run has c fixed,
+#' so each is a plain MCMC chain.
+#'
 #' With powers = "uniform", q is uniform on [0, 1]. With powers = "tuned", a
 #' pilot runs pilot_pairs pairs at each power of grid, and q is proportional to
 #' the square root of the mean square of the pairs' estimates at each power
@@ -64,7 +83,7 @@
 #' initial_values gives one starting value for every chain.
 #'
 #' @param recipe A compiled ilike recipe, or an ilike file, or a vector of ilike files.
-#' @param method (optional) "unbiased" (the default), "mcmc" or "smc".
+#' @param method (optional) "unbiased" (the default), "mcmc", "smc" or "tempering".
 #' @param pairs With method = "unbiased": the number of pairs (each with its own power).
 #' @param powers (optional) "uniform" (the default) or "tuned".
 #' @param grid (optional) With method = "unbiased" and powers = "tuned": the powers of the pilot (default 0, 0.1, ..., 1); with method = "mcmc": the powers of the chains (default (0, 1/20, ..., 1)^5).
@@ -73,16 +92,17 @@
 #' @param initial_values (optional) One starting value for every chain (a list of one named list); without it, independent draws from the prior.
 #' @param level (optional) The confidence level of the interval (default 0.95).
 #' @param seed (optional) The seed.
+#' @param pilot (optional) With method = "tempering": the share of the section's iterations for the pilot that sets the pseudo-prior (default 0.2).
 #' @param algorithm (optional) The name of the algorithm section.
 #' @param ... Other arguments of unbiased_MCMC, MCMC or SMC_with_MCMC (by method: burn_in, length, lag, parallel, model_parameter_list, ...); not results_name or initial_values.
 #' @return A data frame with one row: Estimate (of log Z), StandardError, Lower, Upper and Pairs (NA where the method gives none), with the attribute method; with method = "unbiased", the attribute per_pair (a data frame with each pair's Power, its estimate H of the expected log likelihood there, and its Density q(Power)), and with powers = "tuned" the attribute pilot; with method = "mcmc", per_power; along a parameter, per_value and curve.
 #' @export
 path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "uniform", grid = NULL, pilot_pairs = 20,
-                          discard = 0.1, initial_values = NULL, level = 0.95, seed = 1, algorithm = NULL, ...)
+                          discard = 0.1, initial_values = NULL, level = 0.95, seed = 1, algorithm = NULL, pilot = 0.2, ...)
 {
   extra = list(...)
-  if (!(is.character(method) && (base::length(method) == 1) && (method %in% c("unbiased", "mcmc", "smc"))))
-    stop("path_sampling: method is \"unbiased\", \"mcmc\" or \"smc\".", call. = FALSE)
+  if (!(is.character(method) && (base::length(method) == 1) && (method %in% c("unbiased", "mcmc", "smc", "tempering"))))
+    stop("path_sampling: method is \"unbiased\", \"mcmc\", \"smc\" or \"tempering\".", call. = FALSE)
   # (path-sampling.md PS-6) a path along a model parameter: sequence =
   # parameter(s, [...], factors = [...])
   if (is.character(recipe))
@@ -90,6 +110,10 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
   model_parameters = if (is.null(extra$model_parameter_list)) list() else extra$model_parameter_list
   prepared = prepare_recipe(recipe, algorithm, model_parameters)
   sequences = get_smc_sequences(prepared$recipe, prepared$model_parameter_list)
+  # (PS-12) one joint chain over theta and the point of the path
+  if (method == "tempering")
+    return(path_sampling_tempering(recipe, prepared, sequences, grid, pilot, discard, initial_values, seed, algorithm,
+                                   extra[setdiff(names(extra), "rounds")], if (is.null(extra$rounds)) 1 else extra$rounds))
   if (!is.null(sequences) && (base::length(sequences$sequences) == 1) &&
       identical(as.character(sequences$sequences[[1]]$builtin), "parameter"))
   {
@@ -363,6 +387,7 @@ path_sampling_parameter <- function(recipe, prepared, sequences, method, grid, d
   result = data.frame(Estimate = sum(pieces), StandardError = NA_real_, Lower = NA_real_, Upper = NA_real_, Pairs = NA_integer_)
   attr(result, "per_value") = data.frame(Value = values, Expectation = expectation)
   attr(result, "curve") = data.frame(Value = values, LogRatio = c(0, cumsum(pieces)))
+  attr(result, "cdf") = path_cdf(attr(result, "curve")) # (PS-14)
   attr(result, "method") = method
   result
 }
@@ -506,5 +531,186 @@ path_sampling_parameter_unbiased <- function(recipe, prepared, sequences, pairs,
   attr(result, "method") = "unbiased"
   if (!is.null(pilot))
     attr(result, "pilot") = pilot
+  result
+}
+
+# (path-sampling.md PS-12) simulated tempering: one MCMC chain over (theta,
+# k), k indexing the points lambda_1 < ... < lambda_K of the path (powers of an
+# annealing path, or values of a model parameter s), with target
+# q_(lambda_k)(theta) exp(-c_k). It is the section's own moves on theta (the
+# annealed factors read the power from the particle, as unbiased MCMC holds
+# it; along a parameter the factors read s) and a random walk on k between
+# neighbouring points (grid_rw), with the pseudo-prior c a prior on the grid
+# (grid) from a pilot's bridges. The estimate is Rao-Blackwellised: with
+# p(k | theta) proportional to q_(lambda_k)(theta) exp(-c_k) at every stored
+# state, log z_k - log z_1 = c_k - c_1 + log mean p(k | theta) - log mean
+# p(1 | theta); and bridges between neighbouring points from the draws at
+# each, as a second estimate.
+path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, discard, initial_values, seed, algorithm, extra,
+                                    rounds = 1)
+{
+  if (is.null(sequences) || (base::length(sequences$sequences) != 1) ||
+      !(as.character(sequences$sequences[[1]]$builtin) %in% c("annealing", "tempering", "parameter")))
+    stop("path_sampling: the algorithm section gives the path with one sequence = annealing(power, ..., factors = [...]) ",
+         "or parameter(s, [...], factors = [...]).", call. = FALSE)
+  if ((base::length(discard) != 1) || !is.numeric(discard) || !(discard >= 0) || !(discard < 1))
+    stop("path_sampling: discard is a share of the run in [0, 1).", call. = FALSE)
+  if (is.null(algorithm))
+    algorithm = if (base::length(recipe$algorithms) == 1) names(recipe$algorithms) else
+      stop("path_sampling: name the algorithm section (algorithm = ...).", call. = FALSE)
+  annealed = (as.character(sequences$sequences[[1]]$builtin) != "parameter")
+  model_parameter_list = if (is.null(extra$model_parameter_list)) list() else extra$model_parameter_list
+  others = extra[setdiff(names(extra), "model_parameter_list")]
+  if (is.null(grid))
+    grid = if (annealed) (0:20/20)^5 else as.numeric(sequences$sequences[[1]]$arguments[[2]])
+  if (!is.numeric(grid) || (base::length(grid) < 2) || any(!is.finite(grid)) || any(diff(grid) == 0))
+    stop("path_sampling: grid is the points of the path (at least two, finite, no two neighbours equal).", call. = FALSE)
+  if (annealed && ((grid[1] != 0) || (grid[base::length(grid)] != 1) || is.unsorted(grid, strictly = TRUE)))
+    stop("path_sampling: along an annealing path, grid is increasing powers from 0 to 1.", call. = FALSE)
+  K = base::length(grid)
+  variable = as.character(sequences$sequences[[1]]$arguments[[1]])
+  # the pseudo-prior: log z at each point (over the first) from a pilot's bridges
+  short = shorten_iterations(recipe, algorithm, pilot, "path_sampling with method = \"tempering\"")
+  pilot_run = bridge_sampling_path(short, algorithm, "mcmc", grid, discard, initial_values, seed + 1000, 1e-10, 1000,
+                                   model_parameter_list, others)
+  c_k = attr(pilot_run, "curve")$LogRatio
+  # (PS-16) rounds: the pseudo-prior refined by short runs of the joint chain
+  # (each with c fixed, so each is a plain MCMC chain), c replaced by each
+  # one's Rao-Blackwellised curve; the estimate is from the last, full run
+  run_joint = function(recipe, c_k, seed)
+  {
+    # the joint chain's recipe: the point's variable (the power, under a name of
+    # its own as unbiased MCMC holds it, or s), its pseudo-prior, and its move
+    joint = recipe
+    if (annealed)
+    {
+      point = "ilike_tempering_power"
+      held = sequences
+      held$sequences[[1]]$arguments[[1]] = point
+      joint$ilike_held_annealing = held
+    }
+    else
+      point = variable
+    joint$factor[[base::length(joint$factor) + 1]] = list(prior = list(type = "grid", variables = point,
+                                                                         parameters = list(as.numeric(grid), as.numeric(-c_k))))
+    moves = joint$algorithms[[algorithm]]
+    moves$m_proposal[[base::length(moves$m_proposal) + 1]] = list(m_proposal = list(type = "grid_rw", variables = point,
+                                                                                    parameters = list(as.numeric(grid))))
+    moves$order_of_mcmc = c(moves$order_of_mcmc, 3)
+    joint$algorithms[[algorithm]] = moves
+    # the start: theta from the prior (at the first point), k = 1
+    if (is.null(initial_values))
+    {
+      fixed = if (annealed) list() else stats::setNames(list(grid[1]), variable)
+      start = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), 1, seed + 7, prepared$model_parameter_list,
+                               fixed_parameter_list = fixed)[[1]]
+    }
+    else
+    {
+      if (base::length(initial_values) != 1)
+        stop("path_sampling: initial_values is one starting value.", call. = FALSE)
+      start = initial_values[[1]]
+    }
+    start[[variable]] = NULL
+    start[[point]] = grid[1]
+    folder = tempfile("ilike_tempering_")
+    on.exit(unlink(folder, recursive = TRUE), add = TRUE)
+    suppressMessages(do.call(MCMC, c(list(joint, results_name = basename(folder), results_path = dirname(folder), number_of_chains = 1,
+                                          write_factor_output = annealed, initial_values = list(start), seed = seed,
+                                          algorithm = algorithm, model_parameter_list = model_parameter_list), others)))
+    samples = load_mcmc_output(folder)
+    iterations = sort(unique(samples$Iteration))
+    keep = iterations > floor(discard*base::length(iterations))
+    visited = samples$Value[samples$ParameterName == point][order(samples$Iteration[samples$ParameterName == point])]
+    # each stored state's log q at every point, less what does not depend on it
+    if (annealed)
+    {
+      U = path_sampling_factor_values(file.path(folder, "ilike_smc", "iteration2"), path_sampling_from(prepared$recipe))
+      if (base::length(U) != base::length(iterations))
+        stop("path_sampling: the factor values written do not match the chain's states.", call. = FALSE)
+      L = outer(U, grid)
+    }
+    else
+    {
+      factors = sequences$sequences[[1]]$arguments$factors
+      index = if (is.null(factors)) matrix(0, 0, 0) else matrix(as.numeric(factors))
+      evaluate_prepared = bridge_log_density(recipe, algorithm, model_parameter_list, seed, index)
+      points = path_points(samples[samples$ParameterName != point, , drop = FALSE])
+      path_check_exact(prepared, points[[1]], variable, grid[1], index, seed, "path_sampling")
+      L = t(vapply(points, function(p) vapply(grid, function(v) { p[[variable]] = v; evaluate_prepared(p) }, numeric(1)), numeric(K)))
+    }
+    L = L[keep, , drop = FALSE]
+    visited = visited[keep]
+    # p(k | theta) at each state
+    logits = sweep(L, 2, c_k, "-")
+    logits = logits - apply(logits, 1, max)
+    p = exp(logits)
+    p = p/rowSums(p)
+    m = colMeans(p)
+    if (any(m <= 0))
+      stop("path_sampling: a point of the path has no weight at any state; use more points, or a longer run.", call. = FALSE)
+    curve = c_k - c_k[1] + log(m) - log(m[1])
+    # its standard error at the last point, by batch means of the linearised terms
+    h = p[, K]/m[K] - p[, 1]/m[1]
+    n = base::length(h)
+    size = max(1L, floor(sqrt(n)))
+    batches = floor(n/size)
+    se = NA_real_
+    if (batches >= 2)
+    {
+      means = vapply(seq_len(batches), function(b) mean(h[(b - 1)*size + seq_len(size)]), numeric(1))
+      se = sqrt(stats::var(means)/batches)
+    }
+    # the bridges from the draws at each point (a second estimate), when every
+    # point is visited at least 20 times
+    at = match(vapply(visited, function(v) which.min(abs(grid - v)), integer(1)), seq_len(K))
+    counts = tabulate(at, nbins = K)
+    bridge_estimate = NA_real_
+    bridge_result = NULL
+    if (all(counts >= 20))
+    {
+      forward = lapply(seq_len(K), function(l) if (l < K) L[at == l, l + 1] - L[at == l, l] else NULL)
+      backward = lapply(seq_len(K), function(l) if (l > 1) L[at == l, l] - L[at == l, l - 1] else NULL)
+      effective = function(l, x)
+      {
+        nx = base::length(x)
+        sz = max(1L, floor(sqrt(nx)))
+        nb = floor(nx/sz)
+        if ((nb < 2) || !(stats::var(x) > 0))
+          return(nx)
+        mm = vapply(seq_len(nb), function(b) mean(x[(b - 1)*sz + seq_len(sz)]), numeric(1))
+        min(nx, stats::var(x)/(stats::var(mm)/nb))
+      }
+      chain = bridge_chain(grid, forward, backward, lapply(counts, function(n) rep(0, n)), effective, 1e-10, 1000)
+      bridge_estimate = sum(chain$bridges$LogRatio)
+      # (PS-13) the bridges' own result, for bridge_sampling(sampler = "tempering")
+      bridge_result = data.frame(Estimate = bridge_estimate, StandardError = sqrt(sum(chain$relative_by)),
+                                 Iterations = sum(chain$bridges$Iterations), Draws = sum(counts))
+      attr(bridge_result, "bridges") = chain$bridges
+      attr(bridge_result, "curve") = data.frame(Value = grid, LogRatio = c(0, cumsum(chain$bridges$LogRatio)),
+                                                StandardError = c(0, sqrt(cumsum(chain$relative_by))))
+    }
+    result = data.frame(Estimate = curve[K], StandardError = se, Lower = NA_real_, Upper = NA_real_, Pairs = NA_integer_)
+    attr(result, "curve") = data.frame(Value = grid, LogRatio = curve)
+    if (!annealed)
+      attr(result, "cdf") = path_cdf(attr(result, "curve")) # (PS-14)
+    attr(result, "visits") = data.frame(Value = grid, Visits = counts)
+    attr(result, "pseudo_prior") = data.frame(Value = grid, c = c_k)
+    attr(result, "bridges_estimate") = bridge_estimate
+    attr(result, "bridges_result") = bridge_result
+    attr(result, "method") = "tempering"
+    result
+  }
+  if ((base::length(rounds) != 1) || !is.numeric(rounds) || (rounds < 1) || (rounds != round(rounds)))
+    stop("path_sampling: rounds is a whole number, 1 or more.", call. = FALSE)
+  refined = 0L
+  for (r in seq_len(rounds - 1))
+  {
+    round_result = run_joint(short, c_k, seed + 2000 + r)
+    c_k = attr(round_result, "curve")$LogRatio
+    refined = refined + 1L
+  }
+  result = run_joint(recipe, c_k, seed)
+  attr(result, "rounds") = rounds
   result
 }

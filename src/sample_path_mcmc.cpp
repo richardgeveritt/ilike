@@ -448,4 +448,46 @@ void ParticleIndependentMCMC::coupled_move_in_place(RandomNumberGenerator &rng, 
   estimates.fresh(rng);
 }
 
+
+// (UM-38) X_0 and Y_0 draws from pimh's proposal: each chain's start already
+// holds a run of the factor at its parameters, from the factor's own stream
+// (independent between the chains), so drawing its path from that run, as
+// sample_path does, makes the start a draw of (run, path)
+bool ParticleIndependentMCMC::tau_one_starts(RandomNumberGenerator &rng, Particle &x, Particle &y, Particle &scratch_x,
+                                             Particle &scratch_y, Parameters &drawn_y) const
+{
+  for (Particle* chain : {&x, &y})
+  {
+    VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(chain->factor_variables.get());
+    LikelihoodEstimatorOutput* run = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
+    if (dynamic_cast<SMCOutput*>(run) == NULL)
+      Rcpp::stop("pimh(" + LatentCandidates::listed(this->variable) + ", …): factor " + std::to_string(this->factor + 1) +
+                 " has no run of an inner sampler to start the chains from.");
+    *chain = SamplePathMCMC::move(rng, *chain);
+  }
+  return true;
+}
+
+// (UM-38) X's first step proposes Y_0 (its run and path): accepted, as in
+// step, with probability min(1, Z_Y / Z_X), and then X_1 is Y_0
+void ParticleIndependentMCMC::tau_one_first_step(RandomNumberGenerator &rng, Particle &x, const Particle &y,
+                                                 const Parameters &drawn_y, Particle &scratch_x) const
+{
+  VectorFactorVariables* x_variables = dynamic_cast<VectorFactorVariables*>(x.factor_variables.get());
+  VectorFactorVariables* y_variables = dynamic_cast<VectorFactorVariables*>(y.factor_variables.get());
+  const double old_log = x_variables->get_output(this->factor)->log_likelihood;
+  const double new_log = y_variables->get_output(this->factor)->log_likelihood;
+  const double log_ratio = new_log - old_log;
+  const double log_u = log(runif(rng));
+  const bool accept = (old_log == -arma::datum::inf) ? (new_log > -arma::datum::inf)
+                    : (!std::isnan(log_ratio) && (log_u <= log_ratio));
+  if (!accept)
+  {
+    x.set_acceptance(this->proposal.get(), false);
+    return;
+  }
+  x = y;
+  x.set_acceptance(this->proposal.get(), true);
+}
+
 }

@@ -45,6 +45,7 @@ public:
                         std::vector<size_t*> &seeds,
                         size_t &number_of_factors) const;
   bool supports_parallel_copies() const;
+  bool reweights_in_parallel() const; // (C2020)
   void redirect_random_numbers(RandomNumberGenerator* rng_in,
                                size_t* seed_in);
   size_t number_of_likelihood_estimators() const { return this->likelihood_estimators.size(); }

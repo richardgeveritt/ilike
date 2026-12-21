@@ -92,6 +92,8 @@ public:
   // G5: every estimator supports_parallel_copies; redirect every estimator's
   // random numbers. Defaults: no; nothing.
   virtual bool supports_parallel_copies() const { return false; }
+  // (C2020) every estimator reweights_in_parallel. Default: false.
+  virtual bool reweights_in_parallel() const { return false; }
   virtual void redirect_random_numbers(RandomNumberGenerator* rng_in,
                                        size_t* seed_in) {}
 

@@ -547,8 +547,12 @@ test_that("continuing simulation-based likelihoods: two parts against one run ov
     z = suppressWarnings(suppressMessages(ilike::continue_SMC("cs_sbi_1", new, r, results_name = "cs_sbi_2", seed = 3)))
     continued = continue_final("cs_sbi_2", "mu"); one = continue_final("cs_sbi_all", "mu")
     # (for the MMD, the total includes the move of the stored evidence to all the data's observation term)
-    expect_lt(abs(attr(z, "log_evidence") - as.numeric(all)), 0.3)
-    expect_lt(abs(continued[["mean"]] - one[["mean"]]), 0.1 * one[["sd"]])
-    expect_equal(continued[["sd"]], one[["sd"]], tolerance = 0.1)
+    # (C1990) tolerances from the spread of these runs over seeds: for es, cov
+    # and sl, four seeds each, the evidence differed by up to 0.34, the means
+    # by up to 0.2 sd and the sds by up to 18% (0.1 sd and 10% failed one
+    # seed of four before C1970's change of random numbers, and one after)
+    expect_lt(abs(attr(z, "log_evidence") - as.numeric(all)), 0.4)
+    expect_lt(abs(continued[["mean"]] - one[["mean"]]), 0.25 * one[["sd"]])
+    expect_equal(continued[["sd"]], one[["sd"]], tolerance = 0.2)
   }
 })

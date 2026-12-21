@@ -209,6 +209,10 @@ SMC_with_MCMC = function(recipe,
     message("No SMC sequence set. Defaulting to importance sampling with prior as proposal.")
     smc_sequencer_method = default_annealing_sequence()
   }
+  # (path-sampling.md PS-15) a parameter sequence's factors = [...] that leaves
+  # out a factor reading s: checked at one draw (also for factors whose reads
+  # the compiler does not know, such as C++ functions)
+  check_sequence_factors(recipe, smc_sequencer_method, model_parameter_list, seed, "SMC_with_MCMC")
 
   # SMC termination method.
   smc_termination_method = get_method(recipe,"smc_termination")
