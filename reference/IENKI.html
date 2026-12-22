@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.234.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.238.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -58,7 +58,7 @@
 <span>  verify_cpp_function_types <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  keep_temporary_recipe_code <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  seed <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  grain_size <span class="op">=</span> <span class="fl">1e+05</span>,</span>
+<span>  grain_size <span class="op">=</span> <span class="fl">64</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  estimator <span class="op">=</span> <span class="st">"product"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
@@ -85,7 +85,7 @@
 
 
 <dt id="arg-parallel">parallel<a class="anchor" aria-label="anchor" href="#arg-parallel"></a></dt>
-<dd><p>(optional) Set to true to perform the importance sampling in parallel, false for serial.</p></dd>
+<dd><p>(optional) TRUE: the members' own work (drawing them, and simulating their predicted measurements) runs in parallel threads, in chunks of grain_size members. The results are those of parallel = FALSE with the same seed and grain_size. Needs a model written in C++ (or with ilike:: built-in functions). Used when every measurement is a Gaussian data model, there is no transform and the members hold only the parameters; otherwise the members are drawn one at a time, as with parallel = FALSE.</p></dd>
 
 
 <dt id="arg-enki-iterations-to-store">enki_iterations_to_store<a class="anchor" aria-label="anchor" href="#arg-enki-iterations-to-store"></a></dt>
@@ -129,7 +129,7 @@
 
 
 <dt id="arg-grain-size">grain_size<a class="anchor" aria-label="anchor" href="#arg-grain-size"></a></dt>
-<dd><p>(optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).</p></dd>
+<dd><p>(optional) The number of members whose own work is done together, as one chunk (default 64; before version 0.0.237.1 it was 100000, so that all members were one chunk). Each chunk has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more members than grain_size (and not on whether the run is parallel).</p></dd>
 
 
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>

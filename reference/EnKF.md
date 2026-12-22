@@ -22,7 +22,7 @@ EnKF(
   verify_cpp_function_types = FALSE,
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
-  grain_size = 1e+05,
+  grain_size = 64,
   algorithm = NULL,
   estimator = "gaussian",
   random_numbers = "independent",
@@ -55,8 +55,14 @@ EnKF(
 
 - parallel:
 
-  (optional) Set to true to perform the importance sampling in parallel,
-  false for serial.
+  (optional) TRUE: the members' own work (drawing them, moving them by
+  the transition, and simulating their predicted measurements) runs in
+  parallel threads, in chunks of grain_size members. The results are
+  those of parallel = FALSE with the same seed and grain_size. Needs a
+  model written in C++ (or with ilike:: built-in functions). Used when
+  every measurement is a Gaussian data model and the members hold only
+  the state, with independent random numbers; otherwise the members are
+  drawn one at a time, as with parallel = FALSE.
 
 - enkf_iterations_to_store:
 
@@ -111,8 +117,12 @@ EnKF(
 
 - grain_size:
 
-  (optional) Sets a minimum chunk size for parallelisation (see
-  https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
+  (optional) The number of members whose own work is done together, as
+  one chunk (default 64; before version 0.0.237.1 it was 100000, so that
+  all members were one chunk). Each chunk has its own random-number
+  stream, determined by the seed and the chunk's position, so results
+  depend on the seed and on grain_size when there are more members than
+  grain_size (and not on whether the run is parallel).
 
 - algorithm:
 

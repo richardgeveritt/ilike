@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.234.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.238.5</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -96,7 +96,7 @@
 
 
 <dt id="arg-parallel">parallel<a class="anchor" aria-label="anchor" href="#arg-parallel"></a></dt>
-<dd><p>(optional) Not available yet for marginal SMC (default FALSE).</p></dd>
+<dd><p>(optional) If TRUE, the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles) is computed in parallel threads, the number set by RcppParallel::setThreadOptions. The results are exactly those of the sequential run with the same seed. The moves, the target's evaluation, resampling and writing output stay sequential. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), and weighting = "marginal" (default FALSE).</p></dd>
 
 
 <dt id="arg-smc-iterations-to-store">smc_iterations_to_store<a class="anchor" aria-label="anchor" href="#arg-smc-iterations-to-store"></a></dt>

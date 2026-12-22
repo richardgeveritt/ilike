@@ -28,7 +28,9 @@ MFDS(
   verify_cpp_function_types = FALSE,
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
-  algorithm = NULL
+  algorithm = NULL,
+  parallel = FALSE,
+  grain_size = 64
 )
 ```
 
@@ -95,6 +97,23 @@ MFDS(
 
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run (needed when the recipe has several).
+
+- parallel:
+
+  (optional) TRUE: the members' own work (simulating each member's data
+  and its perturbation) runs in parallel threads, in chunks of
+  grain_size members. The results are those of parallel = FALSE with the
+  same seed and grain_size. Needs a model written in C++ (or with
+  ilike:: built-in functions).
+
+- grain_size:
+
+  (optional) The number of members whose own work is done together, as
+  one chunk (default 64; before version 0.0.237.1 it was 100000, so that
+  all members were one chunk). Each chunk has its own random-number
+  stream, determined by the seed and the chunk's position, so results
+  depend on the seed and on grain_size when there are more members than
+  grain_size (and not on whether the run is parallel).
 
 ## Value
 

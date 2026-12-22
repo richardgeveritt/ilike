@@ -11,12 +11,12 @@ Source:
 [`DESCRIPTION`](https://github.com/richardgeveritt/ilike/blob/main/DESCRIPTION)
 
 Everitt RG (2026). *ilike: Inference for Intractable Likelihoods*. R
-package version 0.0.234.1, <https://github.com/richardgeveritt/ilike>.
+package version 0.0.238.5, <https://github.com/richardgeveritt/ilike>.
 
     @Manual{,
       title = {ilike: Inference for Intractable Likelihoods},
       author = {Richard G Everitt},
       year = {2026},
-      note = {R package version 0.0.234.1},
+      note = {R package version 0.0.238.5},
       url = {https://github.com/richardgeveritt/ilike},
     }
