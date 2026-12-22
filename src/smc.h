@@ -739,6 +739,26 @@ protected:
   bool progress_counts_points = false;
   bool parallel_refused = false;
 
+  // Moves of whole (rich) particles in chunks of chunk_size, each chunk with
+  // its own random-number stream, in parallel when asked: SMC with MCMC
+  // moves', and the rejuvenation moves of the samplers with a forward kernel.
+  // factor_chunk_mode: 0 not possible, 1 the factors draw nothing (shared by
+  // all chunks), 2 they include inner algorithms (a copy for each group of
+  // chunks, each particle's inner runs seeded from its chunk's stream).
+  int factor_chunk_mode() const;
+  // each particle's move is move(); tunings: each particle's own settings
+  // (NULL: none); after_move(i, ancestor, moved), on the thread that moved
+  // it; after_wave(particles done), on the main thread
+  void move_particles_in_chunks(Particles* next_particles,
+                                Particles* current_particles,
+                                bool copies,
+                                bool in_parallel,
+                                const std::vector<ParticleTuning>* tunings = NULL,
+                                const std::function<void(size_t, const Particle&, MoveOutput&)> &after_move =
+                                  std::function<void(size_t, const Particle&, MoveOutput&)>(),
+                                const std::function<void(size_t)> &after_wave = std::function<void(size_t)>());
+  void repoint_after_drawing_from_group(Particles* next_particles);
+
   
 };
 }

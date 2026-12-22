@@ -6,6 +6,7 @@ using namespace Rcpp;
 
 #include <vector>
 #include <string>
+#include <memory>
 
 #include "smc_adaptor.h"
 #include "gaussian_proposal_info.h"
@@ -47,6 +48,11 @@ public:
   void smc_adapt(SMCOutput* current_state);
   void ensemble_adapt(EnsembleKalmanOutput* current_state);
 
+  // (a covariance that cannot be estimated is left as it was, so without
+  // this one run's could be the last of the run before)
+  bool starts_afresh() const { return true; }
+  void start_run();
+
 protected:
 
   void make_copy(const GaussianSMCAdaptor &another);
@@ -60,6 +66,15 @@ protected:
   std::string variable;
   double constant;
   double step_scale = -1.0;
+
+  // the kernel's settings before the first run (NULL until start_run)
+  struct StartingSettings
+  {
+    GaussianProposalInfo info;
+    PrincipalComponentsInfo components;
+    arma::colvec component_scales;
+  };
+  std::unique_ptr<StartingSettings> starting_settings;
 
 };
 

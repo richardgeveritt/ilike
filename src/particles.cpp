@@ -263,6 +263,48 @@ bool Particles::prepare_adaptive_summaries(const Index* index)
   return true;
 }
 
+bool Particles::make_flat(const std::vector<std::string> &variables,
+                          std::vector<std::unique_ptr<MoveOutput>> &freed)
+{
+  const size_t N = this->particles.size();
+  if (this->flat || (N == 0) || variables.empty())
+    return false;
+  // the layout: these variables only (a particle also holds the variables its
+  // algorithm was given and its schedule's, the same for every particle)
+  Parameters layout;
+  std::vector<const arma::mat*> first(variables.size(), NULL);
+  for (size_t i = 0; i < N; ++i)
+  {
+    if ((this->particles[i] == NULL) || (this->particles[i]->length() != 1))
+      return false;
+    const Parameters &point = this->particles[i]->back().parameters;
+    for (size_t v = 0; v < variables.size(); ++v)
+    {
+      const arma::mat* value = point.find_vector(variables[v]);
+      if (value == NULL)
+        return false;
+      if (i == 0)
+      {
+        first[v] = value;
+        layout[variables[v]] = *value;
+      }
+      else if ((value->n_rows != first[v]->n_rows) || (value->n_cols != first[v]->n_cols))
+        return false;
+    }
+  }
+  SampleStore points;
+  points.prepare(layout, N);
+  for (size_t i = 0; i < N; ++i)
+    points.set_point(i, this->particles[i]->back().parameters);
+  this->forget_adaptive_summaries(); // (their evaluator is one of the particles')
+  this->flat_points = std::move(points);
+  this->flat = true;
+  this->flat_size = N;
+  freed.clear();
+  freed.swap(this->particles);
+  return true;
+}
+
 MoveOutput* Particles::take_spare()
 {
   if (this->spare.empty())

@@ -360,6 +360,17 @@ protected:
   double trial_value(SMCOutput *current_state, size_t k, double r);
   void set_time_step(size_t step);
   double weight_current(SMCOutput *current_state, double power = 1.0);
+  // (SMC^2 memory, item 2) SMC^2 holds a filter for every outer particle,
+  // almost all of them at rest between two steps. At rest the generation
+  // before the latest is read only to be written (its points and weights) and
+  // for its ancestors, so it is kept as numbers, unless the latest one's
+  // weights read each particle's ancestor (rests_on_ancestors). The particle
+  // objects it frees are kept here, for the next step of whichever output
+  // this filter advances (one generation for the filter, not one for each
+  // output); never copied.
+  bool rests_on_ancestors() const;
+  void flatten_previous_generation(SMCOutput *current_state);
+  std::vector<std::unique_ptr<MoveOutput>> free_points;
   void commit_observation(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
   void follow_from_start(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
   double run_with_threshold(SMCOutput* simulation,
@@ -381,6 +392,11 @@ protected:
   void move_in_chunks(Particles* next_particles,
                       Particles* current_particles);
   void weight_in_chunks(SMCOutput* current_state);
+  double incremental_log_weight(Particle &particle, Particles &previous, size_t i, const ProposalKernel* kernel) const;
+  // (C2180) move and weight a step's particles in one parallel region
+  bool simulate_and_weight(SMCOutput* current_state, const Parameters* conditioned_on_parameters);
+  bool weight_with_move = false;   // move_in_chunks is to weight each chunk too
+  bool weighted_with_move = false; // it did
   MoveOutput* move_with_data_set(RandomNumberGenerator &rng,
                                  const Particle &particle) const;
   MoveOutput* move_reusing_with_data_set(RandomNumberGenerator &rng,

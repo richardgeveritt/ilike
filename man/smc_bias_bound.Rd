@@ -23,7 +23,7 @@ importance sampler) with N particles and the target, from the distribution
 of its estimate of the normalising constant (Biswas, Jacob and Vanetti
 2019, section 4). Particle independent Metropolis-Hastings with the sampler
 as its proposal, coupled with lag L, gives the bound
-E\link{(1 - alpha(Z))/(1 - (1 - alpha(Z))^L)}, with alpha(z) = E\link{min(1, Z*/z)}
+\code{E[(1 - alpha(Z))/(1 - (1 - alpha(Z))^L)]}, with \code{alpha(z) = E[min(1, Z*/z)]}
 the chain's mean acceptance probability from an estimate z, Z* a new run's
 estimate, and Z the estimate after L - 1 steps of the chain started from a
 run. It depends only on the law of the estimate, which independent runs of

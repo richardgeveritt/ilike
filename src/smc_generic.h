@@ -4,6 +4,7 @@
 #include "smc.h"
 #include "proposal_kernel.h"
 #include "controlled_runs.h"
+#include <functional>
 
 namespace ilike
 {
@@ -114,6 +115,20 @@ public:
   // for marginal weighting (its mixture is over the previous generation).
   void set_rejuvenation(MCMC* mcmc_in);
 
+  // parallel = TRUE: the work at each particle that draws no random numbers
+  // (the target at the new particles and at their ancestors, the kernel's
+  // gradients and densities; in SMCMarginal, the mixture too) is shared
+  // between threads, when the factors may be evaluated by several threads at
+  // once. The kernel's draws keep their one stream, so the results are those
+  // of a sequential run, whatever the threads.
+  // (The rejuvenation moves draw as they evaluate: they run in chunks of
+  // chunk_size particles, each with its own stream.)
+  void set_parallel(bool parallel_in) { this->parallel = parallel_in; }
+
+  // an inner SMC of a factor: an outer algorithm may give each group of its
+  // chunks a copy of it (not when twisted: copies share the policy)
+  bool supports_parallel_copies() const;
+
   // (TW-S3, dev/algorithms/smc.md) controlled SMC for static targets
   // (Heng, Bishop, Deligiannidis & Doucet): the forward kernel (langevin or
   // a Gaussian random walk) twisted by a log-quadratic policy, one psi per
@@ -210,6 +225,27 @@ protected:
   // (M1) evaluates the newest generation's prior, then its other factors'
   // fixed parts where the prior is not zero
   void evaluate_new_generation(Particles &generation);
+
+  // body(i) for i = 0, ..., n - 1, by several threads when in_parallel: body
+  // must draw nothing and write only what is particle i's
+  void for_each_particle(size_t n, bool in_parallel, const std::function<void(size_t)> &body) const;
+  // whether the factors may be evaluated at several particles at once (they
+  // draw nothing and share nothing that changes)
+  bool factors_are_exact() const;
+  // whether the weight reads the target at each particle's ancestor (the
+  // backward kernel's does; SMCMarginal's mixture does not)
+  virtual bool weight_reads_ancestor() const { return true; }
+  // everything the kernel and the moves learnt in earlier runs forgotten
+  void start_afresh();
+  // the work at the ancestors of the next generation, done once at each (one
+  // particle may have several children) before the kernel moves from them
+  void prepare_ancestors(Particles &generation);
+  double target_at_ancestor(Particle &ancestor) const;
+  // L = K reversed and K symmetric: the two kernel densities cancel
+  bool kernel_terms_cancel() const;
+  // the target at each of those ancestors, by its position in its generation
+  // (empty: evaluated at each child's weight instead)
+  arma::colvec ancestor_targets;
 
   void make_copy(const SMCGeneric &another);
 

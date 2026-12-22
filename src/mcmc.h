@@ -241,6 +241,11 @@ public:
   virtual void set_proposal_parameters(Parameters* proposal_parameters_in)=0;
   
   virtual std::vector<const ProposalKernel*> get_proposals() const=0;
+
+  // whether everything the moves learn from a population of particles can be
+  // forgotten before another run (SMCAdaptor::starts_afresh), and doing so
+  virtual bool starts_afresh() const;
+  void start_run();
   
   void mcmc_adapt(const Particle &current_particle,
                   size_t iteration_counter);

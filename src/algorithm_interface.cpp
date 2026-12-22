@@ -2276,12 +2276,12 @@ Rcpp::NumericVector do_smc_marginal(
 
   apply_output_options(model, alg, results_name_in);
   // parallel = TRUE (set by SMC_marginal as an element of the recipe): the
-  // mixture of marginal weighting in parallel threads
-  if (model.contains("marginal_parallel") && (model["marginal_parallel"]).as_bool()) {
-    SMCMarginal *marginal = dynamic_cast<SMCMarginal*>(alg);
-    if (marginal != NULL)
-      marginal->set_parallel(true);
-  }
+  // work at each particle that draws nothing, in parallel threads
+  if (model.contains("marginal_parallel") && (model["marginal_parallel"]).as_bool())
+    alg->set_parallel(true);
+  // grain_size: the rejuvenation moves' particles per chunk
+  if (model.contains("marginal_grain_size"))
+    alg->set_chunk_size(size_t(model["marginal_grain_size"].as_double()));
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
@@ -2289,6 +2289,7 @@ Rcpp::NumericVector do_smc_marginal(
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
+  warn_if_parallel_refused(alg);
 
   if (!write_to_file_at_each_iteration) {
     if (strcmp(results_name_in.c_str(), "") != 0)

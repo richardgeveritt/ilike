@@ -5,7 +5,7 @@
 #' q1(theta)/Z, with q1 = p(theta) p(y | theta), and draws of a proposal density
 #' g with a known normalising constant, the ratio Z of the two normalising
 #' constants by Meng and Wong's optimal iterative estimator
-#' r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)],
+#' `r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
 #' l = q1/g, iterated to convergence from r = 1 (on the log scale). Each
 #' iterate is a consistent estimate; the limit has the smallest asymptotic
 #' error for independent draws. The proposal is a normal with the mean and
@@ -46,7 +46,7 @@
 #' With bridge = "path", the bridges are along the algorithm section's
 #' annealing path instead (Meng and Wong's multiple bridges; Gelman and Meng
 #' 1998, eq. 37, of which path sampling is the limit): the section's
-#' sequence = annealing(power, ..., factors = [...]) (with from = [...] for a
+#' `sequence = annealing(power, ..., factors = [...])` (with `from = [...]` for a
 #' path between two models, the estimate then the log ratio of their
 #' evidences) gives the path, and draws at each power come from one MCMC run
 #' per power of grid (sampler = "mcmc", default grid (j/20)^5, the section an
@@ -82,8 +82,8 @@
 #' results along a parameter carry it too.
 #'
 #' The path can also run along a model parameter that the factors read, with
-#' sequence = parameter(s, [...], factors = [...]) in the section (for
-#' example the noise s of y[i] ~ norm(mu, s); factors names those that read
+#' `sequence = parameter(s, [...], factors = [...])` in the section (for
+#' example the noise s of `y[i] ~ norm(mu, s)`; factors names those that read
 #' s). The estimate is then log z(s_K) - log z(s_1), z(s) the evidence with s
 #' held at that value (a marginal likelihood as a function of s). The draws at
 #' each value come from one MCMC run held there (sampler = "mcmc", grid

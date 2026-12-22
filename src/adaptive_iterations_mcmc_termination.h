@@ -36,6 +36,9 @@ public:
 
   // the iterations of the next pass (shared with the copies)
   void set_iterations(size_t iterations) { *this->iterations = iterations; }
+  // a count of its own from now on (a copy of the whole SMC, not one of its
+  // chains': two SMCs running in different threads each choose theirs)
+  void separate_iterations() { this->iterations = std::make_shared<size_t>(*this->iterations); }
   // R for an acceptance rate p of the pilot pass
   size_t iterations_for(double acceptance_rate) const;
 

@@ -40,7 +40,7 @@ Wang 2024, section 6). The interval is the estimate plus or minus
 s sqrt(32 log(1/(1 - level))/n), with s the pairs' standard deviation and n
 the pairs used: their bound, with the unknown standard deviation estimated.
 
-With g, the estimate is unbiased for g of the expectation, g(E\link{f}), for a
+With g, the estimate is unbiased for g of the expectation, \code{g(E[f])}, for a
 smooth function g (Wang and Wang 2022, Algorithm 1): h then returns the
 vector f (with parameter, one element), g takes that vector and returns one
 number, e.g. the ratio of two expectations with
@@ -75,7 +75,7 @@ a path that no other factor reads (as pimh requires).}
 
 \item{method}{(optional) "mean" (the default) or "median_of_means".}
 
-\item{g}{(optional) A function of the vector of expectations of h, returning one number: the estimate is then of g(E\link{h}).}
+\item{g}{(optional) A function of the vector of expectations of h, returning one number: the estimate is then of \code{g(E[h])}.}
 
 \item{p}{(optional) With g: the success probability of the geometric number of levels (default 1 - 2^-1.5).}
 

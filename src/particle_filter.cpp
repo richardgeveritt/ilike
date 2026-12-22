@@ -153,6 +153,7 @@ void ParticleFilter::operator=(const ParticleFilter &another)
   this->transition_proposal.reset();
   
   this->index.reset();
+  this->free_points.clear(); // (made with the old factors; the copy starts with none)
   
   SMC::operator=(another);
   this->make_copy(another);
@@ -423,13 +424,18 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
   
   // iterate until stop.
   bool terminate = FALSE;
+  bool weighted = false; // (C2180) the latest generation was weighted as it was moved
   while (terminate==FALSE)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
     if (this->show_progress)
       ProgressReporter::instance().update(double(this->current_index - this->first_index + 1));
     
-    if (this->parallel && this->can_move_in_chunks())
+    if (weighted)
+    {
+      // (the worker holds the incremental weights)
+    }
+    else if (this->parallel && this->can_move_in_chunks())
     {
       this->weight_in_chunks(current_state);
     }
@@ -483,7 +489,7 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
       break;
     }
     
-    this->simulate_smc(current_state);
+    weighted = this->simulate_and_weight(current_state, NULL);
     
   }
 }
@@ -555,6 +561,10 @@ void ParticleFilter::simulate_smc(SMCOutput* current_state,
     // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
     Particles* current_particles = &current_state->back();
     Particles* next_particles = current_state->add_particles(current_particles);
+    // (SMC^2) the objects freed by the last flattened generation, if the dropped
+    // one had none to give
+    if (!this->free_points.empty() && next_particles->spare.empty())
+      next_particles->spare.swap(this->free_points);
     
     this->increment_time_index();
     
@@ -699,13 +709,18 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
   
   // iterate until stop.
   bool terminate = FALSE;
+  bool weighted = false; // (C2180) the latest generation was weighted as it was moved
   while (terminate==FALSE)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
     if (this->show_progress)
       ProgressReporter::instance().update(double(this->current_index - this->first_index + 1));
     
-    if (this->parallel && this->can_move_in_chunks())
+    if (weighted)
+    {
+      // (the worker holds the incremental weights)
+    }
+    else if (this->parallel && this->can_move_in_chunks())
     {
       this->weight_in_chunks(current_state);
     }
@@ -780,9 +795,26 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
       break;
     }
     
-    this->simulate_smc(current_state, conditioned_on_parameters);
+    weighted = this->simulate_and_weight(current_state, &conditioned_on_parameters);
     
   }
+}
+
+// (C2180) simulate_smc for a caller that weights the new generation next, at
+// the same time index: when the particles are moved in parallel chunks, each
+// chunk is also weighted, so a step opens one parallel region, not two.
+// Returns whether the weights are done (in the worker). The callers that
+// weight otherwise (SMC^2's trial weightings) call simulate_smc.
+bool ParticleFilter::simulate_and_weight(SMCOutput* current_state, const Parameters* conditioned_on_parameters)
+{
+  this->weight_with_move = this->parallel;
+  this->weighted_with_move = false;
+  if (conditioned_on_parameters == NULL)
+    this->simulate_smc(current_state);
+  else
+    this->simulate_smc(current_state, *conditioned_on_parameters);
+  this->weight_with_move = false;
+  return this->weighted_with_move;
 }
 
 void ParticleFilter::subsample_simulate_smc(SMCOutput* current_state,
@@ -1247,6 +1279,16 @@ void ParticleFilter::move_in_chunks(Particles* next_particles,
   first_stream.seed(worker->get_seed());
   std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
 
+  // (C2180) weight each chunk once it is moved, in the same parallel region.
+  // A weight needs only the particle, its ancestor and the step's data and
+  // index (set before the moves), and draws no random numbers, so the
+  // weights are those weight_in_chunks would give
+  const bool weight = this->weight_with_move;
+  const ProposalKernel* kernel = this->transition_proposal_is_evaluated ? this->transition_proposal.get() : NULL;
+  arma::colvec weights;
+  if (weight)
+    weights.set_size(N);
+
   run_chunk_groups(0, K, this->parallel, this->number_of_threads,
                    [&](size_t group, size_t first_chunk, size_t end_chunk)
                    {
@@ -1265,13 +1307,32 @@ void ParticleFilter::move_in_chunks(Particles* next_particles,
                          moved->back().previous_self = &ancestor;
                          next_particles->particles[i].reset(moved);
                        }
+                       if (weight)
+                       {
+                         for (size_t i = first; i < first + n; ++i)
+                           weights[i] = this->incremental_log_weight(next_particles->particles[i]->back(), *current_particles, i, kernel);
+                       }
                      }
                    });
+  if (weight)
+  {
+    this->the_worker->set_unnormalised_log_incremental_weights(weights);
+    this->weighted_with_move = true;
+  }
 
   worker->set_seed(worker->get_seed() + N);
   this->rng->seed(worker->get_seed());
   next_particles->simulate_resampling_variables(*this->rng);
   worker->set_seed(worker->get_seed() + N);
+}
+
+// particle i's incremental log weight after the first step (as pf_weight)
+double ParticleFilter::incremental_log_weight(Particle &particle, Particles &previous, size_t i, const ProposalKernel* kernel) const
+{
+  double weight = particle.evaluate_likelihoods(this->index.get());
+  if (kernel != NULL)
+    weight = weight - kernel->evaluate_kernel(particle, previous[previous.ancestor_variables[i]]->back());
+  return weight;
 }
 
 void ParticleFilter::weight_in_chunks(SMCOutput* current_state)
@@ -1298,10 +1359,7 @@ void ParticleFilter::weight_in_chunks(SMCOutput* current_state)
                        }
                        else
                        {
-                         weights[i] = particle.evaluate_likelihoods(this->index.get());
-                         if (kernel != NULL)
-                           weights[i] = weights[i] - kernel->evaluate_kernel(particle,
-                                                                            (*previous)[previous->ancestor_variables[i]]->back());
+                         weights[i] = this->incremental_log_weight(particle, *previous, i, kernel);
                        }
                      }
                    });
@@ -1443,6 +1501,24 @@ static void record_filter_generation(SMCOutput *current_state)
   current_state->set_time_and_reset_start();
 }
 
+// Whether weighting the latest generation reads its particles' ancestors: the
+// transition density (a proposal that is not the transition) or a measurement
+// that depends on the previous state. (A look-ahead is refused in SMC^2.)
+bool ParticleFilter::rests_on_ancestors() const
+{
+  const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
+  return this->transition_proposal_is_evaluated || this->index->get_transition_model() ||
+         this->has_lookahead() || (hmm == NULL) || hmm->has_lagged();
+}
+
+void ParticleFilter::flatten_previous_generation(SMCOutput *current_state)
+{
+  if (!this->rests_on_ancestors())
+    current_state->flatten_previous_generation(this->free_points);
+  if (!this->reuses_particle_objects())
+    this->free_points.clear();
+}
+
 // keep the weighting by the next observation, then (unless it was the last)
 // resample and propagate to the next time
 void ParticleFilter::commit_observation(SMCOutput *current_state, const Parameters &conditioned_on_parameters)
@@ -1458,6 +1534,7 @@ void ParticleFilter::commit_observation(SMCOutput *current_state, const Paramete
   if ((current_state->followed_steps < this->observations()) && (current_state->committed_log_likelihood != -arma::datum::inf))
   {
     this->simulate_smc(current_state, conditioned_on_parameters); // (resample, then increment_time_index and move)
+    this->flatten_previous_generation(current_state);
     current_state->latest_generation_weighted = false; // (C434: propagated, not yet weighted)
     record_filter_generation(current_state);
   }
@@ -1559,6 +1636,7 @@ void ParticleFilter::restore_following(SMCOutput *current_state, const Parameter
   if ((committed < this->observations()) && (log_likelihood != -arma::datum::inf))
   {
     this->simulate_smc(current_state, conditioned_on_parameters); // (resample, then increment_time_index and move)
+    this->flatten_previous_generation(current_state);
     current_state->latest_generation_weighted = false;
     record_filter_generation(current_state);
   }
@@ -1734,6 +1812,8 @@ void ParticleFilter::correlated_simulate_smc(SMCOutput* current_state, const Par
   current_state->normalise_and_resample_weights();
   Particles* current_particles = &current_state->back();
   Particles* next_particles = current_state->add_particles(current_particles);
+  if (!this->free_points.empty() && next_particles->spare.empty()) // (as in simulate_smc)
+    next_particles->spare.swap(this->free_points);
   this->increment_time_index();
   const size_t step = this->current_index - this->first_index;
   if ((this->random_numbers == 0) && (store.size() <= step))

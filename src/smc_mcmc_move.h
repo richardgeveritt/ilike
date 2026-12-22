@@ -630,7 +630,6 @@ protected:
   // mark_final_states has the writers trim chains that recorded more
   bool final_states_only() const;
   void mark_final_states(Particles &generation) const;
-  void repoint_after_drawing_from_group(Particles* next_particles); // (dev/efficiency.md item 3)
   // (CS2b-3) the conditions on the moves and factors of can_move_flat, which
   // waste-free moves need too (without its refusal of conditional runs)
   bool flat_move_conditions() const;
@@ -654,6 +653,11 @@ protected:
   // group of chunks, each particle's inner runs drawing from a seed counter
   // set from its chunk's stream).
   int rich_chunk_mode() const;
+public:
+  // an inner SMC of a factor: an outer algorithm may give each group of its
+  // chunks a copy of it (see the definition for when)
+  bool supports_parallel_copies() const;
+protected:
   // (UM-8.1) the pairs, in chunks of pairs with their own streams
   void move_coupled_pairs(Particles* next_particles,
                           Particles* current_particles);

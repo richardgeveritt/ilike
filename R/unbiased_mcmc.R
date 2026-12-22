@@ -703,7 +703,7 @@ load_unbiased_mcmc_budget_output <- function(results_directory, info, nonzero)
 #' s sqrt(32 log(1/(1 - level))/n), with s the pairs' standard deviation and n
 #' the pairs used: their bound, with the unknown standard deviation estimated.
 #'
-#' With g, the estimate is unbiased for g of the expectation, g(E[f]), for a
+#' With g, the estimate is unbiased for g of the expectation, `g(E[f])`, for a
 #' smooth function g (Wang and Wang 2022, Algorithm 1): h then returns the
 #' vector f (with parameter, one element), g takes that vector and returns one
 #' number, e.g. the ratio of two expectations with
@@ -737,7 +737,7 @@ load_unbiased_mcmc_budget_output <- function(results_directory, info, nonzero)
 #' @param capped (optional) When output is a folder: as in load_unbiased_mcmc_output, "refuse" (the default) or "truncate" for a run with pairs stopped at the cap.
 #' @param rao_blackwell (optional) If TRUE, for a path kept by a particle filter, each state's h(x_t) is replaced by its expectation over the state's filter run (give the folder, parameter and dimension; the run needs write_factor_output = TRUE). Also for a run under a budget (each round's runs; the estimate per worker, as without rao_blackwell).
 #' @param method (optional) "mean" (the default) or "median_of_means".
-#' @param g (optional) A function of the vector of expectations of h, returning one number: the estimate is then of g(E[h]).
+#' @param g (optional) A function of the vector of expectations of h, returning one number: the estimate is then of `g(E[h])`.
 #' @param p (optional) With g: the success probability of the geometric number of levels (default 1 - 2^-1.5).
 #' @param groups (optional) With g: the number of groups (default: the number of pairs, or workers, over twice the expected size of a group, so that about half are used). Choose it before looking at the results.
 #' @param seed (optional) With g: the seed of the draws of the groups' sizes (default 1).
@@ -1504,7 +1504,7 @@ tune_unbiased_MCMC <- function(recipe, pairs = 100, quantile = 0.99, ...)
 #' of its estimate of the normalising constant (Biswas, Jacob and Vanetti
 #' 2019, section 4). Particle independent Metropolis-Hastings with the sampler
 #' as its proposal, coupled with lag L, gives the bound
-#' E[(1 - alpha(Z))/(1 - (1 - alpha(Z))^L)], with alpha(z) = E[min(1, Z*/z)]
+#' `E[(1 - alpha(Z))/(1 - (1 - alpha(Z))^L)]`, with `alpha(z) = E[min(1, Z*/z)]`
 #' the chain's mean acceptance probability from an estimate z, Z* a new run's
 #' estimate, and Z the estimate after L - 1 steps of the chain started from a
 #' run. It depends only on the law of the estimate, which independent runs of

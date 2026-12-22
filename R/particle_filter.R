@@ -5,7 +5,7 @@
 #' @param results_path (optional) The path in which the results folder will be created (current working directory is the default).
 #' @param write_factor_output (optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.
 #' @param number_of_particles The number of particles.
-#' @param parallel (optional) Set to true to perform the importance sampling in parallel, false for serial.
+#' @param parallel (optional) If TRUE, each step's particles are moved and weighted in parallel threads, in chunks of grain_size (the number of threads is set by RcppParallel::setThreadOptions). The results are exactly those of a sequential run. Sharing out each step costs a few tens of microseconds, so a cheap model gains only with about a thousand particles or more (fewer when the threads are limited to the computer's fast cores); a costly transition or measurement gains with fewer particles.
 #' @param smc_iterations_to_store (optional) The number of iterations of filter output stored in memory as the algorithm is running (cannot be fewer than 2).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?
 #' @param model_parameter_list (optional) A list containing parameters for the model.

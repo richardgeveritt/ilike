@@ -74,16 +74,17 @@ public:
   SMC* smc_duplicate() const;
   LikelihoodEstimator* duplicate() const;
 
-  // parallel = TRUE: the mixture in step 1 below is computed in parallel
-  // threads (the results are those of the sequential run)
-  void set_parallel(bool parallel_in) { this->parallel = parallel_in; }
-
 protected:
 
   std::string who() const { return "SMC_marginal"; }
 
+  // (the mixture reads the kernel's gradients at the previous generation, not
+  // the target there)
+  bool weight_reads_ancestor() const { return false; }
+
   // step 1 above, on the newest generation (whose previous generation is
-  // the one before it); returns log Σ_i exp(c_i)
+  // the one before it); returns log Σ_i exp(c_i). With parallel = TRUE the
+  // mixture is computed in parallel threads
   double correct_to_previous_target(SMCOutput* current_state);
 };
 }

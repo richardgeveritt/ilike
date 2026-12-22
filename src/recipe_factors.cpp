@@ -2051,11 +2051,17 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 sampler->set_compact_stored_output(true);
                 new_likelihood_estimator = sampler;
               } else {
+              // (the inner particles are moved in turn: a parallel region at
+              // every inner step would cost more than it gives)
+              if (parallel)
+                inform_once("integrate " + u_name + " with smc(..., parallel = TRUE): the inner particles are moved in turn, whatever "
+                            "parallel is there. To use several threads, give parallel = TRUE to the outer algorithm (MCMC with "
+                            "several chains, IS or SMC), whose points then run their inner SMCs in parallel.");
               new_likelihood_estimator = get_smc_mcmc_move(
                   rng_in, data_in, llhd_model, inner_constants, algorithm_parameters,
                   number_of_particles, methods["mcmc_termination"], methods["mcmc_weights"],
                   methods["smc_sequence"], methods["adaptive_target"], methods["smc_termination"],
-                  2, false, parallel, grain_size, "", seed_in,
+                  2, false, false, grain_size, "", seed_in,
                   data_created_in_get_likelihood_estimators,
                   data_created_in_get_measurement_covariance_estimators, &nested);
               // (dev/plan.md 3.21 (c4)) early stopping in an outer MCMC

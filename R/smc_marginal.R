@@ -8,7 +8,7 @@
 #' @param write_factor_output (optional) If TRUE (default), write each point's factor outputs. FALSE writes only the points, weights and evidence.
 #' @param store (optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Also settable in an algorithm section (store = [theta, beta]).
 #' @param number_of_particles The number of particles.
-#' @param parallel (optional) If TRUE, the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles) is computed in parallel threads, the number set by RcppParallel::setThreadOptions. The results are exactly those of the sequential run with the same seed. The moves, the target's evaluation, resampling and writing output stay sequential. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), and weighting = "marginal" (default FALSE).
+#' @param parallel (optional) If TRUE, the work at each particle is shared between parallel threads, the number set by RcppParallel::setThreadOptions: the target and the kernel's gradients and densities, when every factor can be evaluated by several threads at once (exact and annealed factors, not likelihoods estimated by simulation or by an inner algorithm), and with weighting = "marginal" the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles). The results are exactly those of the sequential run with the same seed and grain_size. Moves beside the kernel (rejuvenation, with weighting = "backward") run in parallel in chunks of grain_size particles. The kernel's draws, resampling and writing output stay sequential; a warning says when a part that could be long did. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia) (default FALSE).
 #' @param smc_iterations_to_store (optional) The number of generations stored in memory as the algorithm is running (at least 2: the previous generation is read when the next is weighted).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each SMC step (TRUE/FALSE)?
 #' @param model_parameter_list (optional) A list containing parameters for the model.
@@ -23,6 +23,7 @@
 #' @param weighting (optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @param proposal (optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal (with weighting = marginal). Needs the recipe given as its file(s), not compiled.
+#' @param grain_size (optional) The number of particles whose rejuvenation moves (moves beside the kernel, with weighting = "backward") are run together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so with such moves results depend on the seed and on grain_size when there are more particles than grain_size (and not on whether the run is parallel). Without them it changes nothing.
 #' @return Estimate of the log marginal likelihood. With a constant target (sequence = repeat(T): population Monte Carlo), the log of the average of the generations' estimates, each of which is unbiased, with an attribute "iterations" (each generation's log estimate). With proposal = mixture(…), an attribute "components" (as for \code{\link{SMC_with_MCMC}}).
 #' @export
 SMC_marginal = function(recipe,
@@ -45,7 +46,8 @@ SMC_marginal = function(recipe,
                         progress = getOption("ilike.progress", interactive()),
                         algorithm = NULL,
                         weighting = NULL,
-                        proposal = NULL)
+                        proposal = NULL,
+                        grain_size = 64)
 {
   # (dev/algorithms/smc.md MIS-5) a proposal given here replaces the section's
   if (!is.null(proposal))
@@ -78,12 +80,14 @@ SMC_marginal = function(recipe,
     weighting = "marginal"
   if (!(weighting %in% c("marginal", "backward")))
     stop(paste("SMC_marginal: weighting = ", weighting, " is not run by the kernel sampler (marginal or backward); run it with SMC().", sep = ""), call. = FALSE)
-  # the O(P^2) mixture of marginal weighting in parallel threads; parallel =
+  # the work at each particle that draws nothing (the target, the kernel's
+  # gradients and densities, the mixture) in parallel threads; parallel =
   # TRUE refuses models that call R, and passes the number of threads
-  if (isTRUE(parallel) && (weighting != "marginal"))
-    stop("SMC_marginal: parallel = TRUE is available with weighting = marginal only.", call. = FALSE)
   recipe = prepare_parallel(recipe, parallel)
   recipe$marginal_parallel = isTRUE(parallel)
+  if (!is.numeric(grain_size) || (length(grain_size) != 1) || is.na(grain_size) || (grain_size < 1))
+    stop("SMC_marginal: grain_size is a number of particles, at least 1.", call. = FALSE)
+  recipe$marginal_grain_size = as.numeric(grain_size)
   recipe$show_progress = isTRUE(progress)
   recipe$write_factor_output = write_factor_output
   recipe = set_stored_variables(recipe, store)

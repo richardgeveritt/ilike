@@ -39,6 +39,14 @@ public:
   virtual void smc_adapt(SMCOutput* current_state)=0;
   virtual void ensemble_adapt(EnsembleKalmanOutput* current_state)=0;
 
+  // An SMC inside a factor is run once per outer point, each time from the
+  // same starting settings, so that an estimate depends only on its own run
+  // (and copies of the SMC, in parallel threads, give the same estimates).
+  // starts_afresh: whether start_run can do that; start_run: the kernel put
+  // back to its settings before the first run (which it records then).
+  virtual bool starts_afresh() const { return false; }
+  virtual void start_run() {}
+
 protected:
 
   void make_copy(const SMCAdaptor &another);

@@ -1,4 +1,6 @@
 #include "mcmc.h"
+#include "smc_adaptor.h"
+#include "proposal_kernel.h"
 #include "chunk_parallel.h"
 #include "mcmc_termination.h"
 #include "iterations_mcmc_termination.h"
@@ -821,4 +823,19 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   return tau;
 }
 
+
+bool MCMC::starts_afresh() const
+{
+  for (const ProposalKernel* kernel : this->get_proposals())
+    if ((kernel != NULL) && (kernel->get_smc_adaptor() != NULL) && !kernel->get_smc_adaptor()->starts_afresh())
+      return false;
+  return true;
+}
+
+void MCMC::start_run()
+{
+  for (const ProposalKernel* kernel : this->get_proposals())
+    if ((kernel != NULL) && (kernel->get_smc_adaptor() != NULL))
+      kernel->get_smc_adaptor()->start_run();
+}
 }

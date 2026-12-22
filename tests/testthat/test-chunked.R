@@ -285,6 +285,24 @@ test_that("an inner particle filter can run in parallel inside a single-chain PM
   expect_identical(mcmc("g5_pm_p"), mcmc("g5_pm_s"))
 })
 
+# (C2180) in parallel each chunk of particles is weighted as soon as it is
+# moved: the same weights, whatever they read (the ancestor, for a proposal's
+# density or a transition density; a look-ahead; exact observations)
+test_that("a parallel particle filter equals the sequential one with a proposal, a look-ahead and exact observations", {
+  on.exit(unlink(c("fuse_s", "fuse_p"), recursive = TRUE), add = TRUE)
+  cases = list(c("lang_pf_user.ilike", "proposal_filter"), c("lang_ssm_apf.ilike", "adapted"), c("lang_ssm_sde_exact.ilike", "bridges"))
+  for (case in cases)
+  {
+    recipe = ilike::compile(system.file("extdata", case[1], package = "ilike"))
+    run = function(name, parallel) suppressMessages(ilike::PF(recipe, results_name = name, number_of_particles = 300, seed = 3,
+                                                              algorithm = case[2], parallel = parallel))
+    unlink(c("fuse_s", "fuse_p"), recursive = TRUE)
+    expect_no_warning(z <- run("fuse_p", TRUE))
+    expect_identical(z, run("fuse_s", FALSE))
+    expect_identical(loaded_without_time("fuse_p"), loaded_without_time("fuse_s"))
+  }
+})
+
 # Waste-free SMC (Dau and Chopin; dev/plan.md 2.7): M chains of N/M states
 # per step, all states the next generation.
 test_that("waste-free SMC targets the posterior and gives the evidence, the same in parallel", {

@@ -50,6 +50,34 @@ void GaussianSMCAdaptor::make_copy(const GaussianSMCAdaptor &another)
   this->variable = another.variable;
   this->constant = another.constant;
   this->step_scale = another.step_scale;
+  if (another.starting_settings)
+    this->starting_settings.reset(new StartingSettings(*another.starting_settings));
+  else
+    this->starting_settings.reset();
+}
+
+void GaussianSMCAdaptor::start_run()
+{
+  GaussianProposalInfo* info = (this->proposal != NULL) ? this->proposal->get_gaussian_proposal_info(this->variable) : NULL;
+  if (info == NULL)
+    return; // (smc_adapt says what is wrong)
+  PrincipalComponentsInfo* components = this->proposal->get_principal_components(this->variable);
+  arma::colvec* component_scales = this->proposal->get_component_scales(this->variable);
+  if (!this->starting_settings)
+  {
+    this->starting_settings.reset(new StartingSettings());
+    this->starting_settings->info = *info;
+    if (components != NULL)
+      this->starting_settings->components = *components;
+    if (component_scales != NULL)
+      this->starting_settings->component_scales = *component_scales;
+    return;
+  }
+  *info = this->starting_settings->info;
+  if (components != NULL)
+    *components = this->starting_settings->components;
+  if (component_scales != NULL)
+    *component_scales = this->starting_settings->component_scales;
 }
 
 SMCAdaptor* GaussianSMCAdaptor::duplicate() const

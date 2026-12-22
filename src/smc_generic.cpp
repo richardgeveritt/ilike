@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <numeric>
 #include "smc_generic.h"
 #include "smc_output.h"
@@ -25,6 +26,7 @@
 #include "independent_proposal_kernel.h"
 #include "symmetric_proposal_kernel.h"
 #include "chunk_parallel.h"
+#include "smc_adaptor.h"
 #include "mcmc.h"
 
 namespace ilike
@@ -372,6 +374,102 @@ void SMCGeneric::make_copy(const SMCGeneric &another)
   this->twist_step = 0;
 }
 
+void SMCGeneric::for_each_particle(size_t n, bool in_parallel, const std::function<void(size_t)> &body) const
+{
+  if (!in_parallel || (this->number_of_threads <= 1))
+  {
+    for (size_t i = 0; i < n; ++i)
+      body(i);
+    return;
+  }
+  // more groups than threads (a group has nothing of its own to set up), so
+  // that a fast core takes more of them than a slow one
+  const size_t groups = 4*this->number_of_threads;
+  const size_t B = std::max<size_t>(1, (n + groups - 1)/groups);
+  run_chunk_groups(0, (n + B - 1)/B, true, groups,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     for (size_t i = first_chunk*B; i < std::min(n, end_chunk*B); ++i)
+                       body(i);
+                   });
+}
+
+bool SMCGeneric::factors_are_exact() const
+{
+  return (this->factors != NULL) && this->factors->supports_parallel_chunks();
+}
+
+// the current target at a particle some children were moved from: the factors
+// in the sequence's weights, and those that cancel there
+double SMCGeneric::target_at_ancestor(Particle &ancestor) const
+{
+  double value = ancestor.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
+  if (this->cancelled_index != NULL)
+    value = value + ancestor.evaluate_likelihoods(this->cancelled_index.get());
+  return value;
+}
+
+// Before the kernel moves from the resampled particles: at each one that has
+// children, once, (1) the current target, for the children's weights (which
+// evaluated it again for every child, and with it forgot the gradient the
+// move had computed there, computed again for every child too), and (2) in a
+// parallel run, what the kernel reads there (a gradient, the point on the
+// kernel's scale): both are kept in the ancestor, so that the moves, on one
+// thread, are cheap, and the children's weights, on several, only read it.
+// Estimated factors keep the evaluation at each child's weight.
+void SMCGeneric::prepare_ancestors(Particles &generation)
+{
+  this->ancestor_targets.reset();
+  if (!this->factors_are_exact())
+    return;
+  std::vector<size_t> ancestors(generation.ancestor_variables.begin(), generation.ancestor_variables.end());
+  std::sort(ancestors.begin(), ancestors.end());
+  ancestors.erase(std::unique(ancestors.begin(), ancestors.end()), ancestors.end());
+  const bool targets = this->weight_reads_ancestor();
+  const bool kernel_reads = this->parallel && !this->kernel_terms_cancel();
+  if (targets)
+    this->ancestor_targets.set_size(generation.size());
+  if (!targets && !kernel_reads)
+    return;
+  this->for_each_particle(ancestors.size(), this->parallel, [&](size_t k)
+  {
+    Particle &ancestor = generation[ancestors[k]]->back();
+    if (targets)
+      this->ancestor_targets[ancestors[k]] = this->target_at_ancestor(ancestor);
+    if (kernel_reads)
+      this->proposal_kernel->evaluate_kernel(ancestor, ancestor);
+  });
+}
+
+bool SMCGeneric::supports_parallel_copies() const
+{
+  // (as SMCMCMCMove's: nothing learnt in one run may be left for the next)
+  if (!this->compact_stored_output || !this->reference.empty() || (this->lag == SMC::all_generations) ||
+      (this->policy != nullptr) || (this->proposal_kernel == NULL) || (this->L_kernel != NULL) ||
+      (this->factors == NULL) || !this->factors->supports_parallel_copies() || this->factors->adapts_from_population())
+    return false;
+  for (const ProposalKernel* kernel : static_cast<const ProposalKernel*>(this->proposal_kernel.get())->get_proposals())
+    if ((kernel->get_smc_adaptor() != NULL) && !kernel->get_smc_adaptor()->starts_afresh())
+      return false;
+  return (this->rejuvenation == NULL) || (!this->rejuvenation->adapts() && this->rejuvenation->starts_afresh() &&
+    (this->rejuvenation->get_surrogate_index() == NULL) && (this->rejuvenation->get_screen_pass() == NULL));
+}
+
+void SMCGeneric::start_afresh()
+{
+  for (const ProposalKernel* kernel : static_cast<const ProposalKernel*>(this->proposal_kernel.get())->get_proposals())
+    if (kernel->get_smc_adaptor() != NULL)
+      kernel->get_smc_adaptor()->start_run();
+  if (this->rejuvenation != NULL)
+    this->rejuvenation->start_run();
+}
+
+bool SMCGeneric::kernel_terms_cancel() const
+{
+  return (this->L_kernel == NULL) && (this->proposal_kernel->get_transform() == NULL) &&
+    (dynamic_cast<const SymmetricProposalKernel*>(this->proposal_kernel.get()) != NULL);
+}
+
 // (TW-S0) the backward-kernel correction: the new particle x' was drawn from
 // K(. | x) at the current target pi (the schedule holds it), x its ancestor:
 //   c_i = v_i + log pi(x') + log L(x | x') - log pi(x) - log K(x' | x),
@@ -386,10 +484,16 @@ double SMCGeneric::correct_to_previous_target(SMCOutput* current_state)
   Particles &current = current_state->back();
   Particles &previous = *(current_state->end()-2);
   const size_t n = current.size();
-  const bool symmetric = (this->L_kernel == NULL) && (this->proposal_kernel->get_transform() == NULL) &&
-    (dynamic_cast<const SymmetricProposalKernel*>(this->proposal_kernel.get()) != NULL);
+  const bool symmetric = this->kernel_terms_cancel();
   arma::colvec c(n);
-  for (size_t i = 0; i < n; ++i)
+  // (each particle's weight reads its ancestor, whose target and gradients
+  // prepare_ancestors has stored, and changes only the particle itself, so
+  // the particles can be shared between threads)
+  const bool prepared = (this->ancestor_targets.n_elem == previous.size());
+  const bool in_parallel = this->parallel && prepared;
+  if (this->parallel && !in_parallel)
+    this->parallel_refused = true;
+  this->for_each_particle(n, in_parallel, [&](size_t i)
   {
     Particle &particle = current[i]->back();
     double cancelled = this->cancelled_values[i];
@@ -397,15 +501,14 @@ double SMCGeneric::correct_to_previous_target(SMCOutput* current_state)
     {
       particle.previous_target_evaluated = -arma::datum::inf;
       c[i] = -arma::datum::inf;
-      continue;
+      return;
     }
     double sequence_part = particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
     particle.previous_target_evaluated = sequence_part;
     Particle &ancestor = previous[previous.ancestor_variables[i]]->back();
     // the ancestor's target value at the same target
-    double ancestor_target = ancestor.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
-    if (this->cancelled_index != NULL)
-      ancestor_target = ancestor_target + ancestor.evaluate_likelihoods(this->cancelled_index.get());
+    double ancestor_target = prepared ? this->ancestor_targets[previous.ancestor_variables[i]]
+                                      : this->target_at_ancestor(ancestor);
     double kernels = 0.0;
     if (!symmetric)
     {
@@ -419,7 +522,7 @@ double SMCGeneric::correct_to_previous_target(SMCOutput* current_state)
       c[i] = c[i] - this->lookahead_values(previous.ancestor_variables[i]);
     if (std::isnan(c[i]))
       c[i] = -arma::datum::inf;
-  }
+  });
   // (TW-S3) the step's record: the moved particles and their potential so far
   if (this->policy != nullptr)
   {
@@ -514,9 +617,18 @@ void SMCGeneric::simulate_step(SMCOutput* current_state, const Parameters* condi
     {
       Particles* rejuvenated = current_state->add_particles(current_particles);
       this->rejuvenating = true;
+      // in chunks when a grain size is given (not inside a factor) and the
+      // factors allow it, as SMC with MCMC moves moves whole particles
+      const int mode = (this->chunk_size > 0) ? this->factor_chunk_mode() : 0;
+      const bool in_parallel = this->parallel && (mode > 0) && !this->rejuvenation->adapts();
+      if (this->parallel && !in_parallel)
+        this->parallel_refused = true;
       try
       {
-        this->the_worker->move(rejuvenated, current_particles);
+        if (mode > 0)
+          this->move_particles_in_chunks(rejuvenated, current_particles, mode == 2, in_parallel);
+        else
+          this->the_worker->move(rejuvenated, current_particles);
       }
       catch (...)
       {
@@ -535,6 +647,7 @@ void SMCGeneric::simulate_step(SMCOutput* current_state, const Parameters* condi
       current_particles = rejuvenated;
     }
     Particles* next_particles = current_state->add_particles(current_particles);
+    this->prepare_ancestors(*current_particles);
     this->the_worker->move(next_particles,
                            current_particles);
 
@@ -547,14 +660,14 @@ void SMCGeneric::evaluate_new_generation(Particles &generation)
 {
   const size_t n = generation.size();
   this->cancelled_values = arma::colvec(n, arma::fill::zeros);
-  for (size_t i = 0; i < n; ++i)
+  this->for_each_particle(n, this->parallel && this->factors_are_exact(), [&](size_t i)
   {
     Particle &particle = generation[i]->back();
     if (this->cancelled_index != NULL)
       this->cancelled_values[i] = particle.evaluate_likelihoods(this->cancelled_index.get());
     if (this->cancelled_values[i] != -arma::datum::inf)
       particle.evaluate_smcfixed_part_of_likelihoods(this->index.get());
-  }
+  });
 }
 
 void SMCGeneric::evaluate_smc(SMCOutput* current_state)
@@ -565,6 +678,12 @@ void SMCGeneric::evaluate_smc(SMCOutput* current_state)
 
 void SMCGeneric::evaluate_smcfixed_part_smc(SMCOutput* current_state)
 {
+  if (this->parallel && this->factors_are_exact())
+  {
+    Particles &first = current_state->back();
+    this->for_each_particle(first.size(), true, [&](size_t i) { first[i]->back().evaluate_smcfixed_part_of_likelihoods(this->index.get()); });
+    return;
+  }
   this->the_worker->smcfixed_weight(this->index.get(),
                                     current_state->back());
 }
@@ -585,6 +704,10 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
   // ((DC-d) at the root of divide-and-conquer SMC, its children's evidence)
   double log_previous_estimate = this->starting_log_evidence;
   this->step_log_estimates.clear();
+  // (an estimator that may be copied: each run from the same settings; here,
+  // since a chunk of outer points simulates all its first generations first)
+  if ((conditioned_on_parameters != NULL) && this->supports_parallel_copies())
+    this->start_afresh();
   while (true)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
@@ -854,11 +977,20 @@ void SMCGeneric::add_twisting_lookahead(SMCOutput* current_state)
     Rcpp::stop(this->who() + ": more moves than the policy has steps: twisting needs a fixed schedule (internal error).");
   this->policy->set_current_step(k);
   std::vector<std::string> variables;
-  arma::colvec m;
-  arma::mat S;
   arma::colvec H(N);
-  for (size_t i = 0; i < N; ++i)
+  if (k > 0)
   {
+    ControlledStep &previous = this->twist_records[k - 1];
+    if (previous.next_mean.size() != N)
+    {
+      previous.next_mean.resize(N);
+      previous.next_covariance.resize(N);
+    }
+  }
+  auto look_ahead = [&](size_t i, std::vector<std::string> &variables)
+  {
+    arma::colvec m;
+    arma::mat S;
     if (!this->L_kernel->gaussian_moments(generation[i]->back(), variables, m, S))
       Rcpp::stop(this->who() + ": twisting needs a kernel with Gaussian moments: langevin(…) with an exact gradient, or a Gaussian random walk "
                  "(norm_rw, mvnorm_rw), without a transform.");
@@ -869,16 +1001,19 @@ void SMCGeneric::add_twisting_lookahead(SMCOutput* current_state)
     if (k > 0)
     {
       ControlledStep &previous = this->twist_records[k - 1];
-      if (previous.next_mean.size() != N)
-      {
-        previous.next_mean.resize(N);
-        previous.next_covariance.resize(N);
-      }
       previous.next_mean[i] = m;
       previous.next_covariance[i] = S;
     }
     H(i) = this->policy->log_integral(k, m, S);
-  }
+  };
+  // the first particle on this thread: it sets the policy's variables
+  if (N > 0)
+    look_ahead(0, variables);
+  this->for_each_particle((N > 0) ? N - 1 : 0, this->parallel && this->factors_are_exact(), [&](size_t i)
+  {
+    std::vector<std::string> own_variables;
+    look_ahead(i + 1, own_variables);
+  });
   arma::colvec &w = generation.unnormalised_log_weights;
   const double before = log_sum_exp(w);
   w = w + H;

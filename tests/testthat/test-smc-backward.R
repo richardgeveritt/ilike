@@ -44,6 +44,37 @@ test_that("SMC() runs each weighting as the function it stands for, and the refu
   expect_error(ilike::compile(f), "the backward kernel is reverse")
 })
 
+test_that("weighting = backward: parallel = TRUE gives exactly the sequential run", {
+  # the draws keep one stream; the work at each particle (the target, the
+  # kernel's gradients and densities) is shared between threads. A symmetric
+  # kernel, a gradient-based one, one whose covariance depends on the point,
+  # and a twisted one with its pilot runs
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "smc_backward_par"), recursive = TRUE), add = TRUE)
+  writeLines(c("model { sigma ~ gamma(2, 1)", "  for (i in 1:3) y[i] ~ norm(0, sigma) }", "data { y = [0.5, -1.2, 0.8] }",
+               "algorithm metric {", "  weighting = backward", "  kernel = langevin(sigma, 1, 0.3, expanded_mean = TRUE)",
+               "  sequence = annealing(power, [0, 0.1, 0.5, 1])", "}"), f)
+  recipe = suppressMessages(ilike::compile(backward_file()))
+  metric = suppressMessages(ilike::compile(f))
+  controlled = suppressMessages(ilike::compile(system.file("extdata", "lang_smc_controlled.ilike", package = "ilike")))
+  run = function(recipe, algorithm, parallel) {
+    unlink("smc_backward_par", recursive = TRUE)
+    z = suppressMessages(ilike::SMC(recipe, algorithm = algorithm, number_of_particles = 200, seed = 2, parallel = parallel,
+                                    results_name = "smc_backward_par"))
+    output = ilike::load_smc_output("smc_backward_par")
+    output$Time = NULL
+    list(as.numeric(z), output)
+  }
+  for (case in list(list(recipe, "random_walk"), list(recipe, "langevin"), list(metric, "metric"),
+                    list(controlled, "controlled")))
+    expect_identical(run(case[[1]], case[[2]], TRUE), run(case[[1]], case[[2]], FALSE))
+  # rejuvenation moves draw as they evaluate: in chunks of grain_size
+  # particles, each with its own stream (200 particles, chunks of 64)
+  expect_no_warning(parallel <- run(recipe, "rejuvenated", TRUE))
+  expect_identical(parallel, run(recipe, "rejuvenated", FALSE))
+  expect_error(ilike::SMC(recipe, algorithm = "rejuvenated", number_of_particles = 20, grain_size = 0), "grain_size")
+})
+
 test_that("weighting = backward: the evidence is unbiased with a random walk and with an unadjusted Langevin kernel (and marginal SMC with it)", {
 
   skip_on_cran() # 60 short runs and one long one

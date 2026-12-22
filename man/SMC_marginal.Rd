@@ -25,7 +25,8 @@ SMC_marginal(
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
   weighting = NULL,
-  proposal = NULL
+  proposal = NULL,
+  grain_size = 64
 )
 }
 \arguments{
@@ -41,7 +42,7 @@ SMC_marginal(
 
 \item{number_of_particles}{The number of particles.}
 
-\item{parallel}{(optional) If TRUE, the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles) is computed in parallel threads, the number set by RcppParallel::setThreadOptions. The results are exactly those of the sequential run with the same seed. The moves, the target's evaluation, resampling and writing output stay sequential. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), and weighting = "marginal" (default FALSE).}
+\item{parallel}{(optional) If TRUE, the work at each particle is shared between parallel threads, the number set by RcppParallel::setThreadOptions: the target and the kernel's gradients and densities, when every factor can be evaluated by several threads at once (exact and annealed factors, not likelihoods estimated by simulation or by an inner algorithm), and with weighting = "marginal" the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles). The results are exactly those of the sequential run with the same seed and grain_size. Moves beside the kernel (rejuvenation, with weighting = "backward") run in parallel in chunks of grain_size particles. The kernel's draws, resampling and writing output stay sequential; a warning says when a part that could be long did. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia) (default FALSE).}
 
 \item{smc_iterations_to_store}{(optional) The number of generations stored in memory as the algorithm is running (at least 2: the previous generation is read when the next is weighted).}
 
@@ -70,6 +71,8 @@ SMC_marginal(
 \item{weighting}{(optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).}
 
 \item{proposal}{(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal (with weighting = marginal). Needs the recipe given as its file(s), not compiled.}
+
+\item{grain_size}{(optional) The number of particles whose rejuvenation moves (moves beside the kernel, with weighting = "backward") are run together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so with such moves results depend on the seed and on grain_size when there are more particles than grain_size (and not on whether the run is parallel). Without them it changes nothing.}
 }
 \value{
 Estimate of the log marginal likelihood. With a constant target (sequence = repeat(T): population Monte Carlo), the log of the average of the generations' estimates, each of which is unbiased, with an attribute "iterations" (each generation's log estimate). With proposal = mixture(…), an attribute "components" (as for \code{\link{SMC_with_MCMC}}).

@@ -714,6 +714,17 @@ void SMCOutput::free_untaken_spares()
   }
 }
 
+void SMCOutput::flatten_previous_generation(std::vector<std::unique_ptr<MoveOutput>> &freed)
+{
+  if (this->all_particles.size() < 2)
+    return;
+  if (!(this->all_particles.end() - 2)->make_flat(this->estimator->vector_variables, freed))
+    return;
+  // the latest particles' ancestors are gone: nothing may point to them
+  for (auto &p : this->all_particles.back().particles)
+    p->back().previous_self = NULL;
+}
+
 Particles* SMCOutput::add_particles()
 {
   this->start_or_advance_eves();
@@ -1169,7 +1180,7 @@ void SMCOutput::compact_values(double *values) const
   // (MoveOutput::back() gives a reference only from a non-const output; it is
   // only read here)
   Particles &particles = const_cast<SMCOutput*>(this)->all_particles[g];
-  if (particles.is_flat() || (particles.particles.size() != N) || (particles.unnormalised_log_weights.n_elem != N))
+  if ((particles.size() != N) || (particles.unnormalised_log_weights.n_elem != N))
     Rcpp::stop("SMCOutput::compact_values: the generation to record does not have the filter's number of points (internal error).");
   values[0] = 1.0;
   values[1] = this->log_likelihood;
@@ -1186,6 +1197,13 @@ void SMCOutput::compact_values(double *values) const
   {
     unnormalised[i] = particles.unnormalised_log_weights[i];
     normalised[i] = particles.unnormalised_log_weights[i] - log_total;
+  }
+  if (particles.is_flat())
+  {
+    // (the generation before the latest, kept as numbers: the same columns)
+    arma::mat columns(points, d, N, false, true);
+    particles.flat_points.fill_transposed(this->estimator->vector_variables, columns, 0);
+    return;
   }
   for (size_t i = 0; i < N; ++i)
   {

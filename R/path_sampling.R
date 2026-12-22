@@ -7,7 +7,7 @@
 #'
 #' method = "unbiased" (the default): an unbiased estimate of log Z (Rischard,
 #' Jacob and Pillai 2018, arXiv 1810.01382, section 3.1). Each pair of coupled
-#' chains draws its own lambda from a density q on [0, 1], runs unbiased MCMC
+#' chains draws its own lambda from a density q on `[0, 1]`, runs unbiased MCMC
 #' with the likelihood raised to that power, and gives an unbiased estimate of
 #' that expectation; divided by q(lambda) it is an unbiased estimate of log Z
 #' (SMC and importance sampling are unbiased for Z, not log Z). The estimate is
@@ -28,14 +28,14 @@
 #' section is an SMC section.
 #'
 #' The recipe's algorithm section gives the moves and the path: an annealing
-#' sequence, sequence = annealing(power, [0, 1], factors = [...]), names the
+#' sequence, `sequence = annealing(power, [0, 1], factors = [...])`, names the
 #' factors raised to the power (its schedule is not used). They must be exact
 #' (not estimates: the expectation of the log of an estimate is not the log
 #' likelihood). The section's estimator = unbiased(burn_in = k, length = l,
 #' lag = L) gives the settings of each pair, as for unbiased_MCMC.
 #'
-#' Along a model parameter that the factors read (sequence = parameter(s,
-#' [...], factors = [...]), e.g. the noise s of y[i] ~ norm(mu, s)), the
+#' Along a model parameter that the factors read (`sequence = parameter(s,
+#' [...], factors = [...])`, e.g. the noise s of `y[i] ~ norm(mu, s)`), the
 #' estimate is log z(s_K) - log z(s_1), z(s) the evidence with s held at that
 #' value: the integral over s of the expectation of the derivative in s of the
 #' factors that read s (from the gradient), by the trapezoidal rule, with draws
@@ -73,7 +73,7 @@
 #' Rao-Blackwellised curve becoming the next one's c; every run has c fixed,
 #' so each is a plain MCMC chain.
 #'
-#' With powers = "uniform", q is uniform on [0, 1]. With powers = "tuned", a
+#' With powers = "uniform", q is uniform on `[0, 1]`. With powers = "tuned", a
 #' pilot runs pilot_pairs pairs at each power of grid, and q is proportional to
 #' the square root of the mean square of the pairs' estimates at each power
 #' (interpolated linearly between them), the choice that minimises the

@@ -211,6 +211,14 @@ public:
   bool flat_records_from_summaries = false;
   SampleStore flat_final_points;
   bool is_flat() const { return this->flat; }
+  // (SMC^2 memory, item 2) a rich generation of single points that no step
+  // will move from again made flat: these variables of its points kept as
+  // numbers (flat_points), with its weights, ancestors and scalars as they
+  // are, and its particle objects (each with its factor outputs) handed over
+  // in `freed`. False, with nothing changed, if it is flat already or the
+  // variables do not have the same shape in every point.
+  bool make_flat(const std::vector<std::string> &variables,
+                 std::vector<std::unique_ptr<MoveOutput>> &freed);
 
   // (WS, WP; dev/algorithms/smc.md) the output of an SMC with MCMC moves
   // (no waste-free chains) is each particle's final state: set when a

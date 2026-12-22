@@ -215,6 +215,11 @@ public:
   Particles* add_particles();
   Particles* add_particles(Particles* most_recent_particles);
   void free_untaken_spares();
+  // (SMC^2 memory, item 2) the generation before the latest kept as numbers
+  // from now on (Particles::make_flat), its particle objects handed over in
+  // `freed`: for an algorithm that has finished the step from it and will not
+  // read its particles again (ParticleFilter::flatten_previous_generation)
+  void flatten_previous_generation(std::vector<std::unique_ptr<MoveOutput>> &freed);
   void add_proposed_particles(const Particles &latest_proposals);
   void update_weights(const arma::colvec &latest_unnormalised_log_incremental_weights);
   void normalise_and_resample_weights();

@@ -19,6 +19,8 @@
 #include "progress_reporter.h"
 #include <mutex>
 #include "chunk_parallel.h"
+#include "factors_drawing_from_group.h"
+#include "particle_tuning.h"
 
 #include "utils.h"
 #include "smc_worker.h"
@@ -1751,4 +1753,140 @@ void SMC::set_outputs_written(bool written)
     this->factors->set_outputs_written(written && this->write_factor_output);
 }
 
+
+int SMC::factor_chunk_mode() const
+{
+  if ((dynamic_cast<const SequentialSMCWorker*>(this->the_worker.get()) == NULL) || (this->factors == NULL))
+    return 0;
+  if (this->factors->supports_parallel_chunks())
+    return 1;
+  if (this->factors->supports_parallel_copies())
+    return 2;
+  return 0;
+}
+
+void SMC::move_particles_in_chunks(Particles* next_particles,
+                                   Particles* current_particles,
+                                   bool copies,
+                                   bool in_parallel,
+                                   const std::vector<ParticleTuning>* tunings,
+                                   const std::function<void(size_t, const Particle&, MoveOutput&)> &after_move,
+                                   const std::function<void(size_t)> &after_wave)
+{
+  // SequentialSMCWorker::specific_move and the seed bookkeeping of
+  // SMCWorker::move, grain_size particles at a time, each chunk with its own
+  // stream, each particle's MoveOutput put in its own slot.
+  SMCWorker* worker = this->the_worker.get();
+  size_t N = this->number_of_particles;
+  size_t B = ((this->chunk_size == 0) || (this->chunk_size > N)) ? N : this->chunk_size;
+  size_t K = (N + B - 1)/B;
+  next_particles->particles.clear();
+  next_particles->particles.resize(N);
+  // (SMC² memory) this route makes its particles without the recycled
+  // spares; freed now, not kept (each a chain's state, filter included)
+  next_particles->spare.clear();
+
+  RandomNumberGenerator first_stream(*worker->get_rng());
+  first_stream.seed(worker->get_seed());
+  std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+
+  run_chunk_groups(0, K, in_parallel, this->number_of_threads,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     // the group's copy of the factors, drawing from its own
+                     // generator and seed counter (run sequentially, the
+                     // SMC's own factors drawing from them: FactorsDrawingFromGroup)
+                     std::unique_ptr<Factors> own_factors;
+                     RandomNumberGenerator group_rng;
+                     size_t group_seed = 0;
+                     const Factors* factors_for_group = this->factors.get();
+                     const bool group_copy = copies && in_parallel;
+                     std::unique_ptr<FactorsDrawingFromGroup> drawing;
+                     if (group_copy)
+                     {
+                       own_factors.reset(this->factors->duplicate());
+                       own_factors->redirect_random_numbers(&group_rng, &group_seed);
+                       factors_for_group = own_factors.get();
+                     }
+                     else if (copies)
+                       drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->factor_rng_pointer(), this->factor_seed_pointer()));
+                     for (size_t k = first_chunk; k < end_chunk; ++k)
+                     {
+                       size_t first = k*B;
+                       size_t n = std::min(B, N - first);
+                       RandomNumberGenerator local_rng(streams[k]);
+                       for (size_t i = first; i < first + n; ++i)
+                       {
+                         const Particle &ancestor = (*current_particles)[current_particles->ancestor_variables[i]]->back();
+                         MoveOutput* moved;
+                         if (copies)
+                         {
+                           // (C270) the group's generator too, from the
+                           // particle's seed: an estimator that draws from it
+                           // directly (the ensemble filter's measurement
+                           // noise) then draws the same numbers whatever the
+                           // grouping of the chunks (one group when run
+                           // sequentially, several in parallel)
+                           group_seed = size_t(local_rng());
+                           group_rng.seed(group_seed);
+                         }
+                         if (group_copy)
+                         {
+                           Particle start = ancestor;
+                           if (tunings != NULL)
+                             start.tuning = &(*tunings)[i];
+                           if ((start.factor_variables != NULL) && !start.factor_variables->repoint_to(factors_for_group))
+                             Rcpp::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
+                           moved = this->move(local_rng, start);
+                           // what is kept outlives the group's copy
+                           if (!moved->repoint_to(this->factors.get()))
+                             Rcpp::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
+                         }
+                         else if (tunings != NULL)
+                         {
+                           Particle start = ancestor;
+                           start.tuning = &(*tunings)[i];
+                           moved = this->move(local_rng, start);
+                         }
+                         else
+                         {
+                           moved = this->move(local_rng, ancestor);
+                         }
+                         if (after_move)
+                           after_move(i, ancestor, *moved);
+                         if (tunings != NULL)
+                           moved->back().tuning = NULL;
+                         moved->back().previous_self = &ancestor;
+                         next_particles->particles[i].reset(moved);
+                       }
+                     }
+                   },
+                   [&](size_t chunks_done)
+                   {
+                     if (after_wave)
+                       after_wave(std::min(N, chunks_done*B));
+                   });
+
+  if (copies && !in_parallel)
+    this->repoint_after_drawing_from_group(next_particles);
+
+  // as SMCWorker::move
+  worker->set_seed(worker->get_seed() + N);
+  this->rng->seed(worker->get_seed());
+  next_particles->simulate_resampling_variables(*this->rng);
+  worker->set_seed(worker->get_seed() + N);
+}
+
+// (dev/efficiency.md item 3) after moves run sequentially in the copies mode
+// (FactorsDrawingFromGroup): an output made while the factors drew from the
+// group's generator may keep that generator (an ensemble filter's output has
+// its own copy of the filter, which takes the filter's generator), so every
+// kept particle is repointed to the SMC's factors, now drawing from their
+// own again (for an output already pointing to them, only the generator)
+void SMC::repoint_after_drawing_from_group(Particles* next_particles)
+{
+  for (auto i = next_particles->particles.begin(); i != next_particles->particles.end(); ++i)
+    if ((*i != NULL) && !(*i)->repoint_to(this->factors.get()))
+      Rcpp::stop("SMC: the factors could not be repointed after the moves.");
+}
 }

@@ -73,9 +73,6 @@ test_that("marginal SMC: the refusals", {
   # moves are not a kernel; a kernel is not a move
   expect_error(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 10, algorithm = "moves", seed = 1)), "kernel = ")
   expect_error(suppressMessages(ilike::SMC_with_MCMC(recipe, number_of_particles = 10, algorithm = "adaptive", seed = 1)), "SMC_marginal")
-  # parallel = TRUE is for the mixture of marginal weighting
-  expect_error(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 10, algorithm = "adaptive", parallel = TRUE,
-                                                    weighting = "backward")), "weighting = marginal only")
   # a kernel whose density is not checked, and a kernel with moves
   bad = function(algorithm) {
     f = tempfile(fileext = ".ilike")

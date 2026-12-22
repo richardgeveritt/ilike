@@ -164,6 +164,8 @@ public:
                               Particle &particle,
                               Particle &scratch);
   void smc_adapt(SMCOutput* current_state);
+  // (the elements' steps set from the particles are kept from run to run)
+  bool starts_afresh() const { return (this->smc_constant <= 0.0) && DeterministicScanMCMC::starts_afresh(); }
   void ensemble_adapt(EnsembleKalmanOutput* current_state);
   void set_smc_constant(double constant_in) { this->smc_constant = constant_in; }
   // (T1 stage d) states 1..L of a target symmetric in the labels: one free
