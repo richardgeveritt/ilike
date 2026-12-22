@@ -253,8 +253,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // do_enkmfds
-void do_enkmfds(const Rcpp::List& model_R, const Rcpp::List& parameters_R, size_t number_of_ensemble_members, size_t number_of_iterations, double delta_t, size_t iterations_to_store, const std::string& results_name_in, size_t seed);
-RcppExport SEXP _ilike_do_enkmfds(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP number_of_ensemble_membersSEXP, SEXP number_of_iterationsSEXP, SEXP delta_tSEXP, SEXP iterations_to_storeSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
+void do_enkmfds(const Rcpp::List& model_R, const Rcpp::List& parameters_R, size_t number_of_ensemble_members, size_t number_of_iterations, double delta_t, size_t iterations_to_store, const std::string& results_name_in, size_t seed, bool parallel_in, size_t grain_size_in);
+RcppExport SEXP _ilike_do_enkmfds(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP number_of_ensemble_membersSEXP, SEXP number_of_iterationsSEXP, SEXP delta_tSEXP, SEXP iterations_to_storeSEXP, SEXP results_name_inSEXP, SEXP seedSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP) {
 BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
@@ -265,7 +265,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< size_t >::type iterations_to_store(iterations_to_storeSEXP);
     Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
     Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    do_enkmfds(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed);
+    Rcpp::traits::input_parameter< bool >::type parallel_in(parallel_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type grain_size_in(grain_size_inSEXP);
+    do_enkmfds(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in);
     return R_NilValue;
 END_RCPP
 }
@@ -953,7 +955,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_smc_marginal", (DL_FUNC) &_ilike_do_smc_marginal, 14},
     {"_ilike_do_smc_mcmc_move_with_fixed_params", (DL_FUNC) &_ilike_do_smc_mcmc_move_with_fixed_params, 16},
     {"_ilike_do_enki", (DL_FUNC) &_ilike_do_enki, 15},
-    {"_ilike_do_enkmfds", (DL_FUNC) &_ilike_do_enkmfds, 8},
+    {"_ilike_do_enkmfds", (DL_FUNC) &_ilike_do_enkmfds, 10},
     {"_ilike_do_kalman_filter", (DL_FUNC) &_ilike_do_kalman_filter, 7},
     {"_ilike_do_ensemble_kalman_filter", (DL_FUNC) &_ilike_do_ensemble_kalman_filter, 10},
     {"_ilike_do_ensemble_kalman_filter_with_fixed_params", (DL_FUNC) &_ilike_do_ensemble_kalman_filter_with_fixed_params, 11},

@@ -79,10 +79,10 @@ public:
                    Particle &particle);
   bool reuses_member_objects() const { return this->predictions_per_update == 1; }
   // (C279) compact ensembles (dev/plan.md, "members stored compactly")
-  void move_compact_member(RandomNumberGenerator &rng,
-                           const Ensemble* current_ensemble,
-                           size_t i,
-                           Ensemble* next_ensemble);
+  void move_compact_member_with(RandomNumberGenerator &rng,
+                                const Ensemble* current_ensemble,
+                                size_t i,
+                                CompactMemberWork &work);
 
   // (dev/plan.md 3.21 (c2''')) SMC^2 with an ensemble Kalman filter: the
   // caller's data tempering takes in the filter's observations one at a time

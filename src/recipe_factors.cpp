@@ -1045,6 +1045,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                        "implemented in EnKI-ABC.");
                 }
               }
+              // (C2070) threads for an inner EnKI with parallel = TRUE
+              if (model.contains("number_of_threads"))
+                if (EnsembleKalman* enk = dynamic_cast<EnsembleKalman*>(new_likelihood_estimator))
+                  enk->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
             } else if (iequals(type, "sl")) {
               size_t number_of_points;
               bool unbiased;
@@ -1453,6 +1457,9 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   algorithm_parameters, number_of_ensemble_members, shifter,
                   iterations_to_store, false, parallel, grain_size, "", seed_in,
                   data_created_in_get_measurement_covariance_estimators);
+              // (C2070) threads for an inner filter with parallel = TRUE
+              if (model.contains("number_of_threads"))
+                inner_enkf->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
               // (dev/plan.md 3.21 (c2''')) SMC^2 with an ensemble Kalman filter
               if (factor_plan.data_tempered)
               {

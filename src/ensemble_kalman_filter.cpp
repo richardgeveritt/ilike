@@ -99,13 +99,11 @@ EnsembleKalmanFilter::EnsembleKalmanFilter(RandomNumberGenerator* rng_in,
   this->ensemble_factors.reset(new HMMEnsembleFactors(transition_model_in,
                                                   measurement_covariance_estimators));
   
-  if (parallel_in==TRUE)
-  {
-  }
-  else
-  {
-    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-  }
+  // (C2070) one worker; with parallel_in (and more members than
+  // grain_size_in) the members' own work runs in chunks of grain_size_in
+  // in parallel threads (it was refused before: no worker was made)
+  this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+  this->set_member_chunks(parallel_in, grain_size_in);
 
   // needed to store schedule parameters
   this->sequencer = EnsembleSequencer();
@@ -285,26 +283,30 @@ bool EnsembleKalmanFilter::compact_conditions() const
 
 // a member moved: its state from its row, the transition (k predictions, as
 // move and move_reusing make them), and its rows in the next ensemble
-void EnsembleKalmanFilter::move_compact_member(RandomNumberGenerator &rng,
-                                               const Ensemble* current_ensemble,
-                                               size_t i,
-                                               Ensemble* next_ensemble)
+void EnsembleKalmanFilter::move_compact_member_with(RandomNumberGenerator &rng,
+                                                    const Ensemble* current_ensemble,
+                                                    size_t i,
+                                                    CompactMemberWork &work)
 {
-  this->compact_member_state(current_ensemble, i, this->compact_current);
+  // (C2070) the transition held by the work's factors (a parallel group's
+  // copy, or the filter's own)
+  ProposalKernel* transition = (work.factors == this->ensemble_factors.get()) ? this->transition_model_kernel :
+    dynamic_cast<HMMEnsembleFactors*>(work.factors)->get_transition_kernel();
+  this->compact_member_state(current_ensemble, i, *work.current);
   if (this->predictions_per_update == 1)
   {
-    this->transition_model_kernel->move_into(rng, this->compact_current, NULL, this->compact_next);
-    this->compact_member_rows(next_ensemble, i, this->compact_next.parameters);
+    transition->move_into(rng, *work.current, NULL, *work.next);
+    this->compact_member_rows_with(work, i, work.next->parameters);
   }
   else
   {
     // (C282) the intermediate positions need no measurement: the k moves are
     // made, and the measurement is simulated once, for the last position (as
     // in move())
-    Particle moved = this->transition_model_kernel->move(rng, this->compact_current);
+    Particle moved = transition->move(rng, *work.current);
     for (size_t k = 1; k < this->predictions_per_update; ++k)
-      moved = this->transition_model_kernel->move(rng, moved);
-    this->compact_member_rows(next_ensemble, i, moved.parameters);
+      moved = transition->move(rng, moved);
+    this->compact_member_rows_with(work, i, moved.parameters);
   }
 }
 

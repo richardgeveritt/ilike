@@ -501,9 +501,15 @@ test_that("smc_draws resamples the final generation; simulate_forecast and thomp
   draws = ilike::smc_draws("gb_draws", 1000)
   expect_length(draws, 1000)
   expect_identical(names(draws[[1]]), "phi")
-  # systematic resampling: each particle drawn floor(n w) or ceiling(n w) times
-  counts = sapply(last$Value, function(v) sum(sapply(draws, function(p) p$phi) == v))
-  expect_true(all(counts >= floor(1000 * w) & counts <= ceiling(1000 * w)))
+  # systematic resampling: each particle drawn floor(n w) or ceiling(n w)
+  # times, so a value held by several particles (resampled, then not moved) is
+  # drawn between the sums of theirs
+  phis = sapply(draws, function(p) p$phi)
+  values = unique(last$Value)
+  counts = sapply(values, function(v) sum(phis == v))
+  low = sapply(values, function(v) sum(floor(1000 * w[last$Value == v])))
+  high = sapply(values, function(v) sum(ceiling(1000 * w[last$Value == v])))
+  expect_true(all(counts >= low & counts <= high))
   # the forecast of row 11 (beyond the data) from row 10, at each point: phi y[10] (point forecasts)
   x = ilike::simulate_forecast(recipe, list(phi = 0.4), t = 11, n = 2)
   expect_equal(x, matrix(0.4 * gb_ar_y[10], 2, 1), tolerance = 1e-12)

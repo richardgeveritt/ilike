@@ -7,6 +7,7 @@ using namespace Rcpp;
 #include <vector>
 #include <string>
 #include <memory>
+#include <functional>
 
 #include "likelihood_estimator.h"
 #include "ilike_header.h"
@@ -25,6 +26,7 @@ class EnsembleKalmanWorker;
 class SequentialEnsembleKalmanWorker;
 class MeasurementCovarianceEstimator;
 class IndependentProposalKernel;
+class ProposalKernel;
 class EnsembleFactors;
 class EnsembleShifter;
 class MoveOutput;
@@ -139,10 +141,60 @@ public:
                                const Parameters* conditioned_on_parameters);
   // each method's move of one member (the filter: the transition; EnKI and
   // MFDS: the state kept, its predicted measurement and noise made again)
-  virtual void move_compact_member(RandomNumberGenerator &rng,
-                                   const Ensemble* current_ensemble,
-                                   size_t i,
-                                   Ensemble* next_ensemble) { Rcpp::stop("EnsembleKalman::move_compact_member - not available."); }
+  void move_compact_member(RandomNumberGenerator &rng,
+                           const Ensemble* current_ensemble,
+                           size_t i,
+                           Ensemble* next_ensemble);
+
+  // (C2070) the members' own work (drawing a member, moving it, simulating
+  // its predicted measurement and noise) in chunks of chunk_size members
+  // (grain_size in R), in parallel threads when parallel is set. What one
+  // member's work goes through: the measurement factors (and, for the
+  // filter, the transition they hold), the scratch members, and the rows it
+  // is written into (member i into row i - first_row). The sequential path
+  // uses the method's own objects and the ensemble's rows; a chunk group its
+  // own copies, and its chunk's own rows.
+  struct CompactMemberWork
+  {
+    EnsembleFactors* factors = NULL; // (the filter's transition is in them)
+    IndependentProposalKernel* draw = NULL; // (NULL: the method's proposal)
+    Particle* current = NULL;
+    Particle* next = NULL;
+    arma::mat* packed = NULL;
+    std::vector<arma::mat>* measurement_states = NULL;
+    std::vector<arma::mat>* noise = NULL;
+    size_t first_row = 0;
+  };
+  virtual void move_compact_member_with(RandomNumberGenerator &rng,
+                                        const Ensemble* current_ensemble,
+                                        size_t i,
+                                        CompactMemberWork &work) { Rcpp::stop("EnsembleKalman::move_compact_member - not available."); }
+  void simulate_compact_member_with(RandomNumberGenerator &rng,
+                                    CompactMemberWork &work,
+                                    size_t i,
+                                    const Parameters* conditioned_on_parameters);
+  void compact_member_rows_with(CompactMemberWork &work, size_t i, const Parameters &parameters);
+  // the settings (parallel, grain_size; the number of threads RcppParallel
+  // uses), and whether this ensemble's members' work runs in chunks: compact
+  // members with independent random numbers (not correlated estimates or
+  // quasi-random points, whose members have their own numbers already) and
+  // more members than chunk_size. With one chunk the sequential code runs.
+  void set_member_chunks(bool parallel_in, size_t chunk_size_in) { this->parallel = parallel_in; this->chunk_size = chunk_size_in; }
+  void set_number_of_threads(size_t number_of_threads_in) { this->number_of_threads = std::max(number_of_threads_in, size_t(1)); }
+  bool members_in_chunks() const;
+  // body(the member's generator (NULL when member_stream_first is NULL),
+  // work, i) for every member, chunk by chunk: chunk k's member generator is
+  // member_stream_first jumped k times; its measurement noise is drawn from
+  // the method's generator (chunk 0, as the sequential code draws it) or from
+  // that generator jumped k times (chunk k > 0). The rows are written into
+  // packed, measurement_states and noise (N rows each) after all chunks.
+  void compact_members_in_chunks(const RandomNumberGenerator* member_stream_first,
+                                 size_t N,
+                                 const Particle &scratch,
+                                 arma::mat &packed,
+                                 std::vector<arma::mat> &measurement_states,
+                                 std::vector<arma::mat> &noise,
+                                 const std::function<void(RandomNumberGenerator*, CompactMemberWork&, size_t)> &body);
   // (dev/plan.md 3.21 (c2''')) the caller's move stage, for a filter that
   // follows the caller's data tempering; by default, nothing
   virtual void advance_at_caller_target_enk(EnsembleKalmanOutput* current_state,
@@ -179,6 +231,11 @@ protected:
   mutable int compact_decision = -1;
   Particle compact_current;
   Particle compact_next;
+  // (C2070) the members' work in chunks (see set_member_chunks)
+  bool parallel = false;
+  size_t chunk_size = 0;
+  size_t number_of_threads = 1;
+  CompactMemberWork own_work(Ensemble* ensemble);
   void compact_member_state(const Ensemble* ensemble, size_t i, Particle &member) const;
   void compact_member_rows(Ensemble* ensemble, size_t i, const Parameters &parameters);
   void compact_from_points(Ensemble* next_ensemble, const Parameters* conditioned_on_parameters);

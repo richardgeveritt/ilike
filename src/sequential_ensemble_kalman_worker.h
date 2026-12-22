@@ -55,6 +55,11 @@ protected:
                                Ensemble* current_particles);
 
   void make_copy(const SequentialEnsembleKalmanWorker &another);
+
+  // (C2070) the initial members of a compact ensemble, drawn in chunks
+  void simulate_compact_in_chunks(const RandomNumberGenerator &local_rng,
+                                  Ensemble* next_ensemble,
+                                  const Parameters* conditioned_on_parameters);
   
   arma::colvec log_unnormalised_incremental_weights;
 public:

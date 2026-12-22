@@ -380,14 +380,17 @@ test_that("ABC-SMC with a tolerance sequence keeps flat generations (W5, F2), pa
   z_par = suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = "wff_p", seed = 3, grain_size = 4, parallel = TRUE))
   expect_identical(z_par, z)
   expect_identical(loaded_without_time("wff_p"), loaded_without_time("wff_s"))
-  # the flat move (its chunk streams) differs from the rich one, forced
+  # (C2020) the rich route, forced, now draws its first generation from the
+  # same chunk streams as the flat one, and moves the same way: the same results
+  # (before C2020 its first generation came from one sequential stream, and the
+  # results differed)
   rich = recipe; rich$force_rich_generations = TRUE
-  expect_false(identical(suppressMessages(ilike::SMC_with_MCMC(rich, seed = 3, grain_size = 4)), z))
-  # and an ordinary ABC-SMC (no waste-free chains) moves flat too
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(rich, seed = 3, grain_size = 4)), z)
+  # and an ordinary ABC-SMC (no waste-free chains) likewise
   ordinary = waste_free_abc(200, 0)
   z1 = suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4))
   ordinary$force_rich_generations = TRUE
-  expect_false(identical(suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4)), z1))
+  expect_identical(suppressMessages(ilike::SMC_with_MCMC(ordinary, seed = 3, grain_size = 4)), z1)
 })
 
 test_that("waste-free SMC with a parameter sequence has the exact evidence and posterior", {
@@ -461,4 +464,20 @@ test_that("MCMC with given initial values and parallel = TRUE does not warn that
   r = suppressMessages(ilike::compile(f))
   expect_no_warning(suppressMessages(ilike::MCMC(r, results_name = name, number_of_chains = 4,
                                                  initial_values = rep(list(list(theta = 0)), 4), parallel = TRUE, seed = 1)))
+})
+
+# (C2020) SMC's first generation kept whole is simulated in chunks when its
+# factors allow it (here an annealed energy score, through a copy of the
+# factor per group of chunks). Its weights must start at 1/N, as on the
+# per-particle path: a first build left them at 1, which shifted every
+# evidence estimate by log N while parallel and sequential still agreed. The
+# evidence is checked against importance sampling from the prior.
+test_that("SMC with its first generation simulated in chunks estimates the evidence importance sampling gives", {
+  skip_on_cran() # slow (over 3 s); runs on CI and locally
+  names = c("c2020_smc", "c2020_is")
+  on.exit(unlink(names, recursive = TRUE), add = TRUE)
+  recipe = suppressMessages(ilike::compile(system.file("extdata", "lang_energy_score.ilike", package = "ilike")))
+  z_smc = suppressMessages(ilike::SMC_with_MCMC(recipe, algorithm = "smc", results_name = "c2020_smc", seed = 3, grain_size = 8))
+  z_is = suppressMessages(ilike::IS(recipe, algorithm = "mcmc", results_name = "c2020_is", number_of_importance_points = 20000, seed = 3))
+  expect_lt(abs(as.numeric(z_smc) - as.numeric(z_is)), 0.5)
 })

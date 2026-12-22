@@ -216,6 +216,45 @@ void SequentialEnsembleKalmanWorker::unpack_with_predicted(Ensemble* ensemble)
     ensemble->compact_predicted_states.set_size(N, ensemble->packed_members.n_cols);
     ensemble->compact_predicted_measurement_states.assign(J, arma::mat());
     ensemble->compact_predicted_noise.assign(J, arma::mat());
+    if (this->the_enk->members_in_chunks())
+    {
+      // (C2070) the predicted members' measurements and noise in chunks of
+      // members (the states are copied here, first)
+      for (size_t i = 0; i < N; ++i)
+        ensemble->compact_predicted_states.row(i) = ensemble->partially_packed_predicted_members_col[i].t();
+      for (size_t k = 0; k < J; ++k)
+      {
+        ensemble->compact_predicted_measurement_states[k].set_size(0, 0);
+        ensemble->compact_predicted_noise[k].set_size(0, 0);
+      }
+      EnsembleKalman* enk = this->the_enk;
+      arma::mat no_states;
+      enk->compact_members_in_chunks(NULL, N, enk->compact_current, no_states,
+                                     ensemble->compact_predicted_measurement_states, ensemble->compact_predicted_noise,
+                                     [&](RandomNumberGenerator* rng, EnsembleKalman::CompactMemberWork &work, size_t i)
+                                     {
+                                       const arma::colvec &predicted = ensemble->partially_packed_predicted_members_col[i];
+                                       Parameters new_parameters;
+                                       for (size_t j=0; j<enk->packing_instructions.states_names.size(); ++j)
+                                         new_parameters[enk->packing_instructions.states_names[j]] = predicted(arma::span(enk->packing_instructions.states_start_and_end[j].first,
+                                                                                                                         enk->packing_instructions.states_start_and_end[j].second));
+                                       arma::colvec measurement_state, noise;
+                                       size_t row = i - work.first_row;
+                                       for (size_t k = 0; k < J; ++k)
+                                       {
+                                         work.factors->compact_simulate(k, new_parameters, measurement_state, noise);
+                                         arma::mat &states = (*work.measurement_states)[k];
+                                         arma::mat &noises = (*work.noise)[k];
+                                         if (states.n_cols != measurement_state.n_elem)
+                                           states.set_size(states.n_rows, measurement_state.n_elem);
+                                         if (noises.n_cols != noise.n_elem)
+                                           noises.set_size(noises.n_rows, noise.n_elem);
+                                         states.row(row) = measurement_state.t();
+                                         noises.row(row) = noise.t();
+                                       }
+                                     });
+      return;
+    }
     arma::colvec measurement_state, noise;
     for (size_t i = 0; i < N; ++i)
     {
@@ -409,6 +448,21 @@ struct MemberNormals
 };
 }
 
+// (C2070) the initial members drawn in chunks of members
+void SequentialEnsembleKalmanWorker::simulate_compact_in_chunks(const RandomNumberGenerator &local_rng,
+                                                                Ensemble* next_ensemble,
+                                                                const Parameters* conditioned_on_parameters)
+{
+  EnsembleKalman* enk = this->the_enk;
+  enk->compact_members_in_chunks(&local_rng, this->get_number_of_ensemble_members(), enk->compact_current,
+                                 next_ensemble->packed_members, next_ensemble->compact_measurement_states,
+                                 next_ensemble->compact_noise,
+                                 [&](RandomNumberGenerator* rng, EnsembleKalman::CompactMemberWork &work, size_t i)
+                                 {
+                                   enk->simulate_compact_member_with(*rng, work, i, conditioned_on_parameters);
+                                 });
+}
+
 void SequentialEnsembleKalmanWorker::specific_simulate(Ensemble* next_ensemble,
                                                        const Index* index)
 {
@@ -441,6 +495,11 @@ void SequentialEnsembleKalmanWorker::specific_simulate(Ensemble* next_ensemble,
   {
     // (C279) the same draws, in the same order, written into rows
     this->the_enk->start_compact_ensemble(next_ensemble, NULL, NULL);
+    if (this->the_enk->members_in_chunks())
+    {
+      this->simulate_compact_in_chunks(local_rng, next_ensemble, NULL); // (C2070)
+      return;
+    }
     for (size_t i = 0; i < this->get_number_of_ensemble_members(); ++i)
       this->the_enk->simulate_compact_member(local_rng, next_ensemble, i, NULL);
     return;
@@ -509,6 +568,11 @@ void SequentialEnsembleKalmanWorker::specific_simulate(Ensemble* next_ensemble,
   if (this->the_enk->uses_compact_members())
   {
     this->the_enk->start_compact_ensemble(next_ensemble, NULL, &conditioned_on_parameters);
+    if (this->the_enk->members_in_chunks())
+    {
+      this->simulate_compact_in_chunks(local_rng, next_ensemble, &conditioned_on_parameters); // (C2070)
+      return;
+    }
     for (size_t i = 0; i < this->get_number_of_ensemble_members(); ++i)
       this->the_enk->simulate_compact_member(local_rng, next_ensemble, i, &conditioned_on_parameters);
     return;
@@ -587,6 +651,19 @@ void SequentialEnsembleKalmanWorker::specific_move(Ensemble* next_particles,
   {
     // (C279) each member moved from its row into the next ensemble's rows
     this->the_enk->start_compact_ensemble(next_particles, current_particles, NULL);
+    if (this->the_enk->members_in_chunks())
+    {
+      // (C2070) in chunks of members
+      EnsembleKalman* enk = this->the_enk;
+      enk->compact_members_in_chunks(&local_rng, this->get_number_of_ensemble_members(), enk->compact_current,
+                                     next_particles->packed_members, next_particles->compact_measurement_states,
+                                     next_particles->compact_noise,
+                                     [&](RandomNumberGenerator* rng, EnsembleKalman::CompactMemberWork &work, size_t i)
+                                     {
+                                       enk->move_compact_member_with(*rng, current_particles, i, work);
+                                     });
+      return;
+    }
     for (size_t i = 0; i < this->get_number_of_ensemble_members(); ++i)
       this->the_enk->move_compact_member(local_rng, current_particles, i, next_particles);
     return;

@@ -746,6 +746,51 @@ arma::colvec LangevinProposalKernel::exact_part_gradient(const Particle &particl
 }
 
 
+bool LangevinProposalKernel::gaussian_whitening(const Parameters &example,
+                                                std::vector<std::string> &variables,
+                                                std::vector<arma::mat> &whitening,
+                                                double &log_constant) const
+{
+  variables.clear();
+  whitening.clear();
+  log_constant = 0.0;
+  if ((typeid(*this) != typeid(LangevinProposalKernel)) || (this->get_transform() != NULL) || this->has_fresh_inactive() ||
+      this->has_active_indicator() || this->position_metric() || this->spsa.active() || this->subsampled.active() ||
+      this->proposal_info.empty())
+    return false;
+  for (auto i = this->proposal_info.begin(); i != this->proposal_info.end(); ++i)
+  {
+    if (i->first.find(';') != std::string::npos)
+      return false;
+    const GaussianProposalInfo &info = i->second;
+    const arma::uword d = example.get_colvec(i->first).n_elem;
+    const arma::mat &inv_chol = info.get_inv_chol();
+    const double scale = info.get_double_scale();
+    if ((d == 0) || (inv_chol.n_rows != d) || (info.get_covariance().n_rows != d))
+      return false; // (a size mismatch: the per-pair evaluation reports it)
+    variables.push_back(i->first);
+    whitening.push_back(inv_chol.t()/std::sqrt(scale));
+    log_constant = log_constant - (double(d)/2.0)*std::log(2.0*M_PI) - 0.5*(double(d)*std::log(scale) + info.get_logdet());
+  }
+  return true;
+}
+
+arma::colvec LangevinProposalKernel::step_centre(const Particle &old_particle, const std::string &variable, double &tuning_squared) const
+{
+  const GaussianProposalInfo &info = this->proposal_info.at(variable);
+  double scale = info.get_double_scale();
+  tuning_squared = 1.0;
+  if (const double* tuning = this->tuning_values(old_particle))
+  {
+    tuning_squared = tuning[0]*tuning[0];
+    scale = scale*tuning_squared;
+  }
+  // as step_log_density
+  const arma::colvec x = old_particle.get_transformed_parameters(this).get_colvec(variable);
+  return this->drift(old_particle, variable, x, scale, info.get_covariance(),
+                     this->active_gradient(old_particle, variable, this->density_gradient(old_particle, variable)));
+}
+
 bool LangevinProposalKernel::gaussian_moments(const Particle &from, std::vector<std::string> &variables,
                                               arma::colvec &mean, arma::mat &covariance) const
 {

@@ -4,7 +4,7 @@
 #' @param results_name (optional) The name of the directory to which results will be written (default is to not write output to file).
 #' @param results_path (optional) The path in which the results folder will be created (current working directory is the default).
 #' @param number_of_ensemble_members The number of ensemble members.
-#' @param parallel (optional) Set to true to perform the importance sampling in parallel, false for serial.
+#' @param parallel (optional) TRUE: the members' own work (drawing them, and simulating their predicted measurements) runs in parallel threads, in chunks of grain_size members. The results are those of parallel = FALSE with the same seed and grain_size. Needs a model written in C++ (or with ilike:: built-in functions). Used when every measurement is a Gaussian data model, there is no transform and the members hold only the parameters; otherwise the members are drawn one at a time, as with parallel = FALSE.
 #' @param enki_iterations_to_store (optional) The number of iterations of EnK output stored in memory as the algorithm is running (cannot be fewer than 2).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each EnK step (TRUE/FALSE)?
 #' @param model_parameter_list (optional) A list containing parameters for the recipe.
@@ -15,7 +15,7 @@
 #' @param verify_cpp_function_types (optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,
 #' @param seed (optional) The seed for the random number generator.
-#' @param grain_size (optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
+#' @param grain_size (optional) The number of members whose own work is done together, as one chunk (default 64; before version 0.0.237.1 it was 100000, so that all members were one chunk). Each chunk has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more members than grain_size (and not on whether the run is parallel).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @param estimator (optional) The estimator of the evidence: "product" (default; the Monte Carlo estimate of each step's ratio, as in SMC), "gaussian" (from the ensemble's Gaussian approximation), "unbiased_gaussian" (its unbiased version), "path" (path sampling by the trapezoidal rule over the schedule, Zhou, Johansen & Aston) or "corrected_path" (with its variance correction). The names are shared with \code{\link{SMC_with_MCMC}}. Set in a section with estimator = path.
 #' @return Estimate of the marginal likelihood.
@@ -35,13 +35,12 @@ IENKI = function(recipe,
                 verify_cpp_function_types=FALSE,
                 keep_temporary_recipe_code=FALSE,
                 seed = NULL,
-                grain_size = 100000,
+                grain_size = 64,
                 algorithm = NULL,
                 estimator = "product")
 {
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
-  stop_if_parallel(parallel)
 
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
@@ -60,6 +59,8 @@ IENKI = function(recipe,
   recipe = prepared$recipe
   model_parameter_list = prepared$model_parameter_list
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  # parallel = TRUE: refuse models that call R; pass the number of threads
+  recipe = prepare_parallel(recipe, parallel)
 
   if (!results_name == "")
     results_directory = make_results_directory(results_name,results_path)

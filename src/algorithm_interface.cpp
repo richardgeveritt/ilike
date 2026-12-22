@@ -2275,6 +2275,13 @@ Rcpp::NumericVector do_smc_marginal(
       recipe_from_R(mcmc_termination_method_R), recipe_from_R(mcmc_weights_method_R));
 
   apply_output_options(model, alg, results_name_in);
+  // parallel = TRUE (set by SMC_marginal as an element of the recipe): the
+  // mixture of marginal weighting in parallel threads
+  if (model.contains("marginal_parallel") && (model["marginal_parallel"]).as_bool()) {
+    SMCMarginal *marginal = dynamic_cast<SMCMarginal*>(alg);
+    if (marginal != NULL)
+      marginal->set_parallel(true);
+  }
 
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
@@ -2502,6 +2509,9 @@ do_enki(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
       grain_size_in, results_name_in, &seed,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
+  // (C2070) the number of threads for parallel = TRUE
+  if (model.contains("number_of_threads"))
+    alg->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
 
   // (C1761) the ensembles' weight updates count NaN weights (C570), but this
   // entry point never reset or reported the count
@@ -2543,7 +2553,8 @@ static Parameters mfds_no_transform_to_ensemble_scale(const Parameters &paramete
 void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                 size_t number_of_ensemble_members, size_t number_of_iterations,
                 double delta_t, size_t iterations_to_store,
-                const std::string &results_name_in, size_t seed) {
+                const std::string &results_name_in, size_t seed,
+                bool parallel_in, size_t grain_size_in) {
   RecipeValue model = recipe_from_R(model_R);
   RecipeValue parameters = recipe_from_R(parameters_R);
 
@@ -2668,7 +2679,10 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
       &rng, &seed, &the_data, iterations_to_store, initial_points, shifter, delta_t,
       number_of_iterations, prior_means, prior_covariances, simulate_data_model,
       2, // the joint update of the augmented observation
-      summary_statistics, transform, data_variables, false, 100000, results_name_in));
+      summary_statistics, transform, data_variables, parallel_in, grain_size_in, results_name_in));
+  // (C2070) the number of threads for parallel = TRUE
+  if (model.contains("number_of_threads"))
+    alg->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
 
   std::unique_ptr<EnsembleKalmanOutput> output(alg->run());
 }
@@ -2945,6 +2959,9 @@ Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const R
       write_to_file_at_each_iteration, parallel_in, grain_size_in,
       results_name_in, &seed,
       data_created_in_get_measurement_covariance_estimators);
+  // (C2070) the number of threads for parallel = TRUE
+  if (model.contains("number_of_threads"))
+    alg->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
   // (dev/algorithms/kalman.md QM-5) EnKF(…, estimator = …)
   if (model.contains("enk_estimator"))
     alg->set_unbiased_density(enkf_unbiased_density(model["enk_estimator"].as_string()));
@@ -3003,6 +3020,9 @@ Rcpp::NumericVector do_ensemble_kalman_filter_with_fixed_params(
       write_to_file_at_each_iteration, parallel_in, grain_size_in,
       results_name_in, &seed,
       data_created_in_get_measurement_covariance_estimators);
+  // (C2070) the number of threads for parallel = TRUE
+  if (model.contains("number_of_threads"))
+    alg->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
   // (dev/algorithms/kalman.md QM-5) EnKF(…, estimator = …)
   if (model.contains("enk_estimator"))
     alg->set_unbiased_density(enkf_unbiased_density(model["enk_estimator"].as_string()));

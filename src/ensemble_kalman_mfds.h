@@ -84,10 +84,10 @@ public:
   bool compact_conditions() const { return this->mcmc == NULL; }
   bool compact_allows_transform() const { return true; }
   bool compact_points_at_schedule() const { return false; }
-  void move_compact_member(RandomNumberGenerator &rng,
-                           const Ensemble* current_ensemble,
-                           size_t i,
-                           Ensemble* next_ensemble);
+  void move_compact_member_with(RandomNumberGenerator &rng,
+                                const Ensemble* current_ensemble,
+                                size_t i,
+                                CompactMemberWork &work);
   
   MoveOutput* move(RandomNumberGenerator &rng,
                    Particle &particle);
@@ -131,6 +131,8 @@ protected:
                                                                           const Parameters &conditioned_on_parameters);
   
   void predict(EnsembleKalmanOutput* simulation);
+  
+  void predict_unless_last(EnsembleKalmanOutput* current_state); // (C2150)
 
   void make_copy(const EnsembleKalmanMFDS &another);
   

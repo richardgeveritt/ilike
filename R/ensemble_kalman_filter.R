@@ -4,7 +4,7 @@
 #' @param results_name (optional) The name of the directory to which results will be written (default is to not write output to file).
 #' @param results_path (optional) The path in which the results folder will be created (current working directory is the default).
 #' @param number_of_ensemble_members The number of ensemble members.
-#' @param parallel (optional) Set to true to perform the importance sampling in parallel, false for serial.
+#' @param parallel (optional) TRUE: the members' own work (drawing them, moving them by the transition, and simulating their predicted measurements) runs in parallel threads, in chunks of grain_size members. The results are those of parallel = FALSE with the same seed and grain_size. Needs a model written in C++ (or with ilike:: built-in functions). Used when every measurement is a Gaussian data model and the members hold only the state, with independent random numbers; otherwise the members are drawn one at a time, as with parallel = FALSE.
 #' @param enkf_iterations_to_store (optional) The number of iterations of filter output stored in memory as the algorithm is running (cannot be fewer than 2).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?
 #' @param model_parameter_list (optional) A list containing parameters for the model.
@@ -16,7 +16,7 @@
 #' @param verify_cpp_function_types (optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,
 #' @param seed (optional) The seed for the random number generator.
-#' @param grain_size (optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
+#' @param grain_size (optional) The number of members whose own work is done together, as one chunk (default 64; before version 0.0.237.1 it was 100000, so that all members were one chunk). Each chunk has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more members than grain_size (and not on whether the run is parallel).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @param estimator (optional) The density of each observation given the past: "gaussian" (default; the Gaussian density with the ensemble's mean and covariance) or "unbiased_gaussian" (Ghurye and Olkin's unbiased estimate of that Gaussian density, from the predicted measurements with their noise; it needs more ensemble members than the measurement's size plus 3, and makes the estimate depend less on the number of members). Set in a section with estimator = unbiased_gaussian.
 #' @param random_numbers (optional) Where the members' random numbers come from: "independent" (default) or "rqmc" (randomised quasi-Monte Carlo: at each step, the members' standard normals are the points of a scrambled Sobol' point set, one point per member, which usually makes the estimate less variable for the same number of members; best with a power of 2 members). Needs every random draw of the model to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements), and is not available with estimator = "unbiased_gaussian". Set in a section with random_numbers = rqmc.
@@ -41,7 +41,7 @@ EnKF = function(recipe,
                                   verify_cpp_function_types=FALSE,
                                   keep_temporary_recipe_code=FALSE,
                                   seed = NULL,
-                                  grain_size = 100000,
+                                  grain_size = 64,
                                   algorithm = NULL,
                                   estimator = "gaussian",
                                   random_numbers = "independent",
@@ -51,7 +51,6 @@ EnKF = function(recipe,
 {
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
-  stop_if_parallel(parallel)
 
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
@@ -70,6 +69,8 @@ EnKF = function(recipe,
   recipe = prepared$recipe
   model_parameter_list = prepared$model_parameter_list
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  # parallel = TRUE: refuse models that call R; pass the number of threads
+  recipe = prepare_parallel(recipe, parallel)
 
   if (!results_name == "")
     results_directory = make_results_directory(results_name,results_path)

@@ -541,11 +541,20 @@ test_that("continue_SMC on SMC^2 over two filters, or a filter and statements: t
     r = ilike::compile(h$file)
     suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_mix_1", seed = 1))
     z = suppressMessages(ilike::continue_SMC("smc2_mix_1", list(y = h$y[11:20], z = h$z[11:20]), r, results_name = "smc2_mix_2", seed = 2))
-    expect_lt(abs(attr(z, "log_evidence") - exact[["log_z"]]), 0.15)
+    # (C2020) tolerances from the spread over seeds (1, 11, 21, 31, both cases,
+    # before and after C2020 changed the first generation's random numbers):
+    # the log evidence within 0.26 of the exact one, the mean within 5.3%;
+    # one run over the first 10 observations alone has a log-evidence sd of
+    # about 0.14. (C2100) Over 30 seeds the continued run's log-evidence
+    # error has sd 0.10 (two filters) and 0.18 (filter and statements; one
+    # seed in 20 beyond 0.35, at -0.41), and the mean sd 0.010 and 0.013,
+    # with no bias beyond the Monte Carlo error: the log evidence within
+    # 0.6 (about 3.3 sd), the mean within 8% (at least 3 sd)
+    expect_lt(abs(attr(z, "log_evidence") - exact[["log_z"]]), 0.6)
     o = ilike::load_smc_output("smc2_mix_2")
     o = o[o$Target == max(o$Target), ]
     o = o[o$Iteration == max(o$Iteration), ]
     v = exp(o$LogWeight - max(o$LogWeight))
-    expect_equal(sum(v*o$Value)/sum(v), exact[["mean"]], tolerance = 0.05)
+    expect_equal(sum(v*o$Value)/sum(v), exact[["mean"]], tolerance = 0.08)
   }
 })

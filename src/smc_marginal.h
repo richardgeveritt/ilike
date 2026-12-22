@@ -74,6 +74,10 @@ public:
   SMC* smc_duplicate() const;
   LikelihoodEstimator* duplicate() const;
 
+  // parallel = TRUE: the mixture in step 1 below is computed in parallel
+  // threads (the results are those of the sequential run)
+  void set_parallel(bool parallel_in) { this->parallel = parallel_in; }
+
 protected:
 
   std::string who() const { return "SMC_marginal"; }

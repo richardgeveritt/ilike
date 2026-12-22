@@ -99,7 +99,7 @@ SMCOutput* SMCOutput::smc_duplicate() const
 // previous_self). Each copied particle that points into the source's previous
 // generation is pointed into the copy's, at the same position (the ancestor's
 // position first, from the generation's ancestor_variables; otherwise found)
-static void relink_previous_selves(std::deque<Particles> &copied, const std::deque<Particles> &source)
+static void relink_previous_selves(GenerationStore &copied, const GenerationStore &source)
 {
   for (size_t g = 1; (g < copied.size()) && (g < source.size()); ++g)
   {
@@ -699,9 +699,25 @@ bool SMCOutput::compute_relative_variance(double &value, size_t &distinct_ancest
   return std::isfinite(value);
 }
 
+// (SMC² memory, item 1 (ii)) a generation takes its spares only while its
+// particles are made; those it has not taken by the time the next generation
+// is added are never used. Each holds a whole chain's last state, an inner
+// filter included in SMC², so they are freed now rather than kept until the
+// generation is dropped (a move that makes its particles without spares, as
+// the moves in chunks do, left all N of them alive for two more steps).
+void SMCOutput::free_untaken_spares()
+{
+  if (!this->all_particles.empty())
+  {
+    std::vector<std::unique_ptr<MoveOutput>> none;
+    this->all_particles.back().spare.swap(none);
+  }
+}
+
 Particles* SMCOutput::add_particles()
 {
   this->start_or_advance_eves();
+  this->free_untaken_spares();
   size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag+1);
   // the objects of the dropped generation are kept for the new one to reuse
   // when the algorithm can (SMC::reuses_particle_objects)
@@ -721,6 +737,7 @@ Particles* SMCOutput::add_particles()
 Particles* SMCOutput::add_particles(Particles* most_recent_particles)
 {
   this->start_or_advance_eves();
+  this->free_untaken_spares();
   size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag+1);
   // the objects of the dropped generation are kept for the new one to reuse
   // when the algorithm can (SMC::reuses_particle_objects)
@@ -767,12 +784,12 @@ Particles& SMCOutput::back()
   return this->all_particles.back();
 }
 
-std::deque<Particles>::iterator SMCOutput::end()
+GenerationStore::iterator SMCOutput::end()
 {
   return this->all_particles.end();
 }
 
-std::deque<Particles>::const_iterator SMCOutput::end() const
+GenerationStore::const_iterator SMCOutput::end() const
 {
   return this->all_particles.end();
 }
@@ -963,10 +980,8 @@ void SMCOutput::terminate()
   // from the back, i.e. the newest ones: with one generation to store, the
   // final generation was dropped and the one before was written as if it
   // were the final one, B24.)
-  while (this->all_particles.size()>this->output_lag)
-  {
-    this->all_particles.pop_front();
-  }
+  if (this->all_particles.size()>this->output_lag)
+    this->all_particles.pop_front(this->all_particles.size()-this->output_lag);
   
   while (this->llhds.size()>this->output_lag)
   {
@@ -1703,7 +1718,7 @@ void SMCOutput::decrement_smc_iteration()
 void SMCOutput::print(std::ostream &os) const
 {
   os << "all_particles" << std::endl << "(" << std::endl;
-  std::deque<Particles>::const_iterator it;
+  GenerationStore::const_iterator it = this->all_particles.begin();
   for (it=this->all_particles.begin();it!=this->all_particles.end();++it)
   {
     if (it==this->all_particles.begin())

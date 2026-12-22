@@ -45,8 +45,8 @@ do_enki <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of
     .Call(`_ilike_do_enki`, model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, mcmc_termination_method_R, mcmc_weights_method_R, enk_sequencer_method_R, adaptive_target_method_R, enk_termination_method_R, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
 
-do_enkmfds <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed) {
-    invisible(.Call(`_ilike_do_enkmfds`, model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed))
+do_enkmfds <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in) {
+    invisible(.Call(`_ilike_do_enkmfds`, model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in))
 }
 
 do_kalman_filter <- function(model_R, parameters_R, algorithm_parameter_list_R, kf_iterations_to_store, write_to_file_at_each_iteration, results_name_in, steady_state) {

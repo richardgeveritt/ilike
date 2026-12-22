@@ -76,6 +76,21 @@ public:
   bool gaussian_moments(const Particle &from, std::vector<std::string> &variables,
                         arma::colvec &mean, arma::mat &covariance) const; // (TW-S3)
   const SimultaneousPerturbation& get_spsa() const { return this->spsa; }
+  // (C2130) marginal SMC's whitened mixture (as GaussianRandomWalkProposalKernel's,
+  // C2120): when the kernel's log density at x' given x is exactly
+  // sum_v log N(x'_v; c_v(x), t(x)^2 s_v C_v), c the drift and t the
+  // particle's own multiplier of the step (1 without), gives the variables,
+  // W_v with W_v^T W_v = (s_v C_v)^{-1}, and the sum of the log normalising
+  // constants at t = 1; false for this class's subclasses, a transform, fresh
+  // inactive parts, an active indicator, a position-dependent metric, an
+  // estimated gradient (spsa, minibatches) or a stacked block
+  bool gaussian_whitening(const Parameters &example,
+                          std::vector<std::string> &variables,
+                          std::vector<arma::mat> &whitening,
+                          double &log_constant) const;
+  // (C2130) c_v(x) for the step from old_particle, as the density computes
+  // it, and t^2 in tuning_squared
+  arma::colvec step_centre(const Particle &old_particle, const std::string &variable, double &tuning_squared) const;
   // (C534, Q4 T4) zero_variance = true: each move records, in the moved
   // particle's state, the point it started from and the gradient it used
   // there, for zero-variance post-processing (gradients = "stored")

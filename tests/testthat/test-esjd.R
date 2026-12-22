@@ -87,7 +87,13 @@ test_that("gaussian() sets the inverse mass matrix of hmc and nuts from the part
   n = esjd_run(problem$lines("nuts(theta, step = 0.3, smc_adapt = gaussian())"), "gaussian_nuts")
   expect_lt(abs(n$z - problem$exact), 0.2)
   # (C497) the step from the dimension: eps = 1.2 * 10^(-1/4) = 0.67
-  s = esjd_run(problem$lines("metropolis_hastings(hmc(theta, step = 0.01, steps = 5), smc_adapt = gaussian(step_scale = 1.2))"), "gaussian_step_scale")
+  # (C2110) with jitter: 5 steps of 0.67 make a trajectory of 3.37, about
+  # half an oscillation of this Gaussian target in the metric of a mass set
+  # from the particles, so without jitter each move nearly reflects the
+  # particle through the mean, the population contracts (by about 6%) and the
+  # evidence comes out about 0.28 too high; jitter = 0.5 gives errors of
+  # -0.07 to 0.01 over seeds 1 to 5
+  s = esjd_run(problem$lines("metropolis_hastings(hmc(theta, step = 0.01, steps = 5, jitter = 0.5), smc_adapt = gaussian(step_scale = 1.2))"), "gaussian_step_scale")
   expect_lt(abs(s$z - problem$exact), 0.2)
 })
 

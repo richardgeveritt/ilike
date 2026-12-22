@@ -2259,7 +2259,7 @@ static std::vector<Builtin> make_registry()
                    optional("lag", T::Integer, RecipeValue(0.0), "the lag").at_least(0.0),
                    scale_variable(), scale(),
                    optional("on_summary", T::Logical, RecipeValue(true), "work on the summaries"),
-                   parallel(), grain(100000),
+                   parallel(), grain(64),
                    optional("estimator", T::String, "the estimator: product, gaussian, unbiased_gaussian, path or corrected_path "
                             "(estimator_type 0-4)")};
     table.push_back(b);
@@ -2352,7 +2352,7 @@ static std::vector<Builtin> make_registry()
                    required("shifter", T::String, "the ensemble shifter: stochastic, sqrt or adjustment"),
                    optional("iterations_to_store", T::Integer, RecipeValue(0.0), "filter iterations stored").at_least(0.0),
                    parallel(),
-                   optional("grain_size", T::Integer, RecipeValue(100000.0), "members per parallel task").at_least(0.0),
+                   optional("grain_size", T::Integer, RecipeValue(64.0), "members per parallel task").at_least(0.0),
                    // (dev/plan.md 3.21 (c2'''), C267) set by increase = exchange(below, multiply, max)
                    optional("exchange_below", T::Real, RecipeValue(),
                             "SMC^2: exchange for more members when the acceptance rate is below this").at_least(0.0),

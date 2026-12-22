@@ -11,6 +11,7 @@
 #include "ensemble_sequencer.h"
 #include "factors.h"
 #include "transform.h"
+#include "chunk_parallel.h"
 
 namespace ilike
 {
@@ -153,6 +154,9 @@ void EnsembleKalman::make_copy(const EnsembleKalman &another)
   this->cn_latent = NULL;
   this->random_numbers = another.random_numbers;
   this->rqmc_points = another.rqmc_points;
+  this->parallel = another.parallel; // (C2070)
+  this->chunk_size = another.chunk_size;
+  this->number_of_threads = another.number_of_threads;
 }
 
 double EnsembleKalman::run_with_threshold(EnsembleKalmanOutput* simulation,
@@ -458,22 +462,32 @@ void EnsembleKalman::compact_member_state(const Ensemble* ensemble, size_t i, Pa
 // outputs simulate them)
 void EnsembleKalman::compact_member_rows(Ensemble* ensemble, size_t i, const Parameters &parameters)
 {
+  CompactMemberWork work = this->own_work(ensemble);
+  this->compact_member_rows_with(work, i, parameters);
+}
+
+// (C2070) as compact_member_rows, through the given work's measurement
+// factors and into its rows
+void EnsembleKalman::compact_member_rows_with(CompactMemberWork &work, size_t i, const Parameters &parameters)
+{
+  size_t row = i - work.first_row;
   arma::colvec state = parameters.get_colvec(this->packing_instructions.states_names);
-  if (ensemble->packed_members.n_cols != state.n_elem)
-    ensemble->packed_members.set_size(ensemble->packed_members.n_rows, state.n_elem);
-  ensemble->packed_members.row(i) = state.t();
-  for (size_t j = 0; j < ensemble->compact_measurement_states.size(); ++j)
+  arma::mat &packed = *work.packed;
+  if (packed.n_cols != state.n_elem)
+    packed.set_size(packed.n_rows, state.n_elem);
+  packed.row(row) = state.t();
+  for (size_t j = 0; j < work.measurement_states->size(); ++j)
   {
     arma::colvec measurement_state, noise;
-    this->ensemble_factors->compact_simulate(j, parameters, measurement_state, noise);
-    arma::mat &states = ensemble->compact_measurement_states[j];
-    arma::mat &noises = ensemble->compact_noise[j];
+    work.factors->compact_simulate(j, parameters, measurement_state, noise);
+    arma::mat &states = (*work.measurement_states)[j];
+    arma::mat &noises = (*work.noise)[j];
     if (states.n_cols != measurement_state.n_elem)
       states.set_size(states.n_rows, measurement_state.n_elem);
     if (noises.n_cols != noise.n_elem)
       noises.set_size(noises.n_rows, noise.n_elem);
-    states.row(i) = measurement_state.t();
-    noises.row(i) = noise.t();
+    states.row(row) = measurement_state.t();
+    noises.row(row) = noise.t();
   }
 }
 
@@ -530,6 +544,21 @@ void EnsembleKalman::compact_from_points(Ensemble* next_ensemble,
     next_ensemble->compact_noise[j].set_size(N, 0);
   }
   next_ensemble->unnormalised_log_weights = arma::colvec(N);
+  if (this->members_in_chunks() && (N == this->number_of_ensemble_members))
+  {
+    // (C2070) in chunks of members
+    this->compact_members_in_chunks(NULL, N, this->compact_current, next_ensemble->packed_members,
+                                    next_ensemble->compact_measurement_states, next_ensemble->compact_noise,
+                                    [&](RandomNumberGenerator* rng, CompactMemberWork &work, size_t i)
+                                    {
+                                      Parameters point = this->initial_ensemble[i];
+                                      if (conditioned_on_parameters != NULL)
+                                        point.merge_with_fixed(*conditioned_on_parameters);
+                                      point.merge_with_fixed(this->sequencer.schedule_parameters);
+                                      this->compact_member_rows_with(work, i, point);
+                                    });
+    return;
+  }
   for (size_t i = 0; i < N; ++i)
   {
     Parameters point = this->initial_ensemble[i];
@@ -547,13 +576,203 @@ void EnsembleKalman::simulate_compact_member(RandomNumberGenerator &rng,
                                                    size_t i,
                                                    const Parameters* conditioned_on_parameters)
 {
-  Parameters drawn = (conditioned_on_parameters != NULL) ? this->proposal->independent_simulate(rng, *conditioned_on_parameters)
-                                                         : this->proposal->independent_simulate(rng);
+  CompactMemberWork work = this->own_work(next_ensemble);
+  this->simulate_compact_member_with(rng, work, i, conditioned_on_parameters);
+}
+
+// (C2070) as simulate_compact_member, through the given work's proposal,
+// scratch member, measurement factors and rows
+void EnsembleKalman::simulate_compact_member_with(RandomNumberGenerator &rng,
+                                                  CompactMemberWork &work,
+                                                  size_t i,
+                                                  const Parameters* conditioned_on_parameters)
+{
+  IndependentProposalKernel* draw = (work.draw != NULL) ? work.draw : this->proposal.get();
+  Parameters drawn = (conditioned_on_parameters != NULL) ? draw->independent_simulate(rng, *conditioned_on_parameters)
+                                                         : draw->independent_simulate(rng);
   if (this->transform != NULL)
     drawn = this->transform->transform(drawn); // (C281, MFDS: as simulate_ensemble_member)
   for (auto v = drawn.vector_begin(); v != drawn.vector_end(); ++v)
-    this->compact_current.parameters[v->first] = *v->second.first;
-  this->compact_member_rows(next_ensemble, i, this->compact_current.parameters);
+    work.current->parameters[v->first] = *v->second.first;
+  this->compact_member_rows_with(work, i, work.current->parameters);
+}
+
+// (C2070) the method's own objects, writing into the ensemble's rows
+EnsembleKalman::CompactMemberWork EnsembleKalman::own_work(Ensemble* ensemble)
+{
+  CompactMemberWork work;
+  work.factors = this->ensemble_factors.get();
+  work.current = &this->compact_current;
+  work.next = &this->compact_next;
+  work.packed = &ensemble->packed_members;
+  work.measurement_states = &ensemble->compact_measurement_states;
+  work.noise = &ensemble->compact_noise;
+  return work;
+}
+
+void EnsembleKalman::move_compact_member(RandomNumberGenerator &rng,
+                                         const Ensemble* current_ensemble,
+                                         size_t i,
+                                         Ensemble* next_ensemble)
+{
+  CompactMemberWork work = this->own_work(next_ensemble);
+  this->move_compact_member_with(rng, current_ensemble, i, work);
+}
+
+bool EnsembleKalman::members_in_chunks() const
+{
+  return (this->chunk_size > 0) &&
+    (this->number_of_ensemble_members > this->chunk_size) &&
+    this->uses_compact_members() &&
+    (this->member_seeds == NULL) && (this->cn_normals == NULL) && (this->random_numbers == 0);
+}
+
+// (C2070) The members' own work, chunk by chunk (dev/efficiency.md 3.1).
+// Random numbers: a member's work draws from two generators, the one passed
+// to it (the transition, or the initial draw), and the measurement factors'
+// (each predicted measurement's noise), which is the method's generator. In
+// the sequential code both run on across the members in order. Here chunk k
+// takes the first stream jumped k times (chunk_streams) for the first; for
+// the second, chunk 0 the method's generator itself, and chunk k > 0 the
+// same stream as its first (C2090), or, where there is no first (MFDS's
+// predicted members and initial points), the method's generator jumped k
+// times. So chunk 0 draws exactly what the first members draw sequentially,
+// and each chunk's numbers depend only on the seed and k: the results are
+// the same whether the chunks run in parallel or not, but differ from the
+// one-chunk run when there are several chunks.
+// Objects: the measurement factors (with the filter's transition) keep
+// state between calls (the parameters a draw was set up for), so each
+// parallel group of chunks works on its own copy, with its own scratch
+// members; the last chunk works on the method's own factors, as the last
+// members do sequentially, so that they are left set up as before. Each
+// chunk writes its own rows, which are put together on this thread.
+void EnsembleKalman::compact_members_in_chunks(const RandomNumberGenerator* member_stream_first,
+                                               size_t N,
+                                               const Particle &scratch,
+                                               arma::mat &packed,
+                                               std::vector<arma::mat> &measurement_states,
+                                               std::vector<arma::mat> &noise,
+                                               const std::function<void(RandomNumberGenerator*, CompactMemberWork&, size_t)> &body)
+{
+  size_t B = ((this->chunk_size == 0) || (this->chunk_size > N)) ? N : this->chunk_size;
+  size_t K = (N + B - 1)/B;
+  size_t J = measurement_states.size();
+  std::vector<RandomNumberGenerator> member_streams;
+  if (member_stream_first != NULL)
+    member_streams = chunk_streams(*member_stream_first, K);
+  // (C2090) chunks k > 0 draw their noise from their member stream when
+  // there is one (one jump per chunk instead of two: a long jump costs about
+  // a microsecond, which showed in very cheap filters); otherwise from the
+  // method's generator jumped k times
+  std::vector<RandomNumberGenerator> noise_streams;
+  if (member_streams.empty())
+    noise_streams = chunk_streams(*this->rng, K);
+  std::vector<size_t> noise_seeds(K, 0);
+
+  bool in_parallel = this->parallel && (this->number_of_threads > 1) && (K > 1) && (ilike_parallel_depth() == 0);
+  size_t groups = in_parallel ? std::min(this->number_of_threads, K) : 1;
+
+  // each group's own objects (made here, on this thread)
+  struct GroupObjects
+  {
+    std::unique_ptr<EnsembleFactors> factors;
+    std::unique_ptr<IndependentProposalKernel> draw;
+    Particle current;
+    Particle next;
+  };
+  std::vector<GroupObjects> objects(in_parallel ? groups : 0);
+  for (GroupObjects &o : objects)
+  {
+    o.factors.reset(this->ensemble_factors->duplicate());
+    if (this->proposal != NULL)
+      o.draw.reset(this->proposal->independent_proposal_kernel_duplicate());
+    o.current.parameters = scratch.parameters.deep_copy_nonfixed();
+  }
+
+  // each chunk's rows
+  struct ChunkRows
+  {
+    arma::mat packed;
+    std::vector<arma::mat> measurement_states;
+    std::vector<arma::mat> noise;
+  };
+  // (C2090) without threads the chunks write straight into the rows, as
+  // the one-chunk code does (no chunk buffers, no copy)
+  std::vector<ChunkRows> rows(in_parallel ? K : 0);
+  if (!in_parallel)
+  {
+    if (packed.n_rows != N)
+      packed.set_size(N, 0);
+    for (size_t j = 0; j < J; ++j)
+    {
+      if (measurement_states[j].n_rows != N)
+        measurement_states[j].set_size(N, 0);
+      if (noise[j].n_rows != N)
+        noise[j].set_size(N, 0);
+    }
+  }
+  for (size_t k = 0; k < rows.size(); ++k)
+  {
+    size_t n = std::min(B, N - k*B);
+    rows[k].packed.set_size(n, 0);
+    rows[k].measurement_states.assign(J, arma::mat(n, 0));
+    rows[k].noise.assign(J, arma::mat(n, 0));
+  }
+
+  // the method's own factors draw from the method's generator again
+  // afterwards, also when a chunk stops with an error
+  struct Restore
+  {
+    EnsembleKalman* enk;
+    ~Restore() { enk->ensemble_factors->redirect_random_numbers(enk->get_rng_pointer(), enk->get_seed_pointer()); }
+  } restore{this};
+
+  run_chunk_groups(0, K, in_parallel, groups,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     for (size_t k = first_chunk; k < end_chunk; ++k)
+                     {
+                       bool own = (!in_parallel) || (k == K - 1);
+                       CompactMemberWork work;
+                       work.factors = own ? this->ensemble_factors.get() : objects[group].factors.get();
+                       work.draw = own ? NULL : objects[group].draw.get();
+                       work.current = in_parallel ? &objects[group].current : &this->compact_current;
+                       work.next = in_parallel ? &objects[group].next : &this->compact_next;
+                       work.packed = in_parallel ? &rows[k].packed : &packed;
+                       work.measurement_states = in_parallel ? &rows[k].measurement_states : &measurement_states;
+                       work.noise = in_parallel ? &rows[k].noise : &noise;
+                       work.first_row = in_parallel ? k*B : 0;
+                       RandomNumberGenerator* member_rng = member_streams.empty() ? NULL : &member_streams[k];
+                       if (k == 0)
+                         work.factors->redirect_random_numbers(this->get_rng_pointer(), this->get_seed_pointer());
+                       else if (member_rng != NULL)
+                         work.factors->redirect_random_numbers(member_rng, &noise_seeds[k]);
+                       else
+                         work.factors->redirect_random_numbers(&noise_streams[k], &noise_seeds[k]);
+                       for (size_t i = k*B; i < std::min(N, (k + 1)*B); ++i)
+                         body(member_rng, work, i);
+                     }
+                   });
+
+  // the rows, put together
+  if (!in_parallel)
+    return;
+  if (rows[0].packed.n_cols > 0)
+  {
+    packed.set_size(N, rows[0].packed.n_cols);
+    for (size_t k = 0; k < K; ++k)
+      packed.rows(k*B, k*B + rows[k].packed.n_rows - 1) = rows[k].packed;
+  }
+  for (size_t j = 0; j < J; ++j)
+  {
+    measurement_states[j].set_size(N, rows[0].measurement_states[j].n_cols);
+    noise[j].set_size(N, rows[0].noise[j].n_cols);
+    for (size_t k = 0; k < K; ++k)
+    {
+      measurement_states[j].rows(k*B, k*B + rows[k].measurement_states[j].n_rows - 1) = rows[k].measurement_states[j];
+      noise[j].rows(k*B, k*B + rows[k].noise[j].n_rows - 1) = rows[k].noise[j];
+    }
+  }
 }
 
 // (C264) defined here, where MoveOutput is complete (its virtual destructor)

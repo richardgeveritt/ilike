@@ -45,6 +45,27 @@ test_that("marginal SMC: the evidence estimate is unbiased (replicates against t
   }
 })
 
+test_that("marginal SMC: parallel = TRUE gives exactly the sequential run (random-walk and Langevin kernels)", {
+  # the mixture's rows in parallel threads: each row the same sum in the same
+  # order, so the runs are identical (600 particles: several chunks of rows).
+  # mvnorm_rw, norm_rw and langevin take the whitened route; langevin with a
+  # position-dependent metric (expanded_mean) the per-pair one
+  random_walk = suppressMessages(ilike::compile(marginal_smc_file()))
+  langevin = suppressMessages(ilike::compile(system.file("extdata", "lang_smc_backward.ilike", package = "ilike")))
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("model { sigma ~ gamma(2, 1)", "  for (i in 1:3) y[i] ~ norm(0, sigma) }", "data { y = [0.5, -1.2, 0.8] }",
+               "algorithm per_pair {", "  kernel = langevin(sigma, 1, 0.3, expanded_mean = TRUE)",
+               "  sequence = annealing(power, [0, 0.1, 0.5, 1])", "}"), f)
+  per_pair = suppressMessages(ilike::compile(f))
+  for (case in list(list(random_walk, "adaptive"), list(random_walk, "fixed"), list(langevin, "marginal"),
+                    list(per_pair, "per_pair"))) {
+    run = function(parallel) suppressMessages(ilike::SMC_marginal(case[[1]], algorithm = case[[2]], number_of_particles = 600,
+                                                                  seed = 2, parallel = parallel))
+    expect_identical(run(TRUE), run(FALSE))
+  }
+})
+
 test_that("marginal SMC: the refusals", {
   recipe = suppressMessages(ilike::compile(marginal_smc_file()))
   # ess on the whole weight could make no progress
@@ -52,7 +73,9 @@ test_that("marginal SMC: the refusals", {
   # moves are not a kernel; a kernel is not a move
   expect_error(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 10, algorithm = "moves", seed = 1)), "kernel = ")
   expect_error(suppressMessages(ilike::SMC_with_MCMC(recipe, number_of_particles = 10, algorithm = "adaptive", seed = 1)), "SMC_marginal")
-  expect_error(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 10, algorithm = "adaptive", parallel = TRUE)), "parallel")
+  # parallel = TRUE is for the mixture of marginal weighting
+  expect_error(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 10, algorithm = "adaptive", parallel = TRUE,
+                                                    weighting = "backward")), "weighting = marginal only")
   # a kernel whose density is not checked, and a kernel with moves
   bad = function(algorithm) {
     f = tempfile(fileext = ".ilike")

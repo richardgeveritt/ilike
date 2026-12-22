@@ -93,6 +93,19 @@ public:
 
   GaussianProposalInfo* get_gaussian_proposal_info(const std::string &variable);
 
+  // (C2120) marginal SMC's mixture as one computation. When the kernel's log
+  // density at x given y is exactly sum_v log N(x_v; y_v, s_v Sigma_v) (this
+  // class itself, no transform, no fresh inactive parts, no active
+  // indicator), gives the variables, for each a whitening matrix W_v with
+  // W_v^T W_v = (s_v Sigma_v)^{-1} (for a 1 x 1 covariance applied to each
+  // entry of the variable, as norm_rw, the diagonal matrix of the variable's
+  // size in example), and the sum of the log normalising constants, so that
+  // log K(x | y) = log_constant - ||W (x - y)||^2 / 2; else returns false.
+  bool gaussian_whitening(const Parameters &example,
+                          std::vector<std::string> &variables,
+                          std::vector<arma::mat> &whitening,
+                          double &log_constant) const;
+
   // (C1765) the entries of variable beyond the indicator's value are left
   // unchanged: the step's other entries are a draw from the marginal of the
   // random walk, still symmetric, so the move stays exact

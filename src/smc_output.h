@@ -6,6 +6,10 @@ using namespace Rcpp;
 
 #include <deque>
 #include <chrono>
+#include <iterator>
+#include <memory>
+#include <type_traits>
+#include <vector>
 
 #include "likelihood_estimator_output.h"
 #include "particles.h"
@@ -21,6 +25,86 @@ class SMCMCMCMove;
 class SMCMarginal;
 class SMCGeneric;
 class ParticleFilter;
+
+// (SMC² memory, item 3) the stored generations of an SMC run, each its own
+// allocation, held by pointer. A std::deque<Particles> allocates under libc++
+// (macOS) in blocks of 16 elements, and a Particles is about 4 KB, so each
+// output took 64 KB even when it keeps two generations (an inner filter of
+// SMC²). Here the container holds only pointers (a few bytes for the usual two
+// generations), and a generation stays at one address for its life, as in the
+// deque. Only the operations SMCOutput and its callers use; the iterators read
+// as iterators over Particles (`*(output->end() - 2)` is the previous
+// generation).
+class GenerationStore
+{
+public:
+  template<class Base, class T>
+  class Iterator
+  {
+  public:
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = typename std::remove_const<T>::type;
+    using difference_type = std::ptrdiff_t;
+    using pointer = T*;
+    using reference = T&;
+    Iterator(Base base_in) : base(base_in) {}
+    T& operator*() const { return **this->base; }
+    T* operator->() const { return this->base->get(); }
+    Iterator& operator++() { ++this->base; return *this; }
+    Iterator& operator--() { --this->base; return *this; }
+    Iterator operator+(difference_type n) const { return Iterator(this->base + n); }
+    Iterator operator-(difference_type n) const { return Iterator(this->base - n); }
+    difference_type operator-(const Iterator &other) const { return this->base - other.base; }
+    bool operator==(const Iterator &other) const { return this->base == other.base; }
+    bool operator!=(const Iterator &other) const { return this->base != other.base; }
+  private:
+    Base base;
+  };
+  typedef std::vector<std::unique_ptr<Particles>> Store;
+  typedef Iterator<Store::iterator, Particles> iterator;
+  typedef Iterator<Store::const_iterator, const Particles> const_iterator;
+
+  GenerationStore() {}
+  GenerationStore(const GenerationStore &another) { this->copy_from(another); }
+  GenerationStore& operator=(const GenerationStore &another)
+  {
+    if (this != &another)
+      this->copy_from(another);
+    return *this;
+  }
+
+  size_t size() const { return this->generations.size(); }
+  bool empty() const { return this->generations.empty(); }
+  void clear() { this->generations.clear(); }
+  Particles& operator[](size_t g) { return *this->generations[g]; }
+  const Particles& operator[](size_t g) const { return *this->generations[g]; }
+  Particles& front() { return *this->generations.front(); }
+  const Particles& front() const { return *this->generations.front(); }
+  Particles& back() { return *this->generations.back(); }
+  const Particles& back() const { return *this->generations.back(); }
+  void push_back(const Particles &generation) { this->generations.push_back(std::unique_ptr<Particles>(new Particles(generation))); }
+  void push_back(Particles &&generation) { this->generations.push_back(std::unique_ptr<Particles>(new Particles(std::move(generation)))); }
+  // the oldest n generations removed (the others keep their addresses)
+  void pop_front(size_t n = 1)
+  {
+    n = std::min(n, this->generations.size());
+    this->generations.erase(this->generations.begin(), this->generations.begin() + n);
+  }
+  iterator begin() { return iterator(this->generations.begin()); }
+  iterator end() { return iterator(this->generations.end()); }
+  const_iterator begin() const { return const_iterator(this->generations.begin()); }
+  const_iterator end() const { return const_iterator(this->generations.end()); }
+
+private:
+  void copy_from(const GenerationStore &another)
+  {
+    this->generations.clear();
+    this->generations.reserve(another.generations.size());
+    for (const auto &g : another.generations)
+      this->generations.push_back(std::unique_ptr<Particles>(new Particles(*g)));
+  }
+  Store generations;
+};
 
 class SMCOutput : public LikelihoodEstimatorOutput
 {
@@ -113,8 +197,8 @@ public:
   Particles back() const;
   Particles& back();
   
-  std::deque<Particles>::iterator end();
-  std::deque<Particles>::const_iterator end() const;
+  GenerationStore::iterator end();
+  GenerationStore::const_iterator end() const;
   
   // (P7 stage 3) with its SMC's smoothing = pareto, the latest weights are
   // Pareto smoothed first, wherever a sampler takes its evidence step
@@ -130,6 +214,7 @@ public:
   void hold_generation(const Particles &generation) { this->all_particles.clear(); this->all_particles.push_back(generation); }
   Particles* add_particles();
   Particles* add_particles(Particles* most_recent_particles);
+  void free_untaken_spares();
   void add_proposed_particles(const Particles &latest_proposals);
   void update_weights(const arma::colvec &latest_unnormalised_log_incremental_weights);
   void normalise_and_resample_weights();
@@ -230,7 +315,7 @@ protected:
   // Stored in ModelAndAlgorithm or in main.
   SMC* estimator;
   
-  std::deque<Particles> all_particles;
+  GenerationStore all_particles;
 
   // The stored generations of a nested run in compact form (see
   // SMC::compact_stored_output): once compacted, all_particles is empty and
@@ -266,7 +351,7 @@ protected:
   // particles kept
   void fill_compact_generations(size_t first, size_t last = size_t(-1), bool renormalise = false);
   
-  std::deque<Particles> all_proposed;
+  GenerationStore all_proposed;
   
   size_t lag;
   size_t output_lag;

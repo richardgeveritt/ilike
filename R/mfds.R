@@ -33,6 +33,8 @@
 #' @param keep_temporary_recipe_code (optional) Keep the generated C++ code.
 #' @param seed (optional) The seed of the random number generator.
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param parallel (optional) TRUE: the members' own work (simulating each member's data and its perturbation) runs in parallel threads, in chunks of grain_size members. The results are those of parallel = FALSE with the same seed and grain_size. Needs a model written in C++ (or with ilike:: built-in functions).
+#' @param grain_size (optional) The number of members whose own work is done together, as one chunk (default 64; before version 0.0.237.1 it was 100000, so that all members were one chunk). Each chunk has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more members than grain_size (and not on whether the run is parallel).
 #' @return Invisibly, the folder holding the results.
 #' @export
 MFDS = function(recipe,
@@ -49,7 +51,9 @@ MFDS = function(recipe,
                 verify_cpp_function_types = FALSE,
                 keep_temporary_recipe_code = FALSE,
                 seed = NULL,
-                algorithm = NULL)
+                algorithm = NULL,
+                parallel = FALSE,
+                grain_size = 64)
 {
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
@@ -82,6 +86,10 @@ MFDS = function(recipe,
   if (!is.numeric(number_of_ensemble_members) || (number_of_ensemble_members < 2) ||
       (number_of_ensemble_members != round(number_of_ensemble_members)))
     stop("MFDS: number_of_ensemble_members must be a whole number of at least 2.")
+  if (!is.numeric(grain_size) || (length(grain_size) != 1) || (grain_size < 1) || (grain_size != round(grain_size)))
+    stop("MFDS: grain_size must be a positive whole number.")
+  # parallel = TRUE: refuse models that call R; pass the number of threads
+  recipe = prepare_parallel(recipe, parallel)
 
   results_directory = make_results_directory(results_name, results_path)
 
@@ -96,7 +104,9 @@ MFDS = function(recipe,
              delta_t,
              max(2, iterations_to_store),
              results_directory,
-             seed)
+             seed,
+             isTRUE(parallel),
+             grain_size)
 
   invisible(file.path(results_path, results_name))
 }

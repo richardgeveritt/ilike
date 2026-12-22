@@ -22,6 +22,11 @@ test_that("compact ensembles give the same runs as member objects", {
   eval(parse(text = src[grep("^enkf_check_files", src):(grep("^test_that\\(\"EnKF runs a data covariance", src) - 1)]))
   d = enkf_check_files(TRUE, TRUE, 100, "sqrt")
   on.exit(unlink(d, recursive = TRUE), add = TRUE)
+  # (C2090) one chunk of members on both paths: member objects are not run in
+  # chunks, and with more members than grain_size (default 64) the compact
+  # path's chunks draw other random numbers
+  e = readLines(file.path(d, "enkf.ilike"))
+  writeLines(sub("shifter = \"sqrt\")", "shifter = \"sqrt\", grain_size = 100000)", e, fixed = TRUE), file.path(d, "enkf.ilike"))
   z = both_ways(function() enkf_check(d)[["enkf"]])
   expect_identical(z$compact, z$rich)
   # (C282) two predictions per update: the measurement is simulated for the
@@ -46,7 +51,7 @@ test_that("compact ensembles give the same runs as member objects", {
                "/***linear_gaussian_data_model,ilike::linear_gaussian_data_model(y,theta,diag(2),diag(2))***/", "",
                "/***enk_sequence,ilike::annealing(power,c(0,0.25,0.5,1))***/"), f)
   r3 = suppressMessages(compile_old(f))
-  z = both_ways(function() suppressMessages(ilike::IENKI(r3, number_of_ensemble_members = 200, seed = 1)))
+  z = both_ways(function() suppressMessages(ilike::IENKI(r3, number_of_ensemble_members = 200, seed = 1, grain_size = 1000)))
   expect_identical(z$compact, z$rich)
 
   g = tempfile(fileext = ".ilike")
@@ -61,7 +66,7 @@ test_that("compact ensembles give the same runs as member objects", {
   mfds = function() {
     name = basename(tempfile("mfds_compact_"))
     on.exit(unlink(name, recursive = TRUE), add = TRUE)
-    suppressMessages(ilike::MFDS(r4, results_name = name, number_of_ensemble_members = 100, number_of_iterations = 4, seed = 1))
+    suppressMessages(ilike::MFDS(r4, results_name = name, number_of_ensemble_members = 100, number_of_iterations = 4, seed = 1, grain_size = 1000))
     ilike::load_enk_output(name)$Value
   }
   z = both_ways(mfds)

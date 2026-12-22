@@ -174,6 +174,47 @@ double GaussianRandomWalkProposalKernel::specific_evaluate_kernel_from_parameter
   return output;
 }
 
+bool GaussianRandomWalkProposalKernel::gaussian_whitening(const Parameters &example,
+                                                          std::vector<std::string> &variables,
+                                                          std::vector<arma::mat> &whitening,
+                                                          double &log_constant) const
+{
+  variables.clear();
+  whitening.clear();
+  log_constant = 0.0;
+  if ((typeid(*this) != typeid(GaussianRandomWalkProposalKernel)) || (this->get_transform() != NULL) ||
+      this->has_fresh_inactive() || this->has_active_indicator() || this->proposal_info.empty())
+    return false;
+  for (auto i = this->proposal_info.begin(); i != this->proposal_info.end(); ++i)
+  {
+    const GaussianProposalInfo &info = i->second;
+    const arma::uword d = example.get_colvec(i->first).n_elem;
+    const arma::mat &inv_chol = info.get_inv_chol();
+    const double scale = info.get_double_scale();
+    if ((d == 0) || (inv_chol.n_rows == 0))
+      return false;
+    arma::mat W;
+    double constant;
+    if (inv_chol.n_rows == d)
+    {
+      // Sigma = chol^T chol, so Sigma^{-1} = inv_chol inv_chol^T
+      W = inv_chol.t()/std::sqrt(scale);
+      constant = -(double(d)/2.0)*std::log(2.0*M_PI) - 0.5*(double(d)*std::log(scale) + info.get_logdet());
+    }
+    else if (inv_chol.n_rows == 1)
+    {
+      W = arma::eye(d, d)*(inv_chol(0, 0)/std::sqrt(scale));
+      constant = double(d)*(-0.5*std::log(2.0*M_PI) - 0.5*(std::log(scale) + info.get_logdet()));
+    }
+    else
+      return false; // a size mismatch: the per-pair evaluation reports it
+    variables.push_back(i->first);
+    whitening.push_back(W);
+    log_constant = log_constant + constant;
+  }
+  return true;
+}
+
 double GaussianRandomWalkProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
                                                                             const Particle &old_particle) const
 {

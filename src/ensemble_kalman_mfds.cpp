@@ -147,13 +147,11 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
 
   this->ensemble_factors.reset(new VectorEnsembleFactors(measurement_covariance_estimators));
   
-  if (parallel_in==TRUE)
-  {
-  }
-  else
-  {
-    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-  }
+  // (C2070) one worker; with parallel_in (and more members than
+  // grain_size_in) the members' own work runs in chunks of grain_size_in
+  // in parallel threads (it was refused before: no worker was made)
+  this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+  this->set_member_chunks(parallel_in, grain_size_in);
   
   std::vector<double> schedule_in;
   schedule_in.push_back(0.0);
@@ -231,13 +229,11 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   // Huang et al. (the fixed point would not be the posterior); not used.
   Rcpp::stop("EnsembleKalmanMFDS: this constructor (no prior in the augmented observation) is not available; use the one with prior means and covariances.");
   
-  if (parallel_in==TRUE)
-  {
-  }
-  else
-  {
-    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-  }
+  // (C2070) one worker; with parallel_in (and more members than
+  // grain_size_in) the members' own work runs in chunks of grain_size_in
+  // in parallel threads (it was refused before: no worker was made)
+  this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+  this->set_member_chunks(parallel_in, grain_size_in);
   
   std::vector<double> schedule_in;
   schedule_in.push_back(0.0);
@@ -313,13 +309,11 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   // Huang et al. (the fixed point would not be the posterior); not used.
   Rcpp::stop("EnsembleKalmanMFDS: this constructor (no prior in the augmented observation) is not available; use the one with prior means and covariances.");
   
-  if (parallel_in==TRUE)
-  {
-  }
-  else
-  {
-    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-  }
+  // (C2070) one worker; with parallel_in (and more members than
+  // grain_size_in) the members' own work runs in chunks of grain_size_in
+  // in parallel threads (it was refused before: no worker was made)
+  this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+  this->set_member_chunks(parallel_in, grain_size_in);
   
   std::vector<double> schedule_in;
   schedule_in.push_back(0.0);
@@ -475,8 +469,7 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixe
     this->the_worker->shift(&current_state->back(),
                             1.0/this->delta_t);
     // the prediction for the next iteration: inflation about the mean
-    this->predict(current_state);
-    this->the_worker->unpack_with_predicted(&current_state->back());
+    this->predict_unless_last(current_state);
     
     current_state->set_llhd(current_state->log_likelihood);
     current_state->set_time();
@@ -497,15 +490,35 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixe
   }
 }
 
-// (C281) as move without an MCMC: the state kept, its predicted measurement
-// and noise made again (with the member's own variables: only its state)
-void EnsembleKalmanMFDS::move_compact_member(RandomNumberGenerator &rng,
-                                             const Ensemble* current_ensemble,
-                                             size_t i,
-                                             Ensemble* next_ensemble)
+// (C281) as move without an MCMC. (C2140) The member is copied, with the
+// predicted measurement and noise unpack_with_predicted simulated for it at
+// the end of the last iteration: those are what the next analysis needs (h
+// at the inflated point, with its noise). The move used to simulate them
+// again from the same state, so every iteration ran the simulator twice per
+// member and the first results were never read.
+void EnsembleKalmanMFDS::move_compact_member_with(RandomNumberGenerator &rng,
+                                                  const Ensemble* current_ensemble,
+                                                  size_t i,
+                                                  CompactMemberWork &work)
 {
-  this->compact_member_state(current_ensemble, i, this->compact_current);
-  this->compact_member_rows(next_ensemble, i, this->compact_current.parameters);
+  size_t row = i - work.first_row;
+  arma::mat &packed = *work.packed;
+  if (packed.n_cols != current_ensemble->packed_members.n_cols)
+    packed.set_size(packed.n_rows, current_ensemble->packed_members.n_cols);
+  packed.row(row) = current_ensemble->packed_members.row(i);
+  for (size_t j = 0; j < work.measurement_states->size(); ++j)
+  {
+    const arma::mat &from_states = current_ensemble->compact_measurement_states[j];
+    const arma::mat &from_noise = current_ensemble->compact_noise[j];
+    arma::mat &states = (*work.measurement_states)[j];
+    arma::mat &noises = (*work.noise)[j];
+    if (states.n_cols != from_states.n_cols)
+      states.set_size(states.n_rows, from_states.n_cols);
+    if (noises.n_cols != from_noise.n_cols)
+      noises.set_size(noises.n_rows, from_noise.n_cols);
+    states.row(row) = from_states.row(i);
+    noises.row(row) = from_noise.row(i);
+  }
 }
 
 MoveOutput* EnsembleKalmanMFDS::move(RandomNumberGenerator &rng,
@@ -521,14 +534,24 @@ MoveOutput* EnsembleKalmanMFDS::move(RandomNumberGenerator &rng,
   }
   else
   {
-    Particle next_particle = particle.copy_without_factor_variables();
-    const EnsembleFactors* ensemble_factors = particle.ensemble_factor_variables->get_ensemble_factors();
-    if (ensemble_factors!=NULL)
-      next_particle.simulate_ensemble_factor_variables(ensemble_factors);
-    return new SinglePointMoveOutput(std::move(next_particle));
+    // (C2140) a copy, with its predicted measurement and noise (simulated
+    // when the predicted member was made); see move_compact_member_with
+    return new SinglePointMoveOutput(particle);
   }
-  
-  // also sim meas
+}
+
+// (C2150) the analysed members written back, and the predicted members (with
+// a simulation for each) made for the next iteration, unless this iteration
+// is the last: its predicted members would never be used
+void EnsembleKalmanMFDS::predict_unless_last(EnsembleKalmanOutput* current_state)
+{
+  if (this->number_of_iterations-1==current_state->enk_iteration)
+  {
+    this->the_worker->unpack(&current_state->back());
+    return;
+  }
+  this->predict(current_state);
+  this->the_worker->unpack_with_predicted(&current_state->back());
 }
 
 void EnsembleKalmanMFDS::predict(EnsembleKalmanOutput* simulation)
@@ -635,8 +658,7 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixe
     this->the_worker->shift(&current_state->back(),
                             1.0/this->delta_t);
     // the prediction for the next iteration: inflation about the mean
-    this->predict(current_state);
-    this->the_worker->unpack_with_predicted(&current_state->back());
+    this->predict_unless_last(current_state);
     
     current_state->set_llhd(current_state->log_likelihood);
     current_state->set_time();
@@ -750,8 +772,7 @@ void EnsembleKalmanMFDS::ensemble_kalman_subsample_evaluate_smcadaptive_part_giv
     this->the_worker->shift(&current_state->back(),
                             1.0/this->delta_t);
     // the prediction for the next iteration: inflation about the mean
-    this->predict(current_state);
-    this->the_worker->unpack_with_predicted(&current_state->back());
+    this->predict_unless_last(current_state);
     
     current_state->set_llhd(current_state->log_likelihood);
     current_state->set_time();

@@ -1670,6 +1670,9 @@ void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
     this->parallel_refused = true;
   next_particles->particles.clear();
   next_particles->particles.resize(N);
+  // (SMC² memory) this route makes its particles without the recycled
+  // spares; freed now, not kept (each a chain's state, filter included)
+  next_particles->spare.clear();
 
   RandomNumberGenerator first_stream(*worker->get_rng());
   first_stream.seed(worker->get_seed());
@@ -2217,6 +2220,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
     this->parallel_refused = true;
   next_particles->particles.clear();
   next_particles->particles.resize(N);
+  next_particles->spare.clear(); // (SMC² memory, as move_rich_in_chunks)
   // (W4) each chunk's moves and accepted moves (a chunk is run by one group)
   std::vector<size_t> moves_in_chunk(K, 0), accepted_in_chunk(K, 0);
 
@@ -4320,6 +4324,7 @@ void SMCMCMCMove::move_coupled_pairs(Particles* next_particles,
     this->parallel_refused = true;
   next_particles->particles.clear();
   next_particles->particles.resize(N);
+  next_particles->spare.clear(); // (SMC² memory, as move_rich_in_chunks)
   std::vector<size_t> &meeting_times = this->coupled_pairs->meeting_times;
   meeting_times.assign(P, 0);
   const size_t length = this->coupled_pairs->length;

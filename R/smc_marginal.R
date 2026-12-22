@@ -8,7 +8,7 @@
 #' @param write_factor_output (optional) If TRUE (default), write each point's factor outputs. FALSE writes only the points, weights and evidence.
 #' @param store (optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Also settable in an algorithm section (store = [theta, beta]).
 #' @param number_of_particles The number of particles.
-#' @param parallel (optional) Not available yet for marginal SMC (default FALSE).
+#' @param parallel (optional) If TRUE, the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles) is computed in parallel threads, the number set by RcppParallel::setThreadOptions. The results are exactly those of the sequential run with the same seed. The moves, the target's evaluation, resampling and writing output stay sequential. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), and weighting = "marginal" (default FALSE).
 #' @param smc_iterations_to_store (optional) The number of generations stored in memory as the algorithm is running (at least 2: the previous generation is read when the next is weighted).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each SMC step (TRUE/FALSE)?
 #' @param model_parameter_list (optional) A list containing parameters for the model.
@@ -78,9 +78,12 @@ SMC_marginal = function(recipe,
     weighting = "marginal"
   if (!(weighting %in% c("marginal", "backward")))
     stop(paste("SMC_marginal: weighting = ", weighting, " is not run by the kernel sampler (marginal or backward); run it with SMC().", sep = ""), call. = FALSE)
-  # (M1) the O(P^2) mixture is evaluated sequentially for now
-  if (isTRUE(parallel))
-    stop("SMC_marginal: parallel = TRUE is not available yet.")
+  # the O(P^2) mixture of marginal weighting in parallel threads; parallel =
+  # TRUE refuses models that call R, and passes the number of threads
+  if (isTRUE(parallel) && (weighting != "marginal"))
+    stop("SMC_marginal: parallel = TRUE is available with weighting = marginal only.", call. = FALSE)
+  recipe = prepare_parallel(recipe, parallel)
+  recipe$marginal_parallel = isTRUE(parallel)
   recipe$show_progress = isTRUE(progress)
   recipe$write_factor_output = write_factor_output
   recipe = set_stored_variables(recipe, store)

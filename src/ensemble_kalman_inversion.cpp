@@ -88,13 +88,11 @@ namespace ilike
     // this->particle_simulator = new ParameterParticleSimulator(proposal,
     //                                                          likelihood_estimators);
 
-    if (parallel_in == TRUE)
-    {
-    }
-    else
-    {
-      this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-    }
+    // (C2070) one worker; with parallel_in (and more members than
+    // grain_size_in) the members' own work runs in chunks of grain_size_in
+    // in parallel threads (it was refused before: no worker was made)
+    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+    this->set_member_chunks(parallel_in, grain_size_in);
 
     std::vector<double> schedule_in;
     schedule_in.push_back(0.0);
@@ -168,13 +166,11 @@ namespace ilike
     // this->particle_simulator = new ParameterParticleSimulator(proposal,
     //                                                          likelihood_estimators);
 
-    if (parallel_in == TRUE)
-    {
-    }
-    else
-    {
-      this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-    }
+    // (C2070) one worker; with parallel_in (and more members than
+    // grain_size_in) the members' own work runs in chunks of grain_size_in
+    // in parallel threads (it was refused before: no worker was made)
+    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+    this->set_member_chunks(parallel_in, grain_size_in);
 
     SMCCriterion *smc_criterion = new ESSSMCCriterion(annealing_desired_cess_in);
     this->sequencer = EnsembleSequencer(this->the_worker.get(),
@@ -246,13 +242,11 @@ namespace ilike
     // this->particle_simulator = new ParameterParticleSimulator(proposal,
     //                                                          likelihood_estimators);
 
-    if (parallel_in == TRUE)
-    {
-    }
-    else
-    {
-      this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-    }
+    // (C2070) one worker; with parallel_in (and more members than
+    // grain_size_in) the members' own work runs in chunks of grain_size_in
+    // in parallel threads (it was refused before: no worker was made)
+    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+    this->set_member_chunks(parallel_in, grain_size_in);
 
     SMCCriterion *smc_criterion = new ESSSMCCriterion(annealing_desired_cess_in);
     this->sequencer = EnsembleSequencer(this->the_worker.get(),
@@ -325,13 +319,11 @@ namespace ilike
     // this->particle_simulator = new ParameterParticleSimulator(proposal,
     //                                                          likelihood_estimators);
 
-    if (parallel_in == TRUE)
-    {
-    }
-    else
-    {
-      this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-    }
+    // (C2070) one worker; with parallel_in (and more members than
+    // grain_size_in) the members' own work runs in chunks of grain_size_in
+    // in parallel threads (it was refused before: no worker was made)
+    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+    this->set_member_chunks(parallel_in, grain_size_in);
 
     // using the vector to store the information needed later, when we can set up the sequence
     std::vector<double> schedule_in;
@@ -443,13 +435,11 @@ namespace ilike
     // this->particle_simulator = new ParameterParticleSimulator(proposal,
     //                                                          likelihood_estimators);
 
-    if (parallel_in == TRUE)
-    {
-    }
-    else
-    {
-      this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
-    }
+    // (C2070) one worker; with parallel_in (and more members than
+    // grain_size_in) the members' own work runs in chunks of grain_size_in
+    // in parallel threads (it was refused before: no worker was made)
+    this->the_worker.reset(new SequentialEnsembleKalmanWorker(this));
+    this->set_member_chunks(parallel_in, grain_size_in);
 
     this->sequencer = EnsembleSequencer(this->the_worker.get(),
                                         schedule_in,
@@ -782,13 +772,13 @@ namespace ilike
   // (C280) as move without an MCMC (copy_without_factor_variables, then
   // simulate_ensemble_factor_variables): the state kept, its predicted
   // measurement and noise made again, in the same order of draws
-  void EnsembleKalmanInversion::move_compact_member(RandomNumberGenerator &rng,
-                                                    const Ensemble* current_ensemble,
-                                                    size_t i,
-                                                    Ensemble* next_ensemble)
+  void EnsembleKalmanInversion::move_compact_member_with(RandomNumberGenerator &rng,
+                                                         const Ensemble* current_ensemble,
+                                                         size_t i,
+                                                         CompactMemberWork &work)
   {
-    this->compact_member_state(current_ensemble, i, this->compact_current);
-    this->compact_member_rows(next_ensemble, i, this->compact_current.parameters);
+    this->compact_member_state(current_ensemble, i, *work.current);
+    this->compact_member_rows_with(work, i, work.current->parameters);
   }
 
   MoveOutput *EnsembleKalmanInversion::move(RandomNumberGenerator &rng,

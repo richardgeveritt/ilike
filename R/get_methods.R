@@ -173,17 +173,6 @@ get_enk_sequences = function(model,model_parameters)
   get_smc_sequences(model,model_parameters,"enk_sequence")
 }
 
-# The parallel workers (RcppParallelSMCWorker and the ensemble Kalman
-# equivalents) are disconnected in the C++ code: with parallel = TRUE some
-# algorithms stop with "Parallel worker not set up" and others leave the worker
-# NULL and crash. Refuse the option here until the workers are restored
-# (dev/plan.md section 3.1).
-stop_if_parallel = function(parallel)
-{
-  if (isTRUE(parallel))
-    stop("parallel = TRUE is not available yet: run with parallel = FALSE.")
-}
-
 # TRUE if the recipe, or a recipe nested in it (an algorithmic likelihood's
 # model), contains functions that call R (R expressions; R, Python or Julia
 # functions).

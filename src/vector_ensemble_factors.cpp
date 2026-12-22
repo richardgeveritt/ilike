@@ -494,4 +494,12 @@ arma::colvec VectorEnsembleFactors::compact_shift(size_t j, const arma::colvec &
 {
   return this->measurement_covariance_estimators[j]->compact_shift(measurement_state, noise, inverse_incremental_temperature);
 }
+// (C2070) each measurement estimator draws its noise from this generator
+void VectorEnsembleFactors::redirect_random_numbers(RandomNumberGenerator* rng_in, size_t* seed_in)
+{
+  for (auto &estimator : this->measurement_covariance_estimators)
+    if (estimator != NULL)
+      estimator->redirect_random_numbers(rng_in, seed_in);
+}
+
 }

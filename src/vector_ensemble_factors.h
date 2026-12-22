@@ -32,6 +32,9 @@ public:
                                             const std::vector<arma::mat> &inv_sigma_precomps,
                                             const std::vector<double> &log_det_precomps) const;
   size_t number_of_measurement_factors() const { return this->measurement_covariance_estimators.size(); }
+  // (C2070) each measurement estimator draws its noise from this generator
+  // (as HMMEnsembleFactors does, C270): EnKI's and MFDS's chunks of members
+  void redirect_random_numbers(RandomNumberGenerator* rng_in, size_t* seed_in);
   bool supports_compact_members() const;
   arma::colvec compact_measurement_state(size_t j, const Parameters &parameters);
   arma::colvec compact_noise(size_t j);
