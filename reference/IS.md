@@ -73,9 +73,10 @@ IS(
   RcppParallel::setThreadOptions). The results are exactly those of the
   sequential run with the same seed and grain_size. Needs a model
   written in C++ or with ilike:: built-in functions (not R, Python or
-  Julia), a fixed target, and factors that do not estimate their
-  likelihood with an inner algorithm; otherwise the run is sequential,
-  with a warning.
+  Julia), a fixed target, and factors that are exact or estimated by an
+  algorithm that can be copied for each thread (filters, an inner SMC
+  sampler, simulation-based likelihoods); otherwise the run is
+  sequential, with a warning.
 
 - model_parameter_list:
 

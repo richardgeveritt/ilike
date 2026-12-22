@@ -6,13 +6,13 @@ self-normalised importance sampler) with N particles and the target,
 from the distribution of its estimate of the normalising constant
 (Biswas, Jacob and Vanetti 2019, section 4). Particle independent
 Metropolis-Hastings with the sampler as its proposal, coupled with lag
-L, gives the bound E(1 - alpha(Z))/(1 - (1 - alpha(Z))^L), with alpha(z)
-= Emin(1, Z\*/z) the chain's mean acceptance probability from an
-estimate z, Z\* a new run's estimate, and Z the estimate after L - 1
-steps of the chain started from a run. It depends only on the law of the
-estimate, which independent runs of the sampler give: run it R times
-with different seeds (IS or SMC_with_MCMC, whose value is the run's log
-estimate) and give their log estimates.
+L, gives the bound `E[(1 - alpha(Z))/(1 - (1 - alpha(Z))^L)]`, with
+`alpha(z) = E[min(1, Z*/z)]` the chain's mean acceptance probability
+from an estimate z, Z\* a new run's estimate, and Z the estimate after
+L - 1 steps of the chain started from a run. It depends only on the law
+of the estimate, which independent runs of the sampler give: run it R
+times with different seeds (IS or SMC_with_MCMC, whose value is the
+run's log estimate) and give their log estimates.
 
 ## Usage
 

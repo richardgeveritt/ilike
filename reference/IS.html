@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.238.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.241.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -97,7 +97,7 @@
 
 
 <dt id="arg-parallel">parallel<a class="anchor" aria-label="anchor" href="#arg-parallel"></a></dt>
-<dd><p>(optional) If TRUE, the chunks of grain_size points are simulated and weighted in parallel threads (the number set by RcppParallel::setThreadOptions). The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), a fixed target, and factors that do not estimate their likelihood with an inner algorithm; otherwise the run is sequential, with a warning.</p></dd>
+<dd><p>(optional) If TRUE, the chunks of grain_size points are simulated and weighted in parallel threads (the number set by RcppParallel::setThreadOptions). The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), a fixed target, and factors that are exact or estimated by an algorithm that can be copied for each thread (filters, an inner SMC sampler, simulation-based likelihoods); otherwise the run is sequential, with a warning.</p></dd>
 
 
 <dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>

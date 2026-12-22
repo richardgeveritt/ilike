@@ -61,8 +61,14 @@ PF(
 
 - parallel:
 
-  (optional) Set to true to perform the importance sampling in parallel,
-  false for serial.
+  (optional) If TRUE, each step's particles are moved and weighted in
+  parallel threads, in chunks of grain_size (the number of threads is
+  set by RcppParallel::setThreadOptions). The results are exactly those
+  of a sequential run. Sharing out each step costs a few tens of
+  microseconds, so a cheap model gains only with about a thousand
+  particles or more (fewer when the threads are limited to the
+  computer's fast cores); a costly transition or measurement gains with
+  fewer particles.
 
 - smc_iterations_to_store:
 

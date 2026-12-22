@@ -82,8 +82,9 @@ MCMC(
   in parallel. The results are exactly those of the sequential run with
   the same seed and grain_size. Needs a model written in C++ or with
   ilike:: built-in functions, exact factors or factors estimated by
-  filters or simulation-based likelihoods (sbi), and a fixed number of
-  iterations; otherwise the chains are run sequentially, with a warning.
+  filters, an inner SMC sampler (integrate u with smc(...)) or
+  simulation-based likelihoods (sbi), and a fixed number of iterations;
+  otherwise the chains are run sequentially, with a warning.
 
 - model_parameter_list:
 

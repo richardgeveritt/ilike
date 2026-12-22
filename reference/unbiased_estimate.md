@@ -65,10 +65,10 @@ unbiased_estimate(
   deviation and n the pairs used: their bound, with the unknown standard
   deviation estimated.
 
-  With g, the estimate is unbiased for g of the expectation, g(Ef), for
-  a smooth function g (Wang and Wang 2022, Algorithm 1): h then returns
-  the vector f (with parameter, one element), g takes that vector and
-  returns one number, e.g. the ratio of two expectations with
+  With g, the estimate is unbiased for g of the expectation, `g(E[f])`,
+  for a smooth function g (Wang and Wang 2022, Algorithm 1): h then
+  returns the vector f (with parameter, one element), g takes that
+  vector and returns one number, e.g. the ratio of two expectations with
   `h = function(s) c(s$a, s$b)` and `g = function(m) m[1]/m[2]`. A fixed
   number of groups is formed, group i of 2^N_i consecutive pairs, with
   N_i \>= 1 drawn from a geometric distribution with success probability
@@ -111,7 +111,7 @@ unbiased_estimate(
 - g:
 
   (optional) A function of the vector of expectations of h, returning
-  one number: the estimate is then of g(Eh).
+  one number: the estimate is then of `g(E[h])`.
 
 - p:
 

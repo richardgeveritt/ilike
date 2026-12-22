@@ -19,7 +19,7 @@ interval is valid as their number grows."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.238.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.241.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -107,7 +107,7 @@ tails of H (Lugosi and Mendelson 2019; Deligiannidis, Jacob, Khribch and
 Wang 2024, section 6). The interval is the estimate plus or minus
 s sqrt(32 log(1/(1 - level))/n), with s the pairs' standard deviation and n
 the pairs used: their bound, with the unknown standard deviation estimated.</p>
-<p>With g, the estimate is unbiased for g of the expectation, g(Ef), for a
+<p>With g, the estimate is unbiased for g of the expectation, <code>g(E[f])</code>, for a
 smooth function g (Wang and Wang 2022, Algorithm 1): h then returns the
 vector f (with parameter, one element), g takes that vector and returns one
 number, e.g. the ratio of two expectations with
@@ -147,7 +147,7 @@ a path that no other factor reads (as pimh requires).</p></dd>
 
 
 <dt id="arg-g">g<a class="anchor" aria-label="anchor" href="#arg-g"></a></dt>
-<dd><p>(optional) A function of the vector of expectations of h, returning one number: the estimate is then of g(Eh).</p></dd>
+<dd><p>(optional) A function of the vector of expectations of h, returning one number: the estimate is then of <code>g(E[h])</code>.</p></dd>
 
 
 <dt id="arg-p">p<a class="anchor" aria-label="anchor" href="#arg-p"></a></dt>

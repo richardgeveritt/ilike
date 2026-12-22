@@ -4,9 +4,9 @@ The log evidence, log Z, by bridge sampling (Meng and Wong 1996; Gelman
 and Meng 1998, section 3.2): from draws of the posterior p(theta \| y) =
 q1(theta)/Z, with q1 = p(theta) p(y \| theta), and draws of a proposal
 density g with a known normalising constant, the ratio Z of the two
-normalising constants by Meng and Wong's optimal iterative estimator r =
-(1/n_g) sum_g l/(s_1 l + s_g r) / (1/n_1) sum_1 1/(s_1 l + s_g r), l =
-q1/g, iterated to convergence from r = 1 (on the log scale). Each
+normalising constants by Meng and Wong's optimal iterative estimator
+`r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
+l = q1/g, iterated to convergence from r = 1 (on the log scale). Each
 iterate is a consistent estimate; the limit has the smallest asymptotic
 error for independent draws. The proposal is a normal with the mean and
 covariance of one half of the posterior draws, and the other half enter
@@ -72,28 +72,26 @@ bridge_sampling(
   (optional) The most iterations (default 1000). With bridge = "path",
   the bridges are along the algorithm section's annealing path instead
   (Meng and Wong's multiple bridges; Gelman and Meng 1998, eq. 37, of
-  which path sampling is the limit): the section's sequence =
-  annealing(power, ..., factors =
-  [...](https://rdrr.io/r/base/dots.html)) (with from =
-  [...](https://rdrr.io/r/base/dots.html) for a path between two models,
-  the estimate then the log ratio of their evidences) gives the path,
-  and draws at each power come from one MCMC run per power of grid
-  (sampler = "mcmc", default grid (j/20)^5, the section an MCMC section)
-  or from the generations of one annealing SMC run of the section
-  (sampler = "smc", an SMC section). Between neighbouring powers the log
-  ratio of the two densities at a draw is the difference of the powers
-  times U (the log likelihood of the factors annealed in less that of
-  those annealed out), so each bridge needs only the draws' U, read from
-  the runs' factor outputs (the factors must be exact). log Z is the sum
-  of the bridges' log ratios. Each bridge's shares and error use the
-  effective sizes of its two sets of draws: the weights' for SMC, a
-  batch-means estimate for each MCMC run. With MCMC the estimate has a
-  small bias that shrinks as the runs lengthen (the ratio estimator's,
-  of order one over the effective number of draws, summed over the
-  bridges); with SMC the reported error treats the generations as
-  independent, which they are not, and is too small (repeated runs give
-  the real spread). This needs no normal approximation, so it suits
-  posteriors far from normal.
+  which path sampling is the limit): the section's
+  `sequence = annealing(power, ..., factors = [...])` (with
+  `from = [...]` for a path between two models, the estimate then the
+  log ratio of their evidences) gives the path, and draws at each power
+  come from one MCMC run per power of grid (sampler = "mcmc", default
+  grid (j/20)^5, the section an MCMC section) or from the generations of
+  one annealing SMC run of the section (sampler = "smc", an SMC
+  section). Between neighbouring powers the log ratio of the two
+  densities at a draw is the difference of the powers times U (the log
+  likelihood of the factors annealed in less that of those annealed
+  out), so each bridge needs only the draws' U, read from the runs'
+  factor outputs (the factors must be exact). log Z is the sum of the
+  bridges' log ratios. Each bridge's shares and error use the effective
+  sizes of its two sets of draws: the weights' for SMC, a batch-means
+  estimate for each MCMC run. With MCMC the estimate has a small bias
+  that shrinks as the runs lengthen (the ratio estimator's, of order one
+  over the effective number of draws, summed over the bridges); with SMC
+  the reported error treats the generations as independent, which they
+  are not, and is too small (repeated runs give the real spread). This
+  needs no normal approximation, so it suits posteriors far from normal.
 
   With grid = "tuned", a pilot run on the default points (a share pilot
   of the section's iterations) measures each bridge's spread of log
@@ -113,18 +111,18 @@ bridge_sampling(
   path_sampling's results along a parameter carry it too.
 
   The path can also run along a model parameter that the factors read,
-  with sequence = parameter(s, [...](https://rdrr.io/r/base/dots.html),
-  factors = [...](https://rdrr.io/r/base/dots.html)) in the section (for
-  example the noise s of yi ~ norm(mu, s); factors names those that read
-  s). The estimate is then log z(s_K) - log z(s_1), z(s) the evidence
-  with s held at that value (a marginal likelihood as a function of s).
-  The draws at each value come from one MCMC run held there (sampler =
-  "mcmc", grid default the sequence's values; no move may change s) or
-  from the generations of one SMC run along the sequence (sampler =
-  "smc"); each bridge's log ratios are the differences of the named
-  factors evaluated at the two values of s at each draw. The attribute
-  curve gives log z at each value over log z at the first (for an
-  annealing path, over z at power 0), with its standard error.
+  with `sequence = parameter(s, [...], factors = [...])` in the section
+  (for example the noise s of `y[i] ~ norm(mu, s)`; factors names those
+  that read s). The estimate is then log z(s_K) - log z(s_1), z(s) the
+  evidence with s held at that value (a marginal likelihood as a
+  function of s). The draws at each value come from one MCMC run held
+  there (sampler = "mcmc", grid default the sequence's values; no move
+  may change s) or from the generations of one SMC run along the
+  sequence (sampler = "smc"); each bridge's log ratios are the
+  differences of the named factors evaluated at the two values of s at
+  each draw. The attribute curve gives log z at each value over log z at
+  the first (for an annealing path, over z at power 0), with its
+  standard error.
 
 - transform:
 

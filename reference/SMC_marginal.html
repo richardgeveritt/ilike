@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.238.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.241.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -63,7 +63,8 @@
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"ilike.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  weighting <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  proposal <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  proposal <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  grain_size <span class="op">=</span> <span class="fl">64</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -96,7 +97,7 @@
 
 
 <dt id="arg-parallel">parallel<a class="anchor" aria-label="anchor" href="#arg-parallel"></a></dt>
-<dd><p>(optional) If TRUE, the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles) is computed in parallel threads, the number set by RcppParallel::setThreadOptions. The results are exactly those of the sequential run with the same seed. The moves, the target's evaluation, resampling and writing output stay sequential. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), and weighting = "marginal" (default FALSE).</p></dd>
+<dd><p>(optional) If TRUE, the work at each particle is shared between parallel threads, the number set by RcppParallel::setThreadOptions: the target and the kernel's gradients and densities, when every factor can be evaluated by several threads at once (exact and annealed factors, not likelihoods estimated by simulation or by an inner algorithm), and with weighting = "marginal" the mixture in each particle's weight (the kernel around every particle of the previous generation, the part whose cost grows with the square of the number of particles). The results are exactly those of the sequential run with the same seed and grain_size. Moves beside the kernel (rejuvenation, with weighting = "backward") run in parallel in chunks of grain_size particles. The kernel's draws, resampling and writing output stay sequential; a warning says when a part that could be long did. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia) (default FALSE).</p></dd>
 
 
 <dt id="arg-smc-iterations-to-store">smc_iterations_to_store<a class="anchor" aria-label="anchor" href="#arg-smc-iterations-to-store"></a></dt>
@@ -153,6 +154,10 @@
 
 <dt id="arg-proposal">proposal<a class="anchor" aria-label="anchor" href="#arg-proposal"></a></dt>
 <dd><p>(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal (with weighting = marginal). Needs the recipe given as its file(s), not compiled.</p></dd>
+
+
+<dt id="arg-grain-size">grain_size<a class="anchor" aria-label="anchor" href="#arg-grain-size"></a></dt>
+<dd><p>(optional) The number of particles whose rejuvenation moves (moves beside the kernel, with weighting = "backward") are run together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so with such moves results depend on the seed and on grain_size when there are more particles than grain_size (and not on whether the run is parallel). Without them it changes nothing.</p></dd>
 
 </dl></div>
     <div class="section level2">

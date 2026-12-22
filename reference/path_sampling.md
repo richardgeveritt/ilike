@@ -103,12 +103,12 @@ per_value and curve.
 
 method = "unbiased" (the default): an unbiased estimate of log Z
 (Rischard, Jacob and Pillai 2018, arXiv 1810.01382, section 3.1). Each
-pair of coupled chains draws its own lambda from a density q on 0, 1,
-runs unbiased MCMC with the likelihood raised to that power, and gives
-an unbiased estimate of that expectation; divided by q(lambda) it is an
-unbiased estimate of log Z (SMC and importance sampling are unbiased for
-Z, not log Z). The estimate is the average over pairs, with its standard
-error from their spread.
+pair of coupled chains draws its own lambda from a density q on
+`[0, 1]`, runs unbiased MCMC with the likelihood raised to that power,
+and gives an unbiased estimate of that expectation; divided by q(lambda)
+it is an unbiased estimate of log Z (SMC and importance sampling are
+unbiased for Z, not log Z). The estimate is the average over pairs, with
+its standard error from their spread.
 
 method = "mcmc": power posteriors (Friel and Pettitt 2008). One MCMC
 chain at each power of grid (default (0, 1/20, ..., 1)^5, which puts
@@ -125,24 +125,24 @@ trapezoidal rule over the schedule, Zhou, Johansen and Aston 2016); the
 section is an SMC section.
 
 The recipe's algorithm section gives the moves and the path: an
-annealing sequence, sequence = annealing(power, 0, 1, factors =
-[...](https://rdrr.io/r/base/dots.html)), names the factors raised to
-the power (its schedule is not used). They must be exact (not estimates:
-the expectation of the log of an estimate is not the log likelihood).
-The section's estimator = unbiased(burn_in = k, length = l, lag = L)
-gives the settings of each pair, as for unbiased_MCMC.
+annealing sequence,
+`sequence = annealing(power, [0, 1], factors = [...])`, names the
+factors raised to the power (its schedule is not used). They must be
+exact (not estimates: the expectation of the log of an estimate is not
+the log likelihood). The section's estimator = unbiased(burn_in = k,
+length = l, lag = L) gives the settings of each pair, as for
+unbiased_MCMC.
 
-Along a model parameter that the factors read (sequence = parameter(s,
-[...](https://rdrr.io/r/base/dots.html), factors =
-[...](https://rdrr.io/r/base/dots.html)), e.g. the noise s of yi ~
-norm(mu, s)), the estimate is log z(s_K) - log z(s_1), z(s) the evidence
-with s held at that value: the integral over s of the expectation of the
-derivative in s of the factors that read s (from the gradient), by the
-trapezoidal rule, with draws from one MCMC run at each value of grid
-(method = "mcmc", default the sequence's values; no move may change s)
-or from the generations of one SMC run along the sequence (method =
-"smc"). The attributes per_value (each value's expectation) and curve
-(log z at each value over log z at the first) give the curve.
+Along a model parameter that the factors read
+(`sequence = parameter(s, [...], factors = [...])`, e.g. the noise s of
+`y[i] ~ norm(mu, s)`), the estimate is log z(s_K) - log z(s_1), z(s) the
+evidence with s held at that value: the integral over s of the
+expectation of the derivative in s of the factors that read s (from the
+gradient), by the trapezoidal rule, with draws from one MCMC run at each
+value of grid (method = "mcmc", default the sequence's values; no move
+may change s) or from the generations of one SMC run along the sequence
+(method = "smc"). The attributes per_value (each value's expectation)
+and curve (log z at each value over log z at the first) give the curve.
 bridge_sampling with bridge = "path" gives the same curve without the
 trapezoidal rule's error. With method = "unbiased" (a section with
 estimator = unbiased(...)), each pair holds its own s, drawn from q on
@@ -173,8 +173,8 @@ must cross the whole path: check visits. With rounds = R (an argument in
 refine the pseudo-prior, each one's Rao-Blackwellised curve becoming the
 next one's c; every run has c fixed, so each is a plain MCMC chain.
 
-With powers = "uniform", q is uniform on 0, 1. With powers = "tuned", a
-pilot runs pilot_pairs pairs at each power of grid, and q is
+With powers = "uniform", q is uniform on `[0, 1]`. With powers =
+"tuned", a pilot runs pilot_pairs pairs at each power of grid, and q is
 proportional to the square root of the mean square of the pairs'
 estimates at each power (interpolated linearly between them), the choice
 that minimises the estimate's variance (section 3.4); the pilot's cost
