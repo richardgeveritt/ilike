@@ -31,6 +31,7 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_bugs_model.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_ilike_file.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_ilike_version.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/convert_pymc_model.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/convert_stan_model.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/coupling_bounds.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/dc_tree.html</loc></url>
@@ -82,6 +83,8 @@
 <url><loc>https://richardgeveritt.github.io/ilike/reference/unbiased_MCMC.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/unbiased_estimate.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/whittle_diagnostic.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/write_algorithm.html</loc></url>
+<url><loc>https://richardgeveritt.github.io/ilike/reference/write_model.html</loc></url>
 <url><loc>https://richardgeveritt.github.io/ilike/reference/zero_variance.html</loc></url>
 </urlset>
 

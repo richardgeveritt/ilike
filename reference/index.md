@@ -80,6 +80,9 @@
 - [`convert_ilike_version()`](https://richardgeveritt.github.io/ilike/reference/convert_ilike_version.md)
   : Convert .ilike files between versions of the package
 
+- [`convert_pymc_model()`](https://richardgeveritt.github.io/ilike/reference/convert_pymc_model.md)
+  : Convert a PyMC model to the ilike language
+
 - [`convert_stan_model()`](https://richardgeveritt.github.io/ilike/reference/convert_stan_model.md)
   : Convert a Stan program to the ilike language
 
@@ -251,6 +254,12 @@
 
 - [`whittle_diagnostic()`](https://richardgeveritt.github.io/ilike/reference/whittle_diagnostic.md)
   : Whether the Whittle approximation is accurate for a model
+
+- [`write_algorithm()`](https://richardgeveritt.github.io/ilike/reference/write_algorithm.md)
+  : Write an algorithm as mathematics
+
+- [`write_model()`](https://richardgeveritt.github.io/ilike/reference/write_model.md)
+  : Write a model as mathematics
 
 - [`zero_variance()`](https://richardgeveritt.github.io/ilike/reference/zero_variance.md)
   : Zero-variance estimates of posterior expectations from an MCMC run.

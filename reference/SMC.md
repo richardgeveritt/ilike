@@ -18,7 +18,12 @@ tempering sequence, …), choosing how a moved particle is weighted by
   the backward kernel is K evaluated backwards (weighting =
   backward(reverse)), so that for a symmetric kernel no kernel density
   is evaluated. Any kernel with a density can be used, an unadjusted
-  Langevin step (kernel = langevin(…)) among them.
+  Langevin step (kernel = langevin(…)) among them. If the kernel can
+  step to where the prior or the likelihood is zero, the backward kernel
+  is cut to where they are not, by extra draws of the kernel for each
+  particle (with an evaluation of the prior at each and, where the
+  likelihood has zeros, of the likelihood), so that the evidence stays
+  unbiased; other runs make no such draws.
 
 - `"marginal"`: marginal SMC (as
   [`SMC_marginal`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)):

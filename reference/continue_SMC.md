@@ -117,15 +117,15 @@ members, a Kalman filter's mean and covariance, with its estimate) is
 read back. The filter's `ssm(..., last_index = ...)` is raised by the
 number of new rows, each row being one observation, and a hidden Markov
 model's `forward(...)`, which keeps nothing between steps, needs only
-that. A particle filter with the exchange step starts from the stored
-run's last number of particles. The ensemble Kalman filter's exchange
-step, a filter that keeps a path among the parameters (`path = x`) and a
-state-space model written as model statements whose number of times is
-fixed when compiling are refused (a hidden Markov model written with
-loops to the data's size, `for (t in 2:length(y))`, continues); a last
-index written `length(y) - 1` is read from the data. A simulation-based
-likelihood (`sbi(...)` with `sl`, `energy_score`, `kernel_score`, `mmd`,
-with or without `pro`, or the ABC kernels `euclidean_uniform_abc`,
+that. A particle or ensemble Kalman filter with the exchange step starts
+from the stored run's last number of particles or members. A filter that
+keeps a path among the parameters (`path = x`) and a state-space model
+written as model statements whose number of times is fixed when
+compiling are refused (a hidden Markov model written with loops to the
+data's size, `for (t in 2:length(y))`, continues); a last index written
+`length(y) - 1` is read from the data. A simulation-based likelihood
+(`sbi(...)` with `sl`, `energy_score`, `kernel_score`, `mmd`, with or
+without `pro`, or the ABC kernels `euclidean_uniform_abc`,
 `lp_uniform_abc`, `gaussian_abc`, in the data sequence or outside it)
 continues exactly when its estimator was given `store_output = TRUE`:
 the run continued then wrote each final particle's simulations (and a

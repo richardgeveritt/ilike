@@ -146,11 +146,16 @@ SMC_with_MCMC(
 
 - grain_size:
 
-  (optional) The number of particles moved together (default 64). Each
-  chunk of particles has its own random-number stream, determined by the
-  seed and the chunk's position, so results depend on the seed and on
-  grain_size when there are more particles than grain_size (and will not
-  depend on whether the run is parallel).
+  (optional) The number of particles moved together (default 64). With
+  waste_free_chains, the number of chains moved together; when
+  grain_size is not given, that is 64 divided by the length of the
+  chains (number_of_particles/waste_free_chains), rounded up, so that a
+  chunk is still about 64 particles (before version 0.0.243.2 it was 64
+  chains, which ran up to 64 chains in one chunk and so on one thread).
+  Each chunk of particles has its own random-number stream, determined
+  by the seed and the chunk's position, so results depend on the seed
+  and on grain_size when there are more particles than grain_size (and
+  will not depend on whether the run is parallel).
 
 - check_factor_index:
 
