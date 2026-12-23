@@ -30,7 +30,7 @@ tune_unbiased_MCMC(recipe, pairs = 100, quantile = 0.99, ...)
 - ...:
 
   Other arguments of unbiased_MCMC (such as algorithm, initial_values,
-  seed, parallel or model_parameter_list); not burn_in, length, lag or
+  seed, parallel or constants); not burn_in, length, lag or
   results_name.
 
 ## Value

@@ -27,8 +27,9 @@ leave_out(
   current_rate = NULL,
   min_ess = 100,
   burn_in = 0,
-  model_parameter_list = list(),
-  seed = 1
+  constants = list(),
+  seed = 1,
+  model_parameter_list
 )
 ```
 
@@ -87,13 +88,20 @@ leave_out(
   (optional) For a Markov chain, the number of stored iterations to drop
   from each chain (default 0).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - seed:
 
   (optional) The seed of the folds and of estimated factors (default 1).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

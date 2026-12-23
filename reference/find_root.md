@@ -24,9 +24,10 @@ find_root(
   results_name = "",
   results_path = getwd(),
   algorithm = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   seed = 1,
-  ...
+  ...,
+  model_parameter_list
 )
 ```
 
@@ -56,9 +57,12 @@ find_root(
   (optional) The name of the algorithm section (needed when the recipe
   has several).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - seed:
 
@@ -69,6 +73,10 @@ find_root(
   Other arguments of
   [`MCMC`](https://richardgeveritt.github.io/ilike/reference/MCMC.md)
   (e.g. `number_of_chains`).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

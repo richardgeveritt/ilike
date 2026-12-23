@@ -8,7 +8,7 @@ lower layer), for example
 `proposal = mixture(k in 1:K, mvnorm(theta, centres[k, ], S))` in an
 algorithm section, with `centres` and `K` given to
 [`compile`](https://richardgeveritt.github.io/ilike/reference/compile.md)
-through `model_parameter_list`.
+through `constants`.
 
 ## Usage
 

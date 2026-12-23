@@ -4,7 +4,7 @@ Meng 1998, section 3.2): from draws of the posterior p(theta | y) =
 q1(theta)/Z, with q1 = p(theta) p(y | theta), and draws of a proposal density
 g with a known normalising constant, the ratio Z of the two normalising
 constants by Meng and Wong's optimal iterative estimator
-r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)],
+`r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
 l = q1/g, iterated to convergence from r = 1 (on the log scale). Each
 iterate is a consistent estimate; the limit has the smallest asymptotic
 error for independent draws. The proposal is a normal with the mean and
@@ -15,7 +15,7 @@ Meng 1998, section 3.2): from draws of the posterior p(theta | y) =
 q1(theta)/Z, with q1 = p(theta) p(y | theta), and draws of a proposal density
 g with a known normalising constant, the ratio Z of the two normalising
 constants by Meng and Wong's optimal iterative estimator
-r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)],
+`r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
 l = q1/g, iterated to convergence from r = 1 (on the log scale). Each
 iterate is a consistent estimate; the limit has the smallest asymptotic
 error for independent draws. The proposal is a normal with the mean and
@@ -29,7 +29,7 @@ that the proposal does not depend on the draws it is compared with."></head><bod
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -64,7 +64,7 @@ Meng 1998, section 3.2): from draws of the posterior p(theta | y) =
 q1(theta)/Z, with q1 = p(theta) p(y | theta), and draws of a proposal density
 g with a known normalising constant, the ratio Z of the two normalising
 constants by Meng and Wong's optimal iterative estimator
-<code>r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]</code>,
+`r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
 l = q1/g, iterated to convergence from r = 1 (on the log scale). Each
 iterate is a consistent estimate; the limit has the smallest asymptotic
 error for independent draws. The proposal is a normal with the mean and
@@ -84,14 +84,15 @@ that the proposal does not depend on the draws it is compared with.</p>
 <span>  tolerance <span class="op">=</span> <span class="fl">1e-10</span>,</span>
 <span>  max_iterations <span class="op">=</span> <span class="fl">1000</span>,</span>
 <span>  transform <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  bridge <span class="op">=</span> <span class="st">"normal"</span>,</span>
 <span>  sampler <span class="op">=</span> <span class="st">"mcmc"</span>,</span>
 <span>  grid <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  discard <span class="op">=</span> <span class="fl">0.1</span>,</span>
 <span>  initial_values <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  pilot <span class="op">=</span> <span class="fl">0.2</span>,</span>
-<span>  <span class="va">...</span></span>
+<span>  <span class="va">...</span>,</span>
+<span>  <span class="va">model_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -128,7 +129,7 @@ that the proposal does not depend on the draws it is compared with.</p>
 With bridge = "path", the bridges are along the algorithm section's
 annealing path instead (Meng and Wong's multiple bridges; Gelman and Meng
 1998, eq. 37, of which path sampling is the limit): the section's
-<code>sequence = annealing(power, ..., factors = [...])</code> (with <code>from = [...]</code> for a
+`sequence = annealing(power, ..., factors = [...])` (with `from = [...]` for a
 path between two models, the estimate then the log ratio of their
 evidences) gives the path, and draws at each power come from one MCMC run
 per power of grid (sampler = "mcmc", default grid (j/20)^5, the section an
@@ -161,8 +162,8 @@ posterior cdf of s under a uniform prior on the interval of its values (the
 trapezoidal rule on exp(log z) at the path's values). path_sampling's
 results along a parameter carry it too.</p>
 <p>The path can also run along a model parameter that the factors read, with
-<code>sequence = parameter(s, [...], factors = [...])</code> in the section (for
-example the noise s of <code>y[i] ~ norm(mu, s)</code>; factors names those that read
+`sequence = parameter(s, [...], factors = [...])` in the section (for
+example the noise s of `y[i] ~ norm(mu, s)`; factors names those that read
 s). The estimate is then log z(s_K) - log z(s_1), z(s) the evidence with s
 held at that value (a marginal likelihood as a function of s). The draws at
 each value come from one MCMC run held there (sampler = "mcmc", grid
@@ -178,8 +179,8 @@ with its standard error.</p></dd>
 <dd><p>(optional) If TRUE (the default), bounded parameters are mapped to the real line (above).</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters for the model.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-bridge">bridge<a class="anchor" aria-label="anchor" href="#arg-bridge"></a></dt>
@@ -199,7 +200,7 @@ with its standard error.</p></dd>
 
 
 <dt id="arg-initial-values">initial_values<a class="anchor" aria-label="anchor" href="#arg-initial-values"></a></dt>
-<dd><p>(optional) With bridge = "path" and sampler = "mcmc": one starting value for every run (default: independent draws from the prior).</p></dd>
+<dd><p>(optional) With bridge = "path" and sampler = "mcmc": one starting value for every run (default: independent draws from the prior). With bridge = "normal" and no samples: the starting values of its MCMC run, as in <code><a href="MCMC.html">MCMC</a></code>.</p></dd>
 
 
 <dt id="arg-pilot">pilot<a class="anchor" aria-label="anchor" href="#arg-pilot"></a></dt>
@@ -208,6 +209,10 @@ with its standard error.</p></dd>
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>With bridge = "path": other arguments of MCMC or SMC_with_MCMC.</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">

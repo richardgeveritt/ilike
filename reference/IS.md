@@ -13,9 +13,7 @@ IS(
   store = NULL,
   number_of_importance_points,
   parallel = FALSE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -27,7 +25,10 @@ IS(
   algorithm = NULL,
   proposal = NULL,
   iterations = 1,
-  adapt = "none"
+  adapt = "none",
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 ```
 
@@ -60,7 +61,7 @@ IS(
   (optional) The names of the variables to write to the results, e.g.
   c("theta", "beta") (default NULL: every variable). Weights and
   likelihoods are always written. Also settable in an algorithm section
-  (store = \[theta, beta\]).
+  (store = theta, beta).
 
 - number_of_importance_points:
 
@@ -78,17 +79,12 @@ IS(
   sampler, simulation-based likelihoods); otherwise the run is
   sequential, with a warning.
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
-
-- fixed_parameter_list:
-
-  (optional) A list containing parameters to condition on.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -119,12 +115,6 @@ IS(
 
   (optional) The seed for the random number generator.
 
-- progress:
-
-  (optional) If TRUE, show a progress bar (cli) while the algorithm
-  runs. Default getOption("ilike.progress", interactive()): shown in
-  interactive sessions only.
-
 - grain_size:
 
   (optional) The number of points simulated and weighted together
@@ -136,6 +126,12 @@ IS(
   particles until the chunk is weighted); a chunk larger than the number
   of points gives the results of a single generation.
 
+- progress:
+
+  (optional) If TRUE, show a progress bar (cli) while the algorithm
+  runs. Default getOption("ilike.progress", interactive()): shown in
+  interactive sessions only.
+
 - algorithm:
 
   (optional) For a recipe in the ilike language: the name of the
@@ -144,9 +140,11 @@ IS(
 - proposal:
 
   (optional) The importance proposal, written as in an algorithm
-  section, e.g. "mixture(\[norm(theta, -4, 1), norm(theta, 4, 1)\])" or
+  section, e.g. "mixture(norm(theta, -4, 1), norm(theta, 4, 1))" or
   "norm(theta, 0, 5)". It replaces the section's proposal. Needs the
-  recipe given as its file(s), not compiled.
+  recipe given as its file(s), not compiled. Or the object of
+  [`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md),
+  a proposal fitted to another run (the recipe may then be compiled).
 
 - iterations:
 
@@ -165,6 +163,18 @@ IS(
   so far is the next proposal, and every point is reweighted by the
   mixture of all the proposals used; consistent, not unbiased). Also
   settable in an algorithm section (adapt = means).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- fixed_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

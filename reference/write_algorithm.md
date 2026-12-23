@@ -1,10 +1,21 @@
 # Write an algorithm as mathematics
 
 Writes, in LaTeX or markdown, the algorithm that a call to
-[`MCMC`](https://richardgeveritt.github.io/ilike/reference/MCMC.md)
-would run: its target, its settings, the steps of an iteration, and for
-each move the proposal, the acceptance probability and the adaptation as
-formulas. Put the function around the call, exactly as you would run it.
+[`MCMC`](https://richardgeveritt.github.io/ilike/reference/MCMC.md),
+[`SMC`](https://richardgeveritt.github.io/ilike/reference/SMC.md),
+[`IS`](https://richardgeveritt.github.io/ilike/reference/IS.md),
+[`PF`](https://richardgeveritt.github.io/ilike/reference/PF.md),
+[`KF`](https://richardgeveritt.github.io/ilike/reference/KF.md),
+[`EnKF`](https://richardgeveritt.github.io/ilike/reference/EnKF.md),
+[`IENKI`](https://richardgeveritt.github.io/ilike/reference/IENKI.md),
+[`MFDS`](https://richardgeveritt.github.io/ilike/reference/MFDS.md),
+[`maximise`](https://richardgeveritt.github.io/ilike/reference/maximise.md)
+or
+[`unbiased_MCMC`](https://richardgeveritt.github.io/ilike/reference/unbiased_MCMC.md)
+would run: its target or sequence of targets, its settings, its steps,
+and for each move the proposal, the acceptance probability and the
+adaptation as formulas. Put the function around the call, exactly as you
+would run it.
 
 ## Usage
 
@@ -26,8 +37,10 @@ write_algorithm(
 
 - call:
 
-  A call to `MCMC`, e.g. `MCMC("model.ilike", number_of_chains = 4)`.
-  Its `results_name` is ignored.
+  A call to `MCMC`, `SMC` (or `SMC_with_MCMC` or `SMC_marginal`), `IS`,
+  `PF`, `KF`, `EnKF`, `IENKI`, `MFDS`, `maximise` or `unbiased_MCMC`,
+  e.g. `MCMC("model.ilike", number_of_chains = 4)`. Its `results_name`
+  is ignored.
 
 - format:
 
@@ -79,23 +92,79 @@ described.
 ## Details
 
 The call is made (so the model is compiled if it needs to be) but
-stopped just before the chains start: nothing is sampled or written, and
-the state of R's random numbers is left as it was. The text is written
-from what the chains would have been given, so settings come from the
-file, the call and the defaults as they would in the run, and defaults
-are marked as such.
+stopped just before its sampler starts: nothing is written, and the
+state of R's random numbers is left as it was. The text is written from
+what the sampler would have been given, so settings come from the file,
+the call and the defaults as they would in the run, and defaults are
+marked as such. Checks that are made only when the sampler starts are
+not made here.
 
 Anything that cannot be described exactly is listed in a section "Not
-described", so that nothing is left out without saying so. Described now
-are `MCMC` with the Metropolis, Metropolis-Hastings, independent and
-unadjusted moves whose proposals are random walks (`norm_rw`,
-`mvnorm_rw`, `unif_rw`, `mvunif_rw`, `tnorm_rw`, `componentwise_rw`,
-`pc_rw`), `mirror`, `pcn`, `langevin`, `barker`, `hmc`, `nuts`, the
-built-in distributions, or functions of the file; moves on elements;
-`gibbs`; the adaptation methods `am`, `rb_am`, `scaled_am`, `scale`,
-`componentwise_am`, `pc_am`, `online_pc_am` and `dual_averaging`; and
-changes of variable by logarithms and logits. The other algorithm
-functions (`SMC`, `IS`, `PF`, ...) are not described yet.
+described", so that nothing is left out without saying so. A move that
+is not known is not written at all, and nor are the steps of a sampler
+that has an option which changes them.
+
+Moves (and the kernels of SMC) described now are the Metropolis,
+Metropolis-Hastings, independent and unadjusted moves whose proposals
+are random walks (`norm_rw`, `mvnorm_rw`, `unif_rw`, `mvunif_rw`,
+`tnorm_rw`, `componentwise_rw`, `pc_rw`), `mirror`, `pcn`, `langevin`,
+`barker`, `hmc`, `nuts`, the built-in distributions, or functions of the
+file; moves on elements; `gibbs`; the piecewise-deterministic moves
+`zig_zag`, `bps`, `boomerang` and `local_bps`, and `bouncy`; `slice` and
+`elliptical`; the moves on latent variables `conditional_smc`,
+`conditional_is`, `sample_path`, `ffbs` and `pimh`; the adaptation
+methods `am`, `rb_am`, `scaled_am`, `scale`, `componentwise_am`,
+`pc_am`, `online_pc_am`, `dual_averaging`, `control_variate` and
+`precondition` (one, or several together), and in SMC
+`smc_adapt = gaussian()`; and changes of variable by logarithms and
+logits.
+
+For `SMC`, all three weightings are described, with the sequences
+`annealing`, `parameter`, `level_set` and `data` (the data points of
+statements, of a filter as in SMC squared, or of a scoring rule), fixed
+schedules and the adaptive targets `ess`, `cess` and `unique`. Its steps
+are not yet written for the other sequences (`nested_sampling`,
+`models`), waste-free chains, rounds, active subspaces and Pareto
+smoothing. A twisted kernel (`twisting = controlled(...)`) is described.
+Divide-and-conquer SMC (`tree = ...`) is described: the tree with the
+settings of its nodes, their targets, how the children are joined, and
+the steps of a node with each weighting. For `IS`, the proposal can be
+the prior, a built-in distribution, functions of the file, a mixture or
+a proposal made by
+[`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md);
+adaptive importance sampling (`iterations` above 1) is not yet written.
+
+For the filters (`PF`, `KF`, `EnKF`), the state-space model is written
+with the state \\x_t\\ and the data \\y_t\\: Gaussian transitions and
+measurements, random walks and functions of the file. A state that
+follows a stochastic differential equation is written with its numerical
+scheme. For `PF`, proposals, look-aheads, bridges, exact observations
+and twisting (`controlled` and `iapf`, with the fits of the policy) are
+described; quasi-random numbers are not yet. For `EnKF` and `IENKI`, all
+three updates (`stochastic`, `sqrt` and `adjustment`) and all the
+estimators are. A likelihood that is computed by a filter on another
+file's model (`pf(inner)`, `kf(inner)`, `enkf(inner)`) is described in a
+section of its own, and so is one that integrates a variable out:
+`integrate x with laplace()`, `is(points = N)`, `forward` or
+`enumeration`, and `forward(inner)`. So are the likelihoods estimated
+from simulated data by `sbi(...)`: the ABC methods, synthetic likelihood
+and the scoring rules.
+
+For `MFDS`, the iterations, both updates, the known and the estimated
+noise and the rule for stopping are described, the two stages for a
+hierarchical model, and the importance sampling of `correct = TRUE`. For
+`maximise`, the moves `sgd`, `adam`, `newton` and `lbfgs` are described,
+searches by annealing or on level sets with a local search after them
+(`refine`), and `saem` and `pgd` for models with latent variables, with
+their standard errors. For `find_root`, both recursions of
+`robbins_monro` are. For `Laplace`, the scale, the search for the mode
+(after the optimiser moves of the section, if it has some), the normal
+approximation, the evidence, the draws and their correction by
+importance sampling are described. Gradients from minibatches
+(`subsample`) are described wherever they can be used in these. For
+`unbiased_MCMC`, the pairs of chains, the coupling of each move, the
+estimate and budgets are described. The remaining algorithm functions
+(`INLA`, `bridge_sampling`, ...) are not described yet.
 
 The target's factors are named, not written out: use
 [`write_model`](https://richardgeveritt.github.io/ilike/reference/write_model.md)
@@ -111,5 +180,7 @@ for the model's equations.
 if (FALSE) { # \dontrun{
 file = system.file("extdata", "lang_model_schools.ilike", package = "ilike")
 write_algorithm(MCMC(file, number_of_chains = 4), format = "markdown")
+file = system.file("extdata", "lang_smc_backward.ilike", package = "ilike")
+write_algorithm(SMC(file, algorithm = "langevin", number_of_particles = 1000), format = "markdown")
 } # }
 ```

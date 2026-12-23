@@ -23,7 +23,7 @@ termination = iterations(n)."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -72,10 +72,11 @@ converged(gradient = 1e-8)</code> (stops when the gradient is that small) or
 <span>  results_name <span class="op">=</span> <span class="st">""</span>,</span>
 <span>  results_path <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/getwd.html" class="external-link">getwd</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  refine <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  <span class="va">...</span></span>
+<span>  <span class="va">...</span>,</span>
+<span>  <span class="va">model_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -103,8 +104,8 @@ converged(gradient = 1e-8)</code> (stops when the gradient is that small) or
 <dd><p>(optional) The name of the algorithm section (needed when the recipe has several).</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) Values for the constants of the model.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -118,6 +119,10 @@ local optimisers (e.g. lbfgs), run from the best particle found; give it the sam
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Other arguments of <code><a href="MCMC.html">MCMC</a></code> (e.g. <code>number_of_chains</code>), or of <code><a href="SMC_with_MCMC.html">SMC_with_MCMC</a></code> for an annealing section.</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -163,8 +168,10 @@ With <code>pgd(..., weights = ratio)</code> or <code>saem(..., weights = ratio)<
 the conditional effective sample size), and <code>path</code> also has <code>log_evidence</code>: the running estimate of
 log p(y | theta) + log p(theta) at each step's theta (log p(y | theta) with <code>objective = likelihood</code>; the first
 particles are drawn with theta at its start), and
-<code>objective</code> is its value at the last step (reliable with an annealed section: without one, the first step is
-a single importance step and the estimate can be far too low); with <code>sequence = annealing(power, ...)</code> in the section, the power at each step is beside it, and a warning
+<code>objective</code> is its last value. That is at <code>average</code>, not at <code>optimum</code>: after the last step theta is held at the
+average for the standard errors, and the last row of <code>log_evidence</code> is there too (with <code>information = 0</code> or
+<code>averaged</code> nothing is held, and both are at <code>optimum</code>). It is reliable with an annealed section: without one, the first step is
+a single importance step and the estimate can be far too low. With <code>sequence = annealing(power, ...)</code> in the section, the power at each step is beside it, and a warning
 is given if the steps ended before the power reached 1 (for saem, also if it reached 1 after the burn-in); the
 <code>fraction</code> column is the part of each proposed step taken.</p>
     </div>

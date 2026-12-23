@@ -19,7 +19,7 @@ attribute."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -69,10 +69,11 @@ attribute.</p>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  schedule <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  number_of_particles <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  seed <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  store_output <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  <span class="va">...</span></span>
+<span>  <span class="va">...</span>,</span>
+<span>  <span class="va">model_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -114,8 +115,8 @@ observation in turn).</p></dd>
 <dd><p>(optional) The number of particles (default: the stored run's).</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) Values for the constants of the model.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -131,6 +132,10 @@ continuation then draws new simulations at its restart, losing effective sample 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Other arguments of <code><a href="SMC_with_MCMC.html">SMC_with_MCMC</a></code>.</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">

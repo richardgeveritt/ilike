@@ -15,9 +15,7 @@ SMC_with_MCMC(
   parallel = FALSE,
   smc_iterations_to_store = 2,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -37,7 +35,10 @@ SMC_with_MCMC(
   proposal = NULL,
   record_schedule = FALSE,
   rounds = 1,
-  round_growth = 2
+  round_growth = 2,
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 ```
 
@@ -70,7 +71,7 @@ SMC_with_MCMC(
   (optional) The names of the variables to write to the results, e.g.
   c("theta", "beta") (default NULL: every variable). Weights and
   likelihoods are always written. Also settable in an algorithm section
-  (store = \[theta, beta\]).
+  (store = theta, beta).
 
 - number_of_particles:
 
@@ -103,17 +104,12 @@ SMC_with_MCMC(
   (optional) Do we write the algorithm output to file at each SMC step
   (TRUE/FALSE)?
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
-
-- fixed_parameter_list:
-
-  (optional) A list containing parameters to condition on.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -205,33 +201,6 @@ SMC_with_MCMC(
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run (needed when the recipe has several).
 
-- rounds:
-
-  (optional) The number of rounds (Syed et al., arXiv:2408.12057): round
-  1 is the section as written; each later round is SMC on a fixed
-  schedule, with round_growth times as many steps as the previous round,
-  the schedule's points placed so that each step loses the same share of
-  the effective sample size (equal steps of the estimated barrier), as
-  measured by the previous round's conditional effective sample sizes.
-  The moves of each round from the second are tuned on the previous
-  round's particles, so that each round's estimate of the evidence is
-  unbiased. The value is the last round's estimate, with the attributes
-  "rounds" (each round's number of steps, log evidence and barrier),
-  "schedules" (each round's schedule) and "log_evidence_adaptive" (round
-  1's estimate). Needs one annealing(…) or parameter(…) sequence; not
-  available with moves that adapt within each step (adapt = …), the esjd
-  or score_fit tuning, subspaces, transformations, waste-free SMC or
-  fixed_parameter_list. With results_name, the last round is written to
-  the results directory and the earlier ones to its subfolders round_1,
-  round_2, …. Default 1: one run. Also settable in an algorithm section
-  (rounds = 4).
-
-- round_growth:
-
-  (optional) With rounds: the factor by which each round's number of
-  steps exceeds the previous round's (rounded up). Default 2. Also
-  settable in an algorithm section.
-
 - unbiased:
 
   (optional) With sequence = nested_sampling(...): run the adaptive
@@ -263,9 +232,11 @@ SMC_with_MCMC(
 - proposal:
 
   (optional) The importance proposal of the first generation, written as
-  in an algorithm section, e.g. "mixture(\[norm(theta, -4, 1),
-  norm(theta, 4, 1)\])". It replaces the section's proposal. Needs the
-  recipe given as its file(s), not compiled.
+  in an algorithm section, e.g. "mixture(norm(theta, -4, 1), norm(theta,
+  4, 1))". It replaces the section's proposal. Needs the recipe given as
+  its file(s), not compiled. Or the object of
+  [`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md),
+  a proposal fitted to another run (the recipe may then be compiled).
 
 - record_schedule:
 
@@ -273,10 +244,48 @@ SMC_with_MCMC(
   sequence variable's value at the start and after each step: with an
   adaptive target, the values chosen, which another run can use as a
   fixed schedule, e.g. sequence = annealing(power, betas) with betas
-  given in model_parameter_list), "cess" (each step's conditional ESS)
-  and "barrier" (an estimate of the global barrier, the sum over steps
-  of sqrt(log N - log CESS)). Default FALSE. Also settable in an
-  algorithm section (record_schedule = true).
+  given in constants), "cess" (each step's conditional ESS) and
+  "barrier" (an estimate of the global barrier, the sum over steps of
+  sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm
+  section (record_schedule = true).
+
+- rounds:
+
+  (optional) The number of rounds (Syed et al., arXiv:2408.12057): round
+  1 is the section as written; each later round is SMC on a fixed
+  schedule, with round_growth times as many steps as the previous round,
+  the schedule's points placed so that each step loses the same share of
+  the effective sample size (equal steps of the estimated barrier), as
+  measured by the previous round's conditional effective sample sizes.
+  The moves of each round from the second are tuned on the previous
+  round's particles, so that each round's estimate of the evidence is
+  unbiased. The value is the last round's estimate, with the attributes
+  "rounds" (each round's number of steps, log evidence and barrier),
+  "schedules" (each round's schedule) and "log_evidence_adaptive" (round
+  1's estimate). Needs one annealing(…) or parameter(…) sequence; not
+  available with moves that adapt within each step (adapt = …), the esjd
+  or score_fit tuning, subspaces, transformations, or waste-free SMC.
+  With results_name, the last round is written to the results directory
+  and the earlier ones to its subfolders round_1, round_2, …. Default 1:
+  one run. Also settable in an algorithm section (rounds = 4).
+
+- round_growth:
+
+  (optional) With rounds: the factor by which each round's number of
+  steps exceeds the previous round's (rounded up). Default 2. Also
+  settable in an algorithm section.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- fixed_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

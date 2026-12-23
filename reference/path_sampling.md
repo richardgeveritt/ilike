@@ -86,8 +86,8 @@ path_sampling(
 - ...:
 
   Other arguments of unbiased_MCMC, MCMC or SMC_with_MCMC (by method:
-  burn_in, length, lag, parallel, model_parameter_list, ...); not
-  results_name or initial_values.
+  burn_in, length, lag, parallel, constants, ...); not results_name or
+  initial_values.
 
 ## Value
 

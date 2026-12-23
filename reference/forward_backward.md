@@ -19,7 +19,8 @@ forward_backward(
   burn_in = 0,
   factor = NULL,
   pairwise = FALSE,
-  model_parameter_list = list()
+  constants = list(),
+  model_parameter_list
 )
 ```
 
@@ -55,9 +56,16 @@ forward_backward(
   (optional) TRUE to compute the pairwise distributions too (K x K x
   (T - 1) numbers; default FALSE).
 
+- constants:
+
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
+
 - model_parameter_list:
 
-  (optional) Values of the model's constants.
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

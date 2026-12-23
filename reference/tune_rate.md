@@ -25,11 +25,12 @@ tune_rate(
   points = 100,
   current_rate = 1,
   repeats = 1,
-  model_parameter_list = list(),
+  constants = list(),
   seed = 1,
   folds = NULL,
   data = NULL,
-  split = c("random", "contiguous", "forward")
+  split = c("random", "contiguous", "forward"),
+  model_parameter_list
 )
 ```
 
@@ -80,9 +81,12 @@ tune_rate(
 
   (optional) The number of runs (default 1).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - seed:
 
@@ -117,6 +121,10 @@ tune_rate(
   scores them alone, given the parameters: for a time series, write the
   past a row depends on into the row (lagged values as data, e.g.
   `data = list(y = y[-1], x = y[-n])`).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

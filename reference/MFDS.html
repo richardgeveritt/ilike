@@ -21,7 +21,7 @@ ensemble's mean and covariance converge to the posterior's."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -68,10 +68,10 @@ ensemble's mean and covariance converge to the posterior's.</p>
 <span>  <span class="va">results_name</span>,</span>
 <span>  results_path <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/getwd.html" class="external-link">getwd</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  <span class="va">number_of_ensemble_members</span>,</span>
-<span>  <span class="va">number_of_iterations</span>,</span>
+<span>  number_of_iterations <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  delta_t <span class="op">=</span> <span class="fl">0.5</span>,</span>
 <span>  iterations_to_store <span class="op">=</span> <span class="fl">2</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  external_packages <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  julia_bin_dir <span class="op">=</span> <span class="st">""</span>,</span>
 <span>  julia_required_libraries <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
@@ -80,7 +80,17 @@ ensemble's mean and covariance converge to the posterior's.</p>
 <span>  seed <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  parallel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  grain_size <span class="op">=</span> <span class="fl">64</span></span>
+<span>  grain_size <span class="op">=</span> <span class="fl">64</span>,</span>
+<span>  noise <span class="op">=</span> <span class="st">"auto"</span>,</span>
+<span>  correct <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  draws <span class="op">=</span> <span class="fl">10000</span>,</span>
+<span>  df <span class="op">=</span> <span class="fl">5</span>,</span>
+<span>  prior_weight <span class="op">=</span> <span class="fl">0.1</span>,</span>
+<span>  tolerance <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  working_prior <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  number_of_chains <span class="op">=</span> <span class="fl">4</span>,</span>
+<span>  initial_values <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  <span class="va">model_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -105,7 +115,7 @@ ensemble's mean and covariance converge to the posterior's.</p>
 
 
 <dt id="arg-number-of-iterations">number_of_iterations<a class="anchor" aria-label="anchor" href="#arg-number-of-iterations"></a></dt>
-<dd><p>The number of iterations.</p></dd>
+<dd><p>(optional) The number of iterations. With <code>tolerance</code>, the most iterations (default 1000). With neither, MFDS stops as with <code>tolerance = 0.01</code>, where that is possible.</p></dd>
 
 
 <dt id="arg-delta-t">delta_t<a class="anchor" aria-label="anchor" href="#arg-delta-t"></a></dt>
@@ -116,8 +126,8 @@ ensemble's mean and covariance converge to the posterior's.</p>
 <dd><p>(optional) The number of iterations kept in memory while running (at least 2).</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) A list of run-time constants for the recipe.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-external-packages">external_packages<a class="anchor" aria-label="anchor" href="#arg-external-packages"></a></dt>
@@ -155,19 +165,65 @@ ensemble's mean and covariance converge to the posterior's.</p>
 <dt id="arg-grain-size">grain_size<a class="anchor" aria-label="anchor" href="#arg-grain-size"></a></dt>
 <dd><p>(optional) The number of members whose own work is done together, as one chunk (default 64; before version 0.0.237.1 it was 100000, so that all members were one chunk). Each chunk has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more members than grain_size (and not on whether the run is parallel).</p></dd>
 
+
+<dt id="arg-noise">noise<a class="anchor" aria-label="anchor" href="#arg-noise"></a></dt>
+<dd><p>(optional) Where the covariance of the data's noise comes from. "known": from the model, which needs every data distribution to be Gaussian (norm or mvnorm statements, linear_gaussian, nonlinear_gaussian) with a covariance that depends on no parameter; the ensemble is then moved through the data's mean, without simulated noise, and more members than parameters are enough. "estimated": from the ensemble, by a regression of the simulated data on the parameters, which works for any simulator but needs many more members than parameters and data values together (with too few the posterior is too narrow; a note says so). With an ABC likelihood whose kernel is Gaussian (<code>sbi(gaussian_abc(...), ...)</code>) the kernel's variance, from its tolerance and scale, is part of the noise: "auto" adds it to the simulator's noise, which is estimated; "known" takes it as all of the noise, for a simulator with no randomness; "estimated" ignores the kernel. The tolerance of the other ABC kernels is not used. "auto" (the default): known where the model allows it, estimated elsewhere. When the noise is known and no shifter is set, the adjustment update is used; when it is estimated, the stochastic one. (Before version 0.0.249.0 the noise was always estimated, and the stochastic update was always the default; before version 0.0.269.0 the kernel of gaussian_abc was ignored.)</p></dd>
+
+
+<dt id="arg-correct">correct<a class="anchor" aria-label="anchor" href="#arg-correct"></a></dt>
+<dd><p>(optional) TRUE: importance sampling from a proposal fitted to the final ensemble (<code><a href="fit_proposal.html">fit_proposal</a></code>), which removes MFDS's approximation: the points, weighted by the posterior over the proposal, are written to the folder "corrected" inside the results (load them with <code>load_smc_output</code>), and the log evidence is the attribute <code>importance_log_evidence</code> of the value returned, and the effective sample size of the draws the attribute <code>effective_draws</code>, with a warning when it is small. Default FALSE, as for <code><a href="Laplace.html">Laplace</a></code>. Needs a likelihood that can be evaluated or estimated (not a simulator alone).</p></dd>
+
+
+<dt id="arg-draws">draws<a class="anchor" aria-label="anchor" href="#arg-draws"></a></dt>
+<dd><p>(optional) With correct = TRUE, the number of importance points (default 10000).</p></dd>
+
+
+<dt id="arg-df">df<a class="anchor" aria-label="anchor" href="#arg-df"></a></dt>
+<dd><p>(optional) With correct = TRUE, the degrees of freedom of the proposal's t (default 5; Inf: a Gaussian).</p></dd>
+
+
+<dt id="arg-prior-weight">prior_weight<a class="anchor" aria-label="anchor" href="#arg-prior-weight"></a></dt>
+<dd><p>(optional) With correct = TRUE, the proportion of the prior in the proposal (default 0.1), which covers parts of the posterior that the ensemble missed.</p></dd>
+
+
+<dt id="arg-tolerance">tolerance<a class="anchor" aria-label="anchor" href="#arg-tolerance"></a></dt>
+<dd><p>(optional) Stop when the ensemble has settled: when its mean and covariance are within about this many posterior standard deviations of where they are going, judged from their change in one iteration divided by delta_t (which is about the fraction of the remaining distance that an iteration covers), twice in a row. Only for an ensemble that settles: known noise and the adjustment update. A settled ensemble is not necessarily right: MFDS can settle on one of two modes, or on a wide answer when delta_t is large (see correct).</p></dd>
+
+
+<dt id="arg-working-prior">working_prior<a class="anchor" aria-label="anchor" href="#arg-working-prior"></a></dt>
+<dd><p>(optional) For a hierarchical model: the wide prior each group's parameters have while the ensemble is fitted, as a named list of <code>c(mean, sd)</code>, e.g. <code>list(theta = c(0, 5))</code> (on the log scale for a positive parameter). It must cover the posterior, and is not part of the answer. Default: the mean and covariance of draws of the file's own prior.</p></dd>
+
+
+<dt id="arg-number-of-chains">number_of_chains<a class="anchor" aria-label="anchor" href="#arg-number-of-chains"></a></dt>
+<dd><p>(optional) For a hierarchical model: the number of MCMC chains for the hyperparameters (default 4).</p></dd>
+
+
+<dt id="arg-initial-values">initial_values<a class="anchor" aria-label="anchor" href="#arg-initial-values"></a></dt>
+<dd><p>(optional) For a hierarchical model: starting values of the hyperparameters, as for <code><a href="MCMC.html">MCMC</a></code>. Needed when their prior is improper, and then with a value of every parameter, the groups' too (which only give their sizes).</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>Invisibly, the folder holding the results.</p>
+    <p>Invisibly, the folder holding the results; with correct = TRUE, with the attribute importance_log_evidence. For a hierarchical model, with the attributes effective_points (how many points represent each group), evaluations (of the data's mean) and rhat (whether the hyperparameters' chains agree: near 1 if so, from the second half of each chain; a warning is given above 1.05).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>The model needs a Gaussian prior on every parameter, given by built-in prior
+    <p>It is for a restricted range of models: when the data's mean is far from
+linear in the parameters over the prior, the ensemble can settle far from
+the posterior, usually too wide, with no sign of it. Use <code>correct = TRUE</code>
+to check and correct it. (For hierarchical models MFDS only places points,
+and the answer does not rest on its approximation.)</p>
+<p>The model needs a Gaussian prior on every parameter, given by built-in prior
 blocks (prior,ilike::norm or prior,ilike::mvnorm), and the likelihood as a
 simulator: a simulate_data_model block (which includes the observation
 noise), a data_variable block and optionally a summary_statistics block. An
 enk_shifter block chooses the update: ilike::stochastic (perturbed
-observations, the default) or ilike::adjustment (ensemble adjustment). There
+observations) or ilike::adjustment (ensemble adjustment); see noise for the
+default. There
 is no estimate of the evidence; read the ensembles with load_enk_output (one
 target per iteration).</p>
     </div>

@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -52,9 +52,7 @@
 <span>  parallel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  smc_iterations_to_store <span class="op">=</span> <span class="fl">2</span>,</span>
 <span>  write_to_file_at_each_iteration <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  algorithm_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  fixed_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  external_packages <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  julia_bin_dir <span class="op">=</span> <span class="st">""</span>,</span>
 <span>  julia_required_libraries <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
@@ -74,7 +72,10 @@
 <span>  proposal <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  record_schedule <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  rounds <span class="op">=</span> <span class="fl">1</span>,</span>
-<span>  round_growth <span class="op">=</span> <span class="fl">2</span></span>
+<span>  round_growth <span class="op">=</span> <span class="fl">2</span>,</span>
+<span>  <span class="va">model_parameter_list</span>,</span>
+<span>  <span class="va">algorithm_parameter_list</span>,</span>
+<span>  <span class="va">fixed_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -99,7 +100,7 @@
 
 
 <dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
-<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).</p></dd>
+<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = theta, beta).</p></dd>
 
 
 <dt id="arg-number-of-particles">number_of_particles<a class="anchor" aria-label="anchor" href="#arg-number-of-particles"></a></dt>
@@ -118,16 +119,8 @@
 <dd><p>(optional) Do we write the algorithm output to file at each SMC step (TRUE/FALSE)?</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters for the model.</p></dd>
-
-
-<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
-<dd><p>(optional) A list containing named parameters for the algorithm.</p></dd>
-
-
-<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters to condition on.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-external-packages">external_packages<a class="anchor" aria-label="anchor" href="#arg-external-packages"></a></dt>
@@ -182,14 +175,6 @@
 <dd><p>(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).</p></dd>
 
 
-<dt id="arg-rounds">rounds<a class="anchor" aria-label="anchor" href="#arg-rounds"></a></dt>
-<dd><p>(optional) The number of rounds (Syed et al., arXiv:2408.12057): round 1 is the section as written; each later round is SMC on a fixed schedule, with round_growth times as many steps as the previous round, the schedule's points placed so that each step loses the same share of the effective sample size (equal steps of the estimated barrier), as measured by the previous round's conditional effective sample sizes. The moves of each round from the second are tuned on the previous round's particles, so that each round's estimate of the evidence is unbiased. The value is the last round's estimate, with the attributes "rounds" (each round's number of steps, log evidence and barrier), "schedules" (each round's schedule) and "log_evidence_adaptive" (round 1's estimate). Needs one annealing(…) or parameter(…) sequence; not available with moves that adapt within each step (adapt = …), the esjd or score_fit tuning, subspaces, transformations, waste-free SMC or fixed_parameter_list. With results_name, the last round is written to the results directory and the earlier ones to its subfolders round_1, round_2, …. Default 1: one run. Also settable in an algorithm section (rounds = 4).</p></dd>
-
-
-<dt id="arg-round-growth">round_growth<a class="anchor" aria-label="anchor" href="#arg-round-growth"></a></dt>
-<dd><p>(optional) With rounds: the factor by which each round's number of steps exceeds the previous round's (rounded up). Default 2. Also settable in an algorithm section.</p></dd>
-
-
 <dt id="arg-unbiased">unbiased<a class="anchor" aria-label="anchor" href="#arg-unbiased"></a></dt>
 <dd><p>(optional) With sequence = nested_sampling(...): run the adaptive nested sampler, then nested sampling on its levels (fixed), whose estimate of the evidence is unbiased (Salomone et al.); the adaptive run's estimate is the attribute "log_evidence_adaptive". Default FALSE.</p></dd>
 
@@ -203,11 +188,31 @@
 
 
 <dt id="arg-proposal">proposal<a class="anchor" aria-label="anchor" href="#arg-proposal"></a></dt>
-<dd><p>(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled.</p></dd>
+<dd><p>(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture(norm(theta, -4, 1), norm(theta, 4, 1))". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of <code><a href="fit_proposal.html">fit_proposal</a></code>, a proposal fitted to another run (the recipe may then be compiled).</p></dd>
 
 
 <dt id="arg-record-schedule">record_schedule<a class="anchor" aria-label="anchor" href="#arg-record-schedule"></a></dt>
-<dd><p>(optional) If TRUE, the result has the attributes "schedule" (the sequence variable's value at the start and after each step: with an adaptive target, the values chosen, which another run can use as a fixed schedule, e.g. sequence = annealing(power, betas) with betas given in model_parameter_list), "cess" (each step's conditional ESS) and "barrier" (an estimate of the global barrier, the sum over steps of sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm section (record_schedule = true).</p></dd>
+<dd><p>(optional) If TRUE, the result has the attributes "schedule" (the sequence variable's value at the start and after each step: with an adaptive target, the values chosen, which another run can use as a fixed schedule, e.g. sequence = annealing(power, betas) with betas given in constants), "cess" (each step's conditional ESS) and "barrier" (an estimate of the global barrier, the sum over steps of sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm section (record_schedule = true).</p></dd>
+
+
+<dt id="arg-rounds">rounds<a class="anchor" aria-label="anchor" href="#arg-rounds"></a></dt>
+<dd><p>(optional) The number of rounds (Syed et al., arXiv:2408.12057): round 1 is the section as written; each later round is SMC on a fixed schedule, with round_growth times as many steps as the previous round, the schedule's points placed so that each step loses the same share of the effective sample size (equal steps of the estimated barrier), as measured by the previous round's conditional effective sample sizes. The moves of each round from the second are tuned on the previous round's particles, so that each round's estimate of the evidence is unbiased. The value is the last round's estimate, with the attributes "rounds" (each round's number of steps, log evidence and barrier), "schedules" (each round's schedule) and "log_evidence_adaptive" (round 1's estimate). Needs one annealing(…) or parameter(…) sequence; not available with moves that adapt within each step (adapt = …), the esjd or score_fit tuning, subspaces, transformations, or waste-free SMC. With results_name, the last round is written to the results directory and the earlier ones to its subfolders round_1, round_2, …. Default 1: one run. Also settable in an algorithm section (rounds = 4).</p></dd>
+
+
+<dt id="arg-round-growth">round_growth<a class="anchor" aria-label="anchor" href="#arg-round-growth"></a></dt>
+<dd><p>(optional) With rounds: the factor by which each round's number of steps exceeds the previous round's (rounded up). Default 2. Also settable in an algorithm section.</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">

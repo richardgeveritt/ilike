@@ -18,10 +18,10 @@ MFDS(
   results_name,
   results_path = getwd(),
   number_of_ensemble_members,
-  number_of_iterations,
+  number_of_iterations = NULL,
   delta_t = 0.5,
   iterations_to_store = 2,
-  model_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -30,7 +30,17 @@ MFDS(
   seed = NULL,
   algorithm = NULL,
   parallel = FALSE,
-  grain_size = 64
+  grain_size = 64,
+  noise = "auto",
+  correct = FALSE,
+  draws = 10000,
+  df = 5,
+  prior_weight = 0.1,
+  tolerance = NULL,
+  working_prior = list(),
+  number_of_chains = 4,
+  initial_values = NULL,
+  model_parameter_list
 )
 ```
 
@@ -54,7 +64,9 @@ MFDS(
 
 - number_of_iterations:
 
-  The number of iterations.
+  (optional) The number of iterations. With `tolerance`, the most
+  iterations (default 1000). With neither, MFDS stops as with
+  `tolerance = 0.01`, where that is possible.
 
 - delta_t:
 
@@ -65,9 +77,12 @@ MFDS(
   (optional) The number of iterations kept in memory while running (at
   least 2).
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list of run-time constants for the recipe.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -115,18 +130,122 @@ MFDS(
   depend on the seed and on grain_size when there are more members than
   grain_size (and not on whether the run is parallel).
 
+- noise:
+
+  (optional) Where the covariance of the data's noise comes from.
+  "known": from the model, which needs every data distribution to be
+  Gaussian (norm or mvnorm statements, linear_gaussian,
+  nonlinear_gaussian) with a covariance that depends on no parameter;
+  the ensemble is then moved through the data's mean, without simulated
+  noise, and more members than parameters are enough. "estimated": from
+  the ensemble, by a regression of the simulated data on the parameters,
+  which works for any simulator but needs many more members than
+  parameters and data values together (with too few the posterior is too
+  narrow; a note says so). With an ABC likelihood whose kernel is
+  Gaussian (`sbi(gaussian_abc(...), ...)`) the kernel's variance, from
+  its tolerance and scale, is part of the noise: "auto" adds it to the
+  simulator's noise, which is estimated; "known" takes it as all of the
+  noise, for a simulator with no randomness; "estimated" ignores the
+  kernel. The tolerance of the other ABC kernels is not used. "auto"
+  (the default): known where the model allows it, estimated elsewhere.
+  When the noise is known and no shifter is set, the adjustment update
+  is used; when it is estimated, the stochastic one. (Before version
+  0.0.249.0 the noise was always estimated, and the stochastic update
+  was always the default; before version 0.0.269.0 the kernel of
+  gaussian_abc was ignored.)
+
+- correct:
+
+  (optional) TRUE: importance sampling from a proposal fitted to the
+  final ensemble
+  ([`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md)),
+  which removes MFDS's approximation: the points, weighted by the
+  posterior over the proposal, are written to the folder "corrected"
+  inside the results (load them with `load_smc_output`), and the log
+  evidence is the attribute `importance_log_evidence` of the value
+  returned, and the effective sample size of the draws the attribute
+  `effective_draws`, with a warning when it is small. Default FALSE, as
+  for
+  [`Laplace`](https://richardgeveritt.github.io/ilike/reference/Laplace.md).
+  Needs a likelihood that can be evaluated or estimated (not a simulator
+  alone).
+
+- draws:
+
+  (optional) With correct = TRUE, the number of importance points
+  (default 10000).
+
+- df:
+
+  (optional) With correct = TRUE, the degrees of freedom of the
+  proposal's t (default 5; Inf: a Gaussian).
+
+- prior_weight:
+
+  (optional) With correct = TRUE, the proportion of the prior in the
+  proposal (default 0.1), which covers parts of the posterior that the
+  ensemble missed.
+
+- tolerance:
+
+  (optional) Stop when the ensemble has settled: when its mean and
+  covariance are within about this many posterior standard deviations of
+  where they are going, judged from their change in one iteration
+  divided by delta_t (which is about the fraction of the remaining
+  distance that an iteration covers), twice in a row. Only for an
+  ensemble that settles: known noise and the adjustment update. A
+  settled ensemble is not necessarily right: MFDS can settle on one of
+  two modes, or on a wide answer when delta_t is large (see correct).
+
+- working_prior:
+
+  (optional) For a hierarchical model: the wide prior each group's
+  parameters have while the ensemble is fitted, as a named list of
+  `c(mean, sd)`, e.g. `list(theta = c(0, 5))` (on the log scale for a
+  positive parameter). It must cover the posterior, and is not part of
+  the answer. Default: the mean and covariance of draws of the file's
+  own prior.
+
+- number_of_chains:
+
+  (optional) For a hierarchical model: the number of MCMC chains for the
+  hyperparameters (default 4).
+
+- initial_values:
+
+  (optional) For a hierarchical model: starting values of the
+  hyperparameters, as for
+  [`MCMC`](https://richardgeveritt.github.io/ilike/reference/MCMC.md).
+  Needed when their prior is improper, and then with a value of every
+  parameter, the groups' too (which only give their sizes).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
 ## Value
 
-Invisibly, the folder holding the results.
+Invisibly, the folder holding the results; with correct = TRUE, with the
+attribute importance_log_evidence. For a hierarchical model, with the
+attributes effective_points (how many points represent each group),
+evaluations (of the data's mean) and rhat (whether the hyperparameters'
+chains agree: near 1 if so, from the second half of each chain; a
+warning is given above 1.05).
 
 ## Details
+
+It is for a restricted range of models: when the data's mean is far from
+linear in the parameters over the prior, the ensemble can settle far
+from the posterior, usually too wide, with no sign of it. Use
+`correct = TRUE` to check and correct it. (For hierarchical models MFDS
+only places points, and the answer does not rest on its approximation.)
 
 The model needs a Gaussian prior on every parameter, given by built-in
 prior blocks (prior,ilike::norm or prior,ilike::mvnorm), and the
 likelihood as a simulator: a simulate_data_model block (which includes
 the observation noise), a data_variable block and optionally a
 summary_statistics block. An enk_shifter block chooses the update:
-ilike::stochastic (perturbed observations, the default) or
-ilike::adjustment (ensemble adjustment). There is no estimate of the
-evidence; read the ensembles with load_enk_output (one target per
+ilike::stochastic (perturbed observations) or ilike::adjustment
+(ensemble adjustment); see noise for the default. There is no estimate
+of the evidence; read the ensembles with load_enk_output (one target per
 iteration).

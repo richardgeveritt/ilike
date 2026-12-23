@@ -27,7 +27,7 @@ estimated factors (particle filters, ABC, synthetic likelihoods) are refused."><
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -83,13 +83,14 @@ estimated factors (particle filters, ABC, synthetic likelihoods) are refused.</p
 <span>  tolerance <span class="op">=</span> <span class="fl">1e-08</span>,</span>
 <span>  max_iterations <span class="op">=</span> <span class="fl">1000</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  algorithm_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  parallel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  grain_size <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  derivatives <span class="op">=</span> <span class="st">"exact"</span>,</span>
-<span>  <span class="va">...</span></span>
+<span>  <span class="va">...</span>,</span>
+<span>  <span class="va">model_parameter_list</span>,</span>
+<span>  <span class="va">algorithm_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -138,12 +139,8 @@ algorithm section has optimiser moves, which then start from their own initial v
 <dd><p>(optional) The name of the algorithm section (needed when the recipe has several).</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) Values for the constants of the model.</p></dd>
-
-
-<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
-<dd><p>(optional) Values for the algorithm's parameters.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -166,6 +163,14 @@ algorithm section has optimiser moves, which then start from their own initial v
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Other arguments of <code><a href="maximise.html">maximise</a></code>, when the section has optimiser moves.</p></dd>
 
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -176,7 +181,8 @@ approximation of the log marginal likelihood); <code>importance_log_evidence</co
 importance sampling estimate); <code>log_target</code> (at the mode, on the transformed scale); <code>iterations</code>,
 <code>gradient_norm</code>, <code>converged</code>, <code>hessian_by_differences</code>, <code>search</code> ("newton", or "lbfgs" when the
 Hessian is by differences of an exact gradient in more than 10 dimensions: the Hessian is then made once, at the mode),
-<code>transformed</code>, and <code>variables</code>.</p>
+<code>transformed</code>, <code>variables</code> and <code>scale</code> ("auto", "none", or "section": the section's <code>transform</code>).
+<code><a href="fit_proposal.html">fit_proposal</a></code> makes an importance proposal of it.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

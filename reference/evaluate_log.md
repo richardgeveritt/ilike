@@ -11,9 +11,7 @@ evaluate_log(
   results_path = getwd(),
   parameters,
   index = matrix(0, 0, 0),
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -21,7 +19,10 @@ evaluate_log(
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
   grain_size = 1e+05,
-  algorithm = NULL
+  algorithm = NULL,
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 ```
 
@@ -51,17 +52,12 @@ evaluate_log(
   (optional) The index of the factors to evaluate, where the indexing
   starts at 1 (default is to evaluate all factors).
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
-
-- fixed_parameter_list:
-
-  (optional) A list containing parameters to condition on.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -103,6 +99,18 @@ evaluate_log(
   algorithm section to use (needed when the recipe has several). Of its
   settings, evaluation takes those it has, such as seed, and ignores
   those of the algorithm itself, such as particles.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- fixed_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

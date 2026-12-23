@@ -13,9 +13,7 @@ EnKF(
   parallel = FALSE,
   enkf_iterations_to_store = 2,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -28,7 +26,10 @@ EnKF(
   random_numbers = "independent",
   scramble = "owen",
   smoother = FALSE,
-  lag = 0
+  lag = 0,
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 ```
 
@@ -74,17 +75,12 @@ EnKF(
   (optional) Do we write the algorithm output to file at each filtering
   step (TRUE/FALSE)?
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
-
-- fixed_parameter_list:
-
-  (optional) A list containing parameters to condition on.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -170,6 +166,18 @@ EnKF(
 
   (optional) With smoother = TRUE: at each step only the states of the
   last lag times are updated (0, the default: all).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- fixed_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

@@ -7,7 +7,7 @@ Parse .ilike file to give a compiled ilike "recipe".
 ``` r
 compile(
   filenames,
-  model_parameter_list = list(),
+  constants = list(),
   R_functions = FALSE,
   external_packages = c(),
   julia_bin_dir = "",
@@ -15,7 +15,8 @@ compile(
   verify_cpp_function_types = FALSE,
   keep_temporary_recipe_code = FALSE,
   nesting_level = 1,
-  print_block_ends = FALSE
+  print_block_ends = FALSE,
+  model_parameter_list
 )
 ```
 
@@ -30,9 +31,12 @@ compile(
   ([`convert_ilike_version`](https://richardgeveritt.github.io/ilike/reference/convert_ilike_version.md)).
   A file without one is read as written for this version.
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the recipe.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - R_functions:
 
@@ -73,6 +77,10 @@ compile(
 
   (optional) If TRUE, print the end of each block of code. If FALSE
   (default), do not print the end of each block of code.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

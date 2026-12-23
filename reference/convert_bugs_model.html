@@ -6,7 +6,7 @@ which variables are data: the others are parameters). Translated: stochastic
 relations (~), deterministic relations (&amp;lt;-, with logit(p) &amp;lt;- … and
 log(x) &amp;lt;- … on the left), for loops, arithmetic and the functions exp,
 log, sqrt, pow, abs, logit, ilogit (and NIMBLE's expit), sin, cos, tanh,
-min, max, equals, step, and inprod and sum over vectors whose lengths are known from
+min, max, equals, step, ifelse (with comparisons and logical operators), and inprod and sum over vectors whose lengths are known from
 the data; truncation T(a, b) (and BUGS's I(a, b)) for dnorm. Distributions
 (with BUGS's parameterisations, or NIMBLE's when dialect = &quot;nimble&quot;):
 dnorm, dlnorm, dt, dgamma, dbeta, dunif, dexp, dchisqr (dchisq), dweib,
@@ -14,16 +14,14 @@ ddexp, dlogis, dpois, dbern, dbin, dnegbin, dcat, dmulti, ddirch (ddirich),
 dmnorm, dmt and dwish (whose precision matrices must be data: they are
 inverted into new data, name_inverse). Missing values in the data,
 censoring (dinterval), other truncations, precision matrices that are
-parameters, and other functions stop with a message.
-An algorithm section is added with a NUTS move on all the parameters when
-they are all continuous and unconstrained vectors or scalars."><meta property="og:description" content="Translates a model written in the BUGS language (as used by WinBUGS,
+parameters, and other functions stop with a message."><meta property="og:description" content="Translates a model written in the BUGS language (as used by WinBUGS,
 OpenBUGS and JAGS) or in NIMBLE's dialect of it into a model in the ilike
 language, with a data section holding the data given (which also tells
 which variables are data: the others are parameters). Translated: stochastic
 relations (~), deterministic relations (&amp;lt;-, with logit(p) &amp;lt;- … and
 log(x) &amp;lt;- … on the left), for loops, arithmetic and the functions exp,
 log, sqrt, pow, abs, logit, ilogit (and NIMBLE's expit), sin, cos, tanh,
-min, max, equals, step, and inprod and sum over vectors whose lengths are known from
+min, max, equals, step, ifelse (with comparisons and logical operators), and inprod and sum over vectors whose lengths are known from
 the data; truncation T(a, b) (and BUGS's I(a, b)) for dnorm. Distributions
 (with BUGS's parameterisations, or NIMBLE's when dialect = &quot;nimble&quot;):
 dnorm, dlnorm, dt, dgamma, dbeta, dunif, dexp, dchisqr (dchisq), dweib,
@@ -31,9 +29,7 @@ ddexp, dlogis, dpois, dbern, dbin, dnegbin, dcat, dmulti, ddirch (ddirich),
 dmnorm, dmt and dwish (whose precision matrices must be data: they are
 inverted into new data, name_inverse). Missing values in the data,
 censoring (dinterval), other truncations, precision matrices that are
-parameters, and other functions stop with a message.
-An algorithm section is added with a NUTS move on all the parameters when
-they are all continuous and unconstrained vectors or scalars."></head><body>
+parameters, and other functions stop with a message."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -41,7 +37,7 @@ they are all continuous and unconstrained vectors or scalars."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -78,7 +74,7 @@ which variables are data: the others are parameters). Translated: stochastic
 relations (~), deterministic relations (&lt;-, with logit(p) &lt;- … and
 log(x) &lt;- … on the left), for loops, arithmetic and the functions exp,
 log, sqrt, pow, abs, logit, ilogit (and NIMBLE's expit), sin, cos, tanh,
-min, max, equals, step, and inprod and sum over vectors whose lengths are known from
+min, max, equals, step, ifelse (with comparisons and logical operators), and inprod and sum over vectors whose lengths are known from
 the data; truncation T(a, b) (and BUGS's I(a, b)) for dnorm. Distributions
 (with BUGS's parameterisations, or NIMBLE's when dialect = "nimble"):
 dnorm, dlnorm, dt, dgamma, dbeta, dunif, dexp, dchisqr (dchisq), dweib,
@@ -87,8 +83,6 @@ dmnorm, dmt and dwish (whose precision matrices must be data: they are
 inverted into new data, name_inverse). Missing values in the data,
 censoring (dinterval), other truncations, precision matrices that are
 parameters, and other functions stop with a message.</p>
-<p>An algorithm section is added with a NUTS move on all the parameters when
-they are all continuous and unconstrained vectors or scalars.</p>
     </div>
 
     <div class="section level2">
@@ -107,7 +101,8 @@ they are all continuous and unconstrained vectors or scalars.</p>
 
 
 <dl><dt id="arg-model">model<a class="anchor" aria-label="anchor" href="#arg-model"></a></dt>
-<dd><p>The model: a file name, the code as a character string, or an R expression (for example from nimbleCode() or quote()).</p></dd>
+<dd><p>The model: a file name, the code as a character string, or an
+R expression (for example from nimbleCode() or quote()).</p></dd>
 
 
 <dt id="arg-data">data<a class="anchor" aria-label="anchor" href="#arg-data"></a></dt>
@@ -115,7 +110,8 @@ they are all continuous and unconstrained vectors or scalars.</p>
 
 
 <dt id="arg-dialect">dialect<a class="anchor" aria-label="anchor" href="#arg-dialect"></a></dt>
-<dd><p>(optional) "jags" (the default), "bugs" or "nimble": the parameterisations of the distributions (JAGS and BUGS share them).</p></dd>
+<dd><p>(optional) "jags" (the default), "bugs" or "nimble": the
+parameterisations of the distributions (JAGS and BUGS share them).</p></dd>
 
 
 <dt id="arg-output">output<a class="anchor" aria-label="anchor" href="#arg-output"></a></dt>
@@ -129,6 +125,12 @@ they are all continuous and unconstrained vectors or scalars.</p>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>Invisibly, the converted text.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>An algorithm section is added with a NUTS move on all the parameters (with
+dual averaging of the step and a diagonal mass matrix learnt over the first
+1000 iterations) when they are all continuous and unconstrained vectors or scalars.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

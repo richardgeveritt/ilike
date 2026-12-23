@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -51,9 +51,7 @@
 <span>  parallel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  smc_iterations_to_store <span class="op">=</span> <span class="fl">2</span>,</span>
 <span>  write_to_file_at_each_iteration <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  algorithm_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  fixed_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  external_packages <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  julia_bin_dir <span class="op">=</span> <span class="st">""</span>,</span>
 <span>  julia_required_libraries <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
@@ -64,7 +62,10 @@
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"ilike.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  random_numbers <span class="op">=</span> <span class="st">"independent"</span>,</span>
-<span>  scramble <span class="op">=</span> <span class="st">"owen"</span></span>
+<span>  scramble <span class="op">=</span> <span class="st">"owen"</span>,</span>
+<span>  <span class="va">model_parameter_list</span>,</span>
+<span>  <span class="va">algorithm_parameter_list</span>,</span>
+<span>  <span class="va">fixed_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -104,16 +105,8 @@
 <dd><p>(optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters for the model.</p></dd>
-
-
-<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
-<dd><p>(optional) A list containing named parameters for the algorithm.</p></dd>
-
-
-<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters to condition on.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-external-packages">external_packages<a class="anchor" aria-label="anchor" href="#arg-external-packages"></a></dt>
@@ -158,6 +151,18 @@
 
 <dt id="arg-scramble">scramble<a class="anchor" aria-label="anchor" href="#arg-scramble"></a></dt>
 <dd><p>(optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">

@@ -54,8 +54,9 @@ SMC(
   recipe,
   weighting = NULL,
   algorithm = NULL,
-  model_parameter_list = list(),
-  ...
+  constants = list(),
+  ...,
+  model_parameter_list
 )
 ```
 
@@ -76,9 +77,12 @@ SMC(
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run (needed when the recipe has several).
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - ...:
 
@@ -87,6 +91,10 @@ SMC(
   or
   [`SMC_marginal`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)
   (number_of_particles, results_name, seed, …).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

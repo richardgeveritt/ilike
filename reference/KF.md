@@ -12,14 +12,15 @@ KF(
   kf_iterations_to_store = 2,
   steady_state = 0,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
   verify_cpp_function_types = FALSE,
   keep_temporary_recipe_code = FALSE,
-  algorithm = NULL
+  algorithm = NULL,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 ```
 
@@ -59,13 +60,12 @@ KF(
   (optional) Do we write the algorithm output to file at each filtering
   step (TRUE/FALSE)?
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -96,6 +96,14 @@ KF(
 
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run (needed when the recipe has several).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

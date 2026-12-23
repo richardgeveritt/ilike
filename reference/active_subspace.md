@@ -21,9 +21,10 @@ active_subspace(
   draws = 1000,
   k = 0.9,
   index = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   algorithm = NULL,
-  seed = NULL
+  seed = NULL,
+  model_parameter_list
 )
 ```
 
@@ -70,9 +71,12 @@ active_subspace(
   (optional) The factors whose gradients are used, numbered from 1
   (default: all factors except the priors).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - algorithm:
 
@@ -83,6 +87,10 @@ active_subspace(
 
   (optional) The seed for the prior draws (and for gradients estimated
   by simulation).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

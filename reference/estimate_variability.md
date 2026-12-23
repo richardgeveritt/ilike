@@ -29,9 +29,10 @@ estimate_variability(
   index = matrix(0, 0, 0),
   criterion = c("relative_variance", "log_sd"),
   target = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   algorithm = NULL,
-  seed = NULL
+  seed = NULL,
+  model_parameter_list
 )
 ```
 
@@ -67,9 +68,12 @@ estimate_variability(
   1.5 for the relative variance, 1.2 for the standard deviation of the
   log).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - algorithm:
 
@@ -80,6 +84,10 @@ estimate_variability(
 
   (optional) The first seed: the estimates use `seed`, `seed + 1`, and
   so on.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

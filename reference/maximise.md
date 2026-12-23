@@ -19,10 +19,11 @@ maximise(
   results_name = "",
   results_path = getwd(),
   algorithm = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   seed = 1,
   refine = NULL,
-  ...
+  ...,
+  model_parameter_list
 )
 ```
 
@@ -52,9 +53,12 @@ maximise(
   (optional) The name of the algorithm section (needed when the recipe
   has several).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - seed:
 
@@ -73,6 +77,10 @@ maximise(
   (e.g. `number_of_chains`), or of
   [`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)
   for an annealing section.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 
@@ -137,10 +145,13 @@ changes (each step shortened to keep the conditional effective sample
 size), and `path` also has `log_evidence`: the running estimate of log
 p(y \| theta) + log p(theta) at each step's theta (log p(y \| theta)
 with `objective = likelihood`; the first particles are drawn with theta
-at its start), and `objective` is its value at the last step (reliable
-with an annealed section: without one, the first step is a single
-importance step and the estimate can be far too low); with
-`sequence = annealing(power, ...)` in the section, the power at each
-step is beside it, and a warning is given if the steps ended before the
-power reached 1 (for saem, also if it reached 1 after the burn-in); the
-`fraction` column is the part of each proposed step taken.
+at its start), and `objective` is its last value. That is at `average`,
+not at `optimum`: after the last step theta is held at the average for
+the standard errors, and the last row of `log_evidence` is there too
+(with `information = 0` or `averaged` nothing is held, and both are at
+`optimum`). It is reliable with an annealed section: without one, the
+first step is a single importance step and the estimate can be far too
+low. With `sequence = annealing(power, ...)` in the section, the power
+at each step is beside it, and a warning is given if the steps ended
+before the power reached 1 (for saem, also if it reached 1 after the
+burn-in); the `fraction` column is the part of each proposed step taken.

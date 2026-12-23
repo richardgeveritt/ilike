@@ -24,10 +24,11 @@ continue_SMC(
   algorithm = NULL,
   schedule = NULL,
   number_of_particles = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   seed = NULL,
   store_output = TRUE,
-  ...
+  ...,
+  model_parameter_list
 )
 ```
 
@@ -69,9 +70,12 @@ continue_SMC(
 
   (optional) The number of particles (default: the stored run's).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - seed:
 
@@ -90,6 +94,10 @@ continue_SMC(
 
   Other arguments of
   [`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

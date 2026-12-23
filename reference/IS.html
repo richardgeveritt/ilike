@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -50,9 +50,7 @@
 <span>  store <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  <span class="va">number_of_importance_points</span>,</span>
 <span>  parallel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  algorithm_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  fixed_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  external_packages <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  julia_bin_dir <span class="op">=</span> <span class="st">""</span>,</span>
 <span>  julia_required_libraries <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
@@ -64,7 +62,10 @@
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  proposal <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  iterations <span class="op">=</span> <span class="fl">1</span>,</span>
-<span>  adapt <span class="op">=</span> <span class="st">"none"</span></span>
+<span>  adapt <span class="op">=</span> <span class="st">"none"</span>,</span>
+<span>  <span class="va">model_parameter_list</span>,</span>
+<span>  <span class="va">algorithm_parameter_list</span>,</span>
+<span>  <span class="va">fixed_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -89,7 +90,7 @@
 
 
 <dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
-<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).</p></dd>
+<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = theta, beta).</p></dd>
 
 
 <dt id="arg-number-of-importance-points">number_of_importance_points<a class="anchor" aria-label="anchor" href="#arg-number-of-importance-points"></a></dt>
@@ -100,16 +101,8 @@
 <dd><p>(optional) If TRUE, the chunks of grain_size points are simulated and weighted in parallel threads (the number set by RcppParallel::setThreadOptions). The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), a fixed target, and factors that are exact or estimated by an algorithm that can be copied for each thread (filters, an inner SMC sampler, simulation-based likelihoods); otherwise the run is sequential, with a warning.</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters for the model.</p></dd>
-
-
-<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
-<dd><p>(optional) A list containing named parameters for the algorithm.</p></dd>
-
-
-<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters to condition on.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-external-packages">external_packages<a class="anchor" aria-label="anchor" href="#arg-external-packages"></a></dt>
@@ -136,12 +129,12 @@
 <dd><p>(optional) The seed for the random number generator.</p></dd>
 
 
-<dt id="arg-progress">progress<a class="anchor" aria-label="anchor" href="#arg-progress"></a></dt>
-<dd><p>(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.</p></dd>
-
-
 <dt id="arg-grain-size">grain_size<a class="anchor" aria-label="anchor" href="#arg-grain-size"></a></dt>
 <dd><p>(optional) The number of points simulated and weighted together (default 256). Each chunk of points has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size (and will not depend on whether the run is parallel). Larger chunks use more memory when the likelihood is estimated by an inner algorithm (each point of a chunk keeps its inner particles until the chunk is weighted); a chunk larger than the number of points gives the results of a single generation.</p></dd>
+
+
+<dt id="arg-progress">progress<a class="anchor" aria-label="anchor" href="#arg-progress"></a></dt>
+<dd><p>(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.</p></dd>
 
 
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
@@ -149,7 +142,7 @@
 
 
 <dt id="arg-proposal">proposal<a class="anchor" aria-label="anchor" href="#arg-proposal"></a></dt>
-<dd><p>(optional) The importance proposal, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])" or "norm(theta, 0, 5)". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled.</p></dd>
+<dd><p>(optional) The importance proposal, written as in an algorithm section, e.g. "mixture(norm(theta, -4, 1), norm(theta, 4, 1))" or "norm(theta, 0, 5)". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of <code><a href="fit_proposal.html">fit_proposal</a></code>, a proposal fitted to another run (the recipe may then be compiled).</p></dd>
 
 
 <dt id="arg-iterations">iterations<a class="anchor" aria-label="anchor" href="#arg-iterations"></a></dt>
@@ -158,6 +151,18 @@
 
 <dt id="arg-adapt">adapt<a class="anchor" aria-label="anchor" href="#arg-adapt"></a></dt>
 <dd><p>(optional) With iterations &gt; 1, how the proposal adapts between runs: "means" (adaptive population importance sampling: the proposal is a mixture of Gaussians, each of whose means moves to the weighted mean of the points it drew; the estimate is the average of the runs' estimates, each unbiased) or "amis" (adaptive multiple importance sampling: after each run a Gaussian fitted to all the weighted points so far is the next proposal, and every point is reweighted by the mixture of all the proposals used; consistent, not unbiased). Also settable in an algorithm section (adapt = means).</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">

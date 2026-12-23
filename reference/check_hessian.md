@@ -14,8 +14,9 @@ check_hessian(
   parameters,
   variables = names(parameters),
   index = integer(0),
-  model_parameter_list = list(),
-  algorithm = NULL
+  constants = list(),
+  algorithm = NULL,
+  model_parameter_list
 )
 ```
 
@@ -39,14 +40,21 @@ check_hessian(
   (optional) The factors to check, numbered from 1 (default: all
   factors).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - algorithm:
 
   (optional) For a recipe with several algorithm sections: the name of
   one.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

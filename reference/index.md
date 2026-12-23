@@ -101,6 +101,9 @@
 - [`find_root()`](https://richardgeveritt.github.io/ilike/reference/find_root.md)
   : Find a root of a function by stochastic approximation.
 
+- [`fit_proposal()`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md)
+  : A proposal fitted to the output of another algorithm
+
 - [`forward_backward()`](https://richardgeveritt.github.io/ilike/reference/forward_backward.md)
   : Smoothing and the most probable path of a hidden Markov model with a
   finite state.

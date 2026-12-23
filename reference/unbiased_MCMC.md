@@ -32,8 +32,7 @@ unbiased_MCMC(
   grain_size = 1,
   store = NULL,
   write_factor_output = FALSE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -42,7 +41,9 @@ unbiased_MCMC(
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
-  tau_one = FALSE
+  tau_one = FALSE,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 ```
 
@@ -137,13 +138,12 @@ unbiased_MCMC(
   (optional) If TRUE, write each point's factor outputs; FALSE (the
   default) writes only the points.
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -194,6 +194,14 @@ unbiased_MCMC(
   The variables the move draws are drawn from its proposal at the start
   whatever initial_values says; initial_values give the others, which
   should be the same in every chain.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

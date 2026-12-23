@@ -14,9 +14,7 @@ PF(
   parallel = FALSE,
   smc_iterations_to_store = 2,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -27,7 +25,10 @@ PF(
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
   random_numbers = "independent",
-  scramble = "owen"
+  scramble = "owen",
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 ```
 
@@ -80,17 +81,12 @@ PF(
   (optional) Do we write the algorithm output to file at each filtering
   step (TRUE/FALSE)?
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
-
-- fixed_parameter_list:
-
-  (optional) A list containing parameters to condition on.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -161,6 +157,18 @@ PF(
   (optional) With random_numbers = "rqmc": "owen" (default; nested
   uniform scrambling) or "shift" (a random digital shift, cheaper but
   usually less accurate).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- fixed_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

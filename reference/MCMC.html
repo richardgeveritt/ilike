@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -51,9 +51,7 @@
 <span>  number_of_chains <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  initial_values <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  parallel <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  algorithm_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  fixed_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  external_packages <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  julia_bin_dir <span class="op">=</span> <span class="st">""</span>,</span>
 <span>  julia_required_libraries <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">)</span>,</span>
@@ -65,7 +63,11 @@
 <span>  thin <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  burn_in <span class="op">=</span> <span class="fl">0</span>,</span>
 <span>  progress <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"ilike.progress"</span>, <span class="fu"><a href="https://rdrr.io/r/base/interactive.html" class="external-link">interactive</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>  algorithm <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check_chains <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  <span class="va">model_parameter_list</span>,</span>
+<span>  <span class="va">algorithm_parameter_list</span>,</span>
+<span>  <span class="va">fixed_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -90,7 +92,7 @@
 
 
 <dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
-<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).</p></dd>
+<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = theta, beta).</p></dd>
 
 
 <dt id="arg-number-of-chains">number_of_chains<a class="anchor" aria-label="anchor" href="#arg-number-of-chains"></a></dt>
@@ -105,16 +107,8 @@
 <dd><p>(optional) If TRUE, chunks of grain_size chains run in parallel threads (the number set by RcppParallel::setThreadOptions); with the default grain_size of 1, each chain is a chunk, so several chains run in parallel. The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions, exact factors or factors estimated by filters, an inner SMC sampler (integrate u with smc(...)) or simulation-based likelihoods (sbi), and a fixed number of iterations; otherwise the chains are run sequentially, with a warning.</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters for the model.</p></dd>
-
-
-<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
-<dd><p>(optional) A list containing named parameters for the algorithm.</p></dd>
-
-
-<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
-<dd><p>(optional) A list containing parameters to condition on.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-external-packages">external_packages<a class="anchor" aria-label="anchor" href="#arg-external-packages"></a></dt>
@@ -141,10 +135,6 @@
 <dd><p>(optional) The seed for the random number generator.</p></dd>
 
 
-<dt id="arg-progress">progress<a class="anchor" aria-label="anchor" href="#arg-progress"></a></dt>
-<dd><p>(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.</p></dd>
-
-
 <dt id="arg-grain-size">grain_size<a class="anchor" aria-label="anchor" href="#arg-grain-size"></a></dt>
 <dd><p>(optional) The number of chains run together (default 1: each chain its own chunk; before version 0.0.3.0 the default was 64, which ran up to 64 chains in one chunk and so on one thread). Each chunk of chains has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there is more than one chain (and will not depend on whether the run is parallel, or on the number of threads).</p></dd>
 
@@ -161,13 +151,33 @@
 <dd><p>(optional) The number of iterations at the start of each chain that are run but not stored (default 0). The iterations stored are burn_in + thin, burn_in + 2 thin, ...; load_mcmc_output numbers them 1, 2, ... and records burn_in and thin as attributes.</p></dd>
 
 
+<dt id="arg-progress">progress<a class="anchor" aria-label="anchor" href="#arg-progress"></a></dt>
+<dd><p>(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.</p></dd>
+
+
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
 <dd><p>(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).</p></dd>
+
+
+<dt id="arg-check-chains">check_chains<a class="anchor" aria-label="anchor" href="#arg-check-chains"></a></dt>
+<dd><p>(optional) If TRUE, compare the chains when the run ends, and warn if they disagree: the results are read back, and the R-hat of every parameter (rank-normalised and split, Vehtari et al. 2021) computed from the second half of each chain's stored iterations; it is near 1 when they agree, and the warning is given above 1.05. With one chain, its two parts are compared. Needs results_name. Default FALSE. Also settable in an algorithm section (check_chains = true).</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-fixed-parameter-list">fixed_parameter_list<a class="anchor" aria-label="anchor" href="#arg-fixed-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>Nothing: output can be found in the output_directory.</p>
+    <p>Nothing: output can be found in the output_directory. With check_chains = TRUE, invisibly, the R-hat of every parameter (a named vector).</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

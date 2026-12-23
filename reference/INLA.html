@@ -31,7 +31,7 @@ shift of the mean and a skewness to each element's marginal."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -88,8 +88,7 @@ shift of the mean and a skewness to each element's marginal.</p>
 <span>  draws <span class="op">=</span> <span class="fl">0</span>,</span>
 <span>  transform <span class="op">=</span> <span class="st">"auto"</span>,</span>
 <span>  algorithm <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  model_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  algorithm_parameter_list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  constants <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  seed <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  theta_derivatives <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  latent <span class="op">=</span> <span class="st">"auto"</span>,</span>
@@ -99,7 +98,9 @@ shift of the mean and a skewness to each element's marginal.</p>
 <span>  check_method <span class="op">=</span> <span class="st">"importance"</span>,</span>
 <span>  check_moves <span class="op">=</span> <span class="fl">5</span>,</span>
 <span>  check_rho <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  simplified_cutoff <span class="op">=</span> <span class="fl">0</span></span>
+<span>  simplified_cutoff <span class="op">=</span> <span class="fl">0</span>,</span>
+<span>  <span class="va">model_parameter_list</span>,</span>
+<span>  <span class="va">algorithm_parameter_list</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -144,12 +145,8 @@ from the Gaussians (the simplified correction is to the marginals only).</p></dd
 <dd><p>(optional) The name of an algorithm section whose settings apply.</p></dd>
 
 
-<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
-<dd><p>(optional) Values for the constants of the model.</p></dd>
-
-
-<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
-<dd><p>(optional) Values for the algorithm's parameters.</p></dd>
+<dt id="arg-constants">constants<a class="anchor" aria-label="anchor" href="#arg-constants"></a></dt>
+<dd><p>(optional) A named list of values for the constants of the file, and for what its C++ functions read as <code>parameters["name"]</code> or <code>proposal_parameters["name"]</code>; the constants of an imported file are a list under the import's name. They override the file's defaults.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -212,6 +209,14 @@ with 5 degrees of freedom at INLA's posterior mean and covariance (on the standa
 Gaussian refitted at each draw (<code>check</code> draws of x, or one). Each draw's weight is the Laplace density of theta
 over the t's (the continuous Laplace posterior, with no design) times the inner correction of <code>check</code>. Each
 draw costs an inner fit, as a design point does.</p></dd>
+
+
+<dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
+
+
+<dt id="arg-algorithm-parameter-list">algorithm_parameter_list<a class="anchor" aria-label="anchor" href="#arg-algorithm-parameter-list"></a></dt>
+<dd><p>Replaced by <code>constants</code>: a call with it stops with a message.</p></dd>
 
 </dl></div>
     <div class="section level2">

@@ -14,9 +14,7 @@ MCMC(
   number_of_chains = 1,
   initial_values = list(),
   parallel = FALSE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -28,7 +26,11 @@ MCMC(
   thin = 1,
   burn_in = 0,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  check_chains = FALSE,
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 ```
 
@@ -61,7 +63,7 @@ MCMC(
   (optional) The names of the variables to write to the results, e.g.
   c("theta", "beta") (default NULL: every variable). Weights and
   likelihoods are always written. Also settable in an algorithm section
-  (store = \[theta, beta\]).
+  (store = theta, beta).
 
 - number_of_chains:
 
@@ -86,17 +88,12 @@ MCMC(
   simulation-based likelihoods (sbi), and a fixed number of iterations;
   otherwise the chains are run sequentially, with a warning.
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the model.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
-
-- fixed_parameter_list:
-
-  (optional) A list containing parameters to condition on.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -126,12 +123,6 @@ MCMC(
 - seed:
 
   (optional) The seed for the random number generator.
-
-- progress:
-
-  (optional) If TRUE, show a progress bar (cli) while the algorithm
-  runs. Default getOption("ilike.progress", interactive()): shown in
-  interactive sessions only.
 
 - grain_size:
 
@@ -165,11 +156,40 @@ MCMC(
   burn_in + thin, burn_in + 2 thin, ...; load_mcmc_output numbers them
   1, 2, ... and records burn_in and thin as attributes.
 
+- progress:
+
+  (optional) If TRUE, show a progress bar (cli) while the algorithm
+  runs. Default getOption("ilike.progress", interactive()): shown in
+  interactive sessions only.
+
 - algorithm:
 
   (optional) For a recipe in the ilike language: the name of the
   algorithm section to run (needed when the recipe has several).
 
+- check_chains:
+
+  (optional) If TRUE, compare the chains when the run ends, and warn if
+  they disagree: the results are read back, and the R-hat of every
+  parameter (rank-normalised and split, Vehtari et al. 2021) computed
+  from the second half of each chain's stored iterations; it is near 1
+  when they agree, and the warning is given above 1.05. With one chain,
+  its two parts are compared. Needs results_name. Default FALSE. Also
+  settable in an algorithm section (check_chains = true).
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- fixed_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
 ## Value
 
-Nothing: output can be found in the output_directory.
+Nothing: output can be found in the output_directory. With check_chains
+= TRUE, invisibly, the R-hat of every parameter (a named vector).

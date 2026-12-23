@@ -33,13 +33,14 @@ Laplace(
   tolerance = 1e-08,
   max_iterations = 1000,
   algorithm = NULL,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   seed = 1,
   parallel = FALSE,
   grain_size = 1,
   derivatives = "exact",
-  ...
+  ...,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 ```
 
@@ -93,13 +94,12 @@ Laplace(
   (optional) The name of the algorithm section (needed when the recipe
   has several).
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
-
-- algorithm_parameter_list:
-
-  (optional) Values for the algorithm's parameters.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - seed:
 
@@ -125,6 +125,14 @@ Laplace(
   [`maximise`](https://richardgeveritt.github.io/ilike/reference/maximise.md),
   when the section has optimiser moves.
 
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
 ## Value
 
 A list: `mode` (on the model's scale, a named list); `covariance` (Sigma
@@ -137,4 +145,7 @@ approximation of the log marginal likelihood); `importance_log_evidence`
 `converged`, `hessian_by_differences`, `search` ("newton", or "lbfgs"
 when the Hessian is by differences of an exact gradient in more than 10
 dimensions: the Hessian is then made once, at the mode), `transformed`,
-and `variables`.
+`variables` and `scale` ("auto", "none", or "section": the section's
+`transform`).
+[`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md)
+makes an importance proposal of it.

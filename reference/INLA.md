@@ -35,8 +35,7 @@ INLA(
   draws = 0,
   transform = "auto",
   algorithm = NULL,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   seed = 1,
   theta_derivatives = NULL,
   latent = "auto",
@@ -46,7 +45,9 @@ INLA(
   check_method = "importance",
   check_moves = 5,
   check_rho = NULL,
-  simplified_cutoff = 0
+  simplified_cutoff = 0,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 ```
 
@@ -93,13 +94,12 @@ INLA(
 
   (optional) The name of an algorithm section whose settings apply.
 
-- model_parameter_list:
+- constants:
 
-  (optional) Values for the constants of the model.
-
-- algorithm_parameter_list:
-
-  (optional) Values for the algorithm's parameters.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - seed:
 
@@ -187,6 +187,14 @@ INLA(
   the t's (the continuous Laplace posterior, with no design) times the
   inner correction of `check`. Each draw costs an inner fit, as a design
   point does.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

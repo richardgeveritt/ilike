@@ -13,8 +13,7 @@ IENKI(
   parallel = FALSE,
   enki_iterations_to_store = 2,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -23,7 +22,9 @@ IENKI(
   seed = NULL,
   grain_size = 64,
   algorithm = NULL,
-  estimator = "product"
+  estimator = "product",
+  model_parameter_list,
+  algorithm_parameter_list
 )
 ```
 
@@ -69,13 +70,12 @@ IENKI(
   (optional) Do we write the algorithm output to file at each EnK step
   (TRUE/FALSE)?
 
-- model_parameter_list:
+- constants:
 
-  (optional) A list containing parameters for the recipe.
-
-- algorithm_parameter_list:
-
-  (optional) A list containing named parameters for the algorithm.
+  (optional) A named list of values for the constants of the file, and
+  for what its C++ functions read as `parameters["name"]` or
+  `proposal_parameters["name"]`; the constants of an imported file are a
+  list under the import's name. They override the file's defaults.
 
 - external_packages:
 
@@ -127,9 +127,19 @@ IENKI(
   (from the ensemble's Gaussian approximation), "unbiased_gaussian" (its
   unbiased version), "path" (path sampling by the trapezoidal rule over
   the schedule, Zhou, Johansen & Aston) or "corrected_path" (with its
-  variance correction). The names are shared with
+  variance correction). The two path estimators need a schedule of many
+  steps, and simulate each member twice per step. The names are shared
+  with
   [`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md).
   Set in a section with estimator = path.
+
+- model_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
+
+- algorithm_parameter_list:
+
+  Replaced by `constants`: a call with it stops with a message.
 
 ## Value
 

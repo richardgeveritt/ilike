@@ -6,14 +6,18 @@ and the running estimate of the target's mean (the trace); and at the end
 of the chain, also the estimated covariance (its upper triangle) and, for
 principal-components moves, the eigenvalues and directions (the final
 state). Parameter names are prefixed with &quot;moveK.&quot; when the MCMC consists
-of several moves."><meta property="og:description" content="For MCMC moves with an adaptor (an m_adaptor or mh_adaptor block, or an
+of several moves. A move has nothing to record until it is first used, so with
+moves drawn at random (weights) its values are NaN at the iterations stored
+before that, and for the whole of a chain that never uses it."><meta property="og:description" content="For MCMC moves with an adaptor (an m_adaptor or mh_adaptor block, or an
 adapt_m_proposal or adapt_mh_proposal function), each chain records the
 adapted parameters of its proposal: at every stored iteration, the scales
 and the running estimate of the target's mean (the trace); and at the end
 of the chain, also the estimated covariance (its upper triangle) and, for
 principal-components moves, the eigenvalues and directions (the final
 state). Parameter names are prefixed with &quot;moveK.&quot; when the MCMC consists
-of several moves."></head><body>
+of several moves. A move has nothing to record until it is first used, so with
+moves drawn at random (weights) its values are NaN at the iterations stored
+before that, and for the whole of a chain that never uses it."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -21,7 +25,7 @@ of several moves."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.248.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -58,7 +62,9 @@ and the running estimate of the target's mean (the trace); and at the end
 of the chain, also the estimated covariance (its upper triangle) and, for
 principal-components moves, the eigenvalues and directions (the final
 state). Parameter names are prefixed with "moveK." when the MCMC consists
-of several moves.</p>
+of several moves. A move has nothing to record until it is first used, so with
+moves drawn at random (weights) its values are NaN at the iterations stored
+before that, and for the whole of a chain that never uses it.</p>
     </div>
 
     <div class="section level2">
