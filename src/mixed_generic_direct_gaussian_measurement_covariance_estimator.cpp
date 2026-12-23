@@ -72,6 +72,8 @@ void MixedGenericDirectGaussianMeasurementCovarianceEstimator::make_copy(const M
   this->simulator = another.simulator;
   this->Cygivenx = another.Cygivenx;
   this->likelihood_Cygivenx = another.likelihood_Cygivenx;
+  this->known_likelihood_noise = another.known_likelihood_noise;
+  this->simulator_deterministic = another.simulator_deterministic;
   this->gaussian_simulator = another.gaussian_simulator;
   
   this->kernel = another.kernel;
@@ -112,6 +114,8 @@ void MixedGenericDirectGaussianMeasurementCovarianceEstimator::setup(const Param
 void MixedGenericDirectGaussianMeasurementCovarianceEstimator::setup_measurement_variables()
 {
   Data likelihood_dummy_data = this->simulator(*this->rng,Parameters());
+  if (this->summary_statistics!=NULL) // (the measurement is the summaries)
+    likelihood_dummy_data = this->summary_statistics->transform(likelihood_dummy_data);
   std::vector<arma::colvec> means;
   means.reserve(this->measurement_variables.size());
   std::vector<arma::mat> covs;
@@ -132,6 +136,8 @@ void MixedGenericDirectGaussianMeasurementCovarianceEstimator::setup_measurement
 void MixedGenericDirectGaussianMeasurementCovarianceEstimator::setup_measurement_variables(const Parameters &conditioned_on_parameters)
 {
   Data likelihood_dummy_data = this->simulator(*this->rng,conditioned_on_parameters);
+  if (this->summary_statistics!=NULL)
+    likelihood_dummy_data = this->summary_statistics->transform(likelihood_dummy_data);
   std::vector<arma::colvec> means;
   means.reserve(this->measurement_variables.size());
   std::vector<arma::mat> covs;
@@ -167,14 +173,7 @@ arma::mat MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_adjustme
   
   arma::mat for_eig = adjustment_inner_matrix(Vtranspose, Yhat, (inverse_incremental_temperature-1.0)*this->get_Cygivenx() + inverse_incremental_temperature*this->get_prior_measurement_covariance_embedded_in_full_space());
   
-  arma::mat U;
-  arma::vec diagD;
-  arma::eig_sym(diagD,U,for_eig);
-  
-  arma::mat Dsqrt(diagD.n_elem,diagD.n_elem);
-  Dsqrt.diag() = arma::sqrt(diagD);
-  
-  return P*Dhathalf*U*Dsqrt*arma::pinv(Dhathalf)*P.t();
+  return adjustment_matrix(P, Dhathalf, for_eig);
 }
 
 arma::mat MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment(const arma::mat &Cxy,
@@ -211,6 +210,8 @@ void MixedGenericDirectGaussianMeasurementCovarianceEstimator::find_Cygivenx(con
   arma::mat subCxy = Cxy.submat(0, 0, Cxy.n_rows-1, this->measurement_dimension-1);
   this->Cygivenx = arma::mat(Cyy.n_rows,Cyy.n_cols);
   this->likelihood_Cygivenx = Cyy.submat(0, 0, this->measurement_dimension-1, this->measurement_dimension-1) - subCxy.t()*inv_Cxx*subCxy;
+  if (this->simulator_deterministic)
+    this->likelihood_Cygivenx.zeros();
   this->Cygivenx.submat(0, 0, this->measurement_dimension-1, this->measurement_dimension-1) = this->likelihood_Cygivenx;
 }
 
@@ -220,6 +221,8 @@ arma::mat MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_uncondit
   arma::mat gaussian_meas_cov = this->get_prior_measurement_covariance();
   arma::mat total_gaussian_meas_cov = arma::mat(Cyy.n_rows,Cyy.n_cols);
   total_gaussian_meas_cov.submat(this->measurement_dimension, this->measurement_dimension, this->measurement_dimension+gaussian_meas_cov.n_rows-1, this->measurement_dimension+gaussian_meas_cov.n_rows-1) = gaussian_meas_cov;
+  if (this->known_likelihood_noise.n_elem > 0)
+    total_gaussian_meas_cov.submat(0, 0, this->measurement_dimension-1, this->measurement_dimension-1) = this->known_likelihood_noise;
   return Cyy + (inverse_incremental_temperature-1.0)*this->Cygivenx + inverse_incremental_temperature*total_gaussian_meas_cov;
 }
 
@@ -232,7 +235,24 @@ arma::mat MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_prior_me
 {
   arma::mat output(this->Cygivenx.n_rows,this->Cygivenx.n_rows);
   output.submat(this->measurement_dimension, this->measurement_dimension, this->Cygivenx.n_rows-1, this->Cygivenx.n_rows-1) = this->get_prior_measurement_covariance();
+  if (this->known_likelihood_noise.n_elem > 0)
+    output.submat(0, 0, this->measurement_dimension-1, this->measurement_dimension-1) = this->known_likelihood_noise;
   return output;
+}
+
+void MixedGenericDirectGaussianMeasurementCovarianceEstimator::set_known_likelihood_noise(const arma::mat &covariance, bool simulator_deterministic_in)
+{
+  this->known_likelihood_noise = covariance;
+  this->simulator_deterministic = simulator_deterministic_in;
+}
+
+// (the simulated measurement has one copy of the simulator's noise already,
+// and none of the known part)
+arma::mat MixedGenericDirectGaussianMeasurementCovarianceEstimator::likelihood_noise_factor(double inverse_incremental_temperature) const
+{
+  if (this->known_likelihood_noise.n_elem == 0)
+    return arma::chol((inverse_incremental_temperature-1.0)*this->likelihood_Cygivenx, "lower");
+  return arma::chol(arma::symmatu((inverse_incremental_temperature-1.0)*this->likelihood_Cygivenx + inverse_incremental_temperature*this->known_likelihood_noise), "lower");
 }
 
 arma::mat MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_measurement_covariance_for_likelihood_ratio(double inverse_incremental_temperature) const
@@ -293,7 +313,7 @@ arma::colvec MixedGenericDirectGaussianMeasurementCovarianceEstimator::compact_s
   }
   else
   {
-    return arma::join_cols(likelihood_measurement_state,prior_measurement_state) + arma::join_cols(arma::chol((inverse_incremental_temperature-1.0)*this->likelihood_Cygivenx, "lower")*likelihood_random_shift,blank_prior) + arma::join_cols(blank_measurement,sqrt(inverse_incremental_temperature)*prior_random_shift);
+    return arma::join_cols(likelihood_measurement_state,prior_measurement_state) + arma::join_cols(this->likelihood_noise_factor(inverse_incremental_temperature)*likelihood_random_shift,blank_prior) + arma::join_cols(blank_measurement,sqrt(inverse_incremental_temperature)*prior_random_shift);
   }
 }
 

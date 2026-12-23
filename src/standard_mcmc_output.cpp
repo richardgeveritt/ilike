@@ -49,6 +49,8 @@ bool StandardMCMCOutput::reset_for_new_chain(const MCMC* mcmc_in, Particle &scra
   this->adaptation_trace.clear();
   this->adaptation_final.clear();
   this->adaptation_columns = 0;
+  this->adaptation_rows = 0;
+  this->adaptation_column_names.clear();
   this->algorithm_parameters.clear();
   if (this->termination != NULL)
     this->termination->set_parameters(this); // (its counter: this output's)
@@ -106,6 +108,8 @@ void StandardMCMCOutput::make_copy(const StandardMCMCOutput &another)
   this->number_of_iterations_seen = another.number_of_iterations_seen;
   this->records_adaptation = another.records_adaptation;
   this->adaptation_columns = another.adaptation_columns;
+  this->adaptation_rows = another.adaptation_rows;
+  this->adaptation_column_names = another.adaptation_column_names;
   this->adaptation_trace = another.adaptation_trace;
   this->adaptation_final = another.adaptation_final;
   this->diagnostics.reset(another.diagnostics ? new Diagnostics(*another.diagnostics) : NULL);
@@ -147,9 +151,18 @@ void StandardMCMCOutput::store_state(const Particle &particle_in, bool only_one)
   // a stored iteration: with it, the adaptation state after this iteration
   if (this->records_adaptation)
   {
-    size_t before = this->adaptation_trace.size();
+    const size_t before = this->adaptation_trace.size();
     this->get_mcmc()->append_adaptation_state(NULL, &this->adaptation_trace, false, "");
-    this->adaptation_columns = this->adaptation_trace.size() - before;
+    const size_t columns = this->adaptation_trace.size() - before;
+    if (columns != this->adaptation_columns)
+    {
+      // an adaptor's first update (it has no columns before that)
+      const std::vector<double> row(this->adaptation_trace.begin() + before, this->adaptation_trace.end());
+      this->adaptation_trace.resize(before);
+      this->align_adaptation_trace();
+      this->adaptation_trace.insert(this->adaptation_trace.end(), row.begin(), row.end());
+    }
+    this->adaptation_rows = this->adaptation_rows + 1;
   }
   if (this->diagnostics)
   {
@@ -303,6 +316,8 @@ void StandardMCMCOutput::keep_only_final_state()
       (this->adaptation_trace.size() == n*this->adaptation_columns))
     this->adaptation_trace.erase(this->adaptation_trace.begin(),
                                  this->adaptation_trace.end() - this->adaptation_columns);
+  if (this->adaptation_rows == n)
+    this->adaptation_rows = 1;
   if (this->diagnostics)
   {
     Diagnostics &d = *this->diagnostics;
@@ -622,6 +637,8 @@ void StandardMCMCOutput::start_recording_adaptation()
   this->adaptation_trace.clear();
   this->adaptation_final.clear();
   this->adaptation_columns = 0;
+  this->adaptation_rows = 0;
+  this->adaptation_column_names.clear();
 }
 
 void StandardMCMCOutput::start_recording_diagnostics(const std::vector<std::string> &names)
@@ -723,8 +740,34 @@ size_t StandardMCMCOutput::fill_record(const std::string &name, std::vector<doub
   return found->second.size()/width;
 }
 
+// The columns of the adaptation trace made those the move has now. An adaptor
+// has no columns until its first update, which with moves drawn at random may
+// come after iterations are stored: the rows stored before it get NaN in its
+// columns. (Columns are only ever added, so the old names keep their order.)
+void StandardMCMCOutput::align_adaptation_trace()
+{
+  std::vector<std::string> names;
+  this->get_mcmc()->append_adaptation_state(&names, NULL, false, "");
+  if (this->adaptation_rows > 0)
+  {
+    const std::vector<size_t> positions = positions_of_names(this->adaptation_column_names, names);
+    std::vector<double> aligned(this->adaptation_rows*names.size(), arma::datum::nan);
+    for (size_t r = 0; r < this->adaptation_rows; ++r)
+      for (size_t c = 0; c < this->adaptation_columns; ++c)
+        aligned[r*names.size() + positions[c]] = this->adaptation_trace[r*this->adaptation_columns + c];
+    this->adaptation_trace.swap(aligned);
+  }
+  this->adaptation_columns = names.size();
+  this->adaptation_column_names.swap(names);
+}
+
 void StandardMCMCOutput::finish_adaptation()
 {
+  // (an adaptor first used after the last stored iteration)
+  std::vector<double> now;
+  this->get_mcmc()->append_adaptation_state(NULL, &now, false, "");
+  if (now.size() != this->adaptation_columns)
+    this->align_adaptation_trace();
   this->adaptation_final.clear();
   this->get_mcmc()->append_adaptation_state(NULL, &this->adaptation_final, true, "");
 }

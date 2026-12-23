@@ -1,12 +1,12 @@
 # Run SMC with MCMC moves on an sbi model with the ABC tolerance as the SMC
 # sequence variable; returns the log evidence and the weighted mean and
 # variance of theta at the final target.
-run_abc_smc <- function(model, algorithm, results_name, model_parameter_list = list(), seed = 1)
+run_abc_smc <- function(model, algorithm, results_name, constants = list(), seed = 1)
 {
   recipe = ilike::compile(system.file("extdata", c(model, algorithm), package = "ilike"),
-                          model_parameter_list = model_parameter_list)
+                          constants = constants)
   z = ilike::SMC_with_MCMC(recipe, results_name = results_name, number_of_particles = 2000,
-                           smc_iterations_to_store = 1000, model_parameter_list = model_parameter_list,
+                           smc_iterations_to_store = 1000, constants = constants,
                            seed = seed)
   o = ilike::load_smc_output(results_name)
   final = max(o$Target)

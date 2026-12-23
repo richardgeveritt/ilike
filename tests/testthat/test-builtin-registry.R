@@ -13,7 +13,7 @@ registry_run = function(lines, constants = list(), iterations = 2000)
   writeLines(c(registry_model, lines, paste0("/***mcmc_termination,ilike::iterations(", iterations, ")***/")), f)
   name = basename(tempfile("registry_"))
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
-  ilike::MCMC(compile_old(f), results_name = name, model_parameter_list = constants,
+  ilike::MCMC(compile_old(f), results_name = name, constants = constants,
               initial_values = list(list(theta = 0)), seed = 1)
   ilike::load_mcmc_output(name)$Value
 }
@@ -76,7 +76,7 @@ registry_smc = function(lines, constants = list())
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
   recipe = compile_old(c(system.file("extdata", "test_gaussian_posterior.ilike", package = "ilike"), f))
   ilike::SMC_with_MCMC(recipe, results_name = name, number_of_particles = 500, smc_iterations_to_store = 100,
-                       model_parameter_list = constants, seed = 1)
+                       constants = constants, seed = 1)
 }
 
 test_that("SMC sequences and criteria take keyword arguments and named constants", {

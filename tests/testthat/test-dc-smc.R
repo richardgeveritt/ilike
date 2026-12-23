@@ -219,3 +219,27 @@ test_that("divide-and-conquer SMC: the evidence is unbiased and the posterior ex
     expect_equal(sd(x), v[[3]], tolerance = 0.15)
   }
 })
+
+# (C2870) a node below the root that draws its elements from a proposal: its artificial prior was in none of
+# its weights, and the parent divided by it (log evidence -23.06 for the exact -31.47)
+test_that("divide-and-conquer SMC: proposals below the root leave the evidence and the posterior right", {
+  skip_on_cran()
+  moves = c("  move m0 = metropolis(norm_rw(mu0, 0.5))", "  for (j in 1:4) move m = metropolis(norm_rw(mu[j], 0.5))")
+  for (case in list(list("nodes(mu, prior = norm(-2, 3), proposal = norm(-2.5, 1.5))", "[0, 1]", character(0)),
+                    list("nodes(mu, proposal = norm(-2.5, 1.5))", "[0, 0.3, 1]", moves)))
+  {
+    f = dc_variant(c("algorithm a {", paste0("  tree = node(mu0, ", case[[1]], ")"), case[[3]], paste0("  sequence = annealing(power, ", case[[2]], ")"), "}"))
+    recipe = ilike::compile(f)
+    unlink(f)
+    ratios = sapply(1:30, function(s) exp(as.numeric(ilike::SMC(recipe, number_of_particles = 500, seed = 500 + s)) - dc_log_evidence))
+    expect_lt(abs(mean(ratios) - 1), 4*sd(ratios)/sqrt(length(ratios)) + 0.02)
+    results = tempfile("dc_smc")
+    ilike::SMC(recipe, number_of_particles = 4000, seed = 1, results_name = basename(results), results_path = dirname(results))
+    o = ilike::load_smc_output(results)
+    unlink(results, recursive = TRUE)
+    o = o[o$Target == max(o$Target), ]
+    W = exp(o$LogWeight)
+    means = sapply(1:5, function(k) { i = if (k == 1) o$ParameterName == "mu0" else (o$ParameterName == "mu") & (o$Dimension == k - 1); sum(W[i]*o$Value[i])/sum(W[i]) })
+    expect_lt(max(abs(means - dc_posterior_mean)/dc_posterior_sd[c(1, 2, 2, 2, 2)]), 0.2)
+  }
+})

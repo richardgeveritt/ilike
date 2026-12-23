@@ -7,6 +7,7 @@
 #include "smc.h"
 #include "vector_factor_variables.h"
 #include "parameter_particle_simulator.h"
+#include "independent_proposal_kernel.h"
 #include "estimate_replay.h"
 #include "likelihood_estimator_output.h"
 #include "particle_filter.h"
@@ -353,7 +354,7 @@ void SMC::setup_variables()
   // point lacks (a latent path the chains will be given at the start) is
   // drawn here too, so that it is one of the variables stored, with its size
   if ((this->factors != NULL) && this->factors->has_missing(dummy_parameters))
-    this->factors->draw_missing(*this->rng, dummy_parameters);
+    this->factors->draw_missing(*this->rng, dummy_parameters, false);
   this->vector_variables = dummy_parameters.get_nonfixed_vector_variables();
   this->any_variables = dummy_parameters.get_nonfixed_any_variables();
   
@@ -415,7 +416,7 @@ void SMC::setup_variables(const Parameters &parameters)
   // point lacks (a latent path the chains will be given at the start) is
   // drawn here too, so that it is one of the variables stored, with its size
   if ((this->factors != NULL) && this->factors->has_missing(dummy_parameters))
-    this->factors->draw_missing(*this->rng, dummy_parameters);
+    this->factors->draw_missing(*this->rng, dummy_parameters, false);
   this->vector_variables = dummy_parameters.get_nonfixed_vector_variables();
   this->any_variables = dummy_parameters.get_nonfixed_any_variables();
   
@@ -625,7 +626,8 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
         if (w.factors->has_missing(slots[j].parameters))
         {
           Factors* drawing = w.own_factors ? w.own_factors.get() : this->factors.get(); // (the factors w.factors points to)
-          drawing->draw_missing(local_rng, slots[j].parameters);
+          // (C2900) the draw's density joins the proposal's
+          slots[j].previous_target_evaluated += drawing->draw_missing(local_rng, slots[j].parameters, this->weights_first_generation());
           LatentCandidates::remake_stores(slots[j]);
         }
         if (mode == copies)
@@ -1318,7 +1320,8 @@ void SMC::complete_first_generation(Particles &generation)
     Particle &particle = generation[i]->back();
     if (!this->factors->has_missing(particle.parameters))
       continue;
-    this->factors->draw_missing(*this->rng, particle.parameters);
+    // (C2900) the draw's density joins the proposal's, in runs that weight
+    particle.previous_target_evaluated += this->factors->draw_missing(*this->rng, particle.parameters, this->weights_first_generation());
     LatentCandidates::remake_stores(particle);
   }
   this->start_fields(generation, given);
@@ -1414,6 +1417,19 @@ const IndependentProposalKernel* SMC::get_importance_proposal() const
   return (simulator != NULL) ? simulator->get_proposal() : NULL;
 }
 
+std::vector<std::string> SMC::variables_drawn_by_proposal(const Parameters &conditioned_on_parameters) const
+{
+  const IndependentProposalKernel* proposal = this->proposed_particles_inputted ? NULL : this->get_importance_proposal();
+  if (proposal == NULL)
+    return std::vector<std::string>();
+  RandomNumberGenerator probe;
+  probe.seed(1);
+  // (a proposal that reads the sequence is given its values, as in the run)
+  if (proposal->reads_sequence())
+    return proposal->independent_simulate(probe, conditioned_on_parameters.merge(this->sequencer.schedule_parameters)).get_vector_variables();
+  return proposal->independent_simulate(probe, conditioned_on_parameters).get_vector_variables();
+}
+
 void SMC::replace_importance_proposal(const IndependentProposalKernel* proposal_in)
 {
   ParameterParticleSimulator* simulator = dynamic_cast<ParameterParticleSimulator*>(this->particle_simulator.get());
@@ -1422,14 +1438,18 @@ void SMC::replace_importance_proposal(const IndependentProposalKernel* proposal_
   simulator->replace_proposal(proposal_in);
 }
 
-void SMC::simulate_proposal(SMCOutput* current_state)
+// (C2760) The first generation, for a run of its own (NULL) and one given
+// values. initial_points, and factors restored from a stored run, are a run of
+// its own's.
+void SMC::simulate_first_generation(SMCOutput* current_state, const Parameters* conditioned_on_parameters)
 {
+  const bool standalone = (conditioned_on_parameters == NULL);
   // Simulate from proposal.
   Particles* next_particles = current_state->add_particles();
   this->run_started_from_given = this->proposed_particles_inputted;
   this->run_started_from_first_target = false;
   
-  if (!this->proposed_particles_inputted && (this->initial_points > 0) && (this->initial_points < this->number_of_particles))
+  if (standalone && !this->proposed_particles_inputted && (this->initial_points > 0) && (this->initial_points < this->number_of_particles))
   {
     // (DA4) A points, their factors evaluated (complete estimates, so the
     // copies' evaluations draw nothing more), each copied N/A times, then
@@ -1457,7 +1477,10 @@ void SMC::simulate_proposal(SMCOutput* current_state)
   }
   else if (!this->proposed_particles_inputted)
   {
-    this->the_worker->simulate(next_particles);
+    if (standalone)
+      this->the_worker->simulate(next_particles);
+    else
+      this->the_worker->simulate(next_particles, *conditioned_on_parameters);
     this->complete_first_generation(*next_particles);
   }
   else
@@ -1465,21 +1488,33 @@ void SMC::simulate_proposal(SMCOutput* current_state)
     // (GB-16) the restored factors draw no simulations now: theirs are put
     // back from the stored run in finish_initial_particles
     std::vector<size_t> restored;
-    for (const auto &item : this->initial_simulations)
-      if (!item.second.exchange) // (GB-19 S3b4: those draw new simulations of all the rows)
+    if (standalone)
+    {
+      for (const auto &item : this->initial_simulations)
+        if (!item.second.exchange) // (GB-19 S3b4: those draw new simulations of all the rows)
+          restored.push_back(item.first);
+      // (generalised-bayes.md GB4-R) and a forecast factor kept with its seeds:
+      // its old rows are kept or drawn again from them in finish_initial_particles
+      for (const auto &item : this->initial_row_seeds)
         restored.push_back(item.first);
-    // (generalised-bayes.md GB4-R) and a forecast factor kept with its seeds:
-    // its old rows are kept or drawn again from them in finish_initial_particles
-    for (const auto &item : this->initial_row_seeds)
-      restored.push_back(item.first);
+    }
     if (!restored.empty() && this->factors)
       this->factors->set_skipped_simulations(restored);
-    next_particles->setup(this->initial_particles,
-                          this->log_probabilities_of_initial_values,
-                          this->factors.get(),
-                          &this->proposals_to_transform_for,
-                          &this->proposals_to_find_gradient_for,
-                          this->sequencer.schedule_parameters);
+    if (standalone)
+      next_particles->setup(this->initial_particles,
+                            this->log_probabilities_of_initial_values,
+                            this->factors.get(),
+                            &this->proposals_to_transform_for,
+                            &this->proposals_to_find_gradient_for,
+                            this->sequencer.schedule_parameters);
+    else
+      next_particles->setup(this->initial_particles,
+                            this->log_probabilities_of_initial_values,
+                            this->factors.get(),
+                            &this->proposals_to_transform_for,
+                            &this->proposals_to_find_gradient_for,
+                            *conditioned_on_parameters,
+                            this->sequencer.schedule_parameters);
     if (!restored.empty() && this->factors)
       this->factors->set_skipped_simulations(std::vector<size_t>());
     draw_given_resampling_variables(*next_particles, this->rng, this->seed);
@@ -1489,6 +1524,11 @@ void SMC::simulate_proposal(SMCOutput* current_state)
   }
   
   current_state->back().initialise_weights();
+}
+
+void SMC::simulate_proposal(SMCOutput* current_state)
+{
+  this->simulate_first_generation(current_state, NULL);
 }
 
 LikelihoodEstimatorOutput* SMC::initialise(const Parameters &conditioned_on_parameters)
@@ -1512,33 +1552,7 @@ SMCOutput* SMC::initialise_smc(const Parameters &given_parameters)
 void SMC::simulate_proposal(SMCOutput* current_state,
                             const Parameters &conditioned_on_parameters)
 {
-  // Simulate from proposal.
-  Particles* next_particles = current_state->add_particles();
-  this->run_started_from_given = this->proposed_particles_inputted;
-  this->run_started_from_first_target = false;
-  
-  if (!this->proposed_particles_inputted)
-  {
-    this->the_worker->simulate(next_particles,
-                               conditioned_on_parameters);
-    this->complete_first_generation(*next_particles);
-  }
-  else
-  {
-    next_particles->setup(this->initial_particles,
-                          this->log_probabilities_of_initial_values,
-                          this->factors.get(),
-                          &this->proposals_to_transform_for,
-                          &this->proposals_to_find_gradient_for,
-                          conditioned_on_parameters,
-                          this->sequencer.schedule_parameters);
-    draw_given_resampling_variables(*next_particles, this->rng, this->seed);
-    this->run_started_from_first_target = this->initial_from_first_target;
-    this->complete_first_generation(*next_particles);
-    this->finish_initial_particles(*next_particles);
-  }
-  
-  current_state->back().initialise_weights();
+  this->simulate_first_generation(current_state, &conditioned_on_parameters);
 }
 
 bool SMC::wants_resampling(const Particles &generation) const
@@ -1711,7 +1725,7 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
     generation.particles[0].reset(new SinglePointMoveOutput(Particle(particle)));
 }
 
-void SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+double SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted)
 {
   std::string names;
   for (const std::string &v : this->hidden_variables)
@@ -1744,6 +1758,7 @@ void SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
       parameters.overwrite_variable(v, *found);
     }
   }
+  return 0.0;
 }
 
 void SMC::setup_default_ancestor_variables()

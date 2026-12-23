@@ -42,7 +42,8 @@ compile and see.
    when an algorithm starts, so also run it briefly: give the number of
    iterations or particles as a constant (`constants { int n_iter = 10000 }`,
    `termination = iterations(n_iter)`) and run with a small value, e.g.
-   `MCMC("model.ilike", model_parameter_list = list(n_iter = 100), results_path = tempdir(), results_name = "check", seed = 1)`.
+   `MCMC("model.ilike", constants = list(n_iter = 100), results_path = tempdir(), results_name = "check", seed = 1)`.
+   For a real run, use `number_of_chains = 4, check_chains = TRUE`: it warns when the chains disagree (R-hat above 1.05).
    `write_model("model.ilike", format = "markdown")` writes the model as
    equations without compiling it: use it to check that the file says what
    the user meant, and to show them the model. What it cannot write exactly
@@ -51,7 +52,8 @@ compile and see.
    writes the algorithm that this call would run (settings, defaults used,
    each move's proposal and acceptance probability, adaptation) without
    running it: use it to check that a sampler is set up as the user meant.
-   It describes `MCMC()` calls only.
+   It takes calls to `MCMC()`, `SMC()`, `IS()`, `PF()`,
+   `KF()`, `EnKF()`, `IENKI()`, `MFDS()`, `maximise()` and `unbiased_MCMC()`.
 5. Only then hand the file to the user, with the R code that runs it and loads
    the output (`load_mcmc_output()`, `load_smc_output()`). For IS and SMC,
    check `load_smc_output()`'s column `ParetoK` (the Pareto k-hat of each
@@ -103,6 +105,15 @@ compile and see.
 - Distributions are named as in R without the `d`/`r` prefix and use R's
   parameterisation: `norm(mean, sd)` takes a **standard deviation** (not a
   precision as in BUGS), `gamma(shape, rate)`, `mvnorm(mean, covariance)`.
+- An improper flat prior is `mu ~ flat()` or, with a limit, `s ~ flat(0, Inf)`. It cannot be drawn from: give MCMC
+  `initial_values`, and IS or SMC a proposal (`fit_proposal(..., prior_weight = 0)`); the evidence then means nothing on its own.
+- A vector in increasing order (mixture means, so that labels cannot swap) is `mu ~ ordered(norm(0, 5), 3)`: 3 sorted draws,
+  written for the whole vector with its length (`lang_ordered_mixture.ilike`). `ordered(3)` is the flat, improper version.
+- A choice inside a model statement is `ifelse(condition, a, b)`, e.g. `ifelse(t >= k, late, early)`; only the value
+  chosen is computed (`lang_change_point.ilike`). `> >= < <= == != && || !` are allowed only in that condition; elsewhere use `step(x)`
+  (1 if x >= 0) and `equals(a, b)`. There are no `if` statements.
+- A node may read its own earlier elements: `for (t in 1:T) s[t] <- ifelse(t == 1, s1, sqrt(a + b * y[t - 1]^2 + c * s[t - 1]^2))`
+  (GARCH, moving averages). The first element must not read an earlier one, hence the `ifelse`.
 - Indices start at 1, as in R. Vectors are `[1, 2, 3]`, matrices are written
   row by row: `[[1, 0.5], [0.5, 2]]`. Names may not contain `.`.
 - Functions in other languages need their prefix: `cpp::f`, `r::f`, `py::f`,
@@ -126,9 +137,26 @@ compile and see.
   outside model statements.
 - Values the user should be able to change (proposal scales, numbers of
   iterations, prior parameters) go in `constants { }` and are given with
-  `model_parameter_list = list(...)` when running.
+  `constants = list(...)` when running.
+  C++ functions read them as `parameters["name"]` (a proposal also as
+  `proposal_parameters["name"]`), and data may be one: `data { y = observed }`.
+  In a file imported by another, a constant with the name of a variable of the
+  importing model takes that variable's value.
+- `MFDS` is not a default: do not choose it unless the model is one of these. On its own it is good only for models close to
+  linear over the whole prior, with normal noise and a normal prior; elsewhere it can settle far too wide, with no sign of it.
+  - A hierarchical model with Gaussian data in groups, a mean that is expensive to evaluate, up to about 4 parameters a group
+    and one mode in each: `MFDS`, with moves for the hyperparameters only in its section (example
+    `lang_mfds_hierarchical.ilike`); write it centred, `theta[k] ~ norm(mu, tau)`. When the mean is cheap, use `nuts`.
+  - `correct = TRUE` weights its draws to the exact posterior (also of ABC with `gaussian_abc`), and warns when they are poor.
+- ABC with few simulations and few parameters: rounds of `IS()`, the first from the prior, then each with
+  `proposal = fit_proposal("<the last round's results>")` (4 or 5 rounds), looking at the effective sample size; or ABC-SMC.
+- An approximate or earlier run (`MFDS`, `IENKI`, `MCMC`, `Laplace`) becomes an importance
+  proposal with `q = fit_proposal(fit)`, then `IS(file, proposal = q, seed = <another>)` or
+  `SMC_with_MCMC(file, proposal = q)`; keep its `prior_weight` above 0 unless the prior is improper.
 - Choosing an algorithm (the book's chapter "Choosing an algorithm" says why):
   few smooth parameters: `metropolis(mvnorm_rw(theta, S), adapt = scaled_am())`;
+  (on `hmc`, `nuts` and `hug`, `am()` learns the covariance only and keeps the step given, with a warning: use
+  `scaled_am()` or `dual_averaging` to adapt the step)
   many, with gradients (generated from model statements): `nuts([a, b], step = 0.1,
   adapt = dual_averaging(until = iterations(1000), mass = diagonal))`, or MALA with
   `adapt = precondition(…)` (`lang_nuts.ilike`); hierarchical: write it non-centred
@@ -265,14 +293,14 @@ compile and see.
   gradient-based moves allowed, as on the path from the mixture; `move g = gibbs(component, values = [1, …, J])`
   moves the label); `resampling = ess(0)` with a fixed schedule is its AIS version, e.g. on an adaptive run's
   schedule: `SMC_with_MCMC(…, record_schedule = TRUE)` gives attribute `schedule`, then `annealing(power, betas)`
-  with `betas` in `model_parameter_list` (`lang_mis.ilike`).
+  with `betas` in `constants` (`lang_mis.ilike`).
   Population Monte Carlo: `SMC_marginal()` with `kernel = norm_rw(…)` and `sequence = repeat(T)` (T generations
   at the target, deterministic-mixture weights; returns the average of the generations' estimates, attribute
   `iterations`; a `proposal = …` is allowed for the first generation). Adaptive IS: `IS()` with `iterations = T`
   and `adapt = means` (APIS: a Gaussian mixture's means move; average of the runs; attribute `component_means`)
   or `adapt = amis` (a fitted Gaussian each run, all points reweighted; consistent; attribute `weighted_sample`);
   proposals Gaussian of one variable or a balance mixture of them. LAIS: MCMC chains' states as centres,
-  `mixture_centres(load_mcmc_output(dir), "theta", burn_in, thin)`, given to `compile(…, model_parameter_list =
+  `mixture_centres(load_mcmc_output(dir), "theta", burn_in, thin)`, given to `compile(…, constants =
   list(centres = …, K = …))` for `mixture(k in 1:K, mvnorm(theta, centres[k, ], S))` (`lang_mis_grid.ilike`).
 - The variance of an evidence estimate from one run: `IS()`, `SMC_with_MCMC()` and `PF()` return the
   attribute `relative_variance` (var(Zhat)/Z^2, Lee and Whiteley) and `distinct_ancestors`. It needs

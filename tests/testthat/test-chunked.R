@@ -483,11 +483,11 @@ test_that("a copy of a factor written as statements keeps every generated functi
   prepared = ilike:::prepare_recipe(recipe, NULL, list())
   for (k in 2:3)
   {
-    held = ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, k)
+    held = ilike:::do_plate_functions(prepared$recipe, prepared$constants, k)
     expect_identical(held$copy, held$original)
   }
-  expect_true(all(c("rows_gradients", "term_gradients") %in% ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, 2)$original))
-  expect_true("summary" %in% ilike:::do_plate_functions(prepared$recipe, prepared$model_parameter_list, 3)$original)
+  expect_true(all(c("rows_gradients", "term_gradients") %in% ilike:::do_plate_functions(prepared$recipe, prepared$constants, 2)$original))
+  expect_true("summary" %in% ilike:::do_plate_functions(prepared$recipe, prepared$constants, 3)$original)
 })
 
 # (C1764) MCMC with given initial values evaluates them as its first

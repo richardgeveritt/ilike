@@ -154,6 +154,7 @@ void ParticleFilter::operator=(const ParticleFilter &another)
   
   this->index.reset();
   this->free_points.clear(); // (made with the old factors; the copy starts with none)
+  this->dropped_points.clear(); // (C2840: likewise)
   
   SMC::operator=(another);
   this->make_copy(another);
@@ -353,6 +354,27 @@ void ParticleFilter::evaluate_smcfixed_part_smc(SMCOutput* current_state)
 bool ParticleFilter::reuses_particle_objects() const
 {
   return this->predictions_per_update == 1;
+}
+
+// (C2840, AL-1) Most runs of a filter inside an MCMC move (PMMH, SMC^2) are
+// dropped whole: a rejected proposal's, or an accepted one's predecessor. A
+// new run then made its first generation from nothing, about a dozen small
+// objects per particle. The dropped run's latest generation is kept here
+// instead (dropped_points: one generation for this estimator, not one per
+// output), and a new run's first generation is made in it. A run whose
+// output keeps its record compactly (PMMH's) gives its latest generation when
+// it is compacted, at its end, since it needs its objects no longer. Only the thread running this estimator calls these: a copy of the
+// filter for each group of chains in parallel.
+void ParticleFilter::keep_dropped_generation(std::vector<std::unique_ptr<MoveOutput>> &objects)
+{
+  if (this->dropped_points.empty())
+    this->dropped_points.swap(objects);
+}
+
+void ParticleFilter::offer_first_generation_spares(Particles &generation)
+{
+  if (!this->dropped_points.empty() && generation.spare.empty())
+    generation.spare.swap(this->dropped_points);
 }
 
 MoveOutput* ParticleFilter::move_reusing(RandomNumberGenerator &rng,
@@ -817,293 +839,11 @@ bool ParticleFilter::simulate_and_weight(SMCOutput* current_state, const Paramet
   return this->weighted_with_move;
 }
 
-void ParticleFilter::subsample_simulate_smc(SMCOutput* current_state,
-                                            const Parameters &conditioned_on_parameters)
-{
-  if (current_state->number_of_smc_iterations()==0)
-  {
-    // Simulate from the proposal.
-    this->simulate_proposal(current_state, conditioned_on_parameters);
-    this->set_initial_observed(current_state);
-  }
-  else
-  {
-    // update proposals
-    this->transition_proposal->smc_adapt(current_state);
-    
-    current_state->normalise_and_resample_weights();
-    
-    // Different at first step?
-    //this->sequencer.find_desired_criterion(current_state,
-    //                                       conditioned_on_parameters);
-    //this->sequencer.subsample_find_next_target_bisection(current_state, conditioned_on_parameters);
-    
-    // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
-    Particles* current_particles = &current_state->back();
-    Particles* next_particles = current_state->add_particles(current_particles);
-    
-    this->increment_time_index();
-    
-    this->the_worker->subsample_move(next_particles,
-                                     current_particles);
-    
-    current_state->increment_smc_iteration();
-    // involves complete evaluation of weights using current adaptive param
-  }
-  
-}
-
-void ParticleFilter::subsample_evaluate_smc(SMCOutput* current_state)
-{
-  if (!this->sequencer_limit_is_fixed)
-  {
-    Rcpp::stop("ParticleFilter::evaluate - need to read in a parameter to determine last measurement index.");
-  }
-  else
-  {
-    this->current_index = this->first_index;
-  this->bridge_step = 0;
-    this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-    this->factors->set_data(this->current_index, this->last_index);
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
-    this->sequencer.schedule_parameters[this->time_name] = this->current_time;
-    this->sequencer.schedule_parameters[this->index_name] = this->current_index;
-    this->index->set_time_index(this->current_index);
-  }
-  
-  this->subsample_evaluate_smcfixed_part_smc(current_state);
-  this->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(current_state);
-}
-
-void ParticleFilter::subsample_evaluate_smcfixed_part_smc(SMCOutput* current_state)
-{
-  this->the_worker->subsample_smcfixed_weight(this->index.get(),
-                                              current_state->back());
-}
-
-void ParticleFilter::subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state)
-{
-  
-  // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
-  
-  // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
-  {
-    check_interrupt(); // between SMC steps (dev/plan.md 3.11)
-    if (this->show_progress)
-      ProgressReporter::instance().update(double(this->current_index - this->first_index + 1));
-    
-    if (current_state->number_of_smc_iterations()==1)
-    {
-      this->the_worker->subsample_weight(this->index.get(),
-                                         current_state->back());
-      
-    }
-    else
-    {
-      if (this->transition_proposal_is_evaluated)
-      {
-        this->the_worker->subsample_pf_weight(this->index.get(),
-                                              current_state->back(),
-                                              *(current_state->end()-2),
-                                              this->transition_proposal.get());
-      }
-      else
-      {
-        this->the_worker->subsample_pf_weight(this->index.get(),
-                                              current_state->back(),
-                                              *(current_state->end()-2),
-                                              NULL);
-      }
-    }
-    
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
-    current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
-    
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-
-    current_state->set_llhd(current_state->subsample_log_likelihood);
-    current_state->set_time_and_reset_start();
-    
-    // check termination, using sequencer
-    if (this->check_termination())
-    {
-      current_state->terminate();
-      break;
-    }
-    
-    this->subsample_simulate_smc(current_state);
-    
-  }
-}
-
-void ParticleFilter::subsample_simulate_smc(SMCOutput* current_state)
-{
-  if (current_state->number_of_smc_iterations()==0)
-  {
-    // Simulate from the proposal.
-    this->simulate_proposal(current_state);
-    this->set_initial_observed(current_state);
-  }
-  else
-  {
-    // update proposals
-    this->transition_proposal->smc_adapt(current_state);
-    
-    current_state->normalise_and_resample_weights();
-    
-    // Different at first step?
-    //this->sequencer.find_desired_criterion(current_state,
-    //                                       conditioned_on_parameters);
-    //this->sequencer.subsample_find_next_target_bisection(current_state, conditioned_on_parameters);
-    
-    // move (sometimes only do this when resample - to do this, adapt number of moves based on diversity of positions);
-    Particles* current_particles = &current_state->back();
-    Particles* next_particles = current_state->add_particles(current_particles);
-    
-    this->increment_time_index();
-    
-    this->the_worker->subsample_move(next_particles,
-                                     current_particles);
-    this->subsample_evaluate_smcfixed_part_smc(current_state);
-    
-    current_state->increment_smc_iteration();
-    // involves complete evaluation of weights using current adaptive param
-  }
-  
-}
-
-void ParticleFilter::subsample_evaluate_smc(SMCOutput* current_state,
-                                            const Parameters &conditioned_on_parameters)
-{
-  if (!this->sequencer_limit_is_fixed)
-  {
-    Rcpp::stop("ParticleFilter::evaluate - need to read in a parameter to determine last measurement index.");
-  }
-  else
-  {
-    this->current_index = this->first_index;
-  this->bridge_step = 0;
-    this->current_time = this->initial_time; // (it carried over from the previous run: c2')
-    this->factors->set_data(this->current_index, this->last_index);
-    this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
-    this->sequencer.schedule_parameters[this->time_name] = this->current_time;
-    this->sequencer.schedule_parameters[this->index_name] = this->current_index;
-    this->index->set_time_index(this->current_index);
-  }
-  
-  this->subsample_evaluate_smcfixed_part_smc(current_state,
-                                             conditioned_on_parameters);
-  this->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(current_state,
-                                                               conditioned_on_parameters);
-}
-
-void ParticleFilter::subsample_evaluate_smcfixed_part_smc(SMCOutput* current_state,
-                                                          const Parameters &conditioned_on_parameters)
-{
-  this->the_worker->subsample_smcfixed_weight(this->index.get(),
-                                              current_state->back());
-}
-
-void ParticleFilter::subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state,
-                                                                            const Parameters &conditioned_on_parameters)
-{
-  // set sequencer to have values from conditioned_on_parameters
-  if (!this->sequencer_limit_is_fixed)
-    this->sequencer.set_next_with_parameter(conditioned_on_parameters);
-  else
-    this->sequencer.reset();
-  
-  // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
-  
-  // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
-  {
-    check_interrupt(); // between SMC steps (dev/plan.md 3.11)
-    if (this->show_progress)
-      ProgressReporter::instance().update(double(this->current_index - this->first_index + 1));
-    
-    if (current_state->number_of_smc_iterations()==1)
-    {
-      
-      this->the_worker->subsample_weight(this->index.get(),
-                                         current_state->back());
-
-    }
-    else
-    {
-      if (this->transition_proposal_is_evaluated)
-      {
-        this->the_worker->subsample_pf_weight(this->index.get(),
-                                              current_state->back(),
-                                              *(current_state->end()-2),
-                                              this->transition_proposal.get());
-      }
-      else
-      {
-        this->the_worker->subsample_pf_weight(this->index.get(),
-                                              current_state->back(),
-                                              *(current_state->end()-2),
-                                              NULL);
-      }
-    }
-    
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
-    current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
-    
-    current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
-
-    current_state->set_llhd(current_state->subsample_log_likelihood);
-    current_state->set_time_and_reset_start();
-    
-    // check termination, using sequencer
-    if (this->check_termination())
-    {
-      current_state->terminate();
-      break;
-    }
-    
-    this->subsample_simulate_smc(current_state, conditioned_on_parameters);
-    
-  }
-}
-
 void ParticleFilter::weight_for_adapting_sequence(const Index* index,
                                                   Particles &current_particles)
 {
   this->the_worker->smcadaptive_given_smcfixed_evaluate_target(index,
                                                                current_particles);
-}
-
-MoveOutput* ParticleFilter::subsample_move(RandomNumberGenerator &rng,
-                                           const Particle &particle) const
-{
-  
-  Particle moved_particle;
-  this->transition_proposal->set_data(this->factors->get_current_data());
-  for (size_t i=0; i<this->predictions_per_update; ++i)
-  {
-    if (i==0)
-    {
-      moved_particle = this->transition_proposal->subsample_move(rng,
-                                                                 particle);
-    }
-    else
-    {
-      moved_particle = this->transition_proposal->subsample_move(rng,
-                                                                 moved_particle);
-    }
-  }
-  return new SinglePointMoveOutput(std::move(moved_particle));
-}
-
-void ParticleFilter::subsample_weight_for_adapting_sequence(const Index* index,
-                                                            Particles &current_particles)
-{
-  this->the_worker->subsample_smcadaptive_given_smcfixed_evaluate_target(index,
-                                                                         current_particles);
 }
 
 bool ParticleFilter::check_termination() const

@@ -5,7 +5,7 @@
 #' components of an importance proposal (the lower layer), for example
 #' \code{proposal = mixture(k in 1:K, mvnorm(theta, centres[k, ], S))} in an
 #' algorithm section, with \code{centres} and \code{K} given to
-#' \code{\link{compile}} through \code{model_parameter_list}.
+#' \code{\link{compile}} through \code{constants}.
 #'
 #' @param output The output of an MCMC run, as \code{\link{load_mcmc_output}} gives it, or the directory of its results.
 #' @param variable The name of the variable whose states are the centres.

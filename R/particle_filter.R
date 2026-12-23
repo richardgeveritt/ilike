@@ -8,9 +8,7 @@
 #' @param parallel (optional) If TRUE, each step's particles are moved and weighted in parallel threads, in chunks of grain_size (the number of threads is set by RcppParallel::setThreadOptions). The results are exactly those of a sequential run. Sharing out each step costs a few tens of microseconds, so a cheap model gains only with about a thousand particles or more (fewer when the threads are limited to the computer's fast cores); a costly transition or measurement gains with fewer particles.
 #' @param smc_iterations_to_store (optional) The number of iterations of filter output stored in memory as the algorithm is running (cannot be fewer than 2).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?
-#' @param model_parameter_list (optional) A list containing parameters for the model.
-#' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
-#' @param fixed_parameter_list (optional) A list containing parameters to condition on.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param external_packages (optional) A vector of names of other R packages the functions rely on.
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
@@ -22,6 +20,9 @@
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @param random_numbers (optional) Where the particles' random numbers come from: "independent" (default) or "rqmc" (sequential quasi-Monte Carlo, Gerber and Chopin 2015: at each step the particles are sorted along a Hilbert curve, and their resampling and moves take the points of a scrambled Sobol' point set, which usually makes the estimate much less variable for the same number of particles; best with a power of 2 particles). Needs the bootstrap filter (no proposal of its own, no look-ahead or twisting) and every random draw of the particles to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions); the particles are resampled at every step, so no resampling scheme may be given; not available with parallel = TRUE. Set in a section with random_numbers = rqmc.
 #' @param scramble (optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param fixed_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return Estimate of the log marginal likelihood. Also the attributes "relative_variance", an estimate from this single run of the variance of the evidence estimate divided by the evidence squared (Lee and Whiteley, 2018), valid when the particles are resampled multinomially (resampling_scheme = multinomial) and NA, with a note, when another scheme resampled them (it is then much too small); "distinct_ancestors", the number of distinct initial particles the final particles descend from (when it is 1 the estimate is 1 whatever the run); and, where it applies, "variance_note".
 #' @export
 PF = function(recipe,
@@ -32,9 +33,7 @@ PF = function(recipe,
                            parallel = FALSE,
                            smc_iterations_to_store = 2,
                            write_to_file_at_each_iteration = TRUE,
-                           model_parameter_list = list(),
-                           algorithm_parameter_list = list(),
-                           fixed_parameter_list = list(),
+                           constants = list(),
                            external_packages = c(),
                            julia_bin_dir="",
                            julia_required_libraries=c(),
@@ -45,12 +44,16 @@ PF = function(recipe,
                            progress = getOption("ilike.progress", interactive()),
                            algorithm = NULL,
                            random_numbers = "independent",
-                           scramble = "owen")
+                           scramble = "owen",
+                           model_parameter_list,
+                           algorithm_parameter_list,
+                           fixed_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
 
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
-                     model_parameter_list = model_parameter_list,
+                     constants = constants,
                      external_packages = external_packages,
                      julia_bin_dir = julia_bin_dir,
                      julia_required_libraries = julia_required_libraries,
@@ -61,9 +64,9 @@ PF = function(recipe,
 
   # a recipe in the ilike language: the algorithm to run, and the constants
   # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  prepared = prepare_recipe(recipe, algorithm, constants)
   recipe = prepared$recipe
-  model_parameter_list = prepared$model_parameter_list
+  constants = prepared$constants
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
 
   # parallel = TRUE: refuse models that call R; pass the number of threads
@@ -82,6 +85,7 @@ PF = function(recipe,
   else
     results_directory = ""
 
+  seed_given = !is.null(seed)
   if (is.null(seed))
   {
     seed = ilike_rdtsc()
@@ -106,31 +110,19 @@ PF = function(recipe,
   #   adaptive_resampling_method = list(method='ess',values=as.list(paste(number_of_particles)))
   # }
 
-  if (length(fixed_parameter_list)==0)
-  {
-    return(do_particle_filter(recipe,
-                              model_parameter_list,
-                              algorithm_parameter_list,
-                              number_of_particles,
-                              smc_iterations_to_store,
-                              write_to_file_at_each_iteration,
-                              parallel,
-                              grain_size,
-                              results_directory,
-                              seed))
-  }
-  else
-  {
-    return(do_particle_filter_with_fixed_params(recipe,
-                                                model_parameter_list,
-                                                algorithm_parameter_list,
-                                                fixed_parameter_list,
-                                                number_of_particles,
-                                                smc_iterations_to_store,
-                                                write_to_file_at_each_iteration,
-                                                parallel,
-                                                grain_size,
-                                                results_directory,
-                                                seed))
-  }
+  # (write_algorithm() stops here, and describes the run from these)
+  prepared_run("PF", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
+               algorithm_parameters = list(), fixed = list(), number_of_particles = number_of_particles,
+               random_numbers = random_numbers, seed = if (seed_given) seed else NULL)
+
+  return(do_particle_filter(recipe,
+                            constants,
+                            proposal_constants(recipe, constants),
+                            number_of_particles,
+                            smc_iterations_to_store,
+                            write_to_file_at_each_iteration,
+                            parallel,
+                            grain_size,
+                            results_directory,
+                            seed))
 }

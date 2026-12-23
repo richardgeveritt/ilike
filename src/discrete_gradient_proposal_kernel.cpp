@@ -1,4 +1,6 @@
+#include <algorithm>
 #include "discrete_gradient_proposal_kernel.h"
+#include "zeroth_order.h"
 #include "gradient_estimator.h"
 #include "gradient_estimator_output.h"
 #include "index.h"
@@ -365,6 +367,12 @@ std::vector<const ProposalKernel*> DiscreteGradientProposalKernel::get_proposals
   std::vector<const ProposalKernel*> output;
   output.push_back(this);
   return output;
+}
+
+void DiscreteGradientProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  gradient_kernel_needs(needs, this->index.get(), std::string((this->method == Method::gibbs_with_gradients) ? "gibbs_with_gradients" : "discrete_langevin") +
+                        "(" + this->variable + ")", false, false);
 }
 
 void DiscreteGradientProposalKernel::set_index(Index* index_in)

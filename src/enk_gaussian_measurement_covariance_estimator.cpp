@@ -96,13 +96,7 @@ arma::mat EnKGaussianMeasurementCovarianceEstimator::get_adjustment(const arma::
   
   arma::mat for_eig = adjustment_inner_matrix(Vtranspose, Yhat, inverse_incremental_temperature*this->get_measurement_covariance());
   
-  arma::mat U;
-  arma::vec diagD;
-  arma::eig_sym(diagD,U,for_eig);
-  arma::mat Dsqrt(diagD.n_elem,diagD.n_elem);
-  Dsqrt.diag() = arma::sqrt(diagD);
-  
-  return P*Dhathalf*U*Dsqrt*arma::pinv(Dhathalf)*P.t();
+  return adjustment_matrix(P, Dhathalf, for_eig);
   
 }
 

@@ -29,6 +29,12 @@ public:
   
   std::vector<std::string> states_names;
   std::vector<std::pair<size_t,size_t>> states_start_and_end;
+  // (C2560) each variable's rows and columns: a variable read back from the
+  // packed values has the shape it was packed with (a model may read
+  // x[i, j]); before, every variable came back as a column
+  std::vector<std::pair<size_t,size_t>> states_shapes;
+  // the j-th variable, from the packed values of all of them
+  arma::mat state(size_t j, const arma::colvec &packed) const;
 };
 }
 

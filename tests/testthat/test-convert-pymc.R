@@ -17,7 +17,7 @@ expect_pymc_density = function(case)
   recipe = ilike::compile(f)
   for (point in case$points)
   {
-    P = lapply(point$parameters, function(x) as.numeric(unlist(x)))
+    P = lapply(point$parameters, function(x) if (is.list(x[[1]])) do.call(rbind, lapply(x, unlist)) else as.numeric(unlist(x)))
     # (the largest rounding error is that of a sum of about 30 terms of size 10 to 100)
     expect_lt(abs(ilike::evaluate_log(recipe, parameters = P) - point$log_density), 1e-9)
   }
@@ -35,19 +35,19 @@ skip_without_python = function(module = NULL)
 convert_script = function(lines, ...)
 {
   f = tempfile(fileext = ".py")
-  writeLines(c("import numpy as np", "import pymc as pm", lines), f)
+  writeLines(c("import numpy as np", "import pymc as pm", "import pytensor.tensor as pt", lines), f)
   ilike::convert_pymc_model(f, ...)
 }
 
-test_that("converted models have PyMC's log density: a regression with groups and counts, and every distribution", {
+test_that("converted models have PyMC's log density: groups and counts, every distribution of one variable, matrices", {
   cases = pymc_cases()
-  for (name in c("counts", "distributions")) expect_pymc_density(cases[[name]])
+  for (name in c("counts", "distributions", "matrices")) expect_pymc_density(cases[[name]])
 })
 
 test_that("converted models have PyMC's log density: the other models", {
   skip_on_cran()
   cases = pymc_cases()
-  for (name in setdiff(names(cases), c("counts", "distributions"))) expect_pymc_density(cases[[name]])
+  for (name in setdiff(names(cases), c("counts", "distributions", "matrices"))) expect_pymc_density(cases[[name]])
 })
 
 test_that("the stored descriptions are translated to the stored texts, with only Python's standard library", {
@@ -74,7 +74,11 @@ test_that("the models are read from PyMC as stored", {
   for (name in names(cases))
   {
     text = withCallingHandlers(ilike::convert_pymc_model(models[[name]]()), warning = function(w) {
-      expect_match(conditionMessage(w), "left out, since no distribution of the model reads them: spread", fixed = TRUE)
+      expect_match(conditionMessage(w), if (name == "potentials") "terms added by pm.Potential (smooth, centre, square), so its density is not normalised"
+                                        else if (name == "switches") "terms added by pm.Potential (limit)"
+                                        else if (name == "mixtures") "slab: a flat prior, with the mixture's density as a term of the model"
+                                        else if (name == "ordered") "each, cut, own: a flat prior on the increasing vectors"
+                                        else "left out, since no distribution of the model reads them: spread", fixed = TRUE)
       invokeRestart("muffleWarning")
     })
     expect_match(text, "^// ilike-version: ")
@@ -111,20 +115,36 @@ test_that("what cannot be translated is refused with a message naming the variab
   skip_without_python("pymc")
   refuse = function(model, message)
     expect_error(convert_script(c("with pm.Model() as model:", paste0("    ", c("y2 = np.array([1.0, 2.0])", model)))), message, fixed = TRUE)
-  refuse("pm.Flat('f')", "f: an improper flat prior")
-  refuse("pm.Normal('A', 0, 1, shape=(2, 2))", "A: variables with more than one dimension")
-  refuse("pm.MvNormal('v', np.zeros(2), np.eye(2))", "v: the distribution MultivariateNormal cannot be translated")
+  expect_warning(text <- convert_script(c("with pm.Model() as model:", "    f = pm.Flat('f', shape=2)", "    s = pm.HalfFlat('s')", "    pm.Normal('y', f, s, observed=np.array([1.0, 2.0]))")),
+                 "the flat prior of f, s is improper", fixed = TRUE)
+  expect_match(text, "for (i in 1:2) f[i] ~ flat()\n  s ~ flat(0, Inf)\n", fixed = TRUE)
+  refuse("pm.Normal('A', 0, 1, shape=(2, 2, 2))", "A: variables with more than two dimensions")
+  refuse("pm.MvNormal('v', np.zeros(2), np.array([np.eye(2), 2 * np.eye(2)]))", "v: data with more than two dimensions")
+  refuse("pm.LKJCorr('C', eta=2, n=3)", "C: the distribution")
   refuse("pm.Geometric('g', 0.3)", "g: a geometric distribution is translated for observed variables only")
-  refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=[pm.Normal.dist(0, 1), pm.Normal.dist(3, 1)], observed=y2)", "y: the distribution Mixture")
+  refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=pm.Dirichlet.dist([[1, 2], [2, 1]]), observed=[0.5, 0.5])", "y: a mixture of distributions of vectors (Dirichlet)")
+  refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=[pm.VonMises.dist(0, 1), pm.Normal.dist(3, 1)], observed=y2)", "y: the distribution VonMises cannot be written as an expression")
+  refuse("pm.Mixture('x', w=[0.5, 0.5], comp_dists=[pm.HalfNormal.dist(1), pm.Normal.dist(3, 1)])", "x: a mixture is translated for observed variables")
+  refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=pm.LogNormal.dist([0, 1], 1), observed=[0.0, 1.0])", "y: the data have a value of 0, at the limit")
+  refuse("pm.HurdlePoisson('y', psi=0.5, mu=1, observed=[0, 1])", "y: the distribution Hurdle")
   refuse("pm.Censored('y', pm.Normal.dist(0, 1), lower=0, upper=None, observed=y2)", "y: the distribution Censored")
   refuse("pm.Normal('y', pm.Normal.dist(0, 1), 1, observed=y2)", "y: a random variable that is not one of the model's named variables")
   refuse("pm.CustomDist('y', pm.Normal('m'), logp=lambda v, m: -(v - m)**2, class_name='NormalRV', observed=y2)", "y: the distribution CustomDist")
   refuse("pm.Normal('y', pm.Normal('m'), 1, observed=y2, total_size=10)", "y: the distribution MinibatchRandomVariable")
-  refuse(c("x = pm.Normal('x')", "pm.Potential('p', -x**2)"), "pm.Potential (p) cannot be translated yet")
-  refuse("pm.Normal('c', 0, 1, shape=2, transform=pm.distributions.transforms.ordered, initval=[0, 1])", "the transform given to c (Ordered)")
+  refuse(c("s = pm.Normal('s')", "pm.Potential('p', pm.logp(pm.Normal.dist(0, s), 1.0))"), "p: the log density of a distribution (pm.logp) whose parameters are random")
+  refuse(c("s = pm.HalfNormal('s', shape=2)", "pm.Normal('y', pt.linalg.inv(pt.diag(s))[0], 1, observed=y2)"), "y: a matrix inverse, or the solution")
+  refuse("pm.Normal('c', 0, 1, shape=2, transform=pm.distributions.transforms.Ordered(ascending=False), initval=[1, 0])", "the transform given to c (Ordered)")
+  refuse("pm.Gamma('c', 2, 1, shape=2, transform=pm.distributions.transforms.Ordered(positive=True), initval=[2, 3])", "the transform given to c (ChainedTransform)")
+  refuse("pm.Normal('c', 0, 1, shape=(2, 2), transform=pm.distributions.transforms.ordered, initval=[[0, 1], [0, 1]])", "the transform given to c (Ordered)")
   refuse("pm.Normal('y', pm.math.erf(pm.Normal('m')), 1, observed=y2)", "y: the function Erf cannot be translated")
-  refuse(c("a = pm.Normal('a', shape=2)", "k = pm.Bernoulli('k', 0.5)", "pm.Normal('y', a[k], 1, observed=y2)"),
-         "y: an index that depends on a random variable cannot be translated")
+  # (in Python the index -1 is the last element)
+  refuse(c("a = pm.Normal('a', shape=2)", "k = pm.Bernoulli('k', 0.5)", "pm.Normal('y', a[k - 1], 1, observed=y2)"),
+         "y: an index computed from random variables is translated only if")
+  refuse(c("a = pm.Normal('a', shape=3)", "k = pm.Bernoulli('k', 0.5)", "pm.Normal('y', a[k:k + 2].sum(), 1, observed=y2)"), "y: a slice")
+  refuse("pm.LKJCholeskyCov('c', n=2, eta=1, sd_dist=pm.Normal.dist(1))", "c: the distribution Normal of the standard deviations of LKJCholeskyCov")
+  refuse(c("L, _, _ = pm.LKJCholeskyCov('c', n=8, eta=1, sd_dist=pm.HalfNormal.dist(1))", "pm.Normal('y', pt.dot(L, pm.Normal('z', shape=8))[:2], 1, observed=y2)"),
+         "y: the Cholesky factor of a covariance matrix of 8 variables is too long")
+  refuse(c("n = pm.Poisson('n', 3)", "pm.DiscreteUniform('k', 0, n)"), "k: a discrete uniform distribution is translated only if its limits")
   expect_error(ilike::convert_pymc_model("no_such_file.py"), "model is the name of a Python script", fixed = TRUE)
   expect_error(ilike::convert_pymc_model(list()), "model is the name of a Python script", fixed = TRUE)
   expect_error(ilike::convert_pymc_model(reticulate::r_to_py(1)), "not a PyMC model", fixed = TRUE)

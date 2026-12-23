@@ -31,6 +31,7 @@ namespace ilike
 class HopProposalKernel : public LangevinProposalKernel
 {
 public:
+  std::string kernel_name() const { return "hop"; } // (C2990) in messages
 
   // (C1768) hop on the active entries alone, with the active block of Sigma
   // (by exact class; not with metric = hessian)

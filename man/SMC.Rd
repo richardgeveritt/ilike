@@ -8,8 +8,9 @@ SMC(
   recipe,
   weighting = NULL,
   algorithm = NULL,
-  model_parameter_list = list(),
-  ...
+  constants = list(),
+  ...,
+  model_parameter_list
 )
 }
 \arguments{
@@ -19,9 +20,11 @@ SMC(
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{...}{The other arguments of \code{\link{SMC_with_MCMC}} or \code{\link{SMC_marginal}} (number_of_particles, results_name, seed, …).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 Estimate of the log marginal likelihood (the evidence), as the function run returns it.

@@ -140,13 +140,13 @@ test_that("an imported file has its own constants, given from the outer run by t
   ev = function(recipe, ...) ilike::evaluate_log(recipe, parameters = list(a = 0.5), seed = 1, ...)
   fixed = ev(outer("fixed", inner))                     # particles = 500 written in the inner file
   r = outer("constant", with_constant, "constants { real n = 0.5 }")  # (the outer n does not clash)
-  expect_identical(ev(r, model_parameter_list = list(inner = list(n = 500))), fixed)
+  expect_identical(ev(r, constants = list(inner = list(n = 500))), fixed)
   expect_false(identical(ev(r), fixed))                 # the inner default, 200 particles
   expect_identical(ev(r), ev(outer("plain", with_constant)))
-  expect_error(ev(r, model_parameter_list = list(inner = list(m = 4))), "the imported file inner has no constant m \\(its constants: n\\)")
-  expect_error(ev(r, model_parameter_list = list(inner = list(n = 2.5))), "The constant n of the imported file inner is declared int")
-  expect_error(ev(r, model_parameter_list = list(inner = 3)), "The constants of the imported file inner are given as a list")
+  expect_error(ev(r, constants = list(inner = list(m = 4))), "the imported file inner has no constant m \\(its constants: n\\)")
+  expect_error(ev(r, constants = list(inner = list(n = 2.5))), "The constant n of the imported file inner is declared int")
+  expect_error(ev(r, constants = list(inner = 3)), "The constants of the imported file inner are given as a list")
   no_default = outer("no_default", sub("int n = 200", "int n", with_constant))
   expect_error(ev(no_default), "The imported file inner has constants with no default that are not given: n")
-  expect_identical(ev(no_default, model_parameter_list = list(inner = list(n = 500))), fixed)
+  expect_identical(ev(no_default, constants = list(inner = list(n = 500))), fixed)
 })

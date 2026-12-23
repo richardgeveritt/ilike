@@ -321,3 +321,82 @@ test_that("a seed written in scientific notation by as.character is accepted", {
   expect_equal(ilike::evaluate_log(ilike::compile(f), parameters = list(theta = 0.5), seed = 1234567000000),
                dnorm(0.5, log = TRUE))
 })
+
+# (C2470) a covariance that reads parameters and is not positive definite: the
+# density is 0 there (it stopped the run for mvnorm, and was Inf for mvt when singular)
+test_that("mvnorm and mvt have density 0 where a covariance made of parameters is not positive definite, and nuts goes on", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data {", "  y = [1, 1]", "  x = [1, 1]", "}", "model {", "  for (i in 1:2) s[i] ~ exp(1)", "  r ~ unif(-2, 2)",
+               "  y ~ mvnorm([0, 0], [[s[1]^2, s[1] * s[2] * r], [s[1] * s[2] * r, s[2]^2]])",
+               "  x ~ mvt(4, [0, 0], [[s[1]^2, s[1] * s[2] * r], [s[1] * s[2] * r, s[2]^2]])", "}",
+               "algorithm mcmc {", "  move m = nuts([s, r], step = 0.1, adapt = dual_averaging(until = iterations(200)))",
+               "  termination = iterations(2000)", "}"), f)
+  recipe = ilike::compile(f)
+  at = function(r) ilike::evaluate_log(recipe, parameters = list(s = c(1, 1), r = r))
+  S = matrix(c(1, 0.5, 0.5, 1), 2)
+  q = sum(solve(S, c(1, 1)))
+  expect_equal(at(0.5), -2 - log(4) - 2*log(2*pi) - log(det(S)) - q/2 - 3*log1p(q/4), tolerance = 1e-12)
+  # singular, and indefinite
+  for (r in c(1, 1.5)) expect_identical(at(r), -Inf)
+  old = setwd(tempdir())
+  on.exit(setwd(old))
+  # (transitions diverge at the edge of the support)
+  suppressWarnings(ilike::MCMC(recipe, results_name = "covariance_edge", seed = 1, initial_values = list(list(s = c(1, 1), r = 0))))
+  chain = ilike::load_mcmc_output("covariance_edge")
+  expect_true(all(is.finite(chain$Value)))
+  expect_true(all(abs(chain$Value[chain$ParameterName == "r"]) < 1))
+})
+
+# (C2600) improper flat priors
+flat_file = function(statements, algorithm = NULL)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [3.1, 1.2, 4.4, 2.0, 3.6, 5.1, 2.2, 3.9, 1.7, 4.0] }", "model {", statements, "}", algorithm), f)
+  f
+}
+
+test_that("flat priors: density, limits, refusals", {
+  statements = c("  mu ~ flat()", "  s ~ flat(0, Inf)", "  for (i in 1:10) y[i] ~ norm(mu, s)")
+  recipe = ilike::compile(flat_file(statements))
+  y = c(3.1, 1.2, 4.4, 2.0, 3.6, 5.1, 2.2, 3.9, 1.7, 4.0)
+  expect_equal(ilike::evaluate_log(recipe, parameters = list(mu = 1, s = 2)), sum(dnorm(y, 1, 2, log = TRUE)), tolerance = 1e-12)
+  expect_lt(max(ilike::check_gradient(recipe, list(mu = 1, s = 2))$error), 1e-7)
+  refuse = function(prior, message)
+    expect_error(ilike::compile(flat_file(c(paste0("  ", prior), "  for (i in 2:10) y[i] ~ norm(mu, 1)"))), message, fixed = TRUE)
+  refuse("mu ~ flat(0, 1)", "write unif(0, 1)")
+  refuse("mu ~ flat(1)", "flat takes no arguments, or a lower and an upper limit")
+  refuse("y[1] ~ flat()", "y is data")
+  # it cannot be drawn from
+  suppressWarnings(suppressMessages(
+    expect_error(ilike::IS(recipe, number_of_importance_points = 10, results_name = "", seed = 1), "the prior of mu is flat, which is improper and cannot be drawn from", fixed = TRUE)))
+})
+
+test_that("the posterior and the integral of the likelihood under flat priors", {
+  skip_on_cran()
+  old = setwd(tempdir())
+  on.exit(setwd(old))
+  y = c(3.1, 1.2, 4.4, 2.0, 3.6, 5.1, 2.2, 3.9, 1.7, 4.0)
+  n = 10; SS = sum((y - mean(y))^2)
+  log_integral = -n/2*log(2*pi) + 0.5*log(2*pi/n) - log(2) - (n - 2)/2*log(SS/2) + lgamma((n - 2)/2)
+  recipe = ilike::compile(flat_file(c("  mu ~ flat()", "  s ~ flat(0, Inf)", "  for (i in 1:10) y[i] ~ norm(mu, s)"),
+    c("algorithm hmc {", "  move m = nuts([mu, s], step = 0.1, adapt = dual_averaging(until = iterations(1000)))", "  termination = iterations(8000)", "}",
+      "algorithm gibbs {", "  move a = gibbs(mu)", "  move b = metropolis(norm_rw(s, 0.8))", "  termination = iterations(20000)", "}",
+      "algorithm is { }")))
+  for (algorithm in c("hmc", "gibbs"))
+  {
+    suppressWarnings(ilike::MCMC(recipe, algorithm = algorithm, results_name = paste0("flat_", algorithm), seed = 1, initial_values = list(list(mu = 1, s = 1))))
+    chain = ilike::load_mcmc_output(paste0("flat_", algorithm))
+    chain = chain[chain$Iteration > 1000, ]
+    mu = chain$Value[chain$ParameterName == "mu"]
+    expect_lt(abs(mean(mu) - mean(y)), 0.05)
+    expect_equal(sd(mu), sqrt(SS/(n*(n - 4))), tolerance = 0.1)
+    expect_equal(mean(chain$Value[chain$ParameterName == "s"]), sqrt(SS/2)*gamma((n - 3)/2)/gamma((n - 2)/2), tolerance = 0.03)
+  }
+  is_with = function(q) as.numeric(ilike::IS(recipe, algorithm = "is", number_of_importance_points = 20000, results_name = "", proposal = q, seed = 2))
+  suppressMessages({
+    expect_warning(value <- is_with(ilike::fit_proposal(chain, prior_weight = 0)), "the flat prior of mu, s is improper", fixed = TRUE)
+    expect_equal(value, log_integral, tolerance = 0.002)
+    expect_error(suppressWarnings(is_with(ilike::fit_proposal(chain))), "use fit_proposal(..., prior_weight = 0)", fixed = TRUE)
+  })
+})

@@ -1,0 +1,17 @@
+// A mixture of two normals whose means are in increasing order, mu[1] < mu[2], so that the
+// labels of the components cannot swap: mu ~ ordered(norm(0, 5), 2) is two independent draws
+// from norm(0, 5), sorted. The allocations z are summed out, and nuts moves mu on a scale that
+// keeps the order (mu[1], and the log of mu[2] - mu[1]).
+data { y = [-1.9, -2.4, -1.1, -1.6, -2.2, 1.7, 2.8, 2.1, 1.2, 2.5, 3.1, 1.9] }
+model {
+  mu ~ ordered(norm(0, 5), 2)
+  s ~ halfnorm(2)
+  w ~ dirichlet([2, 2])
+  for (i in 1:12) z[i] ~ categorical(w)
+  for (i in 1:12) y[i] ~ norm(mu[z[i]], s)
+  integrate z with enumeration
+}
+algorithm mcmc {
+  move m = nuts([mu, s, w], step = 0.2, adapt = dual_averaging(until = iterations(1000)))
+  termination = iterations(5000)
+}

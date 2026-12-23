@@ -53,6 +53,9 @@ test_that("expressions keep their meaning: brackets, signs, powers and functions
   expect_equal(right_side("1e-5 * b"), "10^{-5} \\, b")
   expect_equal(right_side("equals(b, 1) + step(c)"), "\\mathbf{1}\\left\\{b = 1\\right\\} + \\mathbf{1}\\left\\{c \\ge 0\\right\\}")
   expect_equal(right_side("x[g[1], ]"), "x_{g_{1}, \\cdot}")
+  expect_equal(right_side("ifelse(b > 0 && !(c <= -1 || d), log(b), -c) * 2"),
+               paste0("\\begin{cases} \\log\\left(b\\right) & \\text{if } b > 0 \\text{ and } \\left(\\text{not } \\left(c \\le -1 \\text{ or } d \\neq 0\\right)\\right) \\\\ ",
+                      "-c & \\text{otherwise} \\end{cases} \\times 2"))
 })
 
 test_that("names become symbols, no two of them the same", {
@@ -69,6 +72,8 @@ test_that("distributions are written in the parameterisation they are evaluated 
   expect_equal(equation("b ~ norm(sd = 2, mean = 1)"), "b &\\sim \\mathcal{N}\\left(1, 2^{2}\\right)")
   expect_equal(equation("b ~ norm(0, 1 / sqrt(v))"), "b &\\sim \\mathcal{N}\\left(0, \\left(\\frac{1}{\\sqrt{v}}\\right)^{2}\\right)")
   expect_equal(equation("b ~ tnorm(0, 1, 0, Inf)"), "b &\\sim \\mathcal{N}_{\\left[0, \\infty\\right]}\\left(0, 1\\right)")
+  expect_equal(equation("b ~ ordered(norm(0, 2), 3)"), "b &\\sim \\mathrm{Ordered}_{3}\\left(\\mathcal{N}\\left(0, 2^{2}\\right)\\right)")
+  expect_equal(equation("b ~ ordered(3)"), "b &\\sim \\mathrm{Ordered}_{3}\\left(\\mathrm{Flat}\\right)")
   expect_equal(equation("b ~ mvnorm([0, 0], diag(2))"), "b &\\sim \\mathcal{N}\\left(\\left(0, 0\\right), \\mathbf{I}_{2}\\right)")
   expect_equal(equation("for (k in 1:3) for (i in [1, 5]) x[k, i] ~ exp(2)"),
                "x_{k, i} &\\sim \\mathrm{Exponential}\\left(2\\right), && k = 1, 2, 3, \\; i \\in \\left\\{1, 5\\right\\}")
@@ -79,6 +84,7 @@ test_that("every distribution of the language is written out or on the list of t
   writeLines(c("data { y = [1, 2] }", "model {", "  a ~ norm(0, 1)", "  for (i in 1:2) y[i] ~ nosuch(a)", "}"), f)
   message = tryCatch(ilike::compile(f), error = conditionMessage)
   listed = strsplit(sub(".*in a model statement \\(([^)]*)\\).*", "\\1", message), ", ", fixed = TRUE)[[1]]
+  listed = sub("^and the improper prior ", "", listed)
   expect_gt(length(listed), 20)
   priors = unique(subset(ilike:::builtin_table(), grepl("^prior", roles))$builtin)
   known = c(names(ilike:::model_distributions), ilike:::model_distributions_not_described)

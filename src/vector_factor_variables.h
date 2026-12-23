@@ -128,6 +128,7 @@ public:
 
   bool recycle_all_outputs(const Factors* factors,
                            const Parameters &new_parameters);
+  void give_objects_for_reuse();
 
   int adaptive_summary_size(const Index* index) const;
   void adaptive_summary(const Index* index, double* values) const;

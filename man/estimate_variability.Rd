@@ -11,9 +11,10 @@ estimate_variability(
   index = matrix(0, 0, 0),
   criterion = c("relative_variance", "log_sd"),
   target = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   algorithm = NULL,
-  seed = NULL
+  seed = NULL,
+  model_parameter_list
 )
 }
 \arguments{
@@ -29,11 +30,13 @@ estimate_variability(
 
 \item{target}{(optional) The value of the criterion aimed at, for \code{scale} (default 1.5 for the relative variance, 1.2 for the standard deviation of the log).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{algorithm}{(optional) For a recipe with several algorithm sections: the name of one.}
 
 \item{seed}{(optional) The first seed: the estimates use \code{seed}, \code{seed + 1}, and so on.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list with \code{log_estimates} (the log of each estimate); \code{relative_variance}, the sample variance of the estimates over the square of their sample mean; \code{sd}, the standard deviation of the log estimates; \code{scale}, the factor by which to multiply the size of the estimated factor to bring the criterion to about \code{target} (NA when every estimate is the same, as when no factor is estimated, or, for the standard deviation of the log, when an estimate is 0); \code{criterion} and \code{target}, as used; and \code{largest_share}, the largest estimate's share of the total.

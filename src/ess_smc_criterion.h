@@ -34,7 +34,6 @@ public:
   
   void find_desired_criterion(SMCOutput* current_state);
   
-  void subsample_find_desired_criterion(SMCOutput* current_state);
 
   void find_desired_criterion(EnsembleKalmanOutput* current_state);
 

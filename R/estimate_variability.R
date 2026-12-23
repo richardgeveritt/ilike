@@ -10,9 +10,10 @@
 #' @param index (optional) The factors to estimate, numbered from 1 (default: all factors; the factors that are not estimated multiply every estimate by the same value, and do not change its relative variance).
 #' @param criterion (optional) What \code{scale} aims at: \code{"relative_variance"} (default), the relative variance of the estimate, or \code{"log_sd"}, the standard deviation of the log estimate.
 #' @param target (optional) The value of the criterion aimed at, for \code{scale} (default 1.5 for the relative variance, 1.2 for the standard deviation of the log).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param algorithm (optional) For a recipe with several algorithm sections: the name of one.
 #' @param seed (optional) The first seed: the estimates use \code{seed}, \code{seed + 1}, and so on.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list with \code{log_estimates} (the log of each estimate); \code{relative_variance}, the sample variance of the estimates over the square of their sample mean; \code{sd}, the standard deviation of the log estimates; \code{scale}, the factor by which to multiply the size of the estimated factor to bring the criterion to about \code{target} (NA when every estimate is the same, as when no factor is estimated, or, for the standard deviation of the log, when an estimate is 0); \code{criterion} and \code{target}, as used; and \code{largest_share}, the largest estimate's share of the total.
 #' @export
 estimate_variability = function(recipe,
@@ -21,10 +22,12 @@ estimate_variability = function(recipe,
                                 index = matrix(0, 0, 0),
                                 criterion = c("relative_variance", "log_sd"),
                                 target = NULL,
-                                model_parameter_list = list(),
+                                constants = list(),
                                 algorithm = NULL,
-                                seed = NULL)
+                                seed = NULL,
+                                model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (!is.numeric(replicates) || (length(replicates) != 1) || (replicates < 2) || (replicates != round(replicates)))
     stop("estimate_variability: replicates is a whole number, at least 2.", call. = FALSE)
   criterion = match.arg(criterion)
@@ -33,11 +36,11 @@ estimate_variability = function(recipe,
   if (!is.numeric(target) || (length(target) != 1) || !(target > 0))
     stop("estimate_variability: target is a positive number.", call. = FALSE)
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   if (is.null(seed))
     seed = ilike_rdtsc()
   estimate = function(k) as.numeric(evaluate_log(recipe, parameters = parameters, index = index,
-                                                 model_parameter_list = model_parameter_list,
+                                                 constants = constants,
                                                  algorithm = algorithm, seed = seed + k))
   # the first estimate shows the model's notes; the rest would repeat them
   log_estimates = estimate(0)

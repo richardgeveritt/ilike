@@ -12,7 +12,7 @@
 #' into factors, proposals and settings by the same rules, factors are named
 #' (a built-in prior by its variable, others f1, f2, ... by their number) and
 #' the old run-time constants p1, p2, ... are declared as constants of those
-#' names (an unnamed model_parameter_list is still matched to them in order).
+#' names (an unnamed constants is still matched to them in order).
 #' All moves and settings go into one algorithm section called main. The inner
 #' file of an algorithmic likelihood (ilike::pf("inner.ilike", ...)) is
 #' converted too, into the folder of the output, and imported.
@@ -367,7 +367,7 @@ convert_records <- function(records, filenames, output)
   if (length(constants) > 0)
     body = c(body, "constants {",
              paste("  constant ", constants, "   // the old format's run-time constant ", constants,
-                   " (by name, or by position in an unnamed model_parameter_list)", sep = ""),
+                   " (by name, or by position in an unnamed constants)", sep = ""),
              "}", "")
   if (length(data_lines) > 0)
     body = c(body, "data {", data_lines, "}", "")

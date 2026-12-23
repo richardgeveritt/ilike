@@ -138,6 +138,10 @@ public:
   LaplaceProposalKernel();
   LaplaceProposalKernel(const std::vector<std::string> &variables_in, const Parameters &shapes_in,
                         const arma::colvec &mean_in, const arma::mat &covariance_in, const Transform* transform_in);
+  // (MP, dev/algorithms/kalman.md) a multivariate t with these degrees of
+  // freedom, the same centre and the covariance as its scale matrix, in place
+  // of the Gaussian: a proposal whose tails are heavier than the target's
+  void set_degrees_of_freedom(double degrees_of_freedom_in);
   // (A, dev/algorithms/optimisation.md) the Gaussian of a Laplace approximation
   // of one variable (rows x cols) itself: draws and densities through it (its
   // sparse factor above the dense limit, an exact constraint kept: C561, C563)
@@ -180,7 +184,8 @@ protected:
   arma::colvec mean;
   arma::mat chol_lower;
   arma::mat chol_inverse;       // L^-1
-  double log_normaliser = 0.0;  // -(d/2) log 2 pi - (1/2) log|Sigma|
+  double log_normaliser = 0.0;  // -(d/2) log 2 pi - (1/2) log|Sigma| (or the t's)
+  double degrees_of_freedom = 0.0; // (MP) of the t; 0: Gaussian
   std::unique_ptr<Transform> transform_held;
   // (A) the approximation itself (NULL: the dense mean and covariance above)
   std::shared_ptr<const LaplaceApproximation> source;

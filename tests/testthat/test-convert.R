@@ -68,9 +68,9 @@ test_that("converted SMC, state-space and nested recipes give the same results",
   # constants p1, p2 given by position, as in the old format
   pl = list(c(1, 1), diag(2))
   files = c("test_gaussian_posterior_vector.ilike", "test_imh_proposal_mvnorm_2d.ilike")
-  expect_identical(conv_mcmc(conv_compile(files), "conv_pl_new", list(theta = c(1, 1)), model_parameter_list = pl),
-                   conv_mcmc(suppressMessages(old_compile(conv_ext(files), model_parameter_list = pl)), "conv_pl_old",
-                             list(theta = c(1, 1)), model_parameter_list = pl))
+  expect_identical(conv_mcmc(conv_compile(files), "conv_pl_new", list(theta = c(1, 1)), constants = pl),
+                   conv_mcmc(suppressMessages(old_compile(conv_ext(files), constants = pl)), "conv_pl_old",
+                             list(theta = c(1, 1)), constants = pl))
 })
 
 test_that("the converter writes readable files and refuses what the language cannot express", {

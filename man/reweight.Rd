@@ -13,8 +13,9 @@ reweight(
   current_rate = NULL,
   min_ess = 100,
   burn_in = 0,
-  model_parameter_list = list(),
-  seed = 1
+  constants = list(),
+  seed = 1,
+  model_parameter_list
 )
 }
 \arguments{
@@ -39,9 +40,11 @@ with a rate; otherwise 1).}
 
 \item{burn_in}{(optional) For a Markov chain, the number of stored iterations to drop from each chain (default 0).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the random numbers, for factors that are estimated (default 1).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list: \code{cases}, a data frame with a row per case (\code{case}, \code{khat}, \code{ess}, the effective

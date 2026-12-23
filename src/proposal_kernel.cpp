@@ -441,6 +441,9 @@ void ProposalKernel::finish_into(const Particle &particle,
   {
     if (scratch.factor_variables!=NULL)
     {
+      // (C2840) the dropped particle's inner runs leave their objects to
+      // their estimators: the new outputs, made next, may run in them
+      scratch.give_objects_for_reuse();
       scratch.factor_variables.reset();
       scratch.factor_variables.reset();
     }

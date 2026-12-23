@@ -17,7 +17,7 @@ write_algorithm(
 )
 }
 \arguments{
-\item{call}{A call to \code{MCMC}, e.g. \code{MCMC("model.ilike", number_of_chains = 4)}. Its \code{results_name} is ignored.}
+\item{call}{A call to \code{MCMC}, \code{SMC} (or \code{SMC_with_MCMC} or \code{SMC_marginal}), \code{IS}, \code{PF}, \code{KF}, \code{EnKF}, \code{IENKI}, \code{MFDS}, \code{maximise} or \code{unbiased_MCMC}, e.g. \code{MCMC("model.ilike", number_of_chains = 4)}. Its \code{results_name} is ignored.}
 
 \item{format}{(optional) "latex" (default) or "markdown" (with the mathematics between dollar signs).}
 
@@ -39,12 +39,20 @@ write_algorithm(
 The text (a character string, which prints as it is), invisibly if it is written to a file. Its attribute "not_described" holds what is not described.
 }
 \description{
-Writes, in LaTeX or markdown, the algorithm that a call to \code{\link{MCMC}} would run: its target, its settings, the steps of an iteration, and for each move the proposal, the acceptance probability and the adaptation as formulas. Put the function around the call, exactly as you would run it.
+Writes, in LaTeX or markdown, the algorithm that a call to \code{\link{MCMC}}, \code{\link{SMC}}, \code{\link{IS}}, \code{\link{PF}}, \code{\link{KF}}, \code{\link{EnKF}}, \code{\link{IENKI}}, \code{\link{MFDS}}, \code{\link{maximise}} or \code{\link{unbiased_MCMC}} would run: its target or sequence of targets, its settings, its steps, and for each move the proposal, the acceptance probability and the adaptation as formulas. Put the function around the call, exactly as you would run it.
 }
 \details{
-The call is made (so the model is compiled if it needs to be) but stopped just before the chains start: nothing is sampled or written, and the state of R's random numbers is left as it was. The text is written from what the chains would have been given, so settings come from the file, the call and the defaults as they would in the run, and defaults are marked as such.
+The call is made (so the model is compiled if it needs to be) but stopped just before its sampler starts: nothing is written, and the state of R's random numbers is left as it was. The text is written from what the sampler would have been given, so settings come from the file, the call and the defaults as they would in the run, and defaults are marked as such. Checks that are made only when the sampler starts are not made here.
 
-Anything that cannot be described exactly is listed in a section "Not described", so that nothing is left out without saying so. Described now are \code{MCMC} with the Metropolis, Metropolis-Hastings, independent and unadjusted moves whose proposals are random walks (\code{norm_rw}, \code{mvnorm_rw}, \code{unif_rw}, \code{mvunif_rw}, \code{tnorm_rw}, \code{componentwise_rw}, \code{pc_rw}), \code{mirror}, \code{pcn}, \code{langevin}, \code{barker}, \code{hmc}, \code{nuts}, the built-in distributions, or functions of the file; moves on elements; \code{gibbs}; the adaptation methods \code{am}, \code{rb_am}, \code{scaled_am}, \code{scale}, \code{componentwise_am}, \code{pc_am}, \code{online_pc_am} and \code{dual_averaging}; and changes of variable by logarithms and logits. The other algorithm functions (\code{SMC}, \code{IS}, \code{PF}, ...) are not described yet.
+Anything that cannot be described exactly is listed in a section "Not described", so that nothing is left out without saying so. A move that is not known is not written at all, and nor are the steps of a sampler that has an option which changes them.
+
+Moves (and the kernels of SMC) described now are the Metropolis, Metropolis-Hastings, independent and unadjusted moves whose proposals are random walks (\code{norm_rw}, \code{mvnorm_rw}, \code{unif_rw}, \code{mvunif_rw}, \code{tnorm_rw}, \code{componentwise_rw}, \code{pc_rw}), \code{mirror}, \code{pcn}, \code{langevin}, \code{barker}, \code{hmc}, \code{nuts}, the built-in distributions, or functions of the file; moves on elements; \code{gibbs}; the piecewise-deterministic moves \code{zig_zag}, \code{bps}, \code{boomerang} and \code{local_bps}, and \code{bouncy}; \code{slice} and \code{elliptical}; the moves on latent variables \code{conditional_smc}, \code{conditional_is}, \code{sample_path}, \code{ffbs} and \code{pimh}; the adaptation methods \code{am}, \code{rb_am}, \code{scaled_am}, \code{scale}, \code{componentwise_am}, \code{pc_am}, \code{online_pc_am}, \code{dual_averaging}, \code{control_variate} and \code{precondition} (one, or several together), and in SMC \code{smc_adapt = gaussian()}; and changes of variable by logarithms and logits.
+
+For \code{SMC}, all three weightings are described, with the sequences \code{annealing}, \code{parameter}, \code{level_set} and \code{data} (the data points of statements, of a filter as in SMC squared, or of a scoring rule), fixed schedules and the adaptive targets \code{ess}, \code{cess} and \code{unique}. Its steps are not yet written for the other sequences (\code{nested_sampling}, \code{models}), waste-free chains, rounds, active subspaces and Pareto smoothing. A twisted kernel (\code{twisting = controlled(...)}) is described. Divide-and-conquer SMC (\code{tree = ...}) is described: the tree with the settings of its nodes, their targets, how the children are joined, and the steps of a node with each weighting. For \code{IS}, the proposal can be the prior, a built-in distribution, functions of the file, a mixture or a proposal made by \code{\link{fit_proposal}}; adaptive importance sampling (\code{iterations} above 1) is not yet written.
+
+For the filters (\code{PF}, \code{KF}, \code{EnKF}), the state-space model is written with the state \eqn{x_t} and the data \eqn{y_t}: Gaussian transitions and measurements, random walks and functions of the file. A state that follows a stochastic differential equation is written with its numerical scheme. For \code{PF}, proposals, look-aheads, bridges, exact observations and twisting (\code{controlled} and \code{iapf}, with the fits of the policy) are described; quasi-random numbers are not yet. For \code{EnKF} and \code{IENKI}, all three updates (\code{stochastic}, \code{sqrt} and \code{adjustment}) and all the estimators are. A likelihood that is computed by a filter on another file's model (\code{pf(inner)}, \code{kf(inner)}, \code{enkf(inner)}) is described in a section of its own, and so is one that integrates a variable out: \code{integrate x with laplace()}, \code{is(points = N)}, \code{forward} or \code{enumeration}, and \code{forward(inner)}. So are the likelihoods estimated from simulated data by \code{sbi(...)}: the ABC methods, synthetic likelihood and the scoring rules.
+
+For \code{MFDS}, the iterations, both updates, the known and the estimated noise and the rule for stopping are described, the two stages for a hierarchical model, and the importance sampling of \code{correct = TRUE}. For \code{maximise}, the moves \code{sgd}, \code{adam}, \code{newton} and \code{lbfgs} are described, searches by annealing or on level sets with a local search after them (\code{refine}), and \code{saem} and \code{pgd} for models with latent variables, with their standard errors. For \code{find_root}, both recursions of \code{robbins_monro} are. For \code{Laplace}, the scale, the search for the mode (after the optimiser moves of the section, if it has some), the normal approximation, the evidence, the draws and their correction by importance sampling are described. Gradients from minibatches (\code{subsample}) are described wherever they can be used in these. For \code{unbiased_MCMC}, the pairs of chains, the coupling of each move, the estimate and budgets are described. The remaining algorithm functions (\code{INLA}, \code{bridge_sampling}, ...) are not described yet.
 
 The target's factors are named, not written out: use \code{\link{write_model}} for the model's equations.
 }
@@ -52,6 +60,8 @@ The target's factors are named, not written out: use \code{\link{write_model}} f
 \dontrun{
 file = system.file("extdata", "lang_model_schools.ilike", package = "ilike")
 write_algorithm(MCMC(file, number_of_chains = 4), format = "markdown")
+file = system.file("extdata", "lang_smc_backward.ilike", package = "ilike")
+write_algorithm(SMC(file, algorithm = "langevin", number_of_particles = 1000), format = "markdown")
 }
 }
 \seealso{

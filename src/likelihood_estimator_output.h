@@ -287,6 +287,11 @@ protected:
   // if the output does not support this (the default): a new object is then
   // made, as before.
   virtual bool reinitialise(const Parameters &parameters) { return false; }
+  // (C2840, AL-1) called on an output about to be destroyed by a move that
+  // has dropped its particle (a rejected proposal, or an accepted one's
+  // predecessor): an inner algorithm's output may hand its objects to its
+  // estimator, for the next run to reuse. Nothing may read the output after.
+  virtual void give_objects_for_reuse() {}
 
   // Called on the new output of a proposed particle, just made for
   // new_parameters, with the current particle's output of the same factor and

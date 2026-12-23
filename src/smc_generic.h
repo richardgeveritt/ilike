@@ -174,10 +174,6 @@ public:
                    const Particle &particle) const;
   void weight_for_adapting_sequence(const Index* index,
                                     Particles &current_particles);
-  MoveOutput* subsample_move(RandomNumberGenerator &rng,
-                             const Particle &particle) const;
-  void subsample_weight_for_adapting_sequence(const Index* index,
-                                              Particles &current_particles);
 
   // (MIS-5, P2) see step_log_estimates
   void set_average_steps(bool average_steps_in) { this->average_steps = average_steps_in; }
@@ -214,18 +210,6 @@ protected:
   void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
                                                     const Parameters &conditioned_on_parameters);
 
-  void subsample_simulate_smc(SMCOutput* simulation);
-  void subsample_simulate_smc(SMCOutput* simulation,
-                              const Parameters &conditioned_on_parameters);
-  void subsample_evaluate_smc(SMCOutput* simulation);
-  void subsample_evaluate_smc(SMCOutput* simulation,
-                              const Parameters &conditioned_on_parameters);
-  void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation);
-  void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation,
-                                            const Parameters &conditioned_on_parameters);
-  void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation);
-  void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
-                                                              const Parameters &conditioned_on_parameters);
 
   // step 1 above, on the newest generation (whose previous generation is
   // the one before it); returns the log of the estimate of the current

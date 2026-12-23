@@ -15,13 +15,14 @@ Laplace(
   tolerance = 1e-08,
   max_iterations = 1000,
   algorithm = NULL,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   seed = 1,
   parallel = FALSE,
   grain_size = 1,
   derivatives = "exact",
-  ...
+  ...,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 }
 \arguments{
@@ -46,9 +47,7 @@ algorithm section has optimiser moves, which then start from their own initial v
 
 \item{algorithm}{(optional) The name of the algorithm section (needed when the recipe has several).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
-
-\item{algorithm_parameter_list}{(optional) Values for the algorithm's parameters.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the random numbers (default 1).}
 
@@ -60,6 +59,10 @@ algorithm section has optimiser moves, which then start from their own initial v
 "differences" (central differences where they are missing, asked for explicitly).}
 
 \item{...}{Other arguments of \code{\link{maximise}}, when the section has optimiser moves.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list: \code{mode} (on the model's scale, a named list); \code{covariance} (Sigma mapped to the model's
@@ -69,7 +72,8 @@ approximation of the log marginal likelihood); \code{importance_log_evidence} (w
 importance sampling estimate); \code{log_target} (at the mode, on the transformed scale); \code{iterations},
 \code{gradient_norm}, \code{converged}, \code{hessian_by_differences}, \code{search} ("newton", or "lbfgs" when the
 Hessian is by differences of an exact gradient in more than 10 dimensions: the Hessian is then made once, at the mode),
-\code{transformed}, and \code{variables}.
+\code{transformed}, \code{variables} and \code{scale} ("auto", "none", or "section": the section's \code{transform}).
+\code{\link{fit_proposal}} makes an importance proposal of it.
 }
 \description{
 Approximates the posterior by a Gaussian at its mode, N(m, Sigma), with Sigma the inverse of the negative

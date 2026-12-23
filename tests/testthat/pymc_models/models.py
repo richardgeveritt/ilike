@@ -7,7 +7,9 @@ density at two points:
     python models.py cases.json
 """
 import json
+import math
 import os
+import re
 import sys
 
 import numpy as np
@@ -153,23 +155,220 @@ def arithmetic():
     return model
 
 
-MODELS = [schools, schools_centred, regression, counts, distributions, indexing, series, discrete, arithmetic]
+def matrices():
+    rng = np.random.default_rng(4)
+    group = np.array([0, 1, 2, 2, 1])
+    X = rng.normal(size=(5, 2)).round(2)
+    S = np.array([[1.0, 0.5], [0.5, 2.0]])
+    with pm.Model() as model:
+        S0 = pm.Data("S0", S)
+        m = pm.MvNormal("m", 0, S0, shape=2)
+        s = pm.HalfNormal("s", 1, shape=2)
+        b = pm.MvNormal("b", m, chol=np.linalg.cholesky(S) * s[:, None], shape=(3, 2))      # one row for each group
+        A = pm.Normal("A", m, s, shape=(3, 2))
+        B = pm.Normal("B", 0, np.array([[1.0, 2.0], [3.0, 4.0]]), shape=(2, 2))
+        eta = pm.Deterministic("eta", A[group] * X + b[group])
+        nu = pm.Gamma("nu", 2, 0.1)
+        pm.Normal("y1", eta.sum(axis=1), 1, observed=rng.normal(size=5).round(2))
+        pm.Normal("y2", eta, s[0], observed=rng.normal(size=(5, 2)).round(2))
+        pm.MvNormal("y3", b[group], S * s[1] ** 2, observed=rng.normal(size=(5, 2)).round(2))
+        pm.MvNormal("y4", pt.dot(X, m) + 1, pt.eye(5) * s[0] ** 2 + pt.dot(X, X.T), observed=rng.normal(size=5).round(2))
+        pm.MvStudentT("y5", nu, mu=pt.dot(X, B[0]) - pt.dot(X, B)[:, 1], scale=np.eye(5), observed=rng.normal(size=5).round(2))
+        pm.MvNormal("y6", pt.dot(X, B), tau=pt.diag(s), observed=rng.normal(size=(5, 2)).round(2))
+        pm.MvNormal("y7", pt.linalg.solve(pt.diag(s) + S, m), pt.dot(B, B.T) + S, observed=[0.5, -0.5])
+        pm.MvNormal("y8", pt.dot(m, B) - m / 2, pt.linalg.inv(S0 * s[0]) + pt.diag(s) ** 2, observed=[0.1, 0.2])
+        pm.MvNormal("y9", eta[0], pt.stack([pt.stack([s[0], 0.0]), pt.stack([0.0, s[1]])]), observed=[0.3, 0.1])
+        pm.Normal("y10", pt.diag(pt.dot(B, B)) + pt.dot(B, B.T)[1] + B.T[0], 1, observed=[0.3, 0.1])
+        pm.MvNormal("y11", pt.dot(X, B.T).T[1], np.eye(5), observed=rng.normal(size=5).round(2))
+        pm.MvNormal("y12", eta[:, 0], np.eye(5) + 0.5, observed=rng.normal(size=5).round(2))
+    return model
 
 
-def points(model, seed=3):
+def categories():
+    with pm.Model() as model:
+        w = pm.Dirichlet("w", np.ones(3))
+        P = pm.Dirichlet("P", np.array([[1.0, 2.0, 3.0], [3.0, 2.0, 1.0], [1.0, 1.0, 1.0]]))
+        mu = pm.Normal("mu", 0, [1.0, 2.0, 3.0], shape=3)
+        z = pm.Categorical("z", w, shape=5)
+        on = pm.Bernoulli("on", 0.3)
+        effect = pm.Normal("effect", 0, 1, shape=2)
+        pm.Normal("y", mu[z] + effect[on] + 0.1 * z, 1, observed=[0.1, 0.4, -0.3, 2.0, 1.0])
+        x = np.array([0, 2, 1, 1, 0])
+        pm.Categorical("first", w, observed=x[0])
+        pm.Categorical("x", P[x[:-1]], observed=x[1:])
+        pm.Categorical("u", P[z], observed=[0, 1, 2, 2, 0])
+        pm.Categorical("choice", logit_p=np.array([[1.0], [2.0]]) * mu, observed=[2, 0])
+        pm.Multinomial("n", 6, w, observed=[1, 2, 3])
+        pm.Multinomial("n2", np.array([4, 5]), pm.math.softmax(mu), observed=[[1, 0, 3], [2, 2, 1]])
+        pm.Dirichlet("share", 2 * w + 1, observed=[[0.2, 0.3, 0.5], [0.1, 0.1, 0.8]])
+    return model
+
+
+def potentials():
+    with pm.Model() as model:
+        a = pm.Normal("a", 0, 1, shape=4)
+        s = pm.HalfNormal("s", 1)
+        A = pm.Normal("A", 0, 1, shape=(2, 3))
+        difference = pm.Deterministic("difference", a[1:] - a[:-1])      # read only by a potential
+        pm.Potential("smooth", -0.5 * s * difference**2)
+        pm.Potential("centre", -10 * pt.sum(a) ** 2)
+        pm.Potential("square", -(A**2) * s)
+        pm.Normal("y", a, 1, observed=[0.5, 1.0, 2.0, 1.0])
+    return model
+
+
+def covariances():
+    rng = np.random.default_rng(5)
+    group = np.array([0, 1, 2, 2, 1, 0])
+    with pm.Model() as model:
+        b = pm.HalfNormal("b", 1)
+        chol, corr, stds = pm.LKJCholeskyCov("chol", n=3, eta=1.5, sd_dist=pm.Exponential.dist(b))
+        effects = pm.MvNormal("effects", 0, chol=chol, shape=(3, 3))
+        pm.Normal("y1", effects[group, 1] + effects[group, 2] * corr[0, 1], stds[2], observed=rng.normal(size=6).round(2))
+        pm.MvStudentT("y2", 5, mu=stds, scale=corr, observed=[0.5, -0.5, 1.0])
+        # the form that is not centred, with PyMC's own names left out
+        other, _, _ = pm.LKJCholeskyCov("other", n=3, eta=1, sd_dist=pm.Uniform.dist(0, 5, shape=3), store_in_trace=False)
+        z = pm.Normal("z", 0, 1, shape=(3, 2))
+        u = pm.Deterministic("u", pt.dot(other, z).T)
+        pm.Normal("y3", u[np.array([0, 1, 1]), 2], 1, observed=[0.1, 0.2, 0.3])
+        pm.Normal("y4", u, 1, observed=rng.normal(size=(2, 3)).round(2))
+    return model
+
+
+def switches():
+    year = np.arange(1851, 1863)
+    disasters = np.array([4, 5, 4, 0, 1, 4, 3, 4, 0, 6, 3, 1])
+    with pm.Model() as model:
+        point = pm.DiscreteUniform("point", lower=year.min(), upper=year.max())
+        early, late = pm.Exponential("early", 1), pm.Exponential("late", 1)
+        rate = pm.Deterministic("rate", pm.math.switch(point >= year, early, late))
+        pm.Poisson("disasters", rate, observed=disasters)
+        a, b = pm.Normal("a"), pm.Normal("b")
+        z, n = pm.Bernoulli("z", 0.4), pm.DiscreteUniform("n", 0, 3)
+        level = pm.Normal("level", 0, 1, shape=4)
+        pm.Normal("y", pt.stack([
+            pm.math.switch(z, a, b), pm.math.switch(n, a, 0.0), pm.math.switch((a > b) & (b < 1), 1.0, 2.0),
+            pm.math.switch(pt.or_(a <= b, pt.eq(n, 2)), a, b), pm.math.switch(pt.neq(n, 1), 1.0, a), (a > 0) * b,
+            pm.math.switch(a > 0, pt.log(a) / late, 1 / (1 + early)), level[n]]), 1, observed=np.arange(8.0) / 4)
+        pm.Normal("x", pm.math.switch(np.array([True, False, True]), a, b), 1, observed=[0.0, 1.0, 2.0])
+        pm.Potential("limit", pm.math.switch(a > -20, 0.0, -np.inf))      # a constraint
+    return model
+
+
+def mixtures():
+    """Every distribution of one variable that a component may have, and the forms of the weights."""
+    real, positive, counts = np.array([0.4, -1.2, 2.5]), np.array([0.7, 1.9, 0.2]), np.array([0, 3, 1])
+    with pm.Model() as model:
+        w = pm.Dirichlet("w", np.ones(3))
+        p = pm.Beta("p", 2, 2)
+        m = pm.Normal("m", 0, 2, shape=3)
+        s = pm.HalfNormal("s", 1, shape=2)
+        pm.NormalMixture("batch", w=w, mu=m, sigma=0.5, observed=real)
+        pm.Mixture("real line", w=[0.3, 0.2, 0.1, 0.1, 0.3], observed=real, comp_dists=[
+            pm.Normal.dist(m[0], s[0]), pm.StudentT.dist(4, mu=m[1], sigma=s[1]), pm.Cauchy.dist(m[2], 2),
+            pm.Laplace.dist(m[0], s[1]), pm.Logistic.dist(-1, s[0])])
+        pm.Mixture("above zero", w=pt.ones(8) / 8, observed=positive, comp_dists=[
+            pm.LogNormal.dist(m[0], s[0]), pm.Exponential.dist(s[1]), pm.Gamma.dist(s[0], 2), pm.InverseGamma.dist(3, s[1]),
+            pm.Weibull.dist(s[0], s[1]), pm.HalfNormal.dist(s[0]), pm.HalfCauchy.dist(s[1]), pm.HalfStudentT.dist(3, s[0])])
+        pm.Mixture("bounded", w=pt.stack([p, 1 - p]), observed=np.array([0.3, 0.9, 0.5]),
+                   comp_dists=[pm.Beta.dist(s[0], s[1]), pm.Uniform.dist(-s[0], 0.6)])
+        pm.Mixture("signs", w=pt.stack([p, 1 - p]), observed=real, comp_dists=[pm.Exponential.dist(2), pm.Normal.dist(0, 1)])
+        pm.Mixture("n", w=[0.2, 0.2, 0.3, 0.3], observed=counts, comp_dists=[
+            pm.Poisson.dist(s[0]), pm.Binomial.dist(4, p), pm.NegativeBinomial.dist(mu=s[1], alpha=2), pm.Geometric.dist(p)])
+        pm.Mixture("k", w=[0.1, 0.2, 0.7], observed=counts,      # (at 3 the first two have probability 0)
+                   comp_dists=[pm.DiracDelta.dist(0), pm.DiracDelta.dist(1), pm.Poisson.dist(s[1])])
+        pm.Mixture("yes", w=[0.5, 0.5], observed=np.array([1, 0]), comp_dists=pm.Bernoulli.dist(pt.stack([p, p**2]), shape=(2, 2)))
+        # weights and components of their own for each observation, and a matrix
+        weights = pt.stack([pt.ones(3) * p, 1 - np.array([0.1, 0.5, 0.9]) * p - pt.ones(3) * p * np.array([0.9, 0.5, 0.1])], axis=-1)
+        pm.Mixture("each", w=weights, comp_dists=pm.Normal.dist(m[:, None] * np.array([1.0, 2.0]), 1, shape=(3, 2)), observed=real)
+        pm.NormalMixture("table", w=w, mu=m, sigma=1, observed=np.array([[0.1, 1.0], [2.0, -1.0]]))
+        # a mixture as the distribution of parameters
+        slab = pm.NormalMixture("slab", w=[0.8, 0.2], mu=0, sigma=np.array([0.1, 3.0]), shape=2)
+        pm.Normal("y", slab, 1, observed=real[:2])
+    return model
+
+
+def zero_inflated():
+    y = np.array([0, 2, 0, 1, 5])
+    with pm.Model() as model:
+        psi = pm.Beta("psi", 1, 1)
+        mu = pm.Gamma("mu", 2, 1)
+        pm.ZeroInflatedPoisson("a", psi=psi, mu=mu * np.arange(1, 6), observed=y)
+        pm.ZeroInflatedBinomial("b", psi=psi, n=6, p=0.3, observed=y)
+        pm.ZeroInflatedNegativeBinomial("c", psi=0.6, mu=mu, alpha=2, observed=y)
+    return model
+
+
+def ordered():
+    order, start = pm.distributions.transforms.Ordered, np.arange(1.0, 4.0)
+    with pm.Model() as model:
+        tau = pm.HalfNormal("tau", 1)
+        same = pm.Normal("same", 0, tau, shape=3, transform=order(), initval=start)
+        each = pm.Normal("each", np.array([0.0, 1.0, 5.0]), tau, shape=3, transform=order(), initval=start)
+        cut = pm.Normal("cut", 1, 2, shape=3, transform=order(positive=True), initval=start)
+        rate = pm.Gamma("rate", 2, 1, shape=3, transform=order(), initval=start)
+        own = pm.Exponential("own", np.array([1.0, 0.5, 0.2]), shape=3, transform=order(), initval=start)
+        share = pm.Beta("share", 2, 3, shape=2, transform=order(), initval=[0.2, 0.6])
+        pm.Normal("y", same + each * cut, rate + own * share[1], observed=np.array([0.3, 2.0, 1.0]))
+    return model
+
+
+MODELS = [schools, schools_centred, regression, counts, distributions, indexing, series, discrete, arithmetic, matrices,
+          categories, potentials, covariances, switches,
+          mixtures, zero_inflated, ordered]
+
+
+def covariance_coordinates(packed):
+    """The correlations and standard deviations of a packed Cholesky factor, and the log of the
+    determinant of the factor's derivatives in them (which a density is multiplied by)."""
+    n = int(np.sqrt(2 * len(packed)))
+    below, tril = np.tril_indices(n, -1), np.tril_indices(n)
+    factor = np.zeros((n, n))
+    factor[tril] = packed
+    stds = np.sqrt((factor**2).sum(axis=1))
+    corr = (factor / stds[:, None]) @ (factor / stds[:, None]).T
+    np.fill_diagonal(corr, 1.0)
+
+    def pack(x):      # Cholesky's algorithm, on complex numbers for exact derivatives
+        c, out = np.eye(n, dtype=complex), np.zeros((n, n), dtype=complex)
+        c[below] = x[n:]
+        for i in range(n):
+            for j in range(i + 1):
+                rest = c[i, j] - (out[i, :j] * out[j, :j]).sum()
+                out[i, j] = np.sqrt(rest) if i == j else rest / out[j, j]
+        return (x[:n, None] * out)[tril]
+
+    at = np.concatenate([stds, corr[below]]).astype(complex)
+    derivatives = np.array([pack(at + 1e-30j * step).imag / 1e-30 for step in np.eye(len(at))])
+    return corr, stds, np.linalg.slogdet(derivatives)[1]
+
+
+def points(model, text, seed=3):
     """Two points, in the variables' own values, and PyMC's log density there."""
     rng = np.random.default_rng(seed)
     density = model.compile_logp(jacobian=False)
     natural = model.compile_fn(model.unobserved_value_vars, on_unused_input="ignore")
     names = [v.name for v in model.unobserved_value_vars]
     free = [rv.name for rv in model.free_RVs]
+    # (the converted file counts categories from 1, and a discrete uniform's values)
+    shift = {rv.name: 1 if type(rv.owner.op).__name__ == "CategoricalRV" else
+             1 - int(np.min(rv.owner.op.dist_params(rv.owner)[0].eval())) if type(rv.owner.op).__name__ == "DiscreteUniformRV" else 0
+             for rv in model.free_RVs}
+    factors = [rv.name for rv in model.free_RVs if type(rv.owner.op).__name__ == "_LKJCholeskyCovRV"]
     out = []
     for _ in range(2):
         start = {k: (v + rng.normal(size=np.shape(v), scale=0.4) if np.asarray(v).dtype.kind == "f" else v)
                  for k, v in model.initial_point().items()}
         start = {k: np.asarray(v) for k, v in start.items()}
         values = dict(zip(names, natural(start)))
-        out.append({"parameters": {k: np.asarray(values[k]).tolist() for k in free}, "log_density": float(density(start))})
+        parameters = {k: np.asarray(values[k]) + shift[k] for k in free}
+        log_density = float(density(start))
+        for k in factors:
+            parameters[f"{k}_corr"], parameters[f"{k}_stds"], jacobian = covariance_coordinates(parameters.pop(k))
+            log_density += jacobian
+        # (ilike's ordered() is a normalised distribution: PyMC's density on the ordered vectors times K!)
+        log_density += sum(math.lgamma(int(k) + 1) for k in re.findall(r"^// .*: ordered\(\) .* is (\d+)! times", text, re.M))
+        out.append({"parameters": {k: v.tolist() for k, v in parameters.items()}, "log_density": log_density})
     return out
 
 
@@ -183,8 +382,8 @@ if __name__ == "__main__":
         description = json.loads(json.dumps(ilike_pymc.export_pymc_model(model)))
         text, notes = ilike_pymc.translate(json.loads(json.dumps(description)))
         file_names = ilike_pymc.translate_names(description)
-        at = [{"parameters": {file_names[k]: v for k, v in p["parameters"].items()}, "log_density": p["log_density"]}
-              for p in points(model)]
+        at = [{"parameters": {file_names.get(k, k): v for k, v in p["parameters"].items()}, "log_density": p["log_density"]}
+              for p in points(model, text)]
         cases[build.__name__] = {"text": text, "notes": notes, "points": at, "description": description}
     with open(sys.argv[1], "w", encoding="utf-8") as f:
         f.write("{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in cases.items()) + "\n}\n")

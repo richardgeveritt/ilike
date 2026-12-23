@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <math.h>
 #include <iterator>
 #include "barker_dynamics_proposal_kernel.h"
@@ -227,7 +228,6 @@ namespace ilike
         return this->zeroth_order_estimate(*rng, particle, variable, NULL);
       // (Z3) this iteration's directions, used again for the gradient at the
       // proposed point in the reverse proposal's density
-      refuse_estimated_factors(particle, this->index.get(), "ilike::barker");
       ZerothOrderDirections &kept = zeroth_order_directions(this, variable);
       kept.directions = draw_perturbation_directions(*rng, this->spsa, z.n_elem);
       kept.gradient = this->zeroth_order_estimate(*rng, particle, variable, &kept.directions);
@@ -366,6 +366,18 @@ namespace ilike
   // The kernel keeps its own private copy of the index: the pointer passed in
   // is owned (and deleted) by the calling MCMC object, so storing it directly
   // would lead to it being deleted twice.
+void BarkerDynamicsProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  std::vector<std::string> names;
+  for (const auto &info : this->proposal_info)
+    names.push_back(info.first);
+  std::sort(names.begin(), names.end());
+  std::string listed;
+  for (const std::string &name : names)
+    listed += (listed.empty() ? "" : ", ") + stacked_display_name(name);
+  gradient_kernel_needs(needs, this->index.get(), this->kernel_name() + "(" + listed + ")", this->spsa.active(), this->spsa.adjusted);
+}
+
   void BarkerDynamicsProposalKernel::set_index(Index *index_in)
   {
     this->index.reset();

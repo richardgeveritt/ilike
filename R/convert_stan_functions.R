@@ -1,0 +1,484 @@
+# Functions in Stan programs: the program's own (its functions block), and some
+# of Stan's that ilike does not have, written in Stan below (dev/done.md C2710).
+#
+# In the transformed data block a call is run, on numbers (convert_stan_data.R).
+# Elsewhere its arguments may read parameters, and there are two ways:
+#   1. by substitution: if the body only declares, assigns whole variables,
+#      chooses (if) and returns, the call is replaced by the returned expression
+#      with the arguments in it. Vectors stay vectors, so a vectorised statement
+#      stays a loop.
+#   2. by running it symbolically: each element of a value is a number or the
+#      text of an ilike expression, so loops, assignments to elements and matrix
+#      algebra are carried out, and the result is one expression an element
+#      (a node of kind "computed"). For results of known, moderate size.
+
+stan_library_source <- '
+real log1m(real x) { return log1p(-x); }
+real log1p_exp(real x) { return x > 0 ? x + log1p(exp(-x)) : log1p(exp(x)); }
+real log_inv_logit(real x) { return -log1p_exp(-x); }
+real log1m_inv_logit(real x) { return -log1p_exp(x); }
+real log1m_exp(real x) { return log1p(-exp(x)); }
+real log_sum_exp(real a, real b) { return a > b ? a + log1p(exp(b - a)) : b + log1p(exp(a - b)); }
+real log_diff_exp(real a, real b) { return a + log1p(-exp(b - a)); }
+real log_mix(real theta, real a, real b) { return log_sum_exp(log(theta) + a, log1p(-theta) + b); }
+real inv_sqrt(real x) { return 1 / sqrt(x); }
+real inv_square(real x) { return 1 / square(x); }
+real log10(real x) { return log(x) / 2.302585092994046; }
+real log2(real x) { return log(x) / 0.6931471805599453; }
+real exp2(real x) { return exp(x * 0.6931471805599453); }
+real lbeta(real a, real b) { return lgamma(a) + lgamma(b) - lgamma(a + b); }
+real lchoose(real n, real k) { return lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1); }
+real binomial_coefficient_log(real n, real k) { return lchoose(n, k); }
+real fma(real a, real b, real c) { return a .* b + c; }
+real lmultiply(real a, real b) { return a .* log(b); }
+real multiply_log(real a, real b) { return a .* log(b); }
+real normal_lpdf(real y, real m, real s) { return -0.9189385332046728 - log(s) - 0.5 * square((y - m) ./ s); }
+real std_normal_lpdf(real y) { return -0.9189385332046728 - 0.5 * square(y); }
+real lognormal_lpdf(real y, real m, real s) { return -0.9189385332046728 - log(s) - log(y) - 0.5 * square((log(y) - m) ./ s); }
+real exponential_lpdf(real y, real r) { return log(r) - r .* y; }
+real gamma_lpdf(real y, real a, real b) { return a .* log(b) - lgamma(a) + (a - 1) .* log(y) - b .* y; }
+real inv_gamma_lpdf(real y, real a, real b) { return a .* log(b) - lgamma(a) - (a + 1) .* log(y) - b ./ y; }
+real beta_lpdf(real y, real a, real b) { return (a - 1) .* log(y) + (b - 1) .* log1p(-y) - lbeta(a, b); }
+real cauchy_lpdf(real y, real m, real s) { return -1.1447298858494002 - log(s) - log1p(square((y - m) ./ s)); }
+real double_exponential_lpdf(real y, real m, real s) { return -log(2 * s) - fabs(y - m) ./ s; }
+real logistic_lpdf(real y, real m, real s) { return -(y - m) ./ s - log(s) - 2 * log1p_exp(-(y - m) ./ s); }
+real student_t_lpdf(real y, real nu, real m, real s) { return lgamma((nu + 1) / 2) - lgamma(nu / 2) - 0.5 * log(3.141592653589793 * nu) - log(s) - (nu + 1) / 2 .* log1p(square((y - m) ./ s) ./ nu); }
+real chi_square_lpdf(real y, real nu) { return -nu / 2 * log(2) - lgamma(nu / 2) + (nu / 2 - 1) .* log(y) - y / 2; }
+real weibull_lpdf(real y, real a, real s) { return log(a) - log(s) + (a - 1) .* log(y ./ s) - pow(y ./ s, a); }
+real bernoulli_lpmf(int y, real p) { return y == 1 ? log(p) : log1p(-p); }
+real bernoulli_logit_lpmf(int y, real x) { return y == 1 ? log_inv_logit(x) : log1m_inv_logit(x); }
+real binomial_lpmf(int y, int n, real p) { return lchoose(n, y) + y .* log(p) + (n - y) .* log1p(-p); }
+real binomial_logit_lpmf(int y, int n, real x) { return lchoose(n, y) + y .* log_inv_logit(x) + (n - y) .* log1m_inv_logit(x); }
+real poisson_lpmf(int y, real m) { return y .* log(m) - m - lgamma(y + 1); }
+real poisson_log_lpmf(int y, real x) { return y .* x - exp(x) - lgamma(y + 1); }
+real neg_binomial_2_lpmf(int y, real m, real p) { return lgamma(y + p) - lgamma(p) - lgamma(y + 1) + p .* log(p ./ (m + p)) + y .* log(m ./ (m + p)); }
+real dirichlet_lpdf(vector p, vector a) { return lgamma(sum(a)) - sum(lgamma(a)) + sum((a - 1) .* log(p)); }
+real categorical_lpmf(int y, vector p) { return log(p[y]); }
+real categorical_logit_lpmf(int y, vector x) { return log(softmax(x)[y]); }
+'
+
+# densities with a vector for a point or a parameter (the others are of numbers, summed over vectors)
+stan_of_vectors <- c("categorical_lpmf", "categorical_logit_lpmf", "dirichlet_lpdf")
+
+# --- parsing --------------------------------------------------------------------
+
+# the statements of a functions block: name -> a list of definitions
+stan_parse_functions <- function(s, close = "}")
+{
+  functions = list()
+  while (stan_peek(s) != close)
+  {
+    type = stan_parse_function_type(s)
+    name = stan_next(s)
+    stan_expect(s, "(")
+    formals = character(0)
+    types = character(0)
+    if (!stan_accept(s, ")"))
+      repeat
+      {
+        types = c(types, stan_parse_function_type(s))
+        formals = c(formals, stan_next(s))
+        if (stan_accept(s, ")")) break
+        stan_expect(s, ",")
+      }
+    if (stan_accept(s, ";")) next # (declared before its definition)
+    functions[[name]] = c(functions[[name]], list(list(name = name, type = type, formals = formals, types = types, body = stan_parse_statement(s))))
+  }
+  functions
+}
+
+stan_parse_function_type <- function(s)
+{
+  stan_accept(s, "data")
+  type = stan_next(s)
+  array = type == "array"
+  if (array)
+  {
+    stan_expect(s, "[")
+    while (stan_accept(s, ",")) {}
+    stan_expect(s, "]")
+    type = stan_next(s)
+  }
+  if (stan_accept(s, "[")) # (the older real[] and real[,])
+  {
+    array = TRUE
+    while (stan_accept(s, ",")) {}
+    stan_expect(s, "]")
+  }
+  if (!(type %in% c("real", "int", "vector", "row_vector", "matrix", "void")))
+    stop("convert_stan_model: the functions block has the type ", type, ", which cannot be translated.")
+  if (array) paste("array", type) else type
+}
+
+stan_library <- new.env()
+stan_library_functions <- function()
+{
+  if (is.null(stan_library$functions))
+  {
+    tokens = stan_tokens(stan_library_source)
+    stan_library$functions = stan_parse_functions(stan_cursor(tokens), "")
+  }
+  stan_library$functions
+}
+
+# the function a call names: the program's first
+stan_find_function <- function(functions, name, n)
+{
+  found = c(functions[[name]], if (is.null(functions[[name]])) stan_library_functions()[[name]])
+  if (is.null(found)) return(NULL)
+  right = Filter(function(f) length(f$formals) == n, found)
+  if (length(right) == 0) stop("convert_stan_model: the function ", name, " is called with ", n, " argument(s), but takes ", length(found[[1]]$formals), ".")
+  if (length(right) > 1) stop("convert_stan_model: the function ", name, " is defined more than once for ", n, " argument(s), which cannot be translated.")
+  right[[1]]
+}
+
+# --- 1. by substitution -----------------------------------------------------------
+
+stan_not_simple <- function(...) stop(structure(class = c("stan_not_simple", "error", "condition"), list(message = paste0(...), call = NULL)))
+
+stan_children <- c("left", "right", "operand", "condition", "yes", "no", "target", "from", "to")
+
+# an expression with every part replaced by f(part)
+stan_map <- function(e, f)
+{
+  for (part in stan_children) if (!is.null(e[[part]])) e[[part]] = f(e[[part]])
+  for (part in c("arguments", "indices", "elements")) if (!is.null(e[[part]])) e[[part]] = lapply(e[[part]], f)
+  e
+}
+
+stan_size_of <- function(e) # (the number of its parts)
+{
+  n = 1
+  stan_map(e, function(part) { n <<- n + stan_size_of(part); part })
+  n
+}
+
+stan_substitute <- function(e, values)
+{
+  if (e$kind == "name")
+  {
+    if (is.null(values[[e$name]])) return(e)
+    if (identical(values[[e$name]], NA)) stan_not_simple(e$name, " is used before it is assigned.")
+    return(values[[e$name]])
+  }
+  stan_map(e, function(part) stan_substitute(part, values))
+}
+
+# what a list of statements returns, given the values of the function's variables
+# (NULL if it does not return: then `values` in the result are the variables')
+stan_inline <- function(statements, values)
+{
+  while (length(statements) > 0)
+  {
+    st = statements[[1]]
+    statements = statements[-1]
+    if (st$kind == "block") statements = c(st$body, statements)
+    else if (st$kind == "skip") next
+    else if (st$kind == "return")
+    {
+      if (is.null(st$value)) stan_not_simple("it returns nothing.")
+      return(list(result = stan_substitute(st$value, values)))
+    }
+    else if (st$kind == "declare")
+      values[[st$name]] = if (is.null(st$value)) NA else stan_substitute(st$value, values)
+    else if (st$kind == "assign" && st$target$kind == "name")
+    {
+      value = if (is.null(st$op)) st$value else list(kind = "binary", op = st$op, left = st$target, right = st$value)
+      values[[st$target$name]] = stan_substitute(value, values)
+    }
+    else if (st$kind == "if")
+    {
+      # each branch goes on with the statements after it
+      condition = stan_substitute(st$condition, values)
+      yes = stan_inline(c(list(st$yes), statements), values)
+      no = stan_inline(c(if (!is.null(st$no)) list(st$no), statements), values)
+      if (is.null(yes$result) || is.null(no$result)) stan_not_simple("a branch does not return.")
+      return(list(result = list(kind = "choice", condition = condition, yes = yes$result, no = no$result)))
+    }
+    else stan_not_simple("it has a loop, or an assignment to an element.")
+  }
+  list(result = NULL, values = values)
+}
+
+# an expression with the calls of functions that ilike does not have replaced
+stan_expand <- function(tr, e, depth = 0)
+{
+  if (is.null(e)) return(NULL)
+  if (depth > 40) stop("convert_stan_model: a function that calls itself cannot be translated.")
+  if (e$kind == "computed") return(e)
+  if (e$kind == "index" && isTRUE(stan_base_name(e) %in% names(tr$inline)) && !(stan_base_name(e) %in% names(tr$locals))) return(stan_inline_element(tr, e, depth)) # (C2980)
+  # a scratch variable's value
+  if (e$kind %in% c("name", "index") && isTRUE(stan_base_name(e) %in% names(tr$locals)))
+    return(tryCatch(stan_symbolic_call(tr, e), error = function(err) stop("convert_stan_model: ", stan_base_name(e), ": ",
+      sub("^convert_stan_model: (transformed data: )?", "", conditionMessage(err)), call. = FALSE)))
+  e = stan_map(e, function(part) stan_expand(tr, part, depth))
+  # (a matrix of texts: the operation is carried out)
+  if (e$kind %in% c("binary", "unary", "transpose") && any(vapply(list(e$left, e$right, e$operand), function(a) identical(a$kind, "computed") && length(a$dims) == 2, logical(1))))
+    return(stan_symbolic_call(tr, e))
+  # (C2980) a row times a vector is a number
+  if (e$kind == "binary" && e$op == "*" && e$left$kind != "number" && e$right$kind != "number")
+  {
+    a = stan_shape_of(tr, e$left); b = stan_shape_of(tr, e$right)
+    if (identical(a$inner, "row") && identical(b$inner, "vector"))
+      return(stan_expand(tr, stan_call_node("dot_product", if (e$left$kind == "transpose") e$left$operand else e$left, e$right), depth + 1))
+  }
+  if (e$kind != "call") return(e)
+  if (e$name %in% stan_slice_calls && is.null(tr$functions[[e$name]])) # (C2980)
+  {
+    slice = stan_slice(tr, e)
+    if (!is.null(slice)) return(slice)
+  }
+  # (C2940) the Cholesky factor of what reads parameters: a node, by its name
+  if (e$name == "cholesky_decompose" && length(e$arguments) == 1 && is.null(tr$functions[[e$name]]) && !is.null(tr$declarations))
+  {
+    value = tryCatch(stan_symbolic_compute(tr, e), error = function(err) NULL)
+    if (is.null(value) || stan_symbolic(value)) return(stan_factor_node(tr, e$arguments[[1]]))
+  }
+  if (e$name %in% stan_matrix_calls && is.null(tr$functions[[e$name]]))
+  {
+    # (written by its elements if it is large, or of nodes, or has a short formula for them)
+    shape = stan_shape_of(tr, e)
+    if (!is.null(shape) && (!(e$name %in% stan_symbolic_functions) || e$name %in% c("gp_exp_quad_cov", "cov_exp_quad", "diag_matrix") || prod(shape$n) > 200)) return(e)
+  }
+  e$arguments = Filter(function(a) a$kind != "bar", e$arguments) # (f_lpdf(y | a))
+  if (e$name %in% c("integrate_ode_rk45", "integrate_ode_bdf", "integrate_ode", "integrate_ode_adams") || grepl("^(ode|dae)_", e$name))
+    stop("convert_stan_model: differential equations (", e$name, ") cannot be translated.")
+  own = !is.null(tr$functions[[e$name]])
+  if (grepl("_(lcdf|lccdf|cdf)$", e$name) && !own) # (of numbers: a constant)
+  {
+    value = stan_known(tr, e)
+    if (is.null(value)) stop("convert_stan_model: the function ", e$name, " is translated only when its arguments are numbers known from the data.")
+    return(list(kind = "number", value = value, text = stan_number_text(value)))
+  }
+  if (!own && ((e$name %in% c("square", "inv")) || !is.na(stan_functions[e$name]))) return(e)
+  f = if (!own && ((e$name == "log_sum_exp" && length(e$arguments) == 1) || e$name == "categorical_logit_lpmf")) NULL else stan_find_function(tr$functions, e$name, length(e$arguments))
+  if (is.null(f))
+  {
+    if (!(e$name %in% c(stan_symbolic_functions, "log_sum_exp", "categorical_logit_lpmf"))) return(e) # (refused, if it must be, where it is used)
+    f = NULL
+  }
+  why = NULL
+  if (!is.null(f))
+  {
+    if (grepl("_lp$", e$name) || (f$type == "void"))
+      stop("convert_stan_model: the function ", e$name, " changes the target, or returns nothing, which cannot be translated.")
+    simple = tryCatch({
+      vectors = f$type == "real" && !own && any(vapply(e$arguments, function(a) stan_length(tr, a) != "", logical(1)))
+      out = stan_inline(list(f$body), stats::setNames(e$arguments, f$formals))$result
+      if (is.null(out)) stan_not_simple("it does not return.")
+      if (stan_size_of(out) > 3000) stan_not_simple("its expression is too long.")
+      out = stan_expand(tr, out, depth + 1)
+      # Stan's own densities of vectors are the sums of their elements'
+      if (vectors && grepl("_(lpdf|lpmf)$", e$name) && !(e$name %in% stan_of_vectors))
+        out = list(kind = "call", name = "sum", arguments = list(out))
+      n = stan_length(tr, out)
+      if (n == "matrix") stan_not_simple("a matrix.")
+      stan_expr(tr, out, if (n == "") NULL else "i0") # (whether it can be written)
+      out
+    }, error = function(err) { why <<- conditionMessage(err); NULL })
+    if (!is.null(simple)) return(simple)
+    split = stan_split_lengths(tr, e, depth) # (C2980)
+    if (!is.null(split)) return(split)
+  }
+  tryCatch(stan_symbolic_call(tr, e), error = function(err)
+    stop("convert_stan_model: the function ", e$name, " cannot be translated here: ",
+         sub("^convert_stan_model: (transformed data: )?", "", conditionMessage(err)), call. = FALSE))
+}
+
+# calls that stan_shape_of and stan_element take element by element
+stan_matrix_calls <- c("diag_pre_multiply", "diag_post_multiply", "quad_form_diag", "multiply_lower_tri_self_transpose", "tcrossprod", "diag_matrix", "rep_vector", "rep_row_vector",
+                       "gp_exp_quad_cov", "cov_exp_quad")
+
+# --- 2. symbolically --------------------------------------------------------------
+
+# Stan's functions of whole vectors that a call of may be computed on its own
+stan_symbolic_functions <- c("softmax", "cumulative_sum", "append_row", "append_col", "rep_vector", "rep_row_vector", "head", "tail", "segment", "diag_matrix",
+                             "to_vector", "reverse", "gp_exp_quad_cov", "cov_exp_quad", "quad_form_diag", "prod")
+
+stan_number_text <- function(v)
+{
+  out = format(v, digits = 15, trim = TRUE)
+  out = vapply(v, function(u) { t = format(u, digits = 15); if (is.na(u)) "NaN" else if (is.infinite(u)) (if (u > 0) "Inf" else "-Inf") else
+    if (as.numeric(t) == u) t else sprintf("%.17g", u) }, character(1))
+  as.vector(out)
+}
+
+stan_text <- function(v) if (is.character(v)) as.vector(v) else stan_number_text(as.numeric(v))
+stan_text_number <- function(v)
+{
+  out = rep(NA_real_, length(v))
+  at = grepl("^-?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][-+]?[0-9]+)?$|^-?Inf$", v)
+  out[at] = as.numeric(v[at])
+  out
+}
+stan_symbolic <- function(x) is.character(x$v)
+
+# (brackets unless it is a name, a number, an element or one call)
+stan_bracket <- function(v)
+{
+  atom = grepl("^[A-Za-z0-9_.]+(\\[[^][]*\\])?$", v) | grepl("^[A-Za-z_][A-Za-z0-9_]*\\([^()]*\\)$", v)
+  ifelse(atom, v, paste0("(", v, ")"))
+}
+
+# an operation on the elements of two values, folding numbers
+stan_text_operate <- function(op, a, b)
+{
+  n = max(length(a), length(b))
+  a = rep_len(stan_text(a), n); b = rep_len(stan_text(b), n)
+  x = stan_text_number(a); y = stan_text_number(b)
+  out = paste(stan_bracket(a), op, stan_bracket(b))
+  if (op == "+") out = ifelse(!is.na(x) & x == 0, b, ifelse(!is.na(y) & y == 0, a, out))
+  if (op == "-") out = ifelse(!is.na(y) & y == 0, a, ifelse(!is.na(x) & x == 0, paste0("-", stan_bracket(b)), out))
+  if (op == "*") out = ifelse((!is.na(x) & x == 0) | (!is.na(y) & y == 0), "0", ifelse(!is.na(x) & x == 1, b, ifelse(!is.na(y) & y == 1, a, out)))
+  if (op == "/") out = ifelse(!is.na(x) & x == 0, "0", ifelse(!is.na(y) & y == 1, a, out))
+  known = !is.na(x) & !is.na(y)
+  if (any(known)) out[known] = stan_number_text(do.call(op, list(x[known], y[known])))
+  out[a == "NaN" | b == "NaN"] = "NaN"
+  if (any(nchar(out) > 20000)) stan_compute_stop("an expression is too long to be written out.")
+  out
+}
+stan_text_sum <- function(v) Reduce(function(a, b) stan_text_operate("+", a, b), as.list(v), "0")
+stan_text_choose <- function(condition, a, b) ifelse(a == b, a, paste0("ifelse(", condition, ", ", a, ", ", b, ")"))
+
+stan_text_condition <- function(op, a, b) paste(stan_bracket(stan_text(a)), op, stan_bracket(stan_text(b)))
+
+# functions of values with symbolic elements (the rest: convert_stan_data.R's
+# stan_call, which moves elements without reading them)
+stan_symbolic_function <- function(env, name, a)
+{
+  v = function(k) stan_text(a[[k]]$v)
+  one = length(a) == 1
+  same = function(text) stan_make(text, a[[1]]$inner, a[[1]]$arrays, dims = stan_shape(a[[1]]))
+  if (one && !is.na(stan_functions[name]) && !(name %in% c("fmin", "fmax", "pow")))
+    return(same(paste0(stan_functions[[name]], "(", v(1), ")")))
+  number = function(text) stan_make(text, dims = integer(0))
+  square = function(text) ifelse(is.na(stan_text_number(text)), paste0(stan_bracket(text), "^2"), stan_text_operate("*", text, text))
+  switch(name,
+    square = if (one) same(square(v(1))),
+    inv = if (one) same(stan_text_operate("/", "1", v(1))),
+    pow = if (length(a) == 2) stan_operate(".^", a[[1]], a[[2]]),
+    fmin = , fmax = , min = , max = {
+      all = unlist(lapply(seq_along(a), v))
+      number(Reduce(function(x, y) paste0(sub("^f", "", name), "(", x, ", ", y, ")"), all))
+    },
+    sum = if (one) number(stan_text_sum(v(1))),
+    prod = if (one) number(Reduce(function(x, y) stan_text_operate("*", x, y), as.list(v(1)), "1")),
+    mean = if (one) number(stan_text_operate("/", stan_text_sum(v(1)), length(a[[1]]$v))),
+    dot_product = if (length(a) == 2 && length(v(1)) == length(v(2))) number(stan_text_sum(stan_text_operate("*", v(1), v(2)))),
+    dot_self = if (one) number(stan_text_sum(square(v(1)))),
+    cumulative_sum = if (one) same(Reduce(function(x, y) stan_text_operate("+", x, y), v(1), accumulate = TRUE)),
+    softmax = if (one) { e = paste0("exp(", v(1), ")"); same(stan_text_operate("/", e, paste(e, collapse = " + "))) },
+    log_sum_exp = if (one) {
+      # (each element is written with the maximum of all of them)
+      if (length(a[[1]]$v) > 50) stan_compute_stop("log_sum_exp of ", length(a[[1]]$v), " elements is too long to write out (50 at most).")
+      largest = Reduce(function(x, y) paste0("max(", x, ", ", y, ")"), v(1))
+      number(if (length(v(1)) == 1) v(1) else paste0(largest, " + log(", paste(paste0("exp(", stan_text_operate("-", v(1), largest), ")"), collapse = " + "), ")")) },
+    quad_form_diag = if (length(a) == 2) {
+      s = v(2); n = length(s)
+      stan_make(stan_text_operate("*", stan_text_operate("*", rep(s, n), rep(s, each = n)), v(1)), "matrix", dims = c(n, n)) },
+    NULL)
+}
+
+# the covariance matrix s^2 exp(-|x_i - x_j|^2/(2 l^2)) of numbers or vectors x (data)
+stan_squared_exponential <- function(a)
+{
+  x = a[[1]]
+  if (stan_symbolic(x)) stan_compute_stop("the points of a covariance function must be data.")
+  points = if (length(stan_shape(x)) == 2) x$v else matrix(x$v, ncol = 1)
+  n = nrow(points)
+  d = as.numeric(as.matrix(stats::dist(points))^2)
+  if (!stan_symbolic(a[[2]]) && !stan_symbolic(a[[3]])) return(stan_make(array(a[[2]]$v^2*exp(-d/(2*a[[3]]$v^2)), c(n, n)), "matrix"))
+  s = paste0(stan_bracket(stan_text(a[[2]]$v)), "^2"); l = paste0(stan_bracket(stan_text(a[[3]]$v)), "^2")
+  stan_make(ifelse(d == 0, s, paste0(s, " * exp(", stan_number_text(-d/2), " / ", l, ")")), "matrix", dims = c(n, n))
+}
+
+# a call run with the program's variables: numbers for the data, names for the rest
+stan_symbolic_compute <- function(tr, e)
+{
+  stan_plain(stan_compute(stan_symbolic_environment(tr), e))
+}
+
+stan_symbolic_call <- function(tr, e)
+{
+  x = stan_symbolic_compute(tr, e)
+  text = stan_text(x$v)
+  if (any(text == "NaN")) stan_compute_stop("a value is used before it is assigned.")
+  if (length(text) > 200) stan_compute_stop("its result has ", length(text), " elements, more than the 200 that are written out.")
+  list(kind = "computed", text = text, dims = stan_shape(x), inner = x$inner, arrays = x$arrays)
+}
+
+# a variable of the model as a value, for a symbolic run
+stan_symbolic_variable <- function(tr, name)
+{
+  d = tr$declarations[[name]]
+  if (is.null(d)) stan_compute_stop("the variable ", name, " is not known here.")
+  data = tr$data[[name]]
+  size = function(e) { v = stan_value(tr, e); if (is.null(v)) stan_compute_stop("the size of ", name, " must be known from the data."); v }
+  sizes = vapply(d$sizes, size, numeric(1))
+  if (d$type %in% c("cov_matrix", "corr_matrix")) sizes = c(sizes, sizes)
+  inner = switch(d$type, int = , real = "scalar", row_vector = "row", matrix = , cov_matrix = , corr_matrix = "matrix", "vector")
+  outer = vapply(d$array_dims, size, numeric(1))
+  shape = list(dims = c(outer, sizes), inner = inner, arrays = length(outer), int = d$type == "int")
+  if (d$role == "data") return(stan_as_declared(shape, data, name))
+  dims = shape$dims
+  if (length(dims) > 2) stan_compute_stop(name, " has more than two dimensions.")
+  if (prod(dims) > 5000) stan_compute_stop(name, " has too many elements to be written out.")
+  text = if (length(dims) == 0) name else if (length(dims) == 1) paste0(name, "[", seq_len(dims), "]") else
+    paste0(name, "[", rep(seq_len(dims[1]), dims[2]), ", ", rep(seq_len(dims[2]), each = dims[1]), "]")
+  stan_make(text, inner, shape$arrays, shape$int, dims = dims)
+}
+
+# x[i, ...] with i known only when the model runs (a loop's index): the texts x[i, k]
+stan_symbolic_index <- function(env, x, indices, e)
+{
+  if (e$target$kind != "name" || is.null(env$translation) || !is.null(env$values[[e$target$name]]))
+    stan_compute_stop("an element whose position is known only when the model runs is read from a value that is not a variable of the model.")
+  name = e$target$name
+  dims = stan_shape(x)
+  if (length(dims) > 2 || length(indices) > length(dims)) stan_compute_stop(name, " has other than one or two indices.")
+  at = lapply(seq_along(dims), function(k)
+  {
+    if (k > length(indices) || indices[[k]]$kind == "all") return(list(text = as.character(seq_len(dims[k])), kept = TRUE))
+    if (indices[[k]]$kind == "range")
+    {
+      from = if (is.null(indices[[k]]$from)) 1 else stan_compute_number(env, indices[[k]]$from)
+      to = if (is.null(indices[[k]]$to)) dims[k] else stan_compute_number(env, indices[[k]]$to)
+      return(list(text = as.character(if (from <= to) seq(from, to) else integer(0)), kept = TRUE))
+    }
+    i = stan_compute(env, indices[[k]])
+    list(text = stan_text(i$v), kept = !stan_is_number_value(i))
+  })
+  kept = vapply(at, function(i) i$kept, logical(1))
+  text = if (length(dims) == 1) at[[1]]$text else paste0(rep(at[[1]]$text, length(at[[2]]$text)), ", ", rep(at[[2]]$text, each = length(at[[1]]$text)))
+  arrays = sum(kept[seq_len(x$arrays)])
+  inside = kept[seq_along(kept) > x$arrays]
+  inner = switch(x$inner, scalar = "scalar", vector = , row = if (inside) x$inner else "scalar",
+                 matrix = if (all(inside)) "matrix" else if (inside[1]) "vector" else if (inside[2]) "row" else "scalar")
+  stan_make(paste0(name, "[", text, "]"), inner, arrays, x$int, dims = vapply(at[kept], function(i) length(i$text), numeric(1)))
+}
+
+# an element of a computed value at an index known only when the model runs: a
+# choice between its expressions, halving at each step
+stan_choose_element <- function(text, index, from = 1)
+{
+  if (length(text) == 1) return(text)
+  if (length(unique(text)) == 1) return(text[1])
+  half = length(text) %/% 2
+  paste0("ifelse(", index, " <= ", from + half - 1, ", ", stan_choose_element(text[seq_len(half)], index, from), ", ",
+         stan_choose_element(text[-seq_len(half)], index, from + half), ")")
+}
+
+# a computed value as ilike text: whole, or its element
+stan_computed_text <- function(e, element = NULL)
+{
+  if (length(e$dims) == 0) return(e$text)
+  if (!is.null(element))
+  {
+    if (length(e$dims) != 1) stop("convert_stan_model: a matrix computed by a function is used where a vector is needed.")
+    number = stan_text_number(element)
+    return(if (is.na(number)) stan_choose_element(e$text, element) else e$text[number])
+  }
+  if (length(e$dims) == 1) return(paste0("[", paste(e$text, collapse = ", "), "]"))
+  m = array(e$text, e$dims)
+  paste0("[", paste(apply(m, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+}

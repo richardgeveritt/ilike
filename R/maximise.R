@@ -15,11 +15,12 @@
 #' @param results_name (optional) A folder for the path; by default a temporary one, removed afterwards.
 #' @param results_path (optional) Where results_name is made (default: the working directory).
 #' @param algorithm (optional) The name of the algorithm section (needed when the recipe has several).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the random numbers (default 1).
 #' @param refine (optional) For a section annealing beyond power 1 (a global search): the name of a section of
 #' local optimisers (e.g. lbfgs), run from the best particle found; give it the same objective (factors).
 #' @param ... Other arguments of \code{\link{MCMC}} (e.g. \code{number_of_chains}), or of \code{\link{SMC_with_MCMC}} for an annealing section.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{optimum}, each chain's last point (a list of named lists); \code{average}, the mean of
 #' the second half of each chain's path (Polyak-Ruppert averaging, for noisy gradients); \code{objective}, the
 #' log of the moves' factors at each optimum; \code{hessian}, the Hessian of that objective at the first chain's
@@ -61,8 +62,10 @@
 #' the conditional effective sample size), and \code{path} also has \code{log_evidence}: the running estimate of
 #' log p(y | theta) + log p(theta) at each step's theta (log p(y | theta) with \code{objective = likelihood}; the first
 #' particles are drawn with theta at its start), and
-#' \code{objective} is its value at the last step (reliable with an annealed section: without one, the first step is
-#' a single importance step and the estimate can be far too low); with \code{sequence = annealing(power, ...)} in the section, the power at each step is beside it, and a warning
+#' \code{objective} is its last value. That is at \code{average}, not at \code{optimum}: after the last step theta is held at the
+#' average for the standard errors, and the last row of \code{log_evidence} is there too (with \code{information = 0} or
+#' \code{averaged} nothing is held, and both are at \code{optimum}). It is reliable with an annealed section: without one, the first step is
+#' a single importance step and the estimate can be far too low. With \code{sequence = annealing(power, ...)} in the section, the power at each step is beside it, and a warning
 #' is given if the steps ended before the power reached 1 (for saem, also if it reached 1 after the burn-in); the
 #' \code{fraction} column is the part of each proposed step taken.
 #' @export
@@ -71,13 +74,15 @@ maximise = function(recipe,
                     results_name = "",
                     results_path = getwd(),
                     algorithm = NULL,
-                    model_parameter_list = list(),
+                    constants = list(),
                     seed = 1,
                     refine = NULL,
-                    ...)
+                    ...,
+                    model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   if (!identical(recipe$language, "ilike"))
     stop("maximise: a recipe in the ilike language is needed.")
   available = names(recipe$algorithms)
@@ -93,25 +98,25 @@ maximise = function(recipe,
     {
       if (!is.null(refine))
         stop("maximise: refine = \"section\" follows a global search by annealing, not ", kind, "(...).", call. = FALSE)
-      return(maximise_by_held_update(recipe, name, section, kind, initial_values, results_name, results_path, model_parameter_list, seed, ...))
+      return(maximise_by_held_update(recipe, name, section, kind, initial_values, results_name, results_path, constants, seed, ...))
     }
   # (G) a section annealing beyond power 1: a global search by annealed SMC (or
   # simulated annealing, with one particle)
   for (m in section$method)
     if (!is.null(m$smc_sequence) && (m$smc_sequence$type %in% c("annealing", "tempering", "level_set")))
       return(maximise_by_annealing(recipe, name, section, m$smc_sequence, initial_values, results_name, results_path,
-                                   model_parameter_list, seed, refine, ...))
+                                   constants, seed, refine, ...))
   if (!is.null(refine))
     stop("maximise: refine = \"section\" follows a global search by annealing (an algorithm section with sequence = annealing(...) beyond power 1).")
   run_optimiser_section(recipe, name, section, c("sgd", "adam", "newton", "lbfgs"), "maximise", initial_values, results_name,
-                        results_path, model_parameter_list, seed, TRUE, ...)
+                        results_path, constants, seed, TRUE, ...)
 }
 
 # The run of a section of optimiser moves (maximise(), kinds the optimisers)
 # or of robbins_monro moves (find_root(), objective = FALSE: no objective or
 # Hessian, h's norm instead). Internal.
 run_optimiser_section = function(recipe, name, section, kinds, who, initial_values, results_name, results_path,
-                                 model_parameter_list, seed, objective, ...)
+                                 constants, seed, objective, ...)
 {
   moves = list()
   for (kind in grep("_proposal$", names(section), value = TRUE))
@@ -150,7 +155,7 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
   if (temporary)
     on.exit(unlink(directory, recursive = TRUE), add = TRUE)
   MCMC(recipe, results_name = results_name, results_path = results_path, initial_values = initial_values,
-       model_parameter_list = model_parameter_list, seed = seed, algorithm = name, ...)
+       constants = constants, seed = seed, algorithm = name, ...)
   path = load_mcmc_output(directory)
   diagnostics = tryCatch(load_mcmc_diagnostics(directory), error = function(e) NULL)
 
@@ -186,9 +191,9 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
     return(list(root = optimum, average = average, h_norm = gradient_norm, iterations = iterations, variables = variables, path = path))
   index = if (is.null(factors)) integer(0) else factors
   objective = sapply(optimum, function(p) evaluate_log(recipe, parameters = p, index = index,
-                                                     model_parameter_list = model_parameter_list, algorithm = name))
+                                                     constants = constants, algorithm = name))
   hessian = tryCatch(evaluate_hessian_log(recipe, parameters = optimum[[1]], variables = variables, index = index,
-                                          model_parameter_list = model_parameter_list, algorithm = name),
+                                          constants = constants, algorithm = name),
                      error = function(e) { warning(paste("maximise: no Hessian:", conditionMessage(e)), call. = FALSE); NULL })
   list(optimum = optimum, average = average, objective = objective, hessian = hessian, variables = variables,
        gradient_norm = gradient_norm, iterations = iterations, path = path, factors = factors)
@@ -201,7 +206,7 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
 # particle of the last generation with the largest objective, optionally
 # polished by the local optimisers of the section named by refine. Internal.
 maximise_by_annealing = function(recipe, name, section, annealing, initial_values, results_name, results_path,
-                                 model_parameter_list, seed, refine, ...)
+                                 constants, seed, refine, ...)
 {
   if (length(initial_values) > 0)
     stop("maximise: algorithm ", name, " is an annealing search, whose particles start from the prior (or its proposal): initial_values do not apply.", call. = FALSE)
@@ -253,7 +258,7 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
   tracked = recipe
   if (!level_set)
     tracked$algorithms[[name]]$track_best_variable = as.character(annealing$variables)
-  run = do.call(SMC_with_MCMC, c(list(tracked, results_name = results_name, results_path = results_path, model_parameter_list = model_parameter_list,
+  run = do.call(SMC_with_MCMC, c(list(tracked, results_name = results_name, results_path = results_path, constants = constants,
                                       seed = seed, algorithm = name), extra))
   best_all = attr(run, "best")
   best_all_objective = attr(run, "best_objective")
@@ -272,7 +277,7 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
   }
   particles = lapply(sort(unique(final$Particle)), function(k) point(final[final$Particle == k, ]))
   # (evaluate_log leaves the section's SMC settings, particles and so on, to the SMC, C1661)
-  objectives = vapply(particles, function(p) evaluate_log(recipe, parameters = p, index = index, model_parameter_list = model_parameter_list,
+  objectives = vapply(particles, function(p) evaluate_log(recipe, parameters = p, index = index, constants = constants,
                                                          algorithm = name), 0.0)
   best = which.max(objectives)
   variables = unique(final$ParameterName)
@@ -293,7 +298,7 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
   if (!is.null(refine))
   {
     start = best_all
-    polished = maximise(recipe, initial_values = list(start), algorithm = refine, model_parameter_list = model_parameter_list, seed = seed)
+    polished = maximise(recipe, initial_values = list(start), algorithm = refine, constants = constants, seed = seed)
     result$annealed_optimum = result$optimum
     result$annealed_objective = result$objective
     result$optimum = polished$optimum
@@ -303,7 +308,7 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
     return(result)
   }
   result$hessian = tryCatch(evaluate_hessian_log(recipe, parameters = particles[[best]], variables = variables, index = index,
-                                                 model_parameter_list = model_parameter_list, algorithm = name),
+                                                 constants = constants, algorithm = name),
                             error = function(e) { warning(paste("maximise: no Hessian:", conditionMessage(e)), call. = FALSE); NULL })
   result
 }
@@ -316,7 +321,7 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
 # across the particles and updated after each generation's moves. The answer:
 # theta's last value, the Polyak average of the second half of the steps after
 # the burn-in (SAEM's; none for pgd), and the path. Internal.
-maximise_by_held_update = function(recipe, name, section, kind, initial_values, results_name, results_path, model_parameter_list, seed, ...)
+maximise_by_held_update = function(recipe, name, section, kind, initial_values, results_name, results_path, constants, seed, ...)
 {
   saem = section[[kind]]
   label = if (kind == "saem") "SAEM" else "pgd(...)"
@@ -347,7 +352,7 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
   # (the defaults SMC_with_MCMC announces, one move per step, no adaptive target,
   # are SAEM's own: not announced)
   run = suppressMessages(do.call(SMC_with_MCMC, c(list(run_recipe, results_name = results_name, results_path = results_path,
-                                                       model_parameter_list = model_parameter_list, seed = seed, algorithm = name), extra)))
+                                                       constants = constants, seed = seed, algorithm = name), extra)))
   info = attr(run, "held_update")
   if (is.null(info))
     stop("maximise: the run returned no path.", call. = FALSE)
@@ -377,6 +382,9 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
   # (ML4) weights = ratio: generation g (1-based) is weighted at the value of
   # row g - 1, so each row has the SMC's running estimate of the log
   # normalising constant at it: at power 1, log p(y | theta) + log p(theta).
+  # (C2700) The last row's is at the average when theta is then held there for
+  # the standard errors (information = L): the reweighting after the last step
+  # goes straight to it.
   # (ML4b) The first particles are drawn at the start theta_0, and the SMC's
   # estimate lacks only log p(theta_0) (the prior cancels with the first
   # proposal), added here; when it is not known (theta's prior reads other
@@ -494,9 +502,10 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
 #' @param results_name (optional) A folder for the path; by default a temporary one, removed afterwards.
 #' @param results_path (optional) Where results_name is made (default: the working directory).
 #' @param algorithm (optional) The name of the algorithm section (needed when the recipe has several).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the random numbers (default 1).
 #' @param ... Other arguments of \code{\link{MCMC}} (e.g. \code{number_of_chains}).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{root}, each chain's last point (a list of named lists); \code{average}, the mean of the second
 #' half of each chain's path (the estimate for a noisy h); \code{h_norm}, each chain's last |h|; \code{iterations};
 #' \code{variables}; and \code{path}, the loaded path.
@@ -506,12 +515,14 @@ find_root = function(recipe,
                      results_name = "",
                      results_path = getwd(),
                      algorithm = NULL,
-                     model_parameter_list = list(),
+                     constants = list(),
                      seed = 1,
-                     ...)
+                     ...,
+                     model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   if (!identical(recipe$language, "ilike"))
     stop("find_root: a recipe in the ilike language is needed.")
   available = names(recipe$algorithms)
@@ -520,5 +531,5 @@ find_root = function(recipe,
   if (is.null(section))
     stop(paste0("find_root: the recipe has no algorithm called ", name, "."))
   run_optimiser_section(recipe, name, section, "robbins_monro", "find_root", initial_values, results_name, results_path,
-                        model_parameter_list, seed, FALSE, ...)
+                        constants, seed, FALSE, ...)
 }

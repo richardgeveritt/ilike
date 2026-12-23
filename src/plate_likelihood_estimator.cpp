@@ -118,6 +118,7 @@ void PlateLikelihoodEstimator::make_copy(const PlateLikelihoodEstimator &another
   // maximum (a particle filter's early stopping) and an ABC kernel's summary
   this->rows_gradients_function = another.rows_gradients_function;
   this->term_gradients_function = another.term_gradients_function;
+  this->terms_function = another.terms_function;
   this->maximum_function = another.maximum_function;
   this->summary_function = another.summary_function;
   this->from_summary_function = another.from_summary_function;
@@ -129,6 +130,7 @@ std::vector<std::string> PlateLikelihoodEstimator::functions_set() const
   auto add = [&](bool set, const char *name) { if (set) names.push_back(name); };
   add(this->structure != NULL, "structure");
   add(this->term_function != NULL, "term");
+  add(this->terms_function != NULL, "terms");
   add(this->gradient_function != NULL, "gradient");
   add(this->hessian_function != NULL, "hessian");
   add(this->gradients_function != NULL, "gradients");
@@ -281,6 +283,25 @@ bool PlateLikelihoodEstimator::term_gradients_at(const std::string &variable, co
 double PlateLikelihoodEstimator::term(const Parameters &parameters, size_t t) const
 {
   return this->scale*this->term_function(parameters, this->plate_data(), this->terms, t);
+}
+
+void PlateLikelihoodEstimator::fill_terms(const Parameters &parameters, const uint32_t* which, size_t first, size_t n, double* values) const
+{
+  if (this->terms_function == NULL)
+  {
+    for (size_t k = 0; k < n; ++k)
+    {
+      const size_t t = (which != NULL) ? which[k] : (first + k);
+      values[t] = this->term(parameters, t);
+    }
+    return;
+  }
+  if (n == 0)
+    return;
+  this->terms_function(parameters, this->plate_data(), this->terms, which, first, n, values);
+  if (this->scale != 1.0)
+    for (size_t k = 0; k < n; ++k)
+      values[(which != NULL) ? which[k] : (first + k)] *= this->scale;
 }
 
 void PlateLikelihoodEstimator::set_data_tempering(const std::string &variable_in, bool anneal_in, bool random_order_in, size_t seed_in)

@@ -6,7 +6,7 @@
 \usage{
 compile(
   filenames,
-  model_parameter_list = list(),
+  constants = list(),
   R_functions = FALSE,
   external_packages = c(),
   julia_bin_dir = "",
@@ -14,13 +14,14 @@ compile(
   verify_cpp_function_types = FALSE,
   keep_temporary_recipe_code = FALSE,
   nesting_level = 1,
-  print_block_ends = FALSE
+  print_block_ends = FALSE,
+  model_parameter_list
 )
 }
 \arguments{
 \item{filenames}{The name (and path) of the .ilike files containing the recipe, stored in a vector if there is more than one. A file may name the version of ilike it was written for with the line \code{// ilike-version: a.b.c.d}; it is then converted to this version first (\code{\link{convert_ilike_version}}). A file without one is read as written for this version.}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the recipe.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{R_functions}{(optional) If TRUE, returns R functions. If FALSE, returns C++ functions.}
 
@@ -37,6 +38,8 @@ compile(
 \item{nesting_level}{(optional) The level of nesting of the current call to compile. A user should always use the default of 1.}
 
 \item{print_block_ends}{(optional) If TRUE, print the end of each block of code. If FALSE (default), do not print the end of each block of code.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list containing the recipe.

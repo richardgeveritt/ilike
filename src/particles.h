@@ -92,7 +92,6 @@ public:
   arma::rowvec get_output_lengths() const;
   
   void set_previous_target_evaluated_to_target_evaluated();
-  void subsample_set_previous_target_evaluated_to_target_evaluated();
   
   arma::mat get_most_recent_matrix_particles(const std::vector<std::string> &vector_variables) const;
 

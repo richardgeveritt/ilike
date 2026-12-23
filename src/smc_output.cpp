@@ -392,60 +392,41 @@ void SMCOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &given
   }
 }
 
+// (C2810) every factor's output has these, for moves on subsamples of the data;
+// an SMC has no steps of that kind
+static void no_smc_on_subsamples()
+{
+  Rcpp::stop("An SMC sampler or particle filter as a factor is not available on subsamples of the data.");
+}
+
 void SMCOutput::subsample_simulate()
 {
-  this->estimator->subsample_simulate_smc(this);
+  no_smc_on_subsamples();
 }
 
 void SMCOutput::subsample_evaluate_smcfixed_part()
 {
-  if (this->estimator->smcfixed_flag)
-  {
-    this->estimator->subsample_evaluate_smc(this);
-  }
-  else
-  {
-    this->estimator->subsample_evaluate_smcfixed_part_smc(this);
-  }
+  no_smc_on_subsamples();
 }
 
 void SMCOutput::subsample_evaluate_smcadaptive_part_given_smcfixed()
 {
-  if (!this->estimator->smcfixed_flag)
-  {
-    this->estimator->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(this);
-  }
+  no_smc_on_subsamples();
 }
 
-void SMCOutput::subsample_simulate(const Parameters &given_parameters)
+void SMCOutput::subsample_simulate(const Parameters &)
 {
-  Parameters visible_storage;
-  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
-  this->estimator->subsample_simulate_smc(this, parameters);
+  no_smc_on_subsamples();
 }
 
-void SMCOutput::subsample_evaluate_smcfixed_part(const Parameters &given_parameters)
+void SMCOutput::subsample_evaluate_smcfixed_part(const Parameters &)
 {
-  Parameters visible_storage;
-  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
-  if (this->estimator->smcfixed_flag)
-  {
-    this->estimator->subsample_evaluate_smc(this, parameters);
-  }
-  else
-  {
-    this->estimator->subsample_evaluate_smcfixed_part_smc(this, parameters);
-  }
+  no_smc_on_subsamples();
 }
 
-void SMCOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &given_parameters)
+void SMCOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &)
 {
-  Parameters visible_storage;
-  const Parameters &parameters = this->estimator->visible(given_parameters, visible_storage);
-  if (!this->estimator->smcfixed_flag)
-  {
-    this->estimator->subsample_evaluate_smcadaptive_part_given_smcfixed_smc(this,parameters);
-  }
+  no_smc_on_subsamples();
 }
 
 Parameters SMCOutput::stored_point(size_t g, size_t i) const
@@ -732,7 +713,8 @@ Particles* SMCOutput::add_particles()
 {
   this->start_or_advance_eves();
   this->free_untaken_spares();
-  size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag+1);
+  const bool first_generation = this->all_particles.empty();
+  size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag-this->beside+1);
   // the objects of the dropped generation are kept for the new one to reuse
   // when the algorithm can (SMC::reuses_particle_objects)
   std::vector<std::unique_ptr<MoveOutput>> recycled;
@@ -744,6 +726,11 @@ Particles* SMCOutput::add_particles()
   }
   this->all_particles.push_back(Particles());
   this->all_particles.back().spare.swap(recycled);
+  // (C2840) a particle filter's new run: the objects a dropped run left
+  // (ParticleFilter::keep_dropped_generation), for the first generation
+  if (first_generation)
+    if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(this->estimator))
+      filter->offer_first_generation_spares(this->all_particles.back());
   this->all_particles.back().reserve(this->estimator->number_of_particles);
   return &this->all_particles.back();
 }
@@ -752,7 +739,7 @@ Particles* SMCOutput::add_particles(Particles* most_recent_particles)
 {
   this->start_or_advance_eves();
   this->free_untaken_spares();
-  size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag+1);
+  size_t num_to_pop_front = std::max<int>(0,this->all_particles.size()-this->lag-this->beside+1);
   // the objects of the dropped generation are kept for the new one to reuse
   // when the algorithm can (SMC::reuses_particle_objects)
   std::vector<std::unique_ptr<MoveOutput>> recycled;
@@ -776,6 +763,35 @@ Particles* SMCOutput::add_particles(Particles* most_recent_particles)
   }
   
   return &this->all_particles.back();
+}
+
+void SMCOutput::begin_moved_copies()
+{
+  this->moved_copies_ancestors = this->all_particles.back().ancestor_variables;
+  this->beside = (this->lag > 2) ? 1 : 0;
+}
+
+void SMCOutput::end_moved_copies()
+{
+  if (this->all_particles.size() < 2)
+    return;
+  if (this->beside > 0)
+  {
+    // (the Eves brought past the copies, which were not resampled)
+    this->advance_eves();
+    this->all_particles.erase_before_last();
+    this->beside = 0;
+    // the new particles' pointers, from the copies to what they are copies of
+    Particles &before = *(this->all_particles.end() - 2);
+    Particles &latest = this->all_particles.back();
+    for (size_t i = 0; i < latest.particles.size(); ++i)
+    {
+      const bool known = (i < before.ancestor_variables.size()) && (before.ancestor_variables[i] < before.particles.size());
+      latest.particles[i]->back().previous_self = known ? &before.particles[before.ancestor_variables[i]]->back() : NULL;
+    }
+  }
+  else
+    (this->all_particles.end() - 2)->ancestor_variables = this->moved_copies_ancestors;
 }
 
 void SMCOutput::add_proposed_particles(const Particles &latest_proposed_particles)
@@ -1014,7 +1030,13 @@ void SMCOutput::terminate()
 void SMCOutput::compact()
 {
   this->fill_compact_generations(0);
-  // the rich particles are no longer needed
+  // the rich particles are no longer needed: (C2840) a particle filter keeps
+  // the latest generation's objects for its next run's first generation (the
+  // run is finished, on the thread that ran it), the rest are freed
+  if (!this->all_particles.empty() && !this->all_particles.back().is_flat() &&
+      !this->all_particles.back().particles.empty())
+    if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(this->estimator))
+      filter->keep_dropped_generation(this->all_particles.back().particles);
   this->all_particles.clear();
   this->compacted = true;
 }
@@ -1490,28 +1512,54 @@ void SMCOutput::write_to_file(const std::string &dir_name,
         }
         if ( (first_adapting!=NULL) && !this->all_particles[deque_index].is_flat() )
         {
-          size_t trace_columns = first_adapting->adaptation_trace_columns();
-          size_t final_columns = first_adapting->adaptation_final_columns();
+          // the columns: those of every chain. A chain in which an adapting
+          // move was never used (moves drawn at random) lacks that move's,
+          // and has NaN there.
+          std::vector<std::string> trace_names, final_names;
           size_t total_rows = 0;
           for (auto &p : particles)
+          {
             total_rows += p->length();
-          arma::mat trace_transposed(trace_columns, total_rows, arma::fill::zeros);
-          arma::mat final_transposed(final_columns, particles.size(), arma::fill::zeros);
+            if ((p->adaptation_trace_columns() == 0) && (p->adaptation_final_columns() == 0))
+              continue;
+            std::vector<std::string> chain_trace_names, chain_final_names;
+            p->adaptation_names(chain_trace_names, chain_final_names);
+            add_missing_names(trace_names, chain_trace_names);
+            add_missing_names(final_names, chain_final_names);
+          }
+          arma::mat trace_transposed(trace_names.size(), total_rows);
+          arma::mat final_transposed(final_names.size(), particles.size());
+          trace_transposed.fill(arma::datum::nan);
+          final_transposed.fill(arma::datum::nan);
           size_t column_offset = 0;
           for (size_t i=0; i<particles.size(); ++i)
           {
-            if (particles[i]->adaptation_trace_columns()!=trace_columns)
-              Rcpp::stop("SMCOutput::write_to_file: not every chain has the same adaptation output.");
-            size_t rows = particles[i]->fill_adaptation_trace_transposed(trace_transposed, column_offset);
-            if (rows!=particles[i]->length())
-              Rcpp::stop("SMCOutput::write_to_file: a chain's adaptation trace does not match its stored points.");
+            const size_t rows = particles[i]->length();
+            const size_t trace_columns = particles[i]->adaptation_trace_columns(), final_columns = particles[i]->adaptation_final_columns();
+            std::vector<std::string> chain_trace_names, chain_final_names;
+            if ((trace_columns > 0) || (final_columns > 0))
+              particles[i]->adaptation_names(chain_trace_names, chain_final_names);
+            if ((trace_columns > 0) && (rows > 0))
+            {
+              arma::mat chain_trace(trace_columns, rows);
+              if (particles[i]->fill_adaptation_trace_transposed(chain_trace, 0)!=rows)
+                Rcpp::stop("SMCOutput::write_to_file: a chain's adaptation trace does not match its stored points.");
+              const std::vector<size_t> positions = positions_of_names(chain_trace_names, trace_names);
+              for (size_t c=0; c<trace_columns; ++c)
+                trace_transposed(positions[c], arma::span(column_offset, column_offset + rows - 1)) = chain_trace.row(c);
+            }
+            if (final_columns > 0)
+            {
+              arma::mat chain_final(final_columns, 1);
+              particles[i]->fill_adaptation_final(chain_final, 0);
+              const std::vector<size_t> positions = positions_of_names(chain_final_names, final_names);
+              for (size_t c=0; c<final_columns; ++c)
+                final_transposed(positions[c], i) = chain_final(c, 0);
+            }
             column_offset += rows;
-            particles[i]->fill_adaptation_final(final_transposed, i);
           }
           h5_write_mat_transposed(iter_grp, "adaptation_trace", trace_transposed);
           h5_write_mat_transposed(iter_grp, "adaptation_final", final_transposed);
-          std::vector<std::string> trace_names, final_names;
-          first_adapting->adaptation_names(trace_names, final_names);
           auto root = hf.getGroup("/");
           h5_set_str_attr(root, "adaptation_trace_names", trace_names);
           h5_set_str_attr(root, "adaptation_final_names", final_names);
@@ -1863,6 +1911,23 @@ double SMCOutput::smcadaptive_from_summary(const double *values,
   arma::colvec previous(const_cast<double*>(previous_weights), N, false, true);
   arma::colvec unnormalised = previous + weights;
   return log_sum_exp(unnormalised);
+}
+
+// (C2840, AL-1) called by a move that has dropped this output's particle,
+// just before the output is destroyed. The latest generation's particle
+// objects are given to a particle filter (which keeps them or leaves them
+// here to be freed); their pointers to the generation before are cleared when
+// they are filled again. A flat or compacted latest generation has no
+// objects. (Other SMCs keep nothing.)
+void SMCOutput::give_objects_for_reuse()
+{
+  if ((this->estimator == NULL) || this->all_particles.empty())
+    return;
+  Particles &latest = this->all_particles.back();
+  if (latest.is_flat() || latest.particles.empty())
+    return;
+  if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(this->estimator))
+    filter->keep_dropped_generation(latest.particles);
 }
 
 bool SMCOutput::repoint_estimator(LikelihoodEstimator* estimator_in)

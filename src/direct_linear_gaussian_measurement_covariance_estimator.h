@@ -62,6 +62,8 @@ public:
                            const arma::mat &Yhat,
                            double inverse_incremental_temperature) const;
   
+  arma::mat get_measurement_matrix() const;
+
   arma::mat get_sqrt_adjustment(const arma::mat &Sigma,
                                 const arma::mat &HSigmaHt,
                                 double inverse_incremental_temperature) const;

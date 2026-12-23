@@ -11,14 +11,15 @@ KF(
   kf_iterations_to_store = 2,
   steady_state = 0,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
   verify_cpp_function_types = FALSE,
   keep_temporary_recipe_code = FALSE,
-  algorithm = NULL
+  algorithm = NULL,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 }
 \arguments{
@@ -34,9 +35,7 @@ KF(
 
 \item{write_to_file_at_each_iteration}{(optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
-
-\item{algorithm_parameter_list}{(optional) A list containing named parameters for the algorithm.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{external_packages}{(optional) A vector of names of other R packages the functions rely on.}
 
@@ -49,6 +48,10 @@ KF(
 \item{keep_temporary_recipe_code}{(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 Estimate of the marginal likelihood.

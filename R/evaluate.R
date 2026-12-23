@@ -5,9 +5,7 @@
 #' @param results_path (optional) The path in which the results folder will be created (current working directory is the default).
 #' @param parameters A list containing the parameters at which to evaluate the model.
 #' @param index (optional) The index of the factors to evaluate, where the indexing starts at 1 (default is to evaluate all factors).
-#' @param model_parameter_list (optional) A list containing parameters for the model.
-#' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
-#' @param fixed_parameter_list (optional) A list containing parameters to condition on.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param external_packages (optional) A vector of names of other R packages the functions rely on.
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
@@ -16,6 +14,9 @@
 #' @param seed (optional) The seed for the random number generator.
 #' @param grain_size (optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to use (needed when the recipe has several). Of its settings, evaluation takes those it has, such as seed, and ignores those of the algorithm itself, such as particles.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param fixed_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return Estimate of the marginal likelihood.
 #' @export
 evaluate_log = function(recipe,
@@ -23,9 +24,7 @@ evaluate_log = function(recipe,
                          results_path = getwd(),
                     parameters,
                     index = matrix(0,0,0),
-                         model_parameter_list = list(),
-                         algorithm_parameter_list = list(),
-                    fixed_parameter_list = list(),
+                         constants = list(),
                          external_packages = c(),
                          julia_bin_dir="",
                          julia_required_libraries=c(),
@@ -33,14 +32,18 @@ evaluate_log = function(recipe,
                          keep_temporary_recipe_code=FALSE,
                          seed = NULL,
                          grain_size = 100000,
-                         algorithm = NULL)
+                         algorithm = NULL,
+                         model_parameter_list,
+                         algorithm_parameter_list,
+                         fixed_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
 
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
-                     model_parameter_list = model_parameter_list,
+                     constants = constants,
                      external_packages = external_packages,
                      julia_bin_dir = julia_bin_dir,
                      julia_required_libraries = julia_required_libraries,
@@ -51,9 +54,9 @@ evaluate_log = function(recipe,
 
   # a recipe in the ilike language: the algorithm to run, and the constants
   # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  prepared = prepare_recipe(recipe, algorithm, constants)
   recipe = prepared$recipe
-  model_parameter_list = prepared$model_parameter_list
+  constants = prepared$constants
   # (C1661) the section's settings that evaluation has (seed, grain_size, ...)
   # are taken; the rest (particles, iterations, ...) are its algorithm's, not
   # evaluation's, and are left to it
@@ -72,41 +75,27 @@ evaluate_log = function(recipe,
 
   set.seed(r_seed(seed))
 
-  if (length(fixed_parameter_list)==0)
-  {
-    return(do_evaluate_log(recipe,
-                            model_parameter_list,
-                            algorithm_parameter_list,
-                            parameters,
-                            index,
-                            results_directory,
-                            seed))
-  }
-  else
-  {
-    return(do_evaluate_log_with_fixed_params(recipe,
-                                 model_parameter_list,
-                                 algorithm_parameter_list,
-                                 fixed_parameter_list,
-                                 parameters,
-                                 index,
-                                 results_directory,
-                                 seed))
-  }
+  return(do_evaluate_log(recipe,
+                          constants,
+                          proposal_constants(recipe, constants),
+                          parameters,
+                          index,
+                          results_directory,
+                          seed))
 }
 
 # The gradient of the log target with respect to one variable at a point (the
 # sum of the factors' gradients; index chooses factors, numbered from 1), for
 # checking gradients against finite differences (dev/plan.md I4e), and the
 # estimated gradients of unnormalised distributions (seed). Internal.
-evaluate_gradient_log = function(recipe, parameters, variable, index = integer(0), model_parameter_list = list(),
+evaluate_gradient_log = function(recipe, parameters, variable, index = integer(0), constants = list(),
                                  algorithm = NULL, seed = 1)
 {
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
+  prepared = prepare_recipe(recipe, algorithm, constants)
   # (seed: for factors whose gradient is estimated by simulation, C287)
-  do_evaluate_gradient_log(prepared$recipe, prepared$model_parameter_list, parameters, variable, as.integer(index), seed)
+  do_evaluate_gradient_log(prepared$recipe, prepared$constants, parameters, variable, as.integer(index), seed)
 }
 
 # The gradient of a log density f(parameters, data) with respect to one
@@ -150,24 +139,26 @@ finite_difference_gradient = function(f, variable, parameters, data = NULL)
 #' @param parameters A named list: the point at which to check.
 #' @param variables (optional) The variables whose gradients are checked (default: all those in \code{parameters}).
 #' @param index (optional) The factors to check, numbered from 1 (default: all factors).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param algorithm (optional) For a recipe with several algorithm sections: the name of one.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A data frame with one row per element: \code{variable}, \code{element}, \code{gradient} (the recipe's),
 #' \code{finite_difference}, and \code{error}, the absolute difference divided by \code{max(1, |finite_difference|)}.
 #' Errors around 1e-6 or smaller are what finite differences can resolve.
 #' @export
 check_gradient = function(recipe, parameters, variables = names(parameters), index = integer(0),
-                          model_parameter_list = list(), algorithm = NULL)
+                          constants = list(), algorithm = NULL, model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   evaluation_index = if (length(index) > 0) as.integer(index) else matrix(0, 0, 0)
   log_target = function(p) evaluate_log(recipe, parameters = p, index = evaluation_index, seed = 1,
-                                        model_parameter_list = model_parameter_list, algorithm = algorithm)
+                                        constants = constants, algorithm = algorithm)
   rows = list()
   for (variable in variables)
   {
-    gradient = as.vector(evaluate_gradient_log(recipe, parameters, variable, index, model_parameter_list, algorithm))
+    gradient = as.vector(evaluate_gradient_log(recipe, parameters, variable, index, constants, algorithm))
     finite_difference = as.vector(finite_difference_gradient(function(p, data) log_target(p), variable, parameters))
     rows[[length(rows) + 1]] = data.frame(variable = variable, element = seq_along(finite_difference),
                                           gradient = gradient, finite_difference = finite_difference,
@@ -180,13 +171,13 @@ check_gradient = function(recipe, parameters, variables = names(parameters), ind
 # variables stacked (each column-major, in the order given) at a point (the sum
 # of the factors' second derivatives; index chooses factors, numbered from 1).
 # Internal; used by check_hessian.
-evaluate_hessian_log = function(recipe, parameters, variables, index = integer(0), model_parameter_list = list(),
+evaluate_hessian_log = function(recipe, parameters, variables, index = integer(0), constants = list(),
                                 algorithm = NULL, seed = 1)
 {
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
-  do_evaluate_hessian_log(prepared$recipe, prepared$model_parameter_list, parameters, as.character(variables), as.integer(index), seed)
+    recipe = compile(filenames = recipe, constants = constants)
+  prepared = prepare_recipe(recipe, algorithm, constants)
+  do_evaluate_hessian_log(prepared$recipe, prepared$constants, parameters, as.character(variables), as.integer(index), seed)
 }
 
 #' Check second derivatives against differences of the gradient.
@@ -200,20 +191,22 @@ evaluate_hessian_log = function(recipe, parameters, variables, index = integer(0
 #' @param parameters A named list: the point at which to check.
 #' @param variables (optional) The variables whose second derivatives are checked, stacked in this order (default: all those in \code{parameters}).
 #' @param index (optional) The factors to check, numbered from 1 (default: all factors).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param algorithm (optional) For a recipe with several algorithm sections: the name of one.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A data frame with one row per pair of elements of the stacked variables: \code{row}, \code{column}
 #' (positions in the stack), \code{hessian} (the recipe's), \code{finite_difference}, and \code{error}, the absolute
 #' difference divided by \code{max(1, |finite_difference|)}.
 #' @export
 check_hessian = function(recipe, parameters, variables = names(parameters), index = integer(0),
-                         model_parameter_list = list(), algorithm = NULL)
+                         constants = list(), algorithm = NULL, model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
-  hessian = evaluate_hessian_log(recipe, parameters, variables, index, model_parameter_list, algorithm)
+    recipe = compile(filenames = recipe, constants = constants)
+  hessian = evaluate_hessian_log(recipe, parameters, variables, index, constants, algorithm)
   # the stacked gradient at a point
-  gradient = function(p) unlist(lapply(variables, function(v) as.vector(evaluate_gradient_log(recipe, p, v, index, model_parameter_list, algorithm))))
+  gradient = function(p) unlist(lapply(variables, function(v) as.vector(evaluate_gradient_log(recipe, p, v, index, constants, algorithm))))
   difference = matrix(0, nrow(hessian), ncol(hessian))
   column = 0
   for (variable in variables)
@@ -243,12 +236,12 @@ check_hessian = function(recipe, parameters, variables = names(parameters), inde
 # from x in parameters if given, otherwise from the base measure). One row
 # per draw. Internal: for tests and for the doubly intractable methods to come.
 simulate_unnormalised = function(recipe, variable, parameters = list(), draws = 1, method = "exact", sweeps = 100,
-                                 seed = 1, model_parameter_list = list())
+                                 seed = 1, constants = list())
 {
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   algorithms = names(recipe$algorithms)
-  prepared = prepare_recipe(recipe, if (length(algorithms) > 0) algorithms[1] else NULL, model_parameter_list)
+  prepared = prepare_recipe(recipe, if (length(algorithms) > 0) algorithms[1] else NULL, constants)
   do_simulate_unnormalised(prepared$recipe, variable, parameters, as.integer(draws), method, as.integer(sweeps), seed)
 }
 
@@ -260,10 +253,10 @@ simulate_unnormalised = function(recipe, variable, parameters = list(), draws = 
 # points (fresh = TRUE) or the cache's; with the path's score and hops.
 # Internal.
 path_estimate_check = function(recipe, variable, parameters, points, root, V, neighbours = 10, reps = 1, fresh = TRUE,
-                               seed = 1, model_parameter_list = list())
+                               seed = 1, constants = list())
 {
   algorithms = names(recipe$algorithms)
-  prepared = prepare_recipe(recipe, if (length(algorithms) > 0) algorithms[1] else NULL, model_parameter_list)
+  prepared = prepare_recipe(recipe, if (length(algorithms) > 0) algorithms[1] else NULL, constants)
   do_path_estimate_check(prepared$recipe, variable, parameters, as.matrix(points), as.numeric(root), as.matrix(V),
                          as.integer(neighbours), as.integer(reps), fresh, seed)
 }

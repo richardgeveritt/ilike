@@ -13,6 +13,7 @@
 #include <algorithm> // std::equal
 #include <cctype>    // std::tolower
 #include <chrono>
+#include <deque>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -106,6 +107,7 @@
 #include "smc_output.h"
 #include "square_root_ensemble_shifter.h"
 #include "ensemble_kalman_mfds.h"
+#include "augmented_measurement_transform_component.h"
 #include "stable_smc_termination.h"
 #include "stochastic_ensemble_shifter.h"
 #include "stochastic_scan_mcmc.h"
@@ -219,7 +221,10 @@ RecipeValue get_one_line_linear_gaussian(const RecipeValue &current_factor, cons
 LinearGaussianSpec get_linear_gaussian_data_model(const RecipeValue &current_factor, const RecipeValue &model_parameters);
 LinearGaussianSpec get_linear_gaussian_transition_model(const RecipeValue &current_factor, const RecipeValue &model_parameters, bool variable_required);
 TargetSpecification target_specification( const RecipeValue &model, const std::vector<std::string> &sequencer_types, const std::vector<std::string> &sequencer_variables, const std::vector<int> &factors_affected_by_smc_sequence);
-std::vector<LikelihoodEstimator *> get_likelihood_estimators( RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in, const RecipeValue &model, const RecipeValue &model_parameters, const Parameters &algorithm_parameters, const KernelDeclaration &importance_proposal, const std::vector<std::string> &sequencer_types, const std::vector<std::string> &sequencer_variables, const std::vector<std::vector<double>> &sequencer_schedules, IndependentProposalKernel *proposal_in, VectorIndex *&without_cancelled_index, VectorIndex *&without_priors_index, VectorIndex *&full_index, CancellationPlan &plan, const std::vector<int> &factors_affected_by_smc_sequence, std::vector<Data> &data_created_in_get_likelihood_estimators, std::vector<Data> &data_created_in_get_measurement_covariance_estimators, const DataTemperingOptions &data_tempering = DataTemperingOptions());
+// (C2960) the data made while the factors are built (summaries of the data)
+// are kept in deques: the estimators keep the addresses of these elements, and
+// a deque's elements stay where they are when more are added (a vector's move)
+std::vector<LikelihoodEstimator *> get_likelihood_estimators( RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in, const RecipeValue &model, const RecipeValue &model_parameters, const Parameters &algorithm_parameters, const KernelDeclaration &importance_proposal, const std::vector<std::string> &sequencer_types, const std::vector<std::string> &sequencer_variables, const std::vector<std::vector<double>> &sequencer_schedules, IndependentProposalKernel *proposal_in, VectorIndex *&without_cancelled_index, VectorIndex *&without_priors_index, VectorIndex *&full_index, CancellationPlan &plan, const std::vector<int> &factors_affected_by_smc_sequence, std::deque<Data> &data_created_in_get_likelihood_estimators, std::deque<Data> &data_created_in_get_measurement_covariance_estimators, const DataTemperingOptions &data_tempering = DataTemperingOptions());
 std::vector<KalmanUpdater *> get_kalman_updaters(const RecipeValue &model, const RecipeValue &model_parameters);
 KalmanPredictor *get_kalman_predictor(const RecipeValue &model, const RecipeValue &model_parameters);
 ProposalKernel *get_transition_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
@@ -238,7 +243,7 @@ void make_stacked_kalman(const RecipeValue &model, const RecipeValue &model_para
 void get_gaussian_prior_moments(const RecipeValue &model, const RecipeValue &model_parameters,
                                 Parameters &means, Parameters &covariances,
                                 std::vector<std::string> &log_variables);
-std::vector<MeasurementCovarianceEstimator *> get_measurement_covariance_estimators( RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in, const RecipeValue &model, const RecipeValue &model_parameters, const std::vector<size_t> &factor_indices, std::shared_ptr<Transform> transform, std::vector<Data> &data_created_in_get_measurement_covariance_estimators);
+std::vector<MeasurementCovarianceEstimator *> get_measurement_covariance_estimators( RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in, const RecipeValue &model, const RecipeValue &model_parameters, const std::vector<size_t> &factor_indices, std::shared_ptr<Transform> transform, std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
 IndependentProposalKernel * get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data *data);
 IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
 IndependentProposalKernel * get_prior_as_simulate_only_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
@@ -249,8 +254,8 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                              size_t number_of_particles, const RecipeValue &smc_sequencer_method,
                              const RecipeValue &adaptive_target_method, const RecipeValue &smc_termination_method,
                              size_t smc_iterations_to_store, const std::string &results_name_in, size_t *seed,
-                             std::vector<Data> &data_created_in_get_likelihood_estimators,
-                             std::vector<Data> &data_created_in_get_measurement_covariance_estimators,
+                             std::deque<Data> &data_created_in_get_likelihood_estimators,
+                             std::deque<Data> &data_created_in_get_measurement_covariance_estimators,
                              const std::string &weighting = "marginal",
                              const RecipeValue &mcmc_termination_method = RecipeValue(),
                              const RecipeValue &mcmc_weights_method = RecipeValue());
@@ -283,7 +288,8 @@ namespace ilike { class BernoulliCoin; }
 typedef std::map<size_t, std::shared_ptr<const ilike::BernoulliCoin>> BuildingCoins;
 void set_building_coins(BuildingCoins *coins);
 BuildingCoins *get_building_coins();
-MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, Data *data, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, Index *full_index);
+MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, Data *data, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, Index *full_index,
+                const std::vector<LikelihoodEstimator*> &factors); // (C2990) the factors built, in the moves' numbering
 void apply_resampling_scheme(SMC *smc, const RecipeValue &model, const std::string &who);
 // (P7 stage 3) smoothing = pareto in the algorithm's section; can_resample
 // false (importance sampling) refuses smoothing tied to resampling
@@ -291,6 +297,8 @@ void apply_pareto_smoothing(SMC *smc, const RecipeValue &model, bool can_resampl
 SMCCriterion *get_resampling_method(const RecipeValue &model, const RecipeValue &model_parameters, size_t number_of_particles);
 SMCCriterion *get_adaptive_target_method(const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &adaptive_target_method, size_t number_of_particles);
 SMCTermination *get_smc_termination_method(const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &smc_termination_method);
+// whether the algorithm sets a shifter
+bool has_enk_shifter_method(const RecipeValue &model);
 EnsembleShifter *get_enk_shifter_method(const RecipeValue &model, const RecipeValue &model_parameters);
 // An importance sampler or SMC inside a factor (integrate u with is(…) /
 // smc(…), dev/plan.md 3.21 (b), (c2)): the outer SMC sequences that change the factor (none if it
@@ -303,12 +311,12 @@ struct NestedSequence {
 };
 RecipeValue get_smc_sequencer_info(const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &smc_sequencer_method,
                                    BuiltinRole role = BuiltinRole::SMCSequence);
-ImportanceSampler *get_importance_sampler( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_importance_points, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::vector<Data> &data_created_in_get_likelihood_estimators, std::vector<Data> &data_created_in_get_measurement_covariance_estimators, const NestedSequence *nested = NULL);
-SMCMCMCMove *get_smc_mcmc_move( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_particles, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, const RecipeValue &smc_sequencer_method, const RecipeValue &adaptive_target_method, const RecipeValue &smc_termination_method, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::vector<Data> &data_created_in_get_likelihood_estimators, std::vector<Data> &data_created_in_get_measurement_covariance_estimators, const NestedSequence *nested = NULL);
-EnsembleKalmanInversion *get_enki( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_ensemble_members, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, const RecipeValue &enk_sequencer_method, const RecipeValue &adaptive_target_method, const RecipeValue &enk_termination_method, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::vector<Data> &data_created_in_get_likelihood_estimators, std::vector<Data> &data_created_in_get_measurement_covariance_estimators);
+ImportanceSampler *get_importance_sampler( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_importance_points, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::deque<Data> &data_created_in_get_likelihood_estimators, std::deque<Data> &data_created_in_get_measurement_covariance_estimators, const NestedSequence *nested = NULL);
+SMCMCMCMove *get_smc_mcmc_move( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_particles, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, const RecipeValue &smc_sequencer_method, const RecipeValue &adaptive_target_method, const RecipeValue &smc_termination_method, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::deque<Data> &data_created_in_get_likelihood_estimators, std::deque<Data> &data_created_in_get_measurement_covariance_estimators, const NestedSequence *nested = NULL);
+EnsembleKalmanInversion *get_enki( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_ensemble_members, const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method, const RecipeValue &enk_sequencer_method, const RecipeValue &adaptive_target_method, const RecipeValue &enk_termination_method, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::deque<Data> &data_created_in_get_likelihood_estimators, std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
 KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t kf_iterations_to_store, bool write_to_file_at_each_iteration, const std::string &results_name_in);
-EnsembleKalmanFilter *get_ensemble_kalman_filter( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_ensemble_members, EnsembleShifter *shifter, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::vector<Data> &data_created_in_get_measurement_covariance_estimators);
-ParticleFilter *get_particle_filter( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_particles, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::vector<Data> &data_created_in_get_likelihood_estimators, std::vector<Data> &data_created_in_get_measurement_covariance_estimators);
+EnsembleKalmanFilter *get_ensemble_kalman_filter( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_ensemble_members, EnsembleShifter *shifter, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
+ParticleFilter *get_particle_filter( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_particles, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::deque<Data> &data_created_in_get_likelihood_estimators, std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
 void ilike_record_main_thread(DllInfo* dll);
 // (dev/plan.md 3.22 U4) the general engine of an unnormalised distribution written as a block
 // (C316) the functions of a jump move: kind "rj" (the user's) or "birth_death" (built in)

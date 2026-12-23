@@ -13,9 +13,7 @@ MCMC(
   number_of_chains = 1,
   initial_values = list(),
   parallel = FALSE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -27,7 +25,11 @@ MCMC(
   thin = 1,
   burn_in = 0,
   progress = getOption("ilike.progress", interactive()),
-  algorithm = NULL
+  algorithm = NULL,
+  check_chains = FALSE,
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 }
 \arguments{
@@ -39,7 +41,7 @@ MCMC(
 
 \item{write_factor_output}{(optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.}
 
-\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).}
+\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = \link{theta, beta}).}
 
 \item{number_of_chains}{(optional) The number of chains.}
 
@@ -47,11 +49,7 @@ MCMC(
 
 \item{parallel}{(optional) If TRUE, chunks of grain_size chains run in parallel threads (the number set by RcppParallel::setThreadOptions); with the default grain_size of 1, each chain is a chunk, so several chains run in parallel. The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions, exact factors or factors estimated by filters, an inner SMC sampler (integrate u with smc(...)) or simulation-based likelihoods (sbi), and a fixed number of iterations; otherwise the chains are run sequentially, with a warning.}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
-
-\item{algorithm_parameter_list}{(optional) A list containing named parameters for the algorithm.}
-
-\item{fixed_parameter_list}{(optional) A list containing parameters to condition on.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{external_packages}{(optional) A vector of names of other R packages the functions rely on.}
 
@@ -65,8 +63,6 @@ MCMC(
 
 \item{seed}{(optional) The seed for the random number generator.}
 
-\item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
-
 \item{grain_size}{(optional) The number of chains run together (default 1: each chain its own chunk; before version 0.0.3.0 the default was 64, which ran up to 64 chains in one chunk and so on one thread). Each chunk of chains has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there is more than one chain (and will not depend on whether the run is parallel, or on the number of threads).}
 
 \item{check_factor_index}{(optional) If TRUE, after every accepted MCMC move that has a factor index, re-evaluate the exact factors that were left out of the move (neither in its factor index nor its cut factor index) and stop if any changed value, i.e. did not cancel in the acceptance ratio. Slower; for checking a model file. Default FALSE.}
@@ -75,10 +71,20 @@ MCMC(
 
 \item{burn_in}{(optional) The number of iterations at the start of each chain that are run but not stored (default 0). The iterations stored are burn_in + thin, burn_in + 2 thin, ...; load_mcmc_output numbers them 1, 2, ... and records burn_in and thin as attributes.}
 
+\item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
+
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+
+\item{check_chains}{(optional) If TRUE, compare the chains when the run ends, and warn if they disagree: the results are read back, and the R-hat of every parameter (rank-normalised and split, Vehtari et al. 2021) computed from the second half of each chain's stored iterations; it is near 1 when they agree, and the warning is given above 1.05. With one chain, its two parts are compared. Needs results_name. Default FALSE. Also settable in an algorithm section (check_chains = true).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{fixed_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
-Nothing: output can be found in the output_directory.
+Nothing: output can be found in the output_directory. With check_chains = TRUE, invisibly, the R-hat of every parameter (a named vector).
 }
 \description{
 MCMC

@@ -59,6 +59,26 @@ test_that("vector distributions: dmnorm with a precision matrix as data, dmulti,
                  dmultinom(c(1, 3, 2), 6, c(0.2, 0.5, 0.3), log = TRUE) + lgamma(4) - lgamma(2) + log(0.5), tolerance = 1e-10)
 })
 
+test_that("ifelse, comparisons and logical operators", {
+  model = "model {
+    for (i in 1:N) { y[i] ~ dnorm(m[i], 1)
+                     m[i] <- ifelse(w[i] && !(a > b), a * i, ifelse(i <= k || i == 5, b, -a)) + (a < -1) }
+    c <- ifelse(a > 0, log(a), b * (b != 0))
+    z ~ dnorm(c, 1)
+    a ~ dnorm(0, 1)
+    b ~ dnorm(0, 1)
+  }"
+  d = list(N = 5, y = c(0.5, 1, -1, 2, 0), w = c(0, 1, 0, 0, 1), k = 3, z = 0.4)
+  for (ab in list(c(0.5, 1.2), c(1.2, 0.5), c(-1.5, 0.5)))
+  {
+    a = ab[1]; b = ab[2]
+    m = sapply(1:5, function(i) if ((d$w[i] != 0) && !(a > b)) a*i else if ((i <= 3) || (i == 5)) b else -a) + (a < -1)
+    expect_equal(bugs_value(model, d, list(a = a, b = b)),
+                 dnorm(a, log = TRUE) + dnorm(b, log = TRUE) + sum(dnorm(d$y, m, 1, log = TRUE)) + dnorm(d$z, if (a > 0) log(a) else b, 1, log = TRUE),
+                 tolerance = 1e-10)
+  }
+})
+
 test_that("what cannot be translated is refused with a message", {
   refuse = function(model, data, message) expect_error(ilike::convert_bugs_model(model, data), message, fixed = TRUE)
   refuse("model { for (i in 1:2) { y[i] ~ dnorm(mu, 1) }; mu ~ dnorm(0, 1) }", list(y = c(1, NA)), "has missing values")

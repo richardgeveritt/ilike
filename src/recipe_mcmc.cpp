@@ -1,3 +1,5 @@
+#include "factor_needs.h"
+#include "laplace_approximation.h"
 #include "bernoulli_factory.h"
 #include "given_prior_proposal_kernel.h"
 #include "pcn_langevin_proposal_kernel.h"
@@ -53,6 +55,116 @@ static std::vector<size_t> mixture_groups(const RecipeValue &node) {
   return groups;
 }
 
+// (MP, dev/algorithms/kalman.md) the proposal of fit_proposal(): a t (df
+// degrees of freedom; 0: a Gaussian) with the mean and covariance of draws
+// from another run, or with a given mode and covariance (Laplace's), on the
+// scale of the model's automatic transform, mixed with the model's prior
+// (weight prior_weight), which bounds the weights of the points and covers
+// what the other run missed. The draws are read as rows, their columns the
+// variables' elements in order.
+static IndependentProposalKernel *make_fitted_proposal(const RecipeValue &node, const RecipeValue &model, const RecipeValue &model_parameters)
+{
+  const std::vector<std::string> variables = node["variables"].as_strings();
+  const double df = node["df"].as_double(), prior_weight = node["prior_weight"].as_double();
+  std::unique_ptr<Transform> transform;
+  if ((node["scale"].as_string() == "auto") && model.contains("laplace") && model["laplace"].contains("transform"))
+    transform.reset(transform_from_recipe(model["laplace"]["transform"]));
+
+  // the variables' shapes, from a draw of the prior; (C2600) with a flat prior,
+  // which has none, the numbers of values in the run the proposal is fitted to
+  // (vectors: a matrix read as x[i, j] stops there)
+  Parameters first, second, shapes;
+  arma::uword d = 0;
+  const bool sized = node.contains("sizes");
+  if (sized)
+  {
+    const std::vector<double> sizes = node["sizes"].as_doubles();
+    for (size_t k = 0; k < variables.size(); ++k)
+    {
+      shapes[variables[k]] = arma::mat(arma::uword(sizes[k]), 1, arma::fill::zeros);
+      d = d + arma::uword(sizes[k]);
+    }
+  }
+  else
+  {
+    std::unique_ptr<IndependentProposalKernel> prior(get_prior_as_simulate_only_proposal(model, model_parameters));
+    RandomNumberGenerator rng;
+    rng.seed(1);
+    first = prior->independent_simulate(rng).deep_copy();
+    second = prior->independent_simulate(rng);
+  }
+  for (const std::string &variable : sized ? std::vector<std::string>() : variables)
+  {
+    if (first.find_vector(variable) == NULL)
+      stop("proposal: the fitted proposal has the parameter " + variable + ", which the model's prior does not draw.");
+    shapes[variable] = first[variable];
+    d = d + first[variable].n_elem;
+    // (an intrinsic prior's draws are zeros)
+    if ((prior_weight > 0.0) && arma::approx_equal(first[variable], second[variable], "absdiff", 0.0))
+      stop("proposal: the prior of " + variable + " cannot be simulated (it is improper), so it cannot be a part of the proposal: "
+           "use fit_proposal(..., prior_weight = 0).");
+  }
+
+  arma::colvec mean;
+  arma::mat covariance;
+  if (node.contains("mean"))
+  {
+    mean = arma::vectorise(node["mean"].as_matrix());
+    covariance = node["covariance"].as_matrix();
+  }
+  else
+  {
+    const arma::mat draws = node["draws"].as_matrix();
+    if (draws.n_cols != d)
+      stop("proposal: the fitted proposal has " + std::to_string(draws.n_cols) + " parameter values, but the model's " +
+           std::to_string(d) + ": was it fitted to a run of this model?");
+    arma::colvec weights(draws.n_rows, arma::fill::value(1.0/double(draws.n_rows)));
+    if (node.contains("weights"))
+      weights = arma::vectorise(node["weights"].as_matrix());
+    arma::mat z(draws.n_rows, d);
+    Parameters point = shapes.deep_copy();
+    for (arma::uword i = 0; i < draws.n_rows; ++i)
+    {
+      arma::uword offset = 0;
+      for (const std::string &variable : variables)
+      {
+        const arma::uword rows = shapes[variable].n_rows, cols = shapes[variable].n_cols;
+        point[variable] = arma::reshape(draws.row(i).subvec(offset, offset + rows*cols - 1).t(), rows, cols);
+        offset = offset + rows*cols;
+      }
+      const arma::colvec moved = (transform == NULL) ? point.get_colvec(variables) : transform->transform(point).get_colvec(variables);
+      if (moved.n_elem != d)
+        stop("proposal: a parameter's automatic scale has fewer values than the parameter (a simplex or a correlation matrix), "
+             "for which a fitted proposal is not available.");
+      z.row(i) = moved.t();
+    }
+    if (!z.is_finite())
+      stop("proposal: a draw is on or outside the boundary of its parameter's support, so it has no value on the unbounded scale.");
+    mean = (weights.t()*z).t();
+    const arma::mat deviations = z.each_row() - mean.t();
+    covariance = deviations.t()*arma::diagmat(weights)*deviations/(1.0 - arma::accu(arma::square(weights)));
+  }
+  arma::mat factor;
+  if ((mean.n_elem != d) || (covariance.n_rows != d) || (covariance.n_cols != d))
+    stop("proposal: the fitted proposal's mean has " + std::to_string(mean.n_elem) + " values, but the model's parameters " +
+         std::to_string(d) + ": was it fitted to a run of this model?");
+  if (!covariance.is_finite() || !arma::chol(factor, arma::symmatu(covariance)))
+    stop("proposal: the covariance of the draws is singular (more draws than parameters are needed, and every parameter must vary).");
+
+  std::unique_ptr<LaplaceProposalKernel> fitted(new LaplaceProposalKernel(variables, shapes, mean, arma::symmatu(covariance), transform.get()));
+  if (df > 0.0)
+    fitted->set_degrees_of_freedom(df);
+  if (prior_weight == 0.0)
+    return fitted.release();
+  std::string label = "component";
+  while (first.find_vector(label) != NULL)
+    label = label + "_";
+  std::vector<IndependentProposalKernel *> components = {NULL, get_prior_as_proposal(model, model_parameters)};
+  components[0] = fitted.release();
+  return new MixtureProposalKernel(components, {1.0 - prior_weight, prior_weight}, ResamplingScheme::stratified,
+                                   MixtureProposalKernel::Heuristic::balance, 1.0, label);
+}
+
 IndependentProposalKernel *
 get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data *data) {
   IndependentProposalKernel *proposal = NULL;
@@ -64,7 +176,9 @@ get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data
     for (size_t i = 0; i < is_proposals.size(); ++i) {
       if ((is_proposals[i]).is_list()) {
         RecipeValue current_proposal = is_proposals[i];
-        if (current_proposal.contains("is_mixture")) {
+        if (current_proposal.contains("is_fitted")) {
+          proposal = make_fitted_proposal(current_proposal["is_fitted"], model, model_parameters);
+        } else if (current_proposal.contains("is_mixture")) {
           // (dev/algorithms/smc.md MIS-1) proposal = mixture([...], ...)
           const RecipeValue &node = current_proposal["is_mixture"];
           std::vector<IndependentProposalKernel *> components;
@@ -976,35 +1090,17 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
 // current parameters and evaluates its factors anew when the path changes
 // (ConditionalSMCMCMC::move), so unadjusted moves on theta in particle Gibbs
 // are allowed beside it.
-// (C387) whether a factor of the recipe is an estimate (its value a Monte
-// Carlo estimate whose random numbers are part of the state): an inner
-// algorithm other than a Kalman filter or the complete-data density, a
-// simulation-based likelihood, an estimated normalising constant
-static bool recipe_factor_is_estimate(const RecipeValue &factor) {
-  if (!factor.is_list())
-    return false;
-  if (factor.contains("sbi_likelihood") || factor.contains("unnormalised_normaliser"))
-    return true;
-  if (factor.contains("algorithmic_likelihood") && factor["algorithmic_likelihood"].is_list() &&
-      factor["algorithmic_likelihood"].contains("type")) {
-    const std::string type = find_builtin(factor["algorithmic_likelihood"]["type"], BuiltinRole::AlgorithmicLikelihood).name;
-    return !iequals(type, "kf") && !iequals(type, "ssm") && !iequals(type, "forward");
-  }
-  return false;
-}
-
 // (C387, the owner's Q3) a jump with streams = shared never refreshes the
 // estimates' random numbers: some other move must (one whose factors hold
 // the estimate, which draws it afresh when its variables change), or the
 // chain would keep them forever
-static void check_shared_streams(const std::vector<MoveFactors> &moves, const RecipeValue &model) {
-  if (!model.contains("factor"))
-    return;
+static void check_shared_streams(const std::vector<MoveFactors> &moves, const std::vector<LikelihoodEstimator*> &factors) {
   for (auto u = moves.begin(); u != moves.end(); ++u) {
     if (!u->shared_streams)
       continue;
     for (size_t f : u->used) {
-      if ((f >= model["factor"].size()) || !recipe_factor_is_estimate(model["factor"][f]))
+      // (C2990) asked of the factor built
+      if ((f >= factors.size()) || (factors[f] == NULL) || (describe(*factors[f]).value != FactorProperties::Value::estimate))
         continue;
       bool refreshed = false;
       for (auto m = moves.begin(); (m != moves.end()) && !refreshed; ++m)
@@ -1064,6 +1160,7 @@ Transform *transform_from_recipe(const RecipeValue &list) {
               : (kind == "simplex") ? ElementwiseTransformComponent::Kind::simplex
               : (kind == "cov") ? ElementwiseTransformComponent::Kind::cov
               : (kind == "corr") ? ElementwiseTransformComponent::Kind::corr
+              : (kind == "ordered") ? ElementwiseTransformComponent::Kind::ordered
               : ElementwiseTransformComponent::Kind::logit;
     spec.lower = item["lower"].as_double();
     spec.upper = item["upper"].as_double();
@@ -1530,16 +1627,17 @@ static AnnealedLatentStep* read_annealed_step(const RecipeValue &info, const std
 static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_parameters, Data *data,
                              const RecipeValue &mcmc_termination_method,
                              const RecipeValue &mcmc_weights_method, Index *full_index,
-                             std::vector<size_t> &chain_start);
+                             const std::vector<LikelihoodEstimator*> &factors, std::vector<size_t> &chain_start);
 
 // (DA1) the moves, and the surrogates of their screens evaluated at each
 // chain's start
 MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, Data *data,
                 const RecipeValue &mcmc_termination_method,
-                const RecipeValue &mcmc_weights_method, Index *full_index) {
+                const RecipeValue &mcmc_weights_method, Index *full_index,
+                const std::vector<LikelihoodEstimator*> &factors) {
   std::vector<size_t> chain_start;
   MCMC *mcmc = make_mcmc_moves(model, model_parameters, data, mcmc_termination_method, mcmc_weights_method,
-                               full_index, chain_start);
+                               full_index, factors, chain_start);
   if ((mcmc != NULL) && !chain_start.empty())
   {
     mcmc->set_surrogate_index(chain_start);
@@ -1552,7 +1650,7 @@ MCMC *make_mcmc(const RecipeValue &model, const RecipeValue &model_parameters, D
 static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_parameters, Data *data,
                              const RecipeValue &mcmc_termination_method,
                              const RecipeValue &mcmc_weights_method, Index *full_index,
-                             std::vector<size_t> &chain_start) {
+                             const std::vector<LikelihoodEstimator*> &factors, std::vector<size_t> &chain_start) {
   // (M1) kernel = … is marginal SMC's kernel, not a move
   if (model.contains("smc_kernel"))
     stop("kernel = … is the kernel of marginal SMC (SMC_marginal); MCMC and SMC with MCMC moves take moves (move = …).");
@@ -2379,9 +2477,20 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
     }
 
     check_unadjusted_compatibility(move_factors);
-    check_shared_streams(move_factors, model);
+    check_shared_streams(move_factors, factors);
     set_move_bernoulli_factories(moves, move_factors, model, data); // (BA-2)
     chain_start = set_move_stages(moves, move_factors, model); // (DA1)
+    // (C2990) what the moves need of their factors, compared with what these
+    // are: here, after the stages have set each proposal's gradient factors
+    if (moves.size() == move_factors.size()) {
+      std::vector<std::vector<size_t>> own;
+      for (const MoveFactors &move : move_factors) {
+        own.push_back(move.used);
+        if (move.used.empty() && move.cut.empty() && (full_index != NULL)) // (no factors named: all)
+          own.back().assign(full_index->begin(), full_index->end());
+      }
+      check_factors(moves, own, factors);
+    }
 
     if (symmetric) {
       if (mcmc_weights_method.contains("func"))
@@ -2541,6 +2650,16 @@ SMCTermination *get_smc_termination_method(const RecipeValue &model,
   if (!smc_termination_method.contains("method"))
     stop("No valid method found for SMC termination (method needed).");
   return make_builtin_smc_termination(smc_termination_method, model_parameters);
+}
+
+bool has_enk_shifter_method(const RecipeValue &model) {
+  if (!model.contains("method"))
+    return false;
+  const RecipeValue &method_info = model["method"];
+  for (size_t i = 0; i < method_info.size(); ++i)
+    if (method_info[i].contains("enk_shifter") && method_info[i]["enk_shifter"].contains("type"))
+      return true;
+  return false;
 }
 
 EnsembleShifter *get_enk_shifter_method(const RecipeValue &model,

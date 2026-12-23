@@ -109,6 +109,7 @@ void GaussianMCMCAdaptor::make_copy(const GaussianMCMCAdaptor &another)
   this->writes_mean = another.writes_mean;
   this->averaging = another.averaging;
   this->log_scale_floor = another.log_scale_floor;
+  this->random_walk_step = another.random_walk_step;
   // the pointers are into the original kernel: looked up again in the copy's
   // kernel before the next update
   this->bound_to = NULL;
@@ -254,7 +255,10 @@ void GaussianMCMCAdaptor::adapt(const AdaptationStep &step)
       check_proposal_size(s->variable, previous.n_elem, s->covariance.n_rows, "covariance");
       // (C500) not hop's, whose scale is lambda^2, not a random walk's
       const HopProposalKernel* hop = dynamic_cast<const HopProposalKernel*>(this->proposal);
-      if ( ((this->method==GaussianAdaptationMethod::AM) || (this->method==GaussianAdaptationMethod::RB_AM)) && !this->writes_mean && (hop == NULL) )
+      // (C2420) nor hmc's, nuts's or hug's, whose scale is the step squared:
+      // the step given is kept
+      const bool keeps_step = (dynamic_cast<const HMCProposalKernel*>(this->proposal) != NULL) && !this->random_walk_step;
+      if ( ((this->method==GaussianAdaptationMethod::AM) || (this->method==GaussianAdaptationMethod::RB_AM)) && !this->writes_mean && (hop == NULL) && !keeps_step )
       {
         s->info->get_double_scale() = 2.38*2.38/double(previous.n_elem);
       }

@@ -120,21 +120,32 @@ arma::colvec exact_gradient_on_scale(const Particle &particle, const Index* inde
   return arma::vectorise(g);
 }
 
-void refuse_estimated_factors(const Particle &particle, const Index* index, const std::string &kernel)
+void gradient_kernel_needs(std::vector<FactorNeed> &needs, const Index* index, const std::string &who, bool zeroth_order, bool exact_values)
 {
-  if ((index == NULL) || (particle.factor_variables == NULL))
+  if (zeroth_order && !exact_values)
     return;
-  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(particle.factor_variables->get_factors());
-  if (factors == NULL)
-    return;
-  for (auto i = index->begin(); i != index->end(); ++i)
+  FactorNeed need;
+  need.who = who;
+  if (index != NULL)
   {
-    const LikelihoodEstimator* estimator = factors->get_likelihood_estimator(*i);
-    if ((estimator != NULL) && estimator->value_is_estimated())
-      Rcpp::stop(kernel + ": a zeroth-order gradient under an accept step needs exact factors (with fixed directions it is then a fixed "
-                 "gradient-like field, so the move is exact), but a factor of the move is an estimate (a particle filter, ABC, ...): "
-                 "use it in unadjusted moves or optimisers.");
+    need.given_factors = true;
+    need.factors = std::vector<size_t>(index->begin(), index->end());
   }
+  if (zeroth_order)
+  {
+    need.kind = FactorNeed::Kind::no_random_value;
+    need.because = "a zeroth-order gradient under an accept step needs exact factors (with fixed directions it is then a fixed "
+                   "gradient-like field, so the move is exact)";
+    need.advice = "Use it in unadjusted moves or optimisers.";
+  }
+  else
+  {
+    need.kind = FactorNeed::Kind::gradient;
+    need.because = "the move uses the gradient of its factors";
+    need.advice = "Use a move without gradients, such as metropolis(norm_rw(...)), or, if the move's variable is not read by "
+                  "that factor, name the factors it needs (factors = [...]).";
+  }
+  needs.push_back(need);
 }
 
 namespace

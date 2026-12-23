@@ -10,8 +10,8 @@ test_that("IS with a correlated multivariate normal prior gives the right poster
   on.exit(unlink("is_mvnorm_correlated", recursive = TRUE), add = TRUE)
   m = c(0.5, -0.5); S = matrix(c(1, 0.8, 0.8, 1), 2)
   recipe = ilike::compile(system.file("extdata", "test_mvnorm_correlated_prior.ilike", package = "ilike"),
-                          model_parameter_list = list(m, S))
-  ilike::IS(recipe, model_parameter_list = list(m, S), results_name = "is_mvnorm_correlated",
+                          constants = list(m, S))
+  ilike::IS(recipe, constants = list(m, S), results_name = "is_mvnorm_correlated",
             number_of_importance_points = 20000, seed = 1)
   o = ilike::load_smc_output("is_mvnorm_correlated")
   x = cbind(o$Value[o$Dimension == 1], o$Value[o$Dimension == 2])
@@ -27,7 +27,7 @@ test_that("independent MH with a correlated multivariate normal proposal targets
   on.exit(unlink("imh_mvnorm_correlated", recursive = TRUE), add = TRUE)
   o = run_mcmc_fixture("test_gaussian_posterior_vector.ilike", "test_imh_proposal_mvnorm_2d.ilike",
                        "imh_mvnorm_correlated", list(theta = c(1, 1)),
-                       model_parameter_list = list(c(1, 1), matrix(c(1, 0.5, 0.5, 1), 2)))
+                       constants = list(c(1, 1), matrix(c(1, 0.5, 0.5, 1), 2)))
   x = cbind(o$Value[o$Dimension == 1], o$Value[o$Dimension == 2])
   expect_equal(colMeans(x), c(1, 1), tolerance = 0.1)
   expect_equal(apply(x, 2, var), c(0.5, 0.5), tolerance = 0.1)

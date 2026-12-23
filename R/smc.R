@@ -13,29 +13,32 @@
 #' @param recipe A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.
 #' @param weighting (optional) "invariant", "backward" or "marginal"; overrides the section's weighting = ….
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
-#' @param model_parameter_list (optional) A list containing parameters for the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param ... The other arguments of \code{\link{SMC_with_MCMC}} or \code{\link{SMC_marginal}} (number_of_particles, results_name, seed, …).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return Estimate of the log marginal likelihood (the evidence), as the function run returns it.
 #' @export
 SMC = function(recipe,
                weighting = NULL,
                algorithm = NULL,
-               model_parameter_list = list(),
-               ...)
+               constants = list(),
+               ...,
+               model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
   {
     dots = list(...)
     compile_arguments = dots[intersect(names(dots), c("external_packages", "julia_bin_dir", "julia_required_libraries",
                                                      "verify_cpp_function_types", "keep_temporary_recipe_code"))]
-    recipe = do.call(compile, c(list(filenames = recipe, model_parameter_list = model_parameter_list), compile_arguments))
+    recipe = do.call(compile, c(list(filenames = recipe, constants = constants), compile_arguments))
   }
   else if (!is.list(recipe))
     stop('"recipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
 
   if (is.null(weighting))
   {
-    prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+    prepared = prepare_recipe(recipe, algorithm, constants)
     weighting = prepared$settings$weighting
     if (is.null(weighting))
       weighting = if (!is.null(prepared$recipe$smc_kernel)) "marginal" else "invariant"
@@ -43,17 +46,17 @@ SMC = function(recipe,
   # (divide-and-conquer SMC) a tree's nodes are SMC with MCMC moves
   if (!identical(weighting, "invariant"))
   {
-    prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+    prepared = prepare_recipe(recipe, algorithm, constants)
     if (!is.null(dc_tree_of(prepared$recipe)))
       stop(paste("SMC: with tree = ..., the weighting is each node's: node(..., weighting = ", weighting,
                  ", kernel = k), k a move of the section of the form metropolis_hastings(...) (the others are SMC with MCMC moves).",
                  sep = ""), call. = FALSE)
   }
   if (identical(weighting, "invariant"))
-    return(SMC_with_MCMC(recipe, algorithm = algorithm, model_parameter_list = model_parameter_list,
+    return(SMC_with_MCMC(recipe, algorithm = algorithm, constants = constants,
                          weighting = weighting, ...))
   if (identical(weighting, "marginal") || identical(weighting, "backward"))
-    return(SMC_marginal(recipe, algorithm = algorithm, model_parameter_list = model_parameter_list,
+    return(SMC_marginal(recipe, algorithm = algorithm, constants = constants,
                         weighting = weighting, ...))
   stop("SMC: weighting is \"invariant\", \"backward\" or \"marginal\".", call. = FALSE)
 }

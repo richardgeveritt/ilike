@@ -53,7 +53,7 @@ test_that("EnKF: members in chunks, in parallel, give the sequential results", {
   expect_identical(run(grain_size = 7, parallel = TRUE), run(grain_size = 7))
   # with the outer parameters given
   expect_identical(ilike::EnKF(r, number_of_ensemble_members = 40, seed = 2, grain_size = 8, parallel = TRUE,
-                               fixed_parameter_list = list(), write_to_file_at_each_iteration = FALSE),
+                               write_to_file_at_each_iteration = FALSE),
                    ilike::EnKF(r, number_of_ensemble_members = 40, seed = 2, grain_size = 8,
                                write_to_file_at_each_iteration = FALSE))
 })

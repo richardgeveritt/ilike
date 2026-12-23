@@ -99,20 +99,20 @@ test_that("KF and the stochastic and square-root EnKF handle a 2-D measurement w
   pl = list(c(0, 0), diag(2))
   model = system.file("extdata", "test_enkf_bivariate.ilike", package = "ilike")
   truth = kf_bivariate_log_likelihood()
-  expect_equal(ilike::KF(compile_old(model, model_parameter_list = pl), model_parameter_list = pl),
+  expect_equal(ilike::KF(compile_old(model, constants = pl), constants = pl),
                truth, tolerance = 1e-6)
-  enkf = compile_old(model, model_parameter_list = pl)
+  enkf = compile_old(model, constants = pl)
   sqrt_enkf = compile_old(c(model, system.file("extdata", "test_enkf_sqrt.ilike", package = "ilike")),
-                             model_parameter_list = pl)
-  expect_lt(abs(ilike::EnKF(enkf, model_parameter_list = pl, number_of_ensemble_members = 20000, seed = 1) - truth), 0.15)
-  expect_lt(abs(ilike::EnKF(sqrt_enkf, model_parameter_list = pl, number_of_ensemble_members = 20000, seed = 1) - truth), 0.15)
+                             constants = pl)
+  expect_lt(abs(ilike::EnKF(enkf, constants = pl, number_of_ensemble_members = 20000, seed = 1) - truth), 0.15)
+  expect_lt(abs(ilike::EnKF(sqrt_enkf, constants = pl, number_of_ensemble_members = 20000, seed = 1) - truth), 0.15)
   # the ensemble adjustment update (before C183 it used the full SVD with V
   # in place of V^T, and a J x J inverse, too slow at this ensemble size)
   adjustment = tempfile(fileext = ".ilike")
   writeLines("/***enk_shifter,ilike::adjustment()***/", adjustment)
   on.exit(unlink(adjustment), add = TRUE)
-  adjustment_enkf = compile_old(c(model, adjustment), model_parameter_list = pl)
-  expect_lt(abs(ilike::EnKF(adjustment_enkf, model_parameter_list = pl, number_of_ensemble_members = 20000, seed = 1) - truth), 0.15)
+  adjustment_enkf = compile_old(c(model, adjustment), constants = pl)
+  expect_lt(abs(ilike::EnKF(adjustment_enkf, constants = pl, number_of_ensemble_members = 20000, seed = 1) - truth), 0.15)
 })
 
 # (C260) a measurement written as a model statement in a state-space model:
@@ -555,9 +555,13 @@ test_that("the EnKF's unbiased Gaussian estimate is unbiased when the forecast i
   recipe = compile_old(f)
   truth = ilike::KF(recipe)
   expect_equal(truth, dnorm(1.5, 0, sqrt(2), log = TRUE), tolerance = 1e-8)
-  # (four standard errors are about 0.05 here; the estimator given the
-  # covariance of h(x) plus R, as before, averaged 1.12 of the truth)
-  r = exp(sapply(1:2000, function(s) ilike::EnKF(recipe, number_of_ensemble_members = 6, seed = s,
-                                                  estimator = "unbiased_gaussian")) - truth)
-  expect_lt(abs(mean(r) - 1), 4*sd(r)/sqrt(length(r)))
+  # (four standard errors are about 0.05 and 0.03 here. (C2510) Before, the
+  # constant was wrong, by 1.13 with 6 members and 1.05 with 12, and the noise
+  # the same for every seed, which happened to hide it with 6 members.)
+  for (members in c(6, 12))
+  {
+    r = exp(sapply(1:2000, function(s) ilike::EnKF(recipe, number_of_ensemble_members = members, seed = s,
+                                                    estimator = "unbiased_gaussian")) - truth)
+    expect_lt(abs(mean(r) - 1), 4*sd(r)/sqrt(length(r)))
+  }
 })

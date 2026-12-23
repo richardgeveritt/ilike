@@ -54,13 +54,13 @@ test_that("proposals written by the user and simulation-based factors match the 
 test_that("built-in priors, literal data, named constants and adaptive moves work in the language", {
   skip_on_cran()
   recipe = ilike::compile(lang("lang_builtins.ilike"))
-  values = lang_mcmc_values(recipe, "lang_builtins", model_parameter_list = list(step = 2))
+  values = lang_mcmc_values(recipe, "lang_builtins", constants = list(step = 2))
   # prior N(1, 1), one observation x = 1 ~ N(theta, 1): the posterior is N(1, 0.5)
   expect_equal(mean(values), 1, tolerance = 0.1)
   expect_equal(var(values), 0.5, tolerance = 0.1)
   # step has no default
   expect_error(lang_mcmc_values(recipe, "lang_builtins_x"), "step is not the name of a run-time constant")
-  expect_error(lang_mcmc_values(recipe, "lang_builtins_y", model_parameter_list = list(2)), "given by name")
+  expect_error(lang_mcmc_values(recipe, "lang_builtins_y", constants = list(2)), "given by name")
 })
 
 test_that("mistakes in recipes in the language are reported with their place", {
@@ -159,7 +159,7 @@ test_that("declared sizes, ranges and constant types are checked when running", 
                "initial_values \\(chain 1\\): b is declared vector\\[2\\], but has 3 values")
   expect_error(ilike::MCMC(recipe, results_name = "", initial_values = list(list(b = c(1, 20)))),
                "initial_values \\(chain 1\\): b is declared on \\[-10, 10\\], but has a value outside it")
-  run = function(constants) ilike::MCMC(recipe, results_name = "", initial_values = list(list(b = c(1, 2))), model_parameter_list = constants)
+  run = function(constants) ilike::MCMC(recipe, results_name = "", initial_values = list(list(b = c(1, 2))), constants = constants)
   expect_error(run(list(c = c(1, 2))), "The constant c is declared real, but its value is 2 numbers")
   expect_error(run(list(n = 1.5)), "The constant n is declared int, but its value is 1.5")
   expect_error(run(list(nm = 3)), "The constant nm is declared string, but its value is 3")

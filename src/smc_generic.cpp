@@ -701,6 +701,7 @@ void SMCGeneric::simulate_step(SMCOutput* current_state, const Parameters* condi
     // weights (1/P after resampling) and itself as ancestor
     if (this->rejuvenation != NULL)
     {
+      current_state->begin_moved_copies();
       Particles* rejuvenated = current_state->add_particles(current_particles);
       this->rejuvenating = true;
       // in chunks when a grain size is given (not inside a factor) and the
@@ -889,6 +890,8 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
 
     this->simulate_step(current_state, conditioned_on_parameters);
     log_previous_estimate = this->correct_to_previous_target(current_state);
+    if (this->rejuvenation != NULL)
+      current_state->end_moved_copies(); // (C2870)
     // (C2280) a run of its own has nothing to give; as a factor, the outer
     // algorithm goes on, with an estimate of 0 if the run ends so
     if ((log_previous_estimate == -arma::datum::inf) && (conditioned_on_parameters == NULL))
@@ -941,11 +944,6 @@ void SMCGeneric::weight_for_adapting_sequence(const Index* index,
 
 // --- not written: runs conditioned on parameters, and subsampling ----------
 
-static void generic_not_written(const std::string &who, const std::string &what)
-{
-  Rcpp::stop(who + ": " + what + " is not written yet.");
-}
-
 // (TW-S4) a run given the caller's parameters (an SMC inside a factor:
 // integrate u with smc(…, weighting = backward | marginal)): the same steps,
 // the first generation drawn given them, and the sequence started afresh at
@@ -996,64 +994,6 @@ void SMCGeneric::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current
     this->sequencer.reset();
   this->run_steps(current_state, &conditioned_on_parameters);
 }
-
-void SMCGeneric::subsample_simulate_smc(SMCOutput* current_state)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-void SMCGeneric::subsample_evaluate_smc(SMCOutput* current_state)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-void SMCGeneric::subsample_evaluate_smcfixed_part_smc(SMCOutput* current_state)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-void SMCGeneric::subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-void SMCGeneric::subsample_simulate_smc(SMCOutput* current_state,
-                                         const Parameters &conditioned_on_parameters)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-void SMCGeneric::subsample_evaluate_smc(SMCOutput* current_state,
-                                         const Parameters &conditioned_on_parameters)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-void SMCGeneric::subsample_evaluate_smcfixed_part_smc(SMCOutput* current_state,
-                                                       const Parameters &conditioned_on_parameters)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-void SMCGeneric::subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state,
-                                                                         const Parameters &conditioned_on_parameters)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
-MoveOutput* SMCGeneric::subsample_move(RandomNumberGenerator &rng,
-                                        const Particle &particle) const
-{
-  generic_not_written(this->who(), "subsampling");
-  return NULL;
-}
-
-void SMCGeneric::subsample_weight_for_adapting_sequence(const Index* index,
-                                                         Particles &current_particles)
-{
-  generic_not_written(this->who(), "subsampling");
-}
-
 
 void SMCGeneric::set_rejuvenation(MCMC* mcmc_in)
 {

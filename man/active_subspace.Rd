@@ -13,9 +13,10 @@ active_subspace(
   draws = 1000,
   k = 0.9,
   index = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   algorithm = NULL,
-  seed = NULL
+  seed = NULL,
+  model_parameter_list
 )
 }
 \arguments{
@@ -35,11 +36,13 @@ active_subspace(
 
 \item{index}{(optional) The factors whose gradients are used, numbered from 1 (default: all factors except the priors).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{algorithm}{(optional) For a recipe with several algorithm sections: the name of one.}
 
 \item{seed}{(optional) The seed for the prior draws (and for gradients estimated by simulation).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list with \code{values} (the eigenvalues of \eqn{\hat{C}}, decreasing), \code{vectors} (the eigenvectors, one per column, each with its largest element positive), \code{k}, \code{A} (the first \code{k} eigenvectors: the active directions), \code{B} (the others: the inactive directions), \code{C} (\eqn{\hat{C}}), \code{points} and \code{gradients} (one row per point).

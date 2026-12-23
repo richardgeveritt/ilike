@@ -69,13 +69,8 @@ namespace ilike
     void find_next_target_quantile(SMCOutput *current_state,
                                    const Index *index);
 
-    void subsample_find_desired_criterion(SMCOutput *current_state);
 
-    void subsample_find_next_target_bisection(SMCOutput *current_state,
-                                              const Index *index);
 
-    void subsample_find_next_target_quantile(SMCOutput *current_state,
-                                             const Index *index);
 
     bool check_termination();
     // (NS-H) with the score given (a record's), not the schedule's change

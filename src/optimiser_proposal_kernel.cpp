@@ -155,27 +155,24 @@ double OptimiserProposalKernel::objective_at(const Particle &particle, const Par
   return std::isnan(value) ? -arma::datum::inf : value;
 }
 
-void OptimiserProposalKernel::refuse_estimates(const Particle &particle) const
+void OptimiserProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
 {
-  if (particle.factor_variables == NULL)
-    return;
-  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(particle.factor_variables->get_factors());
-  if (factors == NULL)
-    return;
-  auto check = [&](size_t i) {
-    const LikelihoodEstimator* estimator = factors->get_likelihood_estimator(i);
-    if ((estimator != NULL) && estimator->value_is_estimated())
-      Rcpp::stop(std::string(this->name()) + (this->line_search ? " with line_search = true" : "") +
-                 ": a line search needs the objective's exact value, and factor " + std::to_string(i + 1) +
-                 " is an estimate (a particle filter, ABC, a synthetic likelihood, …); use sgd, adam or newton without line_search, "
-                 "whose decaying gain averages the noise out.");
-  };
-  if (this->index == NULL)
-    for (size_t i = 0; i < factors->number_of_likelihood_estimators(); ++i)
-      check(i);
-  else
-    for (auto i = this->index->begin(); i != this->index->end(); ++i)
-      check(*i);
+  if (this->searching())
+  {
+    FactorNeed need;
+    need.kind = FactorNeed::Kind::no_random_value;
+    need.who = this->kernel_name() + "(" + stacked_display_name(this->variable) + (this->line_search ? ", line_search = true)" : ")");
+    need.because = "a line search needs the objective's exact value";
+    need.advice = "Use sgd, adam or newton without line_search, whose decaying gain averages the noise out.";
+    if (this->index != NULL)
+    {
+      need.given_factors = true;
+      need.factors = std::vector<size_t>(this->index->begin(), this->index->end());
+    }
+    needs.push_back(need);
+  }
+  if (this->direction_function == NULL)
+    LangevinProposalKernel::factor_needs(needs);
 }
 
 arma::mat OptimiserProposalKernel::exact_curvature(const Particle &particle, const Parameters &current) const
@@ -237,8 +234,6 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
   if (fresh)
     state = arma::zeros(size);
   const double k = state(0);
-  if (searching)
-    this->refuse_estimates(particle); // (E) before the gradient, which an estimated factor may not have
 
   // the gradient, and for newton this iteration's estimate of -grad^2 l
   CommonRandomNumbers common(particle, this->spsa.active() ? this->spsa.common : this->hessian_perturbation.common);

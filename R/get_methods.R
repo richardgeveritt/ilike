@@ -144,7 +144,7 @@ get_smc_sequences = function(model,model_parameters,method_name="smc_sequence")
         f_info = method_parse(kv[[2]],model_parameters)
         if (length(f_info[[2]])>0)
           stop(paste(method_name,' ilike::',block[["type"]],': ',kv[[2]],' uses ',paste(f_info[[2]],collapse=", "),
-                     ', which is not a run-time constant (in model_parameter_list).',sep=""))
+                     ', which is not a run-time constant (in constants).',sep=""))
         value = f_info[[1]]()
       }
       arguments[[length(arguments)+1]] = value

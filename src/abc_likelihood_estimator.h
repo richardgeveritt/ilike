@@ -22,6 +22,7 @@ class ABCLikelihoodEstimator : public LikelihoodEstimator
 {
   
 public:
+  bool gives_gradient() const { return false; } // (C2990)
   
   ABCLikelihoodEstimator();
   

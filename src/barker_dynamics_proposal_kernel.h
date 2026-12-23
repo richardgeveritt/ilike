@@ -25,6 +25,7 @@ namespace ilike
   {
 
   public:
+    virtual std::string kernel_name() const { return "barker"; } // (C2990) in messages
     BarkerDynamicsProposalKernel();
     virtual ~BarkerDynamicsProposalKernel();
 
@@ -59,6 +60,7 @@ namespace ilike
 
     std::vector<const ProposalKernel *> get_proposals() const;
 
+    void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
     void set_index(Index *index_in);
     void set_index_if_null(Index *index_in);
 

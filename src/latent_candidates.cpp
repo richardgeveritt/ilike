@@ -247,22 +247,6 @@ void LatentCandidates::install_whole(Particle &particle, const arma::mat &value)
   remake_stores(particle);
 }
 
-void LatentCandidates::refuse_estimates(const Particle &particle) const
-{
-  if (particle.factor_variables == NULL)
-    return;
-  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(particle.factor_variables->get_factors());
-  if (factors == NULL)
-    return;
-  for (size_t f : this->latent_factors)
-  {
-    const LikelihoodEstimator* estimator = factors->get_likelihood_estimator(f);
-    if ((estimator != NULL) && estimator->value_is_estimated())
-      Rcpp::stop(this->who + ": factor " + std::to_string(f + 1) + ", which reads " + this->variable +
-                 ", is an estimate (e.g. a particle filter or a synthetic likelihood); the candidates' weights need its exact value.");
-  }
-}
-
 std::vector<size_t> LatentCandidates::estimated_factors(const Particle &particle) const
 {
   std::vector<size_t> estimated;

@@ -14,8 +14,8 @@ smc_adaptor_run <- function(proposal_lines, seed, ...)
                "/***adaptive_target,ilike::cess(0.9)***/"), algorithm)
   pl = list(m, S, 100*diag(2), 1, c(3, -3))
   recipe = suppressMessages(compile_old(c(system.file("extdata", "test_mvnorm_correlated_prior.ilike", package = "ilike"),
-                                             algorithm), model_parameter_list = pl))
-  suppressMessages(ilike::SMC_with_MCMC(recipe, model_parameter_list = pl, number_of_particles = 1000,
+                                             algorithm), constants = pl))
+  suppressMessages(ilike::SMC_with_MCMC(recipe, constants = pl, number_of_particles = 1000,
                                         seed = seed, ...))
 }
 

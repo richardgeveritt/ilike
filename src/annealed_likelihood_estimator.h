@@ -60,6 +60,8 @@ public:
   bool supports_restore_from_summary() const;
   bool supports_flat_generations() const;
   // (U9 R5) the inner estimate's (an annealed factor's sign is the inner estimate's)
+  const LikelihoodEstimator* get_estimator() const { return this->estimator.get(); }
+  bool gives_gradient() const { return (this->estimator == NULL) || this->estimator->gives_gradient(); } // (C2990)
   bool may_be_negative() const { return (this->estimator != NULL) && this->estimator->may_be_negative(); }
   // (M1) the inner estimator adapted from the generation (sav(at = adaptive))
   void smc_adapt(const Particles &generation) { if (this->estimator != NULL) this->estimator->smc_adapt(generation); }
@@ -69,6 +71,29 @@ public:
   bool adapts_from_population() const { return (this->estimator != NULL) && this->estimator->adapts_from_population(); }
   bool refreshes_after_adapt() const { return (this->estimator != NULL) && this->estimator->refreshes_after_adapt(); }
   int terms_read_one_element(const std::string &variable) const { return (this->estimator != NULL) ? this->estimator->terms_read_one_element(variable) : -1; }
+  // (C2900, dev/engine.md CD0) Every other question a factor can be asked
+  // (LikelihoodEstimator's virtual functions) is answered here too, so that no
+  // "no" is there by omission: tests/testthat/test-factor-questions.R.
+  // A latent variable the factor owns. Where the factor's value is the
+  // variable's own density (ssm(…, path = x)), a power of it is no density
+  // that a filter's draw has a weight for: refused. The others (a filter's or
+  // a kept run's variable) are not drawn under a power, as before.
+  bool has_missing(const Parameters &parameters) const
+  { return (this->estimator != NULL) && this->estimator->missing_draw_has_density() && this->estimator->has_missing(parameters); }
+  double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted);
+  bool missing_draw_has_density() const { return (this->estimator != NULL) && this->estimator->missing_draw_has_density(); }
+  // not known under a power: no early stop, no coin (safe: the slower way)
+  double log_maximum(const Parameters &parameters) const { return arma::datum::inf; }
+  double coin_log_bound(const Parameters &parameters) const { return arma::datum::inf; }
+  // a factor that follows the caller's sequence is not under its power
+  bool advances_at_caller_target() const { return false; }
+  bool is_written_while_following() const { return false; }
+  bool has_exchange() const { return false; }
+  // the wrapper's output holds its inner output whole: made and evaluated at
+  // once, and kept by summaries or as an object (costs speed only)
+  bool defers_simulation() const { return false; }
+  bool restores_by_evaluating() const { return false; }
+  bool supports_reinitialise() const { return false; }
   bool supports_parallel_chunks() const;
   bool supports_parallel_copies() const;
   bool reweights_in_parallel() const { return (this->estimator!=NULL) && this->estimator->reweights_in_parallel(); } // (C2020)

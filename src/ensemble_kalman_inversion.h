@@ -135,6 +135,8 @@ public:
   EnsembleKalman* ensemble_kalman_duplicate() const;
   LikelihoodEstimator* duplicate() const;
   
+  double path_sampling_increment(Ensemble &ensemble, double step, double &last_mean, double &last_variance);
+  
   void set_abc_schedule(EnsembleKalmanOutput* current_state);
   
   // (C280) compact ensembles: without MCMC moves (always, from R), a member's

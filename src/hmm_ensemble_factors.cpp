@@ -386,65 +386,12 @@ double HMMEnsembleFactors::get_unbiased_inversion_incremental_likelihood(Ensembl
       double d = Cygivenx.n_rows;
       llhd = llhd + (d/2.0)*log(inverse_incremental_temperature) + (d/2.0)*(1.0-(1.0/inverse_incremental_temperature))*log(2.0*M_PI) + (1/2.0)*(1.0-(1.0/inverse_incremental_temperature))*arma::log_det_sympd(Cygivenx);
     }
-    llhd = llhd + ensemble->log_unbiased_gaussian_density(k,
+    llhd = llhd + ensemble->log_unbiased_gaussian_density({k},
                                                           *this->measurement_covariance_estimators[i]->get_measurement_pointer(),
                                                           inverse_incremental_temperature);
   }
   
   return llhd;
-}
-
-void HMMEnsembleFactors::get_path1_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                                    std::vector<double> &log_measurement_likelihood_means,
-                                                                    double temperature,
-                                                                    double multiplier) const
-{
-  log_measurement_likelihood_means.clear();
-  log_measurement_likelihood_means.reserve(this->measurement_covariance_estimators.size());
-  
-  for (size_t i=0;
-       i<this->measurement_covariance_estimators.size();
-       ++i)
-  {
-    
-    arma::mat Cygivenx = this->measurement_covariance_estimators[i]->get_Cygivenx();
-    
-    size_t n = ensemble->size();
-    arma::colvec log_likelihoods(n);
-    for (size_t j=0; j<n; ++j)
-    {
-      log_likelihoods[j] = dmvnorm(*this->measurement_covariance_estimators[i]->get_measurement_pointer(), ensemble->partially_packed_members_col[j], Cygivenx);
-    }
-    log_measurement_likelihood_means.push_back(arma::mean(log_likelihoods));
-  }
-}
-
-void HMMEnsembleFactors::get_path2_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                                    std::vector<double> &log_measurement_likelihood_means,
-                                                                    std::vector<double> &log_measurement_likelihood_variances) const
-{
-  log_measurement_likelihood_means.clear();
-  log_measurement_likelihood_means.reserve(this->measurement_covariance_estimators.size());
-  
-  log_measurement_likelihood_variances.clear();
-  log_measurement_likelihood_variances.reserve(this->measurement_covariance_estimators.size());
-  
-  for (size_t i=0;
-       i<this->measurement_covariance_estimators.size();
-       ++i)
-  {
-    
-    arma::mat Cygivenx = this->measurement_covariance_estimators[i]->get_Cygivenx();
-    
-    size_t n = ensemble->size();
-    arma::colvec log_likelihoods(n);
-    for (size_t j=0; j<n; ++j)
-    {
-      log_likelihoods[j] = dmvnorm(*this->measurement_covariance_estimators[i]->get_measurement_pointer(), ensemble->partially_packed_members_col[j], Cygivenx);
-    }
-    log_measurement_likelihood_means.push_back(arma::mean(log_likelihoods));
-    log_measurement_likelihood_variances.push_back(arma::var(log_likelihoods));
-  }
 }
 
 void HMMEnsembleFactors::calculate_kalman_gains(Ensemble* ensemble,

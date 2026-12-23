@@ -31,7 +31,8 @@ source_text <- function(e)
          empty = "",
          name = paste0(prefix, e$name),
          member = paste0(source_text(e$target), "$", e$name),
-         call = paste0(prefix, e[["function"]], "(", listed(e$arguments), ")"),
+         call = if (e[["function"]] %in% condition_operators) condition_source(e)
+                else paste0(prefix, e[["function"]], "(", listed(e$arguments), ")"),
          vector = paste0("[", listed(e$elements), "]"),
          index = paste0(source_text(e$target), "[", listed(e$indices), "]"),
          unary = paste0(e$operator, source_operand(e$operand)),
@@ -39,6 +40,18 @@ source_text <- function(e)
                   else paste(source_operand(e$left), e$operator, source_operand(e$right)),
          sum = paste0("sum(", e$index, " in ", source_text(e$range), ", ", source_text(e$body), ")"),
          "...")
+}
+
+# (C2530) the condition of ifelse(condition, a, b): its operators are calls
+# named by their symbols
+condition_operators <- c(">", ">=", "<", "<=", "==", "!=", "&&", "||", "!")
+
+condition_source <- function(e)
+{
+  f = e[["function"]]
+  inside = function(x) if ((f %in% c("&&", "||", "!")) && (x$expression == "call") && (x[["function"]] %in% condition_operators))
+    paste0("(", source_text(x), ")") else source_text(x)
+  if (f == "!") paste0("!", inside(e$arguments[[1]])) else paste(inside(e$arguments[[1]]), f, inside(e$arguments[[2]]))
 }
 
 # (brackets around every compound operand: always right, if not always needed)
@@ -268,6 +281,27 @@ call_tex <- function(e, w)
   parts = lapply(arguments, tex_part, w = w)
   text = vapply(parts, function(p) p$tex, character(1))
   part = function(tex, level = 5) list(tex = tex, level = level)
+  # (C2530) ifelse and its condition: a number is true unless 0
+  if (f %in% condition_operators)
+  {
+    truth = function(k)
+    {
+      x = arguments[[k]]
+      if ((x$expression == "call") && (x[["function"]] %in% condition_operators)) at_level(parts[[k]], 2) else paste(text[k], "\\neq 0")
+    }
+    if (f == "!")
+      return(part(paste0("\\text{not } ", truth(1)), 1))
+    if (f %in% c("&&", "||"))
+      return(part(paste(truth(1), if (f == "&&") "\\text{ and }" else "\\text{ or }", truth(2)), 1))
+    sign = c(">" = ">", ">=" = "\\ge", "<" = "<", "<=" = "\\le", "==" = "=", "!=" = "\\neq")[[f]]
+    return(part(paste(text[1], sign, text[2]), 2))
+  }
+  if (f == "ifelse")
+  {
+    x = arguments[[1]]
+    condition = if ((x$expression == "call") && (x[["function"]] %in% condition_operators)) text[1] else paste(text[1], "\\neq 0")
+    return(part(paste0("\\begin{cases} ", text[2], " & \\text{if } ", condition, " \\\\ ", text[3], " & \\text{otherwise} \\end{cases}")))
+  }
   named = c("exp", "log", "sin", "cos", "tanh", "min", "max")
   if ((f %in% named) && (n == (if (f %in% c("min", "max")) 2 else 1)))
     return(part(paste0("\\", f, bracketed(paste(text, collapse = ", ")))))
@@ -374,6 +408,8 @@ model_distributions = list(
   cauchy = list(c("location", "scale"), named_family("Cauchy"), "$\\mathrm{Cauchy}(m, s)$ has location $m$ and scale $s$."),
   halfnorm = list("scale", function(a, e, w) paste0("\\mathcal{N}^{+}", bracketed(paste0("0, ", square_tex(e[[1]], w)))),
                   "$\\mathcal{N}^{+}(0, v)$ is the distribution of $|x|$ for $x$ normal with mean 0 and variance $v$."),
+  flat = list(c("lower", "upper"), function(a, e, w) if (length(a) == 0) "\\mathrm{Flat}" else paste0("\\mathrm{Flat}", bracketed(paste(a, collapse = ", "))),
+              "$\\mathrm{Flat}$ is the improper prior with density proportional to 1, and $\\mathrm{Flat}(l, u)$ between the limits $l$ and $u$."),
   halfcauchy = list("scale", named_family("HalfCauchy"), "$\\mathrm{HalfCauchy}(s)$ is the distribution of $|x|$ for $x$ Cauchy with location 0 and scale $s$."),
   halft = list(c("df", "scale"), named_family("HalfT"),
                "$\\mathrm{HalfT}(\\nu, s)$ is the distribution of $s |T|$, with $T$ a standard $t$ variable with $\\nu$ degrees of freedom."),
@@ -442,10 +478,20 @@ distribution_tex <- function(call, w)
   f = call[["function"]]
   if (!identical(call$expression, "call") || !(call$namespace %in% c("", "ilike")))
     not_described("its right-hand side is not a distribution of the language")
+  if (f == "ordered") # (C2790) ordered(K), or ordered(D, K)
+  {
+    a = call$arguments
+    if (!(length(a) %in% 1:2) || any(nzchar(names(a))))
+      not_described("ordered takes a distribution and the number of elements, in order")
+    size = tex(a[[length(a)]], w)
+    w$notes = unique(c(w$notes, "$\\mathrm{Ordered}_{K}(D)$ is the distribution of $K$ independent draws from $D$ put in increasing order: on $x_{1} < \\cdots < x_{K}$ its density is $K! \\prod_{k} D(x_{k})$, or $\\prod_{k} D(x_{k})$ when $D$ is $\\mathrm{Flat}$."))
+    inner = if (length(a) == 2) distribution_tex(a[[1]], w) else distribution_tex(list(expression = "call", "function" = "flat", namespace = "", arguments = list()), w)
+    return(paste0("\\mathrm{Ordered}_{", size, "}", bracketed(inner)))
+  }
   entry = model_distributions[[f]]
   if (is.null(entry))
     not_described(paste("the distribution", f, "is not written out yet"))
-  e = matched_arguments(call, entry[[1]], optional = switch(f, tnorm = c("lower", "upper"), lkj = "d", whittle = "w", character(0)))
+  e = matched_arguments(call, entry[[1]], optional = switch(f, tnorm = c("lower", "upper"), lkj = "d", whittle = "w", flat = c("lower", "upper"), character(0)))
   if (f == "tnorm")
   {
     infinite = function(v) list(expression = "number", value = v)

@@ -49,8 +49,9 @@
 #'   with a rate; otherwise 1).
 #' @param min_ess (optional) The smallest effective sample size of the new weights for a reliable case (default 100).
 #' @param burn_in (optional) For a Markov chain, the number of stored iterations to drop from each chain (default 0).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the random numbers, for factors that are estimated (default 1).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{cases}, a data frame with a row per case (\code{case}, \code{khat}, \code{ess}, the effective
 #'   sample size of the new weights, \code{reliable}, and each parameter's weighted mean and standard deviation,
 #'   \code{mean_theta}, \code{sd_theta}, ...); \code{log_weights}, a matrix with a column per case of the new
@@ -64,16 +65,18 @@ reweight = function(sample,
                     current_rate = NULL,
                     min_ess = 100,
                     burn_in = 0,
-                    model_parameter_list = list(),
-                    seed = 1)
+                    constants = list(),
+                    seed = 1,
+                    model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   smoothing = match.arg(smoothing)
   who = "reweight"
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   drawn = reweight_points(sample, burn_in, who)
-  prepared = reweight_prepare(recipe, model_parameter_list)
-  value_at = function(r, index) vapply(drawn$points, function(p) do_evaluate_log(r, prepared$model_parameter_list, list(), p, index,
+  prepared = reweight_prepare(recipe, constants)
+  value_at = function(r, index) vapply(drawn$points, function(p) do_evaluate_log(r, prepared$constants, list(), p, index,
                                                                                  "", seed), numeric(1))
   if (is.function(change))
   {
@@ -187,8 +190,9 @@ reweight = function(sample,
 #' @param current_rate (optional) The factor's rate (default: as compiled, for a factor with a rate; otherwise 1).
 #' @param min_ess (optional) The smallest effective sample size of a reliable reweighting (default 100).
 #' @param burn_in (optional) For a Markov chain, the number of stored iterations to drop from each chain (default 0).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the folds and of estimated factors (default 1).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{pointwise}, a data frame with a row per observation (or fold): \code{row} (or \code{fold}),
 #'   \code{elpd}, \code{khat}, \code{ess} and \code{reliable}; \code{elpd}, their sum; \code{unreliable}, the rows (or
 #'   folds) whose reweighting is unreliable; and, with \code{folds}, \code{assignment} (each row's fold).
@@ -203,9 +207,11 @@ leave_out = function(sample,
                      current_rate = NULL,
                      min_ess = 100,
                      burn_in = 0,
-                     model_parameter_list = list(),
-                     seed = 1)
+                     constants = list(),
+                     seed = 1,
+                     model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   smoothing = match.arg(smoothing)
   if (is.null(folds) && !missing(split))
     stop("leave_out: split chooses how folds = K divides the data; give folds as well.", call. = FALSE)
@@ -215,15 +221,15 @@ leave_out = function(sample,
                "the whole data. Use tune_rate(..., folds = K, split = \"forward\"), which fits a posterior to each past.", sep = ""),
          call. = FALSE)
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   number = rate_factor_number(recipe, factor, "factor")
   drawn = reweight_points(sample, burn_in, "leave_out")
-  prepared = reweight_prepare(recipe, model_parameter_list)
+  prepared = reweight_prepare(recipe, constants)
   w0 = reweight_current_rate(recipe, number, current_rate)
   # each point's term of each observation in the posterior (S x n), carrying the factor's rate
   if (is.null(data))
   {
-    terms = lapply(drawn$points, function(p) do_evaluate_terms(prepared$recipe, prepared$model_parameter_list, p, number, seed))
+    terms = lapply(drawn$points, function(p) do_evaluate_terms(prepared$recipe, prepared$constants, p, number, seed))
     if (length(terms[[1]]) == 0)
       stop(paste("leave_out: the factor is not written as model statements, so give its observations, one per row ",
                  "(data = list(y = y)), to evaluate it at one observation at a time.", sep = ""), call. = FALSE)
@@ -321,10 +327,10 @@ reweight_is_mcmc_folder = function(folder)
 }
 
 # (GB20) the recipe prepared for evaluations (its algorithm sections' settings are not an evaluation's)
-reweight_prepare = function(recipe, model_parameter_list)
+reweight_prepare = function(recipe, constants)
 {
   recipe$algorithms = list()
-  prepare_recipe(recipe, NULL, model_parameter_list)
+  prepare_recipe(recipe, NULL, constants)
 }
 
 # (GB20) a factor's current rate: given, or a pro(...) factor's, or a likelihood's (rate y = w), or 1

@@ -5,9 +5,17 @@ The description is a dictionary:
   variables       the random variables in order of creation: name, distribution
                   (the class of PyMC's operation), label (PyMC's own name for
                   it), shape, parameters (nodes), and for an observed one its
-                  value (a constant)
+                  value (a constant); for an LKJCholeskyCov the parameter is eta,
+                  and scales is the distribution of the standard deviations
+                  (distribution, label and parameters); for a mixture the first
+                  parameter is the weights, and components lists for each
+                  distribution its name, label, number of values (vector: whether
+                  it is of vectors), and the parameters after the weights that are
+                  its own (from, to); ordered is given for a vector kept in
+                  increasing order by its transform (positive: true or false)
   deterministics  name -> node
-  order           the names of both, in order of creation
+  potentials      name -> node (terms added to the log density, summed over the node's elements)
+  order           the names of all three, in order of creation
   constants       the values that depend on no random variable, each with its
                   name (or None), shape, integer (true or false) and values
                   (flat, last index fastest; "inf", "-inf" and "nan" as texts,
@@ -21,13 +29,20 @@ A node has a kind and a shape, and by kind:
   function    function (of the elements), inputs (nodes, broadcast)
   axes        input, order: for each axis, the input's axis or None (a new one)
   index       input, entries: for each of the input's axes ["at", position],
-              ["slice", start, step] or ["array", constant]
+              ["slice", start, step], ["array", constant] or ["computed", node]
+              (a position that depends on random variables)
   product     inputs: two matrices
   sum         input, axes
+  softmax     input, axes
+  inverse     input: a matrix
+  solve       inputs: a matrix, and a vector or a matrix
+  diagonal    input: the vector on the diagonal of a matrix of zeros
+  on_diagonal input: the matrix whose diagonal this vector is
   stack       inputs: numbers put together as a vector
   join        inputs, axis
   broadcast   input
   reshape     input
+  unpacked    input: the lower triangle, row by row, of a matrix of zeros above it
   unknown     operation: one this exporter does not know (an error only if used)
 
 Positions count from 0, as in Python. An expression that depends on no random
@@ -40,18 +55,24 @@ import pytensor.tensor as pt
 from pytensor.compile.mode import Mode
 from pytensor.graph.replace import clone_replace
 from pytensor.graph.traversal import io_toposort
-from pytensor.tensor.basic import Alloc, Join, MakeVector, ScalarFromTensor, TensorFromScalar
+from pytensor.raise_op import CheckAndRaise
+from pytensor.tensor.basic import Alloc, AllocDiag, ExtractDiag, Join, MakeVector, ScalarFromTensor, TensorFromScalar
 from pytensor.tensor.elemwise import DimShuffle, Elemwise
 from pytensor.tensor.math import Dot, Sum
 from pytensor.tensor.random.op import RandomVariable
 from pytensor.tensor.random.type import RandomType
+from pytensor.tensor.special import Softmax
 from pytensor.tensor.shape import Reshape, Shape, Shape_i, SpecifyShape
-from pytensor.tensor.subtensor import AdvancedSubtensor, Subtensor
+from pytensor.tensor.subtensor import AdvancedIncSubtensor, AdvancedSubtensor, Subtensor
 
 from .translate import ConversionError
 
 # operations that return their input's values
 SAME = (TensorFromScalar, ScalarFromTensor, SpecifyShape)
+
+
+LKJ = "_LKJCholeskyCovRV"
+MIXTURE = "MixtureRV"
 
 
 def op_name(op):
@@ -73,6 +94,8 @@ class Exporter:
         self.model = model
         self.random = list(model.free_RVs) + list(model.observed_RVs)
         self.deterministics = list(model.deterministics)
+        self.potentials = list(model.potentials)
+        self.ordered = {}
         self.named = {v: v.name for v in self.random + self.deterministics}
         self.nodes, self.node_of = [], {}
         self.constants, self.constant_of = [], {}
@@ -81,6 +104,12 @@ class Exporter:
 
     def parameters(self, rv):
         op = rv.owner.op
+        if type(op).__name__ == LKJ:      # n, eta and the variable of the standard deviations
+            _, eta, scales = op.dist_params(rv.owner)
+            return [eta] + self.parameters(scales)
+        if type(op).__name__ == MIXTURE:      # the weights, and the parameters of each component
+            weights, *components = op.dist_params(rv.owner)
+            return [weights] + [p for c in components for p in self.parameters(c)]
         try:
             return list(op.dist_params(rv.owner))
         except Exception:
@@ -89,7 +118,7 @@ class Exporter:
     def evaluate(self):
         """Find what depends on a random variable, the values of the rest, and every shape."""
         roots = [p for rv in self.random for p in self.parameters(rv)]
-        roots += self.deterministics
+        roots += self.deterministics + self.potentials
         self.depends = {rv: True for rv in self.random}
         self.unnamed = {}      # what depends on a random variable that is not one of the model's -> its name
         self.value, self.shape = {}, {}
@@ -204,6 +233,12 @@ class Exporter:
             return list(v.owner.inputs)
         if isinstance(op, Join):
             return [i for i in v.owner.inputs if i.type.ndim > 0]
+        if isinstance(op, (Subtensor, AdvancedSubtensor)):
+            return [v.owner.inputs[0]] + [i for i in v.owner.inputs[1:] if self.depends[i]]
+        if isinstance(op, AdvancedIncSubtensor):
+            return [v.owner.inputs[1]]
+        if op_name(op) == "Solve":
+            return list(v.owner.inputs)
         return [v.owner.inputs[0]] if v.owner.inputs else []
 
     def describe(self, v, top):
@@ -237,6 +272,25 @@ class Exporter:
         if isinstance(op, Sum):
             axes = range(inputs[0].type.ndim) if op.axis is None else op.axis
             return self.add(shape, kind="sum", input=self.node_of[inputs[0]], axes=[int(a) for a in axes])
+        if isinstance(op, Softmax):
+            axes = range(inputs[0].type.ndim) if op.axis is None else op.axis
+            return self.add(shape, kind="softmax", input=self.node_of[inputs[0]], axes=[int(a) for a in axes])
+        if name == "MatrixInverse" and inputs[0].type.ndim == 2:
+            return self.add(shape, kind="inverse", input=self.node_of[inputs[0]])
+        if name == "Solve" and inputs[0].type.ndim == 2 and len(shape) == inputs[1].type.ndim <= 2:
+            core = getattr(op, "core_op", op)
+            # (otherwise only one triangle of the matrix is read)
+            if core.assume_a == "gen":
+                return self.add(shape, kind="solve", inputs=[self.node_of[i] for i in inputs])
+        if isinstance(op, AllocDiag) and op.offset == 0 and inputs[0].type.ndim == 1:
+            return self.add(shape, kind="diagonal", input=self.node_of[inputs[0]])
+        if isinstance(op, ExtractDiag) and op.offset == 0 and inputs[0].type.ndim == 2:
+            return self.add(shape, kind="on_diagonal", input=self.node_of[inputs[0]])
+        if isinstance(op, CheckAndRaise):
+            # a condition on a distribution's parameters, false where PyMC's density is zero
+            if all(not self.depends[i] and bool(np.all(self.value[i])) for i in inputs[1:]):
+                return self.add(shape, kind="broadcast", input=self.node_of[inputs[0]])
+            return self.add(shape, kind="unknown", operation="the log density of a distribution (pm.logp) whose parameters are random")
         if isinstance(op, MakeVector):
             return self.add(shape, kind="stack", inputs=[self.node_of[i] for i in inputs])
         if isinstance(op, Join):
@@ -250,15 +304,23 @@ class Exporter:
             entries = self.entries(op, inputs)
             if entries is not None:
                 return self.add(shape, kind="index", input=self.node_of[inputs[0]], entries=entries)
-            return self.add(shape, kind="unknown", operation="an index that depends on a random variable")
+            return self.add(shape, kind="unknown", operation="a slice or a condition, used as an index, that depends on a random variable")
+        if isinstance(op, AdvancedIncSubtensor) and self.unpacks(op, inputs, shape):
+            return self.add(shape, kind="unpacked", input=self.node_of[inputs[1]])
         if name == "MatrixTranspose":
             return self.add(shape, kind="axes", input=self.node_of[inputs[0]], order=[1, 0])
         return self.add(shape, kind="unknown", operation=name)
 
+    def unpacks(self, op, inputs, shape):
+        """Whether an assignment to elements puts a vector in the lower triangle of a matrix of zeros."""
+        if not op.set_instead_of_inc or len(inputs) != 4 or len(shape) != 2 or shape[0] != shape[1]:
+            return False
+        if self.depends[inputs[0]] or any(self.depends[i] for i in inputs[2:]) or np.any(self.value[inputs[0]]):
+            return False
+        return all(np.array_equal(self.value[i], t) for i, t in zip(inputs[2:], np.tril_indices(shape[0])))
+
     def entries(self, op, inputs):
-        """An index as one entry for each axis of the input, or None if it depends on a random variable."""
-        if any(self.depends[i] for i in inputs[1:]):
-            return None
+        """An index as one entry for each axis of the input, or None if its form depends on a random variable."""
         dims = self.shape[inputs[0]]
 
         def number(k):
@@ -268,11 +330,18 @@ class Exporter:
         for entry in op.idx_list:
             axis = len(out)
             if isinstance(entry, slice):
+                if any(k is not None and self.depends[inputs[1 + k]] for k in (entry.start, entry.stop, entry.step)):
+                    return None
                 start, _, step = slice(*(number(k) for k in (entry.start, entry.stop, entry.step))).indices(dims[axis])
                 out.append(["slice", int(start), int(step)])
                 continue
             if not isinstance(entry, int):
                 raise ConversionError("this version of PyTensor writes indices in a way the converter does not know.")
+            if self.depends[inputs[1 + entry]]:
+                if inputs[1 + entry].dtype == "bool":
+                    return None
+                out.append(["computed", self.node_of[inputs[1 + entry]]])
+                continue
             value = self.value[inputs[1 + entry]]
             if value.dtype.kind == "b":
                 out.extend(["array", self.constant(k)] for k in np.nonzero(value))
@@ -289,14 +358,36 @@ class Exporter:
         transform = self.model.rvs_to_transforms.get(rv)
         if transform is not None:
             default = _default_transform(rv.owner.op, rv)
+            order = transform
+            if type(transform).__name__ == "ChainedTransform" and len(transform.transform_list) == 2:
+                # (PyMC puts the variable's own transform first: the vector is increasing if that is, and
+                # positive = True would then be on its scale)
+                first, last = transform.transform_list
+                if (type(first) is type(default) and type(first).__name__ in ("LogTransform", "LogOddsTransform", "Interval")
+                        and type(rv.owner.op).__name__ != "TruncatedNormalRV" and not getattr(last, "positive", False)):
+                    order = last
+            if (type(order).__name__ == "Ordered" and order.ascending and rv.type.ndim == 1
+                    and getattr(rv.owner.op, "ndim_supp", None) == 0):
+                self.ordered[rv.name] = {"positive": bool(order.positive)}
+                return
             if type(transform) is not type(default):
                 raise ConversionError(
                     f"the transform given to {rv.name} ({type(transform).__name__}) cannot be translated: "
                     "it may restrict the variable's values.")
 
+    def components(self, rv):
+        out, k = [], 0
+        for c in rv.owner.op.dist_params(rv.owner)[1:]:
+            op = c.owner.op
+            label, n = getattr(op, "_print_name", None), len(self.parameters(c))
+            custom = any(b.__name__.startswith("Custom") for b in type(op).__mro__)
+            out.append({"distribution": "CustomDist" if custom else type(op).__name__,
+                        "label": "CustomDist" if custom or not label else label[0],
+                        "vector": getattr(op, "ndim_supp", 0) > 0, "from": k, "to": k + n})
+            k += n
+        return out
+
     def export(self):
-        for v in self.model.potentials:
-            raise ConversionError(f"pm.Potential ({v.name}) cannot be translated yet.")
         for rv in self.random:
             if type(rv.owner.op).__name__.startswith("PartialObserved"):
                 name = rv.name.rsplit("_", 1)[0]
@@ -318,15 +409,27 @@ class Exporter:
                 "shape": list(self.shape[rv]),
                 "parameters": [self.node(p) for p in self.parameters(rv)],
                 "value": self.constant(self.observed[rv]) if rv in self.observed else None})
+            if rv.name in self.ordered:
+                variables[-1]["ordered"] = self.ordered[rv.name]
+            if kind == MIXTURE:
+                variables[-1]["components"] = self.components(rv)
+            if kind == LKJ:
+                scales = op.dist_params(rv.owner)[2].owner.op
+                label = getattr(scales, "_print_name", None)
+                eta, *parameters = variables[-1]["parameters"]
+                variables[-1].update(label="LKJCholeskyCov", parameters=[eta], scales={
+                    "distribution": type(scales).__name__, "label": label[0] if label else type(scales).__name__,
+                    "parameters": parameters})
         deterministics = {}
         for v in self.deterministics:
             if self.depends[v]:
                 deterministics[v.name] = self.node(v, root=True)
             else:
                 self.constant(self.value[v], v.name)
-        names = {v["name"] for v in variables} | set(deterministics)
+        potentials = {v.name: self.node(v, root=True) for v in self.potentials}
+        names = {v["name"] for v in variables} | set(deterministics) | set(potentials)
         return {"pymc": pm.__version__, "order": [n for n in self.model.named_vars if n in names],
-                "variables": variables, "deterministics": deterministics,
+                "variables": variables, "deterministics": deterministics, "potentials": potentials,
                 "constants": self.constants, "nodes": self.nodes}
 
 

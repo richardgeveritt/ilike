@@ -92,15 +92,10 @@ public:
   // measurement factor (predicted measurement plus noise, the noise scaled to
   // the inverse incremental temperature): a sample from N(mu, Sigma) when the
   // predicted measurements are Gaussian
-  double log_unbiased_gaussian_density(size_t k,
+  // (of the measurements ks together: their positions among the active factors)
+  double log_unbiased_gaussian_density(const std::vector<size_t> &ks,
                                        const arma::colvec &y,
                                        double inverse_incremental_temperature) const;
-  void calculate_path1_inversion_log_normalising_constant(std::vector<double> &log_measurement_likelihood_means,
-                                                          double temperature,
-                                                          double multiplier);
-  void calculate_path2_inversion_log_normalising_constant(std::vector<double> &log_measurement_likelihood_means,
-                                                          std::vector<double> &log_measurement_likelihood_variances);
-  
   void calculate_kalman_gains(double inverse_incremental_temperature);
   
   void set_previous_target_evaluated_to_target_evaluated();
@@ -129,10 +124,6 @@ public:
   Parameters schedule_parameters;
   
   double ess = arma::datum::nan;
-  
-  // used in path sampling, otherwise empty
-  std::vector<double> log_measurement_likelihood_means;
-  std::vector<double> log_measurement_likelihood_variances;
   
   void close_ofstreams();
 

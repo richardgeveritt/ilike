@@ -94,7 +94,7 @@
 #' @param seed (optional) The seed.
 #' @param pilot (optional) With method = "tempering": the share of the section's iterations for the pilot that sets the pseudo-prior (default 0.2).
 #' @param algorithm (optional) The name of the algorithm section.
-#' @param ... Other arguments of unbiased_MCMC, MCMC or SMC_with_MCMC (by method: burn_in, length, lag, parallel, model_parameter_list, ...); not results_name or initial_values.
+#' @param ... Other arguments of unbiased_MCMC, MCMC or SMC_with_MCMC (by method: burn_in, length, lag, parallel, constants, ...); not results_name or initial_values.
 #' @return A data frame with one row: Estimate (of log Z), StandardError, Lower, Upper and Pairs (NA where the method gives none), with the attribute method; with method = "unbiased", the attribute per_pair (a data frame with each pair's Power, its estimate H of the expected log likelihood there, and its Density q(Power)), and with powers = "tuned" the attribute pilot; with method = "mcmc", per_power; along a parameter, per_value and curve.
 #' @export
 path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "uniform", grid = NULL, pilot_pairs = 20,
@@ -107,9 +107,9 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
   # parameter(s, [...], factors = [...])
   if (is.character(recipe))
     recipe = compile(recipe)
-  model_parameters = if (is.null(extra$model_parameter_list)) list() else extra$model_parameter_list
+  model_parameters = if (is.null(extra$constants)) list() else extra$constants
   prepared = prepare_recipe(recipe, algorithm, model_parameters)
-  sequences = get_smc_sequences(prepared$recipe, prepared$model_parameter_list)
+  sequences = get_smc_sequences(prepared$recipe, prepared$constants)
   # (PS-12) one joint chain over theta and the point of the path
   if (method == "tempering")
     return(path_sampling_tempering(recipe, prepared, sequences, grid, pilot, discard, initial_values, seed, algorithm,
@@ -162,7 +162,7 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
     n = base::length(lambda)
     if (is.null(initial_values))
     {
-      draws = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), 2*n, run_seed, prepared$model_parameter_list)
+      draws = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), 2*n, run_seed, prepared$constants)
       starts = lapply(seq_len(2*n), function(i) { s = draws[[i]]; s[[power_name]] = lambda[(i + 1) %/% 2]; s })
     }
     else
@@ -272,7 +272,7 @@ path_mcmc_runs <- function(recipe, prepared, annealing, power_name, grid, discar
     stop(who, ": discard is a share of each run in [0, 1).", call. = FALSE)
   J = base::length(grid)
   if (is.null(initial_values))
-    starts = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), J, seed + 7, prepared$model_parameter_list)
+    starts = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), J, seed + 7, prepared$constants)
   else
   {
     if (base::length(initial_values) != 1)
@@ -350,20 +350,20 @@ path_sampling_parameter <- function(recipe, prepared, sequences, method, grid, d
   variable = as.character(sequences$sequences[[1]]$arguments[[1]])
   factors = sequences$sequences[[1]]$arguments$factors
   index = if (is.null(factors)) integer(0) else as.integer(factors)
-  model_parameter_list = if (is.null(extra$model_parameter_list)) list() else extra$model_parameter_list
-  others = extra[setdiff(names(extra), "model_parameter_list")]
+  constants = if (is.null(extra$constants)) list() else extra$constants
+  others = extra[setdiff(names(extra), "constants")]
   if (method == "mcmc")
   {
     if (is.null(grid))
       grid = as.numeric(sequences$sequences[[1]]$arguments[[2]])
     points = path_parameter_mcmc_runs(recipe, prepared, variable, grid, discard, initial_values, seed, algorithm,
-                                      c(others, list(model_parameter_list = model_parameter_list)), "path_sampling")
+                                      c(others, list(constants = constants)), "path_sampling")
     values = grid
     log_weights = lapply(points, function(p) rep(0, base::length(p)))
   }
   else
   {
-    run = path_smc_run(recipe, algorithm, variable, seed, model_parameter_list, others, factor_output = FALSE)
+    run = path_smc_run(recipe, algorithm, variable, seed, constants, others, factor_output = FALSE)
     on.exit(unlink(run$folder, recursive = TRUE), add = TRUE)
     values = run$values
     points = run$points
@@ -374,7 +374,7 @@ path_sampling_parameter <- function(recipe, prepared, sequences, method, grid, d
   gradient = function(point, value)
   {
     point[[variable]] = value
-    sum(do_evaluate_gradient_log(prepared$recipe, prepared$model_parameter_list, point, variable, index, seed))
+    sum(do_evaluate_gradient_log(prepared$recipe, prepared$constants, point, variable, index, seed))
   }
   path_check_exact(prepared, points[[1]][[1]], variable, values[1], if (base::length(index) == 0) matrix(0, 0, 0) else matrix(index),
                    seed, "path_sampling")
@@ -449,7 +449,7 @@ path_sampling_parameter_unbiased <- function(recipe, prepared, sequences, pairs,
   gradient = function(point, value)
   {
     point[[variable]] = value
-    sum(do_evaluate_gradient_log(prepared$recipe, prepared$model_parameter_list, point, variable, index, seed))
+    sum(do_evaluate_gradient_log(prepared$recipe, prepared$constants, point, variable, index, seed))
   }
   has_seed = exists(".Random.seed", envir = globalenv(), inherits = FALSE)
   if (has_seed)
@@ -464,8 +464,8 @@ path_sampling_parameter_unbiased <- function(recipe, prepared, sequences, pairs,
     if (is.null(initial_values))
     {
       # (from the prior; a prior that reads s is drawn at the first value)
-      draws = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), 2*n, run_seed, prepared$model_parameter_list,
-                               fixed_parameter_list = stats::setNames(list(first), variable))
+      draws = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), 2*n, run_seed, prepared$constants,
+                               held_values = stats::setNames(list(first), variable))
       starts = lapply(seq_len(2*n), function(i) { v = draws[[i]]; v[[variable]] = s[(i + 1) %/% 2]; v })
     }
     else
@@ -559,8 +559,8 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
     algorithm = if (base::length(recipe$algorithms) == 1) names(recipe$algorithms) else
       stop("path_sampling: name the algorithm section (algorithm = ...).", call. = FALSE)
   annealed = (as.character(sequences$sequences[[1]]$builtin) != "parameter")
-  model_parameter_list = if (is.null(extra$model_parameter_list)) list() else extra$model_parameter_list
-  others = extra[setdiff(names(extra), "model_parameter_list")]
+  constants = if (is.null(extra$constants)) list() else extra$constants
+  others = extra[setdiff(names(extra), "constants")]
   if (is.null(grid))
     grid = if (annealed) (0:20/20)^5 else as.numeric(sequences$sequences[[1]]$arguments[[2]])
   if (!is.numeric(grid) || (base::length(grid) < 2) || any(!is.finite(grid)) || any(diff(grid) == 0))
@@ -572,7 +572,7 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
   # the pseudo-prior: log z at each point (over the first) from a pilot's bridges
   short = shorten_iterations(recipe, algorithm, pilot, "path_sampling with method = \"tempering\"")
   pilot_run = bridge_sampling_path(short, algorithm, "mcmc", grid, discard, initial_values, seed + 1000, 1e-10, 1000,
-                                   model_parameter_list, others)
+                                   constants, others)
   c_k = attr(pilot_run, "curve")$LogRatio
   # (PS-16) rounds: the pseudo-prior refined by short runs of the joint chain
   # (each with c fixed, so each is a plain MCMC chain), c replaced by each
@@ -602,8 +602,8 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
     if (is.null(initial_values))
     {
       fixed = if (annealed) list() else stats::setNames(list(grid[1]), variable)
-      start = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), 1, seed + 7, prepared$model_parameter_list,
-                               fixed_parameter_list = fixed)[[1]]
+      start = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), 1, seed + 7, prepared$constants,
+                               held_values = fixed)[[1]]
     }
     else
     {
@@ -617,7 +617,7 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
     on.exit(unlink(folder, recursive = TRUE), add = TRUE)
     suppressMessages(do.call(MCMC, c(list(joint, results_name = basename(folder), results_path = dirname(folder), number_of_chains = 1,
                                           write_factor_output = annealed, initial_values = list(start), seed = seed,
-                                          algorithm = algorithm, model_parameter_list = model_parameter_list), others)))
+                                          algorithm = algorithm, constants = constants), others)))
     samples = load_mcmc_output(folder)
     iterations = sort(unique(samples$Iteration))
     keep = iterations > floor(discard*base::length(iterations))
@@ -634,7 +634,7 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
     {
       factors = sequences$sequences[[1]]$arguments$factors
       index = if (is.null(factors)) matrix(0, 0, 0) else matrix(as.numeric(factors))
-      evaluate_prepared = bridge_log_density(recipe, algorithm, model_parameter_list, seed, index)
+      evaluate_prepared = bridge_log_density(recipe, algorithm, constants, seed, index)
       points = path_points(samples[samples$ParameterName != point, , drop = FALSE])
       path_check_exact(prepared, points[[1]], variable, grid[1], index, seed, "path_sampling")
       L = t(vapply(points, function(p) vapply(grid, function(v) { p[[variable]] = v; evaluate_prepared(p) }, numeric(1)), numeric(K)))

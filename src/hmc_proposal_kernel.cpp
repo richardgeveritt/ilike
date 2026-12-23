@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "coupled_draws.h"
 #include "hmc_proposal_kernel.h"
 #include "factor_variables.h"
@@ -60,6 +61,7 @@ void HMCProposalKernel::make_copy(const HMCProposalKernel &another)
   this->info = another.info;
   this->steps = another.steps;
   this->max_depth = another.max_depth;
+  this->tree = another.tree;
   this->stan_variant = another.stan_variant;
   this->jitter = another.jitter;
   this->bounce = another.bounce;
@@ -218,7 +220,6 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   // (Z3) a zeroth-order gradient: this trajectory's directions, drawn once
   if (this->spsa.active())
   {
-    refuse_estimated_factors(particle, this->index.get(), "ilike::hmc");
     zeroth_order_directions(this, this->variable).directions = draw_perturbation_directions(rng, this->spsa, n);
   }
 
@@ -345,7 +346,6 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   {
     if (this->hierarchical || (this->chances > 0))
       Rcpp::stop("ilike::hmc: sampling = multinomial does not go with chances or metric = hierarchical.");
-    refuse_estimated_factors(particle, this->index.get(), "ilike::hmc(…, sampling = multinomial)");
     const size_t L = number_of_steps;
     const size_t forward = std::min(size_t(runif(rng)*double(L + 1)), L);
     const size_t backward = L - forward;
@@ -898,6 +898,25 @@ std::vector<const ProposalKernel*> HMCProposalKernel::get_proposals() const
 }
 
 // a private copy of the index (the caller owns and deletes the one given)
+void HMCProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  const std::string who = this->kernel_name() + "(" + stacked_display_name(this->variable) + ")";
+  gradient_kernel_needs(needs, this->index.get(), who, this->spsa.active(), true);
+  if (this->multinomial)
+  {
+    FactorNeed need;
+    need.kind = FactorNeed::Kind::no_random_value;
+    need.who = who;
+    need.because = "sampling = multinomial chooses a point of the trajectory by the target's exact values";
+    if (this->index != NULL)
+    {
+      need.given_factors = true;
+      need.factors = std::vector<size_t>(this->index->begin(), this->index->end());
+    }
+    needs.push_back(need);
+  }
+}
+
 void HMCProposalKernel::set_index(Index* index_in)
 {
   if (index_in != NULL)

@@ -224,6 +224,12 @@ public:
               const Parameters &conditioned_on_parameters,
               const Parameters* second_conditioned_on_parameters = NULL);
 
+  // (C2840, AL-1) a particle a move has dropped, whose factor objects are
+  // about to be destroyed: its inner algorithms' outputs may hand their
+  // objects to their estimators for the next run (an inner particle
+  // filter's latest generation). Its factor outputs must not be read after.
+  void give_objects_for_reuse();
+
   void simulate_proposal_variables(const std::vector<const ProposalKernel*>* proposals_to_transform_for_in,
                                    const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for_in);
 

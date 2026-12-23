@@ -29,6 +29,26 @@ inline arma::mat adjustment_inner_matrix(const arma::mat &Vtranspose,
     VY*arma::solve(arma::symmatu(S + Yhat.t()*Yhat), VY.t());
   return (output + output.t())/2.0;
 }
+
+// The matrix A of the ensemble adjustment update, x -> mean + A (x - mean):
+// A = P D M^(1/2) D^-1 P^T, with P and D the singular vectors and values of
+// the ensemble's deviations (Dhathalf) and M the inner matrix above, whose
+// square root is the symmetric one, U E^(1/2) U^T. (C2450: before, the last
+// U^T was missing. The covariance was right, since any rotation of the
+// square root gives the same one, but each update also rotated the members
+// by the eigenvectors U. Where M's eigenvalues are equal, as at the fixed
+// point of MFDS, those are set by rounding, so an iterated ensemble never
+// settled.)
+inline arma::mat adjustment_matrix(const arma::mat &P,
+                                   const arma::mat &Dhathalf,
+                                   const arma::mat &inner)
+{
+  arma::mat U;
+  arma::vec E;
+  arma::eig_sym(E, U, inner);
+  arma::mat root = U*arma::diagmat(arma::sqrt(arma::clamp(E, 0.0, arma::datum::inf)))*U.t();
+  return P*Dhathalf*root*arma::pinv(Dhathalf)*P.t();
+}
 class GenericMeasurementCovarianceEstimatorOutput;
 class DirectGaussianMeasurementCovarianceEstimatorOutput;
 class GaussianMeasurementCovarianceEstimatorOutput;
@@ -132,6 +152,11 @@ public:
                                         double inverse_incremental_temperature) const=0;
   
   virtual arma::mat get_Cygivenx() const=0;
+
+  // (C2510) the matrix H of a predicted measurement H x, for the square-root
+  // update with several measurement factors at once
+  virtual arma::mat get_measurement_matrix() const
+  { Rcpp::stop("shifter = sqrt needs every likelihood to be linear_gaussian."); }
   
   virtual void change_data()=0;
   virtual void change_data(std::shared_ptr<Data> new_data)=0;

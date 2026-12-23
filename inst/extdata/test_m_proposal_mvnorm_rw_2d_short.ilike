@@ -1,7 +1,7 @@
 // Converted by convert_ilike_file() from test_m_proposal_mvnorm_rw_2d_short.ilike (old format). The C++ code is unchanged.
 
 constants {
-  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed constants)
 }
 
 algorithm main {

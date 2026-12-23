@@ -13,14 +13,15 @@ bridge_sampling(
   tolerance = 1e-10,
   max_iterations = 1000,
   transform = TRUE,
-  model_parameter_list = list(),
+  constants = list(),
   bridge = "normal",
   sampler = "mcmc",
   grid = NULL,
   discard = 0.1,
   initial_values = NULL,
   pilot = 0.2,
-  ...
+  ...,
+  model_parameter_list
 )
 }
 \arguments{
@@ -40,7 +41,7 @@ bridge_sampling(
 With bridge = "path", the bridges are along the algorithm section's
 annealing path instead (Meng and Wong's multiple bridges; Gelman and Meng
 1998, eq. 37, of which path sampling is the limit): the section's
-\code{sequence = annealing(power, ..., factors = [...])} (with \code{from = [...]} for a
+`sequence = annealing(power, ..., factors = [...])` (with `from = [...]` for a
 path between two models, the estimate then the log ratio of their
 evidences) gives the path, and draws at each power come from one MCMC run
 per power of grid (sampler = "mcmc", default grid (j/20)^5, the section an
@@ -76,8 +77,8 @@ trapezoidal rule on exp(log z) at the path's values). path_sampling's
 results along a parameter carry it too.
 
 The path can also run along a model parameter that the factors read, with
-\code{sequence = parameter(s, [...], factors = [...])} in the section (for
-example the noise s of \code{y[i] ~ norm(mu, s)}; factors names those that read
+`sequence = parameter(s, [...], factors = [...])` in the section (for
+example the noise s of `y[i] ~ norm(mu, s)`; factors names those that read
 s). The estimate is then log z(s_K) - log z(s_1), z(s) the evidence with s
 held at that value (a marginal likelihood as a function of s). The draws at
 each value come from one MCMC run held there (sampler = "mcmc", grid
@@ -90,7 +91,7 @@ with its standard error.}
 
 \item{transform}{(optional) If TRUE (the default), bounded parameters are mapped to the real line (above).}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{bridge}{(optional) "normal" (the default: a normal fitted to the posterior draws) or "path" (bridges along the section's annealing path).}
 
@@ -100,11 +101,13 @@ with its standard error.}
 
 \item{discard}{(optional) With bridge = "path" and sampler = "mcmc": the share of each run left out (default 0.1).}
 
-\item{initial_values}{(optional) With bridge = "path" and sampler = "mcmc": one starting value for every run (default: independent draws from the prior).}
+\item{initial_values}{(optional) With bridge = "path" and sampler = "mcmc": one starting value for every run (default: independent draws from the prior). With bridge = "normal" and no samples: the starting values of its MCMC run, as in \code{\link{MCMC}}.}
 
 \item{pilot}{(optional) With grid = "tuned": the share of the section's iterations for the pilot run (default 0.2).}
 
 \item{...}{With bridge = "path": other arguments of MCMC or SMC_with_MCMC.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A data frame with one row: Estimate (of log Z), StandardError, Iterations, Draws (the posterior draws in the estimator, as many as the proposal's), with the attributes proposal (its mean and covariance) and transforms. With bridge = "path", Draws counts every point's, the attribute bridges gives each bridge's powers or values (From, To), LogRatio and Iterations, and the attribute curve each point's Value, LogRatio (log z there over log z at the first point) and StandardError.
@@ -115,7 +118,7 @@ Meng 1998, section 3.2): from draws of the posterior p(theta | y) =
 q1(theta)/Z, with q1 = p(theta) p(y | theta), and draws of a proposal density
 g with a known normalising constant, the ratio Z of the two normalising
 constants by Meng and Wong's optimal iterative estimator
-\code{r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]},
+`r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
 l = q1/g, iterated to convergence from r = 1 (on the log scale). Each
 iterate is a consistent estimate; the limit has the smallest asymptotic
 error for independent draws. The proposal is a normal with the mean and

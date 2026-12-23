@@ -77,34 +77,7 @@ public:
   void simulate(Particles* next_particles,
                 const Parameters &conditioned_on_parameters);
 
-  void subsample_simulate(Particles* next_particles);
-  virtual void subsample_pf_initial_weight(Particles &current_particles)=0;
-  virtual void subsample_weight(const Index* index,
-                                Particles &current_particles)=0;
-  virtual void subsample_smcfixed_weight(const Index* index,
-                                         Particles &current_particles)=0;
-  virtual void subsample_smcadaptive_given_smcfixed_weight(const Index* index,
-                                                           Particles &current_particles)=0;
-  virtual void subsample_smcadaptive_given_smcfixed_evaluate_target(const Index* index,
-                                                                    Particles &current_particles)=0;
-  virtual void subsample_marginal_weight(const Index* index,
-                                         Particles &current_particles,
-                                         Particles &previous_particles,
-                                         ProposalKernel* proposal_kernel)=0;
-  virtual void subsample_generic_weight(const Index* index,
-                                        Particles &current_particles,
-                                        Particles &previous_particles,
-                                        ProposalKernel* proposal_kernel,
-                                        ProposalKernel* L_kernel)=0;
-  virtual void subsample_pf_weight(const Index* index,
-                                   Particles &current_particles,
-                                   Particles &previous_particles,
-                                   ProposalKernel* proposal_kernel)=0;
-  void subsample_move(Particles* next_particles,
-                      const Particles* current_particles);
   
-  void subsample_simulate(Particles* next_particles,
-                          const Parameters &conditioned_on_parameters);
   
   virtual arma::colvec get_unnormalised_log_incremental_weights() const=0;
   
@@ -118,13 +91,8 @@ protected:
   virtual void specific_simulate(Particles* next_particles,
                                  const Parameters &conditioned_on_parameters)=0;
 
-  virtual void subsample_specific_simulate(Particles* next_particles)=0;
   
-  virtual void subsample_specific_move(Particles* next_particles,
-                                       const Particles* current_particles)=0;
   
-  virtual void subsample_specific_simulate(Particles* next_particles,
-                                           const Parameters &conditioned_on_parameters)=0;
 
   void make_copy(const SMCWorker &another);
   

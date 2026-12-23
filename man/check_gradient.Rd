@@ -9,8 +9,9 @@ check_gradient(
   parameters,
   variables = names(parameters),
   index = integer(0),
-  model_parameter_list = list(),
-  algorithm = NULL
+  constants = list(),
+  algorithm = NULL,
+  model_parameter_list
 )
 }
 \arguments{
@@ -22,9 +23,11 @@ check_gradient(
 
 \item{index}{(optional) The factors to check, numbered from 1 (default: all factors).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{algorithm}{(optional) For a recipe with several algorithm sections: the name of one.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A data frame with one row per element: \code{variable}, \code{element}, \code{gradient} (the recipe's),

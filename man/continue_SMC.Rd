@@ -13,10 +13,11 @@ continue_SMC(
   algorithm = NULL,
   schedule = NULL,
   number_of_particles = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   seed = NULL,
   store_output = TRUE,
-  ...
+  ...,
+  model_parameter_list
 )
 }
 \arguments{
@@ -40,7 +41,7 @@ observation in turn).}
 
 \item{number_of_particles}{(optional) The number of particles (default: the stored run's).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the random numbers.}
 
@@ -50,6 +51,8 @@ continuation can itself be continued exactly. FALSE writes much smaller result f
 continuation then draws new simulations at its restart, losing effective sample size there.}
 
 \item{...}{Other arguments of \code{\link{SMC_with_MCMC}}.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 The estimate of \eqn{\log p(y_{\mathrm{new}} \mid y_{\mathrm{old}})}, with attributes

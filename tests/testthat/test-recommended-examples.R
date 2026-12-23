@@ -15,7 +15,7 @@ test_that("lang_nuts.ilike, lang_abc_smc.ilike and lang_sgld.ilike compile and t
   for (a in c("nuts", "mala"))
   {
     quiet(ilike::MCMC(r, algorithm = a, results_path = d, results_name = a, seed = 1, initial_values = start,
-                      model_parameter_list = list(n_iter = 200, n_warmup = 100)))
+                      constants = list(n_iter = 200, n_warmup = 100)))
     expect_equal(max(ilike::load_mcmc_output(file.path(d, a))$Iteration), 200)
   }
 
@@ -23,7 +23,7 @@ test_that("lang_nuts.ilike, lang_abc_smc.ilike and lang_sgld.ilike compile and t
   expect_true(is.finite(quiet(ilike::SMC_with_MCMC(r, algorithm = "abc_smc", results_path = d, results_name = "abc_smc",
                                                    seed = 1, number_of_particles = 100))))
   quiet(ilike::MCMC(r, algorithm = "mcmc", results_path = d, results_name = "abc_mcmc", seed = 1,
-                    initial_values = list(list(theta = 1)), model_parameter_list = list())) # 10,000 cheap iterations
+                    initial_values = list(list(theta = 1)), constants = list())) # 10,000 cheap iterations
 
   r = example("lang_sgld.ilike")
   m = quiet(ilike::maximise(r, algorithm = "find", initial_values = list(list(theta = 5))))
@@ -31,7 +31,7 @@ test_that("lang_nuts.ilike, lang_abc_smc.ilike and lang_sgld.ilike compile and t
   for (a in c("sgld", "mala"))
   {
     quiet(ilike::MCMC(r, algorithm = a, results_path = d, results_name = paste0("sgld_file_", a), seed = 1, initial_values = m$average,
-                      model_parameter_list = list(n_iter = 1500)))
+                      constants = list(n_iter = 1500)))
     expect_equal(max(ilike::load_mcmc_output(file.path(d, paste0("sgld_file_", a)))$Iteration), 1500)
   }
 })

@@ -192,8 +192,10 @@ test_that("SMC^2 weights each particle of a filter once, whatever the targets tr
   d = smc2_files(5, 20, 10, anneal = "true", schedule = "[0, 1]", extra = "  target = cess(0.9)", transition_proposal = TRUE)
   on.exit(unlink(d, recursive = TRUE), add = TRUE)
   f = file.path(d, "inner.ilike"); l = readLines(f)
-  # (each call adds one character to a file)
-  tally = function(name) paste0("{ FILE *f = std::fopen(\"", file.path(d, name), "\", \"a\"); std::fputc('x', f); std::fclose(f); }")
+  # (each call adds one character to a file; forward slashes, since C++ reads the \U of a Windows path C:\Users as the
+  # start of a character code)
+  folder = normalizePath(d, winslash = "/")
+  tally = function(name) paste0("{ FILE *f = std::fopen(\"", folder, "/", name, "\", \"a\"); std::fputc('x', f); std::fclose(f); }")
   l = sub("^cpp \\{$", "cpp {\n#include <cstdio>", l)
   l = sub("  return Parameters(\"x\", rnorm", paste0("  ", tally("moves"), " return Parameters(\"x\", rnorm"), l, fixed = TRUE)
   l = sub("  return dnorm(proposed", paste0("  ", tally("densities"), " return dnorm(proposed"), l, fixed = TRUE)

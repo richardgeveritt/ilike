@@ -45,7 +45,7 @@ path_sampling(
 
 \item{pilot}{(optional) With method = "tempering": the share of the section's iterations for the pilot that sets the pseudo-prior (default 0.2).}
 
-\item{...}{Other arguments of unbiased_MCMC, MCMC or SMC_with_MCMC (by method: burn_in, length, lag, parallel, model_parameter_list, ...); not results_name or initial_values.}
+\item{...}{Other arguments of unbiased_MCMC, MCMC or SMC_with_MCMC (by method: burn_in, length, lag, parallel, constants, ...); not results_name or initial_values.}
 }
 \value{
 A data frame with one row: Estimate (of log Z), StandardError, Lower, Upper and Pairs (NA where the method gives none), with the attribute method; with method = "unbiased", the attribute per_pair (a data frame with each pair's Power, its estimate H of the expected log likelihood there, and its Density q(Power)), and with powers = "tuned" the attribute pilot; with method = "mcmc", per_power; along a parameter, per_value and curve.

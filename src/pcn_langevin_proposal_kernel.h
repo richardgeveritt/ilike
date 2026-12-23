@@ -24,6 +24,7 @@ namespace ilike
 class PCNLangevinProposalKernel : public LangevinProposalKernel
 {
 public:
+  std::string kernel_name() const { return "pcn_mala"; } // (C2990) in messages
 
   // (C1768) on a whole variable in loops to a model indicator: the gradient 0
   // at the entries beyond the indicator, the step drawn in full and those

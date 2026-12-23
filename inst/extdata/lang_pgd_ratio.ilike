@@ -10,7 +10,7 @@
 // estimate (near 2.00); without weights = ratio and the annealing (algorithm = "local", like EM) the steps end
 // at the local maximum near 1.09. The first particles are drawn with theta at its start; the path's log_evidence
 // column is the running estimate of log p(y | theta) + log p(theta) at each step's theta (at power 1), and objective
-// its value at the last step. saem_continuation and saem_local are the same with SAEM's update (theta's full
+// its last value, which is at the average (where theta is held for the standard errors after the last step). saem_continuation and saem_local are the same with SAEM's update (theta's full
 // conditional is normal): with weights = ratio each step goes part of the way to the averaged mode when the cap
 // requires it; the burn-in (gain 1) should last until the power reaches 1.
 data { y = [-20, 1, 2, 3] }

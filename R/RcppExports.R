@@ -17,10 +17,6 @@ do_unbiased_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, 
     .Call(`_ilike_do_unbiased_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed)
 }
 
-do_mcmc_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed) {
-    invisible(.Call(`_ilike_do_mcmc_with_fixed_params`, model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed))
-}
-
 do_smc_mcmc_move <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
     .Call(`_ilike_do_smc_mcmc_move`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
@@ -37,16 +33,12 @@ do_smc_marginal <- function(model_R, parameters_R, algorithm_parameter_list_R, n
     .Call(`_ilike_do_smc_marginal`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R)
 }
 
-do_smc_mcmc_move_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_smc_mcmc_move_with_fixed_params`, model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
-}
-
 do_enki <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, mcmc_termination_method_R, mcmc_weights_method_R, enk_sequencer_method_R, adaptive_target_method_R, enk_termination_method_R, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
     .Call(`_ilike_do_enki`, model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, mcmc_termination_method_R, mcmc_weights_method_R, enk_sequencer_method_R, adaptive_target_method_R, enk_termination_method_R, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
 
-do_enkmfds <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in) {
-    invisible(.Call(`_ilike_do_enkmfds`, model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in))
+do_enkmfds <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in, noise, tolerance, tolerance_given) {
+    invisible(.Call(`_ilike_do_enkmfds`, model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in, noise, tolerance, tolerance_given))
 }
 
 do_kalman_filter <- function(model_R, parameters_R, algorithm_parameter_list_R, kf_iterations_to_store, write_to_file_at_each_iteration, results_name_in, steady_state) {
@@ -57,20 +49,12 @@ do_ensemble_kalman_filter <- function(model_R, parameters_R, algorithm_parameter
     .Call(`_ilike_do_ensemble_kalman_filter`, model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
 
-do_ensemble_kalman_filter_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_ensemble_kalman_filter_with_fixed_params`, model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
-}
-
 do_particle_filter_with_policy <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, A_R, b_R, c_R, seed) {
     .Call(`_ilike_do_particle_filter_with_policy`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, A_R, b_R, c_R, seed)
 }
 
 do_particle_filter <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
     .Call(`_ilike_do_particle_filter`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
-}
-
-do_particle_filter_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_particles, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_particle_filter_with_fixed_params`, model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_particles, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
 
 do_evaluate_gradient_log <- function(model_R, model_parameters_R, parameters_in, variable, index_in, seed) {
@@ -121,10 +105,6 @@ do_discrepancy <- function(x, y, kind, p, method, lags, curve, bandwidth) {
     .Call(`_ilike_do_discrepancy`, x, y, kind, p, method, lags, curve, bandwidth)
 }
 
-do_evaluate_log_with_fixed_params <- function(model_R, model_parameters_R, algorithm_parameter_list_R, fixed_parameter_list, parameters_in, index_in, results_name_in, seed) {
-    .Call(`_ilike_do_evaluate_log_with_fixed_params`, model_R, model_parameters_R, algorithm_parameter_list_R, fixed_parameter_list, parameters_in, index_in, results_name_in, seed)
-}
-
 shared_point_weights_check <- function(points_per_particle, normalised_log_weights) {
     .Call(`_ilike_shared_point_weights_check`, points_per_particle, normalised_log_weights)
 }
@@ -165,6 +145,34 @@ covariance_tools_check <- function(points, weights, block_size) {
     .Call(`_ilike_covariance_tools_check`, points, weights, block_size)
 }
 
+do_mfds_groups <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, tolerance, points, df, prior_weight, working, start, seed) {
+    .Call(`_ilike_do_mfds_groups`, model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, tolerance, points, df, prior_weight, working, start, seed)
+}
+
+do_mfds_groups_target <- function() {
+    .Call(`_ilike_do_mfds_groups_target`)
+}
+
+do_mfds_groups_target_gradient <- function() {
+    .Call(`_ilike_do_mfds_groups_target_gradient`)
+}
+
+do_mfds_groups_gradient_at <- function(phi) {
+    .Call(`_ilike_do_mfds_groups_gradient_at`, phi)
+}
+
+do_mfds_groups_log_target <- function(names, phi) {
+    .Call(`_ilike_do_mfds_groups_log_target`, names, phi)
+}
+
+do_mfds_groups_start <- function(model_R, parameters_R, n, seed) {
+    .Call(`_ilike_do_mfds_groups_start`, model_R, parameters_R, n, seed)
+}
+
+do_mfds_groups_theta <- function(names, phi, seed) {
+    .Call(`_ilike_do_mfds_groups_theta`, names, phi, seed)
+}
+
 do_pareto_k_hat <- function(log_weights) {
     .Call(`_ilike_do_pareto_k_hat`, log_weights)
 }
@@ -195,6 +203,22 @@ bound_builtin_call <- function(node, role, constants, proposal_type, barker) {
 
 recipe_function_numbers <- function(compiled) {
     .Call(`_ilike_recipe_function_numbers`, compiled)
+}
+
+smc_schedule <- function(sequences, constants) {
+    .Call(`_ilike_smc_schedule`, sequences, constants)
+}
+
+ssm_time_index <- function(recipe, constants) {
+    .Call(`_ilike_ssm_time_index`, recipe, constants)
+}
+
+generated_function_value <- function(f, string, takes_parameters) {
+    .Call(`_ilike_generated_function_value`, f, string, takes_parameters)
+}
+
+mfds_moments <- function(recipe, constants) {
+    .Call(`_ilike_mfds_moments`, recipe, constants)
 }
 
 mirror_default_target <- function(d) {

@@ -7,9 +7,7 @@
 #' @param store (optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = [theta, beta]).
 #' @param number_of_importance_points The number of importance points.
 #' @param parallel (optional) If TRUE, the chunks of grain_size points are simulated and weighted in parallel threads (the number set by RcppParallel::setThreadOptions). The results are exactly those of the sequential run with the same seed and grain_size. Needs a model written in C++ or with ilike:: built-in functions (not R, Python or Julia), a fixed target, and factors that are exact or estimated by an algorithm that can be copied for each thread (filters, an inner SMC sampler, simulation-based likelihoods); otherwise the run is sequential, with a warning.
-#' @param model_parameter_list (optional) A list containing parameters for the model.
-#' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
-#' @param fixed_parameter_list (optional) A list containing parameters to condition on.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param external_packages (optional) A vector of names of other R packages the functions rely on.
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
@@ -21,7 +19,10 @@
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @param iterations (optional) The number of runs of adaptive importance sampling (default 1: ordinary importance sampling), with adapt. Also settable in an algorithm section (iterations = 5).
 #' @param adapt (optional) With iterations > 1, how the proposal adapts between runs: "means" (adaptive population importance sampling: the proposal is a mixture of Gaussians, each of whose means moves to the weighted mean of the points it drew; the estimate is the average of the runs' estimates, each unbiased) or "amis" (adaptive multiple importance sampling: after each run a Gaussian fitted to all the weighted points so far is the next proposal, and every point is reweighted by the mixture of all the proposals used; consistent, not unbiased). Also settable in an algorithm section (adapt = means).
-#' @param proposal (optional) The importance proposal, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])" or "norm(theta, 0, 5)". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled.
+#' @param proposal (optional) The importance proposal, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])" or "norm(theta, 0, 5)". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param fixed_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return Estimate of the marginal likelihood. With iterations > 1, the attribute "iterations" (each run's own log estimate), and "component_means" (adapt = "means": the components' means after the last adaptation) or "weighted_sample" (adapt = "amis": a list of every run's points, one row each, and their normalised log weights); the results written are those of the last run. With proposal = mixture(…), two attributes: "components", a data frame with each component's count of points, its share of the normalised weight and its contribution to the log evidence; and "relative_variance", an estimate from the run of the variance of the evidence estimate divided by the evidence squared (with stratified allocation, from the variances within the components). Every run also has the attributes "relative_variance", an estimate from the run of the variance of the evidence estimate divided by the evidence squared (the sample variance of the weights over N times their mean squared), and "distinct_ancestors", the number of points.
 #' @export
 IS = function(recipe,
@@ -31,9 +32,7 @@ IS = function(recipe,
                              store = NULL,
                              number_of_importance_points,
                              parallel = FALSE,
-                             model_parameter_list = list(),
-                             algorithm_parameter_list = list(),
-                             fixed_parameter_list = list(),
+                             constants = list(),
                              external_packages = c(),
                              julia_bin_dir="",
                              julia_required_libraries=c(),
@@ -45,13 +44,17 @@ IS = function(recipe,
                              algorithm = NULL,
                              proposal = NULL,
                              iterations = 1,
-                             adapt = "none")
+                             adapt = "none",
+                             model_parameter_list,
+                             algorithm_parameter_list,
+                             fixed_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   # (dev/algorithms/smc.md MIS-1) a proposal given here replaces the section's
   if (!is.null(proposal))
     recipe = with_proposal_override(recipe, algorithm, proposal,
                                     function(files) compile(filenames = files,
-                                                            model_parameter_list = model_parameter_list,
+                                                            constants = constants,
                                                             external_packages = external_packages,
                                                             julia_bin_dir = julia_bin_dir,
                                                             julia_required_libraries = julia_required_libraries,
@@ -59,7 +62,7 @@ IS = function(recipe,
                                                             keep_temporary_recipe_code = keep_temporary_recipe_code))
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
-                     model_parameter_list = model_parameter_list,
+                     constants = constants,
                      external_packages = external_packages,
                      julia_bin_dir = julia_bin_dir,
                      julia_required_libraries = julia_required_libraries,
@@ -70,9 +73,10 @@ IS = function(recipe,
 
   # a recipe in the ilike language: the algorithm to run, and the constants
   # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  prepared = prepare_recipe(recipe, algorithm, constants)
+  warn_flat_evidence(prepared$recipe, "IS")
   recipe = prepared$recipe
-  model_parameter_list = prepared$model_parameter_list
+  constants = prepared$constants
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
 
   # (dev/algorithms/smc.md MIS-5) adaptive importance sampling: read in C++
@@ -82,8 +86,8 @@ IS = function(recipe,
   {
     if (!(adapt %in% c("means", "amis")))
       stop("iterations > 1 needs adapt = \"means\" (the components' means move) or \"amis\" (adaptive multiple importance sampling).", call. = FALSE)
-    if (length(fixed_parameter_list) > 0)
-      stop("iterations > 1 is not written yet with fixed_parameter_list.", call. = FALSE)
+    if (length(recipe$held_values) > 0)
+      stop("iterations > 1 is not written yet with held values.", call. = FALSE)
     recipe$is_iterations = iterations
     recipe$is_adapt = adapt
   }
@@ -109,6 +113,7 @@ IS = function(recipe,
   else
     results_directory = ""
 
+  seed_given = !is.null(seed)
   if (is.null(seed))
   {
     seed = ilike_rdtsc()
@@ -116,11 +121,16 @@ IS = function(recipe,
 
   set.seed(r_seed(seed))
 
-  if (length(fixed_parameter_list)==0)
+  # (write_algorithm() stops here, and describes the run from these)
+  prepared_run("IS", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
+               algorithm_parameters = list(), fixed = recipe$held_values, number_of_particles = number_of_importance_points,
+               iterations = iterations, adapt = adapt, seed = if (seed_given) seed else NULL)
+
+  if (length(recipe$held_values)==0)
   {
     return(do_importance_sampler(recipe,
-                                 model_parameter_list,
-                                 algorithm_parameter_list,
+                                 constants,
+                                 proposal_constants(recipe, constants),
                                  number_of_importance_points,
                                  parallel,
                                  grain_size,
@@ -130,9 +140,9 @@ IS = function(recipe,
   else
   {
     return(do_importance_sampler_with_fixed_params(recipe,
-                                 model_parameter_list,
-                                 algorithm_parameter_list,
-                                 fixed_parameter_list,
+                                 constants,
+                                 proposal_constants(recipe, constants),
+                                 recipe$held_values,
                                  number_of_importance_points,
                                  parallel,
                                  grain_size,
@@ -147,6 +157,16 @@ IS = function(recipe,
 # replaces the chosen section's proposal (the section is removed again).
 with_proposal_override = function(recipe, algorithm, proposal, compile_files)
 {
+  # (MP, dev/algorithms/kalman.md) the object of fit_proposal(): numbers, so
+  # nothing is compiled for it, and the recipe may be compiled already
+  fitted = inherits(proposal, "ilike_fitted_proposal")
+  if (fitted)
+  {
+    compiled = if (is.character(recipe)) compile_files(recipe) else recipe
+    if (!identical(compiled$language, "ilike"))
+      stop("proposal = fit_proposal(...) is for recipes in the ilike language.", call. = FALSE)
+    return(with_proposal_entry(compiled, algorithm, fitted_proposal_entry(proposal, compiled)))
+  }
   if (!is.character(recipe))
     stop("proposal = \"...\" replaces the proposal of an algorithm section, so give the recipe as its file(s), not compiled.", call. = FALSE)
   if (!is.character(proposal) || length(proposal) != 1)
@@ -159,6 +179,12 @@ with_proposal_override = function(recipe, algorithm, proposal, compile_files)
     stop("proposal = \"...\" is for recipes in the ilike language.", call. = FALSE)
   given = compiled$algorithms[["ilike_given_proposal"]]
   compiled$algorithms[["ilike_given_proposal"]] = NULL
+  with_proposal_entry(compiled, algorithm, given$is_proposal)
+}
+
+# the compiled recipe with the chosen section's proposal replaced
+with_proposal_entry = function(compiled, algorithm, entry)
+{
   available = names(compiled$algorithms)
   if (is.null(algorithm))
   {
@@ -167,13 +193,13 @@ with_proposal_override = function(recipe, algorithm, proposal, compile_files)
                  "): choose one with algorithm = \"...\".", sep = ""), call. = FALSE)
     if (length(available) == 0)
     {
-      compiled$algorithms[["main"]] = list(is_proposal = given$is_proposal)
+      compiled$algorithms[["main"]] = list(is_proposal = entry)
       return(compiled)
     }
     algorithm = available
   }
   else if (!(algorithm %in% available))
     stop(paste("The recipe has no algorithm called ", algorithm, ".", sep = ""), call. = FALSE)
-  compiled$algorithms[[algorithm]]$is_proposal = given$is_proposal
+  compiled$algorithms[[algorithm]]$is_proposal = entry
   compiled
 }

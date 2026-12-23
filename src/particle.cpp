@@ -874,6 +874,12 @@ void Particle::refill(Parameters &&parameters_in,
   this->subsample_ensemble_target_evaluated = 0.0;
 }
 
+void Particle::give_objects_for_reuse()
+{
+  if (this->factor_variables != NULL)
+    this->factor_variables->give_objects_for_reuse();
+}
+
 void Particle::simulate_proposal_variables(const std::vector<const ProposalKernel*>* proposals_to_transform_for_in,
                                            const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for_in)
 {

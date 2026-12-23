@@ -354,9 +354,18 @@ private:
       this->advance(); this->advance(); this->advance();
       return token;
     }
-    static const std::string singles = "()[]{},;=~+-*/^<>:$";
+    // (C2530) comparisons and logical operators, in the condition of ifelse
+    for (const char *two : {">=", "<=", "==", "!=", "&&", "||"})
+      if ((c == two[0]) && (this->ahead(1) == two[1]))
+      {
+        token.text = two;
+        this->advance(); this->advance();
+        return token;
+      }
+    static const std::string singles = "()[]{},;=~+-*/^<>:$!";
     if (singles.find(c) == std::string::npos)
-      this->error(token.line, token.column, std::string("unexpected character '") + c + "'.");
+      this->error(token.line, token.column, std::string("unexpected character '") + c + "'" +
+                  (((c == '&') || (c == '|')) ? std::string(" (in the condition of ifelse, \"and\" is && and \"or\" is ||).") : std::string(".")));
     token.text = std::string(1, c);
     if (c == '(' || c == '[')
       ++this->depth;
@@ -408,6 +417,7 @@ private:
 
   Lexer lexer;
   std::string file;
+  bool in_condition = false; // (C2530) brackets in the condition of ifelse may hold a condition
 
   static RecipeValue position(const Token &token)
   {
@@ -430,7 +440,11 @@ private:
       case TokenType::Identifier: return "\"" + token.text + "\"";
       case TokenType::Number: return token.text;
       case TokenType::String: return "the string \"" + token.text + "\"";
-      case TokenType::Symbol: return "\"" + token.text + "\"";
+      case TokenType::Symbol:
+        for (const char *symbol : {">", ">=", "<", "<=", "==", "!=", "&&", "||", "!"}) // (C2530)
+          if (token.text == symbol)
+            return "\"" + token.text + "\" (read only in the condition of ifelse(condition, a, b))";
+        return "\"" + token.text + "\"";
       case TokenType::Newline: return "the end of the line";
       case TokenType::End: return "the end of the file";
     }
@@ -891,6 +905,78 @@ private:
     return node;
   }
 
+  // (C2530) the condition of ifelse(condition, a, b), by precedence as in R:
+  // ||, &&, !, comparisons, arithmetic. A comparison or logical operator is a
+  // call named by its symbol, whose value is 1 or 0; they are read nowhere else
+  RecipeValue operator_call(const Token &op, const RecipeValue &left, const RecipeValue *right)
+  {
+    RecipeValue arguments = RecipeValue::list();
+    arguments.push_back(left);
+    if (right != nullptr)
+      arguments.push_back(*right);
+    RecipeValue node = RecipeValue::list();
+    node.push_back(RecipeValue("call"), "expression");
+    node.push_back(RecipeValue(op.text), "function");
+    node.push_back(RecipeValue(""), "namespace");
+    node.push_back(arguments, "arguments");
+    add_position(node, op);
+    return node;
+  }
+
+  RecipeValue condition()
+  {
+    RecipeValue left = this->conjunction();
+    while (this->is_symbol(this->lexer.peek(), "||"))
+    {
+      Token op = this->lexer.next();
+      this->skip_newlines_inside();
+      RecipeValue right = this->conjunction();
+      left = this->operator_call(op, left, &right);
+    }
+    return left;
+  }
+
+  RecipeValue conjunction()
+  {
+    RecipeValue left = this->negation();
+    while (this->is_symbol(this->lexer.peek(), "&&"))
+    {
+      Token op = this->lexer.next();
+      this->skip_newlines_inside();
+      RecipeValue right = this->negation();
+      left = this->operator_call(op, left, &right);
+    }
+    return left;
+  }
+
+  RecipeValue negation()
+  {
+    if (this->is_symbol(this->lexer.peek(), "!"))
+    {
+      Token op = this->lexer.next();
+      return this->operator_call(op, this->negation(), nullptr);
+    }
+    return this->comparison();
+  }
+
+  RecipeValue comparison()
+  {
+    RecipeValue left = this->additive();
+    for (const char *symbol : {">=", "<=", "==", "!=", ">", "<"})
+      if (this->is_symbol(this->lexer.peek(), symbol))
+      {
+        Token op = this->lexer.next();
+        // (in R x <-1 is an assignment)
+        const Token &after = this->lexer.peek();
+        if ((op.text == "<") && this->is_symbol(after, "-") && (after.line == op.line) && (after.column == op.column + 1))
+          this->lexer.error(op.line, op.column, "\"<-\" in a condition: write \"< -\", with a space, to compare with a negative number.");
+        this->skip_newlines_inside();
+        RecipeValue right = this->additive();
+        return this->operator_call(op, left, &right);
+      }
+    return left;
+  }
+
   RecipeValue additive()
   {
     RecipeValue left = this->multiplicative();
@@ -1023,6 +1109,30 @@ private:
           mixture_range = this->expression();
           this->expect_symbol(",", "after the range of mixture(k in a:b, …)");
         }
+        // (C2530) ifelse(condition, a, b)
+        if ((node["name"].as_string() == "ifelse") && node["namespace"].as_string().empty())
+        {
+          const std::string form = " in ifelse(condition, a, b)";
+          const bool outer = this->in_condition;
+          RecipeValue parts = RecipeValue::list();
+          this->in_condition = true;
+          parts.push_back(this->condition());
+          this->in_condition = false;
+          this->expect_symbol(",", "after the condition" + form);
+          parts.push_back(this->expression());
+          this->expect_symbol(",", "after the first value" + form);
+          parts.push_back(this->expression());
+          this->expect_symbol(")", "at the end" + form);
+          this->in_condition = outer;
+          RecipeValue choice = RecipeValue::list();
+          choice.push_back(RecipeValue("call"), "expression");
+          choice.push_back(node["name"], "function");
+          choice.push_back(node["namespace"], "namespace");
+          choice.push_back(parts, "arguments");
+          add_position(choice, start);
+          node = choice;
+          continue;
+        }
         RecipeValue call = RecipeValue::list();
         call.push_back(RecipeValue("call"), "expression");
         call.push_back(node["name"], "function");
@@ -1070,6 +1180,15 @@ private:
   // (named: name = value elements, as in calls; also in vector literals,
   // e.g. sav(…, at = [beta = 0.3, h = 0.1]), dev/plan.md 3.22 C301)
   RecipeValue arguments(const std::string &close, bool named = false)
+  {
+    const bool outer = this->in_condition;
+    this->in_condition = false;
+    RecipeValue output = this->arguments_inside(close, named);
+    this->in_condition = outer;
+    return output;
+  }
+
+  RecipeValue arguments_inside(const std::string &close, bool named)
   {
     RecipeValue output = RecipeValue::list();
     if (this->is_symbol(this->lexer.peek(), close))
@@ -1161,7 +1280,7 @@ private:
       case TokenType::Symbol:
         if (token.text == "(")
         {
-          RecipeValue inner = this->expression();
+          RecipeValue inner = this->in_condition ? this->condition() : this->expression();
           this->expect_symbol(")", "to close \"(\"");
           return inner;
         }

@@ -80,7 +80,7 @@ test_that("the variance estimate: importance sampling's formula without resampli
   # the particle filter returns it too; marginal SMC does not (its weights
   # depend on the whole previous generation, outside any theory)
   p = suppressMessages(compile(lw_pf_file(dir, "  particles = 50\n  resampling_scheme = multinomial")))
-  x = PF(p, number_of_particles = 50, fixed_parameter_list = list(a = 0.7), seed = 1)
+  x = PF(p, number_of_particles = 50, constants = list(a = 0.7), seed = 1)
   expect_true(is.finite(attr(x, "relative_variance")))
   y = suppressMessages(compile(system.file("extdata", "lang_marginal_smc.ilike", package = "ilike")))
   z = suppressMessages(SMC_marginal(y, algorithm = "fixed", number_of_particles = 20, seed = 1))
@@ -111,7 +111,7 @@ test_that("the variance estimate is unbiased for var(Zhat) with multinomial resa
   # (with 10 particles the replicates' estimate of var(Zhat) is itself too
   # heavy-tailed for a 15% check in 2000 runs)
   p = suppressMessages(compile(lw_pf_file(dir, "  particles = 50\n  resampling = ess(1)\n  resampling_scheme = multinomial")))
-  pf = check(function(k) PF(p, number_of_particles = 50, fixed_parameter_list = list(a = 0.7), seed = k))
+  pf = check(function(k) PF(p, number_of_particles = 50, constants = list(a = 0.7), seed = k))
   for (one in list(smc, wf, pf)) {
     expect_lt(one[["z"]], 3.5)
     expect_equal(one[["ratio"]], 1, tolerance = 0.15)

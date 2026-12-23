@@ -31,7 +31,6 @@ public:
   double operator()(const Particles &particles) const;
   double operator()(const Ensemble &particles) const;
   void find_desired_criterion(SMCOutput* current_state) {}
-  void subsample_find_desired_criterion(SMCOutput* current_state) {}
   void find_desired_criterion(EnsembleKalmanOutput* current_state) {}
   bool always_positive() const { return false; }
   void set_resampling_scheme(ResamplingScheme scheme_in) { this->scheme = scheme_in; }

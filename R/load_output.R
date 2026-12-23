@@ -786,6 +786,14 @@ load_mcmc_output = function(results_directory,
                             ilike.output = NULL,
                             wide = FALSE)
 {
+  # (MH, dev/algorithms/kalman.md) MFDS() on a hierarchical model
+  if (file.exists(file.path(results_directory, mfds_groups_file)))
+  {
+    if (isTRUE(ggmcmc) || identical(ilike.output, FALSE))
+      stop("load_mcmc_output: ggmcmc output is not available for MFDS on a hierarchical model.", call. = FALSE)
+    output = load_mfds_groups(results_directory)
+    return(if (wide) ilike_pivot_wider(output) else output)
+  }
   if (is.null(ggmcmc) && is.null(ilike.output))
   {
     ggmcmc = FALSE
@@ -1148,7 +1156,9 @@ load_enk_output = function(results_directory,
 #' of the chain, also the estimated covariance (its upper triangle) and, for
 #' principal-components moves, the eigenvalues and directions (the final
 #' state). Parameter names are prefixed with "moveK." when the MCMC consists
-#' of several moves.
+#' of several moves. A move has nothing to record until it is first used, so with
+#' moves drawn at random (weights) its values are NaN at the iterations stored
+#' before that, and for the whole of a chain that never uses it.
 #'
 #' @param results_directory The folder in which the results are stored.
 #' @param target (optional) The stored SMC iteration to read (default: the last one, which for MCMC holds the chains).

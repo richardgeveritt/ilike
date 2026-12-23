@@ -15,11 +15,12 @@ tune_rate(
   points = 100,
   current_rate = 1,
   repeats = 1,
-  model_parameter_list = list(),
+  constants = list(),
   seed = 1,
   folds = NULL,
   data = NULL,
-  split = c("random", "contiguous", "forward")
+  split = c("random", "contiguous", "forward"),
+  model_parameter_list
 )
 }
 \arguments{
@@ -44,7 +45,7 @@ Not given with \code{folds}.}
 
 \item{repeats}{(optional) The number of runs (default 1).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the random numbers (default 1).}
 
@@ -63,6 +64,8 @@ blocks, each from the second on scored by a posterior fitted to the blocks befor
 next block from the past, for time series), so that \code{folds} has K - 1 tables, for blocks 2 to K. The
 test rows are scored as the model scores them alone, given the parameters: for a time series, write the past a
 row depends on into the row (lagged values as data, e.g. \code{data = list(y = y[-1], x = y[-n])}).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list: \code{scores}, a data frame with a row per rate (\code{rate}, \code{score}, its standard deviation

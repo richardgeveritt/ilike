@@ -67,7 +67,8 @@ public:
   // categorical(matrix = P) (a path written as model statements); 0: from P
   void set_finite_states(size_t states_in) { this->finite_states = states_in; }
   bool has_missing(const Parameters &parameters) const;
-  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const;
+  double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted) const;
+  bool missing_draw_has_density() const { return true; } // (C2900)
 
   // the path as one Parameters per time (each state variable, a column; from
   // the path variables in input, or from one path matrix when there is one

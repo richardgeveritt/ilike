@@ -7,9 +7,7 @@
 #' @param parallel (optional) TRUE: the members' own work (drawing them, moving them by the transition, and simulating their predicted measurements) runs in parallel threads, in chunks of grain_size members. The results are those of parallel = FALSE with the same seed and grain_size. Needs a model written in C++ (or with ilike:: built-in functions). Used when every measurement is a Gaussian data model and the members hold only the state, with independent random numbers; otherwise the members are drawn one at a time, as with parallel = FALSE.
 #' @param enkf_iterations_to_store (optional) The number of iterations of filter output stored in memory as the algorithm is running (cannot be fewer than 2).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?
-#' @param model_parameter_list (optional) A list containing parameters for the model.
-#' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
-#' @param fixed_parameter_list (optional) A list containing parameters to condition on.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param external_packages (optional) A vector of names of other R packages the functions rely on.
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
@@ -23,6 +21,9 @@
 #' @param scramble (optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).
 #' @param smoother (optional) TRUE: also the ensemble Kalman smoother (each member's states updated by every later observation, through the ensemble's cross-covariances), returned as the attribute smoothed: an array of member, time and state element. Approximate, as the filter is.
 #' @param lag (optional) With smoother = TRUE: at each step only the states of the last lag times are updated (0, the default: all).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param fixed_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return Estimate of the marginal likelihood; with smoother = TRUE, its attribute smoothed holds the smoothed members.
 #' @export
 EnKF = function(recipe,
@@ -32,9 +33,7 @@ EnKF = function(recipe,
                                   parallel = FALSE,
                                   enkf_iterations_to_store = 2,
                                   write_to_file_at_each_iteration = TRUE,
-                                  model_parameter_list = list(),
-                                  algorithm_parameter_list = list(),
-                                  fixed_parameter_list = list(),
+                                  constants = list(),
                                   external_packages = c(),
                                   julia_bin_dir="",
                                   julia_required_libraries=c(),
@@ -47,14 +46,18 @@ EnKF = function(recipe,
                                   random_numbers = "independent",
                                   scramble = "owen",
                                   smoother = FALSE,
-                                  lag = 0)
+                                  lag = 0,
+                                  model_parameter_list,
+                                  algorithm_parameter_list,
+                                  fixed_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
 
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
-                     model_parameter_list = model_parameter_list,
+                     constants = constants,
                      external_packages = external_packages,
                      julia_bin_dir = julia_bin_dir,
                      julia_required_libraries = julia_required_libraries,
@@ -65,9 +68,9 @@ EnKF = function(recipe,
 
   # a recipe in the ilike language: the algorithm to run, and the constants
   # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list, enk_likelihood_allowed = TRUE)
+  prepared = prepare_recipe(recipe, algorithm, constants, enk_likelihood_allowed = TRUE)
   recipe = prepared$recipe
-  model_parameter_list = prepared$model_parameter_list
+  constants = prepared$constants
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
   # parallel = TRUE: refuse models that call R; pass the number of threads
   recipe = prepare_parallel(recipe, parallel)
@@ -77,6 +80,7 @@ EnKF = function(recipe,
   else
     results_directory = ""
 
+  seed_given = !is.null(seed)
   if (is.null(seed))
   {
     seed = ilike_rdtsc()
@@ -123,31 +127,19 @@ EnKF = function(recipe,
   #   enk_shifter_method = list(method='stochastic')
   # }
 
-  if (length(fixed_parameter_list)==0)
-  {
-    return(do_ensemble_kalman_filter(recipe,
-                                     model_parameter_list,
-                                     algorithm_parameter_list,
-                                     number_of_ensemble_members,
-                                     enkf_iterations_to_store,
-                                     write_to_file_at_each_iteration,
-                                     parallel,
-                                     grain_size,
-                                     results_directory,
-                                     seed))
-  }
-  else
-  {
-    return(do_ensemble_kalman_filter_with_fixed_params(recipe,
-                                     model_parameter_list,
-                                     algorithm_parameter_list,
-                                     fixed_parameter_list,
-                                     number_of_ensemble_members,
-                                     enkf_iterations_to_store,
-                                     write_to_file_at_each_iteration,
-                                     parallel,
-                                     grain_size,
-                                     results_directory,
-                                     seed))
-  }
+  # (write_algorithm() stops here, and describes the run from these)
+  prepared_run("EnKF", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
+               algorithm_parameters = list(), fixed = list(), number_of_particles = number_of_ensemble_members,
+               estimator = estimator, random_numbers = random_numbers, smoother = smoother, lag = lag, seed = if (seed_given) seed else NULL)
+
+  return(do_ensemble_kalman_filter(recipe,
+                                   constants,
+                                   proposal_constants(recipe, constants),
+                                   number_of_ensemble_members,
+                                   enkf_iterations_to_store,
+                                   write_to_file_at_each_iteration,
+                                   parallel,
+                                   grain_size,
+                                   results_directory,
+                                   seed))
 }

@@ -18,6 +18,7 @@ namespace ilike
 class DiscreteBouncyProposalKernel : public HMCProposalKernel
 {
 public:
+  std::string kernel_name() const { return "bouncy"; } // (C2990) in messages
   DiscreteBouncyProposalKernel(const std::string &variable_in, const arma::mat &mass_in, double step_in, double persistence_in)
   :HMCProposalKernel(variable_in, mass_in, step_in, 1), persistence(persistence_in) {}
   DiscreteBouncyProposalKernel(const DiscreteBouncyProposalKernel &another) = default;

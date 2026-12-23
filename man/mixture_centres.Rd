@@ -24,5 +24,5 @@ Layered adaptive importance sampling: the states of one or more MCMC chains
 components of an importance proposal (the lower layer), for example
 \code{proposal = mixture(k in 1:K, mvnorm(theta, centres[k, ], S))} in an
 algorithm section, with \code{centres} and \code{K} given to
-\code{\link{compile}} through \code{model_parameter_list}.
+\code{\link{compile}} through \code{constants}.
 }

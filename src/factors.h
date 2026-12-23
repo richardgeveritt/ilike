@@ -105,7 +105,7 @@ public:
   // (B2) a variable some factor owns that has no value in parameters, and its
   // draw (LikelihoodEstimator::has_missing, draw_missing); none by default
   virtual bool has_missing(const Parameters &parameters) const { return false; }
-  virtual void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) {}
+  virtual double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted) { return 0.0; } // (C2900: the sum of the factors')
   
 protected:
   

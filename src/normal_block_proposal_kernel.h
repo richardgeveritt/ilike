@@ -28,6 +28,7 @@ class NormalBlockProposalKernel : public HMCProposalKernel
 {
 
 public:
+  std::string kernel_name() const { return "gibbs"; } // (C2990) in messages
 
   NormalBlockProposalKernel();
   virtual ~NormalBlockProposalKernel();

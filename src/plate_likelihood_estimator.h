@@ -31,6 +31,17 @@ typedef double (*PlateTermPtr)(const Parameters &parameters,
                                const Data &data,
                                const arma::mat &terms,
                                size_t term);
+// (C2740) the log densities of n terms (which[0], ..., which[n - 1], or first,
+// first + 1, ... if which is NULL), term t's put in values[t]: generated for
+// terms that read a series (a node reading its own earlier elements), whose
+// elements are then computed once for the n terms and not once for each
+typedef void (*PlateTermsPtr)(const Parameters &parameters,
+                              const Data &data,
+                              const arma::mat &terms,
+                              const uint32_t* which,
+                              size_t first,
+                              size_t n,
+                              double* values);
 // the factor's gradient with respect to one variable (generated from its
 // terms, dev/plan.md I4e)
 typedef arma::mat (*PlateGradientPtr)(const std::string &variable,
@@ -116,8 +127,7 @@ public:
   std::vector<double> term_values(const Parameters &parameters) const
   {
     std::vector<double> values(this->terms.n_rows);
-    for (size_t t = 0; t < values.size(); ++t)
-      values[t] = this->term(parameters, t);
+    this->fill_terms(parameters, NULL, 0, values.size(), values.data());
     return values;
   }
 
@@ -192,6 +202,7 @@ public:
   // (C541, pdmp.md W1-11 (c)) the gradient of chosen terms for local BPS, the
   // prior's plate's too (unlike rows_gradients, which minibatches use and
   // which a prior, always exact, does not have)
+  void set_terms(PlateTermsPtr terms_in) { this->terms_function = terms_in; } // (C2740)
   void set_term_gradients(PlateRowsGradientsPtr term_gradients_in) { this->term_gradients_function = term_gradients_in; }
   // (GB10, dev/algorithms/generalised-bayes.md GB-10) the gradients of each
   // term t (in variable's shape, without the scale), for pro's log score;
@@ -228,9 +239,12 @@ protected:
   void build_structure();
   const Data &plate_data() const;
   double term(const Parameters &parameters, size_t t) const;
+  // (C2740) the terms which[0..n-1] (or, if NULL, first..first+n-1), each t's in values[t]
+  void fill_terms(const Parameters &parameters, const uint32_t* which, size_t first, size_t n, double* values) const;
 
   PlateStructurePtr structure;
   PlateTermPtr term_function;
+  PlateTermsPtr terms_function = NULL; // (C2740; only for terms reading a series)
   PlateGradientPtr gradient_function = NULL;
   PlateHessianPtr hessian_function = NULL; // (C503)
   PlateGradientsPtr gradients_function = NULL;

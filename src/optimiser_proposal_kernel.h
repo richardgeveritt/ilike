@@ -64,6 +64,8 @@ namespace ilike
 class OptimiserProposalKernel : public LangevinProposalKernel
 {
 public:
+  void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
+  std::string kernel_name() const { return std::string(this->name()).substr(7); } // (C2990) in messages
 
   // (C1768) on a whole variable in loops to a model indicator: the step on the
   // active entries alone (the gradient 0 at the others, as an exact one is but
@@ -154,7 +156,6 @@ protected:
   // (E) log f(x(z)) at a point (without log|dx/dz|; -inf where undefined)
   double objective_at(const Particle &particle, const Parameters &current, const arma::colvec &point) const;
   // (E) a line search needs exact values: refuses a factor whose value is an estimate
-  void refuse_estimates(const Particle &particle) const;
   // the gradient of log f(x(z)) on the step's scale, without log|dx/dz|, at
   // the particle (from the move's gradient source: the gradient estimator, a
   // minibatch, or spsa with c_k)

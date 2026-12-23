@@ -435,11 +435,13 @@ bool VectorFactors::has_missing(const Parameters &parameters) const
   return false;
 }
 
-void VectorFactors::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+double VectorFactors::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted)
 {
+  double log_density = 0.0;
   for (auto &estimator : this->likelihood_estimators)
     if (estimator->has_missing(parameters))
-      estimator->draw_missing(rng, parameters);
+      log_density = log_density + estimator->draw_missing(rng, parameters, weighted);
+  return log_density;
 }
 
 }

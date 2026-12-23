@@ -83,13 +83,14 @@ write_data_record = function(recipe, results_directory)
 #'   old data's share (default: that share, then the section's own points beyond it; with a filter, each new
 #'   observation in turn).
 #' @param number_of_particles (optional) The number of particles (default: the stored run's).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the random numbers.
 #' @param store_output (optional) Whether the continuation's simulation-based factors keep their final
 #'   simulations (\code{store_output} of their estimators, for this run only; default TRUE), so that the
 #'   continuation can itself be continued exactly. FALSE writes much smaller result files, and a later
 #'   continuation then draws new simulations at its restart, losing effective sample size there.
 #' @param ... Other arguments of \code{\link{SMC_with_MCMC}}.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return The estimate of \eqn{\log p(y_{\mathrm{new}} \mid y_{\mathrm{old}})}, with attributes
 #'   \code{log_evidence} (the total, the stored run's plus the estimate), \code{start} (the old data's share) and
 #'   \code{continued} (the directory continued).
@@ -102,13 +103,15 @@ continue_SMC = function(results,
                         algorithm = NULL,
                         schedule = NULL,
                         number_of_particles = NULL,
-                        model_parameter_list = list(),
+                        constants = list(),
                         seed = NULL,
                         store_output = TRUE,
-                        ...)
+                        ...,
+                        model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   if (!is.logical(store_output) || (length(store_output) != 1) || is.na(store_output))
     stop("continue_SMC: store_output is TRUE or FALSE.", call. = FALSE)
   if (!is.list(data) || is.null(names(data)) || any(names(data) == ""))
@@ -239,7 +242,7 @@ continue_SMC = function(results,
   previous = file.path(results, "ilike_continuation.rds")
   stored = if (file.exists(previous)) readRDS(previous) else NULL
   old = if (!is.null(stored)) stored$data else {
-    prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+    prepared = prepare_recipe(recipe, algorithm, constants)
     do_get_data(prepared$recipe)
   }
   # (C1080) the recipe's data must be those the stored run took in (a run written before this check has no record)
@@ -638,7 +641,7 @@ continue_SMC = function(results,
     if (is.list(recipe$factor[[k]]$sbi_likelihood$parameters))
       recipe$factor[[k]]$sbi_likelihood$parameters$store_output = store_output
   increment = SMC_with_MCMC(recipe, results_name = results_name, results_path = results_path,
-                            number_of_particles = number_of_particles, model_parameter_list = model_parameter_list,
+                            number_of_particles = number_of_particles, constants = constants,
                             algorithm = algorithm, seed = seed, ...)
   total = stored_total + as.numeric(increment)
   # (GB-16) an MMD's term in the observations only is that of all the data, so with the new rows each restored

@@ -225,11 +225,7 @@ namespace ilike
     void weight_for_adapting_sequence(const Index *index,
                                       Particles &current_particles);
 
-    MoveOutput *subsample_move(RandomNumberGenerator &rng,
-                               const Particle &particle) const;
 
-    void subsample_weight_for_adapting_sequence(const Index *index,
-                                                Particles &current_particles);
 
   protected:
     SMCOutput *specific_run();
@@ -288,20 +284,8 @@ namespace ilike
     void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput *simulation,
                                                       const Parameters &conditioned_on_parameters);
 
-    void subsample_simulate_smc(SMCOutput *simulation);
 
-    void subsample_evaluate_smc(SMCOutput *simulation);
-    void subsample_evaluate_smcfixed_part_smc(SMCOutput *simulation);
-    void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput *simulation);
 
-    void subsample_simulate_smc(SMCOutput *simulation,
-                                const Parameters &conditioned_on_parameters);
-    void subsample_evaluate_smc(SMCOutput *simulation,
-                                const Parameters &conditioned_on_parameters);
-    void subsample_evaluate_smcfixed_part_smc(SMCOutput *simulation,
-                                              const Parameters &conditioned_on_parameters);
-    void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput *simulation,
-                                                                const Parameters &conditioned_on_parameters);
 
     // This sets the scale of the abc kernel: function could be generalised to do other types of adaptation once the points are simulated
     void set_abc_scale(Particles* particles);
@@ -360,6 +344,7 @@ namespace ilike
         this->set_lag(1);
     }
     bool gradient_available(const std::string &variable) const { return this->has_abc_gradient(); }
+    bool gives_gradient() const { return this->has_points_variable() || this->has_abc_gradient(); } // (C2990)
     bool has_abc_gradient() const
     {
       return this->abc_records && ((this->abc_generator_jacobian != NULL) || (this->abc_generator_vjp != NULL) ||

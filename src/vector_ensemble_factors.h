@@ -59,6 +59,9 @@ public:
   EnsembleFactorVariables* subsample_simulate_ensemble_factor_variables(const Parameters &simulated_parameters) const;
 
   bool need_Cxx() const;
+
+  arma::colvec log_increment_terms(const Ensemble* ensemble, double inverse_incremental_temperature) const;
+  void log_likelihood_moments(const Ensemble* ensemble, double &mean, double &variance) const;
   
   void find_Cygivenx(const arma::mat &inv_Cxx,
                      const std::vector<arma::mat> &Cxys,
@@ -82,14 +85,6 @@ public:
                                               double inverse_incremental_temperature) const;
   double get_unbiased_inversion_incremental_likelihood(Ensemble* ensemble,
                                                        double inverse_incremental_temperature) const;
-  void get_path1_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                  std::vector<double> &log_measurement_likelihood_means,
-                                                  double temperature,
-                                                  double multiplier) const;
-  void get_path2_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                  std::vector<double> &log_measurement_likelihood_means,
-                                                  std::vector<double> &log_measurement_likelihood_variances) const;
-  
   void calculate_kalman_gains(Ensemble* ensemble,
                               double inverse_incremental_temperature) const;
   
@@ -108,6 +103,19 @@ public:
   }
 
 protected:
+
+  // (C2510) all the factors as one measurement: its data and mean, the
+  // covariance of its noise (block diagonal) and its total covariance
+  arma::colvec joint_data() const;
+  arma::colvec joint_mean(const Ensemble* ensemble) const;
+  arma::mat joint_noise_covariance(double inverse_incremental_temperature) const;
+  arma::mat joint_covariance(const Ensemble* ensemble, double inverse_incremental_temperature) const;
+  void set_kalman_gains(Ensemble* ensemble, const arma::mat &covariance) const;
+  // the log of (2 pi)^(d(1 - 1/r)/2) |R|^((1 - 1/r)/2) r^(d/2)
+  double log_tempering_constant(double inverse_incremental_temperature) const;
+
+  arma::mat noise_free_measurements(const Ensemble* ensemble, size_t i) const;
+  arma::colvec squared_distances(const Ensemble* ensemble, size_t i, const arma::mat &R) const;
   
   void make_copy(const VectorEnsembleFactors &another);
   

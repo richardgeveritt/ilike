@@ -11,7 +11,7 @@ twisted_pf <- function(A, b, c, particles, seed)
   prepared = ilike:::prepare_recipe(recipe, "bootstrap", list())
   model = prepared$recipe
   model$twisting = list(type = "given")
-  ilike:::do_particle_filter_with_policy(model, prepared$model_parameter_list, list(), particles,
+  ilike:::do_particle_filter_with_policy(model, prepared$constants, list(), particles,
                                          A, b, c, seed)
 }
 

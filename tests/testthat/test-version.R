@@ -152,3 +152,52 @@ test_that("the version step: older screened moves without refresh get refresh = 
   expect_equal(up, c(old[1], "  move m = metropolis(norm_rw(theta, 1), screen = [s], refresh = false)", old[3:5]))
   expect_equal(ilike:::convert_ilike_version_lines(up, "0.0.165.0", "0.0.164.0"), up)
 })
+
+test_that("the version step: older am() and rb_am() on hmc, nuts and hug get random_walk_step = true", {
+  steps = Filter(function(s) s$at == "0.0.248.2", ilike:::.ilike_version_steps)[[1]]
+  old = c("algorithm mcmc {",
+          "  move m1 = metropolis_hastings(hmc(x, step = 0.1, steps = 5),",
+          "    adapt = am())",
+          "  move m2 = nuts(y, step = 0.1, adapt = rb_am(kappa = 0.7)) // am()",
+          "  move m3 = metropolis(mvnorm_rw(z, diag(2)), adapt = am())",
+          "  move m4 = metropolis_hastings(hug(w, step = 0.1, steps = 5), adapt = scaled_am())",
+          "}")
+  new = steps$up(old)
+  expect_identical(new[3], "    adapt = am(random_walk_step = true))")
+  expect_identical(new[4], "  move m2 = nuts(y, step = 0.1, adapt = rb_am(kappa = 0.7, random_walk_step = true)) // am()")
+  expect_identical(new[-(3:4)], old[-(3:4)])
+  expect_identical(steps$up(new), new)
+  expect_identical(steps$down(new), old)
+  expect_error(steps$down(old), "have no earlier form")
+})
+
+test_that("the version step: older MFDS sections get noise = estimated and the stochastic update", {
+  steps = Filter(function(s) s$at == "0.0.249.0", ilike:::.ilike_version_steps)[[1]]
+  old = c("algorithm mfds { // noise = known",
+          "  ensemble_members = 100",
+          "}",
+          "algorithm my_mfds { shifter = adjustment() }",
+          "algorithm other { delta_t = 0.2 }",
+          "algorithm mcmc { move m = metropolis(norm_rw(x, 1)) }", "")
+  new = steps$up(old)
+  expect_identical(new, c("algorithm mfds { noise = estimated; shifter = stochastic(); // noise = known",
+                          old[2:3],
+                          "algorithm my_mfds { noise = estimated; shifter = adjustment() }",
+                          "algorithm other { noise = estimated; shifter = stochastic(); delta_t = 0.2 }",
+                          old[6:7]))
+  expect_identical(steps$up(new), new)
+  expect_no_match(steps$down(new)[4:5], "noise")
+  expect_error(steps$down(old), "has no earlier form")
+})
+
+test_that("the version step: older MFDS sections of files with gaussian_abc get noise = estimated", {
+  steps = Filter(function(s) s$at == "0.0.269.0", ilike:::.ilike_version_steps)[[1]]
+  old = c("  factor f = sbi(gaussian_abc(number_of_points = 1), simulate = cpp::s, data = y)", "algorithm mfds { termination = iterations(5) }")
+  new = steps$up(old)
+  expect_identical(new, c(old[1], "algorithm mfds { noise = estimated; termination = iterations(5) }"))
+  expect_identical(steps$down(new), new)
+  expect_error(steps$down(old), "has no earlier form")
+  other = sub("gaussian_abc", "euclidean_uniform_abc", old)
+  expect_identical(steps$up(other), other)
+  expect_identical(steps$down(other), other)
+})

@@ -113,8 +113,7 @@
 #' @param grain_size (optional) The number of pairs run together, each chunk with its own random-number stream (default 1).
 #' @param store (optional) The names of the variables to write (default NULL: every variable).
 #' @param write_factor_output (optional) If TRUE, write each point's factor outputs; FALSE (the default) writes only the points.
-#' @param model_parameter_list (optional) A list containing parameters for the model.
-#' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param external_packages (optional) A vector of names of other R packages the functions rely on.
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
@@ -123,6 +122,8 @@
 #' @param seed (optional) The seed for the random number generator.
 #' @param progress (optional) If TRUE, show a progress bar while the algorithm runs.
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return (invisibly) A data frame with one row per pair: Pair, MeetingTime (tau; NA for a pair stopped at the cap), Met (FALSE for such a pair) and Cost (the number of steps of one chain's kernel, counting a coupled step as two), with attributes burn_in, length, lag and cap. With a budget, also Worker, Round (the pair's place in its worker's sequence) and Kept (whether it counts), with attributes budget and workers; a pair stopped because it would have ended past its worker's budget has MeetingTime NA and Kept FALSE.
 #' @export
 unbiased_MCMC = function(recipe,
@@ -140,8 +141,7 @@ unbiased_MCMC = function(recipe,
                          grain_size = 1,
                          store = NULL,
                          write_factor_output = FALSE,
-                         model_parameter_list = list(),
-                         algorithm_parameter_list = list(),
+                         constants = list(),
                          external_packages = c(),
                          julia_bin_dir = "",
                          julia_required_libraries = c(),
@@ -150,11 +150,14 @@ unbiased_MCMC = function(recipe,
                          seed = NULL,
                          progress = getOption("ilike.progress", interactive()),
                          algorithm = NULL,
-                         tau_one = FALSE)
+                         tau_one = FALSE,
+                         model_parameter_list,
+                         algorithm_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
-                     model_parameter_list = model_parameter_list,
+                     constants = constants,
                      external_packages = external_packages,
                      julia_bin_dir = julia_bin_dir,
                      julia_required_libraries = julia_required_libraries,
@@ -163,9 +166,9 @@ unbiased_MCMC = function(recipe,
   else if (!is.list(recipe))
     stop("recipe must be a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.", call. = FALSE)
 
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  prepared = prepare_recipe(recipe, algorithm, constants)
   recipe = prepared$recipe
-  model_parameter_list = prepared$model_parameter_list
+  constants = prepared$constants
   given = names(match.call())[-1]
   # estimator = unbiased(burn_in = k, length = l, lag = L) in the section
   settings = prepared$settings
@@ -227,7 +230,7 @@ unbiased_MCMC = function(recipe,
   # (UM-28) an annealing sequence in the section: its factors held at each
   # chain's power, the sequence's variable given in initial_values (which no
   # move changes); any other sequence is refused
-  annealing = get_smc_sequences(recipe, model_parameter_list)
+  annealing = get_smc_sequences(recipe, constants)
   # (path-sampling.md PS-10) sequence = parameter(s, ...): s held at the value
   # each pair starts with (both chains the same; no move changes it)
   if (!is.null(annealing) && (base::length(annealing$sequences) == 1) &&
@@ -303,7 +306,7 @@ unbiased_MCMC = function(recipe,
       initial_values = rep(initial_values, 2*pairs)
     else if (base::length(initial_values) != 2*pairs)
       stop("unbiased_MCMC: initial_values has one initial value (for every chain) or one per chain (two per pair).", call. = FALSE)
-    check_initial_values(initial_values, recipe$declarations, model_parameter_list)
+    check_initial_values(initial_values, recipe$declarations, constants)
     # (UM-28) path_sampling's starts are independent draws from the prior,
     # which the check cannot tell from chosen values
     if (!isTRUE(recipe$ilike_starts_are_draws))
@@ -311,7 +314,11 @@ unbiased_MCMC = function(recipe,
   }
 
   if (!is.null(budget) && (base::length(initial_values) == 1))
-    check_initial_values(initial_values, recipe$declarations, model_parameter_list)
+    check_initial_values(initial_values, recipe$declarations, constants)
+  weights = get_method(recipe, "mcmc_weights")
+  prepared_run("unbiased_MCMC", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants, algorithm_parameters = list(),
+               fixed = list(), pairs = pairs, burn_in = burn_in, length = length, lag = lag, cap = cap, workers = workers, budget = budget,
+               tau_one = tau_one, initial_values = initial_values, weights = if (is.null(weights)) list() else weights, seed = seed)
   if (!results_name == "")
     results_directory = make_results_directory(results_name, results_path)
   else
@@ -350,13 +357,13 @@ unbiased_MCMC = function(recipe,
   }
 
   if (!is.null(budget))
-    return(invisible(unbiased_mcmc_budget(recipe, model_parameter_list, algorithm_parameter_list, initial_values,
+    return(invisible(unbiased_mcmc_budget(recipe, constants, initial_values,
                                           mcmc_termination_method, mcmc_weights_method, burn_in, length, lag, unmoved,
                                           workers, budget, parallel, grain_size, results_directory, seed)))
 
   tau = do_unbiased_mcmc(recipe,
-                         model_parameter_list,
-                         algorithm_parameter_list,
+                         constants,
+                         proposal_constants(recipe, constants),
                          initial_values,
                          mcmc_termination_method,
                          mcmc_weights_method,
@@ -400,7 +407,7 @@ unbiased_MCMC = function(recipe,
 # a round is capped where the richest worker's budget would end: a pair
 # that has not met by then would end past its worker's budget and is left
 # out anyway, and the cap does not change the pairs that meet before it.
-unbiased_mcmc_budget <- function(recipe, model_parameter_list, algorithm_parameter_list, initial_values, mcmc_termination_method,
+unbiased_mcmc_budget <- function(recipe, constants, initial_values, mcmc_termination_method,
                                  mcmc_weights_method, burn_in, length, lag, unmoved, workers, budget, parallel, grain_size,
                                  results_directory, seed)
 {
@@ -428,7 +435,7 @@ unbiased_mcmc_budget <- function(recipe, model_parameter_list, algorithm_paramet
       round_directory = file.path(round_folder, "ilike")
     }
     starts = if (base::length(initial_values) == 1) rep(initial_values, 2*n) else list()
-    tau = do_unbiased_mcmc(recipe, model_parameter_list, algorithm_parameter_list, starts, mcmc_termination_method,
+    tau = do_unbiased_mcmc(recipe, constants, proposal_constants(recipe, constants), starts, mcmc_termination_method,
                            mcmc_weights_method, n, length, lag, unmoved, round_cap, parallel, grain_size, round_directory,
                            seed + (round - 1)*2^36)
     if (round_directory != "")
@@ -1476,7 +1483,7 @@ craiu_meng_bound <- function(J)
 #' @param recipe A compiled ilike recipe, or an ilike file, or a vector of ilike files.
 #' @param pairs (optional) The number of pairs of the pilot (default 100).
 #' @param quantile (optional) The quantile of tau - 1 that sets burn_in (default 0.99).
-#' @param ... Other arguments of unbiased_MCMC (such as algorithm, initial_values, seed, parallel or model_parameter_list); not burn_in, length, lag or results_name.
+#' @param ... Other arguments of unbiased_MCMC (such as algorithm, initial_values, seed, parallel or constants); not burn_in, length, lag or results_name.
 #' @return A list: burn_in, length and lag (the suggested settings), meeting_times (the pilot's, as unbiased_MCMC returns them) and bounds (the total variation bound of the pilot, from coupling_bounds).
 #' @export
 tune_unbiased_MCMC <- function(recipe, pairs = 100, quantile = 0.99, ...)

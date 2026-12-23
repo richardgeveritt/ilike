@@ -350,6 +350,24 @@ gaussian_adaptor(GaussianAdaptationMethod method, AdaptorFit fit)
                                                            arguments.logical("averaged"));
     if (venter.on)
       adaptor->set_venter(venter);
+    // (C2420) am and rb_am learn the covariance only; hmc, nuts and hug keep
+    // the step given, and the user is told so
+    if ((method == GaussianAdaptationMethod::AM) || (method == GaussianAdaptationMethod::RB_AM))
+    {
+      const bool stepped = is_one_of(context.proposal_type, {"hmc", "nuts", "hug"});
+      const bool random_walk_step = arguments.logical("random_walk_step");
+      if (random_walk_step && !stepped)
+      {
+        delete adaptor;
+        Rcpp::stop(context.block + ",ilike::" + arguments.builtin() + ": random_walk_step is for the proposals hmc, nuts and hug.");
+      }
+      adaptor->set_random_walk_step(random_walk_step);
+      if (stepped && !random_walk_step)
+        Rcpp::warning("adapt = " + arguments.builtin() + "() on " + context.proposal_type + "(" + stacked_display_name(arguments.variable("variable")) +
+                      ", ...) learns the covariance only: the step given is used for the whole run. A step that suits the starting "
+                      "covariance may be too small or too large for the learned one. To adapt the step too, use scaled_am(), or "
+                      "dual_averaging(until = iterations(n), mass = dense).");
+    }
     return adaptor;
   };
 }
@@ -375,6 +393,12 @@ static ArgumentSpec adaptor_refresh()
   return optional("refresh", T::Integer, RecipeValue(0.0),
                   "update the proposal every refresh iterations (0: the default, every d iterations; "
                   "every iteration for online_pc_am)").at_least(0.0);
+}
+static ArgumentSpec adaptor_random_walk_step()
+{
+  return optional("random_walk_step", T::Logical, RecipeValue(false),
+                  "for hmc, nuts and hug: true sets the step to 2.38/sqrt(d) at the first update, in place of the one given "
+                  "(what am and rb_am did before version 0.0.248.2; a rule for random walks)");
 }
 static ArgumentSpec adaptor_averaged()
 {
@@ -1459,7 +1483,7 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "am";
     b.description = "adaptive Metropolis (Andrieu & Thoms 2008, Algorithm 2)";
-    b.arguments = {the_variable(), adaptor_kappa(), adaptor_constant(), adaptor_refresh(), adaptor_averaged()};
+    b.arguments = {the_variable(), adaptor_kappa(), adaptor_constant(), adaptor_refresh(), adaptor_averaged(), adaptor_random_walk_step()};
     b.roles = {R::MCMCAdaptor};
     b.mcmc_adaptor = gaussian_adaptor(GaussianAdaptationMethod::AM, am_only_fit);
     table.push_back(b);
@@ -1468,7 +1492,7 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "rb_am";
     b.description = "Rao-Blackwellised adaptive Metropolis (Andrieu & Thoms 2008, Algorithm 3)";
-    b.arguments = {the_variable(), adaptor_kappa(), adaptor_constant(), adaptor_refresh(), adaptor_averaged()};
+    b.arguments = {the_variable(), adaptor_kappa(), adaptor_constant(), adaptor_refresh(), adaptor_averaged(), adaptor_random_walk_step()};
     b.roles = {R::MCMCAdaptor};
     b.mcmc_adaptor = gaussian_adaptor(GaussianAdaptationMethod::RB_AM, am_fit);
     table.push_back(b);
@@ -2467,7 +2491,7 @@ static std::vector<Builtin> make_registry()
     b.description = "complete-data density of a state-space model whose latent path is a variable";
     b.arguments = {model(), required("path", T::String, "the variable holding the path (the inner file's state, one row per time)"),
                    // (dev/algorithms/conditional-smc.md B2) the inner file's filter's, if it has one
-                   optional("particles", T::Integer, RecipeValue(), "particles of the filter that draws a first path when the chain starts without one").at_least(1.0)};
+                   optional("particles", T::Integer, RecipeValue(), "particles of the filter that draws a first path when none is given (for a chain, or for each point of IS and SMC, which weight it)").at_least(1.0)};
     table.push_back(b);
 
     // integrate u with is(points = N) (dev/plan.md 3.21, step (b)): the

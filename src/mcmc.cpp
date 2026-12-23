@@ -249,6 +249,13 @@ void MCMC::update_index_with_cut(const Index* move_index)
   this->index_with_cut.reset(new VectorIndex(both));
 }
 
+void MCMC::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  for (const ProposalKernel* proposal : this->get_proposals())
+    if (proposal != NULL)
+      proposal->factor_needs(needs);
+}
+
 const Index* MCMC::get_new_outputs_index(const Index* move_index) const
 {
   if (this->index_with_cut!=NULL)
@@ -470,6 +477,15 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
   }
   if (adapting)
     mcmc_output->finish_adaptation();
+  // (C2840) the chain's last dropped particle (a rejected proposal, or the
+  // predecessor of an accepted one) is not used again: its inner runs leave
+  // their objects for the next chain's first proposal, and the rest is freed
+  // now
+  if (scratch.factor_variables != NULL)
+  {
+    scratch.give_objects_for_reuse();
+    scratch.factor_variables.reset();
+  }
   mcmc_output->set_current(std::move(current_particle));
   mcmc_output->reset_counter();
   return mcmc_output;

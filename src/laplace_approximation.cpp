@@ -758,6 +758,18 @@ LaplaceProposalKernel::LaplaceProposalKernel(const std::vector<std::string> &var
     this->transform_held.reset(transform_in->duplicate());
 }
 
+void LaplaceProposalKernel::set_degrees_of_freedom(double degrees_of_freedom_in)
+{
+  if (this->source != NULL)
+    Rcpp::stop("LaplaceProposalKernel: degrees of freedom are for a mean and covariance.");
+  const double nu = degrees_of_freedom_in;
+  const double d = double(this->mean.n_elem);
+  if (!(nu > 0.0) || !std::isfinite(nu))
+    Rcpp::stop("LaplaceProposalKernel: the degrees of freedom must be positive.");
+  this->degrees_of_freedom = nu;
+  this->log_normaliser = std::lgamma(0.5*(nu + d)) - std::lgamma(0.5*nu) - 0.5*d*std::log(nu*M_PI) - arma::accu(arma::log(this->chol_lower.diag()));
+}
+
 LaplaceProposalKernel::LaplaceProposalKernel(std::shared_ptr<const LaplaceApproximation> source_in, const std::string &variable_in,
                                              arma::uword rows_in, arma::uword cols_in)
 :IndependentProposalKernel(), variables(1, variable_in), source(source_in), rows(rows_in), cols(cols_in)
@@ -796,6 +808,7 @@ void LaplaceProposalKernel::make_copy(const LaplaceProposalKernel &another)
   this->chol_lower = another.chol_lower;
   this->chol_inverse = another.chol_inverse;
   this->log_normaliser = another.log_normaliser;
+  this->degrees_of_freedom = another.degrees_of_freedom;
   this->source = another.source;
   this->rows = another.rows;
   this->cols = another.cols;
@@ -824,6 +837,8 @@ double LaplaceProposalKernel::evaluate_independent_kernel(const Parameters &prop
   }
   const arma::colvec z = z_parameters.get_colvec(this->variables);
   const arma::colvec w = this->chol_inverse*(z - this->mean);
+  if (this->degrees_of_freedom > 0.0)
+    return this->log_normaliser - 0.5*(this->degrees_of_freedom + double(w.n_elem))*std::log1p(arma::dot(w, w)/this->degrees_of_freedom) + jacobian;
   return this->log_normaliser - 0.5*arma::dot(w, w) + jacobian;
 }
 
@@ -856,6 +871,8 @@ Parameters LaplaceProposalKernel::independent_simulate(RandomNumberGenerator &rn
   arma::colvec e(this->mean.n_elem);
   for (arma::uword i = 0; i < e.n_elem; ++i)
     e(i) = rnorm(rng);
+  if (this->degrees_of_freedom > 0.0) // (a normal over sqrt(chi^2_nu/nu))
+    e = e/std::sqrt(rgamma(rng, 0.5*this->degrees_of_freedom, 0.5*this->degrees_of_freedom));
   const arma::colvec z = this->mean + this->chol_lower*e;
   Parameters output;
   arma::uword offset = 0;

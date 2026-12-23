@@ -926,15 +926,10 @@ double PlateLikelihoodEstimatorOutput::tempered_evaluate(const Parameters &param
     if (this->partial)
       for (uint32_t t : this->pending)
         if (t < this->active)
-        {
-          this->tree[this->leaves + t] = p->term(parameters, t);
           changed.push_back(t);
-        }
     for (size_t t = this->active; t < needed; ++t)
-    {
-      this->tree[this->leaves + t] = p->term(parameters, t);
       changed.push_back(uint32_t(t));
-    }
+    p->fill_terms(parameters, changed.data(), 0, changed.size(), this->tree.data() + this->leaves);
     if (needed > this->active)
       this->active = needed;
     if (4*changed.size() > n)
@@ -958,8 +953,7 @@ double PlateLikelihoodEstimatorOutput::tempered_evaluate(const Parameters &param
   else
   {
     this->size_tree(n);
-    for (size_t t = 0; t < needed; ++t)
-      this->tree[this->leaves + t] = p->term(parameters, t);
+    p->fill_terms(parameters, NULL, 0, needed, this->tree.data() + this->leaves);
     this->active = needed;
     this->build_tree();
   }
@@ -985,8 +979,7 @@ double PlateLikelihoodEstimatorOutput::plate_evaluate(const Parameters &paramete
                      tree_fits(this->tree, this->leaves, n);
   if (use_pending)
   {
-    for (uint32_t t : this->pending)
-      this->tree[this->leaves + t] = p->term(parameters, t);
+    p->fill_terms(parameters, this->pending.data(), 0, this->pending.size(), this->tree.data() + this->leaves);
     if (4*this->pending.size() > n)
       this->build_tree();
     else
@@ -1009,8 +1002,7 @@ double PlateLikelihoodEstimatorOutput::plate_evaluate(const Parameters &paramete
   else
   {
     this->size_tree(n);
-    for (size_t t = 0; t < n; ++t)
-      this->tree[this->leaves + t] = p->term(parameters, t);
+    p->fill_terms(parameters, NULL, 0, n, this->tree.data() + this->leaves);
     this->build_tree();
   }
   this->terms_valid = true;
@@ -1075,13 +1067,15 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
     this->marked.assign(n, 0);
   // (under data tempering, only the terms evaluated so far)
   const size_t limit = p->tempered ? this->active : n;
+  std::vector<uint32_t> &recomputed = this->scratch_terms; // (reused: no allocation once sized)
+  recomputed.clear();
   auto recompute = [&](const std::vector<uint32_t> &readers) {
     for (uint32_t t : readers)
       if ((t < limit) && !this->marked[t])
       {
         this->marked[t] = 1;
         this->undo.push_back(std::make_pair(t, this->tree[this->leaves + t]));
-        this->tree[this->leaves + t] = p->term(parameters, t);
+        recomputed.push_back(t);
       }
   };
   const auto &elements = p->element_readers[v];
@@ -1089,6 +1083,7 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
   if (found != elements.end())
     recompute(found->second);
   recompute(p->whole_readers[v]);
+  p->fill_terms(parameters, recomputed.data(), 0, recomputed.size(), this->tree.data() + this->leaves);
   // (C905) the partial sums: along each changed term's path, or, when more
   // than a quarter of the terms changed, rebuilt whole (as plate_evaluate
   // does; the nodes are the same function of the leaves either way)

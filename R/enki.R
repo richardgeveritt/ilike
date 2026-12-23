@@ -7,8 +7,7 @@
 #' @param parallel (optional) TRUE: the members' own work (drawing them, and simulating their predicted measurements) runs in parallel threads, in chunks of grain_size members. The results are those of parallel = FALSE with the same seed and grain_size. Needs a model written in C++ (or with ilike:: built-in functions). Used when every measurement is a Gaussian data model, there is no transform and the members hold only the parameters; otherwise the members are drawn one at a time, as with parallel = FALSE.
 #' @param enki_iterations_to_store (optional) The number of iterations of EnK output stored in memory as the algorithm is running (cannot be fewer than 2).
 #' @param write_to_file_at_each_iteration (optional) Do we write the algorithm output to file at each EnK step (TRUE/FALSE)?
-#' @param model_parameter_list (optional) A list containing parameters for the recipe.
-#' @param algorithm_parameter_list (optional) A list containing named parameters for the algorithm.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param external_packages (optional) A vector of names of other R packages the functions rely on.
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
@@ -17,7 +16,9 @@
 #' @param seed (optional) The seed for the random number generator.
 #' @param grain_size (optional) The number of members whose own work is done together, as one chunk (default 64; before version 0.0.237.1 it was 100000, so that all members were one chunk). Each chunk has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more members than grain_size (and not on whether the run is parallel).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
-#' @param estimator (optional) The estimator of the evidence: "product" (default; the Monte Carlo estimate of each step's ratio, as in SMC), "gaussian" (from the ensemble's Gaussian approximation), "unbiased_gaussian" (its unbiased version), "path" (path sampling by the trapezoidal rule over the schedule, Zhou, Johansen & Aston) or "corrected_path" (with its variance correction). The names are shared with \code{\link{SMC_with_MCMC}}. Set in a section with estimator = path.
+#' @param estimator (optional) The estimator of the evidence: "product" (default; the Monte Carlo estimate of each step's ratio, as in SMC), "gaussian" (from the ensemble's Gaussian approximation), "unbiased_gaussian" (its unbiased version), "path" (path sampling by the trapezoidal rule over the schedule, Zhou, Johansen & Aston) or "corrected_path" (with its variance correction). The two path estimators need a schedule of many steps, and simulate each member twice per step. The names are shared with \code{\link{SMC_with_MCMC}}. Set in a section with estimator = path.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return Estimate of the marginal likelihood.
 #' @export
 IENKI = function(recipe,
@@ -27,8 +28,7 @@ IENKI = function(recipe,
                 parallel = FALSE,
                 enki_iterations_to_store = 2,
                 write_to_file_at_each_iteration = TRUE,
-                model_parameter_list = list(),
-                algorithm_parameter_list = list(),
+                constants = list(),
                 external_packages = c(),
                 julia_bin_dir="",
                 julia_required_libraries=c(),
@@ -37,14 +37,17 @@ IENKI = function(recipe,
                 seed = NULL,
                 grain_size = 64,
                 algorithm = NULL,
-                estimator = "product")
+                estimator = "product",
+                model_parameter_list,
+                algorithm_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
 
   if (is.character(recipe))
     recipe = compile(filenames = recipe,
-                    model_parameter_list = model_parameter_list,
+                    constants = constants,
                     external_packages = external_packages,
                     julia_bin_dir = julia_bin_dir,
                     julia_required_libraries = julia_required_libraries,
@@ -55,9 +58,9 @@ IENKI = function(recipe,
 
   # a recipe in the ilike language: the algorithm to run, and the constants
   # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list, transform_allowed = TRUE, enk_likelihood_allowed = TRUE)
+  prepared = prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE, enk_likelihood_allowed = TRUE)
   recipe = prepared$recipe
-  model_parameter_list = prepared$model_parameter_list
+  constants = prepared$constants
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
   # parallel = TRUE: refuse models that call R; pass the number of threads
   recipe = prepare_parallel(recipe, parallel)
@@ -67,6 +70,7 @@ IENKI = function(recipe,
   else
     results_directory = ""
 
+  seed_given = !is.null(seed)
   if (is.null(seed))
   {
     seed = ilike_rdtsc()
@@ -93,7 +97,7 @@ IENKI = function(recipe,
   }
 
   # EnK sequencing.
-  enk_sequencer_method = get_enk_sequences(recipe,model_parameter_list)
+  enk_sequencer_method = get_enk_sequences(recipe,constants)
 
   if (is.null(enk_sequencer_method))
   {
@@ -137,9 +141,14 @@ IENKI = function(recipe,
 
   # (NS-E) the estimator of the evidence (names shared with SMC_with_MCMC)
   recipe$enk_estimator = as.character(estimator)
+  # (write_algorithm() stops here, and describes the run from these)
+  prepared_run("IENKI", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
+               algorithm_parameters = list(), fixed = list(), number_of_particles = number_of_ensemble_members,
+               sequence = enk_sequencer_method, target = adaptive_target_method, enk_termination = enk_termination_method,
+               estimator = estimator, seed = if (seed_given) seed else NULL)
   result = do_enki(recipe,
-                 model_parameter_list,
-                 algorithm_parameter_list,
+                 constants,
+                 proposal_constants(recipe, constants),
                  number_of_ensemble_members,
                  mcmc_termination_method,
                  mcmc_weights_method,

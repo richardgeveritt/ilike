@@ -66,16 +66,6 @@ double ESSSMCCriterion::operator()(const Particles &particles) const
   }
 }
 
-void ESSSMCCriterion::subsample_find_desired_criterion(SMCOutput* current_state)
-{
-  // use ratio method from https://arxiv.org/pdf/1907.01505.pdf
-  
-  // different at first step
-  
-  // use previous_particles.previous_llhd
-  // use current_particles.current_llhd
-}
-
 void ESSSMCCriterion::find_desired_criterion(SMCOutput* current_state)
 {
   // use ratio method from https://arxiv.org/pdf/1907.01505.pdf

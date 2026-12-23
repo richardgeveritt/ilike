@@ -13,7 +13,7 @@ tune_unbiased_MCMC(recipe, pairs = 100, quantile = 0.99, ...)
 
 \item{quantile}{(optional) The quantile of tau - 1 that sets burn_in (default 0.99).}
 
-\item{...}{Other arguments of unbiased_MCMC (such as algorithm, initial_values, seed, parallel or model_parameter_list); not burn_in, length, lag or results_name.}
+\item{...}{Other arguments of unbiased_MCMC (such as algorithm, initial_values, seed, parallel or constants); not burn_in, length, lag or results_name.}
 }
 \value{
 A list: burn_in, length and lag (the suggested settings), meeting_times (the pilot's, as unbiased_MCMC returns them) and bounds (the total variation bound of the pilot, from coupling_bounds).

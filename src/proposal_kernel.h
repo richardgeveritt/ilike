@@ -1,6 +1,7 @@
 #ifndef ProposalKernel_H
 #define ProposalKernel_H
 
+#include "factor_needs.h"
 #include <RcppArmadillo.h>
 #include <memory>
 using namespace Rcpp;
@@ -289,6 +290,10 @@ public:
   // one of its components, C224); by default all of them
   virtual std::vector<const ProposalKernel*> proposals_used(const Particle &particle) const { return this->get_proposals(); }
   
+  // (C2990) what a move with this proposal needs of its factors (factor_needs.h);
+  // own needs only: those of proposals inside come through get_proposals
+  virtual void factor_needs(std::vector<FactorNeed> &needs) const {}
+
   virtual void set_index(Index* index_in)=0;
   
   virtual void set_index_if_null(Index* index_in)=0;

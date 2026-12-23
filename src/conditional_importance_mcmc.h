@@ -39,6 +39,7 @@ namespace ilike
 class ConditionalImportanceMCMC : public MetropolisHastingsMCMC
 {
 public:
+  void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
 
 
   // (mcmc-kernels.md BA-1) Metropolis only

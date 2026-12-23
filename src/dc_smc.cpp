@@ -473,9 +473,7 @@ void DCSMC::collect_plates()
   CancellationPlan plan;
   std::vector<std::string> no_types, no_variables;
   std::vector<std::vector<double>> no_schedules;
-  std::vector<Data> data_a, data_b;
-  data_a.reserve(64);
-  data_b.reserve(64);
+  std::deque<Data> data_a, data_b;
   RandomNumberGenerator probe_rng(*this->rng);
   size_t probe_seed = 0;
   std::vector<LikelihoodEstimator *> estimators = get_likelihood_estimators(
@@ -756,12 +754,19 @@ DCNodeTarget DCSMC::node_target(size_t k) const
         target.whole_terms[f].push_back(t);
     }
   const bool owns = !this->nodes[k].elements.empty();
-  // a node below the root keeps its artificial prior whole; it draws its
-  // elements from it (then nothing more is added) or from its proposal,
-  // which is annealed out as its own terms come in (as the root's draw
-  // distribution always is)
+  // a node below the root that draws its elements from its artificial prior
+  // keeps that whole. One that draws them from its proposal has the proposal
+  // annealed out as its own terms come in (as the root's draw distribution
+  // always is), and (C2870) its artificial prior annealed in with them: kept
+  // whole it would be in the first target too, which the particles are taken
+  // to be drawn from, and so in no weight
   if (owns && (k != this->root))
-    target.whole.push_back(this->artificial_prior(k));
+  {
+    if (this->nodes[k].proposal == Node::Proposal::none)
+      target.whole.push_back(this->artificial_prior(k));
+    else
+      target.annealed_in.push_back(this->artificial_prior(k));
+  }
   if (owns && ((k == this->root) || (this->nodes[k].proposal != Node::Proposal::none)))
     target.annealed_out.push_back(this->draw_distribution(k));
   for (size_t c : this->nodes[k].children)
@@ -1095,8 +1100,6 @@ SMC *DCSMC::make_sampler(size_t k, const std::string &results_name, size_t smc_i
     particles *= this->nodes[k].mixture;
   this->node_data_a.emplace_back();
   this->node_data_b.emplace_back();
-  this->node_data_a.back().reserve(64);
-  this->node_data_b.back().reserve(64);
   const std::string weighting = (stage == Stage::first) ? std::string("invariant") : this->nodes[k].weighting;
   set_building_dc_node(&target);
   SMC *smc = NULL;

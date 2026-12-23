@@ -37,6 +37,7 @@ public:
   LikelihoodEstimator* duplicate() const;
 
   int terms_read_one_element(const std::string &variable) const { return (this->estimator != NULL) ? this->estimator->terms_read_one_element(variable) : -1; }
+  bool gives_gradient() const { return (this->estimator == NULL) || this->estimator->gives_gradient(); } // (C2990)
   bool gradient_available(const std::string &variable) const { return (this->estimator != NULL) && this->estimator->gradient_available(variable); }
 
   LikelihoodEstimatorOutput* initialise();

@@ -1,5 +1,5 @@
 // Metropolis proposal using a proposal parameter "sd", given through
-// algorithm_parameter_list (use with test_gaussian_posterior.ilike).
+// constants (use with test_gaussian_posterior.ilike).
 
 /***simulate_m_proposal***/
 Parameters simulate_m_proposal(RandomNumberGenerator &rng,

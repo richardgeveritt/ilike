@@ -73,8 +73,9 @@
 #' (default \code{1e-4}).
 #' @param minimiser (optional, \code{"unit_information"}, \code{"information"} and \code{"coverage"}) The loss's minimiser, a named list (e.g. from
 #' \code{\link{maximise}} on the loss factor); by default it is found with \code{optim}.
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the random numbers (default 1).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{rate}, the proposed learning rate; \code{method}; and, for \code{"reference"},
 #' \code{ratios} (one per pair); for \code{"unit_information"}, \code{prior_information} (the numerator),
 #' \code{unit_loss} (the denominator), \code{prior_mode} and \code{minimiser}; for \code{"information"}, \code{J},
@@ -96,17 +97,19 @@ calibrate_rate = function(recipe,
                           rates = NULL,
                           level = 0.95,
                           bootstraps = 100,
-                          model_parameter_list = list(),
-                          seed = 1)
+                          constants = list(),
+                          seed = 1,
+                          model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   method = match.arg(method)
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   if (!is.numeric(current_rate) || length(current_rate) != 1 || !(current_rate > 0))
     stop("calibrate_rate: current_rate is the positive rate the loss factor was compiled with.", call. = FALSE)
   number = rate_factor_number(recipe, factor, "factor")
   rate_covariates_given(recipe, number, data, "calibrate_rate", "data")
-  draws = rate_prior_draws(recipe, if (method == "reference") 2 * pairs else pairs, seed, model_parameter_list)
+  draws = rate_prior_draws(recipe, if (method == "reference") 2 * pairs else pairs, seed, constants)
   # (GB13) a pro(…) factor is calibrated on its diagonal, all copies equal: there its target is the m-th power of
   # the generalised posterior at rate w/m, so the rules give that posterior's rate w_G and pro's rate is m w_G. The
   # points are one copy's (theta), expanded to the copies for each evaluation.
@@ -129,16 +132,16 @@ calibrate_rate = function(recipe,
   # (the recipe prepared once: its algorithm section's settings are not an evaluation's)
   prepare = function(r) {
     r$algorithms = list()
-    out = prepare_recipe(r, NULL, model_parameter_list)
+    out = prepare_recipe(r, NULL, constants)
     copied = rate_pro_info(r, NULL)
     out$expand = if (is.null(copied)) identity else function(point) rate_pro_diagonal(point, copied)
     out
   }
   prepared = prepare(recipe)
-  value = function(r, point, index, s) do_evaluate_log(r$recipe, r$model_parameter_list, list(), r$expand(point), index, "", s)
+  value = function(r, point, index, s) do_evaluate_log(r$recipe, r$constants, list(), r$expand(point), index, "", s)
   result = rate_calibrate_method(method, recipe, number, draws, prepared, prepare, value, reference, reference_recipe,
                                  current_rate, pairs, observations, minimiser, data, step, algorithm, rates, level,
-                                 bootstraps, model_parameter_list, seed, if (is.null(pro)) 1 else pro$copies)
+                                 bootstraps, constants, seed, if (is.null(pro)) 1 else pro$copies)
   if (!is.null(pro))
   {
     result$gibbs_rate = result$rate
@@ -152,7 +155,7 @@ calibrate_rate = function(recipe,
 # the prior factor, which holds every copy's prior)
 rate_calibrate_method = function(method, recipe, number, draws, prepared, prepare, value, reference, reference_recipe,
                                  current_rate, pairs, observations, minimiser, data, step, algorithm, rates, level,
-                                 bootstraps, model_parameter_list, seed, prior_copies)
+                                 bootstraps, constants, seed, prior_copies)
 {
   if (method == "reference")
   {
@@ -161,7 +164,7 @@ rate_calibrate_method = function(method, recipe, number, draws, prepared, prepar
     if (is.null(reference_recipe))
       reference_recipe = recipe
     else if (is.character(reference_recipe))
-      reference_recipe = compile(filenames = reference_recipe, model_parameter_list = model_parameter_list)
+      reference_recipe = compile(filenames = reference_recipe, constants = constants)
     reference_number = rate_factor_number(reference_recipe, reference, "reference")
     reference_prepared = prepare(reference_recipe)
     ratios = numeric(pairs)
@@ -217,7 +220,7 @@ rate_calibrate_method = function(method, recipe, number, draws, prepared, prepar
       rows = sample.int(n, n, replace = TRUE)
       resampled = path$recipe
       resampled$data_override = lapply(data, function(v) if (is.matrix(v)) v[rows, , drop = FALSE] else v[rows])
-      posteriors = rate_path_run(resampled, algorithm, path, rates, model_parameter_list, seed + b, "calibrate_rate")
+      posteriors = rate_path_run(resampled, algorithm, path, rates, constants, seed + b, "calibrate_rate")
       for (j in seq_along(rates))
         inside[b, j] = rate_in_region(posteriors[[j]], centre, level)
     }
@@ -293,7 +296,7 @@ rate_information = function(prepared, number, minimiser, template, data, step, c
   # the observations' losses at a point: the plate's terms, or the factor at one data row at a time
   terms_at = function(point) {
     point = if (is.null(prepared$expand)) point else prepared$expand(point) # (GB13: a pro factor's diagonal)
-    terms = do_evaluate_terms(prepared$recipe, prepared$model_parameter_list, point, number, seed)
+    terms = do_evaluate_terms(prepared$recipe, prepared$constants, point, number, seed)
     if (length(terms) > 0)
       return(-terms / current_rate)
     if (is.null(data))
@@ -412,15 +415,15 @@ rate_prior_numbers = function(recipe)
 
 # draws from the prior, by importance sampling with the prior as proposal: a
 # list of points (named lists)
-rate_prior_draws = function(recipe, n, seed, model_parameter_list, fixed_parameter_list = list())
+rate_prior_draws = function(recipe, n, seed, constants, held_values = list())
 {
+  recipe$held_values = held_values # (joined to each draw, for a prior or factors that read them)
   recipe$algorithms = list() # (the prior's draws, whatever the recipe's sections)
   folder = tempfile("ilike_rate_")
   on.exit(unlink(folder, recursive = TRUE), add = TRUE)
   suppressMessages(utils::capture.output(
     IS(recipe, results_path = dirname(folder), results_name = basename(folder), number_of_importance_points = n,
-       model_parameter_list = model_parameter_list, seed = seed, progress = FALSE,
-       fixed_parameter_list = fixed_parameter_list)))
+       constants = constants, seed = seed, progress = FALSE)))
   output = load_smc_output(folder)
   output = output[output$Iteration == max(output$Iteration), ]
   lapply(split(output, output$Particle), function(particle) {
@@ -511,7 +514,7 @@ rate_unflatten = function(x, template)
 #' @param points (optional) The simulations per particle for \code{score = "factor"} (default 100).
 #' @param current_rate (optional) The rate the loss factor was compiled with (default 1; for a \code{pro(…)} factor, read from the recipe).
 #' @param repeats (optional) The number of runs (default 1).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the random numbers (default 1).
 #' @param folds (optional) K: K-fold cross-validation. The rows of \code{data} are divided into K folds (at random, unless \code{split} says otherwise);
 #'   each fold is the test data of a run on the other folds, and each rate's score is the sum over the folds (the
@@ -526,6 +529,7 @@ rate_unflatten = function(x, template)
 #'   next block from the past, for time series), so that \code{folds} has K - 1 tables, for blocks 2 to K. The
 #'   test rows are scored as the model scores them alone, given the parameters: for a time series, write the past a
 #'   row depends on into the row (lagged values as data, e.g. \code{data = list(y = y[-1], x = y[-n])}).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{scores}, a data frame with a row per rate (\code{rate}, \code{score}, its standard deviation
 #' \code{score_sd} over the repeats, \code{khat}, the Pareto shape of the weights of the first run's particles at that
 #' rate (each rate's posterior is the run's particles reweighted to it, before that rate's moves; above 0.7 that
@@ -544,18 +548,20 @@ tune_rate = function(recipe,
                      points = 100,
                      current_rate = 1,
                      repeats = 1,
-                     model_parameter_list = list(),
+                     constants = list(),
                      seed = 1,
                      folds = NULL,
                      data = NULL,
-                     split = c("random", "contiguous", "forward"))
+                     split = c("random", "contiguous", "forward"),
+                     model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   score = match.arg(score)
   if (is.null(folds) && !missing(split))
     stop("tune_rate: split chooses how folds = K divides the data; give folds as well.", call. = FALSE)
   split = match.arg(split)
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   if (!is.numeric(rates) || length(rates) < 1 || any(!(rates > 0)))
     stop("tune_rate: rates are positive numbers.", call. = FALSE)
   # (GB14) K-fold cross-validation: each fold of data's rows is the test data of a posterior fitted to the others,
@@ -584,7 +590,7 @@ tune_rate = function(recipe,
       fitted = if (split == "forward") which(assignment < k) else which(assignment != k)
       per_fold[[j]] = tune_rate(recipe, factor, rates, test = lapply(data, rows_of, held), algorithm = algorithm,
                                 train = lapply(data, rows_of, fitted), score = score, points = points, current_rate = current_rate,
-                                repeats = repeats, model_parameter_list = model_parameter_list, seed = seed + 1000 * k)$scores
+                                repeats = repeats, constants = constants, seed = seed + 1000 * k)$scores
     }
     total = Reduce(`+`, lapply(per_fold, function(t) t$score))
     spread = if (repeats > 1) sqrt(Reduce(`+`, lapply(per_fold, function(t) t$score_sd^2))) else NA_real_
@@ -605,12 +611,12 @@ tune_rate = function(recipe,
   recipe = path$recipe
   if (!is.null(train))
     recipe$data_override = train
-  run_one = function(run_seed) rate_path_run(recipe, algorithm, path, rates, model_parameter_list, run_seed, "tune_rate")
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  run_one = function(run_seed) rate_path_run(recipe, algorithm, path, rates, constants, run_seed, "tune_rate")
+  prepared = prepare_recipe(recipe, algorithm, constants)
   score_one = function(posterior, run_seed)
   {
     if (score == "factor")
-      return(do_predictive_score(prepared$recipe, prepared$model_parameter_list, unname(posterior$points),
+      return(do_predictive_score(prepared$recipe, prepared$constants, unname(posterior$points),
                                  posterior$log_weights, number, points, test, run_seed))
     values = rate_factor_at_rows(prepared, number, posterior$points, test, run_seed, "tune_rate: score = \"log\"") / current_rate
     total = 0
@@ -661,7 +667,7 @@ rate_factor_at_rows = function(prepared, number, points, data, seed, who)
   {
     one = prepared$recipe
     one$data_override = lapply(data, function(v) if (is.matrix(v)) v[i, , drop = FALSE] else v[i])
-    out[, i] = tryCatch(vapply(points, function(p) do_evaluate_log(one, prepared$model_parameter_list, list(), p, number, "", seed),
+    out[, i] = tryCatch(vapply(points, function(p) do_evaluate_log(one, prepared$constants, list(), p, number, "", seed),
                                numeric(1)),
                         error = function(e) {
                           if (grepl("outside the variable|same size", conditionMessage(e)))
@@ -713,13 +719,13 @@ rate_path_recipe = function(recipe, algorithm, number, rates, current_rate, who)
 
 # one SMC run through the rates: for each rate, its weighted particles
 # (points, a list of named lists, and normalised log_weights)
-rate_path_run = function(recipe, algorithm, path, rates, model_parameter_list, run_seed, who)
+rate_path_run = function(recipe, algorithm, path, rates, constants, run_seed, who)
 {
   folder = tempfile("ilike_rates_")
   on.exit(unlink(folder, recursive = TRUE), add = TRUE)
   suppressMessages(utils::capture.output(
     SMC_with_MCMC(recipe, algorithm = algorithm, results_path = dirname(folder), results_name = basename(folder),
-                  model_parameter_list = model_parameter_list, seed = run_seed, progress = FALSE)))
+                  constants = constants, seed = run_seed, progress = FALSE)))
   output = load_smc_output(folder)
   power = as.numeric(sub(paste("^.*", path$variable, "=([^;]*);.*$", sep = ""), "\\1", output$TargetParameters))
   lapply(seq_along(path$powers), function(j) {

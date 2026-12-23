@@ -91,6 +91,12 @@ public:
     n = std::min(n, this->generations.size());
     this->generations.erase(this->generations.begin(), this->generations.begin() + n);
   }
+  // the generation before the last removed
+  void erase_before_last()
+  {
+    if (this->generations.size() > 1)
+      this->generations.erase(this->generations.end() - 2);
+  }
   iterator begin() { return iterator(this->generations.begin()); }
   iterator end() { return iterator(this->generations.end()); }
   const_iterator begin() const { return const_iterator(this->generations.begin()); }
@@ -192,6 +198,9 @@ public:
   double smcadaptive_from_summary(const double *values,
                                   const Parameters &parameters) const;
   bool repoint_estimator(LikelihoodEstimator* estimator_in);
+  // (C2840) a dropped run: its latest generation's objects to its estimator
+  // (a particle filter keeps them), for its next run's first generation
+  void give_objects_for_reuse();
   
   void subsample_simulate();
   void subsample_evaluate_smcfixed_part();
@@ -221,6 +230,16 @@ public:
   void hold_generation(const Particles &generation) { this->all_particles.clear(); this->all_particles.push_back(generation); }
   Particles* add_particles();
   Particles* add_particles(Particles* most_recent_particles);
+  // (C2870) a backward sampler with moves beside its kernel: a step makes a
+  // generation of moved copies of the resampled particles, which the new
+  // particles are drawn from and weighted by, but which is no generation of
+  // the run. begin, before it is added: room for it beside the generations to
+  // store. end, once the new particles are weighted: it is removed, so that
+  // the generations stay aligned with the evidences and times (when only two
+  // are kept it is the one before the latest, and stays), and the new
+  // particles' ancestors are those of the resampling
+  void begin_moved_copies();
+  void end_moved_copies();
   void free_untaken_spares();
   // (SMC^2 memory, item 2) the generation before the latest kept as numbers
   // from now on (Particles::make_flat), its particle objects handed over in
@@ -333,6 +352,8 @@ protected:
   SMC* estimator;
   
   GenerationStore all_particles;
+  size_t beside = 0; // (C2870) 1 while moved copies are held beside the stored generations
+  std::vector<size_t> moved_copies_ancestors;
 
   // The stored generations of a nested run in compact form (see
   // SMC::compact_stored_output): once compacted, all_particles is empty and

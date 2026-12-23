@@ -20,8 +20,7 @@ unbiased_MCMC(
   grain_size = 1,
   store = NULL,
   write_factor_output = FALSE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -30,7 +29,9 @@ unbiased_MCMC(
   seed = NULL,
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
-  tau_one = FALSE
+  tau_one = FALSE,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 }
 \arguments{
@@ -64,9 +65,7 @@ unbiased_MCMC(
 
 \item{write_factor_output}{(optional) If TRUE, write each point's factor outputs; FALSE (the default) writes only the points.}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
-
-\item{algorithm_parameter_list}{(optional) A list containing named parameters for the algorithm.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{external_packages}{(optional) A vector of names of other R packages the functions rely on.}
 
@@ -85,6 +84,10 @@ unbiased_MCMC(
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run.}
 
 \item{tau_one}{(optional) If TRUE (default FALSE), for a single independent_mh or pimh move with lag 1: both chains start at independent draws from the move's proposal (for pimh, a run of the filter and a path drawn from it), and X's first step proposes Y_0, so that the chains can meet at the first step (Deligiannidis, Jacob, Khribch and Wang 2024, Algorithm 4); with a good proposal most pairs then cost one step of each chain. The variables the move draws are drawn from its proposal at the start whatever initial_values says; initial_values give the others, which should be the same in every chain.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 (invisibly) A data frame with one row per pair: Pair, MeetingTime (tau; NA for a pair stopped at the cap), Met (FALSE for such a pair) and Cost (the number of steps of one chain's kernel, counting a coupled step as two), with attributes burn_in, length, lag and cap. With a budget, also Worker, Round (the pair's place in its worker's sequence) and Kept (whether it counts), with attributes budget and workers; a pair stopped because it would have ended past its worker's budget has MeetingTime NA and Kept FALSE.

@@ -4,7 +4,7 @@ test_that("evaluate_log gives the built-in prior densities", {
   S = matrix(c(2, 0.5, 0.5, 1), 2, 2)
   pl = list(m, S)
   recipe = ilike::compile(system.file("extdata", "test_builtin_priors.ilike", package = "ilike"),
-                          model_parameter_list = pl)
+                          constants = pl)
   point = list(a = 0.3, b = 1.3, c = 1.3, d = c(0.5, 2.5), e = c(1.3, 0.7))
   truth = c(dnorm(0.3, 1, 2, log = TRUE),
             dlnorm(1.3, 0, 1, log = TRUE),
@@ -12,9 +12,9 @@ test_that("evaluate_log gives the built-in prior densities", {
             log_dmvnorm(c(0.5, 2.5), m, S),
             log_dmvnorm(log(c(1.3, 0.7)), m, S) - sum(log(c(1.3, 0.7))))
   for (i in 1:5)
-    expect_equal(ilike::evaluate_log(recipe, parameters = point, index = i, model_parameter_list = pl),
+    expect_equal(ilike::evaluate_log(recipe, parameters = point, index = i, constants = pl),
                  truth[i], tolerance = 1e-8)
-  expect_equal(ilike::evaluate_log(recipe, parameters = point, model_parameter_list = pl), sum(truth), tolerance = 1e-8)
+  expect_equal(ilike::evaluate_log(recipe, parameters = point, constants = pl), sum(truth), tolerance = 1e-8)
 })
 
 test_that("IS works with a built-in prior and with a built-in importance proposal", {
@@ -59,7 +59,7 @@ test_that("independent MH with built-in log-normal, gamma and multivariate norma
 
   o = run_mcmc_fixture("test_gaussian_posterior_vector.ilike", "test_imh_proposal_mvnorm_2d.ilike",
                        "imh_mvnorm_2d", list(theta = c(1, 1)),
-                       model_parameter_list = list(c(1, 1), diag(2)))
+                       constants = list(c(1, 1), diag(2)))
   for (d in 1:2)
   {
     v = o$Value[o$Dimension == d]
@@ -80,7 +80,7 @@ test_that("uniform random walk and mirror proposals work on a 2-D parameter", {
   {
     o = run_mcmc_fixture("test_gaussian_posterior_vector.ilike", cases[k],
                          paste("builtin_2d_", k, sep = ""), list(theta = c(1, 1)),
-                         model_parameter_list = pl)
+                         constants = pl)
     for (d in 1:2)
     {
       v = o$Value[o$Dimension == d]

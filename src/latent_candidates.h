@@ -66,9 +66,6 @@ public:
   arma::rowvec block_log_weights_with_estimates(const Particle &particle, const std::vector<arma::mat> &candidates,
                                                 const std::vector<size_t> &estimated, std::vector<Particle> &trials) const;
 
-  // stops when a factor reading z is an estimate (its value at a candidate
-  // would be a new draw, not a function of the candidate)
-  void refuse_estimates(const Particle &particle) const;
   // (dev/algorithms/conditional-smc.md C2) the factors reading z that are
   // estimates (0-based), for conditional_smc(z), which carries each point's
   // estimate with it; stops for the kinds it does not take yet (estimates
@@ -83,6 +80,7 @@ public:
                                     const std::vector<size_t> &estimated) const;
 
   const std::string& get_variable() const { return this->variable; }
+  const std::vector<size_t>& get_latent_factors() const { return this->latent_factors; }
   size_t get_points() const { return this->points; }
   const Index* get_latent_index() const { return this->latent_index.get(); }
 

@@ -180,3 +180,30 @@ test_that("weighting = backward: the evidence is unbiased where the likelihood i
     expect_lt(abs(mean(z) - 1), 3*sd(z)/sqrt(length(z)))
   }
 })
+
+# (C2870) with moves beside the kernel, each step's moved copies were kept among the stored generations: more
+# than two stopped the run, and the ancestors written were 1, 2, 3, ...
+test_that("a backward sampler with moves: any number of stored generations, and the particles' ancestors", {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = 1.3 }", "model {", "  a ~ norm(0, 2)", "  b ~ norm(0, 1)", "  c ~ norm(0, 1)", "  y ~ norm(a + b + c, 0.6)", "}", "algorithm s {", "  weighting = backward",
+               "  kernel = norm_rw(a, 0.5)", "  move m = metropolis(norm_rw(b, 0.5))", "  sequence = annealing(power, [0, 0.1, 0.2, 0.4, 0.7, 1])", "}"), f)
+  folder = tempfile()
+  dir.create(folder)
+  on.exit(unlink(c(f, folder), recursive = TRUE))
+  recipe = ilike::compile(f)
+  runs = lapply(c(2, 3, 4, 50), function(store)
+  {
+    name = paste0("s", store)
+    value = ilike::SMC(recipe, number_of_particles = 40, seed = 2, results_name = name, results_path = folder, smc_iterations_to_store = store)
+    o = ilike::load_smc_output(file.path(folder, name))
+    list(value = as.numeric(value), o = o[, setdiff(names(o), "Time")])
+  })
+  for (run in runs[-1])
+    expect_identical(run, runs[[1]])
+  o = runs[[1]]$o
+  expect_equal(max(o$Target), 5)
+  # c is never changed, so it shows whose copy each particle is
+  c_at = function(t) { g = o[(o$Target == t) & (o$ParameterName == "c"), ]; g[order(g$Particle), ] }
+  for (t in 2:5)
+    expect_equal(c_at(t)$Value, c_at(t - 1)$Value[c_at(t)$AncestorIndex])
+})

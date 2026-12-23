@@ -4,16 +4,18 @@
 \alias{dc_tree}
 \title{The tree of divide-and-conquer SMC}
 \usage{
-dc_tree(recipe, algorithm = NULL, model_parameter_list = list(), seed = 1)
+dc_tree(recipe, algorithm = NULL, constants = list(), seed = 1, model_parameter_list)
 }
 \arguments{
 \item{recipe}{A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.}
 
 \item{algorithm}{(optional) The name of the algorithm section (needed when the recipe has several).}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the draws of the prior that give the variables' sizes.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A data frame with columns node, parent (NA for the root), elements and terms.

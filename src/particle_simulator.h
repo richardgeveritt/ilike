@@ -31,10 +31,6 @@ public:
                             const std::vector<const ProposalKernel*>* proposals_to_transform_for,
                             const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for) const=0;
   
-  virtual Particle subsample_simulate(RandomNumberGenerator &rng,
-                                      const Factors* factors,
-                                      const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                                      const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for) const=0;
   
   virtual Particle simulate(RandomNumberGenerator &rng,
                             const Factors* factors,
@@ -42,11 +38,6 @@ public:
                             const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
                             const Parameters &sequencer_parameters) const=0;
   
-  virtual Particle subsample_simulate(RandomNumberGenerator &rng,
-                                      const Factors* factors,
-                                      const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                                      const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
-                                      const Parameters &sequencer_parameters) const=0;
   
   virtual Particle simulate(RandomNumberGenerator &rng,
                             const Factors* factors,
@@ -55,12 +46,6 @@ public:
                             const Parameters &conditioned_on_parameters,
                             const Parameters &sequencer_parameters) const=0;
   
-  virtual Particle subsample_simulate(RandomNumberGenerator &rng,
-                                      const Factors* factors,
-                                      const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                                      const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
-                                      const Parameters &conditioned_on_parameters,
-                                      const Parameters &sequencer_parameters) const=0;
 
   // Simulate into an existing particle object: the result is that of
   // target = simulate(rng, factors, ..., sequencer_parameters), with the same
@@ -139,7 +124,6 @@ public:
   }
 
   virtual double evaluate(const Particle &input) const=0;
-  virtual double subsample_evaluate(const Particle &input) const=0;
 
 protected:
   

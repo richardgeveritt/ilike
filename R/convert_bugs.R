@@ -14,7 +14,7 @@
 #' relations (~), deterministic relations (<-, with logit(p) <- … and
 #' log(x) <- … on the left), for loops, arithmetic and the functions exp,
 #' log, sqrt, pow, abs, logit, ilogit (and NIMBLE's expit), sin, cos, tanh,
-#' min, max, equals, step, and inprod and sum over vectors whose lengths are known from
+#' min, max, equals, step, ifelse (with comparisons and logical operators), and inprod and sum over vectors whose lengths are known from
 #' the data; truncation T(a, b) (and BUGS's I(a, b)) for dnorm. Distributions
 #' (with BUGS's parameterisations, or NIMBLE's when dialect = "nimble"):
 #' dnorm, dlnorm, dt, dgamma, dbeta, dunif, dexp, dchisqr (dchisq), dweib,
@@ -24,8 +24,9 @@
 #' censoring (dinterval), other truncations, precision matrices that are
 #' parameters, and other functions stop with a message.
 #'
-#' An algorithm section is added with a NUTS move on all the parameters when
-#' they are all continuous and unconstrained vectors or scalars.
+#' An algorithm section is added with a NUTS move on all the parameters (with
+#' dual averaging of the step and a diagonal mass matrix learnt over the first
+#' 1000 iterations) when they are all continuous and unconstrained vectors or scalars.
 #'
 #' @param model The model: a file name, the code as a character string, or an
 #'   R expression (for example from nimbleCode() or quote()).
@@ -107,7 +108,7 @@ bugs_translate <- function(code, data, dialect)
   parameters = unique(tr$parameters)
   if ((length(parameters) > 0) && !tr$discrete && !tr$constrained)
     out = c(out, "algorithm mcmc {",
-            paste0("  move m = nuts([", paste(parameters, collapse = ", "), "], step = 0.1, adapt = dual_averaging(until = iterations(1000)))"),
+            paste0("  move m = nuts([", paste(parameters, collapse = ", "), "], step = 0.1, adapt = dual_averaging(until = iterations(1000), mass = diagonal))"),
             "  termination = iterations(3000)", "}")
   else if (length(parameters) > 0)
     out = c(out, "// (no algorithm section: some parameters are discrete, which nuts cannot move)")
@@ -265,6 +266,13 @@ bugs_expr <- function(tr, e)
     if (length(e) == 2) return(paste0(head, paren(bugs_expr(tr, e[[2]]))))
     return(paste0(paren(bugs_expr(tr, e[[2]])), " ", head, " ", paren(bugs_expr(tr, e[[3]]))))
   }
+  if (head %in% bugs_conditions) # (a condition used as a number is 1 or 0)
+    return(paste0("ifelse(", bugs_condition(tr, e), ", 1, 0)"))
+  if (head == "ifelse")
+  {
+    if ((length(e) != 4) || !is.null(names(e))) stop("convert_bugs_model: ifelse takes a condition and two values, without names.")
+    return(paste0("ifelse(", bugs_condition(tr, e[[2]]), ", ", bugs_expr(tr, e[[3]]), ", ", bugs_expr(tr, e[[4]]), ")"))
+  }
   if (head == "sum")
     return(paren(paste(bugs_vector_terms(tr, e[[2]]), collapse = " + ")))
   if (head == "inprod")
@@ -279,6 +287,21 @@ bugs_expr <- function(tr, e)
   f = bugs_functions[head]
   if (is.na(f)) stop("convert_bugs_model: the function ", head, " cannot be translated.")
   paste0(f, "(", paste(vapply(as.list(e)[-1], function(a) bugs_expr(tr, a), character(1)), collapse = ", "), ")")
+}
+
+bugs_conditions <- c("||", "&&", "|", "&", "!", "==", "!=", "<", "<=", ">", ">=")
+
+# an expression as the condition of ifelse: a comparison, or a number (true unless 0)
+bugs_condition <- function(tr, e)
+{
+  if (is.call(e) && identical(e[[1]], as.name("("))) return(paste0("(", bugs_condition(tr, e[[2]]), ")"))
+  if (!is.call(e) || !(as.character(e[[1]])[1] %in% bugs_conditions)) return(bugs_expr(tr, e))
+  op = as.character(e[[1]])
+  if (op == "!") return(paste0("!(", bugs_condition(tr, e[[2]]), ")"))
+  logical = op %in% c("||", "&&", "|", "&")
+  part = if (logical) bugs_condition else bugs_expr
+  if (op %in% c("|", "&")) op = paste0(op, op)
+  paste(condition_operand(part(tr, e[[2]])), op, condition_operand(part(tr, e[[3]])))
 }
 
 # a precision matrix that is data, as the name of its inverse (new data)

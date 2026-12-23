@@ -41,6 +41,7 @@ class HMCProposalKernel : public ProposalKernel, public HierarchicalMetricKernel
 {
 
 public:
+  virtual std::string kernel_name() const { return this->bounce ? "hug" : (this->tree ? "nuts" : "hmc"); } // (C2990) in messages
 
   HMCProposalKernel();
   virtual ~HMCProposalKernel();
@@ -66,6 +67,7 @@ public:
   void set_proposal_parameters(Parameters* proposal_parameters_in);
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   std::vector<const ProposalKernel*> get_proposals() const;
+  void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
   void set_index(Index* index_in);
   void set_index_if_null(Index* index_in);
   bool can_be_evaluated() const;
@@ -112,7 +114,7 @@ public:
   size_t get_max_depth() const { return this->max_depth; }
   size_t get_steps() const { return this->steps; }
   const Index* get_index() const { return this->index.get(); }
-  void set_max_depth(size_t max_depth_in) { this->max_depth = max_depth_in; }
+  void set_max_depth(size_t max_depth_in) { this->tree = true; this->max_depth = max_depth_in; }
   // (hmc(…, jitter = j)) each trajectory's step drawn uniformly from
   // [eps (1 - j), eps (1 + j)], independently of the state (Neal 2011;
   // Stan's stepsize_jitter): a mixture of reversible kernels, so still exact;
@@ -277,6 +279,7 @@ protected:
   GaussianProposalInfo info;
   size_t steps;
   size_t max_depth = 10; // (NUTS)
+  bool tree = false; // (C2990) nuts: for messages
   double jitter = 0.0; // (hmc(…, jitter = j))
   bool stan_variant = false; // (NUTS, C221)
   bool bounce = false; // (hug, C498: bounce steps instead of leapfrog steps)

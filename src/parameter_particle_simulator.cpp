@@ -158,66 +158,6 @@ Particle ParameterParticleSimulator::simulate(RandomNumberGenerator &rng,
   
 }
 
-Particle ParameterParticleSimulator::subsample_simulate(RandomNumberGenerator &rng,
-                                                        const Factors* factors,
-                                                        const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                                                        const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for) const
-{
-  
-  //Parameters simulated_parameters = this->proposal->independent_simulate(rng);
-  // Need to have made output before now (means we need to have already made the particle, since this stores the llhd estimator outputs that know how to do the simulation). Then call simulate_auxiliary_variables on this (don't need estimator here in this case).
-
-  // Outputs are created here, with memory managed by Particle hereafter.
-  return Particle(this->proposal->subsample_independent_simulate(rng),
-                  factors,
-                  proposals_to_transform_for,
-                  proposals_to_find_gradient_for);
-  
-}
-
-Particle ParameterParticleSimulator::subsample_simulate(RandomNumberGenerator &rng,
-                                                        const Factors* factors,
-                                                        const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                                                        const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
-                                                        const Parameters &sequencer_parameters) const
-{
-  
-  //Parameters simulated_parameters = this->proposal->subsample_independent_simulate(rng,
-  //                                                                                 conditioned_on_parameters);
-  // Need to have made output before now (means we need to have already made the particle, since this stores the llhd estimator outputs that know how to do the simulation). Then call simulate_auxiliary_variables on this (don't need estimator here in this case).
-
-  // Outputs are created here, with memory managed by Particle hereafter.
-  return Particle(this->proposal->subsample_independent_simulate(rng),
-                  factors,
-                  proposals_to_transform_for,
-                  proposals_to_find_gradient_for,
-                  sequencer_parameters);
-  
-}
-
-Particle ParameterParticleSimulator::subsample_simulate(RandomNumberGenerator &rng,
-                                                        const Factors* factors,
-                                                        const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                                                        const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
-                                                        const Parameters &conditioned_on_parameters,
-                                                        const Parameters &sequencer_parameters) const
-{
-  
-  //Parameters simulated_parameters = this->proposal->subsample_independent_simulate(rng,
-  //                                                                                 conditioned_on_parameters);
-  // Need to have made output before now (means we need to have already made the particle, since this stores the llhd estimator outputs that know how to do the simulation). Then call simulate_auxiliary_variables on this (don't need estimator here in this case).
-
-  // Outputs are created here, with memory managed by Particle hereafter.
-  return Particle(this->proposal->subsample_independent_simulate(rng,
-                                                                 conditioned_on_parameters),
-                  factors,
-                  proposals_to_transform_for,
-                  proposals_to_find_gradient_for,
-                  conditioned_on_parameters,
-                  sequencer_parameters);
-  
-}
-
 void ParameterParticleSimulator::simulate_into(RandomNumberGenerator &rng,
                                                Particle &target,
                                                const Factors* factors,
@@ -343,11 +283,6 @@ double ParameterParticleSimulator::evaluate(const Particle &input) const
 {
   // could generalise to evaluating the proposals for the likelihoodestimators
   return this->proposal->evaluate_independent_kernel(input.parameters);
-}
-
-double ParameterParticleSimulator::subsample_evaluate(const Particle &input) const
-{
-  return this->proposal->subsample_evaluate_independent_kernel(input.parameters);
 }
 
 Parameters ParameterParticleSimulator::simulate_parameters(RandomNumberGenerator &rng, const Parameters &conditioned_on_parameters) const

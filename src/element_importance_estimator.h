@@ -55,6 +55,7 @@ public:
   LikelihoodEstimator* duplicate() const;
 
   bool is_estimate() const { return true; }
+  bool gives_gradient() const { return false; } // (C2990)
   bool defers_simulation() const { return true; }
 
   LikelihoodEstimatorOutput* initialise();

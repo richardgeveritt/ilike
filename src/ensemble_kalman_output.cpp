@@ -1,3 +1,4 @@
+#include "ensemble_factors.h"
 #include "transform.h"
 #include "ensemble_kalman_output.h"
 #include "ensemble_factor_variables.h"
@@ -170,6 +171,11 @@ double EnsembleKalmanOutput::calculate_latest_log_normalising_constant_ratio()
 double EnsembleKalmanOutput::calculate_mc_inversion_latest_log_normalising_constant_ratio(const Index* index,
                                                                                           double inverse_incremental_temperature)
 {
+  // (C2490) a simulator's measurements already contain the noise that the
+  // weights add
+  if (this->back().ensemble_factors->need_Cxx())
+    return this->all_ensembles.back().calculate_mc_inversion_log_normalising_constant(this->back().ensemble_factors->log_increment_terms(&this->back(), inverse_incremental_temperature),
+                                                                                      inverse_incremental_temperature);
   this->estimator->the_worker->weight(&this->back(),
                                       index,
                                       inverse_incremental_temperature);
@@ -185,62 +191,6 @@ double EnsembleKalmanOutput::calculate_inversion_latest_log_normalising_constant
 double EnsembleKalmanOutput::calculate_unbiased_inversion_latest_log_normalising_constant_ratio(double inverse_incremental_temperature)
 {
   return this->all_ensembles.back().calculate_unbiased_inversion_log_normalising_constant(inverse_incremental_temperature);
-}
-
-double EnsembleKalmanOutput::calculate_path1_inversion_latest_log_normalising_constant_ratio(const std::vector<double> &previous_log_measurement_likelihood_means,
-                                                                                             double inverse_incremental_temperature,
-                                                                                             double temperature,
-                                                                                             double multiplier)
-{
-  this->all_ensembles.back().calculate_path1_inversion_log_normalising_constant((this->all_ensembles.end()-1)->log_measurement_likelihood_means,
-                                                                                temperature,
-                                                                                multiplier);
-  
-  std::deque<Ensemble>::iterator current_ensemble = this->all_ensembles.end()-1;
-  
-  double log_ratio = 0.0;
-  for (size_t i=0; i<current_ensemble->log_measurement_likelihood_means.size(); ++i)
-  {
-    log_ratio = log_ratio + (0.5/inverse_incremental_temperature)*(current_ensemble->log_measurement_likelihood_means[i] + previous_log_measurement_likelihood_means[i]);
-  }
-  
-  return log_ratio;
-}
-
-double EnsembleKalmanOutput::calculate_path2_inversion_latest_log_normalising_constant_ratio(const std::vector<double> &previous_log_measurement_likelihood_means,
-                                                                                             const std::vector<double> &previous_log_measurement_likelihood_variances,
-                                                                                             double inverse_incremental_temperature)
-{
-  this->all_ensembles.back().calculate_path2_inversion_log_normalising_constant((this->all_ensembles.end()-1)->log_measurement_likelihood_means,
-                                                                                (this->all_ensembles.end()-1)->log_measurement_likelihood_variances);
-  
-  std::deque<Ensemble>::iterator current_ensemble = this->all_ensembles.end()-1;
-  
-  double log_ratio = 0.0;
-  for (size_t i=0; i<current_ensemble->log_measurement_likelihood_means.size(); ++i)
-  {
-    log_ratio = log_ratio + (1.0/(2.0*inverse_incremental_temperature))*(current_ensemble->log_measurement_likelihood_means[i] + previous_log_measurement_likelihood_means[i]);
-    
-    log_ratio = log_ratio - (1.0/(12.0*pow(inverse_incremental_temperature,2.0)))*(current_ensemble->log_measurement_likelihood_variances[i] - previous_log_measurement_likelihood_variances[i]);
-  }
-  
-  return log_ratio;
-}
-
-void EnsembleKalmanOutput::calculate_path1_inversion_initial_quantities(std::vector<double> &initial_log_measurement_likelihood_means,
-                                                                        double temperature,
-                                                                        double multiplier)
-{
-  this->all_ensembles.back().calculate_path1_inversion_log_normalising_constant(initial_log_measurement_likelihood_means,
-                                                                                temperature,
-                                                                                multiplier);
-}
-
-void EnsembleKalmanOutput::calculate_path2_inversion_initial_quantities(std::vector<double> &initial_log_measurement_likelihood_means,
-                                                                        std::vector<double> &initial_log_measurement_likelihood_variances)
-{
-  this->all_ensembles.back().calculate_path2_inversion_log_normalising_constant(initial_log_measurement_likelihood_means,
-                                                                                initial_log_measurement_likelihood_variances);
 }
 
 void EnsembleKalmanOutput::calculate_kalman_gains(double inverse_incremental_temperature)
@@ -838,8 +788,7 @@ void EnsembleKalmanOutput::write_to_file(const std::string &dir_name,
           {
             Parameters member;
             for (size_t j = 0; j < packing.states_names.size(); ++j)
-              member[packing.states_names[j]] = arma::colvec(rows.row(i).subvec(packing.states_start_and_end[j].first,
-                                                                                 packing.states_start_and_end[j].second).t());
+              member[packing.states_names[j]] = packing.state(j, rows.row(i).t());
             arma::rowvec point = this->transform->inverse_transform(member).get_rowvec(this->estimator->vector_variables);
             if (i == 0)
               points.set_size(rows.n_rows, point.n_elem);

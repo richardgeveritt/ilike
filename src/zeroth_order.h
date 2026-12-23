@@ -1,6 +1,7 @@
 #ifndef ZEROTHORDER_H
 #define ZEROTHORDER_H
 
+#include "factor_needs.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -64,7 +65,10 @@ arma::colvec exact_gradient_on_scale(const Particle &particle, const Index* inde
 
 // (Z3) under an accept step the factors must be exact (a deterministic
 // gradient-like field for fixed directions): refuses an estimated value
-void refuse_estimated_factors(const Particle &particle, const Index* index, const std::string &kernel);
+// (C2990) what a gradient kernel needs of the factors in `index`: their
+// gradients, or, for a zeroth-order gradient under an accept step
+// (exact_values), values that are not random
+void gradient_kernel_needs(std::vector<FactorNeed> &needs, const Index* index, const std::string &who, bool zeroth_order, bool exact_values);
 
 // (Z3) the directions of one iteration of an accept/reject move: drawn when
 // the move proposes, used again for the gradient at the proposed point (the

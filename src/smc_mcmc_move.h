@@ -255,11 +255,7 @@ public:
   void weight_for_adapting_sequence(const Index* index,
                                     Particles &current_particles);
 
-  MoveOutput* subsample_move(RandomNumberGenerator &rng,
-                             const Particle &particle) const;
 
-  void subsample_weight_for_adapting_sequence(const Index* index,
-                                              Particles &current_particles);
 
   // (dev/plan.md 3.21 (c2); Kerama, Thorne & Everitt, arXiv:2211.02172,
   // alg. 4) the inner SMC of integrate u with smc(…) inside a factor that the
@@ -484,6 +480,14 @@ protected:
   void evaluate_smcfixed_part_smc(SMCOutput* simulation);
   void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation);
   
+  // (C2520) the one loop of both, and its step's generation; the values held
+  // for the run, or NULL
+  void run_steps(SMCOutput* current_state, const Parameters* conditioned_on_parameters);
+  // (C2760) one step: the first generation, or one resampled and moved
+  void simulate_generation(SMCOutput* current_state, const Parameters* conditioned_on_parameters);
+  bool weights_first_generation() const { return !this->chains_only && !this->held_update && !this->coupled_pairs; } // (C2900)
+  void evaluate_smcfixed_part_of_first_generation(SMCOutput* current_state);
+
   void mcmc_move(SMCOutput* current_state);
   
   SMCOutput* specific_run(const Parameters &parameters);
@@ -499,21 +503,9 @@ protected:
   void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
                                                     const Parameters &conditioned_on_parameters);
 
-  void subsample_simulate_smc(SMCOutput* simulation);
   
-  void subsample_evaluate_smc(SMCOutput* simulation);
-  void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation);
-  void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation);
   
-  void subsample_simulate_smc(SMCOutput* simulation,
-                              const Parameters &conditioned_on_parameters);
   
-  void subsample_evaluate_smc(SMCOutput* simulation,
-                              const Parameters &conditioned_on_parameters);
-  void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation,
-                                            const Parameters &conditioned_on_parameters);
-  void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
-                                                              const Parameters &conditioned_on_parameters);
 
   void make_copy(const SMCMCMCMove &another);
 

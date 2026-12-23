@@ -761,6 +761,15 @@ bool VectorFactorVariables::recycle_all_outputs(const Factors* factors,
   return true;
 }
 
+// (C2840) before this object is destroyed: each output may hand its
+// objects to its estimator
+void VectorFactorVariables::give_objects_for_reuse()
+{
+  for (size_t i=0; i<this->likelihood_estimator_outputs.size(); ++i)
+    if (this->likelihood_estimator_outputs[i] != NULL)
+      this->likelihood_estimator_outputs[i]->give_objects_for_reuse();
+}
+
 void VectorFactorVariables::redo_carry_over(const FactorVariables* source_in,
                                             const Parameters &new_parameters,
                                             const Index* index)

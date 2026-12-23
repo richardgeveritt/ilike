@@ -101,14 +101,6 @@ public:
                                               double inverse_incremental_temperature) const;
   double get_unbiased_inversion_incremental_likelihood(Ensemble* ensemble,
                                                        double inverse_incremental_temperature) const;
-  void get_path1_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                  std::vector<double> &log_measurement_likelihood_means,
-                                                  double temperature,
-                                                  double multiplier) const;
-  void get_path2_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                  std::vector<double> &log_measurement_likelihood_means,
-                                                  std::vector<double> &log_measurement_likelihood_variances) const;
-  
   void calculate_kalman_gains(Ensemble* ensemble,
                               double inverse_incremental_temperature) const;
   

@@ -12,9 +12,7 @@ EnKF(
   parallel = FALSE,
   enkf_iterations_to_store = 2,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -27,7 +25,10 @@ EnKF(
   random_numbers = "independent",
   scramble = "owen",
   smoother = FALSE,
-  lag = 0
+  lag = 0,
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 }
 \arguments{
@@ -45,11 +46,7 @@ EnKF(
 
 \item{write_to_file_at_each_iteration}{(optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
-
-\item{algorithm_parameter_list}{(optional) A list containing named parameters for the algorithm.}
-
-\item{fixed_parameter_list}{(optional) A list containing parameters to condition on.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{external_packages}{(optional) A vector of names of other R packages the functions rely on.}
 
@@ -76,6 +73,12 @@ EnKF(
 \item{smoother}{(optional) TRUE: also the ensemble Kalman smoother (each member's states updated by every later observation, through the ensemble's cross-covariances), returned as the attribute smoothed: an array of member, time and state element. Approximate, as the filter is.}
 
 \item{lag}{(optional) With smoother = TRUE: at each step only the states of the last lag times are updated (0, the default: all).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{fixed_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 Estimate of the marginal likelihood; with smoother = TRUE, its attribute smoothed holds the smoothed members.

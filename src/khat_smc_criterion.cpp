@@ -91,10 +91,6 @@ void KhatSMCCriterion::find_desired_criterion(SMCOutput* current_state)
 {
 }
 
-void KhatSMCCriterion::subsample_find_desired_criterion(SMCOutput* current_state)
-{
-}
-
 void KhatSMCCriterion::find_desired_criterion(EnsembleKalmanOutput* current_state)
 {
 }

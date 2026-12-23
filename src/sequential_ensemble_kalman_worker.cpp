@@ -193,9 +193,7 @@ void SequentialEnsembleKalmanWorker::unpack(Ensemble* ensemble)
       // (C279) not through operator[], which wrote into a matrix that a copied
       // member (an output copied when an outer SMC resampled) shares: the
       // copy's state moved with this one's update
-      ensemble->members[i]->back().parameters.overwrite_variable(this->the_enk->packing_instructions.states_names[j],
-                                                                 ensemble->partially_packed_members_col[i](arma::span(this->the_enk->packing_instructions.states_start_and_end[j].first,
-                                                                                                                      this->the_enk->packing_instructions.states_start_and_end[j].second)));
+      ensemble->members[i]->back().parameters.overwrite_variable(this->the_enk->packing_instructions.states_names[j], this->the_enk->packing_instructions.state(j, ensemble->partially_packed_members_col[i]));
     }
   }
   
@@ -236,8 +234,7 @@ void SequentialEnsembleKalmanWorker::unpack_with_predicted(Ensemble* ensemble)
                                        const arma::colvec &predicted = ensemble->partially_packed_predicted_members_col[i];
                                        Parameters new_parameters;
                                        for (size_t j=0; j<enk->packing_instructions.states_names.size(); ++j)
-                                         new_parameters[enk->packing_instructions.states_names[j]] = predicted(arma::span(enk->packing_instructions.states_start_and_end[j].first,
-                                                                                                                         enk->packing_instructions.states_start_and_end[j].second));
+                                         new_parameters[enk->packing_instructions.states_names[j]] = enk->packing_instructions.state(j, predicted);
                                        arma::colvec measurement_state, noise;
                                        size_t row = i - work.first_row;
                                        for (size_t k = 0; k < J; ++k)
@@ -262,8 +259,7 @@ void SequentialEnsembleKalmanWorker::unpack_with_predicted(Ensemble* ensemble)
       ensemble->compact_predicted_states.row(i) = predicted.t();
       Parameters new_parameters;
       for (size_t j=0; j<this->the_enk->packing_instructions.states_names.size(); ++j)
-        new_parameters[this->the_enk->packing_instructions.states_names[j]] = predicted(arma::span(this->the_enk->packing_instructions.states_start_and_end[j].first,
-                                                                                                    this->the_enk->packing_instructions.states_start_and_end[j].second));
+        new_parameters[this->the_enk->packing_instructions.states_names[j]] = this->the_enk->packing_instructions.state(j, predicted);
       for (size_t k = 0; k < J; ++k)
       {
         ensemble->ensemble_factors->compact_simulate(k, new_parameters, measurement_state, noise);
@@ -297,14 +293,11 @@ void SequentialEnsembleKalmanWorker::unpack_with_predicted(Ensemble* ensemble)
       // (C279) not through operator[], which wrote into a matrix that a copied
       // member (an output copied when an outer SMC resampled) shares: the
       // copy's state moved with this one's update
-      ensemble->members[i]->back().parameters.overwrite_variable(this->the_enk->packing_instructions.states_names[j],
-                                                                 ensemble->partially_packed_members_col[i](arma::span(this->the_enk->packing_instructions.states_start_and_end[j].first,
-                                                                                                                      this->the_enk->packing_instructions.states_start_and_end[j].second)));
+      ensemble->members[i]->back().parameters.overwrite_variable(this->the_enk->packing_instructions.states_names[j], this->the_enk->packing_instructions.state(j, ensemble->partially_packed_members_col[i]));
 
       //ensemble->predicted_members[i]->back().
       
-      new_parameters[this->the_enk->packing_instructions.states_names[j]] = ensemble->partially_packed_predicted_members_col[i](arma::span(this->the_enk->packing_instructions.states_start_and_end[j].first,
-                                                                                                                                           this->the_enk->packing_instructions.states_start_and_end[j].second));
+      new_parameters[this->the_enk->packing_instructions.states_names[j]] = this->the_enk->packing_instructions.state(j, ensemble->partially_packed_predicted_members_col[i]);
     }
     
     ensemble->predicted_members.emplace_back(new SinglePointMoveOutput(new_parameters,ensemble->members[i]->back().ensemble_factor_variables->get_ensemble_factors()));
@@ -449,6 +442,18 @@ struct MemberNormals
 }
 
 // (C2070) the initial members drawn in chunks of members
+// (C2570) The seed of the generator that a step's members are drawn from. The
+// noise of their measurements comes from the shared generator, which the
+// callers (evaluate_log(), SMC's separate generator for its factors, ...) seed
+// with the same counter. With the counter itself as the seed here, the two
+// were the same stream, and a member's noise repeated the numbers it was
+// drawn from: the evidence of an enkf(...) likelihood in SMC was 7% too small
+// on one example. Scrambled, they cannot meet, whoever seeds the other.
+static uint64_t member_stream_seed(size_t seed)
+{
+  return uint64_t(seed)*0x9e3779b97f4a7c15ULL + 0x2545f4914f6cdd1dULL;
+}
+
 void SequentialEnsembleKalmanWorker::simulate_compact_in_chunks(const RandomNumberGenerator &local_rng,
                                                                 Ensemble* next_ensemble,
                                                                 const Parameters* conditioned_on_parameters)
@@ -467,7 +472,7 @@ void SequentialEnsembleKalmanWorker::specific_simulate(Ensemble* next_ensemble,
                                                        const Index* index)
 {
   RandomNumberGenerator local_rng(*this->get_rng());
-  local_rng.seed(this->get_seed());
+  local_rng.seed(member_stream_seed(this->get_seed()));
   
   if (this->the_enk->random_numbers != 0)
   {
@@ -520,7 +525,7 @@ void SequentialEnsembleKalmanWorker::specific_simulate(Ensemble* next_ensemble,
                                                        const Parameters &conditioned_on_parameters)
 {
   RandomNumberGenerator local_rng(*this->get_rng());
-  local_rng.seed(this->get_seed());
+  local_rng.seed(member_stream_seed(this->get_seed()));
   
   if ((this->the_enk->cn_normals != NULL) || (this->the_enk->random_numbers != 0))
   {
@@ -594,7 +599,7 @@ void SequentialEnsembleKalmanWorker::specific_move(Ensemble* next_particles,
                                                    Ensemble* current_particles)
 {
   RandomNumberGenerator local_rng(*this->get_rng());
-  local_rng.seed(this->get_seed());
+  local_rng.seed(member_stream_seed(this->get_seed()));
   
   if ((this->the_enk->cn_normals != NULL) || (this->the_enk->random_numbers != 0))
   {
@@ -690,7 +695,7 @@ void SequentialEnsembleKalmanWorker::subsample_specific_move(Ensemble* next_part
   if (current_particles->compact)
     Rcpp::stop("SequentialEnsembleKalmanWorker::subsample_specific_move - not available for a compact ensemble.");
   RandomNumberGenerator local_rng(*this->get_rng());
-  local_rng.seed(this->get_seed());
+  local_rng.seed(member_stream_seed(this->get_seed()));
   
   for (size_t i = 0; i < this->get_number_of_ensemble_members(); ++i)
   {

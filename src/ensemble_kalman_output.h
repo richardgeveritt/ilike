@@ -53,20 +53,6 @@ public:
                                                                       double inverse_incremental_temperature);
   double calculate_inversion_latest_log_normalising_constant_ratio(double inverse_incremental_temperature);
   double calculate_unbiased_inversion_latest_log_normalising_constant_ratio(double inverse_incremental_temperature);
-  double calculate_path1_inversion_latest_log_normalising_constant_ratio(const std::vector<double> &previous_log_measurement_likelihood_means,
-                                                                         double inverse_incremental_temperature,
-                                                                         double temperature,
-                                                                         double multiplier);
-  double calculate_path2_inversion_latest_log_normalising_constant_ratio(const std::vector<double> &previous_log_measurement_likelihood_means,
-                                                                         const std::vector<double> &previous_log_measurement_likelihood_variances,
-                                                                         double inverse_incremental_temperature);
-  
-  void calculate_path1_inversion_initial_quantities(std::vector<double> &initial_log_measurement_likelihood_means,
-                                                    double temperature,
-                                                    double multiplier);
-  void calculate_path2_inversion_initial_quantities(std::vector<double> &initial_log_measurement_likelihood_means,
-                                                    std::vector<double> &initial_log_measurement_likelihood_variances);
-  
   void calculate_kalman_gains(double inverse_incremental_temperature);
   
   void simulate();

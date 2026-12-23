@@ -49,6 +49,7 @@ public:
   void set_proposal_parameters(Parameters* proposal_parameters_in);
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   std::vector<const ProposalKernel*> get_proposals() const;
+  void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
   void set_index(Index* index_in);
   void set_index_if_null(Index* index_in);
   bool can_be_evaluated() const;

@@ -155,7 +155,7 @@ algorithm conditional_gibbs {
 // on adaptive SMC's targets):
 //   run = SMC_with_MCMC(file, algorithm = "conditional", number_of_particles = 500, record_schedule = TRUE)
 //   SMC_with_MCMC(file, algorithm = "conditional_ais_given", number_of_particles = 500,
-//                 model_parameter_list = list(betas = attr(run, "schedule")))
+//                 constants = list(betas = attr(run, "schedule")))
 algorithm conditional_ais_given {
   proposal = mixture([norm(theta, -4, 2.5), norm(theta, 4, 2.5)], label = component)
   move m = metropolis(norm_rw(theta, 0.5))

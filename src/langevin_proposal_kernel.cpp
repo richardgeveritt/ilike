@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "gaussian_noise_proposal_kernel.h" // (TW-S3: stack_gaussian_blocks, sorted_keys)
 #include "move_state.h"
 #include "factor_variables.h"
@@ -250,7 +251,6 @@ arma::colvec LangevinProposalKernel::gradient_for(RandomNumberGenerator &rng, co
       // (Z3) under an accept step: this iteration's directions, drawn here
       // (the proposal is drawn from this particle) and used again for the
       // gradient at the proposed point in the reverse proposal's density
-      refuse_estimated_factors(particle, this->index.get(), "ilike::langevin");
       const arma::colvec z = particle.get_transformed_parameters(this).get_colvec(variable);
       ZerothOrderDirections &kept = zeroth_order_directions(this, variable);
       kept.directions = draw_perturbation_directions(rng, this->spsa, z.n_elem);
@@ -613,6 +613,18 @@ std::vector<const ProposalKernel*> LangevinProposalKernel::get_proposals() const
 // The kernel keeps its own private copy of the index: the pointer passed in is
 // owned (and deleted) by the calling MCMC object, so storing it directly would
 // lead to it being deleted twice.
+void LangevinProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  std::vector<std::string> names;
+  for (const auto &info : this->proposal_info)
+    names.push_back(info.first);
+  std::sort(names.begin(), names.end());
+  std::string listed;
+  for (const std::string &name : names)
+    listed += (listed.empty() ? "" : ", ") + stacked_display_name(name);
+  gradient_kernel_needs(needs, this->index.get(), this->kernel_name() + "(" + listed + ")", this->spsa.active(), this->spsa.adjusted);
+}
+
 void LangevinProposalKernel::set_index(Index* index_in)
 {
   this->index.reset();

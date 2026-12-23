@@ -36,7 +36,7 @@ saem_model = c("data { y = [0.5, -1.2, 2.3, 0.1, 1.7] }", "model {", "  mu ~ nor
 test_that("saem: a short run, its path and reproducibility; refusals", {
   r = ilike::compile(saem_file)
   short = function(seed) ilike::maximise(r, algorithm = "fit", initial_values = list(saem_start), seed = seed,
-                                         model_parameter_list = list())
+                                         constants = list())
   # (iterations as in the file: 200, a few seconds; the path has the start and one row per step)
   a = short(1)
   expect_equal(a$method, "saem")

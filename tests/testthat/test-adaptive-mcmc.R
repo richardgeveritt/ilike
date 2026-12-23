@@ -5,7 +5,7 @@
 #   am, rb_am: Algorithms 2 and 3 (covariance from the chain, scale 2.38^2/d)
 #   scale:     the scale recursion alone
 
-adaptive_run <- function(model, algorithm_lines, model_parameter_list, initial_values,
+adaptive_run <- function(model, algorithm_lines, constants, initial_values,
                          seed = 1, results_name = basename(tempfile("adaptive")), ...)
 {
   # (removed however the run ends: a refused run left an empty folder here)
@@ -13,8 +13,8 @@ adaptive_run <- function(model, algorithm_lines, model_parameter_list, initial_v
   algorithm = tempfile(fileext = ".ilike")
   writeLines(algorithm_lines, algorithm)
   recipe = suppressMessages(compile_old(c(system.file("extdata", model, package = "ilike"), algorithm),
-                                           model_parameter_list = model_parameter_list))
-  suppressMessages(ilike::MCMC(recipe, model_parameter_list = model_parameter_list,
+                                           constants = constants))
+  suppressMessages(ilike::MCMC(recipe, constants = constants,
                                results_name = results_name, seed = seed,
                                initial_values = initial_values, ...))
   o = ilike::load_mcmc_output(results_name)
@@ -238,8 +238,8 @@ test_that("named proposal parameters adapt, by the acceptance rate or by the use
       "}"))
   for (adaptation in adaptations)
   {
-    o = adaptive_run("test_gaussian_posterior.ilike", c(proposal, adaptation), list(),
-                     list(list(theta = 1)), algorithm_parameter_list = list(sd = 50))
+    o = adaptive_run("test_gaussian_posterior.ilike", c(proposal, adaptation), list(sd = 50),
+                     list(list(theta = 1)))
     v = o$Value[(nrow(o)/2 + 1):nrow(o)]
     expect_equal(mean(v != c(NA, v[-length(v)]), na.rm = TRUE), 0.44, tolerance = 0.03/0.44)
     expect_equal(mean(v), 1, tolerance = 0.1)
@@ -291,8 +291,8 @@ test_that("named proposal parameters adapt separately in each chain, with or wit
   finals = list()
   for (k in seq_along(cases))
   {
-    o = adaptive_run("test_gaussian_posterior.ilike", c(proposal, cases[[k]]), list(),
-                     list(list(theta = 1), list(theta = 3)), algorithm_parameter_list = list(sd = 50))
+    o = adaptive_run("test_gaussian_posterior.ilike", c(proposal, cases[[k]]), list(sd = 50),
+                     list(list(theta = 1), list(theta = 3)))
     final = attr(o, "adaptation")$final
     final = final$Value[order(final$Chain)]
     # each chain has its own sd (they used to share the algorithm's matrix)
@@ -330,4 +330,82 @@ test_that("adaptors that do not fit the proposal are refused with a clear messag
                             correlated_lines("/***m_adaptor,ilike::componentwise_am(theta)***/", n = 10),
                             list(m, S, diag(2), 1), list(list(theta = c(0, 0)))),
                "applies to the proposal ilike::componentwise_rw")
+})
+
+test_that("adapted moves drawn at random: the iterations and chains before a move's first use have NaN", {
+  file = tempfile(fileext = ".ilike")
+  writeLines(c("model {", "  a ~ norm(0, 1)", "  b ~ norm(0, 1)", "}", "algorithm mcmc {",
+               "  move m1 = metropolis(norm_rw(a, 1), adapt = scaled_am())", "  move m2 = metropolis(norm_rw(b, 1), adapt = scale(target = 0.3))",
+               "  weights = [0.1, 0.9]", "  termination = iterations(12)", "}"), file)
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(c(folder, file), recursive = TRUE) })
+  chains = 12
+  start = rep(list(list(a = 0.7, b = -0.4)), chains)
+  ilike::MCMC(file, results_name = "r", seed = 1, number_of_chains = chains, initial_values = start, progress = FALSE)
+  points = ilike::load_mcmc_output("r")
+  adaptation = ilike::load_mcmc_adaptation("r")
+  expect_setequal(unique(adaptation$trace$Parameter), c("move1.a.scale", "move1.a.mean[1]", "move2.b.scale"))
+  kinds = character(0)
+  for (k in seq_len(chains))
+  {
+    trace = lapply(split(adaptation$trace, adaptation$trace$Parameter), function(d) d$Value[d$Chain == k])
+    final = function(name) adaptation$final$Value[(adaptation$final$Chain == k) & (adaptation$final$Parameter == name)]
+    scales = cbind(trace[["move1.a.scale"]], trace[["move2.b.scale"]])
+    expect_equal(nrow(scales), 12)
+    # exactly one move is used in each iteration, and its first use ends its NaNs
+    log_scales = rbind(0, ifelse(is.nan(scales), 0, log(scales)))
+    expect_true(all(rowSums(diff(log_scales) != 0) == 1))
+    for (j in 1:2)
+    {
+      unused = is.nan(scales[, j])
+      expect_false(is.unsorted(!unused))
+      expect_identical(final(c("move1.a.scale", "move2.b.scale")[j]), scales[12, j])
+      kinds = c(kinds, if (all(unused)) "never" else if (unused[1]) "later" else "first")
+    }
+    # a moves only in the iterations that use m1
+    a = c(0.7, points$Value[(points$Chain == k) & (points$ParameterName == "a")])
+    expect_true(all(diff(log_scales)[diff(a) != 0, 1] != 0))
+    expect_identical(is.nan(trace[["move1.a.mean[1]"]]), is.nan(scales[, 1]))
+  }
+  # (this seed has chains of every kind)
+  expect_setequal(kinds, c("first", "later", "never"))
+
+  # with thinning, a first use after the last stored iteration
+  ilike::MCMC(file, results_name = "thinned", seed = 1, number_of_chains = chains, initial_values = start, thin = 5, progress = FALSE)
+  thinned = ilike::load_mcmc_adaptation("thinned")
+  for (name in unique(thinned$trace$Parameter))
+    expect_identical(thinned$trace$Value[thinned$trace$Parameter == name],
+                     adaptation$trace$Value[(adaptation$trace$Parameter == name) & (adaptation$trace$Iteration %in% c(5, 10))])
+})
+
+test_that("am and rb_am keep the step given to hmc, nuts and hug, learn the covariance, and say so", {
+  run = function(move)
+  {
+    file = tempfile(fileext = ".ilike")
+    writeLines(c("model {", "  a ~ norm(0, 1)", "  b ~ norm(a, 0.5)", "}", "algorithm mcmc {", paste("  move m =", move), "  termination = iterations(60)", "}"), file)
+    folder = tempfile()
+    dir.create(folder)
+    old = setwd(folder)
+    on.exit({ setwd(old); unlink(c(folder, file), recursive = TRUE) })
+    ilike::MCMC(file, results_name = "r", seed = 1, progress = FALSE)
+    final = ilike::load_mcmc_adaptation("r")$final
+    setNames(final$Value, sub(".*\\.", "", final$Parameter))
+  }
+  moves = c(hmc = "metropolis_hastings(hmc([a, b], step = 0.3, steps = 3), adapt = am(X))",
+            nuts = "nuts([a, b], step = 0.3, adapt = rb_am(X))",
+            hug = "metropolis_hastings(hug([a, b], step = 0.3, steps = 3), adapt = am(X))")
+  for (name in names(moves))
+  {
+    expect_warning(kept <- run(sub("X", "", moves[[name]])), paste0("on ", name, "\\(\\[a, b\\], \\.\\.\\.\\) learns the covariance only: the step given is used"))
+    expect_equal(kept[["scale"]], 0.3^2, tolerance = 1e-10)
+    expect_true(abs(kept[["covariance[1,2]"]]) > 0)
+    expect_no_warning(before <- run(sub("X", "random_walk_step = true", moves[[name]])), message = "learns the covariance")
+    expect_equal(before[["scale"]], 2.38^2 / 2, tolerance = 1e-10)
+  }
+  # random walks: as before, with no warning
+  expect_no_warning(walk <- run("metropolis(mvnorm_rw([a, b], diag(2)), adapt = am())"))
+  expect_equal(walk[["scale"]], 2.38^2 / 2, tolerance = 1e-10)
+  expect_error(run("metropolis(mvnorm_rw([a, b], diag(2)), adapt = am(random_walk_step = true))"), "random_walk_step is for the proposals hmc, nuts and hug")
 })

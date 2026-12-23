@@ -203,7 +203,7 @@ private:
   std::deque<RandomNumberGenerator> node_rngs;
   std::deque<size_t> node_seeds;
   // the data made while building each node's factors (kept alive with it)
-  std::deque<std::vector<Data>> node_data_a, node_data_b;
+  std::deque<std::deque<Data>> node_data_a, node_data_b;
 };
 
 }

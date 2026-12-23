@@ -215,6 +215,19 @@ void InPlaceElementScanMCMC::ensemble_adapt(EnsembleKalmanOutput* current_state)
                        names, offsets, number_of_rows);
 }
 
+void InPlaceElementScanMCMC::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  DeterministicScanMCMC::factor_needs(needs);
+  if (!this->is_gibbs())
+    return;
+  FactorNeed need;
+  need.kind = FactorNeed::Kind::exact_value;
+  need.who = "gibbs(" + this->variable + ")";
+  need.because = "a gibbs move draws from the exact conditional distribution";
+  need.advice = "Use a metropolis move.";
+  needs.push_back(need);
+}
+
 void InPlaceElementScanMCMC::set_index(Index* index_in)
 {
   DeterministicScanMCMC::set_index(index_in);
@@ -443,7 +456,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
 
   // the factors in `which`, given the element's new value: plates in place,
   // the others with new outputs (evaluated if `evaluate`; for gibbs they must
-  // be exact)
+  // be exact: factor_needs)
   auto set_new_outputs = [&](const Index* which, bool evaluate) {
     changed_plates.clear();
     replaced.clear();
@@ -457,9 +470,6 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         changed_plates.push_back(output);
         continue;
       }
-      if (this->is_gibbs() && (dynamic_cast<ExactLikelihoodEstimatorOutput*>(output) == NULL) &&
-          (dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output) == NULL))
-        Rcpp::stop("gibbs moves need exact factors: factor " + std::to_string(*i + 1) + " is estimated.");
       replaced.push_back(std::make_pair(*i, factor_variables->replace_with_new_output(*i, particle.parameters)));
       if (evaluate)
         factor_variables->get_output(*i)->evaluate(particle.parameters);

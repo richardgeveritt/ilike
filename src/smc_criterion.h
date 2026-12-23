@@ -34,7 +34,6 @@ public:
   
   virtual void find_desired_criterion(SMCOutput* current_state)=0;
   
-  virtual void subsample_find_desired_criterion(SMCOutput* current_state)=0;
 
   virtual double operator()(const Ensemble &particles) const=0;
   

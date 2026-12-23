@@ -447,22 +447,21 @@ test_that("terms of a named factor give clear errors", {
   expect_error(ilike::compile(f), "\"\\+=\" is only allowed in the model section, not in data")
 })
 
-test_that("a constant fixed when compiling cannot be given another value when running", {
+test_that("a constant fixed when compiling, given another value when running, compiles the model again", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
   writeLines(c("data { y = [1, 2, 3] }", "constants { real s; real step = 1 }",
                "model {", "  mu ~ norm(0, 10)", "  for (i in 1:3) y[i] ~ norm(mu, s)", "}",
                "algorithm mcmc { move m = metropolis(norm_rw(mu, step)); termination = iterations(10) }"), f)
-  recipe = ilike::compile(f, model_parameter_list = list(s = 1))
+  recipe = ilike::compile(f, constants = list(s = 1))
   run = function(...)
   {
     on.exit(unlink("fixed_constant", recursive = TRUE), add = TRUE)
     ilike::MCMC(recipe, results_name = "fixed_constant", initial_values = list(list(mu = 0)), seed = 1, ...)
   }
   # the compiled value again, and a constant not fixed when compiling (step), are fine
-  expect_no_error(run(model_parameter_list = list(s = 1, step = 0.5)))
-  expect_error(run(model_parameter_list = list(s = 2)),
-               "The constant s was fixed when the recipe was compiled")
+  expect_no_error(run(constants = list(s = 1, step = 0.5)))
+  expect_message(run(constants = list(s = 2)), "Compiling the model again with s = 2")
 })
 
 test_that("an index outside its variable: -Inf when it reads parameters, an error otherwise", {
@@ -505,4 +504,170 @@ test_that("a large matrix of numbers is written once in the generated code", {
   w = seq(0.5, -0.5, length.out = 20)
   exact = -0.5 * log(det(2 * pi * S)) - 0.5 * drop(t(w - m) %*% solve(S) %*% (w - m)) + sum(dnorm(y, w[1], 1, log = TRUE))
   expect_equal(ilike::evaluate_log(ilike::compile(f), parameters = list(w = w)), exact, tolerance = 1e-10)
+})
+
+# (C2530) ifelse(condition, a, b)
+model_file = function(lines)
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(lines, f)
+  f
+}
+
+test_that("ifelse computes the value its condition chooses, with its derivatives", {
+  # (the value not chosen may be undefined: log(a), x[0])
+  recipe = ilike::compile(model_file(c(
+    "data { y = [1, 2, 3, 4, 5, 6]; w = [1, 0, 1, 0, 1, 0]; k = 3 }", "model {", "  a ~ norm(0, 1)", "  b ~ norm(0, 1)", "  s ~ gamma(2, 1)",
+    "  for (t in 1:6) x[t] ~ norm(ifelse(t > 1, a * x[t - 1], 0), s)", "  m <- ifelse(a > 0, log(a) * b, exp(a) - b^2)",
+    "  for (i in 1:6) y[i] ~ norm(ifelse(w[i], m + x[i], ifelse(!(a > b) && (i <= k || i == 5), b * a^2, -s)), ifelse(b != 0, s, 2))",
+    "  for (i in 1:6) factor g += ifelse(x[i] >= 0 && x[i] < 2, -x[i]^2, -1 - x[i])", "}")))
+  log_density = function(a, b, s, x)
+  {
+    m = if (a > 0) log(a)*b else exp(a) - b^2
+    mu = sapply(1:6, function(i) if (i %% 2 == 1) m + x[i] else if ((a <= b) && ((i <= 3) || (i == 5))) b*a^2 else -s)
+    dnorm(a, log = TRUE) + dnorm(b, log = TRUE) + dgamma(s, 2, 1, log = TRUE) + sum(dnorm(x, c(0, a*x[-6]), s, log = TRUE)) +
+      sum(dnorm(1:6, mu, if (b != 0) s else 2, log = TRUE)) + sum(ifelse(x >= 0 & x < 2, -x^2, -1 - x))
+  }
+  set.seed(2)
+  points = c(lapply(1:6, function(i) list(a = (-1)^i * runif(1, 0.1, 2), b = rnorm(1), s = 0.5 + rexp(1), x = rnorm(6, 1))),
+             list(list(a = -1, b = 0, s = 1, x = (1:6)/2)))
+  for (P in points) expect_equal(ilike::evaluate_log(recipe, parameters = P), do.call(log_density, P), tolerance = 1e-12)
+  for (P in points[1:4])
+  {
+    expect_lt(max(ilike::check_gradient(recipe, P)$error), 1e-6)
+    expect_lt(max(ilike::check_hessian(recipe, P)$error), 1e-6)
+  }
+})
+
+# (C2790) x ~ ordered(D, K): K independent draws of D, in increasing order
+test_that("ordered priors: density, gradient, support, draws and refusals", {
+  compiled = function(lines) { f = withr::local_tempfile(fileext = ".ilike"); writeLines(lines, f); compile(f) }
+  r = compiled(c("data { y = [0.3, 1.2] }", "model {", "  m ~ norm(0, 1)", "  s ~ gamma(2, 1)", "  x ~ ordered(norm(m, s), 3)", "  z ~ ordered(flat(0, Inf), 2)",
+                 "  w ~ ordered(2)", "  for (i in 1:2) y[i] ~ norm(x[i] + z[2] + w[1] * w[2], 1)", "}"))
+  p = list(m = 0.2, s = 1.3, x = c(-1, 0.1, 2), z = c(0.5, 0.7), w = c(-1, 2))
+  expect_equal(evaluate_log(r, parameters = p), dnorm(0.2, log = TRUE) + dgamma(1.3, 2, 1, log = TRUE) + log(6) + sum(dnorm(p$x, 0.2, 1.3, log = TRUE)) +
+                 sum(dnorm(c(0.3, 1.2), p$x[1:2] + 0.7 - 2, 1, log = TRUE)), tolerance = 1e-12)
+  expect_lt(max(abs(check_gradient(r, p)$error)), 1e-6)
+  for (outside in list(list(x = c(0.1, -1, 2)), list(z = c(-0.5, 1)), list(w = c(2, 2))))
+    expect_identical(evaluate_log(r, parameters = utils::modifyList(p, outside)), -Inf)
+  # drawn from the prior: the evidence of two observations
+  r = compiled(c("data { y = [0.3, 1.2] }", "model {", "  x ~ ordered(norm(0, 1), 2)", "  for (i in 1:2) y[i] ~ norm(x[i], 0.5)", "}"))
+  joint = function(a) vapply(a, function(a) dnorm(a)*dnorm(0.3, a, 0.5)*stats::integrate(function(b) dnorm(b)*dnorm(1.2, b, 0.5), a, 10)$value, numeric(1))
+  expect_equal(as.numeric(IS(r, number_of_importance_points = 20000, results_name = "", seed = 1)), log(2*stats::integrate(joint, -10, 10)$value), tolerance = 0.02)
+  refused = function(statement, message) expect_error(compiled(c("model {", paste0("  ", statement), "}")), message, fixed = TRUE)
+  refused("x ~ ordered(norm(0, 1))", "the number of elements K is needed")
+  refused("x ~ ordered(pois(2), 3)", "D is a continuous distribution of a number")
+  refused("for (i in 1:3) x[i] ~ ordered(norm(0, 1), 3)", "written without an index or a loop")
+})
+
+test_that("nuts moves ordered variables on a scale that keeps their order", {
+  skip_on_cran()
+  f = withr::local_tempfile(fileext = ".ilike")
+  writeLines(c("model {", "  a ~ ordered(norm(0, 1), 3)", "  b ~ ordered(gamma(2, 1), 3)", "  c ~ ordered(unif(-1, 2), 3)", "  d ~ ordered(tnorm(0, 1, -Inf, 0.5), 3)", "}",
+               "algorithm m {", "  move v = nuts([a, b, c, d], step = 0.3, adapt = dual_averaging(until = iterations(1000)))", "  termination = iterations(9000)", "}"), f)
+  withr::local_dir(withr::local_tempdir())
+  MCMC(compile(f), results_name = "ordered", seed = 1)
+  out = load_mcmc_output("ordered")
+  out = out[out$Iteration > 1000, ]
+  set.seed(1)
+  n = 3e5
+  draws = list(a = rnorm(n), b = rgamma(n, 2, 1), c = runif(n, -1, 2), d = qnorm(runif(n)*pnorm(0.5)))
+  for (v in names(draws))
+  {
+    truth = apply(matrix(draws[[v]], 3), 2, sort)
+    x = out[out$ParameterName == v, ]
+    expect_lt(max(abs(tapply(x$Value, x$Dimension, mean) - rowMeans(truth))/apply(truth, 1, sd)), 0.08)
+    expect_lt(max(abs(log(tapply(x$Value, x$Dimension, sd)/apply(truth, 1, sd)))), 0.08)
+  }
+})
+
+# (C2740) nodes that read their own elements, each computed once per evaluation:
+# forwards, through another node, backwards, and several at once (the forward
+# algorithm of a hidden Markov model, 3^40 paths without the kept values)
+test_that("series of nodes: values, gradients and moves on elements", {
+  T = 40
+  set.seed(1)
+  y = round(rnorm(T), 3)
+  x = round(rnorm(T), 3)
+  f = withr::local_tempfile(fileext = ".ilike")
+  writeLines(c("data {", paste0("  y = [", paste(y, collapse = ", "), "]"), "}", "model {",
+               "  a ~ gamma(2, 1)", "  c ~ unif(0, 1)", "  for (t in 1:40) x[t] ~ norm(0, 1)", "  for (k in 1:3) m[k] ~ norm(0, 2)",
+               "  for (t in 1:40) s[t] <- ifelse(t == 1, 1.5, sqrt(a + 0.2 * y[t - 1]^2 + c * s[t - 1]^2))",
+               "  for (t in 1:40) nu[t] <- ifelse(t == 1, x[1], c * x[t] - 0.4 * err[t - 1])",
+               "  for (t in 1:40) err[t] <- y[t] - nu[t]",
+               "  for (t in 1:40) b[t] <- ifelse(t == 40, x[40], x[t] + c * sin(b[t + 1]))",
+               paste0("  for (t in 1:40) for (k in 1:3) al[t, k] <- ifelse(t == 1, 1 / 3, sum(i in 1:3, al[t - 1, i] * ifelse(i == k, 0.8, 0.1)))",
+                      " * exp(-0.5 * (y[t] - m[k])^2)"),
+               "  for (t in 1:40) y[t] ~ norm(0, s[t])",
+               "  for (t in 1:40) factor g += -0.5 * err[t]^2 - 0.1 * b[t]^2",
+               "  factor h += log(sum(k in 1:3, al[40, k]))",
+               "}", "algorithm s {", "  for (i in 1:40) move u = metropolis(norm_rw(x[i], 0.8))", "  move v = metropolis(norm_rw(c, 0.2))",
+               "  for (k in 1:3) move w = metropolis(norm_rw(m[k], 0.5))", "  termination = iterations(50)", "}"), f)
+  r = compile(f)
+  p = list(a = 0.5, c = 0.6, x = x, m = c(-1, 0, 1.5))
+  s = rep(1.5, T)
+  nu = err = numeric(T)
+  b = x
+  for (t in 1:T)
+  {
+    if (t > 1) s[t] = sqrt(0.5 + 0.2*y[t - 1]^2 + 0.6*s[t - 1]^2)
+    nu[t] = if (t == 1) x[1] else 0.6*x[t] - 0.4*err[t - 1]
+    err[t] = y[t] - nu[t]
+  }
+  for (t in (T - 1):1) b[t] = x[t] + 0.6*sin(b[t + 1])
+  P = matrix(0.1, 3, 3) + diag(0.7, 3)
+  al = exp(-0.5*(y[1] - p$m)^2)/3
+  for (t in 2:T) al = as.numeric(al %*% P)*exp(-0.5*(y[t] - p$m)^2)
+  expect_equal(evaluate_log(r, parameters = p),
+               dgamma(0.5, 2, 1, log = TRUE) + sum(dnorm(x, log = TRUE)) + sum(dnorm(p$m, 0, 2, log = TRUE)) + sum(dnorm(y, 0, s, log = TRUE)) -
+                 0.5*sum(err^2) - 0.1*sum(b^2) + log(sum(al)), tolerance = 1e-12)
+  g = check_gradient(r, p)
+  expect_lt(max(abs(g$error)/pmax(1, abs(g$gradient))), 1e-6)
+  # a move on one element recomputes the terms that read it, through the series
+  run = function(name, ...) { MCMC(r, results_name = name, seed = 1, initial_values = list(p), ...); load_mcmc_output(name)$Value }
+  withr::local_dir(withr::local_tempdir())
+  expect_identical(run("plain"), run("checked", check_factor_index = TRUE))
+})
+
+test_that("moves on elements recompute the terms with an ifelse that they change", {
+  # the same model written with step, and the first value of the series apart: the same chain
+  run = function(series, mean)
+  {
+    name = basename(tempfile("ifelse"))
+    old = setwd(tempdir())
+    on.exit(setwd(old))
+    recipe = ilike::compile(model_file(c(
+      "data { y = [0.5, -1, 2, 1, 0, 1, 3, -2] }", "model {", "  a ~ norm(0, 1)", series, paste0("  for (t in 1:8) y[t] ~ norm(", mean, ", 0.7)"), "}",
+      "algorithm mcmc {", "  for (i in 1:8) move u = metropolis(norm_rw(x[i], 0.8))", "  move v = metropolis(norm_rw(a, 0.5))",
+      "  termination = iterations(300)", "}")))
+    ilike::MCMC(recipe, results_name = name, seed = 1, initial_values = list(list(a = 0.1, x = rep(0, 8))))
+    ilike::load_mcmc_output(name)$Value
+  }
+  expect_identical(run("  for (t in 1:8) x[t] ~ norm(ifelse(t > 1, a * x[t - 1], 0), 1)", "ifelse(x[t] >= a, x[t], 2 * a)"),
+                   run(c("  x[1] ~ norm(0, 1)", "  for (t in 2:8) x[t] ~ norm(a * x[t - 1], 1)"), "step(x[t] - a) * x[t] + (1 - step(x[t] - a)) * 2 * a"))
+})
+
+test_that("comparisons are read only in the condition of ifelse", {
+  refuse = function(mean, message)
+    expect_error(ilike::compile(model_file(c("data { y = 1 }", "model {", "  a ~ norm(0, 1)", paste0("  y ~ norm(", mean, ", 1)"), "}"))), message, fixed = TRUE)
+  refuse("ifelse(a <-1, 1, 2)", "write \"< -\", with a space")
+  refuse("ifelse(a > 0, 1)", "expected \",\" after the first value in ifelse(condition, a, b)")
+  refuse("ifelse(a > 0 & a < 1, 1, 2)", "\"and\" is &&")
+  refuse("(a > 0) * 2", "found \">\" (read only in the condition of ifelse")
+})
+
+test_that("the change point example has the posterior of k", {
+  skip_on_cran()
+  recipe = ilike::compile(system.file("extdata", "lang_change_point.ilike", package = "ilike"))
+  old = setwd(tempdir())
+  on.exit(setwd(old))
+  ilike::MCMC(recipe, results_name = "change_point", seed = 1, initial_values = list(list(k = 10, early = 2, late = 2)))
+  chain = ilike::load_mcmc_output("change_point")
+  # the rates integrated out: a gamma(2, 1) prior and Poisson counts
+  y = c(4, 5, 4, 1, 3, 4, 6, 3, 4, 5, 1, 0, 2, 1, 1, 0, 1, 2, 0, 1)
+  part = function(y) lgamma(2 + sum(y)) - (2 + sum(y))*log(1 + length(y))
+  p = sapply(1:20, function(k) part(y[1:k]) + part(y[-(1:k)]))
+  p = exp(p - max(p))/sum(exp(p - max(p)))
+  k = chain$Value[(chain$ParameterName == "k") & (chain$Iteration > 500)]
+  expect_lt(max(abs(tabulate(k, 20)/length(k) - p)), 0.03)
 })

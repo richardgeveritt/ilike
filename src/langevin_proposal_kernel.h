@@ -27,6 +27,7 @@ class LangevinProposalKernel : public ProposalKernel, public SubsamplingKernel, 
 {
   
 public:
+  virtual std::string kernel_name() const { return "langevin"; } // (C2990) in messages
   
   LangevinProposalKernel();
   virtual ~LangevinProposalKernel();
@@ -116,6 +117,7 @@ public:
   
   std::vector<const ProposalKernel*> get_proposals() const;
   
+  void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
   void set_index(Index* index_in);
   void set_index_if_null(Index* index_in);
   

@@ -86,6 +86,12 @@ public:
                              const arma::colvec &noise,
                              double inverse_incremental_temperature) const;
   
+  // (dev/algorithms/kalman.md MA) a known part of the likelihood's noise that
+  // the simulator does not include (the ABC kernel's), added to the noise
+  // estimated from the simulations; with simulator_deterministic_in nothing is
+  // estimated, and it is all of the noise
+  void set_known_likelihood_noise(const arma::mat &covariance, bool simulator_deterministic_in);
+
   arma::mat get_prior_measurement_covariance() const;
   arma::mat get_prior_measurement_covariance_embedded_in_full_space() const;
   arma::mat get_measurement_covariance_for_likelihood_ratio(double inverse_incremental_temperature) const;
@@ -120,6 +126,13 @@ protected:
   
   arma::mat Cygivenx;
   arma::mat likelihood_Cygivenx;
+
+  // (MA) empty: the noise is all estimated
+  arma::mat known_likelihood_noise;
+  bool simulator_deterministic = false;
+
+  // the Cholesky factor of the noise to add to a simulated measurement
+  arma::mat likelihood_noise_factor(double inverse_incremental_temperature) const;
   
   // mean of zero
   GaussianIndependentProposalKernel kernel;

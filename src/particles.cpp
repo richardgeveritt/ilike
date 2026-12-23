@@ -748,16 +748,6 @@ void Particles::set_previous_target_evaluated_to_target_evaluated()
   }
 }
 
-void Particles::subsample_set_previous_target_evaluated_to_target_evaluated()
-{
-  for (auto i = this->particles.begin();
-       i != this->particles.end();
-       ++i)
-  {
-    (*i)->back().subsample_previous_target_evaluated = (*i)->back().subsample_target_evaluated;
-  }
-}
-
 std::ostream& operator<<(std::ostream& os, const Particles &p)
 {
 

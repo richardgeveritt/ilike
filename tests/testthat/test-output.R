@@ -13,8 +13,8 @@ test_that("wide output and ilike_pivot_longer round-trip for MCMC, SMC and PF", 
   on.exit(unlink(c("output_mcmc", "output_smc", "output_pf"), recursive = TRUE), add = TRUE)
   ext = function(f) system.file("extdata", f, package = "ilike")
   pl = list(c(1, 1), diag(2))
-  r = ilike::compile(c(ext("test_gaussian_posterior_vector.ilike"), ext("test_imh_proposal_mvnorm_2d.ilike")), model_parameter_list = pl)
-  ilike::MCMC(r, model_parameter_list = pl, results_name = "output_mcmc", seed = 1,
+  r = ilike::compile(c(ext("test_gaussian_posterior_vector.ilike"), ext("test_imh_proposal_mvnorm_2d.ilike")), constants = pl)
+  ilike::MCMC(r, constants = pl, results_name = "output_mcmc", seed = 1,
               initial_values = list(list(theta = c(1, 1)), list(theta = c(0, 0))))
   r = ilike::compile(c(ext("test_gaussian_posterior.ilike"), ext("test_smc_annealing.ilike")))
   ilike::SMC_with_MCMC(r, results_name = "output_smc", number_of_particles = 50, smc_iterations_to_store = 100, seed = 1)

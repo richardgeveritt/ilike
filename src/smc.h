@@ -34,11 +34,15 @@ class SMC : public LikelihoodEstimator
 {
 public:
   bool is_estimate() const { return true; } // (dev/plan.md 3.21 (c3))
+  bool gives_gradient() const { return false; } // (C2990)
   // (dev/algorithms/smc.md MIS-1) the importance proposal the first
   // generation is drawn from, or NULL (for the results of a mixture)
   const IndependentProposalKernel* get_importance_proposal() const;
   // (MIS-5) a new importance proposal (owned from now on) between runs
   void replace_importance_proposal(const IndependentProposalKernel* proposal_in);
+  // (C2520) the names of the variables the first generation's proposal draws
+  // (none known: given points); one draw is made, from a generator of its own
+  std::vector<std::string> variables_drawn_by_proposal(const Parameters &conditioned_on_parameters) const;
   // (C3) its runs follow an outer algorithm's targets (an inner estimator
   // reweighted, or advanced, at each of the caller's targets)
   virtual bool follows_caller() const { return false; }
@@ -282,7 +286,7 @@ public:
         return true;
     return false;
   }
-  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters);
+  double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted);
   const Parameters& visible(const Parameters &parameters, Parameters &storage) const
   {
     bool any = false;
@@ -451,11 +455,7 @@ public:
   virtual void weight_for_adapting_sequence(const Index* index,
                                             Particles &current_particles)=0;
 
-  virtual MoveOutput* subsample_move(RandomNumberGenerator &rng,
-                                     const Particle &particle) const=0;
 
-  virtual void subsample_weight_for_adapting_sequence(const Index* index,
-                                                      Particles &current_particles)=0;
 
 protected:
 
@@ -496,6 +496,7 @@ protected:
   
   virtual SMCOutput* specific_run()=0;
   
+  void simulate_first_generation(SMCOutput* simulation, const Parameters* conditioned_on_parameters); // (C2760)
   void simulate_proposal(SMCOutput* simulation);
   void finish_initial_particles(Particles &particles);
   void complete_first_generation(Particles &generation);
@@ -518,6 +519,10 @@ protected:
   void start_fields(Particles &generation, const std::vector<std::vector<bool>> &given);
   
   virtual SMCOutput* specific_run(const Parameters &conditioned_on_parameters)=0;
+
+  // (C2900) whether the first generation's points are weighted (not so the
+  // starting points of chains, or of saem's and pgd's populations)
+  virtual bool weights_first_generation() const { return true; }
   
   void simulate_proposal(SMCOutput* simulation,
                          const Parameters &conditioned_on_parameters);
@@ -557,19 +562,7 @@ protected:
   virtual void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
                                                             const Parameters &parameters)=0;
   
-  virtual void subsample_simulate_smc(SMCOutput* simulation)=0;
-  virtual void subsample_evaluate_smc(SMCOutput* simulation)=0;
-  virtual void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation)=0;
-  virtual void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation)=0;
   
-  virtual void subsample_simulate_smc(SMCOutput* simulation,
-                                      const Parameters &parameters)=0;
-  virtual void subsample_evaluate_smc(SMCOutput* simulation,
-                                      const Parameters &parameters)=0;
-  virtual void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation,
-                                                    const Parameters &parameters)=0;
-  virtual void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
-                                                                      const Parameters &parameters)=0;
   
   void setup_default_ancestor_variables();
 

@@ -203,6 +203,8 @@ LikelihoodEstimator *make_model_statement_estimator(
   // (C532) the gradients of chosen terms (likelihood plates), for minibatches
   if (plate.contains("rows_gradients"))
     estimator->set_rows_gradients(plate["rows_gradients"].function_pointer<PlateRowsGradientsPtr>());
+  if (plate.contains("terms")) // (C2740)
+    estimator->set_terms(plate["terms"].function_pointer<PlateTermsPtr>());
   if (plate.contains("term_gradients")) // (C541)
     estimator->set_term_gradients(plate["term_gradients"].function_pointer<PlateRowsGradientsPtr>());
   return estimator;
@@ -236,8 +238,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     VectorIndex *&without_cancelled_index, VectorIndex *&without_priors_index,
     VectorIndex *&full_index, CancellationPlan &plan,
     const std::vector<int> &factors_affected_by_smc_sequence,
-    std::vector<Data> &data_created_in_get_likelihood_estimators,
-    std::vector<Data> &data_created_in_get_measurement_covariance_estimators,
+    std::deque<Data> &data_created_in_get_likelihood_estimators,
+    std::deque<Data> &data_created_in_get_measurement_covariance_estimators,
     const DataTemperingOptions &data_tempering) {
 
   std::vector<size_t> without_cancelled_index_vector;
@@ -2692,6 +2694,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     }
     for (const std::shared_ptr<DistributionFactor> &factor : dc_node->whole)
       append(new ExactLikelihoodEstimator(rng_in, seed_in, data_in, factor->distribution_factor_duplicate(), true));
+    for (const std::shared_ptr<DistributionFactor> &factor : dc_node->annealed_in)
+      append(new AnnealedLikelihoodEstimator(rng_in, seed_in, data_in,
+                                             new ExactLikelihoodEstimator(rng_in, seed_in, data_in, factor->distribution_factor_duplicate(), true),
+                                             annealing_power, dc_node->power_variable, false));
     for (const std::shared_ptr<DistributionFactor> &factor : dc_node->annealed_out)
       append(new AnnealedLikelihoodEstimator(rng_in, seed_in, data_in,
                                              new ExactLikelihoodEstimator(rng_in, seed_in, data_in, factor->distribution_factor_duplicate(), true),
@@ -3463,7 +3469,7 @@ get_measurement_covariance_estimators(
     const RecipeValue &model, const RecipeValue &model_parameters,
     const std::vector<size_t> &factor_indices,
     std::shared_ptr<Transform> transform,
-    std::vector<Data> &data_created_in_get_measurement_covariance_estimators) {
+    std::deque<Data> &data_created_in_get_measurement_covariance_estimators) {
 
   std::vector<MeasurementCovarianceEstimator *>
       measurement_covariance_estimators;
@@ -3746,7 +3752,7 @@ SMCMCMCMove *make_path_smc(RandomNumberGenerator *rng, size_t *seed, Data *data,
                            const std::vector<double> &path_factors, bool given_start,
                            size_t particles, size_t steps, size_t sweeps,
                            double resampling, size_t waste_free,
-                           std::vector<Data> &data_a, std::vector<Data> &data_b,
+                           std::deque<Data> &data_a, std::deque<Data> &data_b,
                            const std::string &variable = "ilike_path_t",
                            const std::vector<double> &schedule_in = std::vector<double>(),
                            const RecipeValue *adaptive_target_in = NULL)
@@ -3827,11 +3833,10 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
     return termination;
   };
   // (the inner estimators' data, kept alive by the engine)
-  std::shared_ptr<std::vector<Data>> data_a = std::make_shared<std::vector<Data>>();
-  std::shared_ptr<std::vector<Data>> data_b = std::make_shared<std::vector<Data>>();
-  std::shared_ptr<std::vector<Data>> data_c = std::make_shared<std::vector<Data>>();
-  std::shared_ptr<std::vector<Data>> data_d = std::make_shared<std::vector<Data>>();
-  data_a->reserve(64); data_b->reserve(64); data_c->reserve(64); data_d->reserve(64);
+  std::shared_ptr<std::deque<Data>> data_a = std::make_shared<std::deque<Data>>();
+  std::shared_ptr<std::deque<Data>> data_b = std::make_shared<std::deque<Data>>();
+  std::shared_ptr<std::deque<Data>> data_c = std::make_shared<std::deque<Data>>();
+  std::shared_ptr<std::deque<Data>> data_d = std::make_shared<std::deque<Data>>();
 
   SMCMCMCMove *smc = NULL;
   if ((mode == "path") || (mode == "evidence"))
@@ -3889,7 +3894,7 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
       no_types, no_variables, no_schedules, NULL,
       without_cancelled_index, without_priors_index, full_index, plan, no_factors, *data_c, *data_d);
   Factors *factors = new VectorFactors(estimators);
-  MCMC *kernel = make_mcmc(inner, model_parameters, data, iterations(1), weights, full_index);
+  MCMC *kernel = make_mcmc(inner, model_parameters, data, iterations(1), weights, full_index, estimators);
   delete without_cancelled_index;
   delete without_priors_index;
 
@@ -3924,9 +3929,8 @@ SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data
   // that the kernel's factor indices are unchanged)
   if (geometric)
     run_model.set("ilike_geometric_bridge", RecipeValue(path_factors));
-  std::shared_ptr<std::vector<Data>> data_a = std::make_shared<std::vector<Data>>();
-  std::shared_ptr<std::vector<Data>> data_b = std::make_shared<std::vector<Data>>();
-  data_a->reserve(64); data_b->reserve(64);
+  std::shared_ptr<std::deque<Data>> data_a = std::make_shared<std::deque<Data>>();
+  std::shared_ptr<std::deque<Data>> data_b = std::make_shared<std::deque<Data>>();
   SMCMCMCMove *smc = make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
                                    path_factors, true, 1, steps, sweeps, 1.0, 0, *data_a, *data_b, "ilike_path_t", schedule);
   SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());
@@ -3958,9 +3962,8 @@ SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data
   for (size_t k = 0; k < inner.size(); ++k)
     run_model.set(keys[k], inner[k]);
   run_model.set("symmetric_scan", RecipeValue(true));
-  std::shared_ptr<std::vector<Data>> data_a = std::make_shared<std::vector<Data>>();
-  std::shared_ptr<std::vector<Data>> data_b = std::make_shared<std::vector<Data>>();
-  data_a->reserve(64); data_b->reserve(64);
+  std::shared_ptr<std::deque<Data>> data_a = std::make_shared<std::deque<Data>>();
+  std::shared_ptr<std::deque<Data>> data_b = std::make_shared<std::deque<Data>>();
   // (CS2b-4b) sequence = parameter(epsilon, [...]): the factors reading the
   // parameter (annealed_factors) evaluated at each of the given values in turn.
   // (A2) The power's variable has a name of its own, not an annealed path's
@@ -3996,9 +3999,8 @@ SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
   for (size_t k = 0; k < inner.size(); ++k)
     run_model.set(keys[k], inner[k]);
   run_model.set("symmetric_scan", RecipeValue(true));
-  std::shared_ptr<std::vector<Data>> data_a = std::make_shared<std::vector<Data>>();
-  std::shared_ptr<std::vector<Data>> data_b = std::make_shared<std::vector<Data>>();
-  data_a->reserve(64); data_b->reserve(64);
+  std::shared_ptr<std::deque<Data>> data_a = std::make_shared<std::deque<Data>>();
+  std::shared_ptr<std::deque<Data>> data_b = std::make_shared<std::deque<Data>>();
   SMCMCMCMove *smc = make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "evidence",
                                    path_factors, true, 1, size_t(path["bridges"].as_double()) + 1,
                                    size_t(path["sweeps"].as_double()), 1.0, 0, *data_a, *data_b,

@@ -154,8 +154,8 @@ ImportanceSampler *get_importance_sampler(
     const RecipeValue &parameters, const Parameters &algorithm_parameters,
     size_t number_of_importance_points, bool parallel_in, size_t grain_size_in,
     const std::string &results_name_in, size_t *seed,
-    std::vector<Data> &data_created_in_get_likelihood_estimators,
-    std::vector<Data> &data_created_in_get_measurement_covariance_estimators,
+    std::deque<Data> &data_created_in_get_likelihood_estimators,
+    std::deque<Data> &data_created_in_get_measurement_covariance_estimators,
     const NestedSequence *nested) {
   // (nested: an inner estimator of a factor, integrate u with is(…),
   // dev/plan.md 3.21 step (b): no message, no stored points, and the outer
@@ -523,8 +523,8 @@ Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp:
 
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_measurement_covariance_estimators;
 
   ImportanceSampler *alg = get_importance_sampler(
       &rng, &the_data, model, parameters, algorithm_parameters,
@@ -563,6 +563,56 @@ Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp:
   return result;
 }
 
+// (NS, NS-E) the results of the estimator kept beside the run (nested sampling,
+// path sampling), which replaces the product estimate as the value (C2520)
+static void add_estimator_results(Rcpp::NumericVector &result, const SMCMCMCMove *alg, const SMCOutput *output, const RecipeValue &model)
+{
+  // (NS) nested sampling: the evidence is the record's (the run's normalising
+  // constant is the prior mass above the last level), with the weighted
+  // posterior sample
+  if (const NestedSamplingRecord* record = dynamic_cast<const NestedSamplingRecord*>(alg->get_estimator_record())) {
+    result[0] = record->log_evidence();
+    Rcpp::List points;
+    for (const auto &variable : record->points) {
+      const size_t n = variable.second.size();
+      const size_t width = (n > 0) ? variable.second[0].n_elem : 0;
+      arma::mat values(n, width);
+      for (size_t i = 0; i < n; ++i)
+        if (variable.second[i].n_elem == width)
+          values.row(i) = variable.second[i];
+      points[variable.first] = values;
+    }
+    result.attr("nested_sample") = Rcpp::List::create(Rcpp::Named("points") = points,
+                                                      Rcpp::Named("log_weight") = Rcpp::wrap(record->log_weights),
+                                                      Rcpp::Named("log_likelihood") = Rcpp::wrap(record->log_likelihoods),
+                                                      Rcpp::Named("step") = Rcpp::wrap(record->steps));
+    result.attr("levels") = Rcpp::wrap(record->levels);
+    result.attr("log_prior_mass") = output->log_likelihood;
+  }
+  // (NS-E) path sampling: its estimate, with the product estimate
+  if (const PathSamplingRecord* record = dynamic_cast<const PathSamplingRecord*>(alg->get_estimator_record())) {
+    result.attr("log_evidence_product") = result[0];
+    result[0] = record->log_evidence();
+  }
+  if (model.contains("smc_estimator") && (model["smc_estimator"].as_string() != "product"))
+    result.attr("estimator") = model["smc_estimator"].as_string();
+}
+
+// (C2520) Values held for a whole run of IS (recipe$held_values) join a particle after
+// its first draw. If the draw makes a held variable too, the others were
+// drawn given another value of it, so the run would not condition on the
+// value given: refused.
+static void refuse_drawn_held_variables(const SMC *alg, const Parameters &held, const std::string &who)
+{
+  const std::vector<std::string> drawn = alg->variables_drawn_by_proposal(held);
+  for (const std::string &name : held.get_vector_variables())
+    if (std::find(drawn.begin(), drawn.end(), name) != drawn.end())
+      stop(who + ": a value is held for " + name + ", but " + name + " is drawn from its prior (or by the proposal) with the "
+           "other variables, so they would not be conditioned on the value given. To hold " + name + " at a value, give it in the "
+           "data section (its density then counts in the evidence), or make it a constant (in the constants section, "
+           "without a distribution).");
+}
+
 // [[Rcpp::export]]
 Rcpp::NumericVector do_importance_sampler_with_fixed_params(
     const Rcpp::List &model_R, const Rcpp::List &parameters_R,
@@ -575,8 +625,8 @@ Rcpp::NumericVector do_importance_sampler_with_fixed_params(
 
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_measurement_covariance_estimators;
 
   ImportanceSampler *alg = get_importance_sampler(
       &rng, &the_data, model, parameters, algorithm_parameters,
@@ -589,7 +639,9 @@ Rcpp::NumericVector do_importance_sampler_with_fixed_params(
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
   reset_nan_weight_count();
-  SMCOutput *output = alg->run(list_to_parameters(fixed_parameter_list));
+  const Parameters held = list_to_parameters(fixed_parameter_list);
+  refuse_drawn_held_variables(alg, held, "IS");
+  SMCOutput *output = alg->run(held);
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
 
@@ -657,8 +709,8 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
 
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   // May need to alter for cases where the likelihood needs to be tuned
   // automatically (e.g. in ABC).
@@ -723,7 +775,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
 
   MCMC *the_mcmc =
       make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
-                mcmc_weights_method, full_index);
+                mcmc_weights_method, full_index, likelihood_estimators);
   set_building_subspaces(NULL);
   set_building_coins(NULL);
 
@@ -840,8 +892,8 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
 
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   // (UM-28) a section's annealing (sequence = annealing(power, …, factors =
   // […])), passed by unbiased_MCMC: its factors raised to the power each
@@ -879,7 +931,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
 
   MCMC *the_mcmc =
       make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
-                mcmc_weights_method, full_index);
+                mcmc_weights_method, full_index, likelihood_estimators);
   set_building_coins(NULL);
 
   const size_t number_of_chains = 2*number_of_pairs;
@@ -936,124 +988,6 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   return result;
 }
 
-// [[Rcpp::export]]
-void do_mcmc_with_fixed_params(
-    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-    const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list,
-    const Rcpp::List &initial_values, const Rcpp::List &mcmc_termination_method_R,
-    const Rcpp::List &mcmc_weights_method_R, size_t number_of_chains, bool parallel_in,
-    size_t grain_size_in, const std::string &results_name_in, size_t seed) {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue parameters = recipe_from_R(parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-  RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-
-  // could specify with mhproposalkernels
-  // if more than one, need to specify type of sweep
-  // for each need to specify if g, m or mh proposal, also which factors
-  // involved
-
-  // either use initial values list if supplied, else use prior
-
-  // ilike:: includes any of the options we have made
-
-  // (AS13) subspaces in MCMC go through do_mcmc only
-  if (model.contains("subspaces") && !model["subspaces"].is_null())
-    stop("subspace s = active_subspace(…) in MCMC: not available with fixed_parameter_list.");
-  RandomNumberGenerator rng;
-  Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
-
-  // May need to alter for cases where the likelihood needs to be tuned
-  // automatically (e.g. in ABC).
-
-  // Check if the prior is the proposal: affects what llhd_estimators we
-  // include.
-
-  RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, RecipeValue::list());
-  std::vector<std::string> sequencer_types = sequencer_info[0];
-  std::vector<std::string> sequencer_variables = sequencer_info[1];
-  std::vector<std::vector<double>> sequencer_schedules = sequencer_info[2];
-
-  std::vector<int> factors_affected_by_smc_sequence;
-  if (sequencer_info.length() >= 5) {
-    std::vector<int> factors_affected_by_smc_sequence_temp = sequencer_info[4];
-    for (auto &k : factors_affected_by_smc_sequence_temp) k = k - 1;
-    factors_affected_by_smc_sequence = factors_affected_by_smc_sequence_temp;
-  }
-
-  VectorIndex *without_cancelled_index = NULL;
-  VectorIndex *without_priors_index = NULL;
-  VectorIndex *full_index = NULL;
-  CancellationPlan plan;
-
-  std::vector<LikelihoodEstimator *> likelihood_estimators;
-  likelihood_estimators = get_likelihood_estimators(
-      &rng, &seed, &the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
-      sequencer_types, sequencer_variables, sequencer_schedules, NULL,
-      without_cancelled_index, without_priors_index, full_index, plan,
-      factors_affected_by_smc_sequence,
-      data_created_in_get_likelihood_estimators,
-      data_created_in_get_measurement_covariance_estimators);
-
-  MCMC *the_mcmc =
-      make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
-                mcmc_weights_method, full_index);
-
-  SMCMCMCMove *alg;
-
-  if (initial_values.size() == 0) {
-
-    // no initial values: the chains start at independent draws from the
-    // recipe's is_proposal if it has one, otherwise from the prior
-    IndependentProposalKernel *proposal_in =
-        model.contains("is_proposal")
-            ? get_proposal(model, parameters, &the_data)
-            : get_prior_as_proposal(model, parameters);
-
-    alg = new SMCMCMCMove(
-        &rng, &seed, &the_data, algorithm_parameters, number_of_chains, 2, 2,
-        the_mcmc, likelihood_estimators, proposal_in, without_cancelled_index,
-        full_index, true, parallel_in, grain_size_in, "");
-  } else {
-    std::vector<Parameters> initial_points =
-        make_initial_points(initial_values);
-
-    arma::colvec log_probabilities_of_initial_values(initial_points.size());
-
-    alg = new SMCMCMCMove(&rng, &seed, &the_data, algorithm_parameters, 2, 2,
-                          the_mcmc, likelihood_estimators, initial_points,
-                          log_probabilities_of_initial_values,
-                          without_cancelled_index, full_index, true,
-                          parallel_in, grain_size_in, "");
-  }
-
-  apply_output_options(model, alg, results_name_in);
-  alg->set_chains_only(true); // (MCMC: chains, not particles to tune from; C224)
-  alg->set_field_starts(read_field_starts(model)); // (L1)
-  // (path-sampling.md PS-12) a power held in each chain's particle: rich
-  // generations (the flat form restores factors from summaries, which read
-  // the power from the sequence's values)
-  if (model.contains("ilike_held_annealing") && !model.contains("ilike_held_constant_power"))
-    alg->set_force_rich_generations(true);
-
-  // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
-  std::unique_ptr<SMC> alg_owner(alg);
-  reset_nan_weight_count();
-  SMCOutput *output = alg->run(list_to_parameters(fixed_parameter_list));
-  std::unique_ptr<SMCOutput> output_owner(output);
-  warn_if_nan_weights();
-
-  warn_if_parallel_refused(alg);
-  warn_if_divergent(output);
-
-  write_mcmc_output(output, model, results_name_in);
-
-  delete full_index; // MCMC moves keep their own copies of it
-}
-
 // (dev/algorithms/active-subspaces.md R2a) the subspaces declared in an
 // algorithm section (subspace s = active_subspace(theta, …)), made before its
 // factors and moves, which read them; shared by SMC and (AS13) MCMC
@@ -1107,8 +1041,8 @@ SMCMCMCMove *get_smc_mcmc_move(
     const RecipeValue &adaptive_target_method, const RecipeValue &smc_termination_method,
     size_t smc_iterations_to_store, bool write_to_file_at_each_iteration,
     bool parallel_in, size_t grain_size_in, const std::string &results_name_in,
-    size_t *seed, std::vector<Data> &data_created_in_get_likelihood_estimators,
-    std::vector<Data> &data_created_in_get_measurement_covariance_estimators,
+    size_t *seed, std::deque<Data> &data_created_in_get_likelihood_estimators,
+    std::deque<Data> &data_created_in_get_measurement_covariance_estimators,
     const NestedSequence *nested) {
   // (nested: the inner SMC of integrate u with smc(…), dev/plan.md 3.21 (c1):
   // no message; with outer sequences, (c2): it follows the outer target, its
@@ -1261,7 +1195,7 @@ SMCMCMCMove *get_smc_mcmc_move(
       moves_model.push_back(RecipeValue(sequencer_variables[k]), "data_tempering_variable");
   MCMC *the_mcmc =
       make_mcmc(with_appended_factors(moves_model, plan), parameters, the_data, mcmc_termination_method,
-                mcmc_weights_method, full_index);
+                mcmc_weights_method, full_index, likelihood_estimators);
   set_building_subspaces(outer_subspaces);
 
   SMCCriterion *resampling_criterion =
@@ -1729,8 +1663,8 @@ Rcpp::NumericVector do_smc_mcmc_move(
   RandomNumberGenerator rng;
 
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   SMCMCMCMove *alg = get_smc_mcmc_move(
       &rng, &the_data, model, parameters, algorithm_parameters,
@@ -1901,35 +1835,7 @@ Rcpp::NumericVector do_smc_mcmc_move(
     result.attr("adaptation_schedule") = Rcpp::wrap(record->schedule);
     result.attr("adaptation_record") = pointer;
   }
-  // (NS) nested sampling: the evidence is the record's (the run's normalising
-  // constant is the prior mass above the last level), with the weighted
-  // posterior sample
-  if (const NestedSamplingRecord* record = dynamic_cast<const NestedSamplingRecord*>(alg->get_estimator_record())) {
-    result[0] = record->log_evidence();
-    Rcpp::List points;
-    for (const auto &variable : record->points) {
-      const size_t n = variable.second.size();
-      const size_t width = (n > 0) ? variable.second[0].n_elem : 0;
-      arma::mat values(n, width);
-      for (size_t i = 0; i < n; ++i)
-        if (variable.second[i].n_elem == width)
-          values.row(i) = variable.second[i];
-      points[variable.first] = values;
-    }
-    result.attr("nested_sample") = Rcpp::List::create(Rcpp::Named("points") = points,
-                                                      Rcpp::Named("log_weight") = Rcpp::wrap(record->log_weights),
-                                                      Rcpp::Named("log_likelihood") = Rcpp::wrap(record->log_likelihoods),
-                                                      Rcpp::Named("step") = Rcpp::wrap(record->steps));
-    result.attr("levels") = Rcpp::wrap(record->levels);
-    result.attr("log_prior_mass") = output->log_likelihood;
-  }
-  // (NS-E) path sampling: its estimate, with the product estimate
-  if (const PathSamplingRecord* record = dynamic_cast<const PathSamplingRecord*>(alg->get_estimator_record())) {
-    result.attr("log_evidence_product") = result[0];
-    result[0] = record->log_evidence();
-  }
-  if (model.contains("smc_estimator") && (model["smc_estimator"].as_string() != "product"))
-    result.attr("estimator") = model["smc_estimator"].as_string();
+  add_estimator_results(result, alg, output, model);
   // (L4) maximise()'s best particle of all generations at powers >= 1
   if (model.contains("track_best_variable") && std::isfinite(alg->best_objective)) {
     Rcpp::List best;
@@ -2114,8 +2020,8 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                                      size_t number_of_particles, const RecipeValue &smc_sequencer_method,
                                      const RecipeValue &adaptive_target_method, const RecipeValue &smc_termination_method,
                                      size_t smc_iterations_to_store, const std::string &results_name_in, size_t *seed,
-                                     std::vector<Data> &data_created_in_get_likelihood_estimators,
-                                     std::vector<Data> &data_created_in_get_measurement_covariance_estimators,
+                                     std::deque<Data> &data_created_in_get_likelihood_estimators,
+                                     std::deque<Data> &data_created_in_get_measurement_covariance_estimators,
                                      const std::string &weighting,
                                      const RecipeValue &mcmc_termination_method,
                                      const RecipeValue &mcmc_weights_method) {
@@ -2263,7 +2169,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
       else
         moves_only.push_back(model[k], key);
     }
-    alg->set_rejuvenation(make_mcmc(moves_only, parameters, the_data, mcmc_termination_method, mcmc_weights_method, full_index));
+    alg->set_rejuvenation(make_mcmc(moves_only, parameters, the_data, mcmc_termination_method, mcmc_weights_method, full_index, likelihood_estimators));
   }
   if (twisting)
   {
@@ -2317,8 +2223,8 @@ Rcpp::NumericVector do_smc_marginal(
 
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   SMCGeneric *alg = get_smc_marginal(
       &rng, &the_data, model, parameters, algorithm_parameters, number_of_particles,
@@ -2362,66 +2268,6 @@ Rcpp::NumericVector do_smc_marginal(
   return result;
 }
 
-// [[Rcpp::export]]
-Rcpp::NumericVector do_smc_mcmc_move_with_fixed_params(
-                        const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                        const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list, size_t number_of_particles,
-                        const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
-                        const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
-                        const Rcpp::List &smc_termination_method_R, size_t smc_iterations_to_store,
-                        bool write_to_file_at_each_iteration, bool parallel_in,
-                        size_t grain_size_in, const std::string &results_name_in, size_t seed) {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue parameters = recipe_from_R(parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-  RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-  RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
-  RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
-  RecipeValue smc_termination_method = recipe_from_R(smc_termination_method_R);
-
-
-  RandomNumberGenerator rng;
-
-  Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
-
-  SMCMCMCMove *alg = get_smc_mcmc_move(
-                                       &rng, &the_data, model, parameters, algorithm_parameters,
-                                       number_of_particles, mcmc_termination_method, mcmc_weights_method,
-                                       smc_sequencer_method, adaptive_target_method, smc_termination_method,
-                                       smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in,
-                                       grain_size_in, results_name_in, &seed,
-                                       data_created_in_get_likelihood_estimators,
-                                       data_created_in_get_measurement_covariance_estimators);
-
-  apply_output_options(model, alg, results_name_in);
-
-  // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
-  std::unique_ptr<SMC> alg_owner(alg);
-  reset_nan_weight_count();
-  SMCOutput *output = alg->run(list_to_parameters(fixed_parameter_list));
-  std::unique_ptr<SMCOutput> output_owner(output);
-  warn_if_nan_weights();
-
-  warn_if_parallel_refused(alg);
-  warn_if_divergent(output, true);
-
-  if (!write_to_file_at_each_iteration) {
-    if (strcmp(results_name_in.c_str(), "") != 0)
-      output->write(results_name_in.c_str());
-  }
-
-  Rcpp::NumericVector result = evidence_result(output);
-  // (LW) the estimate is of the product estimator's variance: not for a path or
-  // nested-sampling estimate, which replace it as the value
-  if (alg->get_estimator_record() == NULL)
-    add_variance_results(result, alg, output);
-  add_mixture_results(result, alg, output, false); // (MIS-2)
-  return result;
-}
-
 static size_t enk_estimator_type(const RecipeValue &model)
 {
   if (!model.contains("enk_estimator"))
@@ -2440,8 +2286,8 @@ EnsembleKalmanInversion *get_enki(
     const RecipeValue &adaptive_target_method, const RecipeValue &enk_termination_method,
     size_t enk_iterations_to_store, bool write_to_file_at_each_iteration,
     bool parallel_in, size_t grain_size_in, const std::string &results_name_in,
-    size_t *seed, std::vector<Data> &data_created_in_get_likelihood_estimators,
-    std::vector<Data> &data_created_in_get_measurement_covariance_estimators) {
+    size_t *seed, std::deque<Data> &data_created_in_get_likelihood_estimators,
+    std::deque<Data> &data_created_in_get_measurement_covariance_estimators) {
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   std::vector<MeasurementCovarianceEstimator *> estimators;
   IndependentProposalKernel *proposal_in;
@@ -2495,7 +2341,7 @@ EnsembleKalmanInversion *get_enki(
 
   MCMC *the_mcmc =
       make_mcmc(with_appended_factors(model, plan), parameters, the_data, mcmc_termination_method,
-                mcmc_weights_method, full_index);
+                mcmc_weights_method, full_index, likelihood_estimators);
 
   SMCCriterion *adaptive_target_criterion = get_adaptive_target_method(
       model, parameters, adaptive_target_method, number_of_ensemble_members);
@@ -2551,10 +2397,11 @@ do_enki(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   RecipeValue enk_termination_method = recipe_from_R(enk_termination_method_R);
 
   RandomNumberGenerator rng;
+  rng.seed(seed); // (C2510) for the noise of the perturbed observations
 
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   EnsembleKalmanInversion *alg = get_enki(
       &rng, &the_data, model, parameters, algorithm_parameters,
@@ -2595,6 +2442,69 @@ static Parameters mfds_no_transform_to_ensemble_scale(const Parameters &paramete
   Rcpp::stop("MFDS: internal: no map from the model's scale to the ensemble's.");
 }
 
+// (dev/algorithms/kalman.md MA) the covariance of the Gaussian ABC kernels of
+// the data (in the order of data_variables), and in text what it is; empty
+// when no factor has one. all: every data variable needs one.
+static arma::mat mfds_kernel_noise(const RecipeValue &model, const RecipeValue &parameters, const Data &observed, bool summaries,
+                                   const std::vector<std::string> &data_variables, bool all, std::string &text)
+{
+  if (!model.contains("factor"))
+    return arma::mat();
+  std::map<std::string, arma::colvec> variances;
+  const RecipeValue &factors = model["factor"];
+  for (size_t i = 0; i < factors.size(); ++i) {
+    if (!factors[i].is_list() || !factors[i].contains("sbi_likelihood") || !factors[i].contains("data_variable"))
+      continue;
+    const RecipeValue &sbi = factors[i]["sbi_likelihood"];
+    const std::string type = sbi.contains("type") ? sbi["type"].as_string() : std::string("");
+    if ((type == "euclidean_uniform_abc") || (type == "lp_uniform_abc") || (type == "wasserstein_abc") || (type == "mmd_abc") || (type == "ienki_abc"))
+      inform_once("MFDS: the tolerance of " + type + " is not used: the simulator alone is, with its noise estimated. With gaussian_abc the "
+                  "kernel is part of the noise.");
+    if (type != "gaussian_abc")
+      continue;
+    const RecipeValue info = get_abc_euclidean_uniform_parameter_info(parameters, sbi, type);
+    const double tolerance = info[2];
+    const std::string scale_variable = info[4];
+    const arma::colvec scale = info[5];
+    if (!(tolerance > 0.0) || !std::isfinite(tolerance))
+      stop("MFDS: the tolerance of gaussian_abc must be positive and finite (noise = estimated uses the simulator alone).");
+    if (scale.is_empty() && !scale_variable.empty())
+      stop("MFDS: gaussian_abc has scale_variable = " + scale_variable + " but no scale, so the kernel's width is not known: give scale "
+           "(noise = estimated uses the simulator alone).");
+    const std::vector<std::string> names = split(factors[i]["data_variable"].function_pointer<StringPtr>()(), ';');
+    size_t size = 0;
+    for (const std::string &name : names)
+      size = size + observed[name].n_elem;
+    if (!scale.is_empty() && (scale.n_elem != size))
+      stop("MFDS: the scale of gaussian_abc has " + std::to_string(scale.n_elem) + " values, but its data" +
+           (summaries ? std::string("'s summaries") : std::string("")) + " have " + std::to_string(size) + ".");
+    size_t offset = 0;
+    for (const std::string &name : names) {
+      arma::colvec sd(observed[name].n_elem, arma::fill::value(tolerance));
+      if (!scale.is_empty())
+        sd = tolerance*scale.subvec(offset, offset + sd.n_elem - 1);
+      if (!sd.is_finite() || !(arma::abs(sd).min() > 0.0))
+        stop("MFDS: the scale of gaussian_abc must be positive.");
+      offset = offset + sd.n_elem;
+      variances[name] = arma::square(sd);
+    }
+    char value[32];
+    std::snprintf(value, sizeof(value), "%g", tolerance);
+    text = "that of the ABC kernel (tolerance " + std::string(value) + (scale.is_empty() ? "" : ", times the scale") + ")";
+  }
+  if (variances.empty())
+    return arma::mat();
+  arma::colvec diagonal;
+  for (const std::string &name : data_variables) {
+    auto found = variances.find(name);
+    if ((found == variances.end()) && all)
+      stop("MFDS: noise = known needs a known noise for all the data, but " + name + " is simulated without a Gaussian ABC kernel "
+           "(noise = auto adds the noise of the simulators, estimated from the ensemble).");
+    diagonal = arma::join_cols(diagonal, (found == variances.end()) ? arma::colvec(observed[name].n_elem, arma::fill::zeros) : found->second);
+  }
+  return arma::diagmat(diagonal);
+}
+
 // MFDS: the ensemble Kalman method of Huang, Huang, Reich & Stuart
 // (arXiv-2204.04386v2; dev/plan.md 3.16). The posterior is the fixed point of
 // a filtering problem: each iteration inflates the ensemble about its mean
@@ -2609,7 +2519,8 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                 size_t number_of_ensemble_members, size_t number_of_iterations,
                 double delta_t, size_t iterations_to_store,
                 const std::string &results_name_in, size_t seed,
-                bool parallel_in, size_t grain_size_in) {
+                bool parallel_in, size_t grain_size_in,
+                const std::string &noise, double tolerance, bool tolerance_given) {
   RecipeValue model = recipe_from_R(model_R);
   RecipeValue parameters = recipe_from_R(parameters_R);
 
@@ -2621,6 +2532,7 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     stop("MFDS: at least two ensemble members are needed.");
 
   RandomNumberGenerator rng;
+  rng.seed(seed); // (C2510) for the noise of the perturbed observations
   Data the_data = get_data(model);
 
   // what the lowering of a file in the ilike language prepared for MFDS
@@ -2686,6 +2598,10 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   }
   if (simulate_data_model == NULL)
     stop("MFDS: the model needs a simulate_data_model (and data_variable) for the likelihood.");
+  // (C2860) with summaries, the simulations' are compared with the data's
+  // (before, with the data themselves)
+  if (summary_statistics != NULL)
+    the_data = summary_statistics->transform(the_data);
 
   // the map from the Gaussian scale to the model's parameters: exp for
   // log-normal priors, or the user's transform (with which the prior
@@ -2724,22 +2640,115 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   }
   seed = seed + number_of_ensemble_members;
 
-  EnsembleShifter *shifter = get_enk_shifter_method(model, parameters);
+  // (dev/algorithms/kalman.md MK) the noise of the data: known (from the
+  // model) wherever it can be, or estimated from the ensemble
+  bool noise_available = has_mfds && mfds.contains("noise");
+  std::string noise_reason = (has_mfds && mfds.contains("noise_reason")) ? mfds["noise_reason"].as_string()
+                                                                         : std::string("the likelihood is a simulator");
+  // (MA) an ABC likelihood with a Gaussian kernel: the data are the simulator's
+  // output (or its summaries) plus noise of covariance tolerance^2 scale^2,
+  // which the simulator does not include
+  arma::mat kernel_noise;
+  bool simulator_deterministic = false;
+  std::string kernel_text;
+  if (!noise_available && (noise != "estimated"))
+    kernel_noise = mfds_kernel_noise(model, parameters, the_data, summary_statistics != NULL, data_variables, noise == "known", kernel_text);
+  if ((noise == "known") && (kernel_noise.n_elem > 0)) {
+    simulator_deterministic = true;
+    Parameters point = prior_means.deep_copy();
+    if (to_model != NULL)
+      point = to_model(point);
+    RandomNumberGenerator other;
+    other.seed(seed + 1);
+    const Data a = simulate_data_model(other, point), b = simulate_data_model(other, point);
+    for (const std::string &name : data_variables)
+      if (!arma::approx_equal(a[name], b[name], "absdiff", 0.0))
+        stop("MFDS: with an ABC kernel, noise = known takes the kernel's noise as all there is, for a simulator with no randomness, but two simulations of " +
+             name + " at the same parameters differ. Use noise = auto, which adds the simulator's noise, estimated from the ensemble.");
+  }
+  if ((noise == "known") && !noise_available && !simulator_deterministic)
+    stop("MFDS: noise = known needs Gaussian data whose covariance depends on no parameter, but " + noise_reason +
+         " (noise = estimated estimates it from the ensemble).");
+  bool noise_known = noise_available && (noise != "estimated");
+  std::shared_ptr<Transform> known_measurement = NULL;
+  std::vector<arma::mat> known_noise;
+  if (noise_known) {
+    // (at any value of the parameters: the prior mean, on the model's scale)
+    Parameters point = prior_means.deep_copy();
+    if (to_model != NULL)
+      point = to_model(point);
+    Data covariances = mfds["noise"].function_pointer<TransformPtr>()(point);
+    for (const std::string &name : data_variables) {
+      arma::mat covariance = covariances[name], factor;
+      if ((covariance.n_rows != the_data[name].n_elem) || (covariance.n_cols != covariance.n_rows))
+        stop("MFDS: the noise covariance of " + name + " is " + std::to_string(covariance.n_rows) + " x " +
+             std::to_string(covariance.n_cols) + ", but " + name + " has " + std::to_string(the_data[name].n_elem) + " values.");
+      if (!covariance.is_finite() || !arma::chol(factor, arma::symmatu(covariance)))
+        stop("MFDS: the noise covariance of " + name + " is not positive definite (every value of " + name +
+             " needs a distribution with positive noise).");
+      known_noise.push_back(covariance);
+    }
+    known_measurement = std::make_shared<Transform>(new AugmentedMeasurementTransformComponent(
+        mfds["mean"].function_pointer<TransformPtr>(), to_model, prior_means.get_vector_variables()));
+  } else if (kernel_noise.n_elem > 0)
+    inform_once("MFDS: the noise covariance is " + kernel_text +
+                (simulator_deterministic ? std::string(", and the simulator adds none.") : ", plus the simulator's, estimated from the ensemble."));
+  else if (noise == "auto")
+    inform_once("MFDS: the noise covariance is estimated from the ensemble, since " + noise_reason + ".");
+
+  // without a shifter, the adjustment update when the noise is known (it
+  // follows the method's Gaussian equations with no further random numbers),
+  // else the stochastic one
+  EnsembleShifter *shifter = NULL;
+  // (a simulator with no randomness behind an ABC kernel: known too)
+  const bool all_noise_known = noise_known || simulator_deterministic;
+  if (all_noise_known && !has_enk_shifter_method(model)) {
+    inform_once("MFDS: no shifter set: using adjustment(), as the noise covariance is known.");
+    shifter = new AdjustmentEnsembleShifter();
+  } else
+    shifter = get_enk_shifter_method(model, parameters);
   if (dynamic_cast<SquareRootEnsembleShifter*>(shifter) != NULL) {
     delete shifter;
     stop("MFDS: enk_shifter ilike::sqrt is not available for MFDS; use ilike::stochastic or ilike::adjustment.");
   }
 
+  // (MS) the stopping rule needs an ensemble that settles: no noise from
+  // simulated data or perturbed observations
+  if ((tolerance > 0.0) && (!all_noise_known || (dynamic_cast<AdjustmentEnsembleShifter*>(shifter) == NULL))) {
+    const bool stochastic = all_noise_known;
+    delete shifter;
+    std::string why = stochastic ? std::string("the stochastic update perturbs the ensemble at every iteration (shifter = adjustment() does not)")
+                                 : "the noise covariance is estimated from simulated data at every iteration" +
+                                   ((noise == "estimated") ? std::string(" (noise = known does not)") : ", since " + noise_reason);
+    if (tolerance_given)
+      stop("MFDS: tolerance is not available here: " + why + ", so the ensemble never settles. Give number_of_iterations instead.");
+    stop("MFDS: number_of_iterations is needed: without it, MFDS stops when the ensemble has settled, but here " + why + ", so it never does.");
+  }
+
   std::unique_ptr<EnsembleKalmanMFDS> alg(new EnsembleKalmanMFDS(
       &rng, &seed, &the_data, iterations_to_store, initial_points, shifter, delta_t,
       number_of_iterations, prior_means, prior_covariances, simulate_data_model,
-      2, // the joint update of the augmented observation
-      summary_statistics, transform, data_variables, parallel_in, grain_size_in, results_name_in));
+      noise_known ? 3 : 2, // the joint update of the augmented observation
+      summary_statistics, transform, data_variables, parallel_in, grain_size_in, results_name_in,
+      known_measurement, known_noise, kernel_noise, simulator_deterministic));
   // (C2070) the number of threads for parallel = TRUE
   if (model.contains("number_of_threads"))
     alg->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
+  alg->set_tolerance(tolerance);
 
   std::unique_ptr<EnsembleKalmanOutput> output(alg->run());
+  if (tolerance > 0.0) {
+    if (alg->has_settled())
+      inform_once("MFDS: the ensemble settled after " + std::to_string(alg->get_iterations_made()) + " iterations.");
+    else {
+      char left[32];
+      std::snprintf(left, sizeof(left), "%.2g", alg->get_distance_left());
+      Rcpp::warning("MFDS: the ensemble had not settled after " + std::to_string(number_of_iterations) + " iterations: it is about " +
+                    std::string(left) + " posterior standard deviations from where it is going (tolerance " +
+                    [&]() { char t[32]; std::snprintf(t, sizeof(t), "%g", tolerance); return std::string(t); }() +
+                    "). Use more iterations (number_of_iterations is the most made).");
+    }
+  }
 }
 
 // (dev/algorithms/kalman.md QM-12) a state-space model whose data read a
@@ -2881,7 +2890,7 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
     size_t enk_iterations_to_store, bool write_to_file_at_each_iteration,
     bool parallel_in, size_t grain_size_in, const std::string &results_name_in,
     size_t *seed,
-    std::vector<Data> &data_created_in_get_measurement_covariance_estimators) {
+    std::deque<Data> &data_created_in_get_measurement_covariance_estimators) {
 
   std::vector<MeasurementCovarianceEstimator *> estimators;
 
@@ -3001,10 +3010,11 @@ Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const R
 
 
   RandomNumberGenerator rng;
+  rng.seed(seed); // (C2510) for the noise of the perturbed observations
 
   Data the_data = get_data(model);
 
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   EnsembleShifter *shifter = get_enk_shifter_method(model, parameters);
 
@@ -3049,68 +3059,6 @@ Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const R
   return result;
 }
 
-// [[Rcpp::export]]
-Rcpp::NumericVector do_ensemble_kalman_filter_with_fixed_params(
-    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-    const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list,
-    size_t number_of_ensemble_members, size_t enk_iterations_to_store,
-    bool write_to_file_at_each_iteration, bool parallel_in,
-    size_t grain_size_in, const std::string &results_name_in, size_t seed) {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue parameters = recipe_from_R(parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-
-
-  RandomNumberGenerator rng;
-
-  Data the_data = get_data(model);
-
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
-
-  EnsembleShifter *shifter = get_enk_shifter_method(model, parameters);
-
-  EnsembleKalmanFilter *alg = get_ensemble_kalman_filter(
-      &rng, &the_data, model, parameters, algorithm_parameters,
-      number_of_ensemble_members, shifter, enk_iterations_to_store,
-      write_to_file_at_each_iteration, parallel_in, grain_size_in,
-      results_name_in, &seed,
-      data_created_in_get_measurement_covariance_estimators);
-  // (C2070) the number of threads for parallel = TRUE
-  if (model.contains("number_of_threads"))
-    alg->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
-  // (dev/algorithms/kalman.md QM-5) EnKF(…, estimator = …)
-  if (model.contains("enk_estimator"))
-    alg->set_unbiased_density(enkf_unbiased_density(model["enk_estimator"].as_string()));
-  // (dev/algorithms/kalman.md QM-4) EnKF(…, random_numbers = …, scramble = …)
-  if (model.contains("enk_random_numbers"))
-    alg->set_random_numbers(enkf_random_numbers(model["enk_random_numbers"].as_string(),
-                                                model.contains("enk_scramble") ? model["enk_scramble"].as_string() : std::string("owen")));
-  // (dev/algorithms/kalman.md QM-13) EnKF(…, smoother = TRUE, lag = L)
-  if (model.contains("enk_smoother") && model["enk_smoother"].as_bool())
-    alg->set_smoother(std::vector<std::string>{"ilike_enkf_smoother"},
-                      model.contains("enk_smoother_lag") ? size_t(model["enk_smoother_lag"].as_double()) : 0);
-
-  reset_nan_weight_count(); // (C1761)
-  EnsembleKalmanOutput *output =
-      alg->run(list_to_parameters(fixed_parameter_list));
-  warn_if_nan_weights();
-
-  if (!write_to_file_at_each_iteration) {
-    if (strcmp(results_name_in.c_str(), "") != 0)
-      output->write(results_name_in.c_str());
-  }
-
-  Rcpp::NumericVector result = Rcpp::NumericVector::create(output->log_likelihood);
-  // (QM-13) the smoothed members
-  if (alg->keeps_smoother())
-    result.attr("smoothed") = alg->smoothed_array(*output);
-
-  delete output;
-  delete alg;
-
-  return result;
-}
-
 // (SD3) the initial draw of a state observed exactly in full: nothing
 static Parameters nothing_to_simulate(RandomNumberGenerator &rng, const Parameters &proposal_parameters) { return Parameters(); }
 static double nothing_to_evaluate(const Parameters &proposed_parameters, const Parameters &proposal_parameters) { return 0.0; }
@@ -3121,8 +3069,8 @@ ParticleFilter *get_particle_filter(
     size_t number_of_particles, size_t smc_iterations_to_store,
     bool write_to_file_at_each_iteration, bool parallel_in,
     size_t grain_size_in, const std::string &results_name_in, size_t *seed,
-    std::vector<Data> &data_created_in_get_likelihood_estimators,
-    std::vector<Data> &data_created_in_get_measurement_covariance_estimators) {
+    std::deque<Data> &data_created_in_get_likelihood_estimators,
+    std::deque<Data> &data_created_in_get_measurement_covariance_estimators) {
   refuse_latent_measurement(model, "The particle filter");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   IndependentProposalKernel *proposal_in;
@@ -3405,8 +3353,8 @@ double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::Lis
   Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   ParticleFilter *alg = get_particle_filter(
       &rng, &the_data, model, parameters, algorithm_parameters,
       number_of_particles, 2, false, false, 64, "", &seed,
@@ -3454,8 +3402,8 @@ Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::Li
 
   Data the_data = get_data(model);
 
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   ParticleFilter *alg = get_particle_filter(
       &rng, &the_data, model, parameters, algorithm_parameters,
@@ -3471,55 +3419,6 @@ Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::Li
   set_pf_random_numbers(model, alg, parallel_in); // (QM-S)
   reset_nan_weight_count();
   SMCOutput *output = alg->run();
-  std::unique_ptr<SMCOutput> output_owner(output);
-  warn_if_nan_weights();
-
-  warn_if_parallel_refused(alg);
-
-  if (!write_to_file_at_each_iteration) {
-    if (strcmp(results_name_in.c_str(), "") != 0)
-      output->write(results_name_in.c_str());
-  }
-
-  Rcpp::NumericVector result(1);
-  result[0] = output->log_likelihood;
-  add_variance_results(result, alg, output); // (LW)
-  return result;
-}
-
-// [[Rcpp::export]]
-Rcpp::NumericVector do_particle_filter_with_fixed_params(
-    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-    const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list,
-    size_t number_of_particles, size_t smc_iterations_to_store,
-    bool write_to_file_at_each_iteration, bool parallel_in,
-    size_t grain_size_in, const std::string &results_name_in, size_t seed) {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue parameters = recipe_from_R(parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-
-
-  RandomNumberGenerator rng;
-
-  Data the_data = get_data(model);
-
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
-
-  ParticleFilter *alg = get_particle_filter(
-      &rng, &the_data, model, parameters, algorithm_parameters,
-      number_of_particles, smc_iterations_to_store,
-      write_to_file_at_each_iteration, parallel_in, grain_size_in,
-      results_name_in, &seed, data_created_in_get_likelihood_estimators,
-      data_created_in_get_measurement_covariance_estimators);
-
-  apply_output_options(model, alg, results_name_in);
-
-  // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
-  std::unique_ptr<SMC> alg_owner(alg);
-  set_pf_random_numbers(model, alg, parallel_in); // (QM-S)
-  reset_nan_weight_count();
-  SMCOutput *output = alg->run(list_to_parameters(fixed_parameter_list));
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
 
@@ -3596,8 +3495,8 @@ arma::mat do_evaluate_gradient_log(const Rcpp::List &model_R,
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types, sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
   std::vector<int> factors_affected_by_smc_sequence;
@@ -3641,8 +3540,8 @@ arma::mat do_gradients_at_stored_points(const Rcpp::List &model_R,
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types, sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
   std::vector<int> factors_affected_by_smc_sequence;
@@ -3704,8 +3603,8 @@ arma::mat do_evaluate_hessian_log(const Rcpp::List &model_R,
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types, sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
   std::vector<int> factors_affected_by_smc_sequence;
@@ -3757,8 +3656,8 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types, sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
   std::vector<int> factors_affected_by_smc_sequence;
@@ -3870,8 +3769,8 @@ Rcpp::List do_forward_backward(const Rcpp::List &model_R,
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types;
   std::vector<std::string> sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
@@ -3979,8 +3878,8 @@ double do_evaluate_log(const Rcpp::List &model_R,
   // draw from it (e.g. normaliser = sav(...)) gave the same value for every seed
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   std::vector<std::string> sequencer_types;
   std::vector<std::string> sequencer_variables;
@@ -4078,8 +3977,8 @@ double do_predictive_score(const Rcpp::List &model_R,
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types;
   std::vector<std::string> sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
@@ -4127,8 +4026,8 @@ NumericVector do_evaluate_terms(const Rcpp::List &model_R,
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types;
   std::vector<std::string> sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
@@ -4232,8 +4131,8 @@ Rcpp::List do_plate_functions(const Rcpp::List &model_R, const Rcpp::List &model
   RandomNumberGenerator rng;
   size_t seed = 1;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types, sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
   std::vector<int> factors_affected_by_smc_sequence;
@@ -4278,103 +4177,6 @@ double do_discrepancy(const arma::mat &x, const arma::mat &y, const std::string 
   spec.curve = curve;
   spec.bandwidth = bandwidth;
   return discrepancy(embed_rows(x, spec), embed_rows(y, spec), spec);
-}
-
-// [[Rcpp::export]]
-double do_evaluate_log_with_fixed_params(const Rcpp::List &model_R,
-                       const Rcpp::List &model_parameters_R,
-                       const Rcpp::List &algorithm_parameter_list_R,
-                       const Rcpp::List &fixed_parameter_list,
-                       const Rcpp::List &parameters_in,
-                       const IntegerVector &index_in,
-                       const std::string &results_name_in,
-                       size_t seed)
-{
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-
-  RandomNumberGenerator rng;
-  // (C283) the seed argument seeds the shared generator: estimators that
-  // draw from it (e.g. normaliser = sav(...)) gave the same value for every seed
-  rng.seed(seed);
-  Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
-
-  std::vector<std::string> sequencer_types;
-  std::vector<std::string> sequencer_variables;
-  std::vector<std::vector<double>> sequencer_schedules;
-
-  std::vector<int> factors_affected_by_smc_sequence;
-
-  VectorIndex *without_cancelled_index = NULL;
-  VectorIndex *without_priors_index = NULL;
-  VectorIndex *full_index = NULL;
-  CancellationPlan plan;
-
-  std::vector<LikelihoodEstimator *> likelihood_estimators;
-  likelihood_estimators = get_likelihood_estimators(
-                                                    &rng, &seed, &the_data, model, model_parameters, algorithm_parameters, KernelDeclaration(),
-                                                    sequencer_types, sequencer_variables, sequencer_schedules, NULL,
-                                                    without_cancelled_index, without_priors_index, full_index, plan,
-                                                    factors_affected_by_smc_sequence,
-                                                    data_created_in_get_likelihood_estimators,
-                                                    data_created_in_get_measurement_covariance_estimators);
-
-  Factors* factors = new VectorFactors(likelihood_estimators);
-
-  Index* index;
-  if (index_in.size() == 0) {
-    index = full_index;
-  }
-  else
-  {
-    index = user_factor_index(index_in, likelihood_estimators.size());
-  }
-
-  Parameters parameters = list_to_parameters(parameters_in);
-  factors->setup(parameters);
-
-  // augment with conditioned on...
-  parameters.merge_with_fixed(list_to_parameters(fixed_parameter_list));
-
-  std::chrono::high_resolution_clock::time_point start_time = std::chrono::high_resolution_clock::now();
-
-  const std::vector<const ProposalKernel*>* proposals_to_transform_for_in = NULL;
-  const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for_in = NULL;
-  Particle particle(parameters,
-                    factors,
-                    proposals_to_transform_for_in,
-                    proposals_to_find_gradient_for_in);
-
-  particle.evaluate_smcfixed_part_of_likelihoods(index);
-  double output = particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
-
-  std::chrono::high_resolution_clock::time_point end_time = std::chrono::high_resolution_clock::now();
-  std::chrono::duration<double> elapsed_time = end_time - start_time;
-
-  if (strcmp(results_name_in.c_str(), "") != 0)
-  {
-    std::string directory_name_in = results_name_in.c_str();
-    std::string directory_name = directory_name_in + "_evaluate";
-
-    if (!directory_exists(directory_name))
-    {
-      make_directory(directory_name);
-    }
-
-    auto h5f = h5_open_or_create(directory_name + "/output.h5");
-    h5_append_double(*h5f, "log_likelihood", output);
-    h5_append_double(*h5f, "time", elapsed_time.count());
-
-    std::string smc_iteration_directory = directory_name + "/iteration" + std::to_string(1);
-
-    particle.factor_variables->write_to_file(smc_iteration_directory,0);
-
-  }
-
-  return output;
 }
 
 // Copy audit (dev/plan.md 3.5, CH1). Builds the likelihood estimators of a
@@ -4452,8 +4254,8 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   RandomNumberGenerator rng;
   size_t seed = seed_value;
   Data the_data = get_data(model);
-  std::vector<Data> data_created_in_get_likelihood_estimators;
-  std::vector<Data> data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators;
+  std::deque<Data> data_created_in_get_measurement_covariance_estimators;
 
   RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, RecipeValue::list());
   std::vector<std::string> sequencer_types = sequencer_info[0];
@@ -4517,7 +4319,7 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   if (mcmc_termination_method.size() > 0) {
     try {
       MCMC *the_mcmc = make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
-                                 mcmc_weights_method, full_index);
+                                 mcmc_weights_method, full_index, likelihood_estimators);
       // the kernels that need transforms or gradients of the particle (as
       // the algorithms pass them)
       std::vector<const ProposalKernel *> proposals = the_mcmc->get_proposals();
@@ -4723,7 +4525,7 @@ struct LaplaceProblem
   RandomNumberGenerator rng;
   size_t seed;
   Data the_data;
-  std::vector<Data> data_created_in_get_likelihood_estimators, data_created_in_get_measurement_covariance_estimators;
+  std::deque<Data> data_created_in_get_likelihood_estimators, data_created_in_get_measurement_covariance_estimators;
   std::vector<std::string> sequencer_types, sequencer_variables;
   std::vector<std::vector<double>> sequencer_schedules;
   std::vector<int> factors_affected_by_smc_sequence;
@@ -4958,7 +4760,7 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
   std::vector<LikelihoodEstimator *> weighting;
   VectorIndex *is_without_cancelled = NULL, *is_without_priors = NULL, *is_full = NULL;
   CancellationPlan is_plan;
-  std::vector<Data> data_created_in_is, data_created_in_is_covariances;
+  std::deque<Data> data_created_in_is, data_created_in_is_covariances;
   if (correct)
     weighting = get_likelihood_estimators(
         &rng, &problem.seed, &the_data, model, model_parameters, algorithm_parameters, KernelDeclaration(),

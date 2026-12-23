@@ -15,6 +15,12 @@ namespace ilike
 class Ensemble;
 class Particles;
 
+// For outputs whose columns are matched by name (the adaptation of MCMC moves):
+// the position in `all` of each of `names` (a name that occurs k times is
+// matched to its occurrences in turn), and `names` added to `all` where missing.
+std::vector<size_t> positions_of_names(const std::vector<std::string> &names, const std::vector<std::string> &all);
+void add_missing_names(std::vector<std::string> &all, const std::vector<std::string> &names);
+
 class MoveOutput
 {
   

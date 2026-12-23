@@ -12,7 +12,7 @@ test_that("ABC-SMC with a single tolerance set by the SMC sequence targets that 
   for (epsilon in c(0.25, 0.5))
   {
     result = run_abc_smc("test_sbi_gaussian_abc.ilike", "test_abc_smc_single.ilike",
-                         paste("abc_smc_single_", epsilon, sep = ""), model_parameter_list = list(epsilon))
+                         paste("abc_smc_single_", epsilon, sep = ""), constants = list(epsilon))
     expect_abc_smc(result, abc_truth(gaussian_abc_likelihood(epsilon)))
   }
 })

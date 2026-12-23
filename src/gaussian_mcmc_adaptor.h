@@ -163,7 +163,11 @@ protected:
   bool averaging; // Polyak-Juditsky averaging
   // (C511) the log scale is kept at or above this (score_fit's step floor)
   double log_scale_floor = -arma::datum::inf;
+  bool random_walk_step = false;
 public:
+  // am and rb_am on hmc, nuts or hug: the step set to 2.38/sqrt(d) at the
+  // first update, as before 0.0.248.2 (by default the step given is kept)
+  void set_random_walk_step(bool on) { this->random_walk_step = on; }
   void set_log_scale_floor(double floor_in) { this->log_scale_floor = floor_in; }
   // (SA (d), C550) gain = venter(…): the scale recursion's moves in pairs at
   // log scale +- c_k, the gain divided by the estimated slope

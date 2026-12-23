@@ -7,7 +7,7 @@ algorithm main {
 
 cpp {
 // MH proposal centred between the current state and the observation, with
-// standard deviation the proposal parameter "sd" (algorithm_parameter_list;
+// standard deviation the proposal parameter "sd" (constants;
 // use with test_gaussian_posterior.ilike).
 
 Parameters simulate_mh_proposal(RandomNumberGenerator &rng,

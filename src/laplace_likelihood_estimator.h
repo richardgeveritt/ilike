@@ -118,7 +118,7 @@ public:
         return true;
     return false;
   }
-  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters);
+  double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted);
 
 protected:
   friend LaplaceLikelihoodEstimatorOutput;

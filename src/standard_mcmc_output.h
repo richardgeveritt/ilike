@@ -179,6 +179,9 @@ protected:
 
   bool records_adaptation = false;
   size_t adaptation_columns = 0;
+  size_t adaptation_rows = 0;
+  std::vector<std::string> adaptation_column_names;
+  void align_adaptation_trace();
   std::vector<double> adaptation_trace; // stored iterations, row after row
   std::vector<double> adaptation_final;
 

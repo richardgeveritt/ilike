@@ -14,8 +14,7 @@ INLA(
   draws = 0,
   transform = "auto",
   algorithm = NULL,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
+  constants = list(),
   seed = 1,
   theta_derivatives = NULL,
   latent = "auto",
@@ -25,7 +24,9 @@ INLA(
   check_method = "importance",
   check_moves = 5,
   check_rho = NULL,
-  simplified_cutoff = 0
+  simplified_cutoff = 0,
+  model_parameter_list,
+  algorithm_parameter_list
 )
 }
 \arguments{
@@ -48,9 +49,7 @@ from the Gaussians (the simplified correction is to the marginals only).}
 
 \item{algorithm}{(optional) The name of an algorithm section whose settings apply.}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
-
-\item{algorithm_parameter_list}{(optional) Values for the algorithm's parameters.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the random numbers (default 1).}
 
@@ -93,6 +92,10 @@ with 5 degrees of freedom at INLA's posterior mean and covariance (on the standa
 Gaussian refitted at each draw (\code{check} draws of x, or one). Each draw's weight is the Laplace density of theta
 over the t's (the continuous Laplace posterior, with no design) times the inner correction of \code{check}. Each
 draw costs an inner fit, as a design point does.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list: \code{theta}, a data frame of the design points (theta on the model's scale, the log density on the

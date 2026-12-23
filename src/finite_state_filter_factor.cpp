@@ -137,11 +137,12 @@ bool FiniteStateFilterFactor::has_missing(const Parameters &parameters) const
   return false;
 }
 
-void FiniteStateFilterFactor::draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const
+double FiniteStateFilterFactor::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted) const
 {
   const std::map<std::string, arma::mat> drawn = this->draw_path(rng, parameters);
   for (const std::string &v : this->path_variables())
     parameters[v] = drawn.at(v);
+  return 0.0;
 }
 
 // (FS4) by Fisher's identity (ParticleFilter::finite_state_gradient); zero

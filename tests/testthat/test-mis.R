@@ -141,7 +141,7 @@ mis_grid = function(m) {
   g = seq(-10, 10, length = m)
   centres = as.matrix(expand.grid(g, g, g))
   compile(system.file("extdata", "lang_mis_grid.ilike", package = "ilike"),
-          model_parameter_list = list(centres = centres, K = nrow(centres)))
+          constants = list(centres = centres, K = nrow(centres)))
 }
 mis_grid_log_z = sum(dnorm(c(2, -1, 3), 0, sqrt(29), log = TRUE))
 
@@ -267,7 +267,7 @@ test_that("mixture_centres takes the chains' states, and IS from them estimates 
   centres = mixture_centres(load_mcmc_output("mis_lais_chains"), "theta", burn_in = 100, thin = 20)
   expect_equal(dim(centres), c(4*10, 3))
   expect_error(mixture_centres(load_mcmc_output("mis_lais_chains"), "phi"), "no variable")
-  recipe = compile(file, model_parameter_list = list(centres = centres, K = nrow(centres)))
+  recipe = compile(file, constants = list(centres = centres, K = nrow(centres)))
   z = IS(recipe, algorithm = "grid", number_of_importance_points = 2000, seed = 13)
   expect_equal(exp(as.numeric(z) - mis_grid_log_z), 1, tolerance = 0.2)
 })
@@ -286,7 +286,7 @@ test_that("Langevin moves and a Gibbs move on the component run on the paths fro
   expect_true(all(diff(schedule) > 0))
   # the schedule as another run's fixed one (annealed importance sampling on it)
   ais = SMC_with_MCMC(mis_file(), algorithm = "conditional_ais_given", number_of_particles = 100, seed = 14,
-                      model_parameter_list = list(betas = schedule))
+                      constants = list(betas = schedule))
   expect_true(is.finite(as.numeric(ais)))
 })
 
@@ -304,6 +304,6 @@ test_that("the extras keep the evidence unbiased", {
   schedule = attr(SMC_with_MCMC(recipe, algorithm = "conditional", number_of_particles = 500, seed = 2, record_schedule = TRUE), "schedule")
   x = exp(sapply(1:replicates, function(r)
     as.numeric(SMC_with_MCMC(mis_file(), algorithm = "conditional_ais_given", number_of_particles = 200, seed = 900 + r,
-                             model_parameter_list = list(betas = schedule)))) - mis_log_z)
+                             constants = list(betas = schedule)))) - mis_log_z)
   expect_lt(abs(mean(x) - 1), 3*sd(x)/sqrt(replicates))
 })

@@ -1,8 +1,8 @@
 // Converted by convert_ilike_file() from test_mh_proposal_barker_2d.ilike (old format). The C++ code is unchanged.
 
 constants {
-  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed model_parameter_list)
-  constant p2   // the old format's run-time constant p2 (by name, or by position in an unnamed model_parameter_list)
+  constant p1   // the old format's run-time constant p1 (by name, or by position in an unnamed constants)
+  constant p2   // the old format's run-time constant p2 (by name, or by position in an unnamed constants)
 }
 
 algorithm main {

@@ -200,3 +200,31 @@ test_that("SMC with a kernel, every weight zero in a reweighting: an evidence of
     expect_identical(as.numeric(suppressMessages(ilike::SMC(suppressMessages(ilike::compile(f)), algorithm = "smc", number_of_particles = 20, seed = 1))), -Inf)
   }
 })
+
+# (C2680) An inner run's tuning reads the resampled generation, as a run of its
+# own does. Before, it read the new one, still empty: pretune's trial moves
+# crashed R, and esjd had no variances, whatever its metric.
+test_that("moves of an inner SMC are tuned from its particles (esjd, pretune)", {
+  inner = function(move)
+  {
+    f = tempfile(fileext = ".ilike")
+    on.exit(unlink(f), add = TRUE)
+    # log p(y | w) = log N(y; 1.2 w, 1 + 4 + 0.04)
+    writeLines(c("data { y = 1.5 }", "model {", "  w ~ norm(0, 1)",
+                 paste0("  integrate u with smc(particles = 30, move = ", move, ", termination = iterations(1), sequence = annealing(power, [0, 0.25, 0.5, 1]))"),
+                 "  u[1] ~ norm(w, 2)", "  u[2] ~ norm(w, 1)", "  y ~ norm(u[1] + 0.2 * u[2], 1)", "}", "algorithm is { seed = 1 }"), f)
+    suppressMessages(ilike::compile(f))
+  }
+  log_z = function(r, seeds) sapply(seeds, function(s) ilike::evaluate_log(r, algorithm = "is", parameters = list(w = 0.5), seed = s)) - dnorm(0.5, log = TRUE)
+  exact = dnorm(1.5, 1.2 * 0.5, sqrt(1 + 4 + 0.04), log = TRUE)
+  estimate = function(z) log(mean(exp(z)))
+  tuned = log_z(inner("metropolis_hastings(hmc(u, step = 0.3, steps = 3), smc_adapt = pretune(max_steps = 5))"), 1:100)
+  expect_true(all(is.finite(tuned)))
+  expect_equal(estimate(tuned), exact, tolerance = 0.05)
+  walk = function(metric) paste0("metropolis(mvnorm_rw(u, [[1, 0], [0, 1]]), smc_adapt = esjd(scale = [0.1, 3], metric = \"", metric, "\"))")
+  diagonal = log_z(inner(walk("diagonal")), 1:100)
+  full = log_z(inner(walk("full")), 1:100)
+  expect_equal(estimate(diagonal), exact, tolerance = 0.05)
+  expect_equal(estimate(full), exact, tolerance = 0.05)
+  expect_false(identical(diagonal, full))
+})

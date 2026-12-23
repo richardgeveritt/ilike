@@ -22,26 +22,28 @@
 #' @param burn_in (with \code{results_directory}) The number of stored iterations of each chain to leave out (default 0).
 #' @param factor (optional) The position of the finite-state factor among the model's factors, counting from 1; needed only when there are several.
 #' @param pairwise (optional) TRUE to compute the pairwise distributions too (K x K x (T - 1) numbers; default FALSE).
-#' @param model_parameter_list (optional) Values of the model's constants.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return At one point, a list: \code{log_likelihood}; \code{filtering} and \code{smoothing}, T x K matrices (row t, column k: the probability that x_t = k); \code{viterbi}, the most probable path (values 1 to K); and with \code{pairwise = TRUE}, \code{pairwise}, a K x K x (T - 1) array whose slice t is the joint distribution of (x_t, x_(t+1)). For an MCMC run, a list with \code{smoothing} (and \code{pairwise}) averaged over its points, and \code{points}, the number of points used.
 #' @export
 forward_backward = function(recipe, parameters = NULL, results_directory = NULL, burn_in = 0, factor = NULL,
-                            pairwise = FALSE, model_parameter_list = list())
+                            pairwise = FALSE, constants = list(), model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   reset_informs()
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   else if (!is.list(recipe))
     stop("forward_backward: recipe is a compiled model (the output of compile()) or the name of its file.")
   if (is.null(parameters) == is.null(results_directory))
     stop("forward_backward: give either parameters (one point) or results_directory (an MCMC run).")
-  prepared = prepare_recipe(recipe, NULL, model_parameter_list)
+  prepared = prepare_recipe(recipe, NULL, constants)
   factor_number = if (is.null(factor)) 0L else as.integer(factor)
   if (!is.null(parameters))
   {
     if (!is.list(parameters) || is.null(names(parameters)))
       stop("forward_backward: parameters is a named list of the parameters' values.")
-    return(do_forward_backward(prepared$recipe, prepared$model_parameter_list, list(), list(parameters),
+    return(do_forward_backward(prepared$recipe, prepared$constants, list(), list(parameters),
                                factor_number, pairwise, 1)[[1]])
   }
   output = load_mcmc_output(results_directory)
@@ -61,7 +63,7 @@ forward_backward = function(recipe, parameters = NULL, results_directory = NULL,
     }
     point
   })
-  results = do_forward_backward(prepared$recipe, prepared$model_parameter_list, list(), unname(points),
+  results = do_forward_backward(prepared$recipe, prepared$constants, list(), unname(points),
                                 factor_number, pairwise, 1)
   averaged = list(smoothing = Reduce(`+`, lapply(results, function(r) r$smoothing))/length(results))
   if (pairwise)

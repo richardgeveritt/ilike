@@ -80,12 +80,6 @@ void CombinedSMCCriterion::find_desired_criterion(SMCOutput* current_state)
     c->find_desired_criterion(current_state);
 }
 
-void CombinedSMCCriterion::subsample_find_desired_criterion(SMCOutput* current_state)
-{
-  for (auto &c : this->criteria)
-    c->subsample_find_desired_criterion(current_state);
-}
-
 void CombinedSMCCriterion::find_desired_criterion(EnsembleKalmanOutput* current_state)
 {
   for (auto &c : this->criteria)

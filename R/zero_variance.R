@@ -91,7 +91,7 @@ zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "e
       w = w/sum(w)
     }
     prepared = prepare_recipe(recipe, NULL, list())
-    G = do_gradients_at_stored_points(prepared$recipe, prepared$model_parameter_list, unname(points), variables, 1)
+    G = do_gradients_at_stored_points(prepared$recipe, prepared$constants, unname(points), variables, 1)
     theta = t(sapply(points, function(p) unlist(p[variables], use.names = FALSE)))
     if (length(variables) == 1 && length(points[[1]][[variables]]) == 1)
       theta = matrix(theta, ncol = 1)

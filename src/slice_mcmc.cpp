@@ -55,6 +55,23 @@ MetropolisHastingsMCMC* SliceMCMC::metropolis_hastings_mcmc_duplicate() const
   return new SliceMCMC(*this);
 }
 
+// (the slice is a level of the exact target: an estimated one would not leave
+// the target invariant. (C2990) Asked of the move's own factors: one that it
+// does not read may be an estimate, which the move carries along unchanged)
+void SliceMCMC::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  MetropolisHastingsMCMC::factor_needs(needs);
+  const SlicePointProposalKernel* point = static_cast<const SlicePointProposalKernel*>(this->proposal.get());
+  FactorNeed need;
+  need.kind = FactorNeed::Kind::exact_value;
+  need.who = std::string((dynamic_cast<const EllipticalPointProposalKernel*>(point) != NULL) ? "elliptical(" : "slice(") +
+             stacked_display_name(point->get_variable()) + ")";
+  need.because = "slice sampling needs the exact target";
+  need.advice = "Use a metropolis or metropolis_hastings move, or, if the move's variable is not read by that factor, "
+                "name the factors it needs (factors = [...]).";
+  needs.push_back(need);
+}
+
 Particle SliceMCMC::move(RandomNumberGenerator &rng,
                          const Particle &particle) const
 {
@@ -64,13 +81,6 @@ Particle SliceMCMC::move(RandomNumberGenerator &rng,
   const size_t max_steps = point->get_max_steps();
   const bool whole_interval = !(width > 0.0);
 
-  // (the slice is a level of the exact target: an estimated one would not
-  // leave the target invariant)
-  if ((particle.factor_variables != NULL) && (particle.factor_variables->get_factors() != NULL) &&
-      particle.factor_variables->get_factors()->any_estimate())
-    Rcpp::stop("slice: slice sampling needs the exact target, but a factor's value is an estimate (an inner "
-               "algorithm, a synthetic likelihood or an estimated normalising constant). Use a Metropolis or "
-               "Metropolis-Hastings move.");
   double log_target = particle.get_cached_likelihoods(this->index.get());
   if (!(log_target > -arma::datum::inf))
     return particle; // (no slice: the current point has density 0; (C570) NaN counts as 0, where no point could be on the slice)

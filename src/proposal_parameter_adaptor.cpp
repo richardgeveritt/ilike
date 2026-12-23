@@ -127,7 +127,7 @@ void ProposalParameterAdaptor::prepare_for_move()
     for (auto i=this->parameter_names.begin(); i!=this->parameter_names.end(); ++i)
     {
       if (!has_parameter(this->own_parameters, *i))
-        Rcpp::stop("MCMC adaptor: proposal parameter " + *i + " is not given (algorithm_parameter_list).");
+        Rcpp::stop("MCMC adaptor: proposal parameter " + *i + " has no value: declare it in the constants section with a value, or give it in constants = list(...).");
       if (arma::any(arma::vectorise(this->own_parameters[*i])<=0.0))
         Rcpp::stop("MCMC adaptor: ilike::acceptance_rate adapts positive parameters (on the log scale); " + *i + " is not positive.");
     }

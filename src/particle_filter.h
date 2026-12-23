@@ -91,7 +91,11 @@ public:
                    const Particle &particle) const;
 
   bool reuses_particle_objects() const;
-  
+  // (C2840, AL-1) a dropped run's latest generation, kept in dropped_points
+  // (when it is empty) for a later run's first generation
+  void keep_dropped_generation(std::vector<std::unique_ptr<MoveOutput>> &objects);
+  void offer_first_generation_spares(Particles &generation);
+
   MoveOutput* move_reusing(RandomNumberGenerator &rng,
   
                            const Particle &particle,
@@ -101,11 +105,7 @@ public:
   void weight_for_adapting_sequence(const Index* index,
                                     Particles &current_particles);
 
-  MoveOutput* subsample_move(RandomNumberGenerator &rng,
-                             const Particle &particle) const;
 
-  void subsample_weight_for_adapting_sequence(const Index* index,
-                                              Particles &current_particles);
 
 protected:
   
@@ -373,6 +373,12 @@ protected:
   bool rests_on_ancestors() const;
   void flatten_previous_generation(SMCOutput *current_state);
   std::vector<std::unique_ptr<MoveOutput>> free_points;
+  // (C2840) one generation of a dropped run, for a new run's first
+  // generation only: free_points circulates between the steps (each step
+  // frees a generation into it and the next is built in it), so a first
+  // generation that took it would only move the allocations to the run's
+  // second step. Never copied.
+  std::vector<std::unique_ptr<MoveOutput>> dropped_points;
   void commit_observation(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
   void follow_from_start(SMCOutput *current_state, const Parameters &conditioned_on_parameters);
   double run_with_threshold(SMCOutput* simulation,
@@ -426,19 +432,7 @@ protected:
   void evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
                                                     const Parameters &conditioned_on_parameters);
   
-  void subsample_evaluate_smc(SMCOutput* simulation);
-  void subsample_simulate_smc(SMCOutput* simulation);
-  void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation);
-  void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation);
   
-  void subsample_evaluate_smc(SMCOutput* simulation,
-                              const Parameters &conditioned_on_parameters);
-  void subsample_simulate_smc(SMCOutput* simulation,
-                              const Parameters &conditioned_on_parameters);
-  void subsample_evaluate_smcfixed_part_smc(SMCOutput* simulation,
-                                            const Parameters &conditioned_on_parameters);
-  void subsample_evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* simulation,
-                                                              const Parameters &conditioned_on_parameters);
 
   void make_copy(const ParticleFilter &another);
   

@@ -180,8 +180,6 @@ void Ensemble::make_copy(const Ensemble &another)
   this->unnormalised_log_weights = another.unnormalised_log_weights;
   this->schedule_parameters = another.schedule_parameters;
   this->ess = another.ess;
-  this->log_measurement_likelihood_means = another.log_measurement_likelihood_means;
-  this->log_measurement_likelihood_variances = another.log_measurement_likelihood_variances;
   this->compact = another.compact;
   this->compact_measurement_states = another.compact_measurement_states;
   this->compact_noise = another.compact_noise;
@@ -216,8 +214,6 @@ void Ensemble::make_copy(Ensemble &&another)
   this->unnormalised_log_weights = std::move(another.unnormalised_log_weights);
   this->schedule_parameters = std::move(another.schedule_parameters);
   this->ess = std::move(another.ess);
-  this->log_measurement_likelihood_means = std::move(another.log_measurement_likelihood_means);
-  this->log_measurement_likelihood_variances = std::move(another.log_measurement_likelihood_variances);
   this->compact = another.compact;
   this->compact_measurement_states = std::move(another.compact_measurement_states);
   this->compact_noise = std::move(another.compact_noise);
@@ -254,8 +250,6 @@ void Ensemble::make_copy(Ensemble &&another)
   another.unnormalised_log_weights = arma::colvec();
   another.schedule_parameters = Parameters();
   another.ess = 0.0;
-  another.log_measurement_likelihood_means = std::vector<double>();
-  another.log_measurement_likelihood_variances = std::vector<double>();
 }
 
 // The = operator.
@@ -435,7 +429,7 @@ double Ensemble::calculate_inversion_log_normalising_constant(double inverse_inc
 // estimator was given Cov h + r R, which is not a sample covariance: with
 // N = 6 and Cov h = R its mean was 12% above the density, more biased than the
 // plug-in density.
-double Ensemble::log_unbiased_gaussian_density(size_t k,
+double Ensemble::log_unbiased_gaussian_density(const std::vector<size_t> &ks,
                                                const arma::colvec &y,
                                                double inverse_incremental_temperature) const
 {
@@ -445,19 +439,28 @@ double Ensemble::log_unbiased_gaussian_density(size_t k,
     Rcpp::stop("The unbiased Gaussian estimate (estimator = unbiased_gaussian) needs more than d + 3 ensemble members, d being the "
                "size of the measurement: here d = " + std::to_string(d) + " and there are " + std::to_string(n) + " members.");
   arma::mat sample(n, d);
+  std::vector<size_t> active;
   if (this->compact)
+    active = this->ensemble_factors->active_measurement_factor_indices();
+  std::vector<arma::colvec> shifts;
+  for (size_t i = 0; i < n; ++i)
   {
-    const size_t j = this->ensemble_factors->active_measurement_factor_indices()[k];
-    for (size_t i = 0; i < n; ++i)
-      sample.row(i) = this->ensemble_factors->compact_shift(j,
-                                                            arma::colvec(this->compact_measurement_states[j].row(i).t()),
-                                                            arma::colvec(this->compact_noise[j].row(i).t()),
-                                                            inverse_incremental_temperature).t();
-  }
-  else
-  {
-    for (size_t i = 0; i < n; ++i)
-      sample.row(i) = this->members[i]->back().ensemble_factor_variables->get_shifts(inverse_incremental_temperature)[k].t();
+    if (!this->compact)
+      shifts = this->members[i]->back().ensemble_factor_variables->get_shifts(inverse_incremental_temperature);
+    size_t start = 0;
+    for (size_t k : ks)
+    {
+      arma::colvec shift;
+      if (this->compact)
+        shift = this->ensemble_factors->compact_shift(active[k],
+                                                      arma::colvec(this->compact_measurement_states[active[k]].row(i).t()),
+                                                      arma::colvec(this->compact_noise[active[k]].row(i).t()),
+                                                      inverse_incremental_temperature);
+      else
+        shift = shifts[k];
+      sample.submat(i, start, i, start + shift.n_elem - 1) = shift.t();
+      start += shift.n_elem;
+    }
   }
   arma::colvec mean = arma::mean(sample, 0).t();
   arma::mat covariance = arma::cov(sample);
@@ -471,24 +474,6 @@ double Ensemble::calculate_unbiased_inversion_log_normalising_constant(double in
                                                                                                                inverse_incremental_temperature);
   this->ess = exp(2.0*log_sum_exp(this->unnormalised_log_weights) - log_sum_exp(2.0*this->unnormalised_log_weights));
   return this->log_normalising_constant_ratio;
-}
-
-void Ensemble::calculate_path1_inversion_log_normalising_constant(std::vector<double> &log_measurement_likelihood_means,
-                                                                  double temperature,
-                                                                  double multiplier)
-{
-  this->ensemble_factors->get_path1_inversion_incremental_likelihood(this,
-                                                                     log_measurement_likelihood_means,
-                                                                     temperature,
-                                                                     multiplier);
-}
-
-void Ensemble::calculate_path2_inversion_log_normalising_constant(std::vector<double> &log_measurement_likelihood_means,
-                                                                  std::vector<double> &log_measurement_likelihood_variances)
-{
-  this->ensemble_factors->get_path2_inversion_incremental_likelihood(this,
-                                                                     log_measurement_likelihood_means,
-                                                                     log_measurement_likelihood_variances);
 }
 
 void Ensemble::calculate_kalman_gains(double inverse_incremental_temperature)

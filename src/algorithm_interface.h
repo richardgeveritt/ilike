@@ -9,6 +9,7 @@
 #define algorithm_interface_h
 
 #include <RcppArmadillo.h>
+#include <deque>
 using namespace Rcpp;
 
 #include "distributions.h"
@@ -46,7 +47,7 @@ EnsembleKalmanFilter* get_ensemble_kalman_filter(RandomNumberGenerator* rng,
                                                  size_t grain_size_in,
                                                  const String &results_name_in,
                                                  size_t* seed,
-                                                 std::vector<Data> &data_created_in_get_measurement_covariance_estimators);
+                                                 std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
 
 ParticleFilter* get_particle_filter(RandomNumberGenerator* rng,
                                     Data* the_data,
@@ -60,7 +61,7 @@ ParticleFilter* get_particle_filter(RandomNumberGenerator* rng,
                                     size_t grain_size_in,
                                     const String &results_name_in,
                                     size_t* seed,
-                                    std::vector<Data> &data_created_in_get_likelihood_estimators,
-                                    std::vector<Data> &data_created_in_get_measurement_covariance_estimators);
+                                    std::deque<Data> &data_created_in_get_likelihood_estimators,
+                                    std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
 
 #endif /* algorithm_interface_h */

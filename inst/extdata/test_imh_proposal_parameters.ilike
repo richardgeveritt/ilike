@@ -7,7 +7,7 @@ algorithm main {
 
 cpp {
 // Independent MH proposal N(mean, sd^2) with "mean" and "sd" given through
-// algorithm_parameter_list (use with test_gaussian_posterior.ilike).
+// constants (use with test_gaussian_posterior.ilike).
 
 Parameters simulate_imh_proposal(RandomNumberGenerator &rng,
                                  const Parameters &proposal_parameters) {

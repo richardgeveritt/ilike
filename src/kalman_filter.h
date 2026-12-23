@@ -25,6 +25,7 @@ class KalmanFilter : public LikelihoodEstimator
 {
   
 public:
+  bool gives_gradient() const { return false; } // (C2990)
   
   KalmanFilter();
   

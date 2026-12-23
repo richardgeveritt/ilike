@@ -20,8 +20,9 @@ calibrate_rate(
   rates = NULL,
   level = 0.95,
   bootstraps = 100,
-  model_parameter_list = list(),
-  seed = 1
+  constants = list(),
+  seed = 1,
+  model_parameter_list
 )
 }
 \arguments{
@@ -61,9 +62,11 @@ coverage to cross \code{level}).}
 
 \item{bootstraps}{(optional, \code{"coverage"}) The number of bootstrap resamples (default 100).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the random numbers (default 1).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list: \code{rate}, the proposed learning rate; \code{method}; and, for \code{"reference"},

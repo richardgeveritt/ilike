@@ -35,7 +35,8 @@ public:
   virtual bool thread_safe() const { return true; }
   // (B2) as LikelihoodEstimator::has_missing and draw_missing
   virtual bool has_missing(const Parameters &parameters) const { return false; }
-  virtual void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const {}
+  virtual double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted) const { return 0.0; }
+  virtual bool missing_draw_has_density() const { return false; } // (C2900)
   
   arma::mat evaluate_gradient(const std::string &variable,
                               const Parameters &input) const;

@@ -15,6 +15,8 @@
 #include "custom_distribution_proposal_kernel.h"
 #include "vector_ensemble_factors.h"
 #include "positive_smc_criterion.h"
+#include "stochastic_ensemble_shifter.h"
+#include "recipe_internal.h"
 
 namespace ilike
 {
@@ -42,7 +44,11 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
                                        const std::vector<std::string> &measurement_variables_in,
                                        bool parallel_in,
                                        size_t grain_size_in,
-                                       const std::string &results_name_in)
+                                       const std::string &results_name_in,
+                                       std::shared_ptr<Transform> known_measurement_in,
+                                       const std::vector<arma::mat> &known_noise_in,
+                                       const arma::mat &kernel_noise_in,
+                                       bool simulator_deterministic_in)
 :EnsembleKalman(rng_in,
                 seed_in,
                 data_in,
@@ -124,7 +130,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   {
     // updating both at once, using Gaussiam for prior and intractable for llhd
     measurement_covariance_estimators.reserve(1);
-    measurement_covariance_estimators.push_back(new MixedGenericDirectGaussianMeasurementCovarianceEstimator(rng_in,
+    MixedGenericDirectGaussianMeasurementCovarianceEstimator* mixed = new MixedGenericDirectGaussianMeasurementCovarianceEstimator(rng_in,
                                                                                                              seed_in,
                                                                                                              data_in,
                                                                                                              transform_in,
@@ -133,14 +139,48 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
                                                                                                              simulate_model_in,
                                                                                                              this->packing_instructions.states_names,
                                                                                                              prior_covariances.get_matrices(this->packing_instructions.states_names),
-                                                                                                             measurement_variables_in));
+                                                                                                             measurement_variables_in);
+    // (MA) data observed through an ABC kernel: its covariance is known
+    if (kernel_noise_in.n_elem > 0)
+    {
+      mixed->set_known_likelihood_noise(kernel_noise_in, simulator_deterministic_in);
+      this->kernel_noise = kernel_noise_in;
+      this->noise_known = simulator_deterministic_in;
+    }
+    measurement_covariance_estimators.push_back(mixed);
     measurement_covariance_estimators.back()->change_data();
     indices.push_back(0);
     
   }
+  else if (update_type==3)
+  {
+    // (dev/algorithms/kalman.md MK) both at once with the data's mean and
+    // noise covariance known: one Gaussian measurement of [data; parameters],
+    // so the noise is not estimated from the ensemble
+    if (known_measurement_in==NULL)
+      Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - known noise needs the measurement function.");
+    this->noise_known = true;
+    std::vector<std::string> variables = measurement_variables_in;
+    std::vector<arma::mat> covariances = known_noise_in;
+    for (const std::string &name : measurement_variables_in)
+      this->state_mean_as_data[name] = (*data_in)[name];
+    std::vector<arma::mat> prior_noise = prior_covariances.get_matrices(this->packing_instructions.states_names);
+    variables.insert(variables.end(), this->packing_instructions.states_names.begin(), this->packing_instructions.states_names.end());
+    covariances.insert(covariances.end(), prior_noise.begin(), prior_noise.end());
+    measurement_covariance_estimators.push_back(new DirectNonLinearGaussianMeasurementCovarianceEstimator(rng_in,
+                                                                                                          seed_in,
+                                                                                                          &this->state_mean_as_data,
+                                                                                                          NULL,
+                                                                                                          NULL,
+                                                                                                          known_measurement_in,
+                                                                                                          covariances,
+                                                                                                          variables));
+    measurement_covariance_estimators.back()->change_data();
+    indices.push_back(0);
+  }
   else
   {
-    Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - invalid option for sequential_update; must be 0, 1 or 2.");
+    Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - invalid option for sequential_update; must be 0, 1, 2 or 3.");
   }
   
   this->index.reset(new VectorIndex(indices));
@@ -382,6 +422,14 @@ void EnsembleKalmanMFDS::make_copy(const EnsembleKalmanMFDS &another)
   this->delta_t = another.delta_t;
   this->number_of_iterations = another.number_of_iterations;
   this->state_mean_as_data = another.state_mean_as_data;
+  this->noise_known = another.noise_known;
+  this->kernel_noise = another.kernel_noise;
+  this->tolerance = another.tolerance;
+  this->distance_left = another.distance_left;
+  this->times_below_tolerance = another.times_below_tolerance;
+  this->iterations_made = another.iterations_made;
+  this->last_mean = another.last_mean;
+  this->last_covariance = another.last_covariance;
 }
 
 EnsembleKalmanOutput* EnsembleKalmanMFDS::specific_run()
@@ -454,6 +502,106 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcfixed_part(EnsembleKalmanOu
 {
 }
 
+// (dev/algorithms/kalman.md MK-5) whether the ensemble is large enough. With
+// the noise covariance estimated as the residual of the regression of the n
+// data on the d parameters, that residual is singular unless J > d + n, and
+// above that the posterior is too narrow, by about the factor below for a
+// linear model with informative data. With the noise known only J > d is
+// needed, for the ensemble to span the parameters.
+void EnsembleKalmanMFDS::check_ensemble_size(const Ensemble &ensemble) const
+{
+  const size_t J = this->number_of_ensemble_members;
+  const size_t d = ensemble.packed_members.n_cols;
+  const size_t n = ensemble.packed_measurement_states[0].n_cols - d;
+  const std::string members = std::to_string(J) + " ensemble members";
+  const std::string sizes = std::to_string(d) + " parameter value" + (d == 1 ? "" : "s");
+  const std::string data = std::to_string(n) + " data value" + (n == 1 ? "" : "s");
+  if (this->noise_known)
+  {
+    if (J <= d)
+      Rcpp::stop("MFDS: " + members + " are too few: more than " + std::to_string(d) + " are needed (" + sizes + ").");
+    if ((J < 5*d) && (dynamic_cast<const StochasticEnsembleShifter*>(this->ensemble_shifter.get()) != NULL))
+      inform_once("MFDS: " + members + " are few for " + sizes + ", and the posterior is likely to be too narrow. Use at least " +
+                  std::to_string(5*d) + ", or shifter = adjustment().");
+    return;
+  }
+  // (MA) with an ABC kernel only a share of the noise is estimated: the sum of
+  // the squares of the shares r_i, the eigenvalues of (E + S)^-1 S, takes the
+  // place of n (all are 1 without a kernel)
+  double estimated = double(n);
+  if (this->kernel_noise.n_elem > 0)
+  {
+    // (data without a kernel still need their residual covariance invertible)
+    const arma::uvec without = arma::find(arma::colvec(this->kernel_noise.diag()) == 0.0);
+    const size_t least = d + std::max(size_t(1), size_t(without.n_elem));
+    if (J <= least)
+      Rcpp::stop("MFDS: " + members + " are too few: more than " + std::to_string(least) + " are needed (" + sizes +
+                 (without.n_elem > 0 ? ", and " + std::to_string(without.n_elem) + " data values without an ABC kernel" : std::string("")) + ").");
+    const arma::mat X = ensemble.packed_members.each_row() - arma::mean(ensemble.packed_members, 0);
+    arma::mat Y = ensemble.packed_measurement_states[0].head_cols(n);
+    Y.each_row() -= arma::mean(Y, 0);
+    const arma::mat residuals = Y - X*(arma::pinv(X)*Y);
+    const arma::mat S = residuals.t()*residuals/(double(J) - 1.0);
+    const arma::mat shares = arma::solve(arma::symmatu(this->kernel_noise + S), S);
+    estimated = arma::trace(shares*shares);
+  }
+  else if (J <= d + n)
+    Rcpp::stop("MFDS: " + members + " are too few: with the noise covariance estimated from the ensemble, more than " +
+               std::to_string(d + n) + " are needed (" + sizes + " + " + data + "). Use more members, fewer summaries of the data, or "
+               "noise = known if the data are Gaussian with a known covariance.");
+  const double lost = double(d) + 1.0 + (2.0 - this->delta_t)*estimated;
+  const double ratio = std::sqrt(std::max(0.0, 1.0 - lost/(double(J) - 1.0)));
+  if (ratio < 0.95)
+  {
+    double enough = 1.0 + lost/(1.0 - 0.95*0.95);
+    const double unit = std::pow(10.0, std::max(0.0, std::floor(std::log10(enough)) - 1.0));
+    enough = std::ceil(enough/unit)*unit;
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.2f", ratio);
+    inform_once("MFDS: " + members + " are few for " + sizes + " and " + data + " when the noise covariance is estimated: the posterior's "
+                "standard deviations are likely to be too small, by a factor of about " + text + ". About " +
+                std::to_string(long(enough)) + " members would keep them within 5%.");
+  }
+}
+
+// (dev/algorithms/kalman.md MS) Whether the ensemble has settled, for a
+// run with a tolerance: called after each analysis. The change since the last
+// one is the larger of the mean's and the covariance's, in posterior standard
+// deviations: with C' = L L' the last covariance, the rms of L^-1 (m - m') and
+// half that of L^-1 C L'^-1 - I. An iteration closes about a fraction delta_t
+// of the distance left, so change/delta_t is about that distance; the
+// ensemble has settled when it is below the tolerance twice in a row.
+void EnsembleKalmanMFDS::update_settled(const Ensemble &ensemble)
+{
+  const arma::uword J = ensemble.partially_packed_members_col.size();
+  const arma::uword d = ensemble.partially_packed_members_col[0].n_elem;
+  arma::mat members(d, J);
+  for (arma::uword i = 0; i < J; ++i)
+    members.col(i) = ensemble.partially_packed_members_col[i];
+  const arma::colvec mean = arma::mean(members, 1);
+  const arma::mat covariance = arma::cov(members.t());
+  this->distance_left = arma::datum::inf;
+  arma::mat L;
+  if ((this->last_mean.n_elem == d) && arma::chol(L, arma::symmatu(this->last_covariance), "lower"))
+  {
+    const arma::colvec z = arma::solve(arma::trimatl(L), mean - this->last_mean);
+    const arma::mat half = arma::solve(arma::trimatl(L), covariance);
+    const arma::mat relative = arma::solve(arma::trimatl(L), half.t()) - arma::eye(d, d);
+    const double change = std::max(arma::norm(z), 0.5*arma::norm(relative, "fro"))/std::sqrt(double(d));
+    if (std::isfinite(change))
+      this->distance_left = change/this->delta_t;
+  }
+  this->times_below_tolerance = (this->distance_left < this->tolerance) ? this->times_below_tolerance + 1 : 0;
+  this->last_mean = mean;
+  this->last_covariance = covariance;
+  this->iterations_made = this->iterations_made + 1;
+}
+
+bool EnsembleKalmanMFDS::is_last_iteration(const EnsembleKalmanOutput* current_state) const
+{
+  return (this->number_of_iterations-1==current_state->enk_iteration) || this->has_settled();
+}
+
 void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixed(EnsembleKalmanOutput* current_state)
 {
   // iterate until stop.
@@ -461,6 +609,8 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixe
   while (terminate==FALSE)
   {
     this->the_worker->pack(&current_state->back());
+    if (current_state->enk_iteration==0)
+      this->check_ensemble_size(current_state->back());
     this->find_measurement_covariances(current_state);
     // the analysis: the noise of the augmented observation is scaled by
     // 1/delta_t (dev/plan.md 3.16), so the gains are computed for that scale
@@ -468,6 +618,8 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixe
     current_state->calculate_kalman_gains(1.0/this->delta_t);
     this->the_worker->shift(&current_state->back(),
                             1.0/this->delta_t);
+    if (this->tolerance>0.0)
+      this->update_settled(current_state->back());
     // the prediction for the next iteration: inflation about the mean
     this->predict_unless_last(current_state);
     
@@ -480,7 +632,7 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixe
     current_state->start_time = std::chrono::high_resolution_clock::now();
 
     // check termination, using sequencer
-    if (this->number_of_iterations-1==current_state->enk_iteration)
+    if (this->is_last_iteration(current_state))
     {
       current_state->terminate();
       break;
@@ -545,7 +697,7 @@ MoveOutput* EnsembleKalmanMFDS::move(RandomNumberGenerator &rng,
 // is the last: its predicted members would never be used
 void EnsembleKalmanMFDS::predict_unless_last(EnsembleKalmanOutput* current_state)
 {
-  if (this->number_of_iterations-1==current_state->enk_iteration)
+  if (this->is_last_iteration(current_state))
   {
     this->the_worker->unpack(&current_state->back());
     return;

@@ -3,7 +3,7 @@
 // their centres given when compiling, e.g. for a 9 x 9 x 9 grid on [-10, 10]^3
 //   g = seq(-10, 10, length = 9)
 //   centres = as.matrix(expand.grid(g, g, g))
-//   recipe = compile(file, model_parameter_list = list(centres = centres, K = nrow(centres)))
+//   recipe = compile(file, constants = list(centres = centres, K = nrow(centres)))
 // The target is Gaussian, so its evidence is exact:
 // y ~ N(0, 29 I), log Z = sum(dnorm(y, 0, sqrt(29), log = TRUE)).
 data { y = [2, -1, 3] }
@@ -31,7 +31,7 @@ algorithm grid_groups {
 // (the upper layer) give the centres of the mixture (the lower layer):
 //   MCMC(file, algorithm = "chains", number_of_chains = 4, results_name = "chains")
 //   centres = mixture_centres(load_mcmc_output("chains"), "theta", burn_in = 100, thin = 20)
-//   recipe = compile(file, model_parameter_list = list(centres = centres, K = nrow(centres)))
+//   recipe = compile(file, constants = list(centres = centres, K = nrow(centres)))
 //   IS(recipe, algorithm = "grid", number_of_importance_points = 2000)
 algorithm chains {
   move m = metropolis(mvnorm_rw(theta, diag(3)))

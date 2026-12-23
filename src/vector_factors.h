@@ -37,7 +37,7 @@ public:
   bool supports_flat_moves(const Index* index, const Index* other_index) const;
   // (B2) over the likelihood estimators
   bool has_missing(const Parameters &parameters) const;
-  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters);
+  double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted);
   std::string flat_move_obstacle(const Index* index, const Index* other_index) const;
   bool has_estimated_factor(const Index* index) const;
   bool supports_parallel_chunks() const;

@@ -104,6 +104,7 @@ test_that("learning rates and losses are refused where they do not apply", {
 test_that("the energy-score posterior by pseudo-marginal MCMC agrees with the exact one by quadrature", {
   skip_on_cran()
   recipe = ilike::compile(system.file("extdata", "lang_energy_score.ilike", package = "ilike"))
+  on.exit(unlink("gb_energy", recursive = TRUE), add = TRUE)
   unlink("gb_energy", recursive = TRUE)
   ilike::MCMC(recipe, algorithm = "mcmc", results_name = "gb_energy", seed = 1, initial_values = list(list(theta = 2)))
   o = ilike::load_mcmc_output("gb_energy")
@@ -177,15 +178,15 @@ test_that("the predictive score of weighted particles: energy and mmd against R,
   x = c(0, 0, 1, 1, 3, 3); v = rep(c(0.2, 0.3, 0.5) / 2, each = 2)
   D = abs(outer(x, x, "-"))
   energy = sum(sapply(test$y, function(y) 2 * sum(v * abs(x - y)))) - 2 * sum(outer(v, v) * D) / (1 - sum(v^2))
-  expect_equal(ilike:::do_predictive_score(prepared$recipe, prepared$model_parameter_list, particles, log_weights,
+  expect_equal(ilike:::do_predictive_score(prepared$recipe, prepared$constants, particles, log_weights,
                                            2L, 2, test, 1), energy, tolerance = 1e-12)
   K = exp(-D^2 / (2 * 1.5^2)); k = function(a, b) exp(-(a - b)^2 / (2 * 1.5^2))
   xx = (sum(outer(v, v) * K) - sum(v^2)) / (1 - sum(v^2))
   yy = k(0.5, 2)  # (the test observations' own term, U-statistic)
   xy = sum(sapply(test$y, function(y) sum(v * k(x, y))))
-  expect_equal(ilike:::do_predictive_score(prepared$recipe, prepared$model_parameter_list, particles, log_weights,
+  expect_equal(ilike:::do_predictive_score(prepared$recipe, prepared$constants, particles, log_weights,
                                            3L, 2, test, 1), 2 * (xx + yy - 2 * xy / 2), tolerance = 1e-12)
-  expect_error(ilike:::do_predictive_score(prepared$recipe, prepared$model_parameter_list, particles, log_weights,
+  expect_error(ilike:::do_predictive_score(prepared$recipe, prepared$constants, particles, log_weights,
                                            1L, 2, test, 1), "not a scoring rule")
 })
 
@@ -390,6 +391,7 @@ test_that("stochastic-gradient Langevin on the energy-score posterior agrees wit
                "arma::colvec draw_u(RandomNumberGenerator &rng)",
                "{ return arma::colvec(1, arma::fill::value(rnorm(rng, 0.0, 1.0))); }",
                "}"), f)
+  on.exit(unlink("gb_sgld", recursive = TRUE), add = TRUE)
   unlink("gb_sgld", recursive = TRUE)
   ilike::MCMC(ilike::compile(f), results_name = "gb_sgld", seed = 1, initial_values = list(list(theta = 2)))
   o = ilike::load_mcmc_output("gb_sgld")
@@ -677,6 +679,7 @@ test_that("SMC over the data on a prequential energy-score posterior agrees with
     c("algorithm smc {", "  move m = metropolis(norm_rw(phi, 0.1), smc_adapt = gaussian())",
       "  sequence = data(fraction, [0, 0.25, 0.5, 0.75, 1], factors = [s], order = given)",
       "  target = cess(0.9)", "  particles = 500", "}"), y = y))
+  on.exit(unlink("gb_prequential", recursive = TRUE), add = TRUE)
   unlink("gb_prequential", recursive = TRUE)
   ilike::SMC_with_MCMC(recipe, results_name = "gb_prequential", seed = 1)
   o = ilike::load_smc_output("gb_prequential")
@@ -753,6 +756,7 @@ test_that("pro with the log score and two copies: MCMC against the target by two
   recipe = ilike::compile(gb_pro_file(c("  mu ~ norm(0, 2)", "  for (i in 1:n) y[i] ~ norm(mu, 1)", "  factor f = pro(y, copies = 2, rate = 1)"),
                                       c("algorithm mcmc {", "  move m = metropolis(mvnorm_rw(mu, 0.25 * diag(2)))",
                                         "  termination = iterations(40000)", "}")))
+  on.exit(unlink("gb_pro", recursive = TRUE), add = TRUE)
   unlink("gb_pro", recursive = TRUE)
   ilike::MCMC(recipe, results_name = "gb_pro", seed = 1, initial_values = list(list(mu = c(0.5, 1))))
   o = ilike::load_mcmc_output("gb_pro")
@@ -2031,7 +2035,7 @@ test_that("covariates: quasi-random noise, pro's copies and the predictive score
   prepared = ilike:::prepare_recipe(recipe, NULL, list())
   test = list(x = c(0.3, 1.0, 2.5), y = c(0.7, 1.5, 4.0))
   particles = list(list(a = 0.3, b = 1.4), list(a = 0.1, b = 1.6))
-  score = ilike:::do_predictive_score(prepared$recipe, prepared$model_parameter_list, particles, log(c(0.5, 0.5)), 3, 4, test, 1)
+  score = ilike:::do_predictive_score(prepared$recipe, prepared$constants, particles, log(c(0.5, 0.5)), 3, 4, test, 1)
   # (det's four simulations are the four values of z in some order, whatever they follow)
   sims = do.call(cbind, lapply(particles, function(p) sapply(c(-1.5, -0.5, 0.5, 1.5), function(z) p$a + p$b * test$x + z * (1 + 0.1 * (0:2)))))
   expect_equal(score, energy(sims, test$y), tolerance = 1e-12)

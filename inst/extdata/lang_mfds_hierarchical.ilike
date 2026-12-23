@@ -1,0 +1,24 @@
+// MFDS on a hierarchical model: each group k has its own parameter theta[k],
+// drawn from a population with mean mu and standard deviation tau, and an
+// observation y[k] of a nonlinear function of it. MFDS fits all the groups in
+// the same evaluations of the data's mean, keeps points for each, and samples
+// mu and tau by the section's moves, which evaluate the mean no more
+
+data {
+  y = [2.1, 0.3, 1.9, 3.8, -0.4, 1.2, 2.7, 0.9]
+}
+
+model {
+  mu ~ norm(0, 2)
+  tau ~ lnorm(0, 1)
+  for (k in 1:8) theta[k] ~ norm(mu, tau)
+  for (k in 1:8) y[k] ~ norm(theta[k] + 0.1 * theta[k]^3, 1)
+}
+
+algorithm mfds {
+  ensemble_members = 10
+  draws = 1000
+  move a = metropolis(norm_rw(mu, 1))
+  move b = metropolis(norm_rw(tau, 0.8), transform = auto)
+  termination = iterations(4000)
+}

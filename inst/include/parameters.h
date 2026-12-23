@@ -506,6 +506,14 @@ public:
   Parameters merge(const Parameters &another) const;
 
   /**
+   * @brief The values of the file's constants for the current run, which the
+   * read-only operator[] gives for a name that is not in the object. Set
+   * before a run (by the code generated for the model) and only read during it.
+   */
+  static Parameters &run_constants();
+  static const arma::mat &constant_or_stop(const std::string &variable);
+
+  /**
    * @brief Merges the current Parameters object with another, where the argument contains fixed parameters.
    * @param conditioned_on_parameters The Parameters object with fixed parameters.
    */
@@ -963,8 +971,22 @@ inline const arma::mat& Parameters::operator[](const std::string &variable) cons
   auto found = this->vector_parameters.find(variable);
   if (found != this->vector_parameters.end())
     return (*found->second.first);
-  else
+  return Parameters::constant_or_stop(variable);
+}
+
+inline Parameters &Parameters::run_constants()
+{
+  static Parameters constants;
+  return constants;
+}
+
+inline const arma::mat &Parameters::constant_or_stop(const std::string &variable)
+{
+  const Parameters &constants = Parameters::run_constants();
+  auto found = constants.vector_parameters.find(variable);
+  if (found == constants.vector_parameters.end())
     Rcpp::stop("Parameters::operator[]: variable '" + variable + "' not found in Parameters.");
+  return *found->second.first;
 }
 
 inline arma::colvec Parameters::operator[](const std::vector<std::string> &variables) const

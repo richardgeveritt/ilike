@@ -10,9 +10,10 @@ find_root(
   results_name = "",
   results_path = getwd(),
   algorithm = NULL,
-  model_parameter_list = list(),
+  constants = list(),
   seed = 1,
-  ...
+  ...,
+  model_parameter_list
 )
 }
 \arguments{
@@ -26,11 +27,13 @@ find_root(
 
 \item{algorithm}{(optional) The name of the algorithm section (needed when the recipe has several).}
 
-\item{model_parameter_list}{(optional) Values for the constants of the model.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{seed}{(optional) The seed of the random numbers (default 1).}
 
 \item{...}{Other arguments of \code{\link{MCMC}} (e.g. \code{number_of_chains}).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 A list: \code{root}, each chain's last point (a list of named lists); \code{average}, the mean of the second

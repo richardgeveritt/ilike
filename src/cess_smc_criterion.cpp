@@ -74,16 +74,6 @@ void CESSSMCCriterion::find_desired_criterion(SMCOutput* current_state)
   // use current_particles.current_llhd
 }
 
-void CESSSMCCriterion::subsample_find_desired_criterion(SMCOutput* current_state)
-{
-  // use ratio method from https://arxiv.org/pdf/1907.01505.pdf
-  
-  // different at first step
-  
-  // use previous_particles.previous_llhd
-  // use current_particles.current_llhd
-}
-
 double CESSSMCCriterion::operator()(const Ensemble &particles) const
 {
   Rcpp::stop("ESSSMCCriterion::operator() - not written yet.");

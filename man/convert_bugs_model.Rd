@@ -13,11 +13,13 @@ convert_bugs_model(
 )
 }
 \arguments{
-\item{model}{The model: a file name, the code as a character string, or an R expression (for example from nimbleCode() or quote()).}
+\item{model}{The model: a file name, the code as a character string, or an
+R expression (for example from nimbleCode() or quote()).}
 
 \item{data}{A list with the data (and constants), by name.}
 
-\item{dialect}{(optional) "jags" (the default), "bugs" or "nimble": the parameterisations of the distributions (JAGS and BUGS share them).}
+\item{dialect}{(optional) "jags" (the default), "bugs" or "nimble": the
+parameterisations of the distributions (JAGS and BUGS share them).}
 
 \item{output}{(optional) The file to write.}
 
@@ -34,7 +36,7 @@ which variables are data: the others are parameters). Translated: stochastic
 relations (~), deterministic relations (<-, with logit(p) <- … and
 log(x) <- … on the left), for loops, arithmetic and the functions exp,
 log, sqrt, pow, abs, logit, ilogit (and NIMBLE's expit), sin, cos, tanh,
-min, max, equals, step, and inprod and sum over vectors whose lengths are known from
+min, max, equals, step, ifelse (with comparisons and logical operators), and inprod and sum over vectors whose lengths are known from
 the data; truncation T(a, b) (and BUGS's I(a, b)) for dnorm. Distributions
 (with BUGS's parameterisations, or NIMBLE's when dialect = "nimble"):
 dnorm, dlnorm, dt, dgamma, dbeta, dunif, dexp, dchisqr (dchisq), dweib,
@@ -43,7 +45,9 @@ dmnorm, dmt and dwish (whose precision matrices must be data: they are
 inverted into new data, name_inverse). Missing values in the data,
 censoring (dinterval), other truncations, precision matrices that are
 parameters, and other functions stop with a message.
-
-An algorithm section is added with a NUTS move on all the parameters when
-they are all continuous and unconstrained vectors or scalars.
+}
+\details{
+An algorithm section is added with a NUTS move on all the parameters (with
+dual averaging of the step and a diagonal mass matrix learnt over the first
+1000 iterations) when they are all continuous and unconstrained vectors or scalars.
 }

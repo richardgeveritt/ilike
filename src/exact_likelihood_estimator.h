@@ -122,11 +122,20 @@ public:
         return true;
     return false;
   }
-  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+  double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted)
   {
+    double log_density = 0.0;
     for (const auto &factor : this->numerator_likelihood_factors)
       if (factor->has_missing(parameters))
-        factor->draw_missing(rng, parameters);
+        log_density = log_density + factor->draw_missing(rng, parameters, weighted);
+    return log_density;
+  }
+  bool missing_draw_has_density() const // (C2900)
+  {
+    for (const auto &factor : this->numerator_likelihood_factors)
+      if (factor->missing_draw_has_density())
+        return true;
+    return false;
   }
   bool supports_reinitialise() const { return true; }
   // (CS2) unless a factor keeps state while evaluating (ssm(…, path = x)'s filter)

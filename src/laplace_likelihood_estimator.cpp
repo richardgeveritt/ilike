@@ -767,7 +767,7 @@ double LaplaceLikelihoodEstimator::log_approximation(const Parameters &parameter
 // (C565) x's first value for a chain started without it: an approximation
 // at the starting parameters, and a draw from its Gaussian (C561's draw:
 // dense, or the sparse factor, keeping an exact constraint)
-void LaplaceLikelihoodEstimator::draw_missing(RandomNumberGenerator &rng, Parameters &parameters)
+double LaplaceLikelihoodEstimator::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted)
 {
   std::unique_ptr<LikelihoodEstimatorOutput> output(this->initialise(parameters));
   LaplaceLikelihoodEstimatorOutput* laplace = dynamic_cast<LaplaceLikelihoodEstimatorOutput*>(output.get());
@@ -775,6 +775,7 @@ void LaplaceLikelihoodEstimator::draw_missing(RandomNumberGenerator &rng, Parame
     Rcpp::stop("a first value of " + this->variable + ": the Laplace approximation could not be made.");
   laplace->current(parameters);
   this->write_latent(parameters, laplace->draw(rng));
+  return 0.0;
 }
 
 // (C560, I4 (b)) the entries (a, b) of the Hessian's pattern, column by column

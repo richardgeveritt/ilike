@@ -18,9 +18,10 @@
 #' @param draws (optional) The number of prior draws when \code{points} is not given (default 1000).
 #' @param k (optional) The dimension of the active subspace: a whole number, or a number in (0, 1), the smallest dimension whose eigenvalues account for this fraction of the trace of \eqn{\hat{C}} (default 0.9).
 #' @param index (optional) The factors whose gradients are used, numbered from 1 (default: all factors except the priors).
-#' @param model_parameter_list (optional) Values for the constants of the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param algorithm (optional) For a recipe with several algorithm sections: the name of one.
 #' @param seed (optional) The seed for the prior draws (and for gradients estimated by simulation).
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list with \code{values} (the eigenvalues of \eqn{\hat{C}}, decreasing), \code{vectors} (the eigenvectors, one per column, each with its largest element positive), \code{k}, \code{A} (the first \code{k} eigenvectors: the active directions), \code{B} (the others: the inactive directions), \code{C} (\eqn{\hat{C}}), \code{points} and \code{gradients} (one row per point).
 #' @export
 active_subspace = function(recipe,
@@ -31,17 +32,19 @@ active_subspace = function(recipe,
                            draws = 1000,
                            k = 0.9,
                            index = NULL,
-                           model_parameter_list = list(),
+                           constants = list(),
                            algorithm = NULL,
-                           seed = NULL)
+                           seed = NULL,
+                           model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (!is.character(variable) || length(variable) != 1)
     stop("active_subspace: variable is the name of one variable.", call. = FALSE)
   if (!is.numeric(k) || length(k) != 1 || is.na(k) || k <= 0 || (k >= 1 && k != round(k)))
     stop("active_subspace: k is a whole number (the dimension) or a number in (0, 1) (a fraction of the trace).", call. = FALSE)
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
+  prepared = prepare_recipe(recipe, algorithm, constants)
   if (is.null(seed))
     seed = ilike_rdtsc()
 
@@ -63,7 +66,7 @@ active_subspace = function(recipe,
     draws = 0
   }
   evaluation_index = if (is.null(index)) integer(0) else as.integer(index)
-  at = do_evaluate_gradients_at_points(prepared$recipe, prepared$model_parameter_list, parameters, points,
+  at = do_evaluate_gradients_at_points(prepared$recipe, prepared$constants, parameters, points,
                                        variable, evaluation_index, draws, seed)
   gradients = at$gradients
   n = nrow(gradients)

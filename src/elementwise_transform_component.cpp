@@ -16,6 +16,60 @@ ElementwiseTransformComponent::ElementwiseTransformComponent(const std::vector<S
       Rcpp::stop("logit(" + spec.variable + ", a, b): a must be below b.");
 }
 
+// --- ordered (C2790): x increasing, y = g(x) for the limits, z from y's steps -------
+
+// the first value is on the log scale: a lower limit and no upper one
+static bool ordered_log_start(double lower, double upper) { return std::isfinite(lower) && !std::isfinite(upper); }
+
+static double ordered_to_line(double lower, double upper, double x)
+{
+  if (!std::isfinite(upper))
+    return x;
+  if (!std::isfinite(lower))
+    return -std::log(upper - x);
+  const double u = (x - lower)/(upper - lower);
+  return std::log(u) - std::log1p(-u);
+}
+
+static double ordered_from_line(double lower, double upper, double y)
+{
+  if (!std::isfinite(upper))
+    return y;
+  return std::isfinite(lower) ? lower + (upper - lower)/(1.0 + std::exp(-y)) : upper - std::exp(-y);
+}
+
+// y from z: a first value, then positive steps
+static arma::colvec ordered_line(double lower, double upper, const arma::colvec &z)
+{
+  arma::colvec y(z.n_elem);
+  for (arma::uword k = 0; k < z.n_elem; ++k)
+    y[k] = (k > 0) ? y[k - 1] + std::exp(z[k]) : (ordered_log_start(lower, upper) ? lower + std::exp(z[0]) : z[0]);
+  return y;
+}
+
+// the gradient of log pi(x(z)) + log |dx/dz| in z: z_k moves every later value,
+// so it takes the sum of their gradients (in y), from the last back
+arma::colvec ElementwiseTransformComponent::ordered_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient)
+{
+  const arma::colvec y = ordered_line(spec.lower, spec.upper, z);
+  arma::colvec output(z.n_elem);
+  double later = 0.0;
+  for (arma::uword k = z.n_elem; k-- > 0;)
+  {
+    double g = gradient[k];
+    if (std::isfinite(spec.upper) && std::isfinite(spec.lower))
+    {
+      const double s = 1.0/(1.0 + std::exp(-y[k]));
+      g = g*(spec.upper - spec.lower)*s*(1.0 - s) + 1.0 - 2.0*s;
+    }
+    else if (std::isfinite(spec.upper))
+      g = g*std::exp(-y[k]) - 1.0;
+    later += g;
+    output[k] = ((k > 0) || ordered_log_start(spec.lower, spec.upper)) ? later*std::exp(z[k]) + 1.0 : later;
+  }
+  return output;
+}
+
 // --- the whole-variable transforms (C232) -------------------------------------
 
 static arma::uword triangle_side(arma::uword n, bool diagonal)
@@ -35,6 +89,8 @@ arma::uword ElementwiseTransformComponent::model_size(const std::string &variabl
     return n;
   if (spec->kind == Kind::simplex)
     return n + 1;
+  if (spec->kind == Kind::ordered)
+    return n;
   arma::uword p = triangle_side(n, spec->kind == Kind::cov);
   return p*p;
 }
@@ -53,6 +109,18 @@ arma::colvec ElementwiseTransformComponent::whole_forward(const Spec &spec, cons
       stick = stick - x[k];
     }
     return z;
+  }
+  if (spec.kind == Kind::ordered)
+  {
+    arma::colvec z(x.n_elem);
+    double before = 0.0;
+    for (arma::uword k = 0; k < x.n_elem; ++k)
+    {
+      const double y = ordered_to_line(spec.lower, spec.upper, x[k]);
+      z[k] = (k > 0) ? std::log(y - before) : (ordered_log_start(spec.lower, spec.upper) ? std::log(y - spec.lower) : y);
+      before = y;
+    }
+    return z; // (NaN or infinite outside the support, as the other transforms)
   }
   if (x.n_rows != x.n_cols)
     Rcpp::stop("transform " + std::string(spec.kind == Kind::cov ? "cov" : "corr") + "(" + spec.variable +
@@ -103,6 +171,13 @@ arma::mat ElementwiseTransformComponent::whole_backward(const Spec &spec, const 
     x[K - 1] = stick;
     return x;
   }
+  if (spec.kind == Kind::ordered)
+  {
+    arma::colvec x = ordered_line(spec.lower, spec.upper, z);
+    for (double &value : x)
+      value = ordered_from_line(spec.lower, spec.upper, value);
+    return x;
+  }
   bool covariance = (spec.kind == Kind::cov);
   arma::uword p = triangle_side(z.n_elem, covariance);
   arma::mat L(p, p, arma::fill::zeros);
@@ -145,6 +220,16 @@ double ElementwiseTransformComponent::whole_log_dx_dz(const Spec &spec, const ar
       value = value - std::log1p(std::exp(-a)) - std::log1p(std::exp(a)) + std::log(stick);
       stick = stick*(1.0 - 1.0/(1.0 + std::exp(-a)));
     }
+    return value;
+  }
+  if (spec.kind == Kind::ordered)
+  {
+    double value = 0.0;
+    for (arma::uword k = ordered_log_start(spec.lower, spec.upper) ? 0 : 1; k < z.n_elem; ++k)
+      value += z[k];
+    if (std::isfinite(spec.upper))
+      for (double y : ordered_line(spec.lower, spec.upper, z))
+        value += std::isfinite(spec.lower) ? std::log(spec.upper - spec.lower) - std::log1p(std::exp(-y)) - std::log1p(std::exp(y)) : -y;
     return value;
   }
   if (spec.kind == Kind::cov)
@@ -349,7 +434,7 @@ arma::mat ElementwiseTransformComponent::jacobian(const Parameters &input) const
   for (const Spec &spec : this->specs)
   {
     if (whole(spec.kind))
-      Rcpp::stop("The Jacobian matrix of the simplex, cov and corr transforms is not available here.");
+      Rcpp::stop("The Jacobian matrix of the simplex, cov, corr and ordered transforms is not available here.");
     const arma::mat* x = input.find_vector(spec.variable);
     if (x != NULL)
       for (arma::uword k = 0; k < x->n_elem; ++k)
@@ -365,7 +450,7 @@ arma::mat ElementwiseTransformComponent::inverse_jacobian(const Parameters &inpu
   for (const Spec &spec : this->specs)
   {
     if (whole(spec.kind))
-      Rcpp::stop("The Jacobian matrix of the simplex, cov and corr transforms is not available here.");
+      Rcpp::stop("The Jacobian matrix of the simplex, cov, corr and ordered transforms is not available here.");
     const arma::mat* z = input.find_vector(spec.variable);
     if (z != NULL)
       for (arma::uword k = 0; k < z->n_elem; ++k)
@@ -422,6 +507,11 @@ void ElementwiseTransformComponent::gradient_to_transformed(const std::string &v
     arma::colvec g = arma::vectorise(gradient);
     if (g.n_elem != this->model_size(variable, z0.n_elem))
       Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+    if (spec->kind == Kind::ordered)
+    {
+      gradient = ordered_gradient(*spec, z0, g);
+      return;
+    }
     arma::colvec output(z0.n_elem);
     for (arma::uword k = 0; k < z0.n_elem; ++k)
     {

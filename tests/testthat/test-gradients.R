@@ -166,3 +166,19 @@ test_that("bern and binom with an inv_logit probability are exact for any eta: t
     expect_equal(drop(ilike:::evaluate_hessian_log(model, list(b = b), "b")), hessian(b), tolerance = 1e-8)
   }
 })
+
+# (C2940) a success of probability 1 that happened (0/0 before)
+test_that("the gradients of bern and binom are finite where the probability is 0 or 1", {
+  f = withr::local_tempfile(fileext = ".ilike")
+  writeLines(c("data { y = [1, 0, 1]; n = [3, 0, 2]; t = [0, 1, 2] }", "model {", "  a ~ unif(0, 1)", "  for (i in 1:3) y[i] ~ bern(a^t[i])",
+               "  for (i in 1:3) n[i] ~ binom(3, 1 - (1 - a)^(3 - n[i]))", "}"), f)
+  r = ilike::compile(f)
+  # (binom: n = 3 has probability 1 - (1 - a)^0 = 0, density 0: left to the next line)
+  expect_identical(ilike::evaluate_log(r, parameters = list(a = 0.4)), -Inf)
+  writeLines(c("data { y = [1, 0, 1]; n = [3, 0, 2]; t = [0, 1, 2] }", "model {", "  a ~ unif(0, 1)", "  for (i in 1:3) y[i] ~ bern(a^t[i])",
+               "  for (i in 1:3) n[i] ~ binom(3, a^(3 - n[i]))", "}"), f)
+  r = ilike::compile(f)
+  g = ilike::check_gradient(r, list(a = 0.4))
+  expect_equal(g$gradient, -1/0.6 + 2/0.4 + (-3*3*0.4^2/(1 - 0.4^3)) + (2/0.4 - 1/0.6), tolerance = 1e-10)
+  expect_lt(abs(g$error), 1e-6)
+})

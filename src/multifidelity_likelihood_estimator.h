@@ -44,6 +44,7 @@ public:
   void setup(const Parameters &parameters);
   bool may_be_negative() const { return this->optimal || (this->eta1 < 1.0); }
   bool is_estimate() const { return true; }
+  bool gives_gradient() const { return false; } // (C2990)
   // (common_seeds = true) the high level's run starts from the low one's seed
   void set_common_seeds(bool common) { this->common_seeds = common; }
   void redirect_random_numbers(RandomNumberGenerator* rng_in, size_t* seed_in);

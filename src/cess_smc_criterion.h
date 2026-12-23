@@ -33,7 +33,6 @@ public:
   
   void find_desired_criterion(SMCOutput* current_state);
   
-  void subsample_find_desired_criterion(SMCOutput* current_state);
   
   double operator()(const Ensemble &particles) const;
   

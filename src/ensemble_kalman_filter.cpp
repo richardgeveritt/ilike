@@ -1157,7 +1157,7 @@ void EnsembleKalmanFilter::restore_following(EnsembleKalmanOutput* current_state
   std::vector<Parameters> members(M);
   for (size_t i = 0; i < M; ++i)
     for (size_t j = 0; j < this->packing_instructions.states_names.size(); ++j)
-      members[i][this->packing_instructions.states_names[j]] = arma::mat(points.col(i).subvec(ranges[j].first, ranges[j].second));
+      members[i][this->packing_instructions.states_names[j]] = this->packing_instructions.state(j, points.col(i));
   // the ensemble at the time of observation c (updated by it) or c + 1 (predicted)
   if (this->transition_model_kernel != NULL)
     this->transition_model_kernel->prepare_for_parameters(conditioned_on_parameters); // (C269)
@@ -1451,7 +1451,7 @@ double EnsembleKalmanFilter::latent_assimilate(EnsembleKalmanOutput* current_sta
     // (the estimate being unbiased at every y) for the latent likelihood
     // when the forecast is Gaussian
     if (this->unbiased_density)
-      log_values(k) += ensemble->log_unbiased_gaussian_density(0, draws[k], 1.0) - dmvnorm(draws[k], mean, S);
+      log_values(k) += ensemble->log_unbiased_gaussian_density(std::vector<size_t>(1, 0), draws[k], 1.0) - dmvnorm(draws[k], mean, S);
   }
   const double increment = log_sum_exp(log_values) - std::log(double(this->latent_draws));
   ensemble->log_normalising_constant_ratio = increment;

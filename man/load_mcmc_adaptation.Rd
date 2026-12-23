@@ -22,5 +22,7 @@ and the running estimate of the target's mean (the trace); and at the end
 of the chain, also the estimated covariance (its upper triangle) and, for
 principal-components moves, the eigenvalues and directions (the final
 state). Parameter names are prefixed with "moveK." when the MCMC consists
-of several moves.
+of several moves. A move has nothing to record until it is first used, so with
+moves drawn at random (weights) its values are NaN at the iterations stored
+before that, and for the whole of a chain that never uses it.
 }

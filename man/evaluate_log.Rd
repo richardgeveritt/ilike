@@ -10,9 +10,7 @@ evaluate_log(
   results_path = getwd(),
   parameters,
   index = matrix(0, 0, 0),
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -20,7 +18,10 @@ evaluate_log(
   keep_temporary_recipe_code = FALSE,
   seed = NULL,
   grain_size = 1e+05,
-  algorithm = NULL
+  algorithm = NULL,
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 }
 \arguments{
@@ -34,11 +35,7 @@ evaluate_log(
 
 \item{index}{(optional) The index of the factors to evaluate, where the indexing starts at 1 (default is to evaluate all factors).}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
-
-\item{algorithm_parameter_list}{(optional) A list containing named parameters for the algorithm.}
-
-\item{fixed_parameter_list}{(optional) A list containing parameters to condition on.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{external_packages}{(optional) A vector of names of other R packages the functions rely on.}
 
@@ -55,6 +52,12 @@ evaluate_log(
 \item{grain_size}{(optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to use (needed when the recipe has several). Of its settings, evaluation takes those it has, such as seed, and ignores those of the algorithm itself, such as particles.}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{fixed_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 Estimate of the marginal likelihood.

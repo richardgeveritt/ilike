@@ -84,7 +84,14 @@ public:
   // start: has_missing says so, draw_missing draws it (an unconditional run
   // at the parameters and a path from it) and writes it into parameters
   virtual bool has_missing(const Parameters &parameters) const { return false; }
-  virtual void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) {}
+  // (C2900) It returns the log density that the draw is to be divided by when the
+  // point is weighted (IS, SMC), asked for by weighted: 0 where the factor's
+  // value is already the one that goes with the draw (a filter's estimate and
+  // a path of the same run; an integrated likelihood and an exact draw).
+  virtual double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted) { return 0.0; }
+  // (C2900) whether that density matters: the factor's value is the density of
+  // the variable itself (ssm(…, path = x)), so a drawn one needs its weight
+  virtual bool missing_draw_has_density() const { return false; }
   // (dev/plan.md 3.21) its outputs may defer their draws to their first
   // evaluation (LikelihoodEstimatorOutput::simulation_pending)
   virtual bool defers_simulation() const { return false; }
@@ -122,6 +129,9 @@ public:
   // gradient in this variable is exact (false where it is missing, not
   // written, approximate, or the factor is an estimate)
   virtual bool gradient_available(const std::string &variable) const { return false; }
+  // (C2990) whether it can give a gradient at all (false: every variable's is
+  // refused, so that a gradient move is refused before the run)
+  virtual bool gives_gradient() const { return true; }
   // (dev/plan.md 3.22 U9 R2) its estimates may be negative (signed
   // pseudo-marginal): only MCMC uses it, writing each iteration's sign
   virtual bool may_be_negative() const { return false; }

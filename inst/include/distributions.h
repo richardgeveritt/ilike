@@ -940,7 +940,9 @@ inline double log_c(size_t k, size_t nu) {
                (double(k * (k - 1)) / 4.0) * log(M_PI);
   double denom = 0.0;
   for (size_t i = 0; i < k; ++i) {
-    denom = denom + lgamma(0.5 * double(nu - i + 1));
+    // (theirs is the product over i = 1, ..., k of Gamma((nu - i + 1)/2);
+    // here i starts at 0)
+    denom = denom + lgamma(0.5 * double(nu - i));
   }
   return (num - denom);
 }

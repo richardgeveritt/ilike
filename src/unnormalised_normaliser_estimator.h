@@ -32,6 +32,7 @@ class UnnormalisedNormaliserEstimator : public LikelihoodEstimator
 {
 public:
   bool is_estimate() const { return true; } // (dev/plan.md 3.21 (c3))
+  bool gives_gradient() const { return false; } // (C2990)
 
 
   UnnormalisedNormaliserEstimator();

@@ -96,8 +96,88 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
          lines
        },
        # (refresh did not exist before: nothing to write)
-       down = function(lines) lines)
+       down = function(lines) lines),
+  # 0.0.248.2 (owner, 2026-12-23, C2420): am() and rb_am() on hmc, nuts and hug
+  # keep the step given; before, they set it to 2.38/sqrt(d)
+  list(at = "0.0.248.2", note = "am() and rb_am() on hmc, nuts and hug keep the step given, not 2.38/sqrt(d)",
+       up = function(lines) ilike_random_walk_step(lines),
+       down = function(lines) {
+         if (!identical(ilike_random_walk_step(lines), lines))
+           stop("am() and rb_am() on hmc, nuts and hug, which keep the step given since 0.0.248.2, have no earlier form: before, they set the step ",
+                "to 2.38/sqrt(d) (give random_walk_step = true to convert the file).", call. = FALSE)
+         gsub("(,[[:space:]]*)?random_walk_step[[:space:]]*=[[:space:]]*(true|false)", "", lines)
+       }),
+  # 0.0.249.0 (owner, 2026-12-23, MK): MFDS() uses the model's own noise
+  # covariance where it can, and then the adjustment update; before, it always
+  # estimated the noise, with the stochastic update by default. (A file does
+  # not say which function runs a section: MFDS sections are those named
+  # ...mfds... or setting delta_t, which only MFDS has.)
+  list(at = "0.0.249.0", note = "MFDS without noise = uses the known noise covariance and shifter = adjustment() where it can, not noise = estimated and stochastic()",
+       up = function(lines) {
+         lines = ilike_add_mfds_setting(lines, "shifter", "stochastic()")
+         ilike_add_mfds_setting(lines, "noise", "estimated")
+       },
+       down = function(lines) {
+         if (!identical(ilike_add_mfds_setting(lines, "noise", "estimated"), lines) ||
+             any(grepl("(?<![A-Za-z0-9_.])noise[[:space:]]*=[[:space:]]*(auto|known)(?![A-Za-z0-9_.])", sub("//.*", "", lines), perl = TRUE)))
+           stop("MFDS with the known noise covariance (the default since 0.0.249.0) has no earlier form: before, the noise was estimated ",
+                "(give noise = estimated to convert the file).", call. = FALSE)
+         gsub("(?<![A-Za-z0-9_.])noise[[:space:]]*=[[:space:]]*estimated[[:space:]]*;?[[:space:]]?", "", lines, perl = TRUE)
+       }),
+  # 0.0.269.0 (owner, 2026-12-23, MA): with gaussian_abc, MFDS() adds the kernel's
+  # variance to the noise; before, it used the simulator alone
+  list(at = "0.0.269.0", note = "MFDS without noise = uses the kernel of gaussian_abc as part of the noise, not noise = estimated",
+       up = function(lines) if (ilike_has_gaussian_abc(lines)) ilike_add_mfds_setting(lines, "noise", "estimated") else lines,
+       down = function(lines) {
+         if (ilike_has_gaussian_abc(lines) &&
+             (!identical(ilike_add_mfds_setting(lines, "noise", "estimated"), lines) ||
+              any(grepl("(?<![A-Za-z0-9_.])noise[[:space:]]*=[[:space:]]*(auto|known)(?![A-Za-z0-9_.])", sub("//.*", "", lines), perl = TRUE))))
+           stop("MFDS with the kernel of gaussian_abc as part of the noise (the default since 0.0.269.0) has no earlier form: before, the tolerance was ",
+                "ignored (give noise = estimated to convert the file).", call. = FALSE)
+         lines
+       })
 )
+
+ilike_has_gaussian_abc = function(lines) any(grepl("(?<![A-Za-z0-9_.])gaussian_abc[[:space:]]*\\(", sub("//.*", "", lines), perl = TRUE))
+
+# (MK) Each algorithm section for MFDS (its name has mfds in it, or it sets
+# delta_t) that does not set `name` gets "name = value;" at its start.
+ilike_add_mfds_setting = function(lines, name, value)
+{
+  text = paste(lines, collapse = "\n")
+  chars = strsplit(text, "")[[1]]
+  code = ilike_code_characters(chars)
+  masked = chars
+  masked[!code & chars != "\n"] = " "
+  plain = paste(masked, collapse = "")
+  sections = gregexpr("(?<![A-Za-z0-9_.])algorithm[[:space:]]+[A-Za-z_][A-Za-z0-9_.]*[[:space:]]*\\{", plain, perl = TRUE)[[1]]
+  if (sections[1] == -1)
+    return(lines)
+  for (k in rev(seq_along(sections)))
+  {
+    open = sections[k] + attr(sections, "match.length")[k] - 1
+    header = substr(plain, sections[k], open)
+    depth = cumsum((masked[open:length(masked)] == "{") - (masked[open:length(masked)] == "}"))
+    close = open + which(depth == 0)[1] - 1
+    if (is.na(close))
+      next
+    body = substr(plain, open, close)
+    sets = function(setting) grepl(paste0("(?<![A-Za-z0-9_.])", setting, "[[:space:]]*=(?!=)"), body, perl = TRUE)
+    if ((!grepl("mfds", header, ignore.case = TRUE) && !sets("delta_t")) || sets(name))
+      next
+    text = paste0(substr(text, 1, open), " ", name, " = ", value, ";", substr(text, open + 1, nchar(text)))
+  }
+  out = strsplit(text, "\n", fixed = TRUE)[[1]]
+  c(out, rep("", length(lines) - length(out))) # (strsplit drops empty last lines)
+}
+
+# (C2420) am() and rb_am() in moves made with hmc, nuts or hug
+ilike_random_walk_step = function(lines)
+{
+  for (f in c("am", "rb_am"))
+    lines = ilike_add_missing_argument(lines, f, "random_walk_step", "true", move = "(?<![A-Za-z0-9_.])(hmc|nuts|hug)[[:space:]]*\\(")
+  lines
+}
 
 # (C527) Each call of the built-in `builtin` (or ilike::builtin) in the lines
 # that has no argument `argument` gets ", argument = value" before its
@@ -107,7 +187,9 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
 # regular expression (e.g. "gradient = " before spsa(...)).
 # (only_if: a pattern the call's arguments must match, e.g. moves with a
 # screen; NULL: every call)
-ilike_add_missing_argument = function(lines, builtin, argument, value, after = NULL, only_if = NULL)
+# (move: a pattern that the code between "move" and the call must match, e.g.
+# the adaptors of moves made with hmc)
+ilike_add_missing_argument = function(lines, builtin, argument, value, after = NULL, only_if = NULL, move = NULL)
 {
   text = paste(lines, collapse = "\n")
   chars = strsplit(text, "")[[1]]
@@ -124,6 +206,14 @@ ilike_add_missing_argument = function(lines, builtin, argument, value, after = N
       next
     if (!is.null(after) && !grepl(after, substr(text, max(1, starts[k] - 80), starts[k] - 1)))
       next
+    # (move: what the statement "move ..." has before the call)
+    if (!is.null(move))
+    {
+      before = seq_len(starts[k] - 1)
+      statement = strsplit(paste(chars[before][code[before]], collapse = ""), "(?<![A-Za-z0-9_.])move(?![A-Za-z0-9_.])", perl = TRUE)[[1]]
+      if ((length(statement) < 2) || !grepl(move, statement[length(statement)], perl = TRUE))
+        next
+    }
     depth = 0
     close = NA
     for (j in open:n)

@@ -100,28 +100,31 @@
 #' @param grid (optional) With bridge = "path" and sampler = "mcmc": the powers (default (0, 1/20, ..., 1)^5), or along a parameter its values (default the sequence's); or "tuned": as many points, placed from a pilot run (below).
 #' @param pilot (optional) With grid = "tuned": the share of the section's iterations for the pilot run (default 0.2).
 #' @param discard (optional) With bridge = "path" and sampler = "mcmc": the share of each run left out (default 0.1).
-#' @param initial_values (optional) With bridge = "path" and sampler = "mcmc": one starting value for every run (default: independent draws from the prior).
+#' @param initial_values (optional) With bridge = "path" and sampler = "mcmc": one starting value for every run (default: independent draws from the prior). With bridge = "normal" and no samples: the starting values of its MCMC run, as in \code{\link{MCMC}}.
 #' @param ... With bridge = "path": other arguments of MCMC or SMC_with_MCMC.
-#' @param model_parameter_list (optional) A list containing parameters for the model.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A data frame with one row: Estimate (of log Z), StandardError, Iterations, Draws (the posterior draws in the estimator, as many as the proposal's), with the attributes proposal (its mean and covariance) and transforms. With bridge = "path", Draws counts every point's, the attribute bridges gives each bridge's powers or values (From, To), LogRatio and Iterations, and the attribute curve each point's Value, LogRatio (log z there over log z at the first point) and StandardError.
 #' @export
 bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 0.1, seed = 1, tolerance = 1e-10,
-                            max_iterations = 1000, transform = TRUE, model_parameter_list = list(), bridge = "normal",
-                            sampler = "mcmc", grid = NULL, discard = 0.1, initial_values = NULL, pilot = 0.2, ...)
+                            max_iterations = 1000, transform = TRUE, constants = list(), bridge = "normal",
+                            sampler = "mcmc", grid = NULL, discard = 0.1, initial_values = NULL, pilot = 0.2, ..., model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   if (is.character(recipe))
     recipe = compile(recipe)
   if (!is.list(recipe))
     stop("bridge_sampling: recipe is a compiled ilike recipe or the name of an ilike file.", call. = FALSE)
+  warn_flat_evidence(recipe, "bridge_sampling")
   if (!(is.character(bridge) && (base::length(bridge) == 1) && (bridge %in% c("normal", "path"))))
     stop("bridge_sampling: bridge is \"normal\" or \"path\".", call. = FALSE)
   if (bridge == "path")
   {
     if (identical(grid, "tuned"))
       return(bridge_sampling_tuned(recipe, algorithm, sampler, discard, initial_values, seed, tolerance, max_iterations,
-                                   model_parameter_list, list(...), pilot))
+                                   constants, list(...), pilot))
     return(bridge_sampling_path(recipe, algorithm, sampler, grid, discard, initial_values, seed, tolerance, max_iterations,
-                                model_parameter_list, list(...)))
+                                constants, list(...)))
   }
   if ((base::length(burn_in) != 1) || !is.numeric(burn_in) || !(burn_in >= 0) || !(burn_in < 1))
     stop("bridge_sampling: burn_in is a share of the run in [0, 1).", call. = FALSE)
@@ -134,8 +137,10 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
   {
     folder = tempfile("ilike_bridge_")
     on.exit(unlink(folder, recursive = TRUE), add = TRUE)
-    suppressMessages(MCMC(recipe, algorithm = algorithm, results_name = basename(folder), results_path = dirname(folder),
-                          model_parameter_list = model_parameter_list, seed = seed))
+    run = list(recipe, algorithm = algorithm, results_name = basename(folder), results_path = dirname(folder), constants = constants, seed = seed)
+    if (!is.null(initial_values))
+      run$initial_values = initial_values
+    suppressMessages(do.call(MCMC, run))
     samples = load_mcmc_output(folder)
     keep = samples$Iteration > floor(burn_in*max(samples$Iteration))
     samples = samples[keep, , drop = FALSE]
@@ -176,8 +181,8 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
     if (is.null(support))
       next
     kind = as.character(support$kind)
-    if (kind %in% c("simplex", "cov", "corr"))
-      stop("bridge_sampling: ", v, " is a ", kind, " parameter; the normal proposal needs real scalars or vectors.", call. = FALSE)
+    if (kind %in% c("simplex", "cov", "corr", "ordered"))
+      stop("bridge_sampling: ", v, " is ", if (kind == "ordered") "an " else "a ", kind, " parameter; the normal proposal needs real scalars or vectors.", call. = FALSE)
     columns_v = names_of == v
     kinds[columns_v] = switch(kind, log = "lower", lower = "lower", upper = "upper", logit = "logit", "none")
     lower[columns_v] = as.numeric(support$lower)
@@ -238,7 +243,7 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
   }
   # (the recipe prepared once: evaluate_log prepares it at each call, which
   # was most of the time of an evaluation)
-  evaluate_prepared = bridge_log_density(recipe, algorithm, model_parameter_list, seed)
+  evaluate_prepared = bridge_log_density(recipe, algorithm, constants, seed)
   # the posterior's unnormalised log density on the real line: at x = T(z),
   # plus log |dx/dz|
   log_q1 = function(z)
@@ -306,19 +311,19 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
 #   a draw is the difference of the factors that depend on s (all, without
 #   factors) evaluated at the two values of s.
 bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, initial_values, seed, tolerance, max_iterations,
-                                 model_parameter_list, extra)
+                                 constants, extra)
 {
   if (!(is.character(sampler) && (base::length(sampler) == 1) && (sampler %in% c("mcmc", "smc", "tempering"))))
     stop("bridge_sampling: sampler is \"mcmc\", \"smc\" or \"tempering\".", call. = FALSE)
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
-  sequences = get_smc_sequences(prepared$recipe, prepared$model_parameter_list)
+  prepared = prepare_recipe(recipe, algorithm, constants)
+  sequences = get_smc_sequences(prepared$recipe, prepared$constants)
   # (path-sampling.md PS-13) the draws of one simulated tempering chain
   # (path_sampling(method = "tempering")), grouped by the point visited
   if (sampler == "tempering")
   {
     joint = path_sampling_tempering(recipe, prepared, sequences, grid, if (is.null(extra$pilot)) 0.2 else extra$pilot, discard,
                                     initial_values, seed, algorithm,
-                                    c(extra[setdiff(names(extra), c("pilot", "rounds"))], list(model_parameter_list = model_parameter_list)),
+                                    c(extra[setdiff(names(extra), c("pilot", "rounds"))], list(constants = constants)),
                                     if (is.null(extra$rounds)) 1 else extra$rounds)
     result = attr(joint, "bridges_result")
     if (is.null(result))
@@ -345,13 +350,13 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
       if (is.null(grid))
         grid = (0:20/20)^5
       U = path_mcmc_runs(recipe, prepared, sequences, variable, grid, discard, initial_values, seed, algorithm,
-                         c(extra, list(model_parameter_list = model_parameter_list)), "bridge_sampling")
+                         c(extra, list(constants = constants)), "bridge_sampling")
       values = grid
       log_weights = NULL
     }
     else
     {
-      run = path_smc_run(recipe, algorithm, variable, seed, model_parameter_list, extra, factor_output = TRUE)
+      run = path_smc_run(recipe, algorithm, variable, seed, constants, extra, factor_output = TRUE)
       on.exit(unlink(run$folder, recursive = TRUE), add = TRUE)
       values = run$values
       U = lapply(run$targets, function(k)
@@ -373,7 +378,7 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
     # the factors that depend on s (1-based, as evaluate_log takes them)
     factors = sequences$sequences[[1]]$arguments$factors
     index = if (is.null(factors)) matrix(0, 0, 0) else matrix(as.numeric(factors))
-    evaluate_prepared = bridge_log_density(recipe, algorithm, model_parameter_list, seed, index)
+    evaluate_prepared = bridge_log_density(recipe, algorithm, constants, seed, index)
     log_q = function(point, value)
     {
       point[[variable]] = value
@@ -384,20 +389,20 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
     gradient_at = function(point, value)
     {
       point[[variable]] = value
-      sum(do_evaluate_gradient_log(prepared$recipe, prepared$model_parameter_list, point, variable, gradient_index, seed))
+      sum(do_evaluate_gradient_log(prepared$recipe, prepared$constants, point, variable, gradient_index, seed))
     }
     if (sampler == "mcmc")
     {
       if (is.null(grid))
         grid = as.numeric(sequences$sequences[[1]]$arguments[[2]])
       points = path_parameter_mcmc_runs(recipe, prepared, variable, grid, discard, initial_values, seed, algorithm,
-                                        c(extra, list(model_parameter_list = model_parameter_list)))
+                                        c(extra, list(constants = constants)))
       values = grid
       log_weights = NULL
     }
     else
     {
-      run = path_smc_run(recipe, algorithm, variable, seed, model_parameter_list, extra, factor_output = FALSE)
+      run = path_smc_run(recipe, algorithm, variable, seed, constants, extra, factor_output = FALSE)
       on.exit(unlink(run$folder, recursive = TRUE), add = TRUE)
       values = run$values
       points = run$points
@@ -480,7 +485,7 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
 # alike), and the estimate is from a full run on them. MCMC runs only (an SMC
 # run places its targets itself, with target = cess(...)).
 bridge_sampling_tuned <- function(recipe, algorithm, sampler, discard, initial_values, seed, tolerance, max_iterations,
-                                  model_parameter_list, extra, pilot)
+                                  constants, extra, pilot)
 {
   if (sampler != "mcmc")
     stop("bridge_sampling: grid = \"tuned\" is for sampler = \"mcmc\" (an SMC run places its targets itself, with target = cess(...)).",
@@ -494,7 +499,7 @@ bridge_sampling_tuned <- function(recipe, algorithm, sampler, discard, initial_v
       stop("bridge_sampling: name the algorithm section (algorithm = ...).", call. = FALSE)
   short = shorten_iterations(recipe, algorithm, pilot, "bridge_sampling: grid = \"tuned\"")
   first = bridge_sampling_path(short, algorithm, sampler, NULL, discard, initial_values, seed + 1000, tolerance, max_iterations,
-                               model_parameter_list, extra)
+                               constants, extra)
   bridges = attr(first, "bridges")
   values = c(bridges$From, bridges$To[nrow(bridges)])
   length_of = pmax(bridges$Spread, 1e-12*max(bridges$Spread, 1e-300))
@@ -503,7 +508,7 @@ bridge_sampling_tuned <- function(recipe, algorithm, sampler, discard, initial_v
   grid[1] = values[1]
   grid[base::length(grid)] = values[base::length(values)]
   result = bridge_sampling_path(recipe, algorithm, sampler, grid, discard, initial_values, seed, tolerance, max_iterations,
-                                model_parameter_list, extra)
+                                constants, extra)
   attr(result, "pilot") = data.frame(Value = values, Length = c(0, cumsum(length_of)))
   attr(result, "grid") = grid
   result
@@ -512,12 +517,12 @@ bridge_sampling_tuned <- function(recipe, algorithm, sampler, discard, initial_v
 # (PS-5, PS-6) one SMC run of the section along its sequence, in a folder the
 # caller removes: each target's value of the sequence variable, its
 # particles' log weights and (for a parameter path) its particles' points
-path_smc_run <- function(recipe, algorithm, variable, seed, model_parameter_list, extra, factor_output)
+path_smc_run <- function(recipe, algorithm, variable, seed, constants, extra, factor_output)
 {
   folder = tempfile("ilike_bridge_")
   suppressMessages(do.call(SMC_with_MCMC, c(list(recipe, algorithm = algorithm, results_name = basename(folder),
                                                  results_path = dirname(folder), write_factor_output = factor_output,
-                                                 seed = seed, model_parameter_list = model_parameter_list), extra)))
+                                                 seed = seed, constants = constants), extra)))
   output = load_smc_output(folder, ggsmc = FALSE, as.mcmc = FALSE)
   output = output[output$ParameterName != variable, , drop = FALSE]
   first = output[output$ParameterName == output$ParameterName[1] & output$Dimension == output$Dimension[1], , drop = FALSE]
@@ -552,8 +557,8 @@ path_parameter_mcmc_runs <- function(recipe, prepared, variable, grid, discard, 
   if (is.null(initial_values))
     # (the factors read the parameter: held at the first value for the
     # prior's draws, which do not depend on it)
-    starts = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), J, seed + 7, prepared$model_parameter_list,
-                              fixed_parameter_list = stats::setNames(list(grid[1]), variable))
+    starts = rate_prior_draws(path_sampling_prior_recipe(prepared$recipe), J, seed + 7, prepared$constants,
+                              held_values = stats::setNames(list(grid[1]), variable))
   else
   {
     if (base::length(initial_values) != 1)
@@ -593,11 +598,11 @@ path_points <- function(samples)
 # the log density of the recipe's model (the factors of index, numbered from
 # 1; all by default) at a point, as evaluate_log gives it, with the recipe
 # prepared once
-bridge_log_density <- function(recipe, algorithm, model_parameter_list, seed, index = matrix(0, 0, 0))
+bridge_log_density <- function(recipe, algorithm, constants, seed, index = matrix(0, 0, 0))
 {
-  prepared = prepare_recipe(recipe, algorithm, model_parameter_list)
+  prepared = prepare_recipe(recipe, algorithm, constants)
   function(point)
-    as.numeric(suppressMessages(do_evaluate_log(prepared$recipe, prepared$model_parameter_list, list(), point, index, "", seed)))
+    as.numeric(suppressMessages(do_evaluate_log(prepared$recipe, prepared$constants, list(), point, index, "", seed)))
 }
 
 # (path-sampling.md PS-11) the factors that read s must be exact along a
@@ -606,8 +611,8 @@ bridge_log_density <- function(recipe, algorithm, model_parameter_list, seed, in
 path_check_exact <- function(prepared, point, variable, value, index, seed, who)
 {
   point[[variable]] = value
-  one = as.numeric(suppressMessages(do_evaluate_log(prepared$recipe, prepared$model_parameter_list, list(), point, index, "", seed)))
-  two = as.numeric(suppressMessages(do_evaluate_log(prepared$recipe, prepared$model_parameter_list, list(), point, index, "", seed + 7919)))
+  one = as.numeric(suppressMessages(do_evaluate_log(prepared$recipe, prepared$constants, list(), point, index, "", seed)))
+  two = as.numeric(suppressMessages(do_evaluate_log(prepared$recipe, prepared$constants, list(), point, index, "", seed + 7919)))
   if (is.finite(one) && is.finite(two) && !isTRUE(all.equal(one, two)))
     stop(who, ": along a parameter path the factors that read ", variable, " must be exact; one is an estimate (its value ",
          "changes with the random numbers), and the log of an estimate is biased.", call. = FALSE)
@@ -714,7 +719,7 @@ path_cdf <- function(curve)
 # factor not listed is evaluated at the first and last values of s, and a
 # warning names any whose value changes. Quietly skipped when the prior cannot
 # be drawn from or the factors cannot be evaluated one by one.
-check_sequence_factors <- function(recipe, sequences, model_parameter_list, seed, who)
+check_sequence_factors <- function(recipe, sequences, constants, seed, who)
 {
   if (is.null(sequences) || (base::length(sequences$sequences) != 1) ||
       !identical(as.character(sequences$sequences[[1]]$builtin), "parameter"))
@@ -738,8 +743,8 @@ check_sequence_factors <- function(recipe, sequences, model_parameter_list, seed
     saved = get(".Random.seed", envir = globalenv(), inherits = FALSE)
   on.exit(if (has_seed) assign(".Random.seed", saved, envir = globalenv()) else
             if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()), add = TRUE)
-  point = tryCatch(rate_prior_draws(path_sampling_prior_recipe(recipe), 1, seed, model_parameter_list,
-                                    fixed_parameter_list = stats::setNames(list(values[1]), variable))[[1]],
+  point = tryCatch(rate_prior_draws(path_sampling_prior_recipe(recipe), 1, seed, constants,
+                                    held_values = stats::setNames(list(values[1]), variable))[[1]],
                    error = function(e) NULL)
   if (is.null(point))
     return(invisible(NULL))
@@ -748,7 +753,7 @@ check_sequence_factors <- function(recipe, sequences, model_parameter_list, seed
   {
     at = function(v) {
       point[[variable]] = v
-      tryCatch(as.numeric(suppressMessages(do_evaluate_log(recipe, model_parameter_list, list(), point, matrix(k), "", seed))),
+      tryCatch(as.numeric(suppressMessages(do_evaluate_log(recipe, constants, list(), point, matrix(k), "", seed))),
                error = function(e) NA_real_)
     }
     one = at(values[1])

@@ -37,6 +37,7 @@ typedef arma::mat (*PDMPCentredBoundsPtr)(const Parameters &parameters, const ar
 class PDMPProposalKernel : public HMCProposalKernel, public SubsamplingKernel
 {
 public:
+  std::string kernel_name() const { return (this->process == Process::zig_zag) ? "zig_zag" : ((this->process == Process::bps) ? "bps" : "boomerang"); } // (C2990) in messages
   // (C541, pdmp.md W1-11 (b)) boomerang: BPS's events and reflections with
   // the elliptical flow about a reference N(x*, C)
   enum class Process { zig_zag, bps, boomerang, local_bps }; // (local_bps: C541, W1-11 (c))

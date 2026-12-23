@@ -449,12 +449,9 @@ bool EnsembleKalman::uses_compact_members() const
 // outer parameters, the schedule) are set already
 void EnsembleKalman::compact_member_state(const Ensemble* ensemble, size_t i, Particle &member) const
 {
+  const arma::colvec packed = ensemble->packed_members.row(i).t();
   for (size_t j = 0; j < this->packing_instructions.states_names.size(); ++j)
-  {
-    const std::pair<size_t, size_t> &span = this->packing_instructions.states_start_and_end[j];
-    member.parameters[this->packing_instructions.states_names[j]] =
-      arma::colvec(ensemble->packed_members.row(i).subvec(span.first, span.second).t());
-  }
+    member.parameters[this->packing_instructions.states_names[j]] = this->packing_instructions.state(j, packed);
 }
 
 // a member's rows from its variables: its state (packed as pack does), and

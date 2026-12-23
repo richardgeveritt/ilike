@@ -30,10 +30,6 @@ public:
                     const std::vector<const ProposalKernel*>* proposals_to_transform_for,
                     const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for) const;
   
-  Particle subsample_simulate(RandomNumberGenerator &rng,
-                              const Factors* factors,
-                              const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                              const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for) const;
   
   Particle simulate(RandomNumberGenerator &rng,
                     const Factors* factors,
@@ -41,11 +37,6 @@ public:
                     const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
                     const Parameters &sequencer_parameters) const;
   
-  Particle subsample_simulate(RandomNumberGenerator &rng,
-                              const Factors* factors,
-                              const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                              const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
-                              const Parameters &sequencer_parameters) const;
   
   Particle simulate(RandomNumberGenerator &rng,
                     const Factors* factors,
@@ -54,12 +45,6 @@ public:
                     const Parameters &conditioned_on_parameters,
                     const Parameters &sequencer_parameters) const;
   
-  Particle subsample_simulate(RandomNumberGenerator &rng,
-                              const Factors* factors,
-                              const std::vector<const ProposalKernel*>* proposals_to_transform_for,
-                              const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
-                              const Parameters &conditioned_on_parameters,
-                              const Parameters &sequencer_parameters) const;
 
   void simulate_into(RandomNumberGenerator &rng,
                      Particle &target,
@@ -110,7 +95,6 @@ public:
 
   double evaluate(const Particle &input) const;
 
-  double subsample_evaluate(const Particle &input) const;
 
   // (C2) its proposal pointed at `to` where it pointed at `from` (a copied SMC's own parameters)
   void repoint_proposal_parameters(const Parameters* from, Parameters* to);

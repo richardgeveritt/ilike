@@ -202,6 +202,9 @@ public:
   virtual bool recycle_with_new_outputs(const FactorVariables* source,
                                         const Parameters &new_parameters,
                                         const Index* new_outputs_index) { return false; }
+  // (C2840) LikelihoodEstimatorOutput::give_objects_for_reuse on each output,
+  // before this object is destroyed (default: nothing)
+  virtual void give_objects_for_reuse() {}
 
   // (C316) For a particle whose parameters were changed after its outputs
   // were made from source's (a state step of a ratio-estimating move changes

@@ -53,7 +53,7 @@ test_that("mvnorm_rw, Langevin and Barker MH proposals work on a 2-D parameter",
     o = run_mcmc_fixture("test_gaussian_posterior_vector.ilike",
                          paste("test_mh_proposal_", k, "_2d.ilike", sep=""),
                          paste("mcmc_", k, "_2d", sep=""), list(theta = c(1,1)),
-                         model_parameter_list = pl)
+                         constants = pl)
     for (d in 1:2)
     {
       v = o$Value[o$Dimension == d]
@@ -76,7 +76,7 @@ test_that("mvnorm_rw accepts (theta, Sigma) and (theta, Sigma, s^2) as M and MH 
   {
     o = run_mcmc_fixture("test_gaussian_posterior_vector.ilike", cases[k],
                          paste("mcmc_mvnorm_rw_form", k, sep=""), list(theta = c(1,1)),
-                         model_parameter_list = pl)
+                         constants = pl)
     for (d in 1:2)
     {
       v = o$Value[o$Dimension == d]

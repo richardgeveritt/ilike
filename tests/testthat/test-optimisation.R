@@ -251,7 +251,7 @@ test_that("adapt = adam(cpp::h): Adam's direction for a user's adaptation functi
     writeLines(sub("ADAPTOR", adaptor, lines, fixed = TRUE), f)
     unlink(name, recursive = TRUE)
     ilike::MCMC(ilike::compile(f), results_name = name, seed = 1, initial_values = list(list(theta = c(0, 0))),
-                algorithm_parameter_list = list(sd = c(1, 1)))
+                constants = list(sd = c(1, 1)))
     a = ilike::load_mcmc_adaptation(name)$final
     c(a$Value[grepl("sd\\[1\\]", a$Parameter)], a$Value[grepl("sd\\[2\\]", a$Parameter)])
   }
@@ -357,7 +357,7 @@ test_that("gain = venter() on element moves and on acceptance_rate runs and adap
                "  return Parameters(\"theta\", rnorm(rng, parameters[\"theta\"][0], proposal_parameters[\"sd\"][0]));",
                "}", "}"), f)
   ilike::MCMC(ilike::compile(f), results_name = "vt_rate", seed = 1, initial_values = list(list(theta = 0)),
-              algorithm_parameter_list = list(sd = 0.1))
+              constants = list(sd = 0.1))
   a = ilike::load_mcmc_adaptation("vt_rate")$final
   # the sd moves from 0.1 towards the root 2.42 (log scale 1.7655 = 2 log 2.42)
   expect_gt(a$Value[grepl("sd", a$Parameter)], 1)

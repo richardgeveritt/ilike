@@ -96,7 +96,7 @@ void CompleteDataSSMFactor::make_copy(const CompleteDataSSMFactor &another)
   this->finite_states = another.finite_states;
 }
 
-void CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const
+double CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted) const
 {
   const std::string who = "ssm(inner, path = " + this->label() + ")";
   for (const std::string &v : this->path_variables)
@@ -120,6 +120,13 @@ void CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameters 
                std::to_string(start->number_of_times()) + ".");
   run->write_to_file_flag = false;
   this->write_path(*run, run->select_path(rng, false, conditioned), parameters, who);
+  if (!weighted)
+    return 0.0;
+  // (C2900) A path chosen from the run by its final weights, with the run's
+  // estimate Zhat of p(y | theta) as its weight, is properly weighted for
+  // p(x, y | theta) (E[Zhat phi(x)] = int phi(x) p(x, y | theta) dx): as if x
+  // had been drawn from the density p(x, y | theta)/Zhat
+  return this->likelihood_evaluate(parameters) - run->log_likelihood;
 }
 
 std::vector<Parameters> CompleteDataSSMFactor::states_of(const Parameters &input) const

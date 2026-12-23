@@ -79,6 +79,14 @@ public:
   virtual EnsembleFactorVariables* subsample_simulate_ensemble_factor_variables(const Parameters &simulated_parameters) const=0;
 
   virtual bool need_Cxx() const=0;
+
+  // (C2490) for the evidence of ensemble Kalman inversion: the log of each
+  // member's estimate of a step's ratio, and the moments of the members'
+  // log-likelihoods, both with the measurements' observation noise removed
+  virtual arma::colvec log_increment_terms(const Ensemble* ensemble, double inverse_incremental_temperature) const
+  { Rcpp::stop("EnsembleFactors::log_increment_terms - not available."); }
+  virtual void log_likelihood_moments(const Ensemble* ensemble, double &mean, double &variance) const
+  { Rcpp::stop("EnsembleFactors::log_likelihood_moments - not available."); }
   
   virtual void find_Cygivenx(const arma::mat &inv_Cxx,
                              const std::vector<arma::mat> &Cxys,
@@ -102,14 +110,6 @@ public:
                                                       double inverse_incremental_temperature) const=0;
   virtual double get_unbiased_inversion_incremental_likelihood(Ensemble* ensemble,
                                                                double inverse_incremental_temperature) const=0;
-  virtual void get_path1_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                          std::vector<double> &log_measurement_likelihood_means,
-                                                          double temperature,
-                                                          double multiplier) const=0;
-  virtual void get_path2_inversion_incremental_likelihood(Ensemble* ensemble,
-                                                          std::vector<double> &log_measurement_likelihood_means,
-                                                          std::vector<double> &log_measurement_likelihood_variances) const=0;
-  
   virtual void calculate_kalman_gains(Ensemble* ensemble,
                                       double inverse_incremental_temperature) const=0;
 

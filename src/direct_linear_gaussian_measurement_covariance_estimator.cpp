@@ -207,16 +207,16 @@ arma::mat DirectLinearGaussianMeasurementCovarianceEstimator::get_adjustment(con
   
   arma::mat for_eig = adjustment_inner_matrix(Vtranspose, Yhat, inverse_incremental_temperature*this->get_measurement_covariance());
   
-  for_eig = (for_eig+for_eig.t())/2.0;
+  return adjustment_matrix(P, Dhathalf, for_eig);
   
-  arma::mat U;
-  arma::vec diagD;
-  arma::eig_sym(diagD,U,for_eig);
-  arma::mat Dsqrt(diagD.n_elem,diagD.n_elem);
-  Dsqrt.diag() = arma::sqrt(diagD);
-  
-  return P*Dhathalf*U*Dsqrt*arma::pinv(Dhathalf)*P.t();
-  
+}
+
+arma::mat DirectLinearGaussianMeasurementCovarianceEstimator::get_measurement_matrix() const
+{
+  arma::mat stacked_H = this->As[0];
+  for (size_t i=1; i<this->As.size(); ++i)
+    stacked_H = arma::join_cols(stacked_H, this->As[i]);
+  return stacked_H;
 }
 
 arma::mat DirectLinearGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment(const arma::mat &Cxy,
@@ -230,14 +230,7 @@ arma::mat DirectLinearGaussianMeasurementCovarianceEstimator::get_sqrt_adjustmen
   arma::mat sqrtV = arma::sqrtmat_sympd(inverse_incremental_temperature*this->get_measurement_covariance());
   arma::mat sqrtS = arma::sqrtmat_sympd(Cyy + inverse_incremental_temperature*this->get_measurement_covariance());
   
-  arma::mat stacked_H = this->As[0];
-  if (this->As.size()>1)
-  {
-    for (size_t i=1; i<this->As.size(); ++i)
-    {
-      stacked_H = arma::join_cols(stacked_H, As[i]);
-    }
-  }
+  arma::mat stacked_H = this->get_measurement_matrix();
   
   arma::mat K = Cxy * arma::inv_sympd(sqrtS) * arma::inv_sympd(sqrtS + sqrtV);
   

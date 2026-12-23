@@ -194,7 +194,7 @@ my_julia_source = function(filename,
 }
 
 ilike_parse <- function(input,
-                        model_parameter_list = list())
+                        constants = list())
 {
   # The variables used in the expression (function names and named-argument
   # names, e.g. "log" in log=TRUE, are not variables).
@@ -213,14 +213,14 @@ ilike_parse <- function(input,
       if ( (nchar(h)>1) && (substr(h,1,1)=="p") && (!grepl("\\D",substr(h,2,nchar(h)))) )
       {
         parameter_number = as.numeric(substr(h,2,nchar(h)))
-        if (parameter_number<=length(model_parameter_list))
+        if (parameter_number<=length(constants))
         {
           parameter_arguments = c(parameter_arguments,h)
-          do.call("<-",list(h, model_parameter_list[[parameter_number]]))
+          do.call("<-",list(h, constants[[parameter_number]]))
         }
         else
         {
-          stop(paste("In call ",input,", parameter ",as.numeric(substr(h,2,nchar(h)))," not found in model_parameter_list (model_parameter_list has length ",length(model_parameter_list),").",sep=""))
+          stop(paste("In call ",input,", parameter ",as.numeric(substr(h,2,nchar(h)))," not found in constants (constants has length ",length(constants),").",sep=""))
         }
       }
     }
@@ -3503,7 +3503,7 @@ function_name_for_cpp <- function(block_code)
   return(split_at_space[length(split_at_space)])
 }
 
-extract_block <- function(blocks,block_type,block_name,factor_number,line_counter,block_code,block_function,is_custom,model_parameter_list,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories=character(0))
+extract_block <- function(blocks,block_type,block_name,factor_number,line_counter,block_code,block_function,is_custom,constants,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories=character(0))
 {
   # record-only mode, for convert_ilike_file(): note the block as the parser
   # has grouped and numbered it
@@ -3753,7 +3753,7 @@ extract_block <- function(blocks,block_type,block_name,factor_number,line_counte
           sub_filename = resolve_included_file(sub_filename, source_directories, block_name, line_counter)
           my_list = list(list(type=ilike_type,
                               model_file=model_file,
-                              model=if (!is.null(.ilike_env$recorded_blocks)) NULL else ilike::compile(filename=sub_filename,model_parameter_list=model_parameter_list,external_packages=external_packages,julia_bin_dir=julia_bin_dir,julia_required_libraries=julia_required_libraries,verify_cpp_function_types=verify_cpp_function_types,keep_temporary_recipe_code=keep_temporary_recipe_code,nesting_level=sub_nesting_level,print_block_ends=print_block_ends),
+                              model=if (!is.null(.ilike_env$recorded_blocks)) NULL else ilike::compile(filename=sub_filename,constants=constants,external_packages=external_packages,julia_bin_dir=julia_bin_dir,julia_required_libraries=julia_required_libraries,verify_cpp_function_types=verify_cpp_function_types,keep_temporary_recipe_code=keep_temporary_recipe_code,nesting_level=sub_nesting_level,print_block_ends=print_block_ends),
                               parameters=parameters))
           names(my_list) = c(block_name)
 
@@ -3799,7 +3799,7 @@ extract_block <- function(blocks,block_type,block_name,factor_number,line_counte
 
         function_to_use = convert_dollar(function_to_use)
         function_info = ilike_parse(function_to_use,
-                                    model_parameter_list)
+                                    constants)
 
         R_function_arguments = function_info[[2]]
 
@@ -6714,7 +6714,7 @@ as_ilike_load_error = function(e)
 #' Parse .ilike file to give a compiled ilike "recipe".
 #'
 #' @param filenames The name (and path) of the .ilike files containing the recipe, stored in a vector if there is more than one. A file may name the version of ilike it was written for with the line \code{// ilike-version: a.b.c.d}; it is then converted to this version first (\code{\link{convert_ilike_version}}). A file without one is read as written for this version.
-#' @param model_parameter_list (optional) A list containing parameters for the recipe.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param R_functions (optional) If TRUE, returns R functions. If FALSE, returns C++ functions.
 #' @param external_packages (optional) A vector of names of other R packages the functions rely on.
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
@@ -6723,10 +6723,11 @@ as_ilike_load_error = function(e)
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is left in the working directory.
 #' @param nesting_level (optional) The level of nesting of the current call to compile. A user should always use the default of 1.
 #' @param print_block_ends (optional) If TRUE, print the end of each block of code. If FALSE (default), do not print the end of each block of code.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list containing the recipe.
 #' @export
 compile <- function(filenames,
-                    model_parameter_list = list(),
+                    constants = list(),
                     R_functions = FALSE,
                     external_packages = c(),
                     julia_bin_dir="",
@@ -6734,8 +6735,10 @@ compile <- function(filenames,
                     verify_cpp_function_types=FALSE,
                     keep_temporary_recipe_code=FALSE,
                     nesting_level=1,
-                    print_block_ends=FALSE)
+                    print_block_ends=FALSE,
+                    model_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
 
   if (length(filenames)==0)
     stop("No filenames provided.")
@@ -6759,7 +6762,7 @@ compile <- function(filenames,
     prepared = prepare_ilike_versions(filenames)
     .ilike_env$versions_prepared = TRUE
     on.exit({ .ilike_env$versions_prepared = FALSE; unlink(prepared$temporary) }, add = TRUE)
-    return(tryCatch(compile(prepared$files, model_parameter_list = model_parameter_list, R_functions = R_functions,
+    return(tryCatch(compile(prepared$files, constants = constants, R_functions = R_functions,
                             external_packages = external_packages, julia_bin_dir = julia_bin_dir,
                             julia_required_libraries = julia_required_libraries,
                             verify_cpp_function_types = verify_cpp_function_types,
@@ -6778,7 +6781,7 @@ compile <- function(filenames,
   in_language = vapply(texts, is_ilike_language_text, logical(1))
   if (all(in_language))
     return(compile_ilike_language(filenames, unname(texts), keep_temporary_recipe_code = keep_temporary_recipe_code,
-                                  model_parameter_list = model_parameter_list, external_packages = external_packages,
+                                  given_values = constants, external_packages = external_packages,
                                   julia_bin_dir = julia_bin_dir, julia_required_libraries = julia_required_libraries))
   if (is.null(.ilike_env$recorded_blocks) && !identical(getOption("ilike.old_format"), "parse"))
   {
@@ -6979,7 +6982,7 @@ compile <- function(filenames,
 
     if ( (nchar(line)>=3) && (substr(line, 1, 3)=="//#") )
     {
-      blocks = extract_block(blocks,block_type,block_name,number_to_pass_to_extract_block,line_counter,block_code,block_function,is_custom,model_parameter_list,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories)
+      blocks = extract_block(blocks,block_type,block_name,number_to_pass_to_extract_block,line_counter,block_code,block_function,is_custom,constants,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories)
       in_block = FALSE
       starting_block_flag = TRUE
       is_custom = FALSE
@@ -7025,7 +7028,7 @@ compile <- function(filenames,
           }
           else # end current block
           {
-            blocks = extract_block(blocks,block_type,block_name,number_to_pass_to_extract_block,line_counter,block_code,block_function,is_custom,model_parameter_list,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories)
+            blocks = extract_block(blocks,block_type,block_name,number_to_pass_to_extract_block,line_counter,block_code,block_function,is_custom,constants,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories)
             is_custom = FALSE
             block_code = ""
           }
@@ -7091,7 +7094,7 @@ compile <- function(filenames,
     # ignore block if block number is not positive
     if (number_to_pass_to_extract_block>0)
     {
-      blocks = extract_block(blocks,block_type,block_name,number_to_pass_to_extract_block,line_counter,block_code,block_function,is_custom,model_parameter_list,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories)
+      blocks = extract_block(blocks,block_type,block_name,number_to_pass_to_extract_block,line_counter,block_code,block_function,is_custom,constants,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories)
 
       if (print_block_ends==TRUE)
       {

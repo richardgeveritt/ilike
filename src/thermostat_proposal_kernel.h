@@ -40,6 +40,7 @@ namespace ilike
 class ThermostatProposalKernel : public LangevinProposalKernel
 {
 public:
+  std::string kernel_name() const { return "thermostat"; } // (C2990) in messages
 
   // (C1768) on a whole variable in loops to a model indicator: the dynamics on
   // the active entries alone, with the active block of the inverse mass (the

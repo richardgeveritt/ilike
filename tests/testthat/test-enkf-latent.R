@@ -145,9 +145,12 @@ test_that("enkf with a latent Gaussian observation: the unbiased Gaussian estima
                  "  a ~ unif(-1, 1)", paste0("  factor f = ", factor), "}", algorithm), f)
     ilike::compile(f)
   }
-  # the unbiased estimate: the mean of the estimates over the exact likelihood is 1
-  # (measured: 1.26, standard error 0.18, with 30 members)
-  r = gfile("enkf(inner, ensemble_members = 30, shifter = stochastic, estimator = unbiased_gaussian)")
+  # the unbiased estimate: the mean of the estimates over the exact likelihood is
+  # close to 1. Over 20 steps it is not exactly 1, by about 3/members (C2570,
+  # measured: 1.29 with 15 members, se 0.12; 1.10 with 30, 0.04; 1.03 with 100,
+  # 0.02). With 30 members 300 estimates are too few: 2 of 16 such means were
+  # more than 3 standard errors away, as a few large values carry them.
+  r = gfile("enkf(inner, ensemble_members = 100, shifter = stochastic, estimator = unbiased_gaussian)")
   w = exp(sapply(1:300, function(s) ilike::evaluate_log(r, parameters = list(a = 0.5), seed = s)) - log(0.5) - g$log_likelihood)
   expect_lt(abs(mean(w) - 1), 3 * sd(w) / sqrt(length(w)))
   # SMC^2 (whole observations, and annealed): a does not enter the likelihood,

@@ -47,10 +47,6 @@ void PositiveSMCCriterion::find_desired_criterion(SMCOutput* current_state)
 {
 }
 
-void PositiveSMCCriterion::subsample_find_desired_criterion(SMCOutput* current_state)
-{
-}
-
 double PositiveSMCCriterion::operator()(const Ensemble &particles) const
 {
   return 1.0;

@@ -97,6 +97,7 @@ struct CoupledElementDraws
 class InPlaceElementScanMCMC : public DeterministicScanMCMC
 {
 public:
+  void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
 
   InPlaceElementScanMCMC();
   // element_moves_in: one MetropolisMCMC with an ElementRandomWalkProposalKernel

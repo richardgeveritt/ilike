@@ -38,7 +38,7 @@ test_that("active_subspace recovers the plane's direction and the banana's four 
   expect_equal(plane$gradients[3, ], as_banana_gradient(plane$points[3, ], 0), tolerance = 1e-8)
 
   # (b is used in model statements, so it is fixed when compiling)
-  banana_recipe = ilike::compile(as_banana_file(), model_parameter_list = list(b = 0.001))
+  banana_recipe = ilike::compile(as_banana_file(), constants = list(b = 0.001))
   banana = ilike::active_subspace(banana_recipe, "theta", draws = 200, seed = 1)
   expect_equal(banana$gradients[5, ], as_banana_gradient(banana$points[5, ], 0.001), tolerance = 1e-8)
   # C has rank four: the direction of 1 and the curvature in theta_1:3
@@ -49,7 +49,7 @@ test_that("active_subspace recovers the plane's direction and the banana's four 
 })
 
 test_that("active_subspace uses given points and weights, and refuses bad arguments", {
-  recipe = ilike::compile(as_banana_file(), model_parameter_list = list(b = 0.001))
+  recipe = ilike::compile(as_banana_file(), constants = list(b = 0.001))
   drawn = ilike::active_subspace(recipe, "theta", draws = 50, seed = 2, k = 3)
   given = ilike::active_subspace(recipe, "theta", points = drawn$points, k = 3)
   expect_equal(given$C, drawn$C, tolerance = 1e-12)
@@ -95,8 +95,8 @@ as_gauss3_basis = function()
 
 test_that("reparameterise keeps the target: p(a, i) l(Aa + Bi) = p(theta) l(theta), with a correlated Gaussian prior", {
   basis = as_gauss3_basis()
-  original = ilike::compile(as_gauss3_file(FALSE), model_parameter_list = basis)
-  reparameterised = ilike::compile(as_gauss3_file(TRUE), model_parameter_list = basis)
+  original = ilike::compile(as_gauss3_file(FALSE), constants = basis)
+  reparameterised = ilike::compile(as_gauss3_file(TRUE), constants = basis)
   expect_identical(reparameterised$reparameterisation$variable, "theta")
   for (point in list(c(0.3, -0.2, 0.9), c(-1.1, 0.4, 2.5)))
   {
@@ -109,7 +109,7 @@ test_that("reparameterise keeps the target: p(a, i) l(Aa + Bi) = p(theta) l(thet
 test_that("AS-MwG on a reparameterised correlated Gaussian has the exact posterior, and theta is in the results", {
   skip_on_cran()
   on.exit(unlink("as_gauss3", recursive = TRUE), add = TRUE)
-  recipe = ilike::compile(as_gauss3_file(TRUE), model_parameter_list = as_gauss3_basis())
+  recipe = ilike::compile(as_gauss3_file(TRUE), constants = as_gauss3_basis())
   ilike::MCMC(recipe, results_name = "as_gauss3", seed = 2, initial_values = list(list(a = 0, i = c(0, 0))))
   o = ilike::load_mcmc_output("as_gauss3")
   theta = matrix(o$Value[o$ParameterName == "theta"], ncol = 3, byrow = TRUE)
@@ -175,7 +175,7 @@ test_that("reparameterise and prior(u) refuse what they cannot do", {
   {
     f = tempfile(fileext = ".ilike")
     writeLines(text, f)
-    expect_error(ilike::compile(f, model_parameter_list = constants), message)
+    expect_error(ilike::compile(f, constants = constants), message)
   }
   ok = "  reparameterise theta = A %*% a + B %*% i"
   refused(lines("  for (j in 1:2) theta[j] ~ unif(-1, 1)", ok), "theta's prior is a Gaussian with arguments known when compiling")
@@ -416,11 +416,11 @@ as_g3_tempered_theta = function(p)
 }
 
 test_that("anneal = inside refuses what it cannot do", {
-  expect_error(ilike::compile(as_g3_smc_file("is(points = 10, anneal = sideways)", "[0, 0.5, 1]"), model_parameter_list = as_g3_e1) |>
+  expect_error(ilike::compile(as_g3_smc_file("is(points = 10, anneal = sideways)", "[0, 0.5, 1]"), constants = as_g3_e1) |>
                  ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1), "anneal is inside or outside")
   expect_error(ilike::compile(as_g3_smc_file(paste("smc(particles = 5, move = metropolis_hastings(prior(i)), sequence = annealing(power, [0, 1]),",
                                                    "termination = iterations(1), anneal = inside)"), "[0, 0.5, 1]"),
-                              model_parameter_list = as_g3_e1) |> ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1),
+                              constants = as_g3_e1) |> ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1),
                "the inner SMC follows the outer annealing, so it has no sequence of its own")
 })
 
@@ -430,7 +430,7 @@ test_that("anneal = inside refuses what it cannot do", {
 test_that("AS-SMC with keep = true writes each state's inner points, the last iteration's weighted at its target", {
   name = "as_smc_keep_layout"
   on.exit(unlink(name, recursive = TRUE), add = TRUE)
-  recipe = ilike::compile(as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.4, 1]"), model_parameter_list = as_g3_e1)
+  recipe = ilike::compile(as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.4, 1]"), constants = as_g3_e1)
   suppressMessages(ilike::SMC_with_MCMC(recipe, results_name = name, number_of_particles = 30, seed = 1))
   o = ilike::load_smc_output(name, wide = TRUE)
   n = ilike::load_smc_output(name, nesting_level = 1, factor = 2, wide = TRUE)
@@ -461,8 +461,8 @@ test_that("sample_path(i) refuses a factor that follows the outer annealing", {
   lines = append(lines, "  move s = sample_path(i)", after = grep("move m = ", lines))
   lines = append(lines, "  sweep = deterministic(m, s)", after = grep("move s = ", lines))
   writeLines(lines, f)
-  expect_error(suppressMessages(ilike::compile(f, model_parameter_list = as_g3_e1) |>
-                                  ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1, model_parameter_list = as_g3_e1)),
+  expect_error(suppressMessages(ilike::compile(f, constants = as_g3_e1) |>
+                                  ilike::SMC_with_MCMC(number_of_particles = 10, seed = 1, constants = as_g3_e1)),
                "follows the outer annealing")
 })
 
@@ -472,9 +472,9 @@ test_that("AS-SMC (anneal = inside) reaches the exact tempered target, unlike th
   # power on the estimate targets p(a) E[(mean l)^0.5] instead
   exact = as_g3_tempered(0.5)
   inside = as_smc_summary(ilike::compile(as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.05, 0.15, 0.3, 0.5]"),
-                                         model_parameter_list = as_g3_e1), "as_smc_inside", 2000, 1, theta = TRUE)
+                                         constants = as_g3_e1), "as_smc_inside", 2000, 1, theta = TRUE)
   outside = as_smc_summary(ilike::compile(as_g3_smc_file("is(points = 10)", "[0, 0.05, 0.15, 0.3, 0.5]"),
-                                          model_parameter_list = as_g3_e1), "as_smc_outside", 2000, 1)
+                                          constants = as_g3_e1), "as_smc_outside", 2000, 1)
   expect_lt(abs(inside[["log_z"]] - exact[["log_z"]]), 0.1)
   expect_equal(unname(inside[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.05)
   # (AS6) theta from every kept inner point, at the tempered target
@@ -485,7 +485,7 @@ test_that("AS-SMC (anneal = inside) reaches the exact tempered target, unlike th
   # and at power 1 the posterior and the evidence
   exact = as_g3_tempered(1)
   full = as_smc_summary(ilike::compile(as_g3_smc_file("is(points = 10, anneal = inside, keep = true)", "[0, 0.05, 0.15, 0.3, 0.5, 0.75, 1]"),
-                                       model_parameter_list = as_g3_e1), "as_smc_full", 2000, 2, theta = TRUE)
+                                       constants = as_g3_e1), "as_smc_full", 2000, 2, theta = TRUE)
   expect_lt(abs(full[["log_z"]] - exact[["log_z"]]), 0.1)
   expect_equal(unname(full[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.05)
   exact_theta = as_g3_tempered_theta(1)
@@ -497,7 +497,7 @@ test_that("AS-SMC^2 (an inner SMC following the annealing) has the exact posteri
   exact = as_g3_tempered(1)
   smc2 = as_smc_summary(ilike::compile(as_g3_smc_file(paste("smc(particles = 10, move = metropolis_hastings(prior(i)),",
                                                             "termination = iterations(1), anneal = inside, keep = true)"),
-                                                      "[0, 0.05, 0.15, 0.3, 0.5, 0.75, 1]"), model_parameter_list = as_g3_e1),
+                                                      "[0, 0.05, 0.15, 0.3, 0.5, 0.75, 1]"), constants = as_g3_e1),
                         "as_smc2", 500, 1, theta = TRUE)
   expect_lt(abs(smc2[["log_z"]] - exact[["log_z"]]), 0.2)
   expect_equal(unname(smc2[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.07)
@@ -800,15 +800,15 @@ test_that("integrate … with is(…, as = P) makes the points a variable, and r
   name = "as_points_short"
   on.exit(unlink(name, recursive = TRUE), add = TRUE)
   f = as_g3_points_file(c("move r = metropolis_hastings(prior(P))", "move ma = metropolis_hastings(langevin(a, 1, 0.6))"), "r, ma", iterations = 1)
-  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f, model_parameter_list = as_g3_e1), results_name = name,
-                                        number_of_particles = 50, seed = 1, model_parameter_list = as_g3_e1))
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f, constants = as_g3_e1), results_name = name,
+                                        number_of_particles = 50, seed = 1, constants = as_g3_e1))
   o = ilike::load_smc_output(name, wide = TRUE)
   expect_true(all(paste0("P_", 1:20) %in% names(o)))   # (10 points of a 2-d i)
   expect_error(ilike::compile(as_g3_points_file("move ma = metropolis(norm_rw(a, 0.8))", "ma",
                                                 integrate = "smc(particles = 10, move = metropolis_hastings(prior(i)), termination = iterations(1), anneal = inside, as = P)"),
-                              model_parameter_list = as_g3_e1), "goes with is")
+                              constants = as_g3_e1), "goes with is")
   expect_error(ilike::compile(as_g3_points_file("move ma = metropolis(norm_rw(a, 0.8))", "ma", integrate = "is(points = 10, as = 3)"),
-                              model_parameter_list = as_g3_e1), "as names the new variable")
+                              constants = as_g3_e1), "as names the new variable")
 })
 
 test_that("AS-SMC with the points as a variable: refresh with RW, MALA or HMC on a has the exact posterior and evidence", {
@@ -817,7 +817,7 @@ test_that("AS-SMC with the points as a variable: refresh with RW, MALA or HMC on
   check = function(moves, iterations, seed)
   {
     r = as_smc_summary(ilike::compile(as_g3_points_file(c("move r = metropolis_hastings(prior(P))", moves), "r, ma", iterations),
-                                      model_parameter_list = as_g3_e1), paste0("as_points_", seed), 2000, seed)
+                                      constants = as_g3_e1), paste0("as_points_", seed), 2000, seed)
     expect_lt(abs(r[["log_z"]] - exact[["log_z"]]), 0.1)
     expect_equal(unname(r[c("mean", "sd")]), unname(exact[c("mean", "sd")]), tolerance = 0.05)
   }
@@ -835,7 +835,7 @@ test_that("AS-SMC with the points as a variable: refresh with RW, MALA or HMC on
 test_that("esjd tunes moves on a with the points as a variable, the same in parallel", {
   f = as_g3_points_file(c("move r = metropolis_hastings(prior(P))",
                           "move ma = metropolis_hastings(langevin(a, 1, 1), smc_adapt = esjd(scale = [0.05, 2]))"), "r, ma", iterations = 2)
-  r = ilike::compile(f, model_parameter_list = as_g3_e1)
+  r = ilike::compile(f, constants = as_g3_e1)
   z1 = suppressMessages(ilike::SMC_with_MCMC(r, number_of_particles = 100, seed = 3, parallel = FALSE))
   z2 = suppressWarnings(suppressMessages(ilike::SMC_with_MCMC(r, number_of_particles = 100, seed = 3, parallel = TRUE)))
   expect_identical(z1, z2)

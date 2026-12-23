@@ -13,9 +13,7 @@ PF(
   parallel = FALSE,
   smc_iterations_to_store = 2,
   write_to_file_at_each_iteration = TRUE,
-  model_parameter_list = list(),
-  algorithm_parameter_list = list(),
-  fixed_parameter_list = list(),
+  constants = list(),
   external_packages = c(),
   julia_bin_dir = "",
   julia_required_libraries = c(),
@@ -26,7 +24,10 @@ PF(
   progress = getOption("ilike.progress", interactive()),
   algorithm = NULL,
   random_numbers = "independent",
-  scramble = "owen"
+  scramble = "owen",
+  model_parameter_list,
+  algorithm_parameter_list,
+  fixed_parameter_list
 )
 }
 \arguments{
@@ -46,11 +47,7 @@ PF(
 
 \item{write_to_file_at_each_iteration}{(optional) Do we write the algorithm output to file at each filtering step (TRUE/FALSE)?}
 
-\item{model_parameter_list}{(optional) A list containing parameters for the model.}
-
-\item{algorithm_parameter_list}{(optional) A list containing named parameters for the algorithm.}
-
-\item{fixed_parameter_list}{(optional) A list containing parameters to condition on.}
+\item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{external_packages}{(optional) A vector of names of other R packages the functions rely on.}
 
@@ -73,6 +70,12 @@ PF(
 \item{random_numbers}{(optional) Where the particles' random numbers come from: "independent" (default) or "rqmc" (sequential quasi-Monte Carlo, Gerber and Chopin 2015: at each step the particles are sorted along a Hilbert curve, and their resampling and moves take the points of a scrambled Sobol' point set, which usually makes the estimate much less variable for the same number of particles; best with a power of 2 particles). Needs the bootstrap filter (no proposal of its own, no look-ahead or twisting) and every random draw of the particles to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions); the particles are resampled at every step, so no resampling scheme may be given; not available with parallel = TRUE. Set in a section with random_numbers = rqmc.}
 
 \item{scramble}{(optional) With random_numbers = "rqmc": "owen" (default; nested uniform scrambling) or "shift" (a random digital shift, cheaper but usually less accurate).}
+
+\item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{fixed_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
 Estimate of the log marginal likelihood. Also the attributes "relative_variance", an estimate from this single run of the variance of the evidence estimate divided by the evidence squared (Lee and Whiteley, 2018), valid when the particles are resampled multinomially (resampling_scheme = multinomial) and NA, with a note, when another scheme resampled them (it is then much too small); "distinct_ancestors", the number of distinct initial particles the final particles descend from (when it is 1 the estimate is 1 whatever the run); and, where it applies, "variance_note".

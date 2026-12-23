@@ -28,6 +28,10 @@ namespace ilike
 // - corr:     a p x p correlation matrix <- p(p - 1)/2 values: canonical
 //             partial correlations tanh(z) (column by column), turned into a
 //             Cholesky factor (Stan's read_corr_L)
+// - ordered(a, b): (C2790) K increasing values <- K values, z_1 = x_1 (log(x_1 - a)
+//             with a lower limit a), z_k = log(x_k - x_{k-1}); with an upper
+//             limit b, the same for y = -log(b - x) or logit((x - a)/(b - a)).
+//             Its gradient's chain rule is in closed form.
 // Their log |dx/dz| are Stan's (with respect to the free elements: the first
 // K - 1 probabilities; the lower triangle; the strict lower triangle). Their
 // gradient's chain rule uses dx/dz and the gradient of log |dx/dz| by
@@ -39,7 +43,7 @@ class ElementwiseTransformComponent : public TransformComponent
 {
 public:
 
-  enum class Kind { log, lower, upper, logit, simplex, cov, corr };
+  enum class Kind { log, lower, upper, logit, simplex, cov, corr, ordered };
 
   struct Spec
   {
@@ -98,10 +102,11 @@ private:
   static double d_log_dx_dz(const Spec &spec, double z);     // d/dz log |dx/dz|
   static double d2x_dz2(const Spec &spec, double z);         // (C504)
   static double d2_log_dx_dz(const Spec &spec, double z);    // (C504) d^2/dz^2 log |dx/dz|
-  static bool whole(Kind kind) { return (kind == Kind::simplex) || (kind == Kind::cov) || (kind == Kind::corr); }
+  static bool whole(Kind kind) { return (kind == Kind::simplex) || (kind == Kind::cov) || (kind == Kind::corr) || (kind == Kind::ordered); }
   static arma::colvec whole_forward(const Spec &spec, const arma::mat &x);
   static arma::mat whole_backward(const Spec &spec, const arma::colvec &z);
   static double whole_log_dx_dz(const Spec &spec, const arma::colvec &z);
+  static arma::colvec ordered_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient); // (C2790)
 
   std::vector<Spec> specs;
 };

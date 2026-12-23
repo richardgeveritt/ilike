@@ -76,7 +76,7 @@ public:
   size_t observations() const;
   // (as LikelihoodFactor) a chain started without the path draws one
   bool has_missing(const Parameters &parameters) const;
-  void draw_missing(RandomNumberGenerator &rng, Parameters &parameters) const;
+  double draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted) const;
 
 protected:
 

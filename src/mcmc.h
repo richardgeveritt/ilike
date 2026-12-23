@@ -1,6 +1,7 @@
 #ifndef MCMC_H
 #define MCMC_H
 
+#include "factor_needs.h"
 #include <RcppArmadillo.h>
 #include <memory>
 using namespace Rcpp;
@@ -241,6 +242,11 @@ public:
   virtual void set_proposal_parameters(Parameters* proposal_parameters_in)=0;
   
   virtual std::vector<const ProposalKernel*> get_proposals() const=0;
+
+  // (C2990) what the move needs of its factors (factor_needs.h): its
+  // proposals' needs, and a move's own added by its class. Asked once, when
+  // the moves are built
+  virtual void factor_needs(std::vector<FactorNeed> &needs) const;
 
   // whether everything the moves learn from a population of particles can be
   // forgotten before another run (SMCAdaptor::starts_afresh), and doing so

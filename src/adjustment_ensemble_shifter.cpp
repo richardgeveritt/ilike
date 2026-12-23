@@ -91,6 +91,8 @@ void AdjustmentEnsembleShifter::setup(Ensemble* ensemble,
                                                          this->Vtranspose,
                                                          this->Yhats,
                                                          inverse_incremental_temperature);
+  if (this->As.size() != 1)
+    Rcpp::stop("AdjustmentEnsembleShifter: the measurements must be updated together or one at a time.");
   
 }
 
@@ -104,12 +106,17 @@ void AdjustmentEnsembleShifter::shift(const std::vector<arma::colvec> &shift_ter
   arma::colvec second_part_shiftee = position - this->mean_position;
   
   // shift taken from https://arxiv.org/abs/2204.04386
+  // (C2510) the gains are the blocks of one joint gain, and one matrix updates
+  // the deviations. (Before, the position was set again for each factor, so
+  // with several only the last one moved the ensemble.)
+  position = this->mean_position;
   for (size_t j=0;
        j<kalman_gains.size();
        ++j)
   {
-    position = this->mean_position + kalman_gains[j]*(*measurements[j] - myys[j]) + this->As[j]*second_part_shiftee;
+    position = position + kalman_gains[j]*(*measurements[j] - myys[j]);
   }
+  position = position + this->As[0]*second_part_shiftee;
 }
 
 }

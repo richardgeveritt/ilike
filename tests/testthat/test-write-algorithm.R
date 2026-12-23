@@ -47,21 +47,22 @@ test_that("nothing is run: the random numbers are as they were, and the call's o
 
 test_that("what is not described is listed, and strict = TRUE refuses it", {
   skip_on_cran()
-  file = algorithm_file(c("move m1 = metropolis_hastings(langevin([a, b], diag(2), 0.5), adapt = precondition(until = iterations(50)))", "move m2 = metropolis(norm_rw(a, 0.5))",
+  file = algorithm_file(c("move m1 = metropolis_hastings(hug([a, b], step = 0.3, steps = 3))", "move m2 = metropolis(norm_rw(a, 0.5))",
                           "termination = iterations(100)"))
   on.exit(unlink(file))
   text = ilike::write_algorithm(MCMC(file), format = "latex")
-  expect_equal(attr(text, "not_described"), "move 1, langevin(a, b)")
+  expect_equal(attr(text, "not_described"), "move 1, hug(a, b)")
   expect_match(text, "\\subsection*{Not described}", fixed = TRUE)
-  expect_match(text, "it is adapted by precondition", fixed = TRUE)
+  expect_match(text, "it is the move or proposal hug", fixed = TRUE)
   expect_match(text, "a' &\\sim", fixed = TRUE)
-  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "adapted by precondition")
+  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "the move or proposal hug")
 })
 
 test_that("only calls that can be described are taken", {
   expect_error(ilike::write_algorithm("model.ilike"), "give a call to MCMC")
-  expect_error(ilike::write_algorithm(SMC("model.ilike")), "SMC\\(\\) is not described yet")
+  expect_error(ilike::write_algorithm(INLA("model.ilike")), "INLA\\(\\) is not described yet")
   expect_error(ilike::write_algorithm(MCMC(number_of_chains = 2)), "no recipe")
+  expect_error(ilike::write_algorithm(MCMC(system.file("extdata", "test_m_proposal_norm_rw.ilike", package = "ilike"))), "has no model")
   expect_error(ilike::write_algorithm(MCMC("model.ilike"), symbols = list("x")), "symbols is a named list")
 })
 
@@ -71,36 +72,36 @@ test_that("every built-in has a template or is on the list of those not describe
   lists = ilike:::algorithms_not_described
   for (entry in registry)
   {
-    written = c(if (any(moves[-2] %in% entry$roles)) entry$name %in% c(names(ilike:::proposal_templates), lists$moves),
+    written = c(if (any(moves[-2] %in% entry$roles)) entry$name %in% c(c(names(ilike:::proposal_templates), names(ilike:::optimiser_templates), "robbins_monro"), lists$moves),
                 if ("imh_proposal" %in% entry$roles) entry$name %in% c(names(ilike:::independent_templates), lists$moves),
                 if ("mcmc_adaptor" %in% entry$roles) entry$name %in% c(names(ilike:::adaptor_templates), lists$adaptors),
-                if ("mcmc_termination" %in% entry$roles) entry$name %in% c("iterations", lists$terminations))
+                if ("mcmc_termination" %in% entry$roles) entry$name %in% c("iterations", "converged", lists$terminations))
     if (is.null(written))
       written = entry$name %in% lists$other_functions
     expect_true(all(written), info = paste(entry$name, "needs a template in R/write_algorithm.R, or a place in algorithms_not_described"))
   }
   # (and no name on a list that the registry does not have)
   known = vapply(registry, function(e) e$name, character(1))
-  expect_length(setdiff(c(unlist(lists), names(ilike:::proposal_templates), names(ilike:::independent_templates), names(ilike:::adaptor_templates)), known), 0)
+  expect_length(setdiff(c(unlist(lists), c(names(ilike:::proposal_templates), names(ilike:::optimiser_templates)), names(ilike:::independent_templates), names(ilike:::adaptor_templates)), known), 0)
 })
 
 test_that("the LaTeX compiles", {
   skip_on_cran()
   skip_if(Sys.which("pdflatex") == "")
-  files = c(algorithm_file(c("move m1 = nuts([a, b], step = 0.1, adapt = dual_averaging(until = iterations(200), mass = dense))",
+  files = list(algorithm_file(c("move m1 = nuts([a, b], step = 0.1, adapt = dual_averaging(until = iterations(200), mass = dense))",
                              "move m2 = metropolis(componentwise_rw([a, b], diag(2)), adapt = componentwise_am())",
                              "move m3 = metropolis(pc_rw([a, b], diag(2)), adapt = online_pc_am(averaged = true))",
                              "move m4 = metropolis(norm_rw(a, 0.5), adapt = scaled_am(gain = venter(c = 0.2)))",
                              "weights = [1, 2, 3, 4]", "termination = iterations(1000)")),
-            system.file("extdata", c("lang_proposals.ilike", "lang_model_ising.ilike"), package = "ilike"))
+            system.file("extdata", c("lang_gaussian_posterior.ilike", "lang_proposals.ilike"), package = "ilike"), system.file("extdata", "lang_model_ising.ilike", package = "ilike"))
   algorithms = list(NULL, "mh", NULL)
   folder = tempfile()
   dir.create(folder)
-  on.exit(unlink(c(folder, files[1]), recursive = TRUE))
+  on.exit(unlink(c(folder, files[[1]]), recursive = TRUE))
   for (k in seq_along(files))
   {
     tex = file.path(folder, paste0("a", k, ".tex"))
-    text = ilike::write_algorithm(MCMC(files[k], algorithm = algorithms[[k]]), file = tex, standalone = TRUE)
+    text = ilike::write_algorithm(MCMC(files[[k]], algorithm = algorithms[[k]]), file = tex, standalone = TRUE)
     expect_length(attr(text, "not_described"), 0)
     status = system2("pdflatex", c("-interaction=nonstopmode", "-halt-on-error", paste0("-output-directory=", folder), tex), stdout = FALSE, stderr = FALSE)
     expect_equal(status, 0)
@@ -199,6 +200,17 @@ test_that("the one-direction random walks in the text are the engine's", {
   along(paste0("metropolis(componentwise_rw([a, b], ", C_text, ", scale = 2))"), diag(2), sqrt(2 * diag(C)))
   e = eigen(C)
   along(paste0("metropolis(pc_rw([a, b], ", C_text, ", scale = 2))"), e$vectors, sqrt(2 * e$values))
+})
+
+test_that("the transform of an ordered vector is written out", {
+  lines = function(d) as.character(ilike::write_algorithm(MCMC(algorithm_file(c("move m = nuts([x, s], step = 0.3)", "termination = iterations(1)"),
+                                                                               c("model {", paste0("  x ~ ordered(", d, ", 3)"), "  s ~ gamma(2, 1)", "}"))), format = "markdown", code = FALSE))
+  text = lines("gamma(2, 1)")
+  expect_match(text, "an ordered vector through its steps, other elements one by one", fixed = TRUE)
+  expect_match(text, "{\\zeta_{1}}_{1} &= \\log\\left({x}_{1}\\right), \\quad {\\zeta_{1}}_{k} = \\log\\left({x}_{k} - {x}_{k - 1}\\right)", fixed = TRUE)
+  expect_match(lines("norm(0, 1)"), "{\\zeta_{1}}_{1} &= {x}_{1}, ", fixed = TRUE)
+  expect_match(lines("tnorm(0, 1, -Inf, 2)"), "{\\zeta_{1}}_{1} &= -\\log\\left(2 - {x}_{1}\\right)", fixed = TRUE)
+  expect_match(lines("unif(-1, 2)"), "\\operatorname{logit}\\left(\\frac{{x}_{1} - \\left(-1\\right)}{3}\\right)", fixed = TRUE)
 })
 
 test_that("a move on a transformed scale in the text is the engine's", {
@@ -319,8 +331,11 @@ test_that("the adaptation recursions in the text are the engine's", {
   }
   expect_equal(log(value_ending(run, ".step")), step, tolerance = 1e-8)
   expect_equal(log(value_ending(run, ".step_average")), average, tolerance = 1e-8)
-  # am on hmc sets the step to 2.38/sqrt(d)
-  run = flat_run("metropolis_hastings(hmc([a, b], step = 0.1, steps = 2), adapt = am())")
+  # am on hmc keeps the step, or with random_walk_step = true sets it to 2.38/sqrt(d)
+  expect_warning(run <- flat_run("metropolis_hastings(hmc([a, b], step = 0.1, steps = 2), adapt = am())"), "learns the covariance only")
+  expect_match(run$text, "it is the one given for the whole run", fixed = TRUE)
+  expect_equal(value_ending(run, ".scale"), 0.1^2, tolerance = 1e-8)
+  run = flat_run("metropolis_hastings(hmc([a, b], step = 0.1, steps = 2), adapt = am(random_walk_step = true))")
   expect_match(run$text, "\\varepsilon = 2.38 / \\sqrt{d}", fixed = TRUE)
   expect_equal(value_ending(run, ".scale"), 2.38^2 / 2, tolerance = 1e-8)
 })

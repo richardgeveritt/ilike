@@ -86,36 +86,6 @@ void SMCWorker::move(Particles* next_particles,
   this->set_seed(this->get_seed() + this->get_number_of_particles());
 }
 
-void SMCWorker::subsample_simulate(Particles* next_particles,
-                                   const Parameters &conditioned_on_parameters)
-{
-  this->subsample_specific_simulate(next_particles,
-                                    conditioned_on_parameters);
-  this->set_seed(this->get_seed() + this->get_number_of_particles());
-  
-  // Initialise weight.
-  //this->simulated_particles().initialise_weights();
-  
-  // Simulate random numbers for resampling.
-  this->the_smc->rng->seed(this->get_seed());
-  next_particles->simulate_resampling_variables(*this->the_smc->rng);
-  this->set_seed(this->get_seed() + this->get_number_of_particles());
-  
-}
-
-void SMCWorker::subsample_move(Particles* next_particles,
-                               const Particles* current_particles)
-{
-  this->subsample_specific_move(next_particles,
-                                current_particles);
-  this->set_seed(this->get_seed() + this->get_number_of_particles());
-  
-  // Simulate random numbers for resampling.
-  this->the_smc->rng->seed(this->get_seed());
-  next_particles->simulate_resampling_variables(*this->the_smc->rng);
-  this->set_seed(this->get_seed() + this->get_number_of_particles());
-}
-
 size_t SMCWorker::get_number_of_particles() const
 {
   return this->the_smc->number_of_particles;

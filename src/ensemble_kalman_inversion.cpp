@@ -625,6 +625,56 @@ namespace ilike
     this->sequencer.set_schedule(abc_schedule);
   }
 
+  // (C2490) Path sampling: a step's part of the integral over the power of the
+  // expected log-likelihood, by the trapezoidal rule from the last ensemble's
+  // moments (updated here to this one's), less h^2/12 times the difference in
+  // variances for corrected_path. The moved members' measurements are made
+  // here, one more simulation of each member per step. (Before, the likelihood
+  // was evaluated at the members themselves in place of their measurements,
+  // and from the second step on the last ensemble's mean had been overwritten
+  // by this one's.)
+  double EnsembleKalmanInversion::path_sampling_increment(Ensemble &ensemble,
+                                                          double step,
+                                                          double &last_mean,
+                                                          double &last_variance)
+  {
+    Ensemble moved(this->ensemble_factors.get());
+    const size_t N = ensemble.size();
+    if (ensemble.compact)
+    {
+      const size_t J = this->ensemble_factors->number_of_measurement_factors();
+      moved.compact = true;
+      moved.packed_members.set_size(N, 0);
+      moved.compact_measurement_states.assign(J, arma::mat(N, 0));
+      moved.compact_noise.assign(J, arma::mat(N, 0));
+      CompactMemberWork work = this->own_work(&moved);
+      for (size_t i = 0; i < N; ++i)
+      {
+        this->compact_member_state(&ensemble, i, *work.current);
+        this->compact_member_rows_with(work, i, work.current->parameters);
+      }
+    }
+    else
+    {
+      for (size_t i = 0; i < N; ++i)
+      {
+        Particle member = ensemble.members[i]->back().copy_without_factor_variables();
+        member.simulate_ensemble_factor_variables(this->ensemble_factors.get());
+        moved.push_back(std::move(member));
+      }
+    }
+    this->the_worker->pack(&moved);
+    moved.find_measurement_covariances();
+    double mean, variance;
+    this->ensemble_factors->log_likelihood_moments(&moved, mean, variance);
+    double increment = 0.5*step*(last_mean + mean);
+    if (this->estimator_type == 4)
+      increment = increment - (step*step/12.0)*(variance - last_variance);
+    last_mean = mean;
+    last_variance = variance;
+    return increment;
+  }
+
   void EnsembleKalmanInversion::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixed(EnsembleKalmanOutput *current_state)
   {
     // set sequencer to have values from conditioned_on_parameters
@@ -633,20 +683,20 @@ namespace ilike
 
     // iterate until stop.
     bool terminate = FALSE;
+    // (path sampling: the last ensemble's log-likelihood moments)
+    bool path_started = false;
+    double path_mean = 0.0;
+    double path_variance = 0.0;
     while (terminate == FALSE)
     {
       this->the_worker->pack(&current_state->back());
 
       // A hack so that when using in ABC, the sequence is determined using the approach described in the paper.
       // Relies on the ABC scale being found from the sample.
-      double path_sampling_U_multiplier = 1.0;
-      double temperature;
-
       if ((this->reciprocal_schedule_scale != 0.0) && (current_state->number_of_ensemble_kalman_iterations() == 1))
       {
 
         this->set_abc_schedule(current_state);
-        temperature = this->sequencer.schedule[0]; // this->sequencer.schedule_parameters[this->sequencer.variable_name][0];
       }
 
       if (this->significance_level < 1.0)
@@ -665,8 +715,6 @@ namespace ilike
       //  int thing = 1;
 
       // Kalman gains are calculated as a part of this step, since (for options 1 and 2) the unconditional measurement covariance needs to be be computed here. The ESS is also computed here.
-      std::vector<double> initial_log_measurement_likelihood_means;
-      std::vector<double> initial_log_measurement_likelihood_variances;
       if (this->estimator_type == 0)
       {
         // the Monte Carlo estimate of the increment does not give the Kalman
@@ -685,24 +733,11 @@ namespace ilike
       {
         current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_unbiased_inversion_latest_log_normalising_constant_ratio(1.0 / this->sequencer.schedule_difference);
       }
-      else if (this->estimator_type == 3)
+      else if ((this->estimator_type == 3) || (this->estimator_type == 4))
       {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->calculate_path1_inversion_initial_quantities(initial_log_measurement_likelihood_means,
-                                                                      temperature,
-                                                                      path_sampling_U_multiplier);
-        }
-
-        current_state->calculate_kalman_gains(1.0 / this->sequencer.schedule_difference);
-      }
-      else if (this->estimator_type == 4)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->calculate_path2_inversion_initial_quantities(initial_log_measurement_likelihood_means, initial_log_measurement_likelihood_variances);
-        }
-
+        if (!path_started)
+          current_state->back().ensemble_factors->log_likelihood_moments(&current_state->back(), path_mean, path_variance);
+        path_started = true;
         current_state->calculate_kalman_gains(1.0 / this->sequencer.schedule_difference);
       }
 
@@ -710,41 +745,8 @@ namespace ilike
                               1.0 / this->sequencer.schedule_difference);
       this->the_worker->unpack(&current_state->back());
 
-      temperature = this->sequencer.schedule_parameters[this->sequencer.variable_name][0];
-      double path_sampling_inverse_incremental_temperature = 1.0 / this->sequencer.schedule_difference;
-
-      if (this->estimator_type == 3)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path1_inversion_latest_log_normalising_constant_ratio(initial_log_measurement_likelihood_means,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature,
-                                                                                                                                                         temperature,
-                                                                                                                                                         path_sampling_U_multiplier);
-        }
-        else
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path1_inversion_latest_log_normalising_constant_ratio(current_state->back().log_measurement_likelihood_means,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature,
-                                                                                                                                                         temperature,
-                                                                                                                                                         path_sampling_U_multiplier);
-        }
-      }
-      else if (this->estimator_type == 4)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path2_inversion_latest_log_normalising_constant_ratio(initial_log_measurement_likelihood_means,
-                                                                                                                                                         initial_log_measurement_likelihood_variances,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature);
-        }
-        else
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path2_inversion_latest_log_normalising_constant_ratio(current_state->back().log_measurement_likelihood_means,
-                                                                                                                                                         current_state->back().log_measurement_likelihood_variances,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature);
-        }
-      }
+      if ((this->estimator_type == 3) || (this->estimator_type == 4))
+        current_state->log_likelihood += this->path_sampling_increment(current_state->back(), this->sequencer.schedule_difference, path_mean, path_variance);
 
       current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
 
@@ -876,6 +878,10 @@ namespace ilike
 
     // iterate until stop.
     bool terminate = FALSE;
+    // (path sampling: the last ensemble's log-likelihood moments)
+    bool path_started = false;
+    double path_mean = 0.0;
+    double path_variance = 0.0;
     while (terminate == FALSE)
     {
       this->the_worker->pack(&current_state->back());
@@ -883,13 +889,9 @@ namespace ilike
       // A hack so that when using in ABC, the sequence is determined using the approach described in the paper.
       // Relies on the ABC scale being found from the sample.
 
-      double path_sampling_U_multiplier = 1.0;
-      double temperature;
-
       if ((this->reciprocal_schedule_scale != 0.0) && (current_state->number_of_ensemble_kalman_iterations() == 1))
       {
         this->set_abc_schedule(current_state);
-        temperature = this->sequencer.schedule[0]; // this->sequencer.schedule_parameters[this->sequencer.variable_name][0];
       }
 
       if (this->significance_level < 1.0)
@@ -906,8 +908,6 @@ namespace ilike
                                                  this->index.get());
 
       // Kalman gains are calculated as a part of this step, since (for options 1 and 2) the unconditional measurement covariance needs to be be computed here. The ESS is also computed here.
-      std::vector<double> initial_log_measurement_likelihood_means;
-      std::vector<double> initial_log_measurement_likelihood_variances;
       if (this->estimator_type == 0)
       {
         // (gains first: see the unconditioned version above)
@@ -922,24 +922,11 @@ namespace ilike
       {
         current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_unbiased_inversion_latest_log_normalising_constant_ratio(1.0 / this->sequencer.schedule_difference);
       }
-      else if (this->estimator_type == 3)
+      else if ((this->estimator_type == 3) || (this->estimator_type == 4))
       {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->calculate_path1_inversion_initial_quantities(initial_log_measurement_likelihood_means,
-                                                                      temperature,
-                                                                      path_sampling_U_multiplier);
-        }
-
-        current_state->calculate_kalman_gains(1.0 / this->sequencer.schedule_difference);
-      }
-      else if (this->estimator_type == 4)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->calculate_path2_inversion_initial_quantities(initial_log_measurement_likelihood_means, initial_log_measurement_likelihood_variances);
-        }
-
+        if (!path_started)
+          current_state->back().ensemble_factors->log_likelihood_moments(&current_state->back(), path_mean, path_variance);
+        path_started = true;
         current_state->calculate_kalman_gains(1.0 / this->sequencer.schedule_difference);
       }
 
@@ -947,41 +934,8 @@ namespace ilike
                               1.0 / this->sequencer.schedule_difference);
       this->the_worker->unpack(&current_state->back());
 
-      temperature = this->sequencer.schedule_parameters[this->sequencer.variable_name][0];
-      double path_sampling_inverse_incremental_temperature = 1.0 / this->sequencer.schedule_difference;
-
-      if (this->estimator_type == 3)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path1_inversion_latest_log_normalising_constant_ratio(initial_log_measurement_likelihood_means,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature,
-                                                                                                                                                         temperature,
-                                                                                                                                                         path_sampling_U_multiplier);
-        }
-        else
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path1_inversion_latest_log_normalising_constant_ratio(current_state->back().log_measurement_likelihood_means,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature,
-                                                                                                                                                         temperature,
-                                                                                                                                                         path_sampling_U_multiplier);
-        }
-      }
-      else if (this->estimator_type == 4)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path2_inversion_latest_log_normalising_constant_ratio(initial_log_measurement_likelihood_means,
-                                                                                                                                                         initial_log_measurement_likelihood_variances,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature);
-        }
-        else
-        {
-          current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_path2_inversion_latest_log_normalising_constant_ratio(current_state->back().log_measurement_likelihood_means,
-                                                                                                                                                         current_state->back().log_measurement_likelihood_variances,
-                                                                                                                                                         path_sampling_inverse_incremental_temperature);
-        }
-      }
+      if ((this->estimator_type == 3) || (this->estimator_type == 4))
+        current_state->log_likelihood += this->path_sampling_increment(current_state->back(), this->sequencer.schedule_difference, path_mean, path_variance);
 
       current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
 
@@ -1090,19 +1044,19 @@ namespace ilike
 
     // iterate until stop.
     bool terminate = FALSE;
+    // (path sampling: the last ensemble's log-likelihood moments)
+    bool path_started = false;
+    double path_mean = 0.0;
+    double path_variance = 0.0;
     while (terminate == FALSE)
     {
       this->the_worker->pack(&current_state->back());
 
       // A hack so that when using in ABC, the sequence is determined using the approach described in the paper.
       // Relies on the ABC scale being found from the sample.
-      double path_sampling_U_multiplier = 1.0;
-      double temperature;
-
       if ((this->reciprocal_schedule_scale != 0.0) && (current_state->number_of_ensemble_kalman_iterations() == 1))
       {
         this->set_abc_schedule(current_state);
-        temperature = this->sequencer.schedule[0]; // this->sequencer.schedule_parameters[this->sequencer.variable_name][0];
       }
 
       if (this->significance_level < 1.0)
@@ -1120,8 +1074,6 @@ namespace ilike
 
       // Kalman gains are calculated as a part of this step, since (for options 1 and 2) the unconditional measurement covariance needs to be be computed here. The ESS is also computed here.
       // Kalman gains are calculated as a part of this step, since (for options 1 and 2) the unconditional measurement covariance needs to be be computed here. The ESS is also computed here.
-      std::vector<double> initial_log_measurement_likelihood_means;
-      std::vector<double> initial_log_measurement_likelihood_variances;
       if (this->estimator_type == 0)
       {
         // (gains first: see the unconditioned version above)
@@ -1137,24 +1089,11 @@ namespace ilike
       {
         current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_unbiased_inversion_latest_log_normalising_constant_ratio(1.0 / this->sequencer.schedule_difference);
       }
-      else if (this->estimator_type == 3)
+      else if ((this->estimator_type == 3) || (this->estimator_type == 4))
       {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->calculate_path1_inversion_initial_quantities(initial_log_measurement_likelihood_means,
-                                                                      temperature,
-                                                                      path_sampling_U_multiplier);
-        }
-
-        current_state->calculate_kalman_gains(1.0 / this->sequencer.schedule_difference);
-      }
-      else if (this->estimator_type == 4)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->calculate_path2_inversion_initial_quantities(initial_log_measurement_likelihood_means, initial_log_measurement_likelihood_variances);
-        }
-
+        if (!path_started)
+          current_state->back().ensemble_factors->log_likelihood_moments(&current_state->back(), path_mean, path_variance);
+        path_started = true;
         current_state->calculate_kalman_gains(1.0 / this->sequencer.schedule_difference);
       }
 
@@ -1162,41 +1101,8 @@ namespace ilike
                               1.0 / this->sequencer.schedule_difference);
       this->the_worker->unpack(&current_state->back());
 
-      temperature = this->sequencer.schedule_parameters[this->sequencer.variable_name][0];
-      double path_sampling_inverse_incremental_temperature = 1.0 / this->sequencer.schedule_difference;
-
-      if (this->estimator_type == 3)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_path1_inversion_latest_log_normalising_constant_ratio(initial_log_measurement_likelihood_means,
-                                                                                                                                                                             path_sampling_inverse_incremental_temperature,
-                                                                                                                                                                             temperature,
-                                                                                                                                                                             path_sampling_U_multiplier);
-        }
-        else
-        {
-          current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_path1_inversion_latest_log_normalising_constant_ratio(current_state->back().log_measurement_likelihood_means,
-                                                                                                                                                                             path_sampling_inverse_incremental_temperature,
-                                                                                                                                                                             temperature,
-                                                                                                                                                                             path_sampling_U_multiplier);
-        }
-      }
-      else if (this->estimator_type == 4)
-      {
-        if (current_state->number_of_ensemble_kalman_iterations() == 1)
-        {
-          current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_path2_inversion_latest_log_normalising_constant_ratio(initial_log_measurement_likelihood_means,
-                                                                                                                                                                             initial_log_measurement_likelihood_variances,
-                                                                                                                                                                             path_sampling_inverse_incremental_temperature);
-        }
-        else
-        {
-          current_state->subsample_log_likelihood = current_state->subsample_log_likelihood + current_state->calculate_path2_inversion_latest_log_normalising_constant_ratio(current_state->back().log_measurement_likelihood_means,
-                                                                                                                                                                             current_state->back().log_measurement_likelihood_variances,
-                                                                                                                                                                             path_sampling_inverse_incremental_temperature);
-        }
-      }
+      if ((this->estimator_type == 3) || (this->estimator_type == 4))
+        current_state->subsample_log_likelihood += this->path_sampling_increment(current_state->back(), this->sequencer.schedule_difference, path_mean, path_variance);
 
       current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
 

@@ -56,6 +56,22 @@ MetropolisHastingsMCMC* ConditionalImportanceMCMC::metropolis_hastings_mcmc_dupl
   return new ConditionalImportanceMCMC(*this);
 }
 
+void ConditionalImportanceMCMC::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  MetropolisHastingsMCMC::factor_needs(needs);
+  if (!this->by_element)
+    return;
+  FactorNeed need;
+  need.kind = FactorNeed::Kind::one_element_terms;
+  need.variable = this->candidates.get_variable();
+  need.who = "conditional_is(" + need.variable + ", …, by = element)";
+  need.because = "the move needs the elements of " + need.variable + " independent given the other variables";
+  need.advice = "Use by = block.";
+  need.given_factors = true;
+  need.factors = this->candidates.get_latent_factors();
+  needs.push_back(need);
+}
+
 Particle ConditionalImportanceMCMC::move(RandomNumberGenerator &rng,
                                          const Particle &particle) const
 {
@@ -69,10 +85,6 @@ Particle ConditionalImportanceMCMC::move_coupled(RandomNumberGenerator &rng,
   // (dev/algorithms/conditional-smc.md C4) factors reading u that are
   // estimates: each candidate carries its own (by = block)
   const std::vector<size_t> estimated = this->candidates.estimated_factors(particle);
-  if (!estimated.empty() && this->by_element)
-    Rcpp::stop("conditional_is(" + this->candidates.get_variable() + ", …, by = element): factor " + std::to_string(estimated[0] + 1) +
-               ", which reads " + this->candidates.get_variable() + ", is an estimate, which reads all of " + this->candidates.get_variable() +
-               " (not one element at a time); use by = block.");
   const std::string &u = this->candidates.get_variable();
   const arma::mat &current = static_cast<const Parameters&>(particle.parameters)[u];
   // point 1 the current u; points 2..N from u's statements given theta
@@ -180,11 +192,7 @@ void ConditionalImportanceMCMC::check_coupled_start(const Particle &x) const
   // own, from the factors' sources, which the coupled step gives both chains
   // in common; the kinds conditional_is does not take are refused here, at
   // the start of the pair, not in its first step
-  const std::vector<size_t> estimated = this->candidates.estimated_factors(x);
-  if (!estimated.empty() && this->by_element)
-    Rcpp::stop("conditional_is(" + this->candidates.get_variable() + ", …, by = element): factor " + std::to_string(estimated[0] + 1) +
-               ", which reads " + this->candidates.get_variable() + ", is an estimate, which reads all of " + this->candidates.get_variable() +
-               " (not one element at a time); use by = block.");
+  this->candidates.estimated_factors(x);
 }
 
 void ConditionalImportanceMCMC::coupled_move_in_place(RandomNumberGenerator &rng,

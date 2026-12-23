@@ -8,6 +8,7 @@
 #include "recipe_from_r.h"
 #include "builtin_registry.h"
 #include "ilike_language.h"
+#include "recipe_internal.h"
 #include "gaussian_mcmc_adaptor.h"
 #include "ilike_header.h"
 
@@ -172,6 +173,98 @@ SEXP bound_builtin_call(SEXP node, const std::string &role, SEXP constants, cons
 NumericVector recipe_function_numbers(SEXP compiled)
 {
   return ilike::recipe_from_R(compiled).function_pointer<ilike::NumericVectorPtr>()();
+}
+
+// The values of an SMC sequence (one only), its first included, with those
+// that steps = n adds.
+// [[Rcpp::export]]
+NumericVector smc_schedule(SEXP sequences, SEXP constants)
+{
+  const ilike::RecipeValue info = get_smc_sequencer_info(ilike::RecipeValue::list(), ilike::recipe_from_R(constants),
+                                                               ilike::recipe_from_R(sequences));
+  if (info[2].size() != 1)
+    stop("smc_schedule: one sequence is needed.");
+  return wrap(std::vector<double>(info[2][0]));
+}
+
+// The time index of a state-space model: its first and last values (the last
+// from the data's size, where the file gives it so), the times, and the
+// number of transitions between two of them.
+// [[Rcpp::export]]
+List ssm_time_index(SEXP recipe, SEXP constants)
+{
+  const ilike::RecipeValue model = ilike::recipe_from_R(recipe);
+  const bool has_data = model.contains("data");
+  const Data data = has_data ? get_data(model) : Data();
+  const ilike::RecipeValue info = get_ssm_info(model, ilike::recipe_from_R(constants), has_data ? &data : NULL);
+  return List::create(Named("index") = info[0].as_string(), Named("first") = info[1].as_double(), Named("last") = info[2].as_double(),
+                      Named("time") = info[3].as_string(), Named("initial_time") = info[4].as_double(),
+                      Named("time_difference") = info[5].as_string(), Named("time_step") = info[6].as_double(),
+                      Named("predictions") = info[7].as_double());
+}
+
+// What a function that the lowering generated returns, for write_algorithm():
+// a matrix that reads no parameters (a "..._numeric" argument of a Gaussian
+// model, whose value was fixed when the file was compiled), or a string (the
+// names of its data and state). takes_parameters: the matrix function's kind
+// (the entry's type 2).
+// [[Rcpp::export]]
+SEXP generated_function_value(SEXP f, bool string, bool takes_parameters)
+{
+  const ilike::RecipeValue reference = ilike::recipe_from_R(f);
+  if (string)
+    return Rcpp::wrap(reference.function_pointer<StringPtr>()());
+  if (takes_parameters)
+    return Rcpp::wrap(reference.function_pointer<GetMatrixPtr>()(Parameters()));
+  return Rcpp::wrap(reference.function_pointer<GetNoParamsMatrixPtr>()());
+}
+
+// The Gaussian prior that MFDS() uses and, if the lowering prepared it, the
+// known noise, read as do_enkmfds() reads them: for each variable its mean and covariance, on
+// the scale the ensemble moves on, and whether that is the logarithm; and the
+// covariance of each data variable's noise.
+// [[Rcpp::export]]
+List mfds_moments(SEXP recipe, SEXP constants)
+{
+  const ilike::RecipeValue model = ilike::recipe_from_R(recipe);
+  ilike::RecipeValue mfds;
+  const bool has_mfds = model.contains("mfds");
+  if (has_mfds)
+    mfds = model["mfds"];
+  Parameters point, covariances_of;
+  std::vector<std::string> log_variables;
+  if (has_mfds && mfds.contains("prior"))
+  {
+    Data moments = mfds["prior"].function_pointer<DataPtr>()();
+    const std::vector<std::string> names = moments.get_vector_variables();
+    for (const std::string &name : names)
+    {
+      if (name.find(':') != std::string::npos)
+        continue;
+      point[name] = moments[name];
+      covariances_of[name] = moments[name + ":cov"];
+      if (std::find(names.begin(), names.end(), name + ":log") != names.end())
+        log_variables.push_back(name);
+    }
+  }
+  else
+    get_gaussian_prior_moments(model, ilike::recipe_from_R(constants), point, covariances_of, log_variables);
+  List prior;
+  for (const std::string &name : point.get_vector_variables())
+    prior[name] = List::create(Named("mean") = Rcpp::wrap(arma::mat(point[name])), Named("covariance") = Rcpp::wrap(arma::mat(covariances_of[name])),
+                               Named("log") = (std::find(log_variables.begin(), log_variables.end(), name) != log_variables.end()));
+  List noise;
+  if (has_mfds && mfds.contains("noise") && mfds.contains("data_variable"))
+  {
+    if (mfds.contains("log_transform"))
+      point = mfds["log_transform"].function_pointer<TransformPtr>()(point);
+    Data covariances = mfds["noise"].function_pointer<TransformPtr>()(point);
+    std::stringstream data(mfds["data_variable"].function_pointer<StringPtr>()());
+    std::string name;
+    while (std::getline(data, name, ';'))
+      noise[name] = Rcpp::wrap(arma::mat(covariances[name]));
+  }
+  return List::create(Named("prior") = prior, Named("noise") = noise);
 }
 
 // The target acceptance rate of a mirror proposal in d dimensions, unless given.

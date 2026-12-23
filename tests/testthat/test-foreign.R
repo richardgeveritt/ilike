@@ -40,7 +40,7 @@ test_that("constants used in calls to other languages need values when compiling
                "model {", "  prior p = density(log = r::dnorm(theta, 0, s, log = TRUE), simulate = r::list(theta = rnorm(1, 0, s)))",
                "  factor lik = r::dnorm(data$x, theta, 1, log = TRUE)", "}"), f)
   expect_error(ilike::compile(f), "The constant\\(s\\) s are used in a call to another language")
-  recipe = ilike::compile(f, model_parameter_list = list(s = 2))
+  recipe = ilike::compile(f, constants = list(s = 2))
   truth = dnorm(0.5, 0, 2, log = TRUE) + dnorm(1, 0.5, 1, log = TRUE)
   expect_equal(ilike::evaluate_log(recipe, parameters = list(theta = 0.5)), truth, tolerance = 1e-10)
 })

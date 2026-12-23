@@ -67,6 +67,31 @@ void SequentialSMCWorker::set_unnormalised_log_incremental_weights(const arma::c
   this->log_unnormalised_incremental_weights = weights;
 }
 
+// (C2840, AL-1) a spare object of a first generation (the SMC offers the
+// objects a dropped run left: ParticleFilter), ready to be filled as a new
+// particle; NULL if there is none. An object of another kind is freed.
+static SinglePointMoveOutput* take_first_generation_spare(Particles* generation)
+{
+  while (!generation->spare.empty())
+  {
+    MoveOutput* object = generation->take_spare();
+    SinglePointMoveOutput* output = dynamic_cast<SinglePointMoveOutput*>(object);
+    if (output == NULL)
+    {
+      delete object;
+      continue;
+    }
+    // what refill does not set, as a new particle has them
+    Particle &particle = output->back();
+    particle.proposal_serial = 0;
+    particle.proposal_log_ratio = 0.0;
+    particle.tuning = NULL;
+    particle.move_state.reset();
+    return output;
+  }
+  return NULL;
+}
+
 void SequentialSMCWorker::specific_simulate(Particles* next_particles)
 {
   RandomNumberGenerator local_rng(*this->get_rng());
@@ -82,7 +107,26 @@ void SequentialSMCWorker::specific_simulate(Particles* next_particles)
     // (DA3) a stream per point
     if (this->the_smc->has_per_point_streams())
       local_rng.seed(this->get_seed() + i);
-    if (by_position)
+    // (C2840) made in an object a dropped run left, when there is one: the
+    // same draws as a new particle's
+    SinglePointMoveOutput* spare = take_first_generation_spare(next_particles);
+    if (spare != NULL)
+    {
+      if (by_position)
+        this->the_smc->particle_simulator->simulate_into_at(i, local_rng, spare->back(),
+                                                            this->the_smc->factors.get(),
+                                                            &this->the_smc->proposals_to_transform_for,
+                                                            &this->the_smc->proposals_to_find_gradient_for,
+                                                            this->the_smc->sequencer.schedule_parameters);
+      else
+        this->the_smc->particle_simulator->simulate_into(local_rng, spare->back(),
+                                                         this->the_smc->factors.get(),
+                                                         &this->the_smc->proposals_to_transform_for,
+                                                         &this->the_smc->proposals_to_find_gradient_for,
+                                                         this->the_smc->sequencer.schedule_parameters);
+      next_particles->push_back(spare);
+    }
+    else if (by_position)
       next_particles->push_back(this->the_smc->particle_simulator->simulate_at(i, local_rng,
                                                                                this->the_smc->factors.get(),
                                                                                &this->the_smc->proposals_to_transform_for,
@@ -119,7 +163,27 @@ void SequentialSMCWorker::specific_simulate(Particles* next_particles,
     // (DA3) a stream per point
     if (this->the_smc->has_per_point_streams())
       local_rng.seed(this->get_seed() + i);
-    if (by_position)
+    // (C2840) as above
+    SinglePointMoveOutput* spare = take_first_generation_spare(next_particles);
+    if (spare != NULL)
+    {
+      if (by_position)
+        this->the_smc->particle_simulator->simulate_into_at(i, local_rng, spare->back(),
+                                                            this->the_smc->factors.get(),
+                                                            &this->the_smc->proposals_to_transform_for,
+                                                            &this->the_smc->proposals_to_find_gradient_for,
+                                                            conditioned_on_parameters,
+                                                            this->the_smc->sequencer.schedule_parameters);
+      else
+        this->the_smc->particle_simulator->simulate_into(local_rng, spare->back(),
+                                                         this->the_smc->factors.get(),
+                                                         &this->the_smc->proposals_to_transform_for,
+                                                         &this->the_smc->proposals_to_find_gradient_for,
+                                                         conditioned_on_parameters,
+                                                         this->the_smc->sequencer.schedule_parameters);
+      next_particles->push_back(spare);
+    }
+    else if (by_position)
       next_particles->push_back(this->the_smc->particle_simulator->simulate_at(i, local_rng,
                                                                                this->the_smc->factors.get(),
                                                                                &this->the_smc->proposals_to_transform_for,
@@ -137,54 +201,6 @@ void SequentialSMCWorker::specific_simulate(Particles* next_particles,
     if (this->the_smc->proposal_is_evaluated==true)
     {
       next_particles->back()->back().previous_target_evaluated = this->the_smc->particle_simulator->evaluate(next_particles->back()->back());
-    }
-    
-  }
-
-}
-
-void SequentialSMCWorker::subsample_specific_simulate(Particles* next_particles)
-{
-  RandomNumberGenerator local_rng(*this->get_rng());
-  local_rng.seed(this->get_seed());
-  
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    
-    next_particles->push_back(this->the_smc->particle_simulator->subsample_simulate(local_rng,
-                                                                                    this->the_smc->factors.get(),
-                                                                                    &this->the_smc->proposals_to_transform_for,
-                                                                                    &this->the_smc->proposals_to_find_gradient_for,
-                                                                                    this->the_smc->sequencer.schedule_parameters));
-    
-    if (this->the_smc->proposal_is_evaluated==true)
-    {
-      next_particles->back()->back().previous_target_evaluated = this->the_smc->particle_simulator->subsample_evaluate(next_particles->back()->back());
-    }
-    
-  }
-
-}
-
-void SequentialSMCWorker::subsample_specific_simulate(Particles* next_particles,
-                                                      const Parameters &conditioned_on_parameters)
-{
-  RandomNumberGenerator local_rng(*this->get_rng());
-  local_rng.seed(this->get_seed());
-  
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    
-    next_particles->push_back(this->the_smc->particle_simulator->subsample_simulate(local_rng,
-                                                                                    this->the_smc->factors.get(),
-                                                                                    &this->the_smc->proposals_to_transform_for,
-                                                                                    &this->the_smc->proposals_to_find_gradient_for,
-                                                                                    conditioned_on_parameters,
-                                                                                    this->the_smc->sequencer.schedule_parameters));
-    
-    if (this->the_smc->proposal_is_evaluated==true)
-    {
-      next_particles->back()->back().previous_target_evaluated = this->the_smc->particle_simulator->subsample_evaluate(next_particles->back()->back());
     }
     
   }
@@ -217,35 +233,6 @@ void SequentialSMCWorker::pf_initial_weight(Particles &current_particles)
   for (size_t i = 0; i < this->get_number_of_particles(); ++i)
   {
     this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().evaluate_likelihoods(&index) - current_particles[i]->back().previous_target_evaluated;
-  }
-}
-
-void SequentialSMCWorker::subsample_weight(const Index* index,
-                                           Particles &current_particles)
-{
-
-  // Set up likelihood estimators with all particles.
-  //for (std::vector< std::vector<LikelihoodEstimatorOutput*> >::const_iterator l = this->likelihood_estimator_outputs.begin();
-  //     l!=this->likelihood_estimator_outputs.end();
-  //     ++l)
-  //{
-  //  // Set up each estimator.
-  //  // Not done yet.
-  //}
-  
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().subsample_evaluate_likelihoods(index) - current_particles[i]->back().subsample_previous_target_evaluated;
-  }
-
-}
-
-void SequentialSMCWorker::subsample_pf_initial_weight(Particles &current_particles)
-{
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    VectorIndex index(0);
-    this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().subsample_evaluate_likelihoods(&index) - current_particles[i]->back().previous_target_evaluated;
   }
 }
 
@@ -407,106 +394,6 @@ void SequentialSMCWorker::specific_move(Particles* next_particles,
     
   }
   
-}
-
-void SequentialSMCWorker::subsample_specific_move(Particles* next_particles,
-                                                  const Particles* current_particles)
-{
-  RandomNumberGenerator local_rng(*this->get_rng());
-  local_rng.seed(this->get_seed());
-  
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    next_particles->push_back(this->the_smc->subsample_move(local_rng,
-                                                            (*current_particles)[current_particles->ancestor_variables[i]]->back()));
-    next_particles->back()->back().previous_self = &(*current_particles)[current_particles->ancestor_variables[i]]->back();
-  }
-  
-}
-
-void SequentialSMCWorker::subsample_smcfixed_weight(const Index* index,
-                                                    Particles &current_particles)
-{
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    current_particles[i]->back().subsample_evaluate_smcfixed_part_of_likelihoods(index);
-  }
-}
-
-void SequentialSMCWorker::subsample_smcadaptive_given_smcfixed_weight(const Index* index,
-                                                                      Particles &current_particles)
-{
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().subsample_evaluate_smcadaptive_part_given_smcfixed_likelihoods(index) - current_particles[i]->back().subsample_previous_target_evaluated;
-    
-  }
-}
-
-void SequentialSMCWorker::subsample_smcadaptive_given_smcfixed_evaluate_target(const Index* index,
-                                                                               Particles &current_particles)
-{
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().subsample_evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
-    
-  }
-}
-
-void SequentialSMCWorker::subsample_marginal_weight(const Index* index,
-                                                    Particles &current_particles,
-                                                    Particles &previous_particles,
-                                                    ProposalKernel* proposal_kernel)
-{
-  arma::colvec terms(this->get_number_of_particles());
-  
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    // If proposal is Gaussian, might be able to use the fast Gauss transform in low-dim
-    for (size_t j = 0; j < this->get_number_of_particles(); ++j)
-    {
-      terms[j] = current_particles.previous_normalised_log_weights[j] + proposal_kernel->evaluate_kernel(current_particles[i]->back(),
-                                                                                                         previous_particles[previous_particles.ancestor_variables[j]]->back());
-    }
-    
-    this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().subsample_evaluate_likelihoods(index) - log_sum_exp(terms);
-    
-  }
-}
-
-void SequentialSMCWorker::subsample_generic_weight(const Index* index,
-                                                   Particles &current_particles,
-                                                   Particles &previous_particles,
-                                                   ProposalKernel* proposal_kernel,
-                                                   ProposalKernel* L_kernel)
-{
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    
-    this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().subsample_evaluate_likelihoods(index)
-    + L_kernel->subsample_evaluate_kernel(previous_particles[previous_particles.ancestor_variables[i]]->back(),
-                                          current_particles[i]->back())
-    - previous_particles[previous_particles.ancestor_variables[i]]->back().subsample_target_evaluated
-    - proposal_kernel->subsample_evaluate_kernel(current_particles[i]->back(),
-                                                 previous_particles[previous_particles.ancestor_variables[i]]->back());
-    
-  }
-}
-
-void SequentialSMCWorker::subsample_pf_weight(const Index* index,
-                                              Particles &current_particles,
-                                              Particles &previous_particles,
-                                              ProposalKernel* proposal_kernel)
-{
-  for (size_t i = 0; i < this->get_number_of_particles(); ++i)
-  {
-    
-    this->log_unnormalised_incremental_weights[i] = current_particles[i]->back().subsample_evaluate_likelihoods(index);
-    if (proposal_kernel!=NULL)
-      this->log_unnormalised_incremental_weights[i] = this->log_unnormalised_incremental_weights[i] - proposal_kernel->subsample_evaluate_kernel(current_particles[i]->back(),
-                                                                                                                                                 previous_particles[previous_particles.ancestor_variables[i]]->back());
-    
-  }
 }
 
 // Set up likelihood estimators with all particles.

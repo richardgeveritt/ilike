@@ -52,12 +52,13 @@
 #' draw costs an inner fit, as a design point does.
 #' @param transform (optional) "auto" (default) or "none": the scale of theta's Gaussian, as in \code{Laplace}.
 #' @param algorithm (optional) The name of an algorithm section whose settings apply.
-#' @param model_parameter_list (optional) Values for the constants of the model.
-#' @param algorithm_parameter_list (optional) Values for the algorithm's parameters.
+#' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param seed (optional) The seed of the random numbers (default 1).
 #' @param theta_derivatives Required: "differences". The likelihood integrated over x has an exact gradient (through the
 #' inner mode), but theta's Hessian would need fourth derivatives, so it is made by central differences of the gradient
 #' (or of the value, for a term without third derivatives), which must be asked for.
+#' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{theta}, a data frame of the design points (theta on the model's scale, the log density on the
 #' transformed scale and the normalised weight); \code{theta_summary} (each component of theta: mean and sd under the
 #' weights); \code{latent}, a data frame with one row per element of the latent field (mean, sd, and the 2.5\%, 50\%
@@ -82,8 +83,7 @@ INLA = function(recipe,
                 draws = 0,
                 transform = "auto",
                 algorithm = NULL,
-                model_parameter_list = list(),
-                algorithm_parameter_list = list(),
+                constants = list(),
                 seed = 1,
                 theta_derivatives = NULL,
                 latent = "auto",
@@ -93,8 +93,11 @@ INLA = function(recipe,
                 check_method = "importance",
                 check_moves = 5,
                 check_rho = NULL,
-                simplified_cutoff = 0)
+                simplified_cutoff = 0,
+                model_parameter_list,
+                algorithm_parameter_list)
 {
+  refuse_old_parameter_lists(names(match.call()))
   # (C557, C560) theta's Hessian is made by differences (of the exact gradient
   # through the inner mode), which are asked for explicitly (owner: "Keep it required")
   if (!identical(theta_derivatives, "differences"))
@@ -104,11 +107,12 @@ INLA = function(recipe,
     stop("INLA: latent is \"auto\", \"simplified\" or \"gaussian\".", call. = FALSE)
   reset_informs()
   if (is.character(recipe))
-    recipe = compile(filenames = recipe, model_parameter_list = model_parameter_list)
+    recipe = compile(filenames = recipe, constants = constants)
   if (!identical(recipe$language, "ilike"))
     stop("INLA: a recipe in the ilike language is needed.")
-  prepared = if (length(recipe$algorithms) > 0) prepare_recipe(recipe, algorithm, model_parameter_list, transform_allowed = TRUE) else
-    list(recipe = recipe, model_parameter_list = model_parameter_list, settings = list())
+  warn_flat_evidence(recipe, "INLA")
+  prepared = if (length(recipe$algorithms) > 0) prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE) else
+    list(recipe = recipe, constants = constants, settings = list())
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
   variables = as.character(recipe$laplace$variables)
   if (length(variables) == 0)
@@ -116,7 +120,7 @@ INLA = function(recipe,
 
   # 1. theta's mode and Hessian (Laplace on theta, its likelihood integrated over x by Laplace)
   L = Laplace(recipe, initial_values = initial_values, draws = 0, transform = transform, algorithm = algorithm,
-              model_parameter_list = model_parameter_list, algorithm_parameter_list = algorithm_parameter_list, seed = seed,
+              constants = constants, seed = seed,
               derivatives = theta_derivatives)
   m = length(L$mode_transformed)
   e = eigen(L$covariance_transformed, symmetric = TRUE)
@@ -136,7 +140,7 @@ INLA = function(recipe,
   # (I4 (c)) check: importance draws of x at each point
   # (A) method: "importance" (C563) or "annealed" (tempered SMC, pCN moves)
   evaluate = function(u, counts = integer(0), simplified = integer(0), required = FALSE, check = 0, method = "importance")
-    do_inla_points(prepared$recipe, prepared$model_parameter_list, algorithm_parameter_list, start, variables,
+    do_inla_points(prepared$recipe, prepared$constants, proposal_constants(prepared$recipe, prepared$constants), start, variables,
                    transform_source, sweep(u %*% t(root), 2, L$mode_transformed, "+"), seed, as.integer(counts),
                    as.integer(simplified), required, as.integer(check), method, as.integer(check_moves),
                    if (is.null(check_rho)) NA_real_ else as.numeric(check_rho), as.numeric(simplified_cutoff))
