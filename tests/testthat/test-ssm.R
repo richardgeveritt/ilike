@@ -161,7 +161,7 @@ test_that("KF and EnKF likelihoods in MCMC write their output and the chain load
                "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}", "cpp {",
                "arma::mat transition_matrix(const Parameters &parameters) { arma::mat A(1, 1); A(0, 0) = parameters[\"a\"][0]; return A; }", "}",
                "algorithm kalman {", "}"), file.path(d, "inner.ilike"))
-  for (factor in c("kf(inner)", "enkf(inner, ensemble_members = 20, shifter = \"stochastic\")")) {
+  for (factor in c("kf(inner, iterations_to_store = 1)", "enkf(inner, ensemble_members = 20, shifter = \"stochastic\", iterations_to_store = 1)")) {
     writeLines(c("import \"inner.ilike\" as inner", paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {",
                  "  a ~ unif(-1, 1)", paste0("  factor filter = ", factor), "}",
                  "algorithm mcmc {", "  move m = metropolis(norm_rw(a, 0.2))", "  termination = iterations(50)", "}"), file.path(d, "outer.ilike"))

@@ -129,6 +129,7 @@ protected:
                      const std::string &index = "");
 
   size_t compact_size() const;
+  size_t record_size(const double *values) const;
   int adaptive_summary_size() const;
   void adaptive_summary(double *values) const;
   double smcadaptive_from_summary(const double *values,

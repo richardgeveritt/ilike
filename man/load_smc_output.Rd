@@ -31,7 +31,7 @@ load_smc_output(
 
 \item{as.mcmc}{(optional) Output treats particles as different MCMC chains.}
 
-\item{as.enk}{(optional) Output treats particles as an ensemble.}
+\item{as.enk}{(optional) Output treats particles as an ensemble. Not needed with nesting_level = 1, where the kind of the inner algorithm is found from its output.}
 
 \item{which.targets}{(optional) The indices of the targets to output (defaults to all).}
 
@@ -53,6 +53,7 @@ A data frame containing the SMC output. For SMC with MCMC moves,
   moved it there (with waste-free chains every state of a chain is a
   particle), with its LogWeight; the weights of a target's rows are
   normalised to sum to 1.
+With nesting_level = 1 and a Kalman filter as the factor, each point is the mean of the filter's state, and the columns whose names start with Covariance hold its covariance matrix.
 }
 \description{
 Loading SMC output into R memory.

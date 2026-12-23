@@ -4,6 +4,9 @@
 test_that("SampleStore stores, selects and rebuilds points like Parameters", {
   r = ilike:::sample_store_check()
   expect_equal(r$size, 5)
+  # (C2310) wide points (1,000 extra columns): room for the three asked for, not for 16; then it grows
+  expect_equal(r$wide_bytes, 3*8*(1000 + 7))
+  expect_equal(r$wide_last, 0:4)
   # columns of the chosen variables in the chosen order, as get_rowvec gives them
   expect_equal(r$matrix, r$expected)
   # fill_transposed writes the transpose from the given column on

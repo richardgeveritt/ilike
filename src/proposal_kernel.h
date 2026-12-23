@@ -183,6 +183,9 @@ public:
   
   Particle subsample_move(RandomNumberGenerator &rng,
                           const Particle &particle) const;
+  Particle subsample_move(RandomNumberGenerator &rng,
+                          const Particle &particle,
+                          const Index* new_outputs_index) const; // (C2300)
   
   Particle subsample_move(RandomNumberGenerator &rng,
                           const std::string &variable,

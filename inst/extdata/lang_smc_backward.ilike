@@ -1,9 +1,9 @@
 // SMC() with weighting = backward: Del Moral, Doucet and Jasra's sampler,
 // each particle drawn
 // from a forward kernel K around a resampled particle and weighted with the
-// backward kernel L = K evaluated backwards. The weight is valid for any K
-// with a density, so the evidence is unbiased whether or not K leaves the
-// targets invariant: a random walk, or an unadjusted Langevin step.
+// backward kernel L = K evaluated backwards (cut to the target's support when
+// K can step outside it). The evidence is unbiased whether or not K leaves
+// the targets invariant: a random walk, or an unadjusted Langevin step.
 // The conjugate model of lang_marginal_smc.ilike: theta ~ N(0, I_2),
 // y_i ~ N(theta[1] + theta[2], 1); the exact log evidence is that of
 // y ~ N(0, I_5 + 2).

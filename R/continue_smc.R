@@ -44,8 +44,8 @@ write_data_record = function(recipe, results_directory)
 #' continues exactly too: each particle's filter at the stored run's end (a particle filter's particles and weights,
 #' an ensemble Kalman filter's members, a Kalman filter's mean and covariance, with its estimate) is read back. The filter's \code{ssm(..., last_index = ...)} is raised by the number of new
 #' rows, each row being one observation, and a hidden Markov model's \code{forward(...)}, which keeps nothing between
-#' steps, needs only that. A particle filter with the exchange step starts from the stored run's
-#' last number of particles. The ensemble Kalman filter's exchange step, a filter that keeps a path among the
+#' steps, needs only that. A particle or ensemble Kalman filter with the exchange step starts from the
+#' stored run's last number of particles or members. A filter that keeps a path among the
 #' parameters (\code{path = x}) and a state-space model written as model statements whose number of times is fixed
 #' when compiling are refused (a hidden Markov model written with loops to the data's size,
 #' \code{for (t in 2:length(y))}, continues); a last index written \code{length(y) - 1} is read from the data. A simulation-based likelihood
@@ -487,7 +487,7 @@ continue_SMC = function(results,
       type = filter_type(recipe$factor[[k]])
       folder = file.path(results, "ilike_smc", final, paste0("factor", k, switch(type, pf = "_smc", kf = "_kf", "_enk")))
       file = file.path(folder, "output.h5")
-      # (a Kalman filter: its posterior mean and covariance after the committed observations, if the stored run kept
+      # (a Kalman filter: its posterior mean and covariance after the observations taken in, if the stored run kept
       # them; if not, it is run again through the old rows)
       if (type == "kf")
       {
@@ -496,10 +496,18 @@ continue_SMC = function(results,
           return(rerun)
         h = hdf5r::H5File$new(file, mode = "r")
         on.exit(h$close_all())
-        if (!("posterior" %in% names(h)))
+        # ("posterior": runs stored by earlier versions)
+        if (!any(c("posterior", "committed_steps") %in% names(h)))
           return(rerun)
         d = hdf5r::h5attr(h, "packed_state_size")
-        states = h[["posterior"]]$read()
+        if ("posterior" %in% names(h))
+          states = h[["posterior"]]$read()
+        else
+        {
+          group = h[["iteration/1"]]
+          states = rbind(matrix(as.numeric(group[["vector_points"]]$read()), nrow = d),
+                         matrix(as.numeric(group[["posterior_covariances"]]$read()), nrow = d^2))
+        }
         if (is.null(dim(states)))
           states = matrix(states, nrow = d + d^2)
         else if (nrow(states) != d + d^2)
@@ -543,7 +551,8 @@ continue_SMC = function(results,
                   log_likelihoods = estimates[which_chosen], committed = n_old)
       if (type == "enkf")
       {
-        # (the observations each stored ensemble committed: the last, or one fewer when the last was only weighted)
+        # (the observations each stored ensemble was updated by: the last, or, in runs stored by earlier versions, one fewer
+        # when the last was only weighted; not whole when the run ended with a share of an observation)
         steps = h[["committed_steps"]]$read()[which_chosen]
         if ((length(unique(steps)) != 1) || !(steps[1] %in% c(n_old - 1, n_old)))
           stop(paste("continue_SMC: factor ", k, "'s stored ensembles did not end at the run's last observation.", sep = ""), call. = FALSE)

@@ -15,6 +15,7 @@ using namespace Rcpp;
 
 namespace ilike
 {
+struct NestedRecords;
 
 class EnsembleKalman;
 class EnsembleKalmanFilter;
@@ -109,24 +110,42 @@ public:
   // (C264) a compact record when nothing is stored (iterations_to_store =
   // 0, the default inside another algorithm): the log-likelihood, and the
   // file write_to_file would make (its attributes only); an MCMC chain then
-  // stores each iteration as numbers instead of a copy of the particle
-  // (smc2.md CF) for a filter that follows its caller (SMC^2) and keeps its
-  // number of members (no exchange step), the record also holds its latest
-  // ensemble, which continue_SMC reads back: [0] the log-likelihood, [1] 1 if
-  // an ensemble is recorded, [2] the committed log-likelihood, [3] the
-  // observations committed, then each member's packed state, member by member
+  // stores each iteration as numbers instead of a copy of the particle.
+  // (C2270) A filter that follows its caller (SMC^2) is written as a particle
+  // filter is: one run per stored outer state, the ensemble given the
+  // observations its caller has taken in (a particle filter's particles
+  // weighted by the latest of them; here the members updated by it). Its
+  // record: [0] its length (C2340: with the exchange step the ensembles grow
+  // between the caller's steps, never within a chain), [1] 1 if there is an
+  // ensemble to write, [2] the log-likelihood, [3] the time, [4] the latest
+  // observation's log-likelihood increment, [5] the observations taken in
+  // (plus the share of one partly in), [6] the log-likelihood of those, then
+  // each member's packed state, member by member. continue_SMC reads it back
   size_t compact_size() const;
+  size_t record_size(const double *values) const { return (this->compact_size() <= 1) ? this->compact_size() : size_t(values[0]); }
   void compact_values(double *values) const;
   void write_compact_values(const std::string &directory_name,
                             const std::string &index,
                             const double *values);
   HighFive::File& output_file(const std::string &dir_name);
+  // (C2270) of a filter inside another algorithm
+  size_t packed_state_size() const;
+  void fill_record(std::vector<double> &values) const;
+  void write_record(const std::string &dir_name, const double *values, size_t size);
+  void write_stored_ensembles(const std::string &dir_name);
+  NestedRecords& nested_file(const std::string &dir_name);
   // (dev/plan.md 3.21 (c2''')) following the caller's data tempering: the
   // observations committed, their log-likelihood, and whether this output has
   // been run through the caller's committed observations yet
   size_t followed_steps = 0;
   double committed_log_likelihood = 0.0;
   bool caught_up = false;
+  // (C2270) the share of the observation after the committed ones that the
+  // latest ensemble was last weighted by (1: the whole; 0: none)
+  double trial_share = 0.0;
+  // (C2330) that observation's log-likelihood increment, once worked out
+  bool next_increment_known = false;
+  double next_increment = 0.0;
   void advance_at_caller_target(const Parameters &parameters);
   bool repoint_estimator(LikelihoodEstimator* estimator_in); // (C270)
   // (dev/plan.md 3.22 U9 R3b) correlated estimates: a proposed output runs

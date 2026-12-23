@@ -101,3 +101,82 @@ test_that("weighting = backward: the evidence is unbiased with a random walk and
   expect_equal(m, exact$mean, tolerance = 0.05)
   expect_equal(sqrt(sum(w*(s - m)^2)), exact$sd, tolerance = 0.1)
 })
+
+# (C2240) A kernel on the model's scale can step outside the prior's support
+# (a uniform or gamma prior). The backward kernel is then cut to the support:
+# without that the evidence was too small (here 0.6 to 0.8 of its value).
+test_that("weighting = backward: the evidence is unbiased when the kernel can leave the prior's support", {
+
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  section = function(name, ...) c(paste("algorithm", name, "{"), "  weighting = backward", paste0("  ", c(...)),
+                                  "  sequence = annealing(power, [0, 0.25, 0.5, 1])", "}")
+  model = function(prior) {
+    writeLines(c("data { y = 1.5 }", "model {", paste("  u ~", prior), "  y ~ norm(u, 1)", "}",
+                 section("walk", "kernel = norm_rw(u, 1)"), section("langevin", "kernel = langevin(u, 1, 0.5)"),
+                 section("twisted", "kernel = norm_rw(u, 0.5)", "twisting = controlled(iterations = 1)")), f)
+    suppressMessages(ilike::compile(f))
+  }
+  evidence = function(recipe, algorithm, seed, ...)
+    as.numeric(suppressMessages(ilike::SMC(recipe, algorithm = algorithm, number_of_particles = 200, seed = seed, ...)))
+  uniform = model("unif(0, 3)")
+  # only these priors are marked: a normal prior's runs are as before
+  expect_true("prior_supports" %in% names(uniform$algorithms$walk))
+  expect_false("prior_supports" %in% names(model("norm(0, 1)")$algorithms$walk))
+  # the extra draws come in chunks with their own streams
+  for (algorithm in c("walk", "langevin"))
+    expect_identical(evidence(uniform, algorithm, 1, parallel = TRUE), evidence(uniform, algorithm, 1))
+
+  skip_on_cran() # 250 short runs
+  exact = log(integrate(function(u) dnorm(1.5, u)/3, 0, 3)$value)
+  for (algorithm in c("walk", "langevin", "twisted")) {
+    z = exp(sapply(1:50, function(s) evidence(uniform, algorithm, s)) - exact)
+    expect_lt(abs(mean(z) - 1), 3*sd(z)/sqrt(length(z)), label = algorithm)
+  }
+  positive = model("gamma(2, 1)")
+  exact = log(integrate(function(u) dgamma(u, 2, 1)*dnorm(1.5, u), 0, Inf)$value)
+  for (algorithm in c("walk", "langevin")) {
+    z = exp(sapply(1:50, function(s) evidence(positive, algorithm, s)) - exact)
+    expect_lt(abs(mean(z) - 1), 3*sd(z)/sqrt(length(z)), label = paste("gamma,", algorithm))
+  }
+})
+
+# (C2260) The same where the likelihood is zero in places. A statement such as
+# y ~ unif(u - 1, u + 1) is known to have zeros; any other likelihood is
+# corrected from the first zero a run meets, and costs nothing until then.
+test_that("weighting = backward: the evidence is unbiased where the likelihood is zero in places, at no cost elsewhere", {
+
+  f = tempfile(fileext = ".ilike")
+  on.exit({ unlink(f); Sys.unsetenv("ILIKE_TEST_LOUD") }, add = TRUE)
+  section = c("algorithm walk {", "  weighting = backward", "  kernel = norm_rw(u, 1)", "  sequence = annealing(power, [0, 0.25, 0.5, 1])", "}")
+  model = function(likelihood, extra = NULL) {
+    writeLines(c("data { y = 1.5 }", "model {", "  u ~ norm(0, 1)", likelihood, "}", extra, section), f)
+    suppressMessages(ilike::compile(f))
+  }
+  # a likelihood written by the user, which prints a line at each evaluation
+  written = function(value) model("  factor lik = cpp::ll", c("cpp {",
+    "double ll(const Parameters &parameters, const Data &data) {", "  if (std::getenv(\"ILIKE_TEST_LOUD\")) Rprintf(\"L\\n\");",
+    "  double u = parameters[\"u\"](0), y = data[\"y\"](0);", paste0("  return ", value, ";"), "}", "}"))
+  evidence = function(recipe, seed, ...) as.numeric(suppressMessages(ilike::SMC(recipe, algorithm = "walk", number_of_particles = 200, seed = seed, ...)))
+  evaluations = function(recipe) {
+    Sys.setenv(ILIKE_TEST_LOUD = "1")
+    lines = utils::capture.output(evidence(recipe, 1))
+    Sys.unsetenv("ILIKE_TEST_LOUD")
+    sum(lines == "L")
+  }
+  known = model("  y ~ unif(u - 1, u + 1)")
+  expect_identical(known$algorithms$walk$likelihood_supports, "u")
+  expect_null(model("  y ~ norm(u, 1)")$algorithms$walk$likelihood_supports)
+  expect_identical(evidence(known, 1, parallel = TRUE), evidence(known, 1))
+  # never zero: one evaluation at each particle of the three generations
+  expect_equal(evaluations(written("dnorm(y, u, 1.0)")), 600)
+  zeros = written("(std::fabs(y - u) < 1.0) ? -std::log(2.0) : -std::numeric_limits<double>::infinity()")
+  expect_gt(evaluations(zeros), 600)
+
+  skip_on_cran() # 100 short runs
+  exact = log(0.5*(pnorm(2.5) - pnorm(0.5)))
+  for (recipe in list(known, zeros)) {
+    z = exp(sapply(1:50, function(s) evidence(recipe, s)) - exact)
+    expect_lt(abs(mean(z) - 1), 3*sd(z)/sqrt(length(z)))
+  }
+})

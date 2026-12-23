@@ -71,6 +71,8 @@ public:
   }
   void set_waste_free_chains(size_t waste_free_chains_in) { this->waste_free_chains = waste_free_chains_in; }
   size_t get_waste_free_chains() const { return this->waste_free_chains; }
+  // (C2320) the number of waste-free chains moved together, 0 for chunk_size
+  void set_waste_free_chunk_size(size_t chunk_size_in) { this->waste_free_chunk_size = chunk_size_in; }
   // (dev/plan.md 3.22 U4) the particles the next run starts from (as many as
   // the number of particles; used once). With from_first_target they are
   // draws from the first target, so the first weights are its ratio to the
@@ -422,6 +424,10 @@ public:
   
   virtual MoveOutput* move(RandomNumberGenerator &rng,
                            const Particle &particle) const=0;
+  // (C2230) as move, from a particle the caller no longer needs: a sampler
+  // whose moves start from a copy of the particle can start from it instead
+  virtual MoveOutput* move_from(RandomNumberGenerator &rng,
+                                Particle &&start) const { return this->move(rng, start); }
 
   // (L1, dev/algorithms/optimisation.md) the tuning of particle i for the
   // sequential worker's moves (esjd in a run given conditioned parameters:
@@ -728,6 +734,7 @@ protected:
   // number_of_particles/M states (the ancestor and that many minus one MCMC
   // moves), all of which form the next generation. 0: standard SMC.
   size_t waste_free_chains = 0;
+  size_t waste_free_chunk_size = 0;
 
   // Progress bar (dev/plan.md 3.11): only for the top-level algorithm (set
   // from the recipe by the R wrappers; never copied to inner estimators).
@@ -748,7 +755,9 @@ protected:
   int factor_chunk_mode() const;
   // each particle's move is move(); tunings: each particle's own settings
   // (NULL: none); after_move(i, ancestor, moved), on the thread that moved
-  // it; after_wave(particles done), on the main thread
+  // it; after_wave(particles done), on the main thread; hand_over: the last
+  // particle moved from an ancestor takes its factor variables
+  // (AncestorHandOver: only if nothing reads them after the moves)
   void move_particles_in_chunks(Particles* next_particles,
                                 Particles* current_particles,
                                 bool copies,
@@ -756,7 +765,8 @@ protected:
                                 const std::vector<ParticleTuning>* tunings = NULL,
                                 const std::function<void(size_t, const Particle&, MoveOutput&)> &after_move =
                                   std::function<void(size_t, const Particle&, MoveOutput&)>(),
-                                const std::function<void(size_t)> &after_wave = std::function<void(size_t)>());
+                                const std::function<void(size_t)> &after_wave = std::function<void(size_t)>(),
+                                bool hand_over = false);
   void repoint_after_drawing_from_group(Particles* next_particles);
 
   

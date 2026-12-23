@@ -15,6 +15,7 @@ using namespace Rcpp;
 
 namespace ilike
 {
+struct NestedRecords;
 
 class KalmanFilterOutput;
 class KalmanUpdater;
@@ -87,6 +88,10 @@ public:
   // output is run through the observations committed so far.
   void set_follows_caller_target(const std::string &fraction_variable, bool anneal);
   bool advances_at_caller_target() const { return this->follows_caller_target; }
+  // (C2290) a filter inside another algorithm: its runs are written as a
+  // particle filter's are, all the outer points' in one file
+  void set_nested_output();
+  bool is_written_while_following() const { return this->follows_caller_target && (this->nested_records != NULL); }
   // (C270) parallel outer chunks: a copy (its own predictor and updaters,
   // and the shared state an evaluation changes) runs in each chunk group; the
   // filter draws no random numbers; its outputs are repointed afterwards
@@ -196,6 +201,8 @@ protected:
   
   std::shared_ptr<HighFive::File> h5_file;
   std::string h5_file_path;
+  // (C2290: NULL unless nested; shared by the copies of this filter)
+  std::shared_ptr<NestedRecords> nested_records;
   
 };
 }

@@ -69,4 +69,14 @@ const MCMC* DeterministicScanStandardMCMCOutput::get_mcmc() const
 {
   return this->mcmc.get();
 }
+
+bool DeterministicScanStandardMCMCOutput::point_to_mcmc(const MCMC* mcmc_in)
+{
+  // (shared moves are held as a pointer to non-const, as when the chain is made)
+  DeterministicScanMCMC* moves = const_cast<DeterministicScanMCMC*>(dynamic_cast<const DeterministicScanMCMC*>(mcmc_in));
+  if ((moves == NULL) || ((this->mcmc != NULL) && this->mcmc.get_deleter().owns))
+    return false;
+  this->mcmc = std::unique_ptr<DeterministicScanMCMC, OptionalDelete>(moves, OptionalDelete(false));
+  return true;
+}
 }

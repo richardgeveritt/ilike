@@ -69,4 +69,14 @@ const MCMC* UnadjustedStandardMCMCOutput::get_mcmc() const
 {
   return this->mcmc.get();
 }
+
+bool UnadjustedStandardMCMCOutput::point_to_mcmc(const MCMC* mcmc_in)
+{
+  // (shared moves are held as a pointer to non-const, as when the chain is made)
+  UnadjustedMCMC* moves = const_cast<UnadjustedMCMC*>(dynamic_cast<const UnadjustedMCMC*>(mcmc_in));
+  if ((moves == NULL) || ((this->mcmc != NULL) && this->mcmc.get_deleter().owns))
+    return false;
+  this->mcmc = std::unique_ptr<UnadjustedMCMC, OptionalDelete>(moves, OptionalDelete(false));
+  return true;
+}
 }

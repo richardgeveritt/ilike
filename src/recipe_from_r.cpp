@@ -8,6 +8,8 @@
 #include "recipe_from_r.h"
 #include "builtin_registry.h"
 #include "ilike_language.h"
+#include "gaussian_mcmc_adaptor.h"
+#include "ilike_header.h"
 
 using namespace Rcpp;
 
@@ -154,6 +156,29 @@ std::string recipe_json(SEXP recipe)
 SEXP builtin_registry_table()
 {
   return ilike::recipe_to_R(ilike::builtin_table());
+}
+
+// For write_algorithm(): a call to a built-in with its arguments bound, and
+// the numbers returned by a compiled function of a recipe (a factor index,
+// the weights of a sweep).
+// [[Rcpp::export]]
+SEXP bound_builtin_call(SEXP node, const std::string &role, SEXP constants, const std::string &proposal_type, bool barker)
+{
+  return ilike::recipe_to_R(ilike::bound_builtin(ilike::recipe_from_R(node), role, ilike::recipe_from_R(constants),
+                                                 proposal_type, barker));
+}
+
+// [[Rcpp::export]]
+NumericVector recipe_function_numbers(SEXP compiled)
+{
+  return ilike::recipe_from_R(compiled).function_pointer<ilike::NumericVectorPtr>()();
+}
+
+// The target acceptance rate of a mirror proposal in d dimensions, unless given.
+// [[Rcpp::export]]
+double mirror_default_target(int d)
+{
+  return ilike::mirror_default_target_acceptance(size_t(d));
 }
 
 // The syntax tree of a file in the ilike language (dev/ilike-language.md,

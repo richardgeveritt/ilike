@@ -492,6 +492,14 @@ void ProposalKernel::finish_into(const Particle &particle,
 Particle ProposalKernel::subsample_move(RandomNumberGenerator &rng,
                                         const Particle &particle) const
 {
+  return this->subsample_move(rng, particle, NULL);
+}
+
+// new_outputs_index: as in move (C2300)
+Particle ProposalKernel::subsample_move(RandomNumberGenerator &rng,
+                                        const Particle &particle,
+                                        const Index* new_outputs_index) const
+{
   Particle proposed_particle;
   proposed_particle.parameters = particle.parameters;
   
@@ -509,7 +517,9 @@ Particle ProposalKernel::subsample_move(RandomNumberGenerator &rng,
   if (particle.factor_variables!=NULL)
   {
     const Factors* old_factors = particle.factor_variables->get_factors();
-    if (old_factors!=NULL)
+    if (new_outputs_index != NULL)
+      proposed_particle.subsample_simulate_factor_variables(particle.factor_variables.get(), new_outputs_index);
+    else if (old_factors!=NULL)
       proposed_particle.subsample_simulate_factor_variables(old_factors);
   }
   

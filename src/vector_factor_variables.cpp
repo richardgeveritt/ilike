@@ -273,6 +273,34 @@ std::vector<size_t> VectorFactorVariables::find_changed_exact_factors(const Inde
   return changed;
 }
 
+FactorVariables* VectorFactorVariables::subsample_copy_with_new_outputs(const Parameters &new_parameters,
+                                                                       const Index* new_outputs_index) const
+{
+  std::vector<LikelihoodEstimatorOutput*> outputs;
+  outputs.reserve(this->likelihood_estimator_outputs.size());
+  for (size_t i = 0; i < this->likelihood_estimator_outputs.size(); ++i)
+  {
+    if (std::find(new_outputs_index->begin(), new_outputs_index->end(), i) != new_outputs_index->end())
+    {
+      outputs.push_back(this->vector_factors->get_likelihood_estimator(i)->initialise(new_parameters));
+      outputs.back()->subsample_simulate(new_parameters);
+      outputs.back()->write_to_file_flag = false;
+    }
+    else
+      outputs.push_back((this->likelihood_estimator_outputs[i] != NULL) ? this->likelihood_estimator_outputs[i]->duplicate() : NULL);
+  }
+  return new VectorFactorVariables(this->vector_factors, std::move(outputs));
+}
+
+double VectorFactorVariables::subsample_get_cached_likelihoods(const Index* index) const
+{
+  double result = 0.0;
+  for (auto i = index->begin(); i != index->end(); ++i)
+    if (this->likelihood_estimator_outputs[*i] != NULL)
+      result = result + this->likelihood_estimator_outputs[*i]->subsample_log_likelihood;
+  return result;
+}
+
 double VectorFactorVariables::get_cached_likelihoods(const Index* index) const
 {
   double result = 0.0;
@@ -1149,23 +1177,24 @@ void VectorFactorVariables::write_compact(const std::string &directory_name,
     for (size_t i=0; i<this->likelihood_estimator_outputs.size(); ++i)
       cache.names.push_back(directory_name + "/factor" + std::to_string(i+1));
   }
+  // (C2340: each record's own length, which may not be that of the output now)
   size_t offset = 0;
   for (size_t i=0; i<this->likelihood_estimator_outputs.size(); ++i)
   {
     LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[i].get();
     if (not_written(output))
     {
-      offset += output->compact_size();
+      offset += output->record_size(values + offset);
       continue;
     }
     // (as write_to_file_with_current) a run that follows the caller is
     // written from the current state, which the caller has weighted since
-    const SMC* algorithm = with_current ? dynamic_cast<const SMC*>(output->get_likelihood_estimator()) : NULL;
+    const LikelihoodEstimator* algorithm = with_current ? output->get_likelihood_estimator() : NULL;
     if ((algorithm != NULL) && algorithm->is_written_while_following())
       output->write_to_file(cache.names[i], index);
     else
       output->write_compact_values(cache.names[i], index, values + offset);
-    offset += output->compact_size();
+    offset += output->record_size(values + offset);
   }
 }
 
@@ -1204,7 +1233,7 @@ void VectorFactorVariables::write_to_file_with_current(const std::string &direct
     LikelihoodEstimatorOutput* written = own;
     if ((now != NULL) && (i < now->likelihood_estimator_outputs.size()) && (now->likelihood_estimator_outputs[i] != NULL))
     {
-      const SMC* algorithm = dynamic_cast<const SMC*>(now->likelihood_estimator_outputs[i]->get_likelihood_estimator());
+      const LikelihoodEstimator* algorithm = now->likelihood_estimator_outputs[i]->get_likelihood_estimator();
       if ((algorithm != NULL) && algorithm->is_written_while_following())
         written = now->likelihood_estimator_outputs[i].get();
     }

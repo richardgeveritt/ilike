@@ -474,6 +474,7 @@ protected:
 
   // Evaluate the cut factors of an accepted particle at its new parameters.
   void refresh_cut_factors(Particle &accepted_particle) const;
+  void subsample_refresh_cut_factors(Particle &accepted_particle) const; // (C2300)
 
   // Optional check (off by default): after a move is accepted, stop if any
   // exact factor that was carried over (neither in the move's index nor cut)

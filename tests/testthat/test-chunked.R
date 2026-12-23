@@ -332,6 +332,28 @@ test_that("waste-free SMC targets the posterior and gives the evidence, the same
                "must divide the number of particles")
 })
 
+# (C2320) the default chunk of a waste-free run is about 64 particles' worth of
+# chains: 64 chains would put few, long chains in one chunk, on one thread
+test_that("waste-free SMC's default grain_size follows the length of the chains; one given is kept", {
+  chunk = ilike:::default_waste_free_chunk_size
+  expect_identical(chunk(800, 40, 64), 4)     # chains of 20 states
+  expect_identical(chunk(10000, 100, 64), 1)  # chains longer than 64
+  expect_identical(chunk(100, 100, 64), 64)   # chains of one state
+  f = tempfile(fileext = ".ilike")
+  model = c("data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}",
+            "algorithm smc {", "  move m = metropolis(norm_rw(theta, 1))", "  termination = iterations(1)",
+            "  sequence = annealing(power, [0, 0.5, 1])", "  particles = 800", "  waste_free_chains = 40")
+  writeLines(c(model, "}"), f)
+  recipe = suppressMessages(ilike::compile(f))
+  run = function(...) as.numeric(suppressMessages(ilike::SMC_with_MCMC(recipe, seed = 1, ...)))
+  z = run()
+  expect_identical(run(parallel = TRUE), z)
+  expect_false(identical(run(grain_size = 64), z)) # an argument given is kept
+  writeLines(c(model, "  grain_size = 64", "}"), f) # and so is a setting in the file
+  recipe_64 = suppressMessages(ilike::compile(f))
+  expect_identical(as.numeric(suppressMessages(ilike::SMC_with_MCMC(recipe_64, seed = 1))), run(grain_size = 64))
+})
+
 # (dev/efficiency.md W2) waste-free SMC with a parameter sequence. An ABC
 # kernel (y ~ abc_uniform(theta, epsilon)) has a two-number summary from which
 # its value at any tolerance is computed and (W5, F2) its output restored, so

@@ -259,6 +259,9 @@ static void apply_output_options(const RecipeValue &model, SMC *alg, const std::
   // waste-free SMC (SMC_with_MCMC only)
   if (model.contains("waste_free_chains"))
     alg->set_waste_free_chains(size_t((model["waste_free_chains"]).as_double()));
+  // (C2320) set in R when grain_size is not given
+  if (model.contains("waste_free_chunk_size"))
+    alg->set_waste_free_chunk_size(size_t((model["waste_free_chunk_size"]).as_double()));
   // (DA4) the first generation from A points, each copied
   if (model.contains("initial_points"))
     alg->set_initial_points(size_t((model["initial_points"]).as_double()));
@@ -2053,6 +2056,55 @@ static ControlledSettings::WarmStart controlled_warm_start(const BuiltinArgument
 // targets' factors as for SMC with MCMC moves (the same sequence, factors,
 // cancellation and criteria), with the algorithm section's kernel = … (the
 // proposal of its one Metropolis–Hastings move, lowered from kernel = …) as K
+// (C2240, C2260) whether the kernel is known to be able to draw points where
+// the prior, or the likelihood, is zero: prior_supports lists the priors not
+// on the whole real line, with the variables each support reads;
+// likelihood_supports the variables that decide where a likelihood is zero.
+// What the kernel does not move, or moves on the scale of the prior's
+// automatic transform, stays inside. Anything not known here is found by
+// the sampler when it meets a zero.
+static std::pair<bool, bool> kernel_known_to_leave(const RecipeValue &model, const RecipeValue &kernel_info) {
+  std::set<std::string> moved;
+  bool moved_known = false;
+  for (const std::string &name : kernel_info.names())
+    if (kernel_info[name].is_list() && kernel_info[name].contains("variables")) {
+      moved_known = true;
+      for (const std::string &joined : static_cast<std::vector<std::string>>(kernel_info[name]["variables"])) {
+        std::stringstream parts(joined);
+        for (std::string part; std::getline(parts, part, ';');)
+          moved.insert(part);
+      }
+    }
+  auto moves_any = [&](const RecipeValue &names) {
+    if (!moved_known)
+      return true;
+    for (const std::string &name : static_cast<std::vector<std::string>>(names))
+      if (moved.count(name) > 0)
+        return true;
+    return false;
+  };
+  bool prior = false;
+  if (model.contains("prior_supports")) {
+    const RecipeValue &supports = model["prior_supports"];
+    for (size_t i = 0; (i < supports.size()) && !prior; ++i) {
+      const RecipeValue &item = supports[i];
+      if (!moves_any(item["reads"]))
+        continue;
+      bool inside = false;
+      if (item.contains("transform") && kernel_info.contains("transform") && kernel_info["transform"].is_list()) {
+        const RecipeValue &wanted = item["transform"], &used = kernel_info["transform"];
+        for (size_t j = 0; j < used.size(); ++j)
+          inside = inside || ((used[j]["variable"].as_string() == item["variable"].as_string()) &&
+                              (used[j]["kind"].as_string() == wanted["kind"].as_string()) &&
+                              (used[j]["lower"].as_double() == wanted["lower"].as_double()) &&
+                              (used[j]["upper"].as_double() == wanted["upper"].as_double()));
+      }
+      prior = !inside;
+    }
+  }
+  return std::make_pair(prior, model.contains("likelihood_supports") && moves_any(model["likelihood_supports"]));
+}
+
 // (TW-S1) the move → reweight → resample sampler: weighting "marginal"
 // (SMCMarginal, the mixture over the previous generation) or "backward"
 // (SMCGeneric, the backward kernel L = reverse); the same factors, sequence
@@ -2161,6 +2213,8 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                          sequencer_variables, sequencer_schedules, likelihood_estimators,
                          proposal_in, without_cancelled_index, full_index,
                          plan.proposal_is_evaluated, results_name_in);
+    const std::pair<bool, bool> leaves = kernel_known_to_leave(model, info);
+    alg->set_kernel_leaves(leaves.first, leaves.second);
   }
   else
     alg = new SMCMarginal(rng, seed, the_data, algorithm_parameters, number_of_particles,
@@ -4372,6 +4426,18 @@ Rcpp::List shared_point_weights_check(const Rcpp::List &points_per_particle,
                       Named("log_weights") = all_normalised_log_weights);
 }
 
+// (C2300) copy_audit's subsample: all of the data
+namespace {
+class WholeDataSubsampler : public DataSubsampler {
+public:
+  explicit WholeDataSubsampler(const Data &data) {
+    this->small_data.reset(data.duplicate());
+    this->ratio = 1.0;
+  }
+  DataSubsampler *duplicate() const { return new WholeDataSubsampler(*this->small_data); }
+};
+}
+
 // [[Rcpp::export]]
 Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                 const Rcpp::List &algorithm_parameter_list_R,
@@ -4445,6 +4511,8 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   // one MCMC move by the move and by its copy
   std::string mcmc_message = "";
   NumericVector mcmc_values(3, NA_REAL);
+  arma::mat subsample_chains;
+  std::string subsample_message = "";
   VectorFactors *factors = new VectorFactors(likelihood_estimators);
   if (mcmc_termination_method.size() > 0) {
     try {
@@ -4468,6 +4536,37 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
       mcmc_values[1] = one_move(duplicate);
       delete duplicate;
       mcmc_values[2] = one_move(the_mcmc);
+      // (C2300) the moves on subsamples (not reachable from R) with the whole
+      // data as the subsample: the same chain as the moves', to the bit
+      WholeDataSubsampler whole(the_data);
+      bool exact = true;
+      for (LikelihoodEstimator *estimator : likelihood_estimators) {
+        exact = exact && (dynamic_cast<ExactLikelihoodEstimator *>(estimator) != NULL);
+        estimator->set_subsampler(&whole);
+      }
+      if (exact) {
+        try {
+          const size_t moves = 200;
+          subsample_chains = arma::mat(moves, 2, arma::fill::value(arma::datum::nan));
+          Particle by_moves = start;
+          rng.seed(seed_value);
+          for (size_t i = 0; i < moves; ++i) {
+            by_moves = the_mcmc->move(rng, by_moves);
+            subsample_chains(i, 0) = by_moves.get_cached_likelihoods(full_index);
+          }
+          Particle on_subsamples = start;
+          on_subsamples.subsample_evaluate_likelihoods(full_index);
+          rng.seed(seed_value);
+          for (size_t i = 0; i < moves; ++i) {
+            on_subsamples = the_mcmc->subsample_move(rng, on_subsamples);
+            subsample_chains(i, 1) = on_subsamples.subsample_get_cached_likelihoods(full_index);
+          }
+        } catch (std::exception &e) {
+          subsample_message = e.what();
+        }
+      }
+      for (LikelihoodEstimator *estimator : likelihood_estimators)
+        estimator->set_subsampler(NULL);
       delete the_mcmc;
     } catch (std::exception &e) {
       mcmc_message = e.what();
@@ -4481,7 +4580,9 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                       Named("original_again") = original_again,
                       Named("messages") = messages,
                       Named("mcmc") = mcmc_values,
-                      Named("mcmc_message") = mcmc_message);
+                      Named("mcmc_message") = mcmc_message,
+                      Named("subsample_chains") = subsample_chains,
+                      Named("subsample_message") = subsample_message);
 }
 
 // Record R's main thread when the package is loaded, for the interrupt

@@ -91,6 +91,7 @@ MCMC = function(recipe,
   else
     results_directory = ""
 
+  seed_given = !is.null(seed)
   if (is.null(seed))
   {
     seed = ilike_rdtsc()
@@ -162,6 +163,11 @@ MCMC = function(recipe,
   # (dev/plan.md 3.22 U6, C314) the padded variables recorded in the results
   on.exit(write_padded_variables(recipe, results_directory), add = TRUE)
   on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
+
+  # (write_algorithm() stops here, and describes the run from these)
+  prepared_run("MCMC", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = model_parameter_list, algorithm_parameters = algorithm_parameter_list,
+               fixed = fixed_parameter_list, initial_values = initial_values, termination = mcmc_termination_method,
+               weights = mcmc_weights_method, number_of_chains = number_of_chains, seed = if (seed_given) seed else NULL)
 
   if (length(fixed_parameter_list)==0)
   {

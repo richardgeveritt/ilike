@@ -22449,6 +22449,83 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return names;
   }
 
+  // (C2240) for weighting = backward: the priors known not to be on the whole
+  // real line, each with the parameters its support depends on (reads: the
+  // variable, and those in the bounds of a unif or tnorm) and the transform
+  // that keeps a move inside a fixed support. A prior whose support is not
+  // known (written as a function, a mixture) is not listed: the sampler finds
+  // out when it meets a point outside it (C2260).
+  RecipeValue prior_supports()
+  {
+    RecipeValue output = RecipeValue::list();
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const std::string &variable : this->model_parameter_names())
+    {
+      std::vector<RecipeValue> calls;
+      bool rows = false;
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.op == "~") && !st.observed && (st.variable == variable))
+        {
+          calls.push_back(st.value);
+          rows = rows || row_target(st);
+        }
+      if (calls.empty())
+        calls.push_back(this->distribution_of(variable));
+      bool limited = false, fixed = true;
+      std::set<std::string> reads = {variable};
+      for (const RecipeValue &call : calls)
+      {
+        if (call.is_null() || (call.contains("namespace") && !call["namespace"].as_string().empty()))
+          continue;
+        double lower = -inf, upper = inf;
+        if (this->support_of(call, lower, upper))
+          limited = limited || std::isfinite(lower) || std::isfinite(upper);
+        else if (this->bounds_read_parameters(call, reads))
+        {
+          limited = true;
+          fixed = false;
+        }
+      }
+      RecipeValue transform;
+      if (fixed && !rows && (calls.size() == 1))
+        transform = this->automatic_transform(variable);
+      if (!limited && transform.is_null())
+        continue;
+      RecipeValue item = RecipeValue::list();
+      item.push_back(RecipeValue(variable), "variable");
+      item.push_back(RecipeValue(std::vector<std::string>(reads.begin(), reads.end())), "reads");
+      if (!transform.is_null())
+        item.push_back(transform, "transform");
+      output.push_back(item);
+    }
+    return output;
+  }
+
+  // a unif or tnorm whose bounds are not numbers, or a uniform ABC kernel:
+  // the parameters the statement reads, added to reads
+  bool bounds_read_parameters(const RecipeValue &call, std::set<std::string> &reads)
+  {
+    if ((kind_of(call) != "call") || (call.contains("namespace") && !call["namespace"].as_string().empty()))
+      return false;
+    const std::string f = call["function"].as_string();
+    double lower, upper;
+    if ((f != "abc_uniform") && (((f != "unif") && (f != "tnorm")) || this->support_of(call, lower, upper)))
+      return false;
+    this->read_parameters(call, reads);
+    return true;
+  }
+
+  // (C2260) the parameters that decide where the likelihood is zero, from the
+  // data statements known to be zero in places
+  std::vector<std::string> likelihood_supports()
+  {
+    std::set<std::string> reads;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "~") && st.observed)
+        this->bounds_read_parameters(st.value, reads);
+    return std::vector<std::string>(reads.begin(), reads.end());
+  }
+
   // the transform of a variable from its support in the model section
   // (transform = auto): NULL when it needs none (or the support is not known)
   RecipeValue automatic_transform(const std::string &variable)
@@ -29724,6 +29801,16 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     // (M1) marginal SMC's kernel: the one move's proposal (mh_proposal[0])
     if (has_kernel)
       algorithm.push_back(RecipeValue(true), "smc_kernel");
+    // (C2240) for weighting = backward, here or at a node of a tree
+    if (has_kernel || !dc_tree_value.is_null())
+    {
+      RecipeValue supports = this->prior_supports();
+      if (supports.size() > 0)
+        algorithm.push_back(supports, "prior_supports");
+      const std::vector<std::string> likelihood = this->likelihood_supports();
+      if (!likelihood.empty())
+        algorithm.push_back(RecipeValue(likelihood), "likelihood_supports");
+    }
     // (AS7, AS13) the prior correction -(N - 1) log p_a(a) of the points of
     // every subspace of a points variable, reprojected or not: T's prior
     // prod_n p(T_n) is p_a(a)^N prod_n p(i_n | a), the extended target's

@@ -311,6 +311,40 @@ test_that("rare-event ABC-SMC^2 writes each stored state's inner SMC, at its tol
   }
 })
 
+# (C2370) the inner SMCs of rare-event ABC-SMC^2 moved in chunks, each thread with its own copy of the sampler: the
+# parallel run is the sequential one, with moves tuned between the inner steps too
+test_that("rare-event ABC-SMC^2 gives the same run in parallel", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rare_event_par_a", "rare_event_par_b"), recursive = TRUE), add = TRUE)
+  file = function(move, extra = character(0))
+  {
+    m = integrated_model(10, c("algorithm smc {", "  move a = metropolis(norm_rw(theta, 1.5))", "  termination = iterations(2)",
+                               "  sequence = parameter(epsilon, [Inf, 4, 2, 1])", "  particles = 40", extra, "}"))
+    m[m == "  integrate u with is(points = 10)"] =
+      paste0("  integrate u with rare_event_abc(particles = 10, move = ", move, ", termination = iterations(2))")
+    m[m == "  ybar ~ abc_uniform(u, 0.5)"] = "  ybar ~ abc_uniform(u, epsilon)"
+    writeLines(m, f)
+    suppressMessages(ilike::compile(f))
+  }
+  for (case in list(list("metropolis(norm_rw(u, 0.5))"), list("metropolis(norm_rw(u, 0.5), smc_adapt = gaussian(2.38))"),
+                    list("metropolis(norm_rw(u, 0.5))", "  waste_free_chains = 8")))
+  {
+    r = do.call(file, case)
+    unlink(c("rare_event_par_a", "rare_event_par_b"), recursive = TRUE)
+    # (no warning that part of it was done sequentially)
+    expect_no_warning(suppressMessages(a <- ilike::SMC_with_MCMC(r, results_name = "rare_event_par_a", seed = 1, grain_size = 3, parallel = TRUE)))
+    b = suppressMessages(ilike::SMC_with_MCMC(r, results_name = "rare_event_par_b", seed = 1, grain_size = 3))
+    expect_identical(as.numeric(a), as.numeric(b))
+    nested = lapply(c("rare_event_par_a", "rare_event_par_b"), function(d) {
+      n = ilike::load_smc_output(d, nesting_level = 1, factor = 2, wide = TRUE)
+      n[, setdiff(names(n), "Time")] })
+    expect_identical(nested[[1]], nested[[2]])
+  }
+  # a tuning that keeps what it learnt in one run for the next: sequential, with the warning
+  r = file("metropolis(norm_rw(u, 0.5), smc_adapt = esjd(scale = [0.1, 2]))")
+  expect_warning(suppressMessages(ilike::SMC_with_MCMC(r, seed = 1, grain_size = 3, parallel = TRUE)), "done sequentially")
+})
+
 # (C435) ABC-SMC with integrate u with is(…, keep = true): each stored outer
 # state's simulations written, weighted at the target's tolerance (the last
 # move iteration) or the previous one (the earlier iterations)

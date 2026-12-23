@@ -102,6 +102,10 @@ public:
   
   virtual MCMC* get_mcmc()=0;
   virtual const MCMC* get_mcmc() const=0;
+  // (C2370) a chain that shares its algorithm's moves pointed at those of
+  // another copy of the algorithm; false if it owns its moves (a move that
+  // adapts within the chain) or they are of another kind
+  virtual bool point_to_mcmc(const MCMC* mcmc_in) = 0;
   
   Parameters get_current_algorithm_parameters() const;
 

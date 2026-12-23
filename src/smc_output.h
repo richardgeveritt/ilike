@@ -25,6 +25,7 @@ class SMCMCMCMove;
 class SMCMarginal;
 class SMCGeneric;
 class ParticleFilter;
+class QuadraticPolicy;
 
 // (SMC² memory, item 3) the stored generations of an SMC run, each its own
 // allocation, held by pointer. A std::deque<Particles> allocates under libc++
@@ -178,6 +179,12 @@ public:
   // the caller's target, or by a commit that was the last); if not, the
   // generation before it is the most recent weighted one
   bool latest_generation_weighted = false;
+  // (C2330) a following particle filter: the log of its estimate of the next
+  // observation's likelihood ratio, once its latest generation has been
+  // weighted by it (ParticleFilter::next_ratio); it does not depend on the
+  // caller's target, so it is worked out once
+  bool next_ratio_known = false;
+  double next_log_ratio = 0.0;
   void evaluate_smcfixed_part(const Parameters &parameters);
   void evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters);
   int adaptive_summary_size() const;
@@ -309,6 +316,11 @@ public:
   std::vector<arma::mat> cn_normals;
   std::vector<double> cn_resampling;
   bool cn_move_pending = false;
+  // (C2220) twisting in a sampler used as a factor (SMCGeneric): the policy
+  // this run's pilot runs fitted, from its first generation to its
+  // evaluation, since a chunk of outer points simulates every first
+  // generation before it evaluates any (NULL otherwise)
+  std::shared_ptr<const QuadraticPolicy> fitted_policy;
   bool carries_over() const;
   void carry_over_from(const LikelihoodEstimatorOutput &previous,
                        const Parameters &previous_parameters,
@@ -387,6 +399,7 @@ public:
   // stored MCMC state of the caller then keeps these numbers rather than a
   // copy of the whole filter. 0 (no record) otherwise.
   size_t compact_size() const;
+  size_t record_size(const double *values) const { return size_t(values[0]); }
   void compact_values(double *values) const;
   void write_compact_values(const std::string &directory_name,
                             const std::string &index,

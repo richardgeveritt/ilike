@@ -157,7 +157,16 @@ test_that("enkf with a latent Gaussian observation: the unbiased Gaussian estima
     r = gfile("enkf(inner, ensemble_members = 100, shifter = stochastic)",
               c("algorithm smc {", "  move m = metropolis(norm_rw(a, 0.3))", "  termination = iterations(2)", paste0("  sequence = ", sequence),
                 if (grepl("anneal = true", sequence)) "  target = cess(0.9)", "  particles = 200", "}"))
-    expect_lt(abs(as.numeric(ilike::SMC_with_MCMC(r, seed = 1)) - g$log_likelihood), 0.4)
+    unlink("enkf_latent_nested", recursive = TRUE)
+    expect_lt(abs(as.numeric(ilike::SMC_with_MCMC(r, results_name = "enkf_latent_nested", seed = 1)) - g$log_likelihood), 0.4)
+    # (C2270) the stored ensembles, updated by the last observation (the last
+    # time's smoothed law is its filtered one)
+    n = ilike::load_smc_output("enkf_latent_nested", nesting_level = 1, factor = 2, wide = TRUE)
+    unlink("enkf_latent_nested", recursive = TRUE)
+    n = n[n$ExternalTarget == max(n$ExternalTarget), ]; w = exp(n$LogWeight - max(n$LogWeight)); x = n[[grep("^x", names(n))]]
+    m = sum(w*x)/sum(w)
+    expect_lt(abs(m - g$smoothed_mean[g$n]), 0.05)
+    expect_lt(abs(sum(w*(x - m)^2)/sum(w)/g$smoothed_variance[g$n] - 1), 0.1)
   }
   # member seeds in PMMH: more proposals accepted (measured 0.48 and 0.62)
   outer = enkf_latent_files(d)

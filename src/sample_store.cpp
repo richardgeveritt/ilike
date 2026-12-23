@@ -80,7 +80,14 @@ void SampleStore::grow(size_t minimum_capacity)
   size_t capacity = this->values.n_cols;
   if (minimum_capacity <= capacity)
     return;
-  size_t new_capacity = std::max(minimum_capacity, std::max<size_t>(2*capacity, 16));
+  // The least room given: 16 points, which spares short chains of small points
+  // the first reallocations. (C2310) A wide point (its extra columns can hold
+  // whole filters, SMC^2) gets less, down to 2: the room is zero-filled, and
+  // an outer SMC has one store per chain, most of them with 2 or 3 points. The
+  // least room is 4 KB of numbers, so 16 points up to a width of 32.
+  const size_t width = this->total_dimension + this->number_of_extra_columns;
+  const size_t least = std::min<size_t>(16, std::max<size_t>(2, 512/std::max<size_t>(width, 1)));
+  size_t new_capacity = std::max(minimum_capacity, std::max<size_t>(2*capacity, least));
   this->values.resize(this->total_dimension, new_capacity);
   this->extras.resize(this->number_of_extra_columns, new_capacity);
 }

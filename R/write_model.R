@@ -1,0 +1,996 @@
+# write_model(): a model in the ilike language written as mathematics, in LaTeX
+# or markdown (dev/interface.md, "Writing out a model and an algorithm").
+#
+# It works from the syntax tree, so the model is described as it is written and
+# nothing is compiled. A statement is either written exactly or listed under
+# "Not described" with its source: nothing is left out silently. Whatever cannot
+# be written exactly calls not_described(), which gives up that one statement.
+
+not_described <- function(reason)
+  stop(structure(class = c("ilike_not_described", "error", "condition"), list(message = reason, call = NULL)))
+
+# --- the source text of a piece of the tree (for "Not described" and code) ---
+
+source_text <- function(e)
+{
+  if (is.null(e))
+    return("")
+  listed = function(x)
+  {
+    keys = names(x)
+    text = vapply(x, source_text, character(1))
+    if (!is.null(keys))
+      text = ifelse(keys == "", text, paste(keys, "=", text))
+    paste(text, collapse = ", ")
+  }
+  prefix = if (is.null(e$namespace) || e$namespace == "") "" else paste0(e$namespace, "::")
+  switch(e$expression,
+         number = number_source(e$value),
+         string = paste0("\"", e$value, "\""),
+         logical = if (isTRUE(e$value)) "true" else "false",
+         empty = "",
+         name = paste0(prefix, e$name),
+         member = paste0(source_text(e$target), "$", e$name),
+         call = paste0(prefix, e[["function"]], "(", listed(e$arguments), ")"),
+         vector = paste0("[", listed(e$elements), "]"),
+         index = paste0(source_text(e$target), "[", listed(e$indices), "]"),
+         unary = paste0(e$operator, source_operand(e$operand)),
+         binary = if (e$operator %in% c("^", ":")) paste0(source_operand(e$left), e$operator, source_operand(e$right))
+                  else paste(source_operand(e$left), e$operator, source_operand(e$right)),
+         sum = paste0("sum(", e$index, " in ", source_text(e$range), ", ", source_text(e$body), ")"),
+         "...")
+}
+
+# (brackets around every compound operand: always right, if not always needed)
+source_operand <- function(e)
+  if (e$expression %in% c("binary", "unary")) paste0("(", source_text(e), ")") else source_text(e)
+
+number_source <- function(v)
+  if (is.infinite(v)) (if (v > 0) "Inf" else "-Inf") else format(v, digits = 15)
+
+statement_source <- function(st)
+{
+  if (identical(st$keyword, "for"))
+    return(paste0("for (", st$index, " in ", source_text(st$range), ") { ",
+                  paste(vapply(st$body, statement_source, character(1)), collapse = "; "), " }"))
+  left = paste(c(if (nzchar(st$keyword)) st$keyword, source_text(st$target)), collapse = " ")
+  text = if (is.null(st$value)) left else paste(left, st$operator, source_text(st$value))
+  if (length(st$body) > 0)
+    text = paste0(text, " { ", paste(vapply(st$body, statement_source, character(1)), collapse = "; "), " }")
+  text
+}
+
+# --- symbols --------------------------------------------------------------------
+
+greek_letters = c("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu",
+                  "xi", "pi", "rho", "sigma", "tau", "upsilon", "phi", "chi", "psi", "omega", "Gamma", "Delta", "Theta",
+                  "Lambda", "Xi", "Pi", "Sigma", "Upsilon", "Phi", "Psi", "Omega")
+
+upright <- function(name)
+  paste0("\\mathrm{", gsub("_", "\\_", name, fixed = TRUE), "}")
+
+# The symbol of a name: a Greek or single letter, or either with a subscript
+# (tau0, sigma_obs; a superscript in brackets when the variable has indices of
+# its own, so that theta1[j] is not read as theta[1, j]), or else upright text.
+default_symbol <- function(name, indexed)
+{
+  letter = function(x) if (x %in% greek_letters) paste0("\\", x) else if (nchar(x) == 1) x else NULL
+  if (!is.null(letter(name)))
+    return(letter(name))
+  parts = regmatches(name, regexec("^([A-Za-z]+?)(_[A-Za-z0-9_]+|[0-9]+)$", name, perl = TRUE))[[1]]
+  if ((length(parts) == 3) && !is.null(letter(parts[2])))
+  {
+    label = sub("^_", "", parts[3])
+    if (!grepl("^([0-9]+|[A-Za-z])$", label))
+      label = upright(label)
+    return(paste0(letter(parts[2]), if (indexed) paste0("^{(", label, ")}") else paste0("_{", label, "}")))
+  }
+  upright(name)
+}
+
+# the names in the model, and those written with indices
+names_in <- function(x, found = list(all = character(0), indexed = character(0)))
+{
+  if (!is.list(x))
+    return(found)
+  if (identical(x$expression, "name") && identical(x$namespace, ""))
+    found$all = c(found$all, x$name)
+  if (identical(x$expression, "index") && identical(x$target$expression, "name"))
+    found$indexed = c(found$indexed, x$target$name)
+  if (is.character(x$index))
+    found$all = c(found$all, x$index)
+  for (item in x)
+    found = names_in(item, found)
+  found
+}
+
+model_symbols <- function(trees, given)
+{
+  found = names_in(trees)
+  all_names = unique(found$all)
+  symbols = vapply(all_names, function(n) default_symbol(n, n %in% found$indexed), character(1))
+  names(symbols) = all_names
+  symbols[names(given)] = unlist(given)
+  # two names must not share a symbol (theta1 and theta_1)
+  shared = symbols %in% symbols[duplicated(symbols)] & !(names(symbols) %in% names(given))
+  symbols[shared] = vapply(names(symbols)[shared], upright, character(1))
+  symbols
+}
+
+# --- expressions ------------------------------------------------------------------
+
+# An expression as {tex, level}: level 1 a sum or a leading minus, 2 a product,
+# 3 a fraction, 4 something with a superscript, 5 anything that needs no brackets.
+# minus: level 1 only because of a leading minus (a product can follow it).
+bracketed <- function(tex) paste0("\\left(", tex, "\\right)")
+
+at_level <- function(part, level)
+  if (part$level < level) bracketed(part$tex) else part$tex
+
+number_tex <- function(v)
+{
+  if (is.infinite(v))
+    return(if (v > 0) "\\infty" else "-\\infty")
+  text = format(v, digits = 15)
+  if (grepl("e", text, fixed = TRUE))
+  {
+    parts = strsplit(text, "e", fixed = TRUE)[[1]]
+    power = paste0("10^{", as.integer(parts[2]), "}")
+    return(if (parts[1] == "1") power else paste0(parts[1], " \\times ", power))
+  }
+  text
+}
+
+is_number <- function(e, value = NULL)
+  identical(e$expression, "number") && (is.null(value) || (e$value == value))
+
+# numbers written out: a number, a vector or a matrix (NULL: something else)
+literal_value <- function(e)
+{
+  if (is_number(e))
+    return(e$value)
+  if (!identical(e$expression, "vector") || (length(e$elements) == 0))
+    return(NULL)
+  if (all(vapply(e$elements, is_number, logical(1))))
+    return(vapply(e$elements, function(x) as.numeric(x$value), numeric(1)))
+  rows = lapply(e$elements, literal_value)
+  if (any(vapply(rows, function(r) is.null(r) || is.matrix(r), logical(1))) || (length(unique(lengths(rows))) != 1) ||
+      !all(vapply(e$elements, function(x) identical(x$expression, "vector"), logical(1))))
+    return(NULL)
+  do.call(rbind, rows)
+}
+
+tex <- function(e, w) tex_part(e, w)$tex
+
+tex_part <- function(e, w)
+{
+  part = function(text, level = 5) list(tex = text, level = level)
+  switch(e$expression,
+         number = {
+           text = number_tex(e$value)
+           if (e$value < 0)
+             return(list(tex = text, level = 1, minus = TRUE))
+           part(text, if (grepl("times", text, fixed = TRUE)) 2 else if (grepl("^", text, fixed = TRUE)) 4 else 5)
+         },
+         name = {
+           if (nzchar(e$namespace) || !(e$name %in% names(w$symbols)))
+             not_described(paste0("it uses ", source_text(e)))
+           symbol = w$symbols[[e$name]]
+           part(symbol, if (grepl("^", symbol, fixed = TRUE)) 4 else 5)
+         },
+         index = {
+           target = tex_part(e$target, w)
+           if (!identical(e$target$expression, "name"))
+             not_described("it indexes an expression")
+           indices = vapply(e$indices, index_tex, character(1), w = w)
+           part(paste0(target$tex, "_{", paste(indices, collapse = ", "), "}"), target$level)
+         },
+         vector = {
+           rows = vapply(e$elements, function(x) identical(x$expression, "vector"), logical(1))
+           if (any(rows))
+           {
+             if (!all(rows))
+               not_described("it has a vector mixing numbers and rows")
+             lines = vapply(e$elements, function(r) paste(vapply(r$elements, tex, character(1), w = w), collapse = " & "), character(1))
+             part(paste0("\\begin{pmatrix} ", paste(lines, collapse = " \\\\ "), " \\end{pmatrix}"))
+           }
+           else
+             part(bracketed(paste(vapply(e$elements, tex, character(1), w = w), collapse = ", ")))
+         },
+         unary = {
+           if (e$operator != "-")
+             not_described(paste("it uses the operator", e$operator))
+           list(tex = paste0("-", at_level(tex_part(e$operand, w), 2)), level = 1, minus = TRUE)
+         },
+         binary = binary_tex(e, w),
+         sum = {
+           body = at_level(tex_part(e$body, w), 2)
+           part(paste0(sum_sign(e$index, e$range, w), " ", body), 1)
+         },
+         call = call_tex(e, w),
+         not_described(paste0("it uses ", source_text(e))))
+}
+
+index_tex <- function(e, w)
+{
+  if (e$expression == "empty")
+    return("\\cdot")
+  if (identical(e$operator, ":"))
+    return(paste0(tex(e$left, w), "{:}", tex(e$right, w)))
+  tex(e, w)
+}
+
+binary_tex <- function(e, w)
+{
+  op = e$operator
+  left = tex_part(e$left, w)
+  right = tex_part(e$right, w)
+  # (a leading minus is safe on the left of a product, a sum is not)
+  leading_minus = isTRUE(left$minus)
+  signed = function(text) if (startsWith(text, "-")) bracketed(text) else text
+  if (op == "/")
+    return(list(tex = paste0("\\frac{", left$tex, "}{", right$tex, "}"), level = 3))
+  if (op == "^")
+    return(list(tex = paste0(at_level(left, 5), "^{", right$tex, "}"), level = 4))
+  if (op %in% c("*", "%*%"))
+  {
+    if (op == "%*%")
+      w$matrix_product = TRUE
+    a = if (leading_minus) left$tex else at_level(left, 2)
+    b = signed(at_level(right, 2))
+    # (two numbers side by side would read as one)
+    times = if (grepl("^[0-9]", b)) " \\times " else " \\, "
+    return(list(tex = paste0(a, times, b), level = if (leading_minus) 1 else 2, minus = leading_minus))
+  }
+  if (op %in% c("+", "-"))
+  {
+    # (a sum sign would take in what follows it)
+    a = if (ends_with_sum(e$left)) bracketed(left$tex) else left$tex
+    b = signed(if (op == "-") at_level(right, 2) else right$tex)
+    return(list(tex = paste(a, op, b), level = 1))
+  }
+  not_described(paste("it uses the operator", op))
+}
+
+ends_with_sum <- function(e)
+  (e$expression == "sum") || ((e$expression == "binary") && (e$operator %in% c("+", "-")) && ends_with_sum(e$right)) ||
+  ((e$expression == "unary") && ends_with_sum(e$operand))
+
+call_tex <- function(e, w)
+{
+  f = e[["function"]]
+  if (nzchar(e$namespace))
+    not_described(paste0("it calls ", source_text(e)))
+  arguments = e$arguments
+  if (!is.null(names(arguments)) && any(names(arguments) != ""))
+    not_described(paste0("it calls ", f, " with named arguments"))
+  n = length(arguments)
+  parts = lapply(arguments, tex_part, w = w)
+  text = vapply(parts, function(p) p$tex, character(1))
+  part = function(tex, level = 5) list(tex = tex, level = level)
+  named = c("exp", "log", "sin", "cos", "tanh", "min", "max")
+  if ((f %in% named) && (n == (if (f %in% c("min", "max")) 2 else 1)))
+    return(part(paste0("\\", f, bracketed(paste(text, collapse = ", ")))))
+  if (n == 1)
+  {
+    a = parts[[1]]
+    switch(f,
+           sqrt = return(part(paste0("\\sqrt{", a$tex, "}"))),
+           abs = return(part(paste0("\\left|", a$tex, "\\right|"))),
+           inv_logit = , ilogit = return(part(paste0("\\operatorname{logit}^{-1}", bracketed(a$tex)))),
+           logit = return(part(paste0("\\operatorname{logit}", bracketed(a$tex)))),
+           lgamma = return(part(paste0("\\log\\Gamma", bracketed(a$tex)))),
+           log1p = return(part(paste0("\\log", bracketed(paste("1 +", if (startsWith(a$tex, "-")) bracketed(a$tex) else a$tex))))),
+           expm1 = return(part(paste0("\\exp", bracketed(a$tex), " - 1"), 1)),
+           step = return(part(paste0("\\mathbf{1}\\left\\{", a$tex, " \\ge 0\\right\\}"))),
+           t = return(part(paste0(at_level(a, 5), "^{\\top}"), 4)),
+           solve = return(part(paste0(at_level(a, 5), "^{-1}"), 4)),
+           diag = {
+             x = arguments[[1]]
+             size = is_number(x) || ((x$expression == "name") && identical(w$constant_types[[x$name]], "int"))
+             if (size)
+               return(part(paste0("\\mathbf{I}_{", a$tex, "}")))
+             if (x$expression == "vector")
+               return(part(paste0("\\operatorname{diag}", bracketed(paste(vapply(x$elements, tex, character(1), w = w), collapse = ", ")))))
+           })
+  }
+  if (n == 2)
+    switch(f,
+           pow = return(binary_tex(list(expression = "binary", operator = "^", left = arguments[[1]], right = arguments[[2]]), w)),
+           equals = return(part(paste0("\\mathbf{1}\\left\\{", text[1], " = ", text[2], "\\right\\}"))),
+           solve = return(part(paste0(at_level(parts[[1]], 5), "^{-1} \\, ", at_level(parts[[2]], 3)), 2)))
+  not_described(paste0("it uses the function ", f))
+}
+
+# --- loops ----------------------------------------------------------------------
+
+range_ends <- function(range)
+  if (identical(range$operator, ":")) list(range$left, range$right) else NULL
+
+# "j = 1, ..., J" or "j in {1, 3, 5}"
+range_tex <- function(index, range, w)
+{
+  symbol = w$symbols[[index]]
+  ends = range_ends(range)
+  if (is.null(ends))
+  {
+    if (range$expression == "vector")
+      return(paste0(symbol, " \\in \\left\\{", paste(vapply(range$elements, tex, character(1), w = w), collapse = ", "), "\\right\\}"))
+    return(paste0(symbol, " \\in ", tex(range, w)))
+  }
+  if (is_number(ends[[1]]) && is_number(ends[[2]]) && (ends[[2]]$value - ends[[1]]$value <= 2) && (ends[[2]]$value >= ends[[1]]$value))
+    return(paste0(symbol, " = ", paste(seq(ends[[1]]$value, ends[[2]]$value), collapse = ", ")))
+  paste0(symbol, " = ", tex(ends[[1]], w), ", \\ldots, ", tex(ends[[2]], w))
+}
+
+sum_sign <- function(index, range, w)
+{
+  ends = range_ends(range)
+  if (is.null(ends))
+    return(paste0("\\sum_{", range_tex(index, range, w), "}"))
+  paste0("\\sum_{", w$symbols[[index]], " = ", tex(ends[[1]], w), "}^{", tex(ends[[2]], w), "}")
+}
+
+loops_tex <- function(loops, w)
+  paste(vapply(loops, function(l) range_tex(l$index, l$range, w), character(1)), collapse = ", \\; ")
+
+# --- distributions ----------------------------------------------------------------
+
+# Each distribution of the model statements: its arguments' names, how it is
+# written from them (a: their LaTeX; e: their expressions), and what the notation
+# means. The meanings follow the densities ilike evaluates.
+square_tex <- function(e, w)
+{
+  if (is_number(e, 0) || is_number(e, 1))
+    return(tex(e, w))
+  # (the square of a square root is what is under it)
+  if (identical(e$expression, "call") && identical(e[["function"]], "sqrt") && identical(e$namespace, "") && (length(e$arguments) == 1))
+    return(tex(e$arguments[[1]], w))
+  tex(list(expression = "binary", operator = "^", left = e, right = list(expression = "number", value = 2)), w)
+}
+
+named_family <- function(name) function(a, e, w) paste0("\\mathrm{", name, "}", bracketed(paste(a, collapse = ", ")))
+
+normal_note = "$\\mathcal{N}(m, v)$ is the normal distribution with mean $m$ and variance $v$ (a covariance matrix for a vector)."
+
+model_distributions = list(
+  norm = list(c("mean", "sd"), function(a, e, w) paste0("\\mathcal{N}", bracketed(paste0(a[1], ", ", square_tex(e[[2]], w)))), normal_note),
+  mvnorm = list(c("mean", "cov"), function(a, e, w) paste0("\\mathcal{N}", bracketed(paste(a, collapse = ", "))), normal_note),
+  lnorm = list(c("meanlog", "sdlog"), function(a, e, w) paste0("\\mathrm{LogNormal}", bracketed(paste0(a[1], ", ", square_tex(e[[2]], w)))),
+               "$\\mathrm{LogNormal}(m, v)$ is the distribution of $x$ when $\\log x$ is normal with mean $m$ and variance $v$ (a covariance matrix for a vector)."),
+  mvlnorm = list(c("meanlog", "covlog"), named_family("LogNormal"),
+                 "$\\mathrm{LogNormal}(m, v)$ is the distribution of $x$ when $\\log x$ is normal with mean $m$ and variance $v$ (a covariance matrix for a vector)."),
+  gamma = list(c("shape", "rate"), named_family("Gamma"), "$\\mathrm{Gamma}(a, b)$ has shape $a$ and rate $b$ (mean $a / b$)."),
+  invgamma = list(c("shape", "scale"), named_family("InvGamma"),
+                  "$\\mathrm{InvGamma}(a, b)$ has density $b^{a} x^{-a - 1} e^{-b / x} / \\Gamma(a)$ on $x > 0$."),
+  exp = list("rate", named_family("Exponential"), "$\\mathrm{Exponential}(r)$ has rate $r$ (mean $1 / r$)."),
+  unif = list(c("lower", "upper"), named_family("Uniform"), "$\\mathrm{Uniform}(l, u)$ is uniform between $l$ and $u$."),
+  tnorm = list(c("mean", "sd", "lower", "upper"),
+               function(a, e, w) paste0("\\mathcal{N}_{\\left[", a[3], ", ", a[4], "\\right]}", bracketed(paste0(a[1], ", ", square_tex(e[[2]], w)))),
+               "$\\mathcal{N}_{[l, u]}(m, v)$ is the normal distribution with mean $m$ and variance $v$, truncated to $[l, u]$."),
+  beta = list(c("a", "b"), named_family("Beta"), "$\\mathrm{Beta}(a, b)$ has density proportional to $x^{a - 1} (1 - x)^{b - 1}$ on $(0, 1)$."),
+  t = list(c("df", "location", "scale"), named_family("StudentT"),
+           "$\\mathrm{StudentT}(\\nu, m, s)$ is the distribution of $m + s T$, with $T$ a standard $t$ variable with $\\nu$ degrees of freedom."),
+  cauchy = list(c("location", "scale"), named_family("Cauchy"), "$\\mathrm{Cauchy}(m, s)$ has location $m$ and scale $s$."),
+  halfnorm = list("scale", function(a, e, w) paste0("\\mathcal{N}^{+}", bracketed(paste0("0, ", square_tex(e[[1]], w)))),
+                  "$\\mathcal{N}^{+}(0, v)$ is the distribution of $|x|$ for $x$ normal with mean 0 and variance $v$."),
+  halfcauchy = list("scale", named_family("HalfCauchy"), "$\\mathrm{HalfCauchy}(s)$ is the distribution of $|x|$ for $x$ Cauchy with location 0 and scale $s$."),
+  halft = list(c("df", "scale"), named_family("HalfT"),
+               "$\\mathrm{HalfT}(\\nu, s)$ is the distribution of $s |T|$, with $T$ a standard $t$ variable with $\\nu$ degrees of freedom."),
+  vonmises = list(c("mu", "kappa"), named_family("VonMises"),
+                  "$\\mathrm{VonMises}(m, k)$ has density proportional to $\\exp(k \\cos(x - m))$ on the circle."),
+  chisq = list("df", named_family("ChiSquared"), "$\\mathrm{ChiSquared}(k)$ has $k$ degrees of freedom."),
+  weibull = list(c("shape", "scale"), named_family("Weibull"),
+                 "$\\mathrm{Weibull}(k, l)$ has shape $k$ and scale $l$: $P(X > x) = \\exp(-(x / l)^{k})$."),
+  laplace = list(c("location", "scale"), named_family("Laplace"), "$\\mathrm{Laplace}(m, b)$ has density $e^{-|x - m| / b} / (2b)$."),
+  logis = list(c("location", "scale"), named_family("Logistic"),
+               "$\\mathrm{Logistic}(m, s)$ has distribution function $1 / (1 + e^{-(x - m) / s})$."),
+  mvt = list(c("df", "location", "scale"), named_family("MultivariateT"),
+             "$\\mathrm{MultivariateT}(\\nu, m, S)$ has $\\nu$ degrees of freedom, location $m$ and scale matrix $S$ (not the covariance)."),
+  dirichlet = list("alpha", named_family("Dirichlet"), "$\\mathrm{Dirichlet}(a)$ has the vector $a$ of concentrations."),
+  wishart = list(c("df", "S"), named_family("Wishart"), "$\\mathrm{Wishart}(\\nu, S)$ has $\\nu$ degrees of freedom and scale matrix $S$ (mean $\\nu S$)."),
+  invwishart = list(c("df", "S"), named_family("InvWishart"),
+                    "$\\mathrm{InvWishart}(\\nu, S)$ has $\\nu$ degrees of freedom and scale matrix $S$ (mean $S / (\\nu - p - 1)$ for a $p \\times p$ matrix)."),
+  lkj = list(c("eta", "d"), function(a, e, w) paste0("\\mathrm{LKJ}", bracketed(a[1])),
+             "$\\mathrm{LKJ}(h)$ is the distribution of a correlation matrix $R$ with density proportional to $\\det(R)^{h - 1}$."),
+  pois = list("lambda", named_family("Poisson"), "$\\mathrm{Poisson}(m)$ has mean $m$."),
+  bern = list("p", named_family("Bernoulli"), "$\\mathrm{Bernoulli}(p)$ is 1 with probability $p$ and 0 otherwise."),
+  binom = list(c("n", "p"), named_family("Binomial"), "$\\mathrm{Binomial}(n, p)$ has $n$ trials, each a success with probability $p$."),
+  negbinom = list(c("size", "prob"), named_family("NegBinomial"),
+                  "$\\mathrm{NegBinomial}(r, p)$ is the number of failures before $r$ successes, each trial a success with probability $p$."),
+  geom = list("prob", named_family("Geometric"),
+              "$\\mathrm{Geometric}(p)$ is the number of failures before the first success, each trial a success with probability $p$."),
+  categorical = list("p", named_family("Categorical"), "$\\mathrm{Categorical}(p)$ is $k$ with probability $p_{k}$, $k = 1, 2, \\ldots$"),
+  multinom = list(c("n", "p"), named_family("Multinomial"), "$\\mathrm{Multinomial}(n, p)$ has $n$ trials and the vector $p$ of probabilities."),
+  gmrf = list(c("Q", "s"), named_family("GMRF"),
+              "$\\mathrm{GMRF}(Q, s)$ is the normal distribution with mean 0 and precision matrix $Q / s^{2}$; when $Q$ is singular, its rank and pseudo-determinant are used."),
+  whittle = list(c("f", "w"), named_family("Whittle"),
+                 "$S \\sim \\mathrm{Whittle}(f)$ means that the ordinates $S_{k}$ are independent and exponential with means $f_{k}$; $\\mathrm{Whittle}(f, w)$ multiplies the log-likelihood by $w$."))
+
+# distributions of the language that are listed under "Not described" for now
+model_distributions_not_described = c("besag", "pc_bym2_phi", "bym2", "abc_uniform", "abc_gaussian", "dirichlet_process", "pitman_yor",
+                                      "ising", "potts", "unnormalised", "sde")
+
+# the arguments of a call in the order of the names in formal, as R matches them
+matched_arguments <- function(call, formal, optional = character(0))
+{
+  given = call$arguments
+  keys = names(given)
+  if (is.null(keys))
+    keys = rep("", length(given))
+  out = list()
+  for (k in which(keys != ""))
+  {
+    if (!(keys[k] %in% formal))
+      not_described(paste0("it has the argument ", keys[k], " = ", source_text(given[[k]])))
+    out[[keys[k]]] = given[[k]]
+  }
+  left = setdiff(formal, names(out))
+  positional = which(keys == "")
+  if (length(positional) > length(left))
+    not_described(paste(call[["function"]], "has more arguments than expected"))
+  for (k in seq_along(positional))
+    out[[left[k]]] = given[[positional[k]]]
+  missing = setdiff(formal, c(names(out), optional))
+  if (length(missing) > 0)
+    not_described(paste0(call[["function"]], " has no ", paste(missing, collapse = ", ")))
+  out[intersect(formal, names(out))]
+}
+
+distribution_tex <- function(call, w)
+{
+  f = call[["function"]]
+  if (!identical(call$expression, "call") || !(call$namespace %in% c("", "ilike")))
+    not_described("its right-hand side is not a distribution of the language")
+  entry = model_distributions[[f]]
+  if (is.null(entry))
+    not_described(paste("the distribution", f, "is not written out yet"))
+  e = matched_arguments(call, entry[[1]], optional = switch(f, tnorm = c("lower", "upper"), lkj = "d", whittle = "w", character(0)))
+  if (f == "tnorm")
+  {
+    infinite = function(v) list(expression = "number", value = v)
+    if (is.null(e$lower)) e$lower = infinite(-Inf)
+    if (is.null(e$upper)) e$upper = infinite(Inf)
+    e = e[entry[[1]]]
+  }
+  text = entry[[2]](vapply(e, tex, character(1), w = w), e, w)
+  w$notes = unique(c(w$notes, entry[[3]]))
+  text
+}
+
+# --- structured priors, written as the statements they stand for ----------------------
+
+structured_prior <- function(st, w)
+{
+  f = st$value[["function"]]
+  x = st$target
+  number = function(v) list(expression = "number", value = v)
+  binary = function(op, a, b) list(expression = "binary", operator = op, left = a, right = b)
+  call = function(f, ...) list(expression = "call", "function" = f, namespace = "", arguments = list(...))
+  e = matched_arguments(st$value, c(if (f == "ar1") "rho", "s", "n", if (f %in% c("rw1", "rw2")) "constraint"), optional = "constraint")
+  i = list(expression = "name", name = "i", namespace = "")
+  # (an index name that the model does not use)
+  i$name = setdiff(c("i", "j", "k", "l", "m", "h"), names(w$symbols))[1]
+  if (is.na(i$name))
+    not_described("no letter is free for its index")
+  w$symbols[[i$name]] = i$name
+  on.exit(w$symbols <- w$symbols[names(w$symbols) != i$name])
+  at = function(index) list(expression = "index", target = x, indices = list(index))
+  back = function(k) at(binary("-", i, number(k)))
+  line = function(target, mean, sd, from = NULL)
+  {
+    statement = list(keyword = "", operator = "~", target = target, value = call("norm", mean, sd))
+    tilde_line(statement, if (is.null(from)) list() else list(list(index = i$name, range = binary(":", number(from), e$n))), w)
+  }
+  lines = switch(f,
+                 iid = line(at(i), number(0), e$s, 1),
+                 rw1 = line(at(i), back(1), e$s, 2),
+                 rw2 = line(at(i), binary("-", binary("*", number(2), back(1)), back(2)), e$s, 3),
+                 ar1 = c(line(at(number(1)), number(0), binary("/", e$s, call("sqrt", binary("-", number(1), call("pow", e$rho, number(2)))))),
+                         line(at(i), binary("*", e$rho, back(1)), e$s, 2)))
+  if (f %in% c("rw1", "rw2"))
+  {
+    constraint = if (is.null(e$constraint)) "soft" else source_text(e$constraint)
+    total = paste0(sum_sign(i$name, binary(":", number(1), e$n), w), " ", tex(at(i), w))
+    name = w$symbols[[x$name]]
+    if (constraint == "soft")
+    {
+      # (its normalising constant is left out, as in the factor ilike adds)
+      f_name = factor_symbol(paste0(x$name, "_sum_to_zero"))
+      lines = c(lines, paste0("\\log ", f_name, " &= -\\frac{1}{2} \\left(\\frac{", total, "}{0.001 \\, \\sqrt{", tex(e$n, w), "}}\\right)^{2}"))
+      w$factors = c(w$factors, f_name)
+    }
+    else if (constraint == "exact")
+      lines = c(lines, paste0(total, " &= 0"))
+    else if (constraint != "none")
+      not_described(paste("it has constraint =", constraint))
+    w$notes = unique(c(w$notes, paste0("$", name, "$ is a random walk whose first ", if (f == "rw1") "element has" else "two elements have",
+                                       " no distribution of ", if (f == "rw1") "its" else "their", " own (flat).")))
+  }
+  lines
+}
+
+# --- statements ------------------------------------------------------------------
+
+factor_symbol <- function(name) paste0("f_{", upright(name), "}")
+
+with_loops <- function(text, loops, w)
+  if (length(loops) == 0) text else paste0(text, ", && ", loops_tex(loops, w))
+
+tilde_line <- function(st, loops, w)
+  with_loops(paste0(tex(st$target, w), " &\\sim ", distribution_tex(st$value, w)), loops, w)
+
+# one term of factor name += ...: its LaTeX (summed over the loops), whether it is a loss
+term_of_factor <- function(st, loops, w)
+{
+  value = st$value
+  loss = identical(value$expression, "call") && identical(value[["function"]], "loss") && identical(value$namespace, "")
+  if (loss)
+  {
+    if (length(value$arguments) != 1)
+      not_described("loss(...) has more than one argument")
+    value = value$arguments[[1]]
+  }
+  part = tex_part(value, w)
+  signs = vapply(loops, function(l) sum_sign(l$index, l$range, w), character(1))
+  # (a sum sign takes in one product: a sum, or a leading minus, needs brackets)
+  text = if (length(signs) == 0) part$tex else paste(c(signs, at_level(part, 2)), collapse = " ")
+  list(name = st$target$name, tex = text, loss = loss)
+}
+
+model_statement <- function(st, loops, w)
+{
+  keyword = st$keyword
+  op = st$operator
+  if (op %in% c("~", "<-", "+="))
+    w$read = unique(c(w$read, variables_read(st$value), variables_read(st$target$indices), variables_read(lapply(loops, function(l) l$range))))
+  w$read = setdiff(w$read, vapply(loops, function(l) l$index, character(1)))
+  if ((keyword == "") && (op == "~"))
+  {
+    if (length(st$body) > 0)
+      not_described("a distribution written as a block is not written out yet")
+    structured = identical(st$value$expression, "call") && (st$value[["function"]] %in% c("iid", "rw1", "rw2", "ar1"))
+    lines = if (structured && (length(loops) == 0)) structured_prior(st, w) else tilde_line(st, loops, w)
+    w$lines = c(w$lines, lines)
+    w$random = unique(c(w$random, if (identical(st$target$expression, "index")) st$target$target$name else st$target$name))
+  }
+  else if ((keyword == "") && (op == "<-"))
+  {
+    w$defined = c(w$defined, if (identical(st$target$expression, "index")) st$target$target$name else st$target$name)
+    w$lines = c(w$lines, with_loops(paste0(tex(st$target, w), " &= ", tex(st$value, w)), loops, w))
+  }
+  else if ((keyword == "factor") && (op == "+="))
+  {
+    # (all the terms of one factor make one line, put where the first is)
+    term = term_of_factor(st, loops, w)
+    if (is.null(w$terms[[term$name]]))
+      w$lines = c(w$lines, paste0("@", term$name))
+    w$terms[[term$name]] = c(w$terms[[term$name]], list(term))
+  }
+  else if ((keyword %in% c("prior", "factor")) && (op == "=") && (length(loops) == 0))
+    w$functions = c(w$functions, list(function_factor(st, w)))
+  else if ((keyword == "rate") && (op == "="))
+    w$rates[[st$target$name]] = st$value
+  else
+    not_described(if (keyword == "") "this kind of statement is not written out yet"
+                  else paste("statements with", keyword, "are not written out yet"))
+}
+
+# prior p = ..., factor f = ...: a log density given by a function
+function_factor <- function(st, w)
+{
+  value = st$value
+  foreign = function(e) (e$expression %in% c("name", "call")) && !(e$namespace %in% c("", "ilike"))
+  out = list(kind = st$keyword, name = st$target$name, also = character(0), loss = FALSE, rate = NULL)
+  if (foreign(value))
+    out$log = source_text(value)
+  else if (identical(value$expression, "call") && (value[["function"]] %in% c("density", "loss")))
+  {
+    out$loss = value[["function"]] == "loss"
+    first = if (out$loss) "loss" else "log"
+    arguments = value$arguments
+    keys = names(arguments)
+    if (is.null(keys))
+      keys = rep("", length(arguments))
+    keys[(keys == "") & (seq_along(keys) == 1)] = first
+    # (the ones that give derivatives or draws do not change the density)
+    aside = c("simulate", "gradient", "second_gradient", "hessian")
+    for (k in seq_along(keys))
+    {
+      if ((keys[k] == first) && foreign(arguments[[k]]))
+        out$log = source_text(arguments[[k]])
+      else if (keys[k] == "rate")
+        out$rate = at_level(tex_part(arguments[[k]], w), 2)
+      else if (keys[k] %in% aside)
+        out$also = c(out$also, paste(keys[k], "=", source_text(arguments[[k]])))
+      else
+        not_described(paste0("it has the argument ", if (keys[k] == "") "" else paste(keys[k], "= "), source_text(arguments[[k]])))
+    }
+  }
+  if (is.null(out$log))
+    not_described(paste0("its right-hand side is ", if (identical(value$expression, "call")) paste0(value[["function"]], "(...), which is not written out yet")
+                                                    else "not a function"))
+  out
+}
+
+# the variables an expression reads (not its sums' indices; loops' indices are
+# taken off by the caller's walk, which knows them)
+variables_read <- function(e)
+{
+  if (!is.list(e))
+    return(character(0))
+  if (identical(e$expression, "name"))
+    return(if (identical(e$namespace, "")) e$name else character(0))
+  found = unique(unlist(lapply(e, variables_read)))
+  if (identical(e$expression, "sum")) setdiff(found, e$index) else found
+}
+
+# visit the statements, giving up on those that cannot be written exactly
+walk_statements <- function(statements, loops, w)
+{
+  for (st in statements)
+  {
+    if (identical(st$keyword, "for"))
+    {
+      walk_statements(st$body, c(loops, list(list(index = st$index, range = st$range))), w)
+      next
+    }
+    before = mget(c("lines", "random", "read", "defined", "terms", "functions", "rates", "notes", "factors", "matrix_product"), envir = w)
+    tryCatch(model_statement(st, loops, w),
+             ilike_not_described = function(e)
+             {
+               for (name in names(before))
+                 assign(name, before[[name]], envir = w)
+               text = statement_source(st)
+               for (l in rev(loops))
+                 text = paste0("for (", l$index, " in ", source_text(l$range), ") ", text)
+               w$missing = c(w$missing, list(list(source = text, reason = conditionMessage(e))))
+             })
+  }
+}
+
+# --- data, constants, parameters -----------------------------------------------------
+
+value_or_size <- function(value, max_values)
+{
+  size = length(value)
+  if (is.matrix(value))
+  {
+    if (size > max_values)
+      return(paste0("a $", nrow(value), " \\times ", ncol(value), "$ matrix"))
+    rows = apply(value, 1, function(r) paste(vapply(r, number_tex, character(1)), collapse = " & "))
+    return(paste0("$\\begin{pmatrix} ", paste(rows, collapse = " \\\\ "), " \\end{pmatrix}$"))
+  }
+  if (size > max_values)
+    return(paste("a vector of", size, "values"))
+  text = paste(vapply(value, number_tex, character(1)), collapse = ", ")
+  paste0("$", if (size == 1) text else bracketed(text), "$")
+}
+
+# "$tau$ = 5 (tau)": the symbol, the value (or its size), the name in the file
+declared_items <- function(statements, w, max_values, none)
+  vapply(statements, function(st)
+  {
+    name = st$target$name
+    if (is.null(name) || identical(st$keyword, "for"))
+      return(paste0(w$code(statement_source(st))))
+    value = if (is.null(st$value)) none
+            else if (!is.null(literal_value(st$value))) value_or_size(literal_value(st$value), max_values)
+            else w$code(source_text(st$value))
+    paste0("$", w$symbols[[name]], "$ (", w$code(name), "): ", value)
+  }, character(1))
+
+parameter_items <- function(statements, w)
+  vapply(statements, function(st)
+  {
+    bound = function(key, otherwise) if (is.null(st$constraints[[key]])) otherwise else tex(st$constraints[[key]], w)
+    lower = bound("lower", "-\\infty")
+    upper = bound("upper", "\\infty")
+    integer = st$keyword %in% c("int", "integer")
+    bounded = length(st$constraints) > 0
+    set = if (!bounded) (if (integer) "\\mathbb{Z}" else "\\mathbb{R}")
+          else paste0(if (is.null(st$constraints$lower)) "\\left(" else "\\left[", lower, ", ", upper,
+                      if (is.null(st$constraints$upper)) "\\right)" else "\\right]")
+    size = if (length(st$type_arguments) == 0) ""
+           else paste0("^{", paste(vapply(st$type_arguments, tex, character(1), w = w), collapse = " \\times "), "}")
+    if (st$keyword == "any")
+      return(paste0("$", w$symbols[[st$target$name]], "$ (", w$code(st$target$name), "): of any type"))
+    paste0("$", w$symbols[[st$target$name]], " \\in ", set, size, "$ (", w$code(st$target$name), ")",
+           if (integer && bounded) ", a whole number" else "",
+           if ((st$keyword %in% c("vector", "matrix")) && (size == "")) paste0(", for each element of a ", st$keyword) else "")
+  }, character(1))
+
+# --- the document -----------------------------------------------------------------
+
+escape_latex <- function(text)
+{
+  text = gsub("\\", "\001", text, fixed = TRUE)
+  text = gsub("([{}_%&#$])", "\\\\\\1", text)
+  text = gsub("^", "\\textasciicircum{}", text, fixed = TRUE)
+  text = gsub("~", "\\textasciitilde{}", text, fixed = TRUE)
+  text = gsub("\"", "\\textquotedbl{}", text, fixed = TRUE)
+  gsub("\001", "\\textbackslash{}", text, fixed = TRUE)
+}
+
+document_writer <- function(format)
+{
+  latex = format == "latex"
+  list(code = function(text) if (latex) paste0("\\texttt{", escape_latex(text), "}") else paste0("`", text, "`"),
+       heading = function(text) if (latex) c(paste0("\\subsection*{", text, "}"), "") else c(paste("##", text), ""),
+       paragraph = function(text) c(text, ""),
+       items = function(text) if (latex) c("\\begin{itemize}", paste("  \\item", text), "\\end{itemize}", "") else c(paste("-", text), ""),
+       # a numbered list; an item that is a list is its text, then the steps inside it
+       steps = function(steps)
+       {
+         numbered = function(steps, indent)
+         {
+           pad = strrep(" ", indent)
+           lines = character(0)
+           for (k in seq_along(steps))
+           {
+             step = steps[[k]]
+             lines = c(lines, if (latex) paste0(pad, "  \\item ", step[[1]]) else paste0(pad, k, ". ", step[[1]]))
+             if (length(step) > 1)
+               lines = c(lines, numbered(step[-1], indent + if (latex) 2 else 3))
+           }
+           if (latex) c(paste0(pad, "\\begin{enumerate}"), lines, paste0(pad, "\\end{enumerate}")) else lines
+         }
+         c(numbered(steps, 0), "")
+       },
+       display = function(lines)
+       {
+         lines = paste0("  ", lines, c(rep(" \\\\", length(lines) - 1), ""))
+         if (latex) c("\\begin{align*}", lines, "\\end{align*}", "") else c("$$", "\\begin{aligned}", lines, "\\end{aligned}", "$$", "")
+       },
+       verbatim = function(text, language)
+         if (latex) c("\\begin{verbatim}", text, "\\end{verbatim}", "") else c(paste0("```", language), text, "```", ""))
+}
+
+#' Write a model as mathematics
+#'
+#' Writes the model of an ilike file in LaTeX or markdown: its data, constants and parameters, its statements as equations, and the functions it uses. The model is read, not compiled or run, and it is written as in the file (constants keep their names).
+#'
+#' Every statement is either written exactly or listed, with its source, in a section "Not described", so that nothing is left out without saying so. Written out now are the distributions of model statements (section "Model statements" of the book), loops, deterministic nodes, terms \code{factor name += ...} and losses, learning rates, the priors \code{iid}, \code{rw1}, \code{rw2} and \code{ar1}, and priors and likelihoods given by functions, which are named with their source in the file. Not yet written out are state-space models (\code{transition}, \code{time}), simulation-based and algorithmic likelihoods (\code{sbi}, \code{pf}, ...), \code{integrate}, and unnormalised distributions. The algorithm sections are not part of the model.
+#'
+#' Normal distributions are written with their variance, although \code{norm} takes a standard deviation in the file; the notation of each distribution used is explained in the output.
+#'
+#' @param filenames An ilike file, or a vector of ilike files that make one model.
+#' @param format (optional) "latex" (default) or "markdown" (with the mathematics between dollar signs).
+#' @param file (optional) A file to write the text to.
+#' @param overwrite (optional) If TRUE, replace \code{file} if it exists. Default FALSE.
+#' @param symbols (optional) A named list or vector giving the LaTeX symbols of some of the names in the file, e.g. \code{list(prior_sd = "\\\\sigma_0")}. By default the names of Greek letters become those letters, a number or a word after an underscore becomes a subscript (\code{tau0}, \code{sigma_obs}), or a superscript in brackets when the variable is indexed, and other names are written upright.
+#' @param code (optional) If TRUE (default), include the source of the file's code sections when a function in them is used by the model.
+#' @param max_values (optional) Data and constants with more values than this are described by their size only (default 12).
+#' @param standalone (optional) If TRUE, a LaTeX document that can be compiled on its own (with the amsmath, amssymb and textcomp packages); by default, text to include in a document. No effect for markdown.
+#' @param strict (optional) If TRUE, stop if any statement cannot be written exactly, instead of listing it. Default FALSE.
+#' @return The text (a character string, which prints as it is), invisibly if it is written to a file. Its attribute "not_described" holds the statements not written out.
+#' @examples
+#' write_model(system.file("extdata", "lang_model_schools.ilike", package = "ilike"), format = "markdown")
+#' @export
+write_model <- function(filenames, format = c("latex", "markdown"), file = NULL, overwrite = FALSE, symbols = list(), code = TRUE,
+                        max_values = 12, standalone = FALSE, strict = FALSE)
+{
+  format = match.arg(format)
+  if (!is.character(filenames) || (length(filenames) == 0))
+    stop("write_model: give the name of an ilike file (or several); a compiled recipe no longer has the model's statements.", call. = FALSE)
+  for (f in filenames)
+    if (!file.exists(f))
+      stop("write_model: the file ", f, " does not exist.", call. = FALSE)
+  check_writer_arguments("write_model", file, overwrite, symbols)
+
+  # the files, converted to this version's language as compile() does
+  prepared = prepare_ilike_versions(filenames)
+  on.exit(unlink(prepared$temporary), add = TRUE)
+  texts = vapply(prepared$files, function(f) paste(readLines(f, warn = FALSE), collapse = "\n"), character(1))
+  old = !vapply(texts, is_ilike_language_text, logical(1))
+  if (any(old))
+    stop("write_model: ", paste(filenames[old], collapse = ", "), " is in the old .ilike format: convert it with convert_ilike_file().", call. = FALSE)
+  trees = lapply(seq_along(texts), function(i) ilike_language_syntax_tree(texts[[i]], filenames[i], FALSE))
+  sections = do.call(c, lapply(trees, function(t) t$sections))
+  of_kind = function(kind) Filter(function(s) s$section == kind, sections)
+  statements = function(kind) do.call(c, lapply(of_kind(kind), function(s) s$statements))
+  model = statements("model")
+  if (length(model) == 0)
+    stop("write_model: ", paste(filenames, collapse = ", "), " has no model statements.", call. = FALSE)
+
+  data = statements("data")
+  constants = statements("constants")
+  parameters = statements("parameters")
+  target_names = function(x) unlist(lapply(x, function(st) st$target$name))
+  document = document_writer(format)
+
+  # what the statements' visit collects
+  w = new.env()
+  w$symbols = model_symbols(list(model, data, constants, parameters), symbols)
+  w$constant_types = list()
+  for (st in constants)
+    w$constant_types[[st$target$name]] = if (st$keyword == "integer") "int" else st$keyword
+  w$code = document$code
+  w$lines = w$random = w$read = w$defined = w$notes = w$factors = character(0)
+  w$terms = w$functions = w$rates = w$missing = list()
+  w$matrix_product = FALSE
+  walk_statements(model, list(), w)
+
+  # the factors made of terms, each on the line of its first term
+  for (name in names(w$terms))
+  {
+    terms = w$terms[[name]]
+    losses = vapply(terms, function(t) t$loss, logical(1))
+    text = vapply(terms, function(t) t$tex, character(1))
+    total = text[1]
+    for (t in text[-1])
+      total = paste(if (grepl("\\sum", total, fixed = TRUE)) bracketed(total) else total, "+", if (startsWith(t, "-")) bracketed(t) else t)
+    rate = w$rates[[name]]
+    w$rates[[name]] = NULL
+    scaled = !is.null(rate) || any(losses)
+    if (scaled)
+    {
+      single = (length(text) == 1) && !startsWith(total, "-") && grepl("^\\\\sum", total)
+      # (one summed term, or brackets)
+      total = paste0(if (any(losses)) "-" else "", if (is.null(rate)) "" else paste0(at_level(tex_part(rate, w), 2), " \\, "),
+                     if (single) total else bracketed(total))
+    }
+    w$lines[w$lines == paste0("@", name)] = paste0("\\log ", factor_symbol(name), " &= ", total)
+    w$factors = c(w$factors, factor_symbol(name))
+  }
+  # (a rate for something that is not described cannot be explained)
+  for (name in setdiff(names(w$rates), w$random))
+  {
+    w$missing = c(w$missing, list(list(source = paste("rate", name, "=", source_text(w$rates[[name]])),
+                                       reason = paste("the factor", name, "is not written out"))))
+    w$rates[[name]] = NULL
+  }
+
+  if (strict && (length(w$missing) > 0))
+    stop("write_model: not written out: ",
+         paste(vapply(w$missing, function(m) paste0(m$source, " (", m$reason, ")"), character(1)), collapse = "; "), ".", call. = FALSE)
+
+  out = character(0)
+  add = function(x) out <<- c(out, x)
+  is_all_data = vapply(data, function(st) identical(st$target$name, "data"), logical(1))
+  data_known = !any(is_all_data)
+  data_names = setdiff(target_names(data), "data")
+  if (length(data) > 0)
+  {
+    add(document$heading("Data"))
+    items = declared_items(data[!is_all_data], w, max_values, "given when running")
+    for (st in data[is_all_data])
+      items = c(items, paste("all the data are given by", document$code(source_text(st$value))))
+    add(document$items(items))
+  }
+  if (length(constants) > 0)
+  {
+    add(document$heading("Constants"))
+    add(document$paragraph("The values are those in the file; a run may be given others."))
+    add(document$items(declared_items(constants, w, max_values, "given when compiling or running")))
+  }
+  if (length(parameters) > 0)
+  {
+    add(document$heading("Parameters declared"))
+    add(document$items(parameter_items(parameters, w)))
+  }
+
+  add(document$heading("Model"))
+  if (length(w$lines) > 0)
+    add(document$display(w$lines))
+  if (length(w$functions) > 0)
+  {
+    add(document$paragraph("Densities given by functions:"))
+    add(document$items(vapply(w$functions, function(f)
+    {
+      symbol = factor_symbol(f$name)
+      paste0("$", symbol, "$, ", if (f$kind == "prior") "a prior density" else if (f$loss) "a loss" else "a likelihood factor",
+             ", with $\\log ", symbol, "$ equal to ",
+             if (is.null(f$rate)) (if (f$loss) "minus " else "") else paste0("$", if (f$loss) "-" else "", f$rate, "$ times "),
+             "the value of ", document$code(f$log),
+             if (length(f$also) == 0) "" else paste0(" (also given: ", paste(vapply(f$also, document$code, character(1)), collapse = ", "), ")"))
+    }, character(1))))
+    w$factors = c(w$factors, vapply(w$functions, function(f) factor_symbol(f$name), character(1)))
+  }
+
+  symbols_of = function(x) paste0("$", paste(vapply(x, function(n) w$symbols[[n]], character(1)), collapse = "$, $"), "$")
+  sentences = character(0)
+  if (data_known)
+  {
+    observed = intersect(w$random, data_names)
+    unknown = setdiff(w$random, data_names)
+    if (length(observed) > 0)
+      sentences = c(sentences, paste0("Observed: ", symbols_of(observed), "."))
+    if (length(unknown) > 0)
+      sentences = c(sentences, paste0("Unknown: ", symbols_of(unknown), "."))
+    # (names whose prior is a function's, or in another file)
+    read = setdiff(w$read, c(w$random, w$defined, data_names, target_names(constants)))
+    if (length(read) > 0)
+      sentences = c(sentences, paste0("Also unknown, with no distribution in the equations: ", symbols_of(read), "."))
+  }
+  else if (length(w$random) > 0)
+    sentences = c(sentences, "The variables with distributions that are among the data are observed; the others are unknown.")
+  parts = c(if (length(w$random) > 0) "the densities of the variables with distributions",
+            if (length(w$factors) > 0) paste0("$", paste(w$factors, collapse = "$, $"), "$"))
+  if (length(parts) > 0)
+    sentences = c(sentences, paste0("The posterior density of the unknowns is proportional to the product of ", paste(parts, collapse = " and "), ".",
+                                    if (length(w$missing) > 0) " This leaves out what is listed under \"Not described\"." else ""))
+  for (name in names(w$rates))
+    sentences = c(sentences, paste0("In that product the density of $", w$symbols[[name]], "$ is raised to the power $", tex(w$rates[[name]], w), "$."))
+  add(document$paragraph(paste(sentences, collapse = " ")))
+
+  if (w$matrix_product)
+    w$notes = c(w$notes, "Products of matrices and vectors are matrix products, a vector being taken as a row or a column as the sizes need; that of two vectors of the same length is their inner product.")
+  if (length(w$notes) > 0)
+  {
+    add(document$heading("Notation"))
+    add(document$items(w$notes))
+  }
+
+  if (length(w$missing) > 0)
+  {
+    add(document$heading("Not described"))
+    add(document$paragraph("These statements are part of the model, and are not in the equations above:"))
+    add(document$items(vapply(w$missing, function(m)
+      paste0(document$code(m$source), ": ", if (format == "latex") escape_latex(m$reason) else m$reason, "."), character(1))))
+  }
+  imports = of_kind("import")
+  if (length(imports) > 0)
+  {
+    add(document$heading("Imported files"))
+    add(document$items(vapply(imports, function(s) paste0(document$code(s$alias), ": ", document$code(s$path)), character(1))))
+  }
+
+  # the code sections in a language of which the model uses a function
+  used = foreign_namespaces(list(model, data))
+  if (code)
+    for (language in intersect(c("cpp", "r", "py", "jl"), used))
+      add(code_section(of_kind(language), language, document))
+
+  finish_document(out, format, standalone, file, vapply(w$missing, function(m) m$source, character(1)))
+}
+
+# --- shared with write_algorithm() ---------------------------------------------------
+
+check_writer_arguments <- function(name, file, overwrite, symbols)
+{
+  if ((length(symbols) > 0) && (is.null(names(symbols)) || any(names(symbols) == "")))
+    stop(name, ": symbols is a named list, e.g. symbols = list(prior_sd = \"\\\\sigma_0\").", call. = FALSE)
+  if (!is.null(file) && file.exists(file) && !overwrite)
+    stop(name, ": ", file, " exists (use overwrite = TRUE to replace it).", call. = FALSE)
+}
+
+# the source of the code sections of one language
+code_section <- function(sections, language, document)
+{
+  if (length(sections) == 0)
+    return(character(0))
+  c(document$heading(paste("Code in", c(cpp = "C++", r = "R", py = "Python", jl = "Julia")[[language]])),
+    unlist(lapply(sections, function(s)
+      document$verbatim(gsub("^\n+|\\s+$", "", s$code), c(cpp = "cpp", r = "r", py = "python", jl = "julia")[[language]]))))
+}
+
+# the lines as one text, returned or written to a file
+finish_document <- function(out, format, standalone, file, missing)
+{
+  if (standalone && (format == "latex"))
+    out = c("\\documentclass{article}", "\\usepackage[T1]{fontenc}", "\\usepackage{amsmath, amssymb, textcomp}", "\\begin{document}", "",
+            out, "\\end{document}")
+  text = paste(sub("\\s+$", "", out), collapse = "\n")
+  text = sub("\n+$", "", text)
+  result = structure(text, class = "ilike_text", format = format, not_described = missing)
+  if (is.null(file))
+    return(result)
+  writeLines(text, file)
+  invisible(result)
+}
+
+foreign_namespaces <- function(x)
+{
+  if (!is.list(x))
+    return(character(0))
+  own = if (is.character(x$namespace) && nzchar(x$namespace)) x$namespace else character(0)
+  unique(c(own, unlist(lapply(x, foreign_namespaces))))
+}
+
+#' @export
+print.ilike_text <- function(x, ...)
+{
+  cat(x, "\n", sep = "")
+  invisible(x)
+}

@@ -34,6 +34,7 @@
 #include "smc_termination.h"
 #include "ess_smc_criterion.h"
 #include "factor_variables.h"
+#include "ancestor_hand_over.h"
 #include "transform.h"
 #include "factors.h"
 #include "jump_factors.h"
@@ -197,6 +198,7 @@ void SMC::make_copy(const SMC &another)
   this->initial_points = another.initial_points;
   this->number_of_threads = another.number_of_threads;
   this->waste_free_chains = another.waste_free_chains;
+  this->waste_free_chunk_size = another.waste_free_chunk_size;
 
   if (another.the_worker!=NULL)
     this->the_worker.reset(another.the_worker->duplicate());
@@ -940,8 +942,8 @@ void SMC::set_factors_writing_final_generation(bool final_in)
 }
 
 // (smc2.md CF, continue_SMC) the stored filters of factor f; a particle
-// filter whose stored runs had more particles (SMC^2's exchange step) is
-// given that number now, before the particles' filters are made
+// or ensemble Kalman filter whose stored runs had more particles (SMC^2's
+// exchange step) is given that number now, before the particles' filters are made
 void SMC::set_initial_filters(size_t factor, const StoredFilters &stored)
 {
   const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
@@ -961,7 +963,21 @@ void SMC::set_initial_filters(size_t factor, const StoredFilters &stored)
       filter->set_number_of_particles(N);
     }
   }
-  else if ((dynamic_cast<KalmanFilter*>(estimator) == NULL) && (dynamic_cast<EnsembleKalmanFilter*>(estimator) == NULL))
+  else if (EnsembleKalmanFilter* filter = dynamic_cast<EnsembleKalmanFilter*>(estimator))
+  {
+    // (C2340) likewise its number of members
+    if ((stored.log_likelihoods.n_elem == 0) || (stored.points.n_cols % stored.log_likelihoods.n_elem != 0))
+      Rcpp::stop("continue_SMC: the stored ensembles of factor " + std::to_string(factor + 1) + " do not have the same number of members for each point.");
+    const size_t M = stored.points.n_cols/stored.log_likelihoods.n_elem;
+    if (M != filter->get_number_of_inner_particles())
+    {
+      if (!filter->has_exchange())
+        Rcpp::stop("continue_SMC: the stored ensembles of factor " + std::to_string(factor + 1) + " have " + std::to_string(M) +
+                   " members, and the filter now has " + std::to_string(filter->get_number_of_inner_particles()) + ".");
+      filter->set_number_of_inner_particles(M);
+    }
+  }
+  else if (dynamic_cast<KalmanFilter*>(estimator) == NULL)
     Rcpp::stop("continue_SMC: factor " + std::to_string(factor + 1) + " is not a particle, Kalman or ensemble Kalman filter.");
   this->initial_filters[factor] = stored;
 }
@@ -1771,7 +1787,8 @@ void SMC::move_particles_in_chunks(Particles* next_particles,
                                    bool in_parallel,
                                    const std::vector<ParticleTuning>* tunings,
                                    const std::function<void(size_t, const Particle&, MoveOutput&)> &after_move,
-                                   const std::function<void(size_t)> &after_wave)
+                                   const std::function<void(size_t)> &after_wave,
+                                   bool hand_over)
 {
   // SequentialSMCWorker::specific_move and the seed bookkeeping of
   // SMCWorker::move, grain_size particles at a time, each chunk with its own
@@ -1789,6 +1806,7 @@ void SMC::move_particles_in_chunks(Particles* next_particles,
   RandomNumberGenerator first_stream(*worker->get_rng());
   first_stream.seed(worker->get_seed());
   std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+  AncestorHandOver starts(*current_particles, current_particles->ancestor_variables, hand_over);
 
   run_chunk_groups(0, K, in_parallel, this->number_of_threads,
                    [&](size_t group, size_t first_chunk, size_t end_chunk)
@@ -1830,23 +1848,17 @@ void SMC::move_particles_in_chunks(Particles* next_particles,
                            group_seed = size_t(local_rng());
                            group_rng.seed(group_seed);
                          }
-                         if (group_copy)
+                         if (group_copy || hand_over || (tunings != NULL))
                          {
-                           Particle start = ancestor;
+                           Particle start = starts.start_from(current_particles->ancestor_variables[i]);
                            if (tunings != NULL)
                              start.tuning = &(*tunings)[i];
-                           if ((start.factor_variables != NULL) && !start.factor_variables->repoint_to(factors_for_group))
+                           if (group_copy && (start.factor_variables != NULL) && !start.factor_variables->repoint_to(factors_for_group))
                              Rcpp::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
-                           moved = this->move(local_rng, start);
+                           moved = this->move_from(local_rng, std::move(start));
                            // what is kept outlives the group's copy
-                           if (!moved->repoint_to(this->factors.get()))
+                           if (group_copy && !moved->repoint_to(this->factors.get()))
                              Rcpp::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
-                         }
-                         else if (tunings != NULL)
-                         {
-                           Particle start = ancestor;
-                           start.tuning = &(*tunings)[i];
-                           moved = this->move(local_rng, start);
                          }
                          else
                          {

@@ -189,6 +189,18 @@ builtin_registry_table <- function() {
     .Call(`_ilike_builtin_registry_table`)
 }
 
+bound_builtin_call <- function(node, role, constants, proposal_type, barker) {
+    .Call(`_ilike_bound_builtin_call`, node, role, constants, proposal_type, barker)
+}
+
+recipe_function_numbers <- function(compiled) {
+    .Call(`_ilike_recipe_function_numbers`, compiled)
+}
+
+mirror_default_target <- function(d) {
+    .Call(`_ilike_mirror_default_target`, d)
+}
+
 ilike_language_syntax_tree <- function(text, file_name, json) {
     .Call(`_ilike_ilike_language_syntax_tree`, text, file_name, json)
 }

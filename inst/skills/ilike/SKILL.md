@@ -43,6 +43,15 @@ compile and see.
    iterations or particles as a constant (`constants { int n_iter = 10000 }`,
    `termination = iterations(n_iter)`) and run with a small value, e.g.
    `MCMC("model.ilike", model_parameter_list = list(n_iter = 100), results_path = tempdir(), results_name = "check", seed = 1)`.
+   `write_model("model.ilike", format = "markdown")` writes the model as
+   equations without compiling it: use it to check that the file says what
+   the user meant, and to show them the model. What it cannot write exactly
+   it lists under "Not described".
+   `write_algorithm(MCMC("model.ilike", number_of_chains = 4), format = "markdown")`
+   writes the algorithm that this call would run (settings, defaults used,
+   each move's proposal and acceptance probability, adaptation) without
+   running it: use it to check that a sampler is set up as the user meant.
+   It describes `MCMC()` calls only.
 5. Only then hand the file to the user, with the R code that runs it and loads
    the output (`load_mcmc_output()`, `load_smc_output()`). For IS and SMC,
    check `load_smc_output()`'s column `ParetoK` (the Pareto k-hat of each
@@ -88,6 +97,9 @@ compile and see.
   a kernel score or mmd needs `bandwidth = ...`. wasserstein_abc, mmd_abc, `integrate u with is(...)` and
   `normaliser = sav(...)` outside the sequence continue by the exchange restart (warning); debias refused. `ssm(..., last_index = length(y) - 1, ...)` reads
   the number of times from the data at run time.
+- A model that exists in Stan, PyMC or BUGS/JAGS/NIMBLE: convert it with `convert_stan_model()`,
+  `convert_pymc_model()` (a script or a model; needs a Python with PyMC) or `convert_bugs_model()`
+  rather than by hand; they stop, naming what they cannot translate.
 - Distributions are named as in R without the `d`/`r` prefix and use R's
   parameterisation: `norm(mean, sd)` takes a **standard deviation** (not a
   precision as in BUGS), `gamma(shape, rate)`, `mvnorm(mean, covariance)`.
@@ -126,7 +138,7 @@ compile and see.
   a probability vector with gradients: `theta[k] ~ gamma(alpha[k], 1)`, `p = theta / sum(theta)`, and
   `langevin(theta, 1, s, metric = expanded_mean)` (SGRLD under unadjusted with subsample); several modes or the evidence: `SMC()`
   (`weighting = invariant`: MCMC moves, as `SMC_with_MCMC`; `weighting = backward` with `kernel = langevin(…)` or a random walk:
-  Del Moral–Doucet–Jasra weights, unbiased for any kernel with a density, and MH moves beside the kernel rejuvenate
+  Del Moral–Doucet–Jasra weights, unbiased for any kernel with a density (priors with bounded support and likelihoods that are zero in places included, at the cost of extra draws in those runs), and MH moves beside the kernel rejuvenate
   after resampling, and `twisting = controlled(iterations = 3)` with a fixed schedule is controlled SMC (`lang_smc_controlled.ilike`);
   the same `weighting`, `kernel` and `twisting` go in `integrate u with smc(…)`;
   `weighting = marginal`, as `SMC_marginal`;

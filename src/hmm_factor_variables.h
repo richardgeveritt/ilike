@@ -44,6 +44,9 @@ public:
   
   double evaluate_likelihoods(const Index* index) const;
   double get_cached_likelihoods(const Index* index) const;
+  double subsample_get_cached_likelihoods(const Index* index) const;
+  FactorVariables* subsample_copy_with_new_outputs(const Parameters &new_parameters,
+                                                   const Index* new_outputs_index) const;
   std::vector<size_t> find_changed_exact_factors(const Index* new_outputs_index) const;
   
   void subsample_evaluate_smcfixed_part_of_likelihoods(const Index* index);

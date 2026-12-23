@@ -11,6 +11,19 @@ using namespace Rcpp;
 
 namespace ilike
 {
+struct NestedRecords;
+
+// (C2290) the step that a following filter's last trial made: the state after
+// the observation that the caller has taken in and the output has not committed
+struct KalmanTrial
+{
+  double share; // (of the observation: 1, or less with anneal)
+  double log_likelihood; // (with the whole observation)
+  double time;
+  arma::colvec mean;
+  arma::mat covariance;
+};
+
 
 class KalmanFilter;
 
@@ -99,6 +112,9 @@ public:
   size_t followed_steps = 0;
   double committed_log_likelihood = 0.0;
   bool caught_up = false;
+  // (C2290) NULL unless the last trial took in an observation not committed
+  std::unique_ptr<KalmanTrial> trial;
+  void keep_trial(KalmanFilterOutput &stepped, double share);
   void advance_at_caller_target(const Parameters &parameters);
   bool repoint_estimator(LikelihoodEstimator* estimator_in); // (C270)
   
@@ -106,11 +122,14 @@ public:
   // 0, the default inside another algorithm): the log-likelihood, and the
   // file write_to_file would make (its attributes only); an MCMC chain then
   // stores each iteration as numbers instead of a copy of the particle
-  // (smc2.md CF) for a filter that follows its caller (SMC^2), the record also
-  // holds its state, which continue_SMC reads back: [0] the log-likelihood,
-  // [1] 1 if a state is recorded, [2] the committed log-likelihood, [3] the
-  // observations committed, then the posterior mean (d) and covariance (d x d,
-  // by columns)
+  // (C2290) A filter that follows its caller (SMC^2) is written as a particle
+  // filter is: one run per stored outer state, the state given the
+  // observations its caller has taken in. Its record: [0] 1 if there is a
+  // state to write, [1] the log-likelihood, [2] the time, [3] the latest
+  // observation's log-likelihood increment, [4] the observations taken in
+  // (plus the share of one partly in), [5] the log-likelihood of those, then
+  // the posterior mean (d) and covariance (d x d, by columns). continue_SMC
+  // reads it back
   size_t compact_size() const;
   void compact_values(double *values) const;
   void write_compact_values(const std::string &directory_name,
@@ -133,6 +152,10 @@ protected:
   // Stored in ModelAndAlgorithm.
   KalmanFilter* estimator;
   HighFive::File& output_file(const std::string &dir_name);
+  void state_layout(std::vector<std::string> &names, std::vector<size_t> &sizes) const;
+  // (C2290) of a filter inside another algorithm
+  void write_stored_iterations(const std::string &dir_name);
+  double increment(size_t distance_from_end) const;
   
   double log_likelihood_smcfixed_part;
   double subsample_log_likelihood_smcfixed_part;

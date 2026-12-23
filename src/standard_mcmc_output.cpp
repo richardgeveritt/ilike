@@ -278,6 +278,16 @@ void StandardMCMCOutput::keep_only_final_state()
     if (!this->last_iteration_stored)
     {
       std::vector<double> extras(this->store.get_number_of_extra_columns(), 0.0);
+      // (C2340) the current state's record may be longer than the stored
+      // ones' (SMC^2's exchange step, after the chain): a store of its own
+      if (!extras.empty() && (this->current.factor_variables != NULL) &&
+          (this->current.factor_variables->number_of_compact_values() != extras.size()))
+      {
+        extras.assign(this->current.factor_variables->number_of_compact_values(), 0.0);
+        this->store = SampleStore();
+        this->store.set_number_of_extra_columns(extras.size());
+        this->store.prepare(this->current.parameters, 1);
+      }
       if (!extras.empty() && (this->current.factor_variables != NULL))
         this->current.factor_variables->compact_values(extras.data());
       this->store.set_point(0, this->current.parameters, extras.empty() ? NULL : extras.data());
@@ -596,6 +606,8 @@ bool StandardMCMCOutput::repoint_to(const Factors* factors)
 
 bool StandardMCMCOutput::repoint_home(const ParticleHome &home)
 {
+  if ((home.mcmc == NULL) || !this->point_to_mcmc(home.mcmc))
+    return false;
   if (!this->current.repoint_home(home))
     return false;
   for (auto i = this->output.begin(); i != this->output.end(); ++i)

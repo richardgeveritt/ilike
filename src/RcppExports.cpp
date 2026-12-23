@@ -832,6 +832,43 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// bound_builtin_call
+SEXP bound_builtin_call(SEXP node, const std::string& role, SEXP constants, const std::string& proposal_type, bool barker);
+RcppExport SEXP _ilike_bound_builtin_call(SEXP nodeSEXP, SEXP roleSEXP, SEXP constantsSEXP, SEXP proposal_typeSEXP, SEXP barkerSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type node(nodeSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type role(roleSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type proposal_type(proposal_typeSEXP);
+    Rcpp::traits::input_parameter< bool >::type barker(barkerSEXP);
+    rcpp_result_gen = Rcpp::wrap(bound_builtin_call(node, role, constants, proposal_type, barker));
+    return rcpp_result_gen;
+END_RCPP
+}
+// recipe_function_numbers
+NumericVector recipe_function_numbers(SEXP compiled);
+RcppExport SEXP _ilike_recipe_function_numbers(SEXP compiledSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type compiled(compiledSEXP);
+    rcpp_result_gen = Rcpp::wrap(recipe_function_numbers(compiled));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mirror_default_target
+double mirror_default_target(int d);
+RcppExport SEXP _ilike_mirror_default_target(SEXP dSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type d(dSEXP);
+    rcpp_result_gen = Rcpp::wrap(mirror_default_target(d));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ilike_language_syntax_tree
 SEXP ilike_language_syntax_tree(const std::string& text, const std::string& file_name, bool json);
 RcppExport SEXP _ilike_ilike_language_syntax_tree(SEXP textSEXP, SEXP file_nameSEXP, SEXP jsonSEXP) {
@@ -991,6 +1028,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_path_tree_check", (DL_FUNC) &_ilike_path_tree_check, 5},
     {"_ilike_recipe_json", (DL_FUNC) &_ilike_recipe_json, 1},
     {"_ilike_builtin_registry_table", (DL_FUNC) &_ilike_builtin_registry_table, 0},
+    {"_ilike_bound_builtin_call", (DL_FUNC) &_ilike_bound_builtin_call, 5},
+    {"_ilike_recipe_function_numbers", (DL_FUNC) &_ilike_recipe_function_numbers, 1},
+    {"_ilike_mirror_default_target", (DL_FUNC) &_ilike_mirror_default_target, 1},
     {"_ilike_ilike_language_syntax_tree", (DL_FUNC) &_ilike_ilike_language_syntax_tree, 3},
     {"_ilike_is_ilike_language_text", (DL_FUNC) &_ilike_is_ilike_language_text, 1},
     {"_ilike_ilike_language_lower", (DL_FUNC) &_ilike_ilike_language_lower, 3},

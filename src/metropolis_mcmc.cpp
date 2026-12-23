@@ -182,14 +182,15 @@ Particle MetropolisMCMC::subsample_move(RandomNumberGenerator &rng,
     Rcpp::stop("A move with bernoulli_factory factors or accept = portkey(…) cannot be run on subsamples.");
   if (this->stages != NULL)
     Rcpp::stop("A move with screen = […] cannot be run on subsamples.");
-  Particle proposed_particle = this->proposal->subsample_move(rng,
-                                                              particle);
+  // (C2300) as move: the other factors' values are carried over, and the
+  // denominator is over this move's own factors (B6)
+  Particle proposed_particle = this->proposal->subsample_move(rng, particle, this->get_new_outputs_index(this->index.get()));
   
   AcceptUniforms uniforms(rng);
   double threshold = draw_threshold(this->acceptance, uniforms);
   
   double numerator = proposed_particle.subsample_evaluate_likelihoods(this->index.get());
-  double denominator = particle.subsample_target_evaluated;
+  double denominator = particle.subsample_get_cached_likelihoods(this->index.get());
   
   if (numerator==-arma::datum::inf)
   {
@@ -199,6 +200,7 @@ Particle MetropolisMCMC::subsample_move(RandomNumberGenerator &rng,
   if (AcceptanceTest::passes(threshold, leaves_zero_target(numerator, denominator) ? arma::datum::inf : this->log_ratio(numerator, denominator, particle, proposed_particle)))
   {
     proposed_particle.set_acceptance(this->proposal.get(),true);
+    this->subsample_refresh_cut_factors(proposed_particle);
     return proposed_particle;
   }
   else

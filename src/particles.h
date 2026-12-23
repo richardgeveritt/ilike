@@ -144,6 +144,11 @@ public:
   // as M independent units in the variance estimate of the evidence); 0 for
   // every other generation (one unit per particle)
   size_t chains = 0;
+
+  // (C2250) true once the moves have taken this generation's factor outputs
+  // for its offspring (AncestorHandOver): its particles have none, and
+  // writing them is an error
+  bool factors_handed_over = false;
   
   // only here for output
   Parameters schedule_parameters;

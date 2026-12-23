@@ -7,7 +7,9 @@
 
 audit_fixture <- function(files)
 {
-  recipe = suppressMessages(ilike::compile(system.file("extdata", files, package = "ilike")))
+  packaged = !file.exists(files)
+  files[packaged] = system.file("extdata", files[packaged], package = "ilike")
+  recipe = suppressMessages(ilike::compile(files))
   # (old files are read through the converter: the recipe's algorithm is put
   # into it as the algorithm functions do)
   recipe = ilike:::prepare_recipe(recipe, NULL, list())$recipe
@@ -76,6 +78,32 @@ test_that("copies of estimators and MCMC moves behave as the originals", {
       message("copy audit, ", label, ": ", paste(unique(result$messages[result$messages != ""]), collapse = "; "))
     if (result$mcmc_message != "")
       message("copy audit, ", label, ", MCMC: ", result$mcmc_message)
+  }
+})
+
+# (C2300) the Metropolis and Metropolis-Hastings moves on subsamples of the
+# data, which no algorithm uses yet: with the whole data as the subsample, 200
+# moves are the ordinary moves' to the bit. In a sweep each move's factors
+# differ, so the acceptance ratio must read the move's own factors, and the
+# others' values must be carried over (or, for a cut, refreshed)
+test_that("moves on subsamples of the data, with all of it as the subsample, are the ordinary moves", {
+  independent_sweep = tempfile(fileext = ".ilike")
+  on.exit(unlink(independent_sweep), add = TRUE)
+  writeLines(c("algorithm main {", "  move m1 = independent_mh(norm(theta1, 0.5, 1), factors = [f1, f2])",
+               "  move m2 = independent_mh(norm(theta2, 1, 1), factors = [f3, f4])", "  termination = iterations(10)", "}"), independent_sweep)
+  for (files in list(c("test_gaussian_posterior.ilike", "test_m_proposal_norm_rw.ilike"),
+                     c("test_gaussian_posterior.ilike", "test_imh_proposal_norm.ilike"),
+                     c("test_gaussian_posterior_two_params.ilike", "test_gibbs_m_proposal.ilike"),
+                     c("test_cut_model.ilike", "test_cut_mcmc.ilike"),
+                     c("test_gaussian_posterior_two_params.ilike", independent_sweep)))
+  {
+    result = audit_fixture(files)
+    label = paste(files, collapse = " + ")
+    expect_identical(result$subsample_message, "", label = label)
+    chains = result$subsample_chains
+    expect_identical(dim(chains), c(200L, 2L), label = label)
+    expect_gt(length(unique(chains[, 1])), 20, label = label)
+    expect_identical(chains[, 2], chains[, 1], label = label)
   }
 })
 

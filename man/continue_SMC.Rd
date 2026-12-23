@@ -76,8 +76,8 @@ time (SMC\eqn{^2}: \code{pf(...)}, \code{kf(...)}, \code{enkf(...)} or \code{for
 continues exactly too: each particle's filter at the stored run's end (a particle filter's particles and weights,
 an ensemble Kalman filter's members, a Kalman filter's mean and covariance, with its estimate) is read back. The filter's \code{ssm(..., last_index = ...)} is raised by the number of new
 rows, each row being one observation, and a hidden Markov model's \code{forward(...)}, which keeps nothing between
-steps, needs only that. A particle filter with the exchange step starts from the stored run's
-last number of particles. The ensemble Kalman filter's exchange step, a filter that keeps a path among the
+steps, needs only that. A particle or ensemble Kalman filter with the exchange step starts from the
+stored run's last number of particles or members. A filter that keeps a path among the
 parameters (\code{path = x}) and a state-space model written as model statements whose number of times is fixed
 when compiling are refused (a hidden Markov model written with loops to the data's size,
 \code{for (t in 2:length(y))}, continues); a last index written \code{length(y) - 1} is read from the data. A simulation-based likelihood

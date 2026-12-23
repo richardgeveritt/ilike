@@ -285,6 +285,55 @@ static void adaptor_settings(const BuiltinArguments &arguments, const MCMCAdapto
   if (constant * std::pow(2.0, -kappa) >= 1.0)
     Rcpp::stop(context.block + ": the gain C (n+1)^(-kappa) must be below 1 from the "
                "first update (C 2^(-kappa) < 1).");
+  // (C550) Venter's gain is the optimal one in the form 1/k: kappa 1 unless given
+  if (arguments.given("venter_c") && !arguments.given("kappa"))
+    kappa = 1.0;
+}
+
+// A call bound to its entry, for write_algorithm(): the arguments with their
+// defaults, and for an adaptor the target, kappa and C it will use (from
+// adaptor_settings, so that the text cannot differ from what runs; a target
+// of 0 is one the kernel sets).
+RecipeValue bound_builtin(const RecipeValue &node, const std::string &role_name, const RecipeValue &constants,
+                          const std::string &proposal_type, bool barker)
+{
+  for (int r = 0; r <= int(BuiltinRole::SDEScheme); ++r)
+  {
+    const BuiltinRole role = BuiltinRole(r);
+    if (role_block(role) != role_name)
+      continue;
+    const BuiltinArguments bound = bind_builtin(node, role, constants);
+    const Builtin &entry = find_builtin(bound.builtin(), role);
+    RecipeValue arguments = RecipeValue::list();
+    std::vector<std::string> given;
+    for (const ArgumentSpec &spec : entry.arguments)
+    {
+      if (bound.has(spec.name))
+        arguments.push_back(bound.value(spec.name), spec.name);
+      if (bound.given(spec.name))
+        given.push_back(spec.name);
+    }
+    RecipeValue output = RecipeValue::list();
+    output.push_back(RecipeValue(entry.name), "builtin");
+    output.push_back(arguments, "arguments");
+    output.push_back(RecipeValue(given), "given");
+    if ((role == BuiltinRole::MCMCAdaptor) && bound.has("kappa") && bound.has("C"))
+    {
+      MCMCAdaptorContext context;
+      context.block = role_name;
+      context.proposal_type = proposal_type;
+      context.barker = barker;
+      double target, kappa, constant;
+      adaptor_settings(bound, context, target, kappa, constant);
+      RecipeValue settings = RecipeValue::list();
+      settings.push_back(RecipeValue(target), "target");
+      settings.push_back(RecipeValue(kappa), "kappa");
+      settings.push_back(RecipeValue(constant), "C");
+      output.push_back(settings, "settings");
+    }
+    return output;
+  }
+  Rcpp::stop("bound_builtin: no role called " + role_name + ".");
 }
 
 static std::function<MCMCAdaptor*(const BuiltinArguments&, const MCMCAdaptorContext&)>
@@ -295,9 +344,6 @@ gaussian_adaptor(GaussianAdaptationMethod method, AdaptorFit fit)
     double target, kappa, constant;
     adaptor_settings(arguments, context, target, kappa, constant);
     VenterGain venter = read_venter(arguments);
-    // (C550) Venter's gain is the optimal one in the form 1/k: kappa 1 unless given
-    if (venter.on && !arguments.given("kappa"))
-      kappa = 1.0;
     size_t refresh = arguments.has("refresh") ? size_t(arguments.integer("refresh")) : 0;
     std::vector<std::string> variables(1, arguments.variable("variable"));
     GaussianMCMCAdaptor* adaptor = new GaussianMCMCAdaptor(variables, method, target, kappa, constant, refresh,
@@ -1621,8 +1667,6 @@ static std::vector<Builtin> make_registry()
       adaptor_settings(a, context, target, kappa, constant);
       std::vector<std::string> names(1, a.variable("parameter"));
       VenterGain venter = read_venter(a);
-      if (venter.on && !a.given("kappa"))
-        kappa = 1.0; // (C550) Venter's form, 1/k
       ProposalParameterAdaptor* adaptor = new ProposalParameterAdaptor(names, target, kappa, constant, a.logical("averaged"));
       adaptor->set_venter(venter);
       return adaptor; };

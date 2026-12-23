@@ -4,6 +4,8 @@
 #include "kalman_updater.h"
 #include "kalman_predictor.h"
 
+#include "nested_records.h"
+
 namespace ilike
 {
 KalmanFilter::KalmanFilter()
@@ -130,6 +132,7 @@ void KalmanFilter::make_copy(const KalmanFilter &another)
   this->followed_variable = another.followed_variable;
   this->followed_anneal = another.followed_anneal;
   this->followed_steps = another.followed_steps;
+  this->nested_records = another.nested_records; // (C2290: the same file)
   
   // its own matrices (the filter writes its time variables in place)
   this->schedule_parameters = another.schedule_parameters.deep_copy();
@@ -462,6 +465,7 @@ void KalmanFilter::follow_step(KalmanFilterOutput* current_state,
 void KalmanFilter::follow_commit(KalmanFilterOutput* current_state,
                                  const Parameters &conditioned_on_parameters)
 {
+  current_state->trial.reset();
   current_state->log_likelihood = current_state->committed_log_likelihood;
   this->follow_step(current_state, conditioned_on_parameters);
   current_state->committed_log_likelihood = current_state->log_likelihood;
@@ -482,12 +486,22 @@ double KalmanFilter::follow_trial_value(KalmanFilterOutput* current_state,
   switch (caller_trial(current_state->followed_steps, k, r))
   {
     case CallerTrial::committed:
+      current_state->trial.reset(); // (C2290: only for an observation not committed)
       return value;
     case CallerTrial::next:
     {
+      // (C2330) the step does not depend on the caller's target: made once,
+      // and its state kept until the observation is committed
+      if (current_state->trial != NULL)
+      {
+        current_state->trial->share = (r > 0.0) ? r : 1.0;
+        return value + current_state->trial->share*(current_state->trial->log_likelihood - value);
+      }
       KalmanFilterOutput trial(*current_state);
       trial.log_likelihood = value;
       this->follow_step(&trial, conditioned_on_parameters);
+      if (this->nested_records != NULL)
+        current_state->keep_trial(trial, (r > 0.0) ? r : 1.0);
       return value + ((r > 0.0) ? r : 1.0)*(trial.log_likelihood - value);
     }
     default:
@@ -507,6 +521,7 @@ void KalmanFilter::follow_from_start(KalmanFilterOutput* current_state,
   caller_tempering_point(conditioned_on_parameters[this->followed_variable][0], this->observations(),
                          this->followed_anneal, k, r);
   size_t committed = std::min(this->followed_steps, k);
+  current_state->trial.reset();
   current_state->followed_steps = 0;
   current_state->committed_log_likelihood = 0.0;
   current_state->log_likelihood = 0.0;
@@ -550,6 +565,11 @@ void KalmanFilter::advance_at_caller_target_kf(KalmanFilterOutput* current_state
   current_state->log_likelihood = this->follow_trial_value(current_state, conditioned_on_parameters, k, r);
 }
 
+void KalmanFilter::set_nested_output()
+{
+  this->nested_records = std::make_shared<NestedRecords>();
+}
+
 void KalmanFilter::restore_following(KalmanFilterOutput* current_state, size_t committed)
 {
   if (!this->follows_caller_target)
@@ -571,6 +591,7 @@ void KalmanFilter::restore_following(KalmanFilterOutput* current_state, size_t c
                std::to_string(this->prior_mean.n_elem) + ".");
   // (as follow_commit leaves an output: the posterior after the committed
   // observations, from which the next step predicts)
+  current_state->trial.reset();
   current_state->set_current_posterior_mean(mean);
   current_state->set_current_posterior_covariance(covariance);
   current_state->followed_steps = committed;

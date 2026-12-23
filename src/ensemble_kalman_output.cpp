@@ -8,6 +8,7 @@
 #include "filesystem.h"
 #include "utils.h"
 #include "ilike_hdf5_utils.h"
+#include "nested_records.h"
 #include <sstream>
 
 namespace ilike
@@ -87,6 +88,9 @@ void EnsembleKalmanOutput::make_copy(const EnsembleKalmanOutput &another)
   this->smoothed = another.smoothed;
   this->committed_log_likelihood = another.committed_log_likelihood;
   this->caught_up = another.caught_up;
+  this->trial_share = another.trial_share;
+  this->next_increment_known = another.next_increment_known;
+  this->next_increment = another.next_increment;
   if (another.estimator!=NULL)
     this->estimator.reset(another.estimator->ensemble_kalman_duplicate());
   else
@@ -535,19 +539,21 @@ void EnsembleKalmanOutput::forget_you_were_already_written_to_file()
 
 void EnsembleKalmanOutput::terminate()
 {
+  // the latest are kept (C2270: these used to be removed from the back, so
+  // that with one iteration stored it was the one before the last)
   while (this->all_ensembles.size()>this->output_lag)
   {
-    this->all_ensembles.pop_back();
+    this->all_ensembles.pop_front();
   }
   
   while (this->llhds.size()>this->output_lag)
   {
-    this->llhds.pop_back();
+    this->llhds.pop_front();
   }
   
   while (this->times.size()>this->output_lag)
   {
-    this->times.pop_back();
+    this->times.pop_front();
   }
 }
 
@@ -581,20 +587,82 @@ HighFive::File& EnsembleKalmanOutput::output_file(const std::string &dir_name)
   return *this->estimator->h5_file;
 }
 
+static const size_t record_header = 7;
+
+size_t EnsembleKalmanOutput::packed_state_size() const
+{
+  const std::vector<std::pair<size_t, size_t>> &ranges = this->estimator->packing_instructions.states_start_and_end;
+  return ranges.empty() ? 0 : ranges.back().second + 1;
+}
+
 size_t EnsembleKalmanOutput::compact_size() const
 {
-  if (this->output_lag != 0)
-    return 0;
-  // (smc2.md CF) a filter that follows its caller with no exchange step: the
-  // numbers in a member's packed state (0 before the filter has packed one)
-  const EnsembleKalmanFilter* filter = dynamic_cast<const EnsembleKalmanFilter*>(this->estimator.get());
-  if ((filter == NULL) || !filter->advances_at_caller_target() || filter->has_exchange())
-    return 1;
-  const std::vector<std::pair<size_t, size_t>> &ranges = this->estimator->packing_instructions.states_start_and_end;
-  const size_t S = ranges.empty() ? 0 : ranges.back().second + 1;
-  if (S == 0)
-    return 1;
-  return 4 + this->estimator->number_of_ensemble_members*S;
+  if (this->estimator->is_written_while_following())
+  {
+    const size_t S = this->packed_state_size();
+    if (S == 0)
+      return 0;
+    return record_header + this->estimator->number_of_ensemble_members*S;
+  }
+  return (this->output_lag != 0) ? 0 : 1;
+}
+
+// the members' packed states, member by member
+static void states_of(Ensemble &ensemble, const arma::mat &packed, const std::vector<std::string> &names, size_t S, double *values)
+{
+  const size_t M = ensemble.size();
+  for (size_t i = 0; i < M; ++i)
+  {
+    arma::rowvec state = ensemble.compact ? arma::rowvec(packed.row(i)) : ensemble.members[i]->back().get_rowvec(names);
+    if (state.n_elem != S)
+      Rcpp::stop("EnsembleKalmanOutput: a member's state does not have the filter's size (internal error).");
+    std::copy(state.begin(), state.end(), values + i*S);
+  }
+}
+
+// (C2270) the record of a filter that follows its caller (see the header). The
+// ensemble written is the one updated by the latest observation taken in:
+// - if the latest ensemble was only weighted by it (a trial at the caller's
+//   target), a copy of it, updated here;
+// - if the observation is committed and the ensemble moved on to the next
+//   time, the ensemble before;
+// - otherwise (the last observation committed) the latest.
+void EnsembleKalmanOutput::fill_record(std::vector<double> &values) const
+{
+  const size_t S = this->packed_state_size();
+  values.assign(record_header, 0.0);
+  values[0] = double(record_header);
+  if (this->all_ensembles.empty() || !this->caught_up || (S == 0))
+    return;
+  // (the output is left as it was)
+  EnsembleKalmanOutput* self = const_cast<EnsembleKalmanOutput*>(this);
+  EnsembleKalmanFilter* filter = dynamic_cast<EnsembleKalmanFilter*>(this->estimator.get());
+  const bool update = (this->trial_share > 0.0) && std::isfinite(this->log_likelihood);
+  const bool moved_on = !update && (this->followed_steps > 0) && (this->followed_steps < filter->observations()) &&
+                        (this->committed_log_likelihood != -arma::datum::inf) && (this->all_ensembles.size() > 1);
+  if (update)
+    filter->add_updated_copy(self);
+  try
+  {
+    Ensemble &ensemble = self->all_ensembles[this->all_ensembles.size() - (moved_on ? 2 : 1)];
+    values.resize(record_header + ensemble.size()*S);
+    values[0] = double(values.size());
+    values[1] = 1.0;
+    values[2] = this->log_likelihood;
+    values[3] = this->times.empty() ? 0.0 : this->times.back();
+    values[4] = ensemble.log_normalising_constant_ratio;
+    values[5] = double(this->followed_steps) + (update ? this->trial_share : 0.0);
+    values[6] = update ? this->log_likelihood : this->committed_log_likelihood;
+    states_of(ensemble, ensemble.packed_members, this->estimator->packing_instructions.states_names, S, values.data() + record_header);
+  }
+  catch (...)
+  {
+    if (update)
+      self->all_ensembles.pop_back();
+    throw;
+  }
+  if (update)
+    self->all_ensembles.pop_back();
 }
 
 void EnsembleKalmanOutput::compact_values(double *values) const
@@ -602,64 +670,117 @@ void EnsembleKalmanOutput::compact_values(double *values) const
   const size_t size = this->compact_size();
   if (size == 0)
     return;
-  values[0] = this->log_likelihood;
   if (size == 1)
-    return;
-  std::fill(values + 1, values + size, 0.0);
-  if (this->all_ensembles.empty() || !this->caught_up)
-    return;
-  const size_t M = this->estimator->number_of_ensemble_members;
-  const size_t S = (size - 4)/M;
-  // (back() gives a reference only from a non-const output; it is only read here)
-  Ensemble &ensemble = const_cast<EnsembleKalmanOutput*>(this)->all_ensembles.back();
-  if (ensemble.size() != M)
-    Rcpp::stop("EnsembleKalmanOutput::compact_values: the ensemble does not have the filter's number of members (internal error).");
-  values[1] = 1.0;
-  values[2] = this->committed_log_likelihood;
-  values[3] = double(this->followed_steps);
-  for (size_t i = 0; i < M; ++i)
   {
-    arma::rowvec state = ensemble.compact ? arma::rowvec(ensemble.packed_members.row(i))
-                                          : ensemble.members[i]->back().get_rowvec(this->estimator->packing_instructions.states_names);
-    if (state.n_elem != S)
-      Rcpp::stop("EnsembleKalmanOutput::compact_values: a member's state does not have the filter's size (internal error).");
-    std::copy(state.begin(), state.end(), values + 4 + i*S);
+    values[0] = this->log_likelihood;
+    return;
   }
+  std::vector<double> record;
+  this->fill_record(record);
+  if ((record.size() != size) && (record[1] != 0.0))
+    Rcpp::stop("EnsembleKalmanOutput::compact_values: the ensemble does not have the filter's number of members (internal error).");
+  std::fill(values, values + size, 0.0);
+  std::copy(record.begin(), record.end(), values);
+  values[0] = double(size);
+}
+
+// the shared file (made with its attributes the first time)
+NestedRecords& EnsembleKalmanOutput::nested_file(const std::string &dir_name)
+{
+  NestedRecords &records = *dynamic_cast<EnsembleKalmanFilter*>(this->estimator.get())->nested_records;
+  const PackingInstructions &packing = this->estimator->packing_instructions;
+  std::vector<size_t> sizes;
+  for (auto &range : packing.states_start_and_end)
+    sizes.push_back(range.second - range.first + 1);
+  records.open(dir_name + "_enk", packing.states_names, sizes);
+  return records;
+}
+
+void EnsembleKalmanOutput::write_record(const std::string &dir_name, const double *values, size_t size)
+{
+  if (values[1] == 0.0)
+    return;
+  const size_t S = this->packed_state_size();
+  const size_t M = (size - record_header)/S;
+  NestedRecords &records = this->nested_file(dir_name);
+  records.make_iteration("iteration/1", "");
+  records.buffer.value("log_likelihood", values[2]);
+  records.buffer.value("time", values[3]);
+  records.buffer.value("iteration/1/incremental_log_likelihood", values[4]);
+  records.buffer.value("committed_steps", values[5]);
+  records.buffer.value("committed_log_likelihood", values[6]);
+  const std::vector<double> lengths(M, 1.0);
+  records.buffer.doubles("iteration/1/output_lengths", lengths.data(), M);
+  records.buffer.rows("iteration/1/vector_points", values + record_header, M, S);
+  records.end_of_run();
+}
+
+// (C2270) a whole run inside another algorithm, with iterations_to_store
+// above 0: its stored ensembles (each updated by its observation), appended to
+// those of the other outer points, as a particle filter's generations are
+void EnsembleKalmanOutput::write_stored_ensembles(const std::string &dir_name)
+{
+  const size_t stored = this->all_ensembles.size();
+  const size_t S = this->packed_state_size();
+  if ((stored == 0) || (S == 0))
+    return;
+  NestedRecords &records = this->nested_file(dir_name);
+  records.buffer.value("log_likelihood", this->log_likelihood);
+  records.buffer.value("time", this->times.empty() ? 0.0 : this->times.back());
+  std::vector<double> states;
+  for (size_t g = 0; g < stored; ++g)
+  {
+    Ensemble &ensemble = this->all_ensembles[g];
+    const size_t M = ensemble.size();
+    states.resize(M*S);
+    states_of(ensemble, ensemble.packed_members, this->estimator->packing_instructions.states_names, S, states.data());
+    const std::string name = "iteration/" + std::to_string(this->enk_iteration - (stored - 1 - g) + 1);
+    std::ostringstream oss;
+    oss << ensemble.schedule_parameters;
+    records.make_iteration(name, oss.str());
+    const std::vector<double> lengths(M, 1.0);
+    records.buffer.value(name + "/incremental_log_likelihood", ensemble.log_normalising_constant_ratio);
+    records.buffer.doubles(name + "/output_lengths", lengths.data(), M);
+    records.buffer.rows(name + "/vector_points", states.data(), M, S);
+  }
+  records.end_of_run();
 }
 
 // (C264) with nothing stored, write_to_file makes the file and writes no
-// iteration: the same here. (smc2.md CF) A following filter's record also
-// writes its ensemble once it has taken in all but at most one of its
-// observations, as a particle filter's is written (one record per outer
-// point, its members' states appended as rows)
+// iteration: the same here; (C2270) inside another algorithm nothing is
+// written then, as for a particle filter
 void EnsembleKalmanOutput::write_compact_values(const std::string &dir_name,
                                                 const std::string &index,
                                                 const double *values)
 {
-  HighFive::File &hf = this->output_file(dir_name);
-  const size_t size = this->compact_size();
-  if ((size <= 1) || (values[1] == 0.0))
-    return;
-  // (only near the end of the data: a continuation reads the stored run's
-  // last target, and writing every target's ensembles would cost every run)
   const EnsembleKalmanFilter* filter = dynamic_cast<const EnsembleKalmanFilter*>(this->estimator.get());
-  if ((filter == NULL) || (values[3] + 1.0 < double(filter->observations())))
+  if ((filter == NULL) || (filter->nested_records == NULL))
+  {
+    this->output_file(dir_name);
     return;
-  const size_t M = this->estimator->number_of_ensemble_members;
-  const size_t S = (size - 4)/M;
-  auto root = hf.getGroup("/");
-  if (!root.hasAttribute("packed_state_size"))
-    h5_set_sizet_attr(root, "packed_state_size", {S});
-  h5_append_double(hf, "log_likelihood", values[0]);
-  h5_append_double(hf, "committed_log_likelihood", values[2]);
-  h5_append_double(hf, "committed_steps", values[3]);
-  h5_ensure_group(hf, "iteration/1");
-  h5_append_rows(hf, "iteration/1/vector_points", values + 4, M, S);
+  }
+  if (this->compact_size() > 1)
+    this->write_record(dir_name, values, this->record_size(values));
 }
 
 void EnsembleKalmanOutput::write_to_file(const std::string &dir_name,
                                          const std::string &index)
 {
+  // (C2270) a filter inside another algorithm
+  const EnsembleKalmanFilter* filter = dynamic_cast<const EnsembleKalmanFilter*>(this->estimator.get());
+  if ((filter != NULL) && (filter->nested_records != NULL))
+  {
+    if (filter->is_written_while_following())
+    {
+      std::vector<double> record;
+      this->fill_record(record);
+      this->write_record(dir_name, record.data(), record.size());
+    }
+    else
+      this->write_stored_ensembles(dir_name);
+    return;
+  }
+
   HighFive::File &hf = this->output_file(dir_name);
   std::string directory_name = dir_name + "_enk";
 
@@ -777,6 +898,9 @@ void EnsembleKalmanOutput::write_to_file(const std::string &dir_name,
 
 void EnsembleKalmanOutput::close_ofstreams()
 {
+  const EnsembleKalmanFilter* filter = dynamic_cast<const EnsembleKalmanFilter*>(this->estimator.get());
+  if ((filter != NULL) && (filter->nested_records != NULL))
+    filter->nested_records->close();
   this->estimator->h5_file.reset();
 
   for (auto i = this->all_ensembles.begin();

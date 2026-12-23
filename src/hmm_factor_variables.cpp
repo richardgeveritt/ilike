@@ -198,6 +198,17 @@ std::vector<size_t> HMMFactorVariables::find_changed_exact_factors(const Index* 
   Rcpp::stop("HMMFactorVariables::find_changed_exact_factors - not written yet.");
 }
 
+FactorVariables* HMMFactorVariables::subsample_copy_with_new_outputs(const Parameters &new_parameters,
+                                                                    const Index* new_outputs_index) const
+{
+  Rcpp::stop("HMMFactorVariables::subsample_copy_with_new_outputs - not written yet.");
+}
+
+double HMMFactorVariables::subsample_get_cached_likelihoods(const Index* index) const
+{
+  Rcpp::stop("HMMFactorVariables::subsample_get_cached_likelihoods - not written yet.");
+}
+
 double HMMFactorVariables::get_cached_likelihoods(const Index* index) const
 {
   Rcpp::stop("HMMFactorVariables::get_cached_likelihoods - not written yet.");

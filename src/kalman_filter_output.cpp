@@ -3,6 +3,7 @@
 #include "kalman_filter.h"
 #include "filesystem.h"
 #include "ilike_hdf5_utils.h"
+#include "nested_records.h"
 #include <sstream>
 
 namespace ilike
@@ -97,6 +98,7 @@ void KalmanFilterOutput::make_copy(const KalmanFilterOutput &another)
   this->followed_steps = another.followed_steps;
   this->committed_log_likelihood = another.committed_log_likelihood;
   this->caught_up = another.caught_up;
+  this->trial.reset((another.trial != NULL) ? new KalmanTrial(*another.trial) : NULL);
   
 }
 
@@ -108,6 +110,13 @@ bool KalmanFilterOutput::repoint_estimator(LikelihoodEstimator* estimator_in)
     return false;
   this->estimator = filter;
   return true;
+}
+
+// (C2290) stepped: a copy of this output, discarded after its step
+void KalmanFilterOutput::keep_trial(KalmanFilterOutput &stepped, double share)
+{
+  this->trial.reset(new KalmanTrial{share, stepped.log_likelihood, stepped.times.back(),
+                                    std::move(stepped.current_posterior_mean), std::move(stepped.current_posterior_covariance)});
 }
 
 // (dev/plan.md 3.21 (c2''')) the caller's move stage
@@ -338,27 +347,55 @@ void KalmanFilterOutput::forget_you_were_already_written_to_file()
   this->iteration_written_to_file = -1;
 }
 
+// the latest are kept (C2290: these used to be removed from the back, so that
+// with one iteration stored it was the one before the last)
 void KalmanFilterOutput::terminate()
 {
   while (this->posterior_means.size()>this->output_lag)
   {
-    this->posterior_means.pop_back();
+    this->posterior_means.pop_front();
   }
   
   while (this->posterior_covariances.size()>this->output_lag)
   {
-    this->posterior_covariances.pop_back();
+    this->posterior_covariances.pop_front();
   }
   
   while (this->llhds.size()>this->output_lag)
   {
-    this->llhds.pop_back();
+    this->llhds.pop_front();
   }
   
   while (this->times.size()>this->output_lag)
   {
-    this->times.pop_back();
+    this->times.pop_front();
   }
+}
+
+// (ST1) a stacked state: each of its variables, with its size
+void KalmanFilterOutput::state_layout(std::vector<std::string> &names, std::vector<size_t> &sizes) const
+{
+  names = this->estimator->output_names;
+  sizes = this->estimator->output_sizes;
+  if (names.empty())
+  {
+    names.push_back(this->estimator->state_name);
+    sizes.assign(1, this->estimator->state_dimension);
+  }
+}
+
+// (C2290) the log-likelihood increment of a stored step, counted from the end:
+// each updater adds one ratio per step. NaN if they are no longer kept
+double KalmanFilterOutput::increment(size_t distance_from_end) const
+{
+  const size_t per_step = this->estimator->updaters.size();
+  const size_t kept = this->log_normalising_constant_ratios.size();
+  if ((distance_from_end + 1)*per_step > kept)
+    return arma::datum::nan;
+  double sum = 0.0;
+  for (size_t j = 0; j < per_step; ++j)
+    sum += this->log_normalising_constant_ratios[kept - 1 - distance_from_end*per_step - j];
+  return sum;
 }
 
 // the output file (made with its attributes the first time)
@@ -376,78 +413,149 @@ HighFive::File& KalmanFilterOutput::output_file(const std::string &dir_name)
     estimator->h5_file = h5_open_or_create(estimator->h5_file_path);
 
     auto root = estimator->h5_file->getGroup("/");
-    // (ST1) a stacked state: each of its variables, with its size
-    if (!estimator->output_names.empty())
-    {
-      h5_set_str_attr(root, "variable_names", estimator->output_names);
-      h5_set_sizet_attr(root, "variable_sizes", estimator->output_sizes);
-    }
-    else
-    {
-      h5_set_str_attr(root, "variable_names",
-                      std::vector<std::string>{estimator->state_name});
-      std::vector<size_t> vsizes{estimator->state_dimension};
-      h5_set_sizet_attr(root, "variable_sizes", vsizes);
-    }
+    std::vector<std::string> names;
+    std::vector<size_t> sizes;
+    this->state_layout(names, sizes);
+    h5_set_str_attr(root, "variable_names", names);
+    h5_set_sizet_attr(root, "variable_sizes", sizes);
   }
   return *estimator->h5_file;
 }
 
-// (C264) with nothing stored, write_to_file makes the file and writes no
-// iteration: the same here
+static const size_t record_header = 6;
+
 size_t KalmanFilterOutput::compact_size() const
 {
-  if (this->output_lag != 0)
-    return 0;
-  const size_t d = this->estimator->follows_data() ? this->estimator->state_size() : 0;
-  return (d == 0) ? 1 : 4 + d + d*d;
+  if (this->estimator->is_written_while_following())
+  {
+    const size_t d = this->estimator->state_size();
+    return record_header + d + d*d;
+  }
+  return (this->output_lag != 0) ? 0 : 1;
 }
 
+// (C2290) the record of a filter that follows its caller (see the header): the
+// state after the observation of the last trial, if it is not committed yet,
+// and otherwise after the committed ones
 void KalmanFilterOutput::compact_values(double *values) const
 {
   const size_t size = this->compact_size();
   if (size == 0)
     return;
-  values[0] = this->log_likelihood;
   if (size == 1)
+  {
+    values[0] = this->log_likelihood;
     return;
-  std::fill(values + 1, values + size, 0.0);
+  }
+  std::fill(values, values + size, 0.0);
+  if (!this->caught_up)
+    return;
+  const bool uncommitted = (this->trial != NULL) && std::isfinite(this->trial->log_likelihood);
+  const arma::colvec &mean = uncommitted ? this->trial->mean : this->current_posterior_mean;
+  const arma::mat &covariance = uncommitted ? this->trial->covariance : this->current_posterior_covariance;
+  values[0] = 1.0;
+  values[1] = this->log_likelihood;
+  values[2] = uncommitted ? this->trial->time : (this->times.empty() ? 0.0 : this->times.back());
+  values[3] = uncommitted ? this->trial->log_likelihood - this->committed_log_likelihood : this->increment(0);
+  values[4] = double(this->followed_steps) + (uncommitted ? this->trial->share : 0.0);
+  values[5] = uncommitted ? this->log_likelihood : this->committed_log_likelihood;
   const size_t d = this->estimator->state_size();
-  if (!this->caught_up || (this->current_posterior_mean.n_elem != d) || (this->current_posterior_covariance.n_elem != d*d))
+  if ((mean.n_elem != d) || (covariance.n_elem != d*d))
+  {
+    // (no state yet: the first observation has probability zero. A row is
+    // still written: the file has one for each outer point)
+    std::fill(values + record_header, values + size, arma::datum::nan);
     return;
-  values[1] = 1.0;
-  values[2] = this->committed_log_likelihood;
-  values[3] = double(this->followed_steps);
-  std::copy(this->current_posterior_mean.begin(), this->current_posterior_mean.end(), values + 4);
-  std::copy(this->current_posterior_covariance.begin(), this->current_posterior_covariance.end(), values + 4 + d);
+  }
+  std::copy(mean.begin(), mean.end(), values + record_header);
+  std::copy(covariance.begin(), covariance.end(), values + record_header + d);
 }
 
 // (C264) with nothing stored, write_to_file makes the file and writes no
-// iteration: the same here. (smc2.md CF) A following filter's record also
-// writes its state (as one row, the mean then the covariance by columns) once
-// it has taken in all but at most one of its observations: a continuation
-// reads the stored run's last target only
+// iteration: the same here; (C2290) inside another algorithm nothing is
+// written then, as for a particle filter. A following filter's record is
+// written in the layout of a particle filter's runs, with one point: the
+// posterior mean, and beside it the covariance
 void KalmanFilterOutput::write_compact_values(const std::string &dir_name,
                                               const std::string &index,
                                               const double *values)
 {
-  HighFive::File &hf = this->output_file(dir_name);
-  const size_t size = this->compact_size();
-  if ((size <= 1) || (values[1] == 0.0) || (values[3] + 1.0 < double(this->estimator->observations())))
+  if (this->estimator->nested_records == NULL)
+  {
+    this->output_file(dir_name);
     return;
+  }
+  if ((this->compact_size() <= 1) || (values[0] == 0.0))
+    return;
+  std::vector<std::string> names;
+  std::vector<size_t> sizes;
+  this->state_layout(names, sizes);
+  NestedRecords &records = *this->estimator->nested_records;
+  records.open(dir_name + "_kf", names, sizes);
+  records.make_iteration("iteration/1", "");
   const size_t d = this->estimator->state_size();
-  auto root = hf.getGroup("/");
-  if (!root.hasAttribute("packed_state_size"))
-    h5_set_sizet_attr(root, "packed_state_size", {d});
-  h5_append_double(hf, "log_likelihood", values[0]);
-  h5_append_double(hf, "committed_log_likelihood", values[2]);
-  h5_append_double(hf, "committed_steps", values[3]);
-  h5_append_rows(hf, "posterior", values + 4, 1, d + d*d);
+  records.buffer.value("log_likelihood", values[1]);
+  records.buffer.value("time", values[2]);
+  records.buffer.value("iteration/1/incremental_log_likelihood", values[3]);
+  records.buffer.value("committed_steps", values[4]);
+  records.buffer.value("committed_log_likelihood", values[5]);
+  records.buffer.value("iteration/1/output_lengths", 1.0);
+  records.buffer.rows("iteration/1/vector_points", values + record_header, 1, d);
+  records.buffer.rows("iteration/1/posterior_covariances", values + record_header + d, 1, d*d);
+  records.end_of_run();
+}
+
+// (C2290) a whole run inside another algorithm, with iterations_to_store
+// above 0: its stored iterations, appended to those of the other outer points
+void KalmanFilterOutput::write_stored_iterations(const std::string &dir_name)
+{
+  const size_t stored = this->posterior_means.size();
+  if (stored == 0)
+    return;
+  std::vector<std::string> names;
+  std::vector<size_t> sizes;
+  this->state_layout(names, sizes);
+  NestedRecords &records = *this->estimator->nested_records;
+  records.open(dir_name + "_kf", names, sizes);
+  records.buffer.value("log_likelihood", this->log_likelihood);
+  records.buffer.value("time", this->times.empty() ? 0.0 : this->times.back());
+  for (size_t distance = stored; distance-- > 0; )
+  {
+    const std::string name = "iteration/" + std::to_string(this->kf_iteration - distance + 1);
+    std::ostringstream oss;
+    oss << this->schedule_parameters[this->schedule_parameters.size() - 1 - distance];
+    records.make_iteration(name, oss.str());
+    const arma::colvec &mean = this->posterior_means[stored - 1 - distance];
+    const arma::mat &covariance = this->posterior_covariances[stored - 1 - distance];
+    const arma::colvec &predicted_mean = this->predicted_means[this->predicted_means.size() - 1 - distance];
+    const arma::mat &predicted_covariance = this->predicted_covariances[this->predicted_covariances.size() - 1 - distance];
+    records.buffer.value(name + "/incremental_log_likelihood", this->increment(distance));
+    records.buffer.value(name + "/output_lengths", 1.0);
+    records.buffer.rows(name + "/vector_points", mean.memptr(), 1, mean.n_elem);
+    records.buffer.rows(name + "/posterior_covariances", covariance.memptr(), 1, covariance.n_elem);
+    records.buffer.rows(name + "/predicted_means", predicted_mean.memptr(), 1, predicted_mean.n_elem);
+    records.buffer.rows(name + "/predicted_covariances", predicted_covariance.memptr(), 1, predicted_covariance.n_elem);
+  }
+  records.end_of_run();
 }
 
 void KalmanFilterOutput::write_to_file(const std::string &dir_name,
                                        const std::string &index)
 {
+  // (C2290) a filter inside another algorithm
+  if (this->estimator->nested_records != NULL)
+  {
+    if (this->estimator->is_written_while_following())
+    {
+      std::vector<double> record(this->compact_size());
+      this->compact_values(record.data());
+      this->write_compact_values(dir_name, index, record.data());
+    }
+    else
+      this->write_stored_iterations(dir_name);
+    return;
+  }
+
   HighFive::File &hf = this->output_file(dir_name);
 
   for (size_t iteration = this->iteration_written_to_file+1;
@@ -468,10 +576,11 @@ void KalmanFilterOutput::write_to_file(const std::string &dir_name,
       HighFive::Group iter_grp = h5_ensure_group(hf, iter_grp_path);
 
       h5_write_scalar_double(iter_grp, "incremental_log_likelihood",
-                             this->log_normalising_constant_ratios[deque_index]);
+                             this->increment(distance_from_end));
       {
         std::ostringstream oss;
-        oss << this->schedule_parameters[deque_index];
+        // (these and the predictions are not cut by terminate: from the end)
+        oss << this->schedule_parameters[this->schedule_parameters.size()-1-distance_from_end];
         h5_write_string(iter_grp, "schedule_parameters", oss.str());
       }
       h5_write_vec(iter_grp, "posterior_means",
@@ -479,9 +588,9 @@ void KalmanFilterOutput::write_to_file(const std::string &dir_name,
       h5_write_mat(iter_grp, "posterior_covariances",
                    this->posterior_covariances[deque_index]);
       h5_write_vec(iter_grp, "predicted_means",
-                   this->predicted_means[deque_index]);
+                   this->predicted_means[this->predicted_means.size()-1-distance_from_end]);
       h5_write_mat(iter_grp, "predicted_covariances",
-                   this->predicted_covariances[deque_index]);
+                   this->predicted_covariances[this->predicted_covariances.size()-1-distance_from_end]);
     }
   }
 
@@ -490,6 +599,8 @@ void KalmanFilterOutput::write_to_file(const std::string &dir_name,
 
 void KalmanFilterOutput::close_ofstreams()
 {
+  if (this->estimator->nested_records != NULL)
+    this->estimator->nested_records->close();
   this->estimator->h5_file.reset();
 }
 

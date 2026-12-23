@@ -359,12 +359,14 @@ protected:
   void tempering_point(const Parameters &conditioned_on_parameters, size_t &k, double &r) const;
   double trial_value(SMCOutput *current_state, size_t k, double r);
   void set_time_step(size_t step);
-  double weight_current(SMCOutput *current_state, double power = 1.0);
+  double weight_current(SMCOutput *current_state);
+  double next_ratio(SMCOutput *current_state);
   // (SMC^2 memory, item 2) SMC^2 holds a filter for every outer particle,
   // almost all of them at rest between two steps. At rest the generation
   // before the latest is read only to be written (its points and weights) and
-  // for its ancestors, so it is kept as numbers, unless the latest one's
-  // weights read each particle's ancestor (rests_on_ancestors). The particle
+  // for its ancestors, so it is kept as numbers. (C2330) If the latest one's
+  // weights read each particle's ancestor (rests_on_ancestors), it is weighted
+  // first, by the next observation. The particle
   // objects it frees are kept here, for the next step of whichever output
   // this filter advances (one generation for the filter, not one for each
   // output); never copied.

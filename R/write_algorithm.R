@@ -1,0 +1,1142 @@
+# write_algorithm(): the algorithm that a call would run, written in LaTeX or
+# markdown (dev/interface.md, "Writing out a model and an algorithm").
+#
+# The call is made, and stopped just before its sampler starts (prepared_run),
+# so the text is written from what the sampler would have been given: settings
+# from the file, the call and the defaults, all resolved. Built-ins are bound by
+# the registry (bound_builtin_call), so their defaults are the engine's own.
+# Each built-in has a template below, written from its kernel's code. An
+# argument or setting that its template does not use is never dropped: the move
+# (or setting) is listed under "Not described" instead.
+
+# Called by an algorithm function just before it runs its sampler. Does nothing
+# unless write_algorithm() is listening, in which case the function goes no further.
+prepared_run <- function(name, ...)
+  signalCondition(structure(class = c("ilike_prepared_run", "condition"), list(message = name, call = NULL, run = list(name = name, ...))))
+
+# --- pieces -----------------------------------------------------------------------
+
+# the arguments of a bound built-in; those read are marked, so that the others can be reported
+bound_arguments <- function(node, role, constants, proposal_type = "", barker = FALSE)
+{
+  bound = bound_builtin_call(node, role, constants, proposal_type, barker)
+  a = new.env()
+  a$name = bound$builtin
+  a$values = bound$arguments
+  a$given = as.character(bound$given)
+  a$settings = bound$settings
+  a$used = "variable"
+  a
+}
+argument <- function(a, name)
+{
+  a$used = c(a$used, name)
+  a$values[[name]]
+}
+is_given <- function(a, name) name %in% a$given
+
+unused_arguments <- function(a)
+{
+  left = setdiff(a$given, a$used)
+  # (a given value equal to FALSE, 0 or "" asks for nothing)
+  if (length(left) > 0)
+    not_described(paste0(a$name, " has the ", if (length(left) == 1) "argument " else "arguments ", paste(left, collapse = ", ")))
+}
+
+variable_names <- function(block) strsplit(block, ";", fixed = TRUE)[[1]]
+
+# "C = ..." for the list under a formula
+where_item <- function(symbol, value, w, meaning = NULL, default = FALSE, covariance = FALSE)
+{
+  text = value_or_size(if (is.matrix(value) && (length(value) == 1)) value[1, 1] else value, w$max_values)
+  # (a multiple of the identity is said to be one, whatever its size)
+  if (is.matrix(value) && (nrow(value) == ncol(value)) && (nrow(value) > 1) && all(value == value[1, 1] * diag(nrow(value))))
+    text = paste0("$", if (value[1, 1] == 1) "" else paste0(number_tex(value[1, 1]), " \\, "), "\\mathbf{I}$ ($", nrow(value), " \\times ", ncol(value), "$)")
+  if (covariance && (length(value) == 1))
+    text = sub("\\$$", " \\\\, \\\\mathbf{I}$", text)
+  paste0("$", symbol, "$", if (is.null(meaning)) "" else paste0(", ", meaning), ": ", text, if (default) " (default)" else "")
+}
+
+normal_tex <- function(mean, variance) paste0("\\mathcal{N}", bracketed(paste0(mean, ", ", variance)))
+
+function_name_of <- function(x) attr(x, "ilike_function", exact = TRUE)
+function_text <- function(x, w)
+{
+  name = function_name_of(x)
+  if (is.null(name) || startsWith(name, "ilike_"))
+    return("a function of the file")
+  w$functions_used = c(w$functions_used, name)
+  paste("the function", w$document$code(name))
+}
+
+# --- the templates of proposals ---------------------------------------------------
+#
+# Each is a function of the bound arguments a and the move m, and returns
+#   lines: the proposal, one formula per line;
+#   where: what the letters are;
+#   text: sentences after the formula;
+#   ratio: how the acceptance ratio R is formed, "symmetric" (the target's ratio),
+#     "density" (with the densities q above), or the formula itself.
+# m$x, m$y: the symbols of the current and proposed block; m$target: the target's
+# symbol as a function of the block; m$adapted: the adaptor's name, or NULL (an
+# adapted Gaussian proposal is written with the scale s and covariance C that the
+# adaptor changes).
+
+gaussian_scale <- function(a, m, w)
+{
+  scale = argument(a, "scale")
+  list(symbol = "s", where = c(where_item("C", argument(a, "cov"), w, covariance = TRUE),
+                               where_item("s", scale, w, "the factor multiplying the covariance", !is_given(a, "scale"))))
+}
+
+grad <- function(m, at = m$x) paste0("\\nabla \\log ", m$target, bracketed(at))
+gradient_note <- function(m) paste0("$\\nabla$ is the gradient in $", m$x, "$.")
+
+proposal_templates <- list(
+  norm_rw = function(a, m, w)
+  {
+    sd = argument(a, "sd")
+    if (is.null(m$adapted))
+      return(list(lines = paste0(m$y, " &\\sim ", normal_tex(m$x, "h^{2} \\, \\mathbf{I}")), where = where_item("h", sd, w), ratio = "symmetric"))
+    list(lines = paste0(m$y, " &\\sim ", normal_tex(m$x, "s \\, C")),
+         where = c(where_item("C", sd^2, w, "at the start", covariance = TRUE), where_item("s", 1, w, "at the start")), ratio = "symmetric")
+  },
+  mvnorm_rw = function(a, m, w)
+  {
+    g = gaussian_scale(a, m, w)
+    list(lines = paste0(m$y, " &\\sim ", normal_tex(m$x, "s \\, C")), where = g$where, ratio = "symmetric")
+  },
+  unif_rw = function(a, m, w)
+    list(lines = paste0(m$y, "_{i} &\\sim \\mathcal{U}", bracketed(paste0(m$x, "_{i} - h, ", m$x, "_{i} + h")), " \\quad \\text{independently for each element } i"),
+         where = where_item("h", argument(a, "halfwidth"), w), ratio = "symmetric"),
+  mvunif_rw = function(a, m, w)
+    list(lines = paste0(m$y, "_{i} &\\sim \\mathcal{U}", bracketed(paste0(m$x, "_{i} - h_{i}, ", m$x, "_{i} + h_{i}")), " \\quad \\text{independently for each element } i"),
+         where = where_item("h", argument(a, "halfwidth"), w), ratio = "symmetric"),
+  componentwise_rw = function(a, m, w)
+    list(lines = c("k &\\sim \\mathcal{U}\\left\\{1, \\ldots, d\\right\\}",
+                   paste0(m$y, "_{k} &\\sim ", normal_tex(paste0(m$x, "_{k}"), "s_{k} \\, C_{kk}"))),
+         where = c(where_item("C", argument(a, "cov"), w, covariance = TRUE),
+                   where_item("s_{k}", argument(a, "scale"), w, "the same for every $k$ at the start", !is_given(a, "scale"))),
+         text = paste0("Here $d$ is the number of elements of $", m$x, "$; the other elements keep their values."), ratio = "symmetric"),
+  pc_rw = function(a, m, w)
+  {
+    directions = argument(a, "directions")
+    list(lines = c("l &\\sim \\mathcal{U}\\left\\{1, \\ldots, m\\right\\}",
+                   "\\xi &\\sim \\mathcal{N}\\left(0, 1\\right)",
+                   paste0(m$y, " &= ", m$x, " + \\sqrt{s_{l} \\, \\rho_{l}} \\, \\xi \\, w_{l}")),
+         where = c(where_item("C", argument(a, "cov"), w, covariance = TRUE),
+                   where_item("s_{l}", argument(a, "scale"), w, "the same for every $l$ at the start", !is_given(a, "scale")),
+                   if (directions == 0) "$m$: the number of directions, all of them (default)" else where_item("m", directions, w, "the number of directions")),
+         text = "Here $w_{1}, w_{2}, \\ldots$ are the orthonormal eigenvectors of $C$, and $\\rho_{1} \\ge \\rho_{2} \\ge \\ldots$ its eigenvalues.",
+         ratio = "symmetric")
+  },
+  mirror = function(a, m, w)
+  {
+    g = gaussian_scale(a, m, w)
+    centre = argument(a, "mean")
+    m$centre_size = length(centre)
+    list(lines = paste0(m$y, " &\\sim ", normal_tex(paste0("2 \\, c - ", m$x), "s \\, C")),
+         where = c(where_item("c", centre, w, "the centre of the reflection"), g$where), ratio = "symmetric")
+  },
+  tnorm_rw = function(a, m, w)
+    list(lines = paste0(m$y, "_{i} &\\sim \\mathcal{N}_{\\left[a, b\\right]}", bracketed(paste0(m$x, "_{i}, h^{2}")), " \\quad \\text{independently for each element } i"),
+         where = c(where_item("h", argument(a, "sd"), w), where_item("a", argument(a, "lower"), w, default = !is_given(a, "lower")),
+                   where_item("b", argument(a, "upper"), w, default = !is_given(a, "upper"))),
+         text = "Here $\\mathcal{N}_{\\left[a, b\\right]}$ is the normal distribution truncated to $\\left[a, b\\right]$.", ratio = "density"),
+  pcn = function(a, m, w)
+    list(lines = paste0(m$y, " &\\sim ", normal_tex(paste0("m + \\rho \\left(", m$x, " - m\\right)"), "\\left(1 - \\rho^{2}\\right) C")),
+         where = c(where_item("m", argument(a, "mean"), w), where_item("C", argument(a, "cov"), w, covariance = TRUE), where_item("\\rho", argument(a, "rho"), w)),
+         ratio = "density"),
+  langevin = function(a, m, w)
+  {
+    # (given only to say that a gradient is to be kept, which changes no draw)
+    argument(a, "zero_variance")
+    for (flag in c("proximal", "expanded_mean"))
+      if (!isTRUE(a$values[[flag]]))
+        argument(a, flag)
+    g = gaussian_scale(a, m, w)
+    list(lines = paste0(m$y, " &\\sim ", normal_tex(paste0(m$x, " + \\frac{s}{2} \\, C \\, ", grad(m)), "s \\, C")),
+         where = g$where, text = gradient_note(m), ratio = "density")
+  },
+  barker = function(a, m, w)
+  {
+    g = gaussian_scale(a, m, w)
+    list(lines = c("\\xi &\\sim \\mathcal{N}\\left(0, \\mathbf{I}\\right)",
+                   paste0("g &= \\sqrt{s} \\, L^{\\top} \\, ", grad(m)),
+                   "b_{i} &= \\begin{cases} 1 & \\text{with probability } 1 / \\left(1 + \\exp\\left(-\\xi_{i} \\, g_{i}\\right)\\right) \\\\ -1 & \\text{otherwise} \\end{cases}",
+                   paste0(m$y, " &= ", m$x, " + \\sqrt{s} \\, L \\left(b_{1} \\xi_{1}, b_{2} \\xi_{2}, \\ldots\\right)^{\\top}")),
+         where = g$where,
+         text = paste0("Here $L$ is the lower Cholesky factor of $C$ ($C = L L^{\\top}$). ", gradient_note(m),
+                       " The density of this proposal is $q\\left(", m$y, " \\mid ", m$x, "\\right) \\propto ", normal_tex(paste0(m$y, "; ", m$x), "s \\, C"),
+                       " \\prod_{i} \\left(1 + \\exp\\left(-\\zeta_{i} \\, g_{i}\\right)\\right)^{-1}$, with $\\zeta = L^{-1} \\left(", m$y, " - ", m$x, "\\right) / \\sqrt{s}$."),
+         ratio = "density")
+  },
+  hmc = function(a, m, w)
+  {
+    h = hamiltonian_pieces(a, m, w)
+    chances = argument(a, "chances")
+    if (chances > 0)
+      not_described("hmc has extra chances (chances)")
+    if (argument(a, "sampling") != "end")
+      not_described("hmc draws a point of its trajectory (sampling = multinomial)")
+    jitter = argument(a, "jitter")
+    if (is_given(a, "steps"))
+      steps = where_item("L", argument(a, "steps"), w, "the number of leapfrog steps")
+    else
+    {
+      # (as the engine: rounded half away from zero, at most max_steps, at least 1)
+      L = floor(argument(a, "length") / a$values$step + 0.5)
+      if (is_given(a, "max_steps"))
+        L = min(L, argument(a, "max_steps"))
+      L = max(1, L)
+      steps = paste0(where_item("L", L, w, "the number of leapfrog steps"), ", from the trajectory length ", value_or_size(argument(a, "length"), w$max_values),
+                     if (is_given(a, "max_steps")) paste0(" and at most ", value_or_size(a$values$max_steps, w$max_values), " steps") else "",
+                     if (is.null(m$adapted)) "" else " and the step at the start (it does not change with the step)")
+    }
+    list(lines = c(if (jitter > 0) "e &\\sim \\mathcal{U}\\left(\\varepsilon \\left(1 - j\\right), \\varepsilon \\left(1 + j\\right)\\right)", h$start, h$steps(if (jitter > 0) "e" else "\\varepsilon"),
+                   paste0(m$y, " &= x_{L}")),
+         where = c(h$where, steps, if (jitter > 0) where_item("j", jitter, w)), text = h$text,
+         ratio = paste0("\\exp\\left(H", bracketed("x_{0}, r_{0}"), " - H", bracketed("x_{L}, r_{L}"), "\\right)"))
+  },
+  nuts = function(a, m, w)
+  {
+    if (argument(a, "variant") != "stan")
+      not_described("nuts has the setting variant = paper")
+    h = hamiltonian_pieces(a, m, w)
+    depth = where_item("D", argument(a, "max_depth"), w, "the maximum number of doublings", !is_given(a, "max_depth"))
+    list(lines = h$start, where = c(h$where, depth),
+         text = c(h$text,
+                  paste0("A leapfrog step of size $e$ takes $\\left(x, r\\right)$ to $\\left(x^{+}, r^{+}\\right)$, with $r^{*} = r + \\frac{e}{2} ", grad(m, "x"),
+                         "$, $x^{+} = x + e \\, C \\, r^{*}$ and $r^{+} = r^{*} + \\frac{e}{2} ", grad(m, "x^{+}"), "$."),
+                  "A trajectory that joins two parts, left and right in time, goes on only if $v^{-} \\cdot \\rho > 0$ and $v^{+} \\cdot \\rho > 0$, where $v = C r$ at its first ($-$) and last ($+$) states and $\\rho$ is the sum of $r$ over its states. The same must hold for the left part with the first state of the right part added, and for the right part with the last state of the left part added."),
+         steps = c("Start the trajectory with the single state $\\left(x_{0}, r_{0}\\right)$, which is also the candidate. Repeat the next steps, for $j = 0, 1, \\ldots, D - 1$, until told to stop.",
+                   "Choose forwards or backwards in time with probability $1/2$ each, and extend the trajectory from that end by $2^{j}$ leapfrog steps, of size $\\varepsilon$ or $-\\varepsilon$. These new states are built as a balanced binary tree.",
+                   "Stop, without using the new states, if one of them has $H\\left(x, r\\right) - H\\left(x_{0}, r_{0}\\right) > 1000$ (or not finite), or if the condition above fails for one of the subtrees.",
+                   "Draw one of the new states with probabilities proportional to $\\exp\\left(-H\\left(x, r\\right)\\right)$. It replaces the candidate with probability $\\min\\left\\{1, W' / W\\right\\}$, where $W'$ and $W$ are the sums of $\\exp\\left(-H\\left(x, r\\right)\\right)$ over the new and the old states.",
+                   "Stop if the condition above fails for the whole trajectory."),
+         after = paste0("The next value of $", m$x, "$ is that of the candidate. There is no acceptance step."), ratio = "none")
+  },
+  normal_block = function(a, m, w)
+    full_conditional(m, "normal", paste0("$", m$x, " \\sim \\mathcal{N}\\left(", m$x, "_{0} + Q^{-1} g\\left(", m$x, "_{0}\\right), Q^{-1}\\right)$, where $", m$x, "_{0}$ is the current value, $g = ", grad(m, "\\cdot"),
+                                         "$ and $-Q$ is the constant matrix of second derivatives of $\\log ", m$target, "$, found from differences of $g$")),
+  dirichlet_block = function(a, m, w)
+    full_conditional(m, "Dirichlet", "its parameters are found from values of the log density"),
+  normal_invgamma_block = function(a, m, w)
+  {
+    argument(a, "mean_first")
+    full_conditional(m, "normal-inverse-gamma", "its parameters are found from values of the log density; the variance is drawn first, then the mean given the variance")
+  }
+)
+
+full_conditional <- function(m, family, how)
+  list(lines = paste0(m$y, " &\\sim ", m$target, bracketed(paste0(m$y, " \\mid \\text{the other parameters}"))), where = character(0),
+       text = paste0("This is a Gibbs draw: the full conditional is ", family, ", and ", how, "."),
+       ratio = "density", after = "For an exact full conditional $R = 1$, up to rounding; the engine computes it all the same.")
+
+# what hmc and nuts share: the momentum, the energy, the leapfrog steps
+hamiltonian_pieces <- function(a, m, w)
+{
+  mass = argument(a, "mass")
+  identity = is.null(mass)
+  energy = paste0("H\\left(x, r\\right) &= -\\log ", m$target, "\\left(x\\right) + \\tfrac{1}{2} \\, r^{\\top} C \\, r")
+  list(start = c(paste0("x_{0} &= ", m$x), "r_{0} &\\sim \\mathcal{N}\\left(0, C^{-1}\\right)", energy),
+       steps = function(e)
+         c(paste0("r_{l - 1/2} &= r_{l - 1} + \\frac{", e, "}{2} \\, ", grad(m, "x_{l - 1}"), ", && l = 1, \\ldots, L"),
+           paste0("x_{l} &= x_{l - 1} + ", e, " \\, C \\, r_{l - 1/2}"),
+           paste0("r_{l} &= r_{l - 1/2} + \\frac{", e, "}{2} \\, ", grad(m, "x_{l}"))),
+       where = c(where_item("\\varepsilon", argument(a, "step"), w, if (is.null(m$adapted)) "the step size" else "the step size, at the start"),
+                 if (identity) "$C$, the inverse mass matrix: $\\mathbf{I}$ (default)"
+                 else where_item("C", mass, w, "the inverse mass matrix", covariance = TRUE)),
+       text = "$\\nabla$ is the gradient in $x$.")
+}
+
+# independent proposals: q does not depend on the current value
+independent_templates <- list(
+  norm = function(a, m, w)
+    list(lines = paste0(m$y, " &\\sim \\mathcal{N}\\left(m, h^{2}\\right)"), where = c(where_item("m", argument(a, "mean"), w), where_item("h", argument(a, "sd"), w))),
+  mvnorm = function(a, m, w)
+    list(lines = paste0(m$y, " &\\sim \\mathcal{N}\\left(m, C\\right)"), where = c(where_item("m", argument(a, "mean"), w), where_item("C", argument(a, "cov"), w, covariance = TRUE))),
+  lnorm = function(a, m, w)
+    list(lines = paste0("\\log ", m$y, " &\\sim \\mathcal{N}\\left(m, h^{2}\\right)"),
+         where = c(where_item("m", argument(a, "meanlog"), w), where_item("h", argument(a, "sdlog"), w))),
+  mvlnorm = function(a, m, w)
+    list(lines = paste0("\\log ", m$y, " &\\sim \\mathcal{N}\\left(m, C\\right)"),
+         where = c(where_item("m", argument(a, "meanlog"), w), where_item("C", argument(a, "covlog"), w, covariance = TRUE)),
+         text = "The logarithm is of each element."),
+  gamma = function(a, m, w)
+    list(lines = paste0(m$y, " &\\sim \\mathrm{Gamma}\\left(a, b\\right)"), where = c(where_item("a", argument(a, "shape"), w, "the shape"), where_item("b", argument(a, "rate"), w, "the rate"))),
+  tnorm = function(a, m, w)
+    list(lines = paste0(m$y, " &\\sim \\mathcal{N}_{\\left[a, b\\right]}\\left(m, h^{2}\\right)"),
+         where = c(where_item("m", argument(a, "mean"), w), where_item("h", argument(a, "sd"), w), where_item("a", argument(a, "lower"), w, default = !is_given(a, "lower")),
+                   where_item("b", argument(a, "upper"), w, default = !is_given(a, "upper"))),
+         text = "Here $\\mathcal{N}_{\\left[a, b\\right]}$ is the normal distribution truncated to $\\left[a, b\\right]$.")
+)
+
+# --- the templates of adaptation ----------------------------------------------------
+#
+# Each returns lines, where and text, as above. n counts the updates (one after
+# each use of the move), alpha_n is the acceptance probability at the n-th.
+
+adaptation_gain <- function(a, w)
+{
+  # (these three are resolved by the engine's own function)
+  argument(a, "kappa")
+  argument(a, "C")
+  kappa = a$settings$kappa
+  C = a$settings$C
+  list(line = "\\gamma_{n} &= c \\left(n + 1\\right)^{-\\kappa}",
+       where = c(where_item("c", C, w, default = !is_given(a, "C")), where_item("\\kappa", kappa, w, default = !is_given(a, "kappa"))))
+}
+
+adaptation_target <- function(a, m, w)
+{
+  argument(a, "target")
+  target = a$settings$target
+  if (target > 0)
+    return(where_item("\\alpha^{*}", target, w, "the target acceptance rate", !is_given(a, "target")))
+  if (m$type != "mirror")
+    not_described("its target acceptance rate is set by the proposal")
+  if (is.null(m$centre_size) || (m$centre_size == 1 && !m$scalar))
+    not_described("its target acceptance rate depends on the dimension")
+  where_item("\\alpha^{*}", signif(mirror_default_target(m$centre_size), 4), w, "the target acceptance rate", TRUE)
+}
+
+adaptation_averages <- function(a, what)
+  if (isTRUE(argument(a, "averaged")))
+    paste0("The proposal uses the running averages of ", what, " and not their latest values (the average after update $n$ is that of their first $n + 1$ values, the starting one included).")
+
+# the mean and covariance recursions
+adaptation_moments <- function(a, m, w, rao_blackwell = FALSE)
+{
+  refresh = argument(a, "refresh")
+  x = m$x
+  lines = if (rao_blackwell)
+    c(paste0("\\mu_{n} &= \\mu_{n - 1} + \\gamma_{n} \\left(\\alpha_{n} \\, \\delta'_{n} + \\left(1 - \\alpha_{n}\\right) \\delta_{n}\\right)"),
+      paste0("\\Sigma_{n} &= \\Sigma_{n - 1} + \\gamma_{n} \\left(\\alpha_{n} \\, \\delta'_{n} \\delta_{n}'^{\\top} + \\left(1 - \\alpha_{n}\\right) \\delta_{n} \\delta_{n}^{\\top} - \\Sigma_{n - 1}\\right)"))
+  else
+    c("\\mu_{n} &= \\mu_{n - 1} + \\gamma_{n} \\, \\delta_{n}",
+      "\\Sigma_{n} &= \\Sigma_{n - 1} + \\gamma_{n} \\left(\\delta_{n} \\delta_{n}^{\\top} - \\Sigma_{n - 1}\\right)")
+  every = if (refresh == 0) (if (a$name == "online_pc_am") "every update (default)" else paste0("every $d$ updates (default), $d$ the number of elements of $", x, "$"))
+          else if (refresh == 1) "every update" else paste("every", refresh, "updates")
+  every_joint = if (refresh == 0) "every $D$ updates, $D$ the number of elements of all the parameters" else every
+  centre = if (m$type == "mirror") "the centre of the reflection" else "the first value of the chain"
+  list(lines = lines,
+       text = c(if (rao_blackwell) paste0("Here $\\delta'_{n} = ", m$y, " - \\mu_{n - 1}$ and $\\delta_{n} = ", x, " - \\mu_{n - 1}$, with $", x, "$ the value before the move and $", m$y, "$ the proposed one.")
+                else paste0("Here $\\delta_{n} = ", x, " - \\mu_{n - 1}$, with $", x, "$ the value after the move."),
+                paste0("At the start $\\mu_{0}$ is ", centre, " and $\\Sigma_{0}$ is the $C$ given above. The proposal's $C$ is set to $\\Sigma_{n}$ ", every, ", when that is positive definite",
+                       if (m$type == "mirror") "; the centre of the reflection is set to $\\mu_{n}$ at every update." else "."),
+                paste0("If the model has other parameters, not in this move, $C$ is instead the estimated covariance of $", x, "$ given them: $S_{xx} - S_{xr} S_{rr}^{-1} S_{rx}$, with $S$ the covariance matrix of $", x,
+                       "$ and the other parameters $r$ over the chain so far, weighted by the same recursion (the weights normalised, corrected for bias, and $S$ shrunk towards its diagonal if it is not positive definite). It is set ", every_joint, ".",
+                       if (m$type == "mirror") " The centre is then the matching conditional mean." else "")))
+}
+
+# the scale towards a target acceptance rate; name: what is adapted
+adaptation_scale <- function(a, m, w, symbol, index = "n")
+{
+  target = adaptation_target(a, m, w)
+  if (!is_given(a, "venter_c"))
+    return(list(lines = paste0("\\log ", symbol, " &\\leftarrow \\log ", symbol, " + \\gamma_{n} \\left(\\alpha_{n} - \\alpha^{*}\\right)"), where = target))
+  part = function(name, default) if (is_given(a, name)) argument(a, name) else default
+  # (the defaults of VenterGain)
+  list(venter = TRUE,
+       lines = c("c_{k} &= a \\left(k + 1\\right)^{-b}",
+                 "\\hat{\\beta}_{k} &= \\frac{1}{k} \\sum_{i = 1}^{k} \\frac{\\alpha_{i}^{+} - \\alpha_{i}^{-}}{2 \\, c_{i - 1}}",
+                 paste0("\\log ", symbol, " &\\leftarrow \\log ", symbol, " + \\gamma_{k} \\, \\frac{\\frac{1}{2} \\left(\\alpha_{k}^{+} + \\alpha_{k}^{-}\\right) - \\alpha^{*}}{\\max\\left\\{\\left|\\hat{\\beta}_{k}\\right|, f\\right\\}}")),
+       where = c(target, where_item("a", part("venter_c", 0.2), w, default = !is_given(a, "venter_c")),
+                 where_item("b", part("venter_decay", 0.101), w, default = !is_given(a, "venter_decay")),
+                 where_item("f", part("venter_floor", 0.05), w, default = !is_given(a, "venter_floor"))),
+       text = paste0("The uses of the move come in pairs, $k = 1, 2, \\ldots$: with $k$ pairs done, the first of the next pair is made with $\\log ", symbol, " + c_{k}$ in place of $\\log ", symbol,
+                     "$ and the second with $\\log ", symbol, " - c_{k}$; $\\alpha^{+}$ and $\\alpha^{-}$ are their acceptance probabilities, and $\\log ", symbol, "$ is updated once per pair."))
+}
+
+join <- function(...)
+{
+  parts = list(...)
+  collect = function(name) unlist(lapply(parts, function(p) p[[name]]))
+  list(lines = collect("lines"), where = collect("where"), text = collect("text"))
+}
+
+scale_note <- function(m)
+  if (m$type %in% c("hmc", "nuts")) "Here $s = \\varepsilon^{2}$, the square of the step size." else NULL
+
+adaptor_templates <- list(
+  am = function(a, m, w) am_text(a, m, w, FALSE),
+  rb_am = function(a, m, w) am_text(a, m, w, TRUE),
+  scaled_am = function(a, m, w)
+  {
+    g = adaptation_gain(a, w)
+    s = adaptation_scale(a, m, w, "s")
+    join(list(lines = g$line), s, adaptation_moments(a, m, w), list(where = g$where, text = c(scale_note(m), adaptation_averages(a, "$\\log s$, $\\mu$ and $\\Sigma$"))))
+  },
+  scale = function(a, m, w)
+  {
+    g = adaptation_gain(a, w)
+    join(list(lines = g$line), adaptation_scale(a, m, w, "s"), list(where = g$where, text = c(scale_note(m), adaptation_averages(a, "$\\log s$"))))
+  },
+  componentwise_am = function(a, m, w)
+  {
+    g = adaptation_gain(a, w)
+    join(list(lines = g$line), adaptation_scale(a, m, w, "s_{k}"), adaptation_moments(a, m, w),
+         list(where = g$where, text = c("Only the $s_{k}$ of the element that was moved is updated.", adaptation_averages(a, "$\\log s_{k}$, $\\mu$ and $\\Sigma$"))))
+  },
+  pc_am = function(a, m, w)
+  {
+    g = adaptation_gain(a, w)
+    join(list(lines = g$line), adaptation_scale(a, m, w, "s_{l}"), adaptation_moments(a, m, w),
+         list(where = g$where, text = c("Only the $s_{l}$ of the direction that was used is updated. The directions $w_{l}$ and the $\\rho_{l}$ are computed again from $C$ whenever it is set.",
+                                        adaptation_averages(a, "$\\log s_{l}$, $\\mu$ and $\\Sigma$"))))
+  },
+  online_pc_am = function(a, m, w)
+  {
+    g = adaptation_gain(a, w)
+    join(list(lines = g$line), adaptation_scale(a, m, w, "s_{l}"), adaptation_moments(a, m, w),
+         list(lines = c("P &= C \\, W \\, \\mathcal{L}\\left(W^{\\top} W\\right)^{-\\top}",
+                        "W &\\leftarrow P \\, \\mathcal{T}\\left(\\mathcal{L}\\left(W^{\\top} W\\right)^{-1} W^{\\top} P\\right)^{-1}"),
+              where = g$where,
+              text = c("Only the $s_{l}$ of the direction that was used is updated.",
+                       "The directions are not computed from $C$ but follow it: whenever $C$ is set, the last two formulas are applied once ($\\mathcal{L}$ and $\\mathcal{T}$ take the lower and upper triangular parts), then $w_{1}, w_{2}, \\ldots$ are the columns of $W$ made orthonormal in turn, and $\\rho_{l} = w_{l}^{\\top} C \\, w_{l}$. At the start $W$ has the columns $\\sqrt{\\rho_{l}} \\, w_{l}$.",
+                       adaptation_averages(a, "$\\log s_{l}$, $\\mu$ and $\\Sigma$"))))
+  },
+  dual_averaging = function(a, m, w)
+  {
+    target = argument(a, "target")
+    mass = argument(a, "mass")
+    find = argument(a, "find_step")
+    list(lines = c("h_{n} &= \\left(1 - \\frac{1}{n + t_{0}}\\right) h_{n - 1} + \\frac{1}{n + t_{0}} \\left(\\alpha^{*} - \\alpha_{n}\\right)",
+                   "\\log \\varepsilon_{n} &= \\log\\left(10 \\, \\varepsilon_{0}\\right) - \\frac{\\sqrt{n}}{g} \\, h_{n}",
+                   "\\log \\bar{\\varepsilon}_{n} &= n^{-\\kappa} \\log \\varepsilon_{n} + \\left(1 - n^{-\\kappa}\\right) \\log \\bar{\\varepsilon}_{n - 1}"),
+         where = c(where_item("\\alpha^{*}", if (is.null(target)) 0.8 else target, w, "the target", is.null(target)),
+                   where_item("g", argument(a, "gamma"), w, default = !is_given(a, "gamma")),
+                   where_item("t_{0}", argument(a, "t0"), w, default = !is_given(a, "t0")),
+                   where_item("\\kappa", argument(a, "kappa"), w, default = !is_given(a, "kappa"))),
+         text = c("At the start $h_{0} = 0$ and $\\log \\bar{\\varepsilon}_{0} = 0$. The next use of the move has step size $\\varepsilon_{n}$; when adaptation stops, the step size becomes $\\bar{\\varepsilon}_{n}$ and stays there.",
+                  if (m$type == "nuts") "For this move $\\alpha_{n}$ is the average, over all the states that the move built, of $\\min\\left\\{1, \\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x, r\\right)\\right)\\right\\}$.",
+                  if (isTRUE(find)) paste0("The step $\\varepsilon_{0}$ is found from the step given: with one momentum drawn for the purpose, it is doubled while a single leapfrog step from the current point has $\\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x_{1}, r_{1}\\right)\\right) > 1/2$, or else halved until this ratio is at least $1/2$",
+                                           if (is_given(a, "find_step")) "." else " (default).")
+                  else "The step $\\varepsilon_{0}$ is the one given.",
+                  if (mass != "none") mass_windows(mass, m)))
+  }
+)
+
+am_text <- function(a, m, w, rao_blackwell)
+{
+  g = adaptation_gain(a, w)
+  fixed = if (m$type == "mirror") "The scale $s$ is not adapted."
+          else if (m$type %in% c("hmc", "nuts")) "The step size is not adapted: from the first update on it is $\\varepsilon = 2.38 / \\sqrt{d}$, in place of the one given."
+          else "The scale is not adapted: from the first update on it is $s = 2.38^{2} / d$, in place of the one given."
+  join(list(lines = g$line), adaptation_moments(a, m, w, rao_blackwell),
+       list(where = g$where, text = c(fixed, adaptation_averages(a, "$\\mu$ and $\\Sigma$"))))
+}
+
+mass_windows <- function(mass, m)
+{
+  n = if (identical(m$until$criterion, "iterations")) m$until$n else NULL
+  if (is.null(n))
+    not_described("its mass matrix is estimated over a warm-up whose length is not known")
+  # (as DualAveragingAdaptor::plan_windows)
+  first = 75; last = 50; size = 25
+  if (first + size + last > n)
+  {
+    first = floor(0.15 * n)
+    last = floor(0.1 * n)
+    size = n - first - last
+  }
+  ends = numeric(0)
+  start = first
+  while (start < n - last)
+  {
+    end = start + size
+    if (end + 2 * size > n - last)
+      end = n - last
+    ends = c(ends, end)
+    start = end
+    size = 2 * size
+  }
+  paste0("The inverse mass matrix $C$ is estimated too. The updates from ", first + 1, " to ", n - last, " are divided into windows ending at ", paste(ends, collapse = ", "),
+         ". At the end of a window of $k$ points $C$ is set to $\\frac{k}{k + 5} \\, S + \\frac{5 \\times 10^{-3}}{k + 5} \\, \\mathbf{I}$, with $S$ the sample covariance matrix of $", m$x, "$ in the window",
+         if (mass == "diagonal") " (only its diagonal)" else "", ". That update does nothing else, and the recursions for the step size then start again, with $n = 1$ and a new $\\varepsilon_{0}$.")
+}
+
+# the built-ins that write_algorithm() cannot describe yet, or that MCMC() has no
+# use for. (A test checks that every entry of the registry is here or above.)
+algorithms_not_described <- list(
+  moves = c("dimension_jump", "pcn_mala", "hop", "slice", "elliptical", "bouncy", "local_bps", "zig_zag", "bps", "boomerang", "adaptive_langevin", "sghmc", "sgd", "adam", "newton",
+            "robbins_monro", "lbfgs", "grid", "grid_rw", "gibbs_with_gradients", "discrete_langevin", "hug", "hamiltonian"),
+  adaptors = c("score_fit", "control_variate", "precondition", "acceptance_rate", "spsa", "averaged"),
+  terminations = c("converged", "adaptive_iterations", "se"),
+  other_functions = c("esjd", "pretune", "low_rank", "gaussian", "ess", "cess", "khat", "unique", "positive", "remaining", "stable", "always", "stochastic", "sqrt", "adjustment", "annealing", "level_set",
+                      "nested_sampling", "tempering", "parameter", "data", "euclidean_uniform_abc", "gaussian_abc", "lp_uniform_abc", "ienki_abc", "sl", "wasserstein_abc", "mmd_abc",
+                      "energy_score", "kernel_score", "mmd", "kf", "forward", "enkf", "pf", "ssm", "is", "laplace", "smc", "predictive_mean", "controlled", "euler_maruyama",
+                      "lie_trotter", "strang", "iapf", "linear_gaussian_data_model", "linear_gaussian_transition_model"))
+
+# --- one move ------------------------------------------------------------------------
+
+transform_tex <- function(item, x, z)
+{
+  number = function(v) number_tex(v)
+  switch(item$kind,
+         log = paste0(z, " &= \\log ", x),
+         lower = paste0(z, " &= \\log\\left(", x, " - ", bracket_negative(number(item$lower)), "\\right)"),
+         upper = paste0(z, " &= \\log\\left(", number(item$upper), " - ", x, "\\right)"),
+         logit = paste0(z, " &= \\operatorname{logit}\\left(\\frac{", x, " - ", bracket_negative(number(item$lower)), "}{", number(item$upper - item$lower), "}\\right)"),
+         not_described(paste("it has a transform of the kind", item$kind)))
+}
+bracket_negative <- function(text) if (startsWith(text, "-")) bracketed(text) else text
+
+factor_list <- function(numbers, w)
+  paste0("$", paste(vapply(numbers, function(k) factor_symbol(w$factor_names[k]), character(1)), collapse = "$, $"), "$")
+
+acceptance_rule <- function(entry)
+{
+  rule = if (is.null(entry$acceptance)) "metropolis" else entry$acceptance$rule
+  switch(rule,
+         metropolis = list(name = "", barker = FALSE, tex = "\\min\\left\\{1, R\\right\\}"),
+         barker = list(name = "Barker's rule", barker = TRUE, tex = "\\frac{R}{1 + R}"),
+         portkey = list(name = "the portkey rule", barker = TRUE, tex = paste0(number_tex(entry$acceptance$beta), " \\, \\frac{R}{1 + R}")),
+         not_described(paste("it has the acceptance rule", rule)))
+}
+
+until_text <- function(node, w)
+{
+  number = function(v) paste0("$", number_tex(v), "$")
+  switch(node$criterion,
+         iterations = paste(number(node$n), "updates"),
+         stable = {
+           if (!is.null(node$watch) && !identical(node$watch, "default"))
+             not_described("its stopping rule watches chosen quantities")
+           paste0("no adapted quantity differs from any of its values over the last ", number(node$window), " updates by more than ", number(node$tolerance),
+                  if (identical(node$change, "absolute")) "" else ", relative to its size")
+         },
+         acceptance = paste0("the average of $\\alpha_{n}$ over the last ", number(node$window), " updates is within ", number(node$tolerance), " of $\\alpha^{*}$"),
+         all = paste(vapply(node$items, function(i) paste0("(", until_text(i, w), ")"), character(1)), collapse = " and "),
+         any = paste(vapply(node$items, function(i) paste0("(", until_text(i, w), ")"), character(1)), collapse = " or "),
+         not_described(paste("it has the stopping rule", node$criterion)))
+}
+until_sentence <- function(node, w)
+  if (is.null(node)) "Adaptation goes on for the whole run." else
+    paste0("Adaptation stops after ", if (node$criterion == "iterations") until_text(node, w) else paste("the first update at which", until_text(node, w)), ", and the proposal then stays as it is.")
+
+# the adaptation of a move, or NULL; kinds: the entry's keys used
+move_adaptation <- function(entry, prefix, m, w)
+{
+  node = entry[[paste0(prefix, "_adaptor")]]
+  m$until = entry[[paste0(prefix, "_adaptor_until")]]
+  a = bound_arguments(node, "mcmc_adaptor", w$constants, m$type, m$barker)
+  template = adaptor_templates[[a$name]]
+  if (is.null(template))
+    not_described(paste("it is adapted by", a$name))
+  out = template(a, m, w)
+  unused_arguments(a)
+  out$text = c(out$text, until_sentence(m$until, w))
+  out$name = a$name
+  out
+}
+
+# the numbers in a factor index of the recipe (one-based)
+factor_numbers <- function(entry, name)
+  if (is.null(entry[[name]])) NULL else unique(as.integer(recipe_function_numbers(entry[[name]])))
+
+# which factors the acceptance ratio (or gradient) reads
+factors_sentence <- function(entry, prefix, w, what)
+{
+  used = factor_numbers(entry, paste0(prefix, "_factor_index"))
+  cut = factor_numbers(entry, paste0(prefix, "_cut_factor_index"))
+  all_factors = w$target_factors
+  if (is.null(used))
+    used = setdiff(all_factors, cut)
+  out = character(0)
+  others = setdiff(all_factors, c(used, cut))
+  if (length(others) > 0)
+    out = paste0("Only the factor", if (length(used) == 1) " " else "s ", factor_list(used, w), if (length(used) == 1) " is" else " are", " evaluated for ", what, ": the others are taken not to depend on what is moved, so that they cancel.")
+  if (length(cut) > 0)
+    out = c(out, paste0("The file cuts the factors ", factor_list(cut, w), ": they are left out of ", what, " although they may depend on what is moved, so this move does not leave $\\pi$ invariant."))
+  estimated = intersect(used, w$estimated_factors)
+  if (length(estimated) > 0)
+    out = c(out, paste0("The values of ", factor_list(estimated, w), " are estimates. The estimate at the current point is kept, not made again, until a proposal is accepted."))
+  if (any(vapply(w$factors[used], function(f) !is.null(f$bernoulli_factory), logical(1))))
+    not_described("its acceptance step uses a Bernoulli factory")
+  out
+}
+
+# the parts of a move, as list(title, body); what is not known gives up the whole move
+describe_move <- function(entry, kind, w)
+{
+  prefix = sub("_proposal", "", kind)
+  known = c(kind, "type", "transform", "acceptance", "coupling", paste0(prefix, c("_factor_index", "_cut_factor_index", "_adaptor", "_adaptor_until")),
+            paste0("simulate_", kind), paste0("evaluate_log_", kind), "m_elements")
+  special = c(screen = "delayed acceptance", conditional_smc = "conditional SMC", conditional_is = "conditional importance sampling", sample_path = "a draw of a path from a particle filter",
+              involution = "an involution", rj = "reversible jump", birth_death = "a birth-death jump", multiple_try = "multiple-try Metropolis", averaged = "averaged acceptance ratios",
+              annealed = "an annealed path", exchange = "the exchange algorithm", delayed_rejection = "delayed rejection", split_merge = "a split-merge sampler", subspace = "a subspace",
+              hierarchical = "a metric that depends on the position")
+  extra = setdiff(names(entry), known)
+  if (any(names(special) %in% extra))
+    not_described(paste("it uses", special[[intersect(names(special), extra)[1]]]))
+  if (length(extra) > 0)
+    not_described(paste("it has the setting", extra[1]))
+  if (!is.null(entry$m_elements))
+    return(describe_element_move(entry, w))
+
+  document = w$document
+  unadjusted = kind == "unadjusted_proposal"
+  rule = acceptance_rule(entry)
+  node = entry[[kind]]
+  m = new.env()
+  m$type = if (is.list(node)) node$type else "function"
+  m$barker = rule$barker
+  m$adapted = entry[[paste0(prefix, "_adaptor")]]$type
+  block = if (is.list(node)) variable_names(node$variables) else character(0)
+  body = character(0)
+  add = function(x) body <<- c(body, x)
+
+  if (length(block) == 0)
+  {
+    m$x = "\\theta"
+    m$target = "\\pi"
+    title = "all or some of the parameters"
+    add(document$paragraph("Here $\\theta$ stands for all the parameters. The function changes some of them; the others keep their values."))
+  }
+  else
+  {
+    symbols = vapply(block, function(v) symbol_of(v, w), character(1))
+    m$x = if (length(block) == 1) symbols[[1]] else "u"
+    m$target = "\\pi"
+    title = paste0("$", paste(symbols, collapse = "$, $"), "$")
+    if (length(block) > 1)
+      add(document$paragraph(paste0("The variables move together, as the vector $u = \\left(", paste(symbols, collapse = ", "), "\\right)$ of all their elements.")))
+  }
+  if (length(entry$transform) > 0)
+  {
+    transforms = entry$transform
+    moved = vapply(transforms, function(t) t$variable, character(1))
+    if (!all(moved %in% block))
+      not_described("its transform covers other variables")
+    z = if (length(block) == 1) "z" else if (length(transforms) == 1) "\\zeta" else paste0("\\zeta_{", seq_along(transforms), "}")
+    lines = vapply(seq_along(transforms), function(k) transform_tex(transforms[[k]], symbol_of(moved[k], w), z[k]), character(1))
+    whole = m$x
+    rest = setdiff(block, moved)
+    add(document$paragraph("The move is made on a transformed scale (elements are transformed one by one):"))
+    if ((length(block) > 1))
+    {
+      parts = vapply(block, function(v) if (v %in% moved) z[match(v, moved)] else symbol_of(v, w), character(1))
+      lines = c(lines, paste0("z &= \\left(", paste(parts, collapse = ", "), "\\right)"))
+    }
+    add(document$display(c(lines, paste0("\\tilde{\\pi}\\left(z\\right) &= \\pi\\left(", whole, "\\right) \\left|\\det \\frac{\\partial ", whole, "}{\\partial z}\\right|"))))
+    m$x = "z"
+    m$target = "\\tilde{\\pi}"
+  }
+  m$y = paste0(m$x, "'")
+  m$scalar = FALSE
+
+  # the proposal
+  if (is.list(node))
+  {
+    a = bound_arguments(node, kind, w$constants)
+    template = if (kind == "imh_proposal") independent_templates[[a$name]] else proposal_templates[[a$name]]
+    if (is.null(template))
+      not_described(paste("it is the move or proposal", a$name))
+    m$type = a$name
+    p = template(a, m, w)
+    if (kind == "imh_proposal")
+      p$ratio = "independent"
+    unused_arguments(a)
+  }
+  else
+  {
+    simulate = entry[[paste0("simulate_", kind)]]
+    evaluate = entry[[paste0("evaluate_log_", kind)]]
+    if (is.null(simulate))
+      not_described("its proposal is not recognised")
+    given = if (kind == "imh_proposal") "" else paste0(" \\mid ", m$x)
+    p = list(lines = paste0(m$y, " &\\sim q\\left(\\cdot", given, "\\right)"), where = character(0),
+             text = paste0("A draw from $q$ is made by ", function_text(simulate, w), if (is.null(evaluate)) "." else paste0(", and $\\log q$ is the value of ", function_text(evaluate, w), "."),
+                           if (kind == "m_proposal") " The proposal is taken to be symmetric, $q\\left(\\theta' \\mid \\theta\\right) = q\\left(\\theta \\mid \\theta'\\right)$; this is not checked." else ""),
+             ratio = switch(kind, m_proposal = "symmetric", imh_proposal = "independent", "density"))
+  }
+  adaptation = if (is.null(m$adapted)) NULL else move_adaptation(entry, prefix, m, w)
+
+  add(document$paragraph("Proposal:"))
+  add(document$display(p$lines))
+  if (length(p$where) > 0)
+    add(document$items(p$where))
+  for (text in p$text)
+    add(document$paragraph(text))
+  if (length(p$steps) > 0)
+    add(document$steps(as.list(p$steps)))
+
+  pi_ratio = paste0("\\frac{", m$target, bracketed(m$y), "}{", m$target, bracketed(m$x), "}")
+  if (unadjusted)
+  {
+    if (!(p$ratio %in% c("symmetric", "density")))
+      not_described(paste("the unadjusted form of", m$type, "is not written out"))
+    add(document$paragraph(paste0("The proposal is always taken: $", m$x, " \\leftarrow ", m$y, "$, with no acceptance step, so $\\pi$ is left invariant only approximately, if at all.")))
+    sentences = if (m$type %in% c("langevin", "barker")) factors_sentence(entry, prefix, w, "the gradient") else character(0)
+  }
+  else
+  {
+    if (p$ratio != "none")
+    {
+      q = function(to, from) paste0("q", bracketed(paste0(to, if (p$ratio == "independent") "" else paste0(" \\mid ", from))))
+      ratio = if (p$ratio == "symmetric") pi_ratio
+              else if (p$ratio %in% c("density", "independent")) paste0("\\frac{", m$target, bracketed(m$y), " \\, ", q(m$x, m$y), "}{", m$target, bracketed(m$x), " \\, ", q(m$y, m$x), "}")
+              else p$ratio
+      add(document$paragraph(paste0("Acceptance", if (nzchar(rule$name)) paste0(", by ", rule$name) else "", ":")))
+      add(document$display(c(paste0("R &= ", ratio), paste0("\\alpha &= ", rule$tex))))
+      add(document$paragraph(paste0("With probability $\\alpha$, $", m$x, " \\leftarrow ", m$y, "$; otherwise $", m$x, "$ keeps its value.",
+                                    if (p$ratio == "density" && !grepl("q\\\\left", paste(p$text, collapse = "")))
+                                      paste0(" $q\\left(", m$y, " \\mid ", m$x, "\\right)$ is the density of the proposal above.")
+                                    else if (p$ratio == "independent") paste0(" $q\\left(", m$y, "\\right)$ is the density of the proposal", if (is.list(node)) " above." else ".") else "")))
+    }
+    sentences = factors_sentence(entry, prefix, w, if (p$ratio == "none") "$H$" else "$R$")
+  }
+  for (text in c(p$after, sentences))
+    add(document$paragraph(text))
+  if (!is.null(adaptation))
+    add(adaptation_text(adaptation, document))
+  list(title = title, name = if (is.list(node)) m$type else "a proposal written in the file", body = body)
+}
+
+adaptation_text <- function(adaptation, document)
+  c(document$paragraph(paste0("Adaptation, by ", document$code(adaptation$name), ", after each use of the move ($n = 1, 2, \\ldots$ counts them, and $\\alpha_{n}$ is the acceptance probability at the $n$th):")),
+    document$display(adaptation$lines), document$items(adaptation$where), unlist(lapply(adaptation$text, document$paragraph)))
+
+# moves on single elements, in turn
+describe_element_move <- function(entry, w)
+{
+  document = w$document
+  e = entry$m_elements
+  known = c("variable", "type", "rows", "columns", "scales", "values", "adapt", "adapt_until")
+  extra = setdiff(names(e), known)
+  if (length(extra) > 0)
+    not_described(paste("its elements have the setting", extra[1]))
+  rule = acceptance_rule(entry)
+  symbol = symbol_of(e$variable, w)
+  rows = e$rows + 1
+  columns = e$columns + 1
+  consecutive = function(v) (length(v) == 1) || all(diff(v) == 1)
+  if (all(columns == 1))
+  {
+    which = if ((length(rows) > 2) && consecutive(rows)) paste0("j = ", rows[1], ", \\ldots, ", rows[length(rows)])
+            else if (length(rows) <= w$max_values) paste0("j = ", paste(rows, collapse = ", "))
+            else not_described("its elements are not consecutive")
+    x = paste0(symbol, "_{j}")
+    label = "j"
+  }
+  else
+  {
+    if (length(rows) > w$max_values)
+      which = paste0("\\left(i, j\\right) = \\left(", rows[1], ", ", columns[1], "\\right), \\left(", rows[2], ", ", columns[2], "\\right), \\ldots, \\left(", rows[length(rows)], ", ", columns[length(rows)], "\\right)")
+    else
+      which = paste0("\\left(i, j\\right) = ", paste0("\\left(", rows, ", ", columns, "\\right)", collapse = ", "))
+    x = paste0(symbol, "_{i, j}")
+    label = "i, j"
+  }
+  # (a variable with a single element has no index in the file)
+  if ((length(rows) == 1) && (rows == 1) && all(columns == 1))
+  {
+    x = symbol
+    which = NULL
+  }
+  y = paste0(x, "'")
+  body = document$paragraph(if (is.null(which)) paste0("The move is on $", x, "$, a single number.")
+                            else paste0("The elements are moved one at a time, in the order $", which, "$, each given the latest values of the others",
+                                        if (all(columns == 1) || (length(rows) <= w$max_values)) "." else paste0(" (", length(rows), " elements, in the order of the file's loops).")))
+  gibbs_family = c(gibbs_normal = "normal", gibbs_gamma = "gamma", gibbs_invgamma = "inverse gamma", gibbs_beta = "beta")
+  adapted = !is.null(e$adapt)
+  reads = "$R$"
+  if (e$type %in% c("norm_rw", "unif_rw", "flip"))
+  {
+    scales = e$scales
+    one = length(unique(scales)) == 1
+    h = if (one && !adapted) "h" else paste0("h_{", label, "}")
+    lines = switch(e$type,
+                   norm_rw = paste0(y, " &\\sim ", normal_tex(x, paste0(h, "^{2}"))),
+                   unif_rw = paste0(y, " &\\sim \\mathcal{U}", bracketed(paste0(x, " - ", h, ", ", x, " + ", h))),
+                   flip = paste0(y, " &= 1 - ", x))
+    body = c(body, document$paragraph(if (is.null(which)) "Proposal:" else "Proposal for one element:"), document$display(lines),
+             if (e$type != "flip") document$items(where_item(h, if (one) scales[1] else scales, w, if (adapted) "at the start")),
+             document$paragraph(paste0("Acceptance", if (nzchar(rule$name)) paste0(", by ", rule$name) else "", ":")),
+             document$display(c(paste0("R &= \\frac{\\pi\\left(", y, "\\right)}{\\pi\\left(", x, "\\right)}"), paste0("\\alpha &= ", rule$tex))),
+             document$paragraph(paste0("With probability $\\alpha$, $", x, " \\leftarrow ", y, "$; otherwise $", x, "$ keeps its value.")))
+  }
+  else if (e$type == "gibbs")
+  {
+    values = e$values
+    set = if (length(values) <= w$max_values) paste(vapply(values, number_tex, character(1)), collapse = ", ")
+          else if (consecutive(values)) paste0(number_tex(values[1]), ", \\ldots, ", number_tex(values[length(values)]))
+          else not_described("its element has many possible values")
+    reads = "these probabilities"
+    body = c(body, document$paragraph(paste0(if (is.null(which)) "It" else "Each element", " is drawn from its full conditional distribution:")),
+             document$display(paste0("\\Pr\\left(", x, " = v \\mid \\text{the other parameters}\\right) &= \\frac{\\pi\\left(", x, " = v\\right)}{\\sum_{v'} \\pi\\left(", x, " = v'\\right)}, && v \\in \\left\\{", set, "\\right\\}")))
+  }
+  else if (e$type %in% names(gibbs_family))
+  {
+    body = c(body, document$paragraph(paste0(if (is.null(which)) "It" else "Each element", " is drawn from its full conditional distribution, which is ", gibbs_family[[e$type]],
+                                             "; its two parameters are found from three or more values of the log density:")),
+             document$display(paste0(y, " &\\sim \\pi\\left(\\cdot \\mid \\text{the other parameters}\\right)")),
+             document$paragraph(paste0("The draw is then accepted or rejected, as a proposal of that distribution whatever the current value. For an exact full conditional the ratio $R$ is 1, up to rounding",
+                                       if (rule$barker) paste0(", and the draw is accepted with probability $", rule$tex, "$.") else ", so the draw is accepted.")))
+  }
+  else
+    not_described(paste("it moves elements by", e$type))
+  for (text in factors_sentence(entry, "m", w, reads))
+    body = c(body, document$paragraph(text))
+  if (adapted)
+  {
+    # (elements have the default target of componentwise moves)
+    a = bound_arguments(e$adapt, "mcmc_adaptor", w$constants, "componentwise_rw", rule$barker)
+    if (a$name != "scale")
+      not_described(paste("its elements are adapted by", a$name))
+    m = list(type = "elements")
+    g = adaptation_gain(a, w)
+    out = join(list(lines = g$line), adaptation_scale(a, m, w, h), list(where = g$where, text = c(if (!is.null(which)) "Each element has its own step, adapted from its own acceptance probabilities.",
+                                                                                                 adaptation_averages(a, paste0("$\\log ", h, "$")))))
+    unused_arguments(a)
+    out$text = c(out$text, until_sentence(e$adapt_until, w))
+    out$name = a$name
+    body = c(body, adaptation_text(out, document))
+  }
+  list(title = paste0("$", if (is.null(which)) symbol else x, "$"), name = e$type, body = body)
+}
+
+symbol_of <- function(name, w)
+  if (name %in% names(w$symbols)) w$symbols[[name]] else default_symbol(name, FALSE)
+
+# --- MCMC() ----------------------------------------------------------------------------
+
+# the parts of a recipe that are the model, or notes of the compilation, and say
+# nothing about how MCMC() runs
+recipe_parts_not_algorithm <- c(
+  "data", "factor", "mfds", "laplace", "constants", "declared_constants", "compiled_constants", "declarations", "factor_names", "fixed_sizes", "loop_sizes", "variable_supports",
+  "constant_types", "language", "uses_r_functions", "algorithms", "transition_model", "model_variables", "unknown_changes", "write_factor_output", "check_factor_index",
+  "number_of_threads", "show_progress", "progress_counts_iterations", "stored_variables", "ilike_bernoulli_factory_allowed", "ilike_surrogates_allowed", "ilike_fit_along_chain",
+  "ilike_refresh_by_default", "mixture_gaussian", "in_place_moves", "integrations", "imports", "file", "parallel")
+
+describe_mcmc <- function(run, w)
+{
+  document = w$document
+  recipe = run$recipe
+  w$constants = run$constants
+  w$factors = recipe$factor
+  w$factor_names = recipe$factor_names
+  if (length(w$factor_names) < length(w$factors))
+    w$factor_names = c(w$factor_names, paste0("factor_", seq_along(w$factors)))[seq_along(w$factors)]
+  is_surrogate = vapply(w$factors, function(f) !is.null(f$surrogate), logical(1))
+  w$target_factors = which(!is_surrogate)
+  w$estimated_factors = which(vapply(w$factors, function(f)
+    !is.null(f$sbi_likelihood) || !is.null(f$unnormalised_normaliser) ||
+      (!is.null(f$algorithmic_likelihood) && !(f$algorithmic_likelihood$type %in% c("kf", "ssm", "forward", "laplace"))), logical(1)))
+  missing = function(what, reason) w$missing = c(w$missing, list(list(source = what, reason = reason)))
+  out = character(0)
+  add = function(x) out <<- c(out, x)
+  number = function(v) paste0("$", number_tex(v), "$")
+  defaulted = function(argument) if (argument %in% w$given) "" else " (default)"
+
+  add(document$heading("Target"))
+  add(document$paragraph("Markov chain Monte Carlo is run on the distribution of the parameters $X$ whose density is proportional to"))
+  add(document$display(paste0("\\pi\\left(X\\right) &\\propto ", paste(vapply(w$target_factors, function(k) paste0(factor_symbol(w$factor_names[k]), "\\left(X\\right)"), character(1)), collapse = " \\, "))))
+  add(document$items(vapply(w$target_factors, function(k) paste0("$", factor_symbol(w$factor_names[k]), "$: ", describe_factor(k, w)), character(1))))
+  for (k in which(is_surrogate))
+    missing(w$factor_names[k], "it is a surrogate, not part of the target")
+  if (length(run$fixed) > 0)
+    add(c(document$paragraph("These are held at fixed values:"),
+          document$items(vapply(names(run$fixed), function(n) paste0("$", symbol_of(n, w), "$ (", document$code(n), "): ", fixed_value(run$fixed[[n]], w)), character(1)))))
+  add(document$paragraph(paste0("Below, $\\pi$ of only some of the parameters is $\\pi\\left(X\\right)$ as a function of them, the others being at their current values; $x'$ is a proposed value of $x$; and $\\mathbf{I}$ is an identity matrix (1 for a single number).")))
+
+  # the settings
+  iterations = NULL
+  stopping = bound_arguments(run$termination, "mcmc_termination", run$constants)
+  if (stopping$name == "iterations")
+    iterations = argument(stopping, "n")
+  else
+    missing(paste("termination", stopping$name), "the rule for stopping is not written out")
+  thin = recipe$mcmc_thin
+  burn_in = recipe$mcmc_burn_in
+  add(document$heading("Settings"))
+  add(document$items(c(
+    paste0("Number of chains: ", number(run$number_of_chains), defaulted("number_of_chains"), if (run$number_of_chains > 1) ". They are independent." else ""),
+    paste0("Iterations of each chain: ", if (is.null(iterations)) "$N$, set by a stopping rule (see \"Not described\")" else paste0("$N = ", number_tex(iterations), "$"),
+           if (is.null(get_method(recipe, "mcmc_termination"))) " (default)" else ""),
+    paste0("Burn-in: $B = ", number_tex(burn_in), "$", defaulted("burn_in")),
+    paste0("Thinning: $T = ", number_tex(thin), "$", defaulted("thin")),
+    if (is.null(run$seed)) "Seed of the random numbers: none given, so each run differs" else paste0("Seed of the random numbers: ", number(run$seed)))))
+
+  # the moves, in the order of the iteration
+  kinds = c("mh_proposal", "imh_proposal", "m_proposal", "unadjusted_proposal")
+  order = recipe$order_of_mcmc
+  if (length(order) == 0)
+    stop("write_algorithm: the algorithm has no moves, so MCMC() cannot run it.", call. = FALSE)
+  position = c(0, 0, 0, 0)
+  moves = list()
+  for (k in seq_along(order))
+  {
+    kind = kinds[order[k]]
+    position[order[k]] = position[order[k]] + 1
+    entry = recipe[[kind]][[position[order[k]]]]
+    functions = w$functions_used
+    moves[[k]] = tryCatch(describe_move(entry, kind, w), ilike_not_described = function(e)
+    {
+      w$functions_used = functions
+      node = entry[[kind]]
+      what = if (is.list(node)) gsub(";", ", ", paste0(node$type, "(", node$variables, ")"), fixed = TRUE) else ""
+      missing(paste0("move ", k, if (nzchar(what)) paste0(", ", what) else ""), conditionMessage(e))
+      list(title = "not described", name = NULL, body = document$paragraph(paste0("This move is not written out: ", if (w$latex) escape_latex(conditionMessage(e)) else conditionMessage(e), ".")))
+    })
+  }
+  skipped = if (is.null(recipe$kernel_only_moves)) integer(0) else recipe$kernel_only_moves + 1
+  in_sweep = setdiff(seq_along(moves), skipped)
+  weights = if (is.null(run$weights$func)) NULL else recipe_function_numbers(run$weights$func)
+
+  start = initial_step(run, w, missing)
+  sweep = if (length(moves) == 1) list("Make move 1.")
+          else if (!is.null(weights))
+            list(paste0("Draw one move at random, move $k$ with probability $p_{k}$, and make it. Here $\\left(p_{1}, \\ldots, p_{", length(moves), "}\\right)$ is ",
+                        value_or_size(signif(weights / sum(weights), 6), Inf), "."))
+          else lapply(in_sweep, function(k) paste0("Make move ", k, "."))
+  store = paste0("If $n > B$ and $n - B$ is a multiple of $T$, store $X$.")
+  if ((burn_in == 0) && (thin == 1))
+    store = "Store $X$."
+  add(document$heading("Algorithm"))
+  add(document$paragraph(if (run$number_of_chains > 1) "For each chain:" else "The chain:"))
+  add(document$steps(list(start, c(list("For $n = 1, \\ldots, N$:"), sweep, list(store)))))
+  unmoved = setdiff(recipe$unmoved_variables, names(run$fixed))
+  if (length(unmoved) > 0)
+    add(document$paragraph(paste0("No move changes $", paste(vapply(unmoved, symbol_of, character(1), w = w), collapse = "$, $"), "$: the starting value is kept.")))
+  if (!is.null(iterations))
+  {
+    stored = max(0, (iterations - burn_in) %/% thin)
+    add(document$paragraph(paste0("The result is the ", number(stored), " stored points of ", if (run$number_of_chains > 1) "each" else "the", " chain", if (stored == 0) " (nothing is stored: the run is too short)" else "",
+                                  ", a sample whose distribution approximates $\\pi$ when the moves below leave $\\pi$ invariant.")))
+  }
+
+  for (k in seq_along(moves))
+  {
+    add(document$heading(paste0("Move ", k, ": ", moves[[k]]$title, if (is.null(moves[[k]]$name)) "" else paste0(", ", if (grepl(" ", moves[[k]]$name)) moves[[k]]$name else document$code(moves[[k]]$name)),
+                                if (k %in% skipped) " (used only inside other moves)" else "")))
+    add(moves[[k]]$body)
+  }
+
+  # whatever is left in the recipe and its settings
+  done = c("order_of_mcmc", kinds, "method", "mcmc_thin", "mcmc_burn_in", "is_proposal", "unmoved_variables", "kernel_only_moves", recipe_parts_not_algorithm)
+  for (name in setdiff(names(recipe), done))
+    if (length(recipe[[name]]) > 0)
+      missing(name, "this part of the prepared recipe is not known to write_algorithm()")
+  # (a sequence of targets is kept in the recipe for both SMC and ensemble Kalman methods)
+  settings = setdiff(unlist(lapply(recipe$method, names)), c("mcmc_termination", "mcmc_weights"))
+  if (any(c("smc_sequence", "enk_sequence") %in% settings))
+    missing("sequence", "a sequence of targets, for SMC; what MCMC() makes of it is not written out, and the target may differ from the one above")
+  for (name in setdiff(settings, c("smc_sequence", "enk_sequence")))
+    missing(name, "this setting of the file is not known to write_algorithm() for MCMC()")
+  if (length(run$algorithm_parameters) > 0)
+    missing(paste(c("algorithm_parameter_list:", names(run$algorithm_parameters)), collapse = " "), "how the algorithm uses them is not written out")
+  out
+}
+
+fixed_value <- function(value, w)
+  if (is.numeric(value)) value_or_size(value, w$max_values) else "given"
+
+describe_factor <- function(k, w)
+{
+  f = w$factors[[k]]
+  missing = function(reason) w$missing = c(w$missing, list(list(source = paste("factor", w$factor_names[k]), reason = reason)))
+  exact = function(value, what)
+  {
+    name = function_name_of(value)
+    if (is.null(name) || startsWith(name, "ilike_"))
+      return(paste0(what, ", given by the statements of the model"))
+    paste0(what, ", with $\\log ", factor_symbol(w$factor_names[k]), "$ equal to the value of ", function_text(value, w))
+  }
+  if (k %in% w$estimated_factors)
+  {
+    missing("it is estimated, and the method is not written out")
+    return("a likelihood that is estimated (see \"Not described\")")
+  }
+  if (!is.null(f$bernoulli_factory))
+  {
+    missing("it is known only through a Bernoulli factory")
+    return("a likelihood known only through a Bernoulli factory (see \"Not described\")")
+  }
+  if (!is.null(f$evaluate_log_prior))
+    return(exact(f$evaluate_log_prior, "a prior density"))
+  if (!is.null(f$evaluate_log_likelihood) && is.null(f$algorithmic_likelihood))
+    return(exact(f$evaluate_log_likelihood, "a likelihood"))
+  if (is.list(f$prior))
+  {
+    a = bound_arguments(f$prior, "prior", w$constants)
+    template = independent_templates[[a$name]]
+    if (!is.null(template))
+    {
+      p = template(a, list(y = paste(vapply(variable_names(f$prior$variables), symbol_of, character(1), w = w), collapse = ", ")), w)
+      return(paste0("the prior density $", sub(" &\\sim ", " \\sim ", p$lines, fixed = TRUE), "$, with ", paste(p$where, collapse = "; ")))
+    }
+  }
+  kind = f$algorithmic_likelihood$type
+  missing(if (is.null(kind)) "how it is computed is not written out" else paste("it is computed by", paste0(kind, ","), "which is not written out"))
+  if (is.null(kind)) "see \"Not described\"" else paste0("a likelihood computed by ", w$document$code(kind), " (see \"Not described\")")
+}
+
+initial_step <- function(run, w, missing)
+{
+  if (length(run$initial_values) > 0)
+  {
+    first = run$initial_values[[1]]
+    small = (length(run$initial_values) <= 3) && all(vapply(run$initial_values, function(v) all(vapply(v, is.numeric, logical(1))), logical(1)))
+    if (!small)
+      return("Start $X$ at the initial values given for the chain.")
+    values = vapply(run$initial_values, function(v) paste(vapply(names(v), function(n) paste0("$", symbol_of(n, w), "$: ", value_or_size(v[[n]], w$max_values)), character(1)), collapse = "; "), character(1))
+    if (length(unique(values)) == 1)
+      return(paste0("Start at ", values[1], "."))
+    return(paste0("Start at ", paste0(values, " (chain ", seq_along(values), ")", collapse = ", "), "."))
+  }
+  if (is.null(run$recipe$is_proposal))
+    return("Draw $X$ from the prior.")
+  text = tryCatch({
+    parts = vapply(run$recipe$is_proposal, function(p)
+    {
+      if (is.null(p$is_proposal))
+      {
+        if (is.null(p$simulate_is_proposal))
+          not_described("")
+        return(paste("a draw made by", function_text(p$simulate_is_proposal, w)))
+      }
+      a = bound_arguments(p$is_proposal, "is_proposal", run$constants)
+      template = independent_templates[[a$name]]
+      if (is.null(template))
+        not_described("")
+      d = template(a, list(y = paste(vapply(variable_names(p$is_proposal$variables), symbol_of, character(1), w = w), collapse = ", ")), w)
+      unused_arguments(a)
+      paste0("$", sub(" &\\sim ", " \\sim ", d$lines, fixed = TRUE), "$, with ", paste(d$where, collapse = "; "))
+    }, character(1))
+    paste0("Draw $X$ from the proposal of the file: ", paste(parts, collapse = "; and "), ".")
+  }, ilike_not_described = function(e) NULL)
+  if (is.null(text))
+  {
+    missing("proposal", "the distribution of the starting points is not written out")
+    text = "Draw $X$ from the proposal given in the file (see \"Not described\")."
+  }
+  text
+}
+
+# --- the document -----------------------------------------------------------------------
+
+describable_functions <- c("MCMC")
+
+#' Write an algorithm as mathematics
+#'
+#' Writes, in LaTeX or markdown, the algorithm that a call to \code{\link{MCMC}} would run: its target, its settings, the steps of an iteration, and for each move the proposal, the acceptance probability and the adaptation as formulas. Put the function around the call, exactly as you would run it.
+#'
+#' The call is made (so the model is compiled if it needs to be) but stopped just before the chains start: nothing is sampled or written, and the state of R's random numbers is left as it was. The text is written from what the chains would have been given, so settings come from the file, the call and the defaults as they would in the run, and defaults are marked as such.
+#'
+#' Anything that cannot be described exactly is listed in a section "Not described", so that nothing is left out without saying so. Described now are \code{MCMC} with the Metropolis, Metropolis-Hastings, independent and unadjusted moves whose proposals are random walks (\code{norm_rw}, \code{mvnorm_rw}, \code{unif_rw}, \code{mvunif_rw}, \code{tnorm_rw}, \code{componentwise_rw}, \code{pc_rw}), \code{mirror}, \code{pcn}, \code{langevin}, \code{barker}, \code{hmc}, \code{nuts}, the built-in distributions, or functions of the file; moves on elements; \code{gibbs}; the adaptation methods \code{am}, \code{rb_am}, \code{scaled_am}, \code{scale}, \code{componentwise_am}, \code{pc_am}, \code{online_pc_am} and \code{dual_averaging}; and changes of variable by logarithms and logits. The other algorithm functions (\code{SMC}, \code{IS}, \code{PF}, ...) are not described yet.
+#'
+#' The target's factors are named, not written out: use \code{\link{write_model}} for the model's equations.
+#'
+#' @param call A call to \code{MCMC}, e.g. \code{MCMC("model.ilike", number_of_chains = 4)}. Its \code{results_name} is ignored.
+#' @param format (optional) "latex" (default) or "markdown" (with the mathematics between dollar signs).
+#' @param file (optional) A file to write the text to.
+#' @param overwrite (optional) If TRUE, replace \code{file} if it exists. Default FALSE.
+#' @param symbols (optional) A named list or vector giving the LaTeX symbols of some of the names in the file, as in \code{\link{write_model}}.
+#' @param code (optional) If TRUE (default), include the file's algorithm section, and the source of its code sections when the algorithm uses a function in them (only when the call names the file, not a compiled recipe).
+#' @param max_values (optional) Vectors and matrices with more values than this are described by their size only (default 12).
+#' @param standalone (optional) If TRUE, a LaTeX document that can be compiled on its own (with the amsmath, amssymb and textcomp packages); by default, text to include in a document. No effect for markdown.
+#' @param strict (optional) If TRUE, stop if anything cannot be described, instead of listing it. Default FALSE.
+#' @return The text (a character string, which prints as it is), invisibly if it is written to a file. Its attribute "not_described" holds what is not described.
+#' @seealso \code{\link{write_model}}
+#' @examples
+#' \dontrun{
+#' file = system.file("extdata", "lang_model_schools.ilike", package = "ilike")
+#' write_algorithm(MCMC(file, number_of_chains = 4), format = "markdown")
+#' }
+#' @export
+write_algorithm <- function(call, format = c("latex", "markdown"), file = NULL, overwrite = FALSE, symbols = list(), code = TRUE,
+                            max_values = 12, standalone = FALSE, strict = FALSE)
+{
+  format = match.arg(format)
+  check_writer_arguments("write_algorithm", file, overwrite, symbols)
+  expression = substitute(call)
+  caller = parent.frame()
+  head = if (is.call(expression)) expression[[1]] else NULL
+  if (is.call(head) && (length(head) == 3) && (as.character(head[[1]]) %in% c("::", ":::")))
+    head = head[[3]]
+  name = if (is.symbol(head)) as.character(head) else ""
+  if (!(name %in% describable_functions))
+    stop("write_algorithm: give a call to ", paste(describable_functions, collapse = " or "), ", e.g. write_algorithm(MCMC(\"model.ilike\"))",
+         if (name %in% c("SMC", "SMC_with_MCMC", "IS", "PF", "KF", "EnKF", "IENKI")) paste0("; ", name, "() is not described yet") else "", ".", call. = FALSE)
+
+  run_function = get(name, envir = asNamespace("ilike"))
+  prepared_call = match.call(run_function, expression)
+  prepared_call[[1]] = run_function
+  # (nothing is run, so nothing is written)
+  prepared_call$results_name = NULL
+  prepared_call$results_path = NULL
+  prepared_call$progress = FALSE
+  if (is.null(prepared_call$recipe))
+    stop("write_algorithm: the call has no recipe.", call. = FALSE)
+  recipe = eval(prepared_call$recipe, caller)
+  prepared_call$recipe = recipe
+  filenames = if (is.character(recipe)) recipe else NULL
+
+  # the random numbers as they were
+  had_seed = exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  old_seed = if (had_seed) get(".Random.seed", envir = globalenv(), inherits = FALSE) else NULL
+  on.exit(if (had_seed) assign(".Random.seed", old_seed, envir = globalenv())
+          else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()), add = TRUE)
+  run = tryCatch({
+    suppressMessages(eval(prepared_call, caller))
+    NULL
+  }, ilike_prepared_run = function(condition) condition$run)
+  if (is.null(run))
+    stop("write_algorithm: ", name, "() finished without preparing a run.", call. = FALSE)
+
+  w = new.env()
+  w$document = document_writer(format)
+  w$latex = format == "latex"
+  w$max_values = max_values
+  w$missing = list()
+  w$functions_used = character(0)
+  sections = if (is.null(filenames)) list() else file_sections(filenames)
+  statements = do.call(c, lapply(sections, function(s) s$statements))
+  w$symbols = if (length(statements) > 0) model_symbols(statements, symbols) else unlist(symbols)
+  # the arguments given, in the call or in the algorithm's section
+  w$given = names(prepared_call)
+  chosen = Filter(function(s) (s$section == "algorithm") && (is.null(prepared_call$algorithm) || identical(s$name, run$algorithm)), sections)
+  for (setting in names(run$settings))
+    w$given = c(w$given, setting, paste0("number_of_", setting))
+
+  out = describe_mcmc(run, w)
+  missing_names = vapply(w$missing, function(m) m$source, character(1))
+  if (strict && (length(w$missing) > 0))
+    stop("write_algorithm: not described: ", paste(vapply(w$missing, function(m) paste0(m$source, " (", m$reason, ")"), character(1)), collapse = "; "), ".", call. = FALSE)
+  document = w$document
+  if (length(w$missing) > 0)
+    out = c(out, document$heading("Not described"),
+            document$paragraph("These are part of the run, and are not described above:"),
+            document$items(vapply(w$missing, function(m)
+              paste0(document$code(m$source), ": ", if (w$latex) escape_latex(m$reason) else m$reason, "."), character(1))))
+  if (code)
+  {
+    for (s in chosen)
+    {
+      lines = vapply(s$statements, statement_source, character(1))
+      out = c(out, document$heading("The algorithm in the file"),
+              document$verbatim(c(paste0("algorithm ", if (is.null(s$name)) "" else paste0(s$name, " "), "{"), paste0("  ", lines), "}"), "text"))
+    }
+    if (length(w$functions_used) > 0)
+      for (language in c("cpp", "r", "py", "jl"))
+      {
+        source = Filter(function(s) (s$section == language) && any(vapply(w$functions_used, function(f) grepl(paste0("\\b", f, "\\b"), s$code), logical(1))), sections)
+        out = c(out, code_section(source, language, document))
+      }
+  }
+  finish_document(out, format, standalone, file, missing_names)
+}
+
+# the sections of some ilike files (converted to this version's language)
+file_sections <- function(filenames)
+{
+  prepared = prepare_ilike_versions(filenames)
+  on.exit(unlink(prepared$temporary), add = TRUE)
+  texts = vapply(prepared$files, function(f) paste(readLines(f, warn = FALSE), collapse = "\n"), character(1))
+  if (!all(vapply(texts, is_ilike_language_text, logical(1))))
+    return(list())
+  do.call(c, lapply(seq_along(texts), function(i) ilike_language_syntax_tree(texts[[i]], filenames[i], FALSE)$sections))
+}

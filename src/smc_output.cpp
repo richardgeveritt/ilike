@@ -146,6 +146,7 @@ void SMCOutput::make_copy(const SMCOutput &another)
   this->cn_normals = another.cn_normals;
   this->cn_resampling = another.cn_resampling;
   this->cn_move_pending = another.cn_move_pending;
+  this->fitted_policy = another.fitted_policy;
   this->mean_sign_found = another.mean_sign_found;
   this->mean_sign_signed = another.mean_sign_signed;
   this->found_mean_sign = another.found_mean_sign;
@@ -162,6 +163,8 @@ void SMCOutput::make_copy(const SMCOutput &another)
   this->committed_log_likelihood = another.committed_log_likelihood;
   this->followed_steps = another.followed_steps;
   this->latest_generation_weighted = another.latest_generation_weighted;
+  this->next_ratio_known = another.next_ratio_known;
+  this->next_log_ratio = another.next_log_ratio;
   this->all_particles = another.all_particles;
   relink_previous_selves(this->all_particles, another.all_particles);
   this->all_proposed = another.all_proposed;
@@ -1145,58 +1148,79 @@ bool SMCOutput::following_written_generation(size_t &g) const
   return true;
 }
 
-// (SMC² memory, dev/efficiency.md, 2026-12-16) The compact record of a
-// particle filter that follows its caller: what write_to_file writes for it,
+// (SMC² memory, dev/efficiency.md, 2026-12-16; C2360) The compact record of a
+// run that follows its caller (SMC²'s particle filter, rare-event ABC-SMC²'s
+// inner SMC, an importance sampler with its points kept): what write_to_file writes for it,
 // as numbers, so that the caller's MCMC chain can store numbers instead of a
-// copy of the filter for each state it keeps. Layout: [0] 1 if there is a
-// generation to write (0: nothing is written), [1] the log-likelihood,
-// [2] the time, [3] the generation's incremental log-likelihood, [4] its ESS,
-// [5] whether it was resampled, [6] the raw weights' k-hat when smoothing (P7
-// stage 3; NaN otherwise), then N unnormalised log weights, N normalised
-// log weights (recomputed from the unnormalised, as write_to_file does), and
-// the N points (d numbers each, as write_to_file's columns). The record must
-// have the same size for every state of a chain, so only without the exchange
-// step (which changes N); other runs have no record (0) and are stored whole.
+// copy of the filter for each state it keeps. Layout: [0] the record's length,
+// [1] 1 if there is a generation to write (0: nothing is written), [2] the
+// log-likelihood, [3] the time, [4] the generation's incremental
+// log-likelihood, [5] its ESS, [6] whether it was resampled, [7] the raw
+// weights' k-hat when smoothing (P7 stage 3; NaN otherwise), then N
+// unnormalised log weights, N normalised log weights (as write_to_file gives
+// them), and the N points (d numbers each, as write_to_file's columns; an SMC
+// sampler's particle is a chain of moves: its latest state). The record must have the same size for every state
+// of a chain. (C2340) That holds with the exchange step too: it changes N
+// between the caller's steps, once their chains have ended. But a chain may be
+// written after that, when its current filter has another N: hence the length
+// in the record. Other runs have no record (0) and are stored whole.
+// (C2340) the numbers before the weights and points in the record of a run
+// that follows its caller, and the numbers in one of its points
+static const size_t following_record_header = 8;
+
+static size_t following_state_size(const std::vector<size_t> &sizes)
+{
+  size_t d = 0;
+  for (size_t v : sizes)
+    d += v;
+  return d;
+}
+
 size_t SMCOutput::compact_size() const
 {
-  const ParticleFilter* filter = dynamic_cast<const ParticleFilter*>(this->estimator);
-  if ((filter == NULL) || !this->estimator->written_while_following || filter->has_exchange())
+  if ((this->estimator == NULL) || !this->estimator->written_while_following)
     return 0;
-  size_t d = 0;
-  for (auto v : this->estimator->vector_variable_sizes)
-    d += v;
-  return 7 + this->estimator->number_of_particles*(d + 2);
+  // (C2340) the output's own number of particles: with the exchange step the
+  // filter may since have been given another, for the outputs it makes next
+  const size_t N = this->all_particles.empty() ? this->estimator->number_of_particles : (this->all_particles.end() - 1)->size();
+  return following_record_header + N*(following_state_size(this->estimator->vector_variable_sizes) + 2);
 }
 
 void SMCOutput::compact_values(double *values) const
 {
   const size_t size = this->compact_size();
   std::fill(values, values + size, 0.0);
+  values[0] = double(size);
   size_t g = 0;
   if (!this->following_written_generation(g))
     return;
-  const size_t N = this->estimator->number_of_particles;
-  const size_t d = (size - 7)/N - 2;
+  const size_t d = following_state_size(this->estimator->vector_variable_sizes);
+  const size_t N = (size - following_record_header)/(d + 2);
   // (MoveOutput::back() gives a reference only from a non-const output; it is
   // only read here)
   Particles &particles = const_cast<SMCOutput*>(this)->all_particles[g];
   if ((particles.size() != N) || (particles.unnormalised_log_weights.n_elem != N))
     Rcpp::stop("SMCOutput::compact_values: the generation to record does not have the filter's number of points (internal error).");
-  values[0] = 1.0;
-  values[1] = this->log_likelihood;
-  values[2] = this->times.empty() ? 0.0 : this->times.back();
-  values[3] = particles.log_normalising_constant_ratio;
-  values[4] = particles.ess;
-  values[5] = static_cast<double>(static_cast<int>(particles.resampled_flag));
-  values[6] = particles.raw_pareto_k;
-  double* unnormalised = values + 7;
+  values[1] = 1.0;
+  values[2] = this->log_likelihood;
+  values[3] = this->times.empty() ? 0.0 : this->times.back();
+  values[4] = particles.log_normalising_constant_ratio;
+  values[5] = particles.ess;
+  values[6] = static_cast<double>(static_cast<int>(particles.resampled_flag));
+  values[7] = particles.raw_pareto_k;
+  double* unnormalised = values + following_record_header;
   double* normalised = unnormalised + N;
   double* points = normalised + N;
-  const double log_total = log_sum_exp(particles.unnormalised_log_weights);
+  // (a filter's normalised weights are recomputed; another sampler's are
+  // written as they are: write_to_file)
+  const bool filter = (dynamic_cast<const ParticleFilter*>(this->estimator) != NULL);
+  if (!filter && (particles.normalised_log_weights.n_elem != N))
+    Rcpp::stop("SMCOutput::compact_values: the generation to record does not have a normalised weight for each point (internal error).");
+  const double log_total = filter ? log_sum_exp(particles.unnormalised_log_weights) : 0.0;
   for (size_t i = 0; i < N; ++i)
   {
     unnormalised[i] = particles.unnormalised_log_weights[i];
-    normalised[i] = particles.unnormalised_log_weights[i] - log_total;
+    normalised[i] = filter ? particles.unnormalised_log_weights[i] - log_total : particles.normalised_log_weights[i];
   }
   if (particles.is_flat())
   {
@@ -1219,24 +1243,25 @@ void SMCOutput::write_compact_values(const std::string &directory_name,
                                      const double *values)
 {
   // as write_to_file for a filter that follows its caller, from the record
-  if (values[0] == 0.0)
+  if (values[1] == 0.0)
     return;
-  const size_t N = this->estimator->number_of_particles;
-  const size_t d = (this->compact_size() - 7)/N - 2;
+  // (C2340: the record's own number of particles)
+  const size_t d = following_state_size(this->estimator->vector_variable_sizes);
+  const size_t N = (this->record_size(values) - following_record_header)/(d + 2);
   CompactGeneration generation;
   generation.iteration = 0;
-  generation.incremental_log_likelihood = values[3];
-  generation.ess = values[4];
-  generation.raw_pareto_k = values[6];
-  generation.resampled = static_cast<int>(values[5]);
-  generation.unnormalised_log_weights = arma::colvec(values + 7, N);
-  generation.normalised_log_weights = arma::colvec(values + 7 + N, N);
-  generation.points_transposed = arma::mat(values + 7 + 2*N, d, N);
+  generation.incremental_log_likelihood = values[4];
+  generation.ess = values[5];
+  generation.raw_pareto_k = values[7];
+  generation.resampled = static_cast<int>(values[6]);
+  generation.unnormalised_log_weights = arma::colvec(values + following_record_header, N);
+  generation.normalised_log_weights = arma::colvec(values + following_record_header + N, N);
+  generation.points_transposed = arma::mat(values + following_record_header + 2*N, d, N);
   generation.output_lengths.assign(N, 1.0);
   generation.schedule_parameters = "";
   std::vector<CompactGeneration> generations;
   generations.push_back(std::move(generation));
-  this->write_compact_nested(directory_name, values[1], values[2], generations);
+  this->write_compact_nested(directory_name, values[2], values[3], generations);
 }
 
 void SMCOutput::write_to_file(const std::string &dir_name,
@@ -1638,6 +1663,11 @@ void SMCOutput::write_to_file(const std::string &dir_name,
       // (skipped when the algorithm was asked not to write them)
       if (this->estimator->write_factor_output)
       {
+      // (C2250) a particle without factor outputs writes nothing: without
+      // this, a generation whose outputs the moves took would be left out of
+      // the files with no message
+      if (this->all_particles[deque_index].factors_handed_over)
+        Rcpp::stop("SMC output: the factor outputs of iteration " + std::to_string(iteration + 1) + " cannot be written, because the MCMC moves have already passed them on to the next iteration's particles (internal error).");
       // (generalised-bayes.md GB-16) the factors are told when this is the
       // run's final generation (after terminate(), the last one stored)
       const bool final_generation = this->run_terminated && (distance_from_end == 0);
@@ -1852,6 +1882,8 @@ bool SMCOutput::repoint_estimator(LikelihoodEstimator* estimator_in)
   home.schedule = &smc->sequencer.schedule_parameters;
   home.proposals_to_transform_for = &smc->proposals_to_transform_for;
   home.proposals_to_find_gradient_for = &smc->proposals_to_find_gradient_for;
+  if (const SMCMCMCMove* sampler = dynamic_cast<const SMCMCMCMove*>(smc))
+    home.mcmc = sampler->get_moves(); // (C2370)
   for (auto g = this->all_particles.begin(); g != this->all_particles.end(); ++g)
   {
     if (g->particles.size() > 0)

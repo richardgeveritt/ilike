@@ -252,7 +252,10 @@ double SMCMarginal::correct_to_previous_target(SMCOutput* current_state)
     c[rows[r]] = c[rows[r]] - log_mixture[rows[r]];
   double log_estimate = log_sum_exp(c);
   if (log_estimate == -arma::datum::inf)
-    Rcpp::stop("SMC_marginal: every particle has zero weight at the previous target after the move (the kernel's draws all fall where the target is zero).");
+  {
+    current.previous_normalised_log_weights = c;
+    return log_estimate; // (all zero: see SMCGeneric::run_steps)
+  }
   current.previous_normalised_log_weights = c - log_estimate;
   return log_estimate;
 }

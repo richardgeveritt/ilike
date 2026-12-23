@@ -421,7 +421,12 @@ test_that("moves on a whole padded vector, with flat and position-dependent metr
                  paste0("metropolis_hastings(hug(mu, step = 0.3, steps = 5, metric = hessian))\n",
                         "  move h = metropolis_hastings(hop(mu, lambda = 1, kappa = 0.5, metric = hessian))")))
   {
-    writeLines(c(lines[1:(a - 1)], "algorithm mcmc {", paste0("  move w = ", move), "  termination = iterations(10000)", "}"), f)
+    # (on one active entry hop's chain mixes slowly: 10,000 iterations give the
+    # variance a standard error of about 5.5%, so the 10% tolerance failed for
+    # about one random stream in 14, as on the CI's Ubuntu; with 100,000 it is
+    # about 5 standard errors)
+    iterations = if (grepl("hop(", move, fixed = TRUE)) "100000" else "10000"
+    writeLines(c(lines[1:(a - 1)], "algorithm mcmc {", paste0("  move w = ", move), paste0("  termination = iterations(", iterations, ")"), "}"), f)
     unlink("tsmc_langevin_k1", recursive = TRUE)
     suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "tsmc_langevin_k1", seed = 1,
                                  initial_values = list(list(k = 1, mu = c(0.1, 5, 7)))))

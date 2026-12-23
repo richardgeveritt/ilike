@@ -98,6 +98,9 @@ public:
   // caller's SMC target, advanced at the caller's move stage
   // (LikelihoodEstimatorOutput::advance_at_caller_target)
   virtual bool advances_at_caller_target() const { return false; }
+  // (C434, C2270) such an output is written once per stored outer state, from
+  // the caller's current state where that is the stored one
+  virtual bool is_written_while_following() const { return false; }
   // (dev/plan.md 3.21 (c2''), F2; C267) SMC^2's exchange step: a filter whose
   // number of inner particles (or ensemble members) the caller may increase,
   // pf(..., increase = exchange(...)) or enkf(..., increase = exchange(...))
@@ -193,6 +196,10 @@ public:
   // simulator that draws the cheap part with the same calls continues it.
   int seed_partner = -1;
   
+  // (C2300) the subsample of the data that the subsample_* functions read; not
+  // stored here
+  void set_subsampler(DataSubsampler* subsampler_in) { this->subsampler = subsampler_in; }
+
 protected:
   
   virtual void specific_change_data(Data* new_data)=0;

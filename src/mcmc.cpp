@@ -257,6 +257,12 @@ const Index* MCMC::get_new_outputs_index(const Index* move_index) const
     return move_index;
 }
 
+void MCMC::subsample_refresh_cut_factors(Particle &accepted_particle) const
+{
+  if (this->cut_index!=NULL)
+    accepted_particle.subsample_evaluate_likelihoods(this->cut_index.get());
+}
+
 void MCMC::refresh_cut_factors(Particle &accepted_particle) const
 {
   if (this->cut_index!=NULL)

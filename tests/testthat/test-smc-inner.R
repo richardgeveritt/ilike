@@ -115,3 +115,88 @@ test_that("parallel = TRUE of an inner SMC says that it does nothing there", {
   recipe = suppressMessages(ilike::compile(f))
   expect_message(ilike::MCMC(recipe, initial_values = list(list(w = 0.5)), seed = 1), "the inner particles are moved in turn")
 })
+
+# A chunk of outer points draws every point's first inner generation before it
+# evaluates any, so what one inner run needs must be kept with that run, not
+# only in the sampler: with twisting, the policy its pilot runs fitted (this
+# used to stop with "more moves than the policy has steps"), and with a
+# bounded prior, which particles are outside it.
+test_that("inner SMC runs of several outer points do not use each other's state", {
+
+  on.exit(unlink("inner_smc_twisted", recursive = TRUE), add = TRUE)
+  file = function(prior, smc) {
+    f = tempfile(fileext = ".ilike")
+    writeLines(c("data { y = 1.5 }", "model {", "  w ~ norm(0, 1)",
+                 paste0("  integrate u with smc(", smc, ", sequence = annealing(power, [0, 0.25, 0.5, 1]))"),
+                 paste0("  u ~ ", prior), "  y ~ norm(u, 1)", "}",
+                 "algorithm mcmc {", "  move m = metropolis(norm_rw(w, 1))", "  termination = iterations(20)", "}",
+                 "algorithm is { importance_points = 2000 }",
+                 "algorithm smc {", "  move m = metropolis(norm_rw(w, 1))", "  termination = iterations(1)",
+                 "  sequence = annealing(outer, [0, 0.3, 1])", "}"), f)
+    suppressMessages(ilike::compile(f))
+  }
+  evidence = function(recipe, ...) as.numeric(suppressMessages(ilike::IS(recipe, algorithm = "is", seed = 1, ...)))
+  twisted = file("norm(w, 1)", "particles = 20, weighting = backward, kernel = langevin(u, 1, 0.5), twisting = controlled(iterations = 1)")
+  exact = dnorm(1.5, 0, sqrt(3), log = TRUE)
+  expect_lt(abs(evidence(twisted) - exact), 0.06) # (sd 0.012)
+  expect_lt(abs(as.numeric(suppressMessages(ilike::SMC(twisted, algorithm = "smc", number_of_particles = 500, seed = 1))) - exact), 0.12) # (sd 0.024)
+  # two chains, with output; run sequentially with parallel = TRUE too
+  chains = function(parallel) {
+    unlink("inner_smc_twisted", recursive = TRUE)
+    suppressMessages(ilike::MCMC(twisted, algorithm = "mcmc", initial_values = rep(list(list(w = 0.5)), 2), number_of_chains = 2, seed = 1,
+                                 parallel = parallel, results_name = "inner_smc_twisted"))
+    o = ilike::load_mcmc_output("inner_smc_twisted")
+    o$Time = NULL
+    o
+  }
+  sequential = chains(FALSE)
+  expect_warning(parallel <- chains(TRUE), "done sequentially")
+  expect_identical(parallel, sequential)
+  # the same estimate whether points share a chunk or not (0.5 apart before)
+  bounded = file("unif(w - 2, w + 2)", "particles = 50, weighting = backward, kernel = norm_rw(u, 2)")
+  expect_lt(abs(evidence(bounded, grain_size = 1) - evidence(bounded, grain_size = 256)), 0.1)
+})
+
+# (C2280) an inner SMC with a kernel whose particles can all end with weight
+# zero: with 3 particles this happens to many of the points. weighting =
+# backward multiplies ratios, so the estimate is then 0; weighting = marginal
+# estimates the constant afresh from the last generation, so a run whose
+# population dies on the way goes on (ending it with 0 gave 0.36 of the
+# evidence). Both used to stop the outer run
+test_that("integrate with smc(kernel = ...) whose particles all get weight zero: the outer run goes on and the evidence is right", {
+  dying = function(weighting, prior, likelihood, y, scale, sequence = "annealing(power, [0, 0.5, 1])") {
+    f = tempfile(fileext = ".ilike")
+    writeLines(c(paste0("data { y = ", y, " }"), "model {", "  w ~ unif(0, 1)",
+                 paste0("  integrate u with smc(particles = 3, kernel = norm_rw(u, ", scale, "), weighting = ", weighting, ", sequence = ", sequence, ")"),
+                 prior, likelihood, "}", "algorithm is { importance_points = 20000 }",
+                 "algorithm mcmc { move m = metropolis(norm_rw(w, 1)); termination = iterations(100) }"), f)
+    f
+  }
+  evidence = function(r, ...) as.numeric(suppressMessages(ilike::IS(r, algorithm = "is", seed = 1, ...)))
+  # dead in the reweighting: y within 0.2 of u, u ~ norm(w, 1)
+  exact = log(integrate(Vectorize(function(w) (pnorm(1.2 - w) - pnorm(0.8 - w))/0.4), 0, 1)$value)
+  # dead in the move: u in an interval of width 0.01, moved by steps of 0.05
+  exact_move = log(integrate(function(w) dnorm(0.5, w + 0.005), 0, 1)$value)
+  for (weighting in c("backward", "marginal")) {
+    r = suppressMessages(ilike::compile(dying(weighting, "  u ~ norm(w, 1)", "  y ~ unif(u - 0.2, u + 0.2)", 1, 1)))
+    z = evidence(r)
+    expect_lt(abs(z - exact), if (weighting == "backward") 0.15 else 0.07)
+    expect_identical(suppressWarnings(evidence(r, parallel = TRUE)), z)
+    r = suppressMessages(ilike::compile(dying(weighting, "  u ~ unif(w, w + 0.01)", "  y ~ norm(u, 1)", 0.5, 0.05)))
+    expect_lt(abs(evidence(r) - exact_move), 0.15)
+    suppressMessages(ilike::MCMC(r, algorithm = "mcmc", results_name = "smc_inner_dying", seed = 1, initial_values = list(list(w = 0.5))))
+    w = ilike::load_mcmc_output("smc_inner_dying")
+    expect_true(all((w$Value > 0) & (w$Value < 1)))
+    unlink("smc_inner_dying", recursive = TRUE)
+  }
+})
+
+test_that("SMC with a kernel, every weight zero in a reweighting: an evidence of 0, as SMC with MCMC moves gives", {
+  for (sampler in c("kernel = norm_rw(u, 0.5); weighting = backward", "kernel = norm_rw(u, 0.5); weighting = marginal",
+                    "move m = metropolis(norm_rw(u, 0.5)); termination = iterations(1)")) {
+    f = tempfile(fileext = ".ilike")
+    writeLines(c("data { y = 50 }", "model {", "  u ~ norm(0, 1)", "  y ~ unif(u - 0.2, u + 0.2)", "}",
+                 "algorithm smc {", paste0("  ", sampler), "  sequence = annealing(power, [0, 0.5, 1])", "}"), f)
+    expect_identical(as.numeric(suppressMessages(ilike::SMC(suppressMessages(ilike::compile(f)), algorithm = "smc", number_of_particles = 20, seed = 1))), -Inf)
+  }
+})

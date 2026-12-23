@@ -1434,8 +1434,26 @@ void ParticleFilter::tempering_point(const Parameters &conditioned_on_parameters
                          this->followed_anneal, k, r);
 }
 
+// (C2330) the share r of a log ratio, rounded before it is used: added to the
+// committed value in one expression, the compiler may fuse the product and the
+// sum into one rounding, and the results would differ in their last digits
+// between machines (and from those before C2330)
+static double share_of(double r, double log_ratio)
+{
+  volatile double share = r*log_ratio;
+  return share;
+}
+
 // the value at the caller's target (k, r): the committed observations, plus
-// the next one's weighting (the share r of it with anneal); no random numbers
+// the next one's ratio (the share r of it with anneal); no random numbers
+//
+// (F1) r < 1: the caller's intermediate target is the geometric bridge
+// between the two extended targets, the start (the committed observations,
+// with the particles already propagated: the same psi) and the end (one more
+// observation): p(theta) psi Zhat_start^(1-r) Zhat_end^r, as between any two
+// targets of a main sequence (geometric annealing in SMC with
+// transformations, arXiv:1612.06468 §2.4.1). It needs nothing of the filter
+// beyond its two estimates, so it holds whatever the filter's proposals are
 double ParticleFilter::trial_value(SMCOutput *current_state, size_t k, double r)
 {
   double value = current_state->committed_log_likelihood;
@@ -1448,7 +1466,7 @@ double ParticleFilter::trial_value(SMCOutput *current_state, size_t k, double r)
       return value;
     case CallerTrial::next:
       this->set_time_step(this->first_index + committed);
-      return value + this->weight_current(current_state, (r > 0.0) ? r : 1.0);
+      return value + share_of((r > 0.0) ? r : 1.0, this->next_ratio(current_state));
     default:
       Rcpp::stop(caller_trial_too_far_message());
   }
@@ -1468,30 +1486,30 @@ void ParticleFilter::set_time_step(size_t step)
 // the current particles weighted by the observation at the current time (the
 // weights start again from the step's starting weights: no state is kept);
 // the log of the estimated ratio
-//
-// (F1) power r < 1: the log ratio times r. The caller's intermediate target
-// is then the geometric bridge between the two extended targets, the start
-// (the committed observations, with the particles already propagated: the
-// same psi) and the end (one more observation): p(theta) psi Zhat_start^(1-r)
-// Zhat_end^r, as between any two targets of a main sequence (geometric
-// annealing in SMC with transformations, arXiv:1612.06468 §2.4.1). It needs
-// nothing of the filter beyond its two estimates, so it holds whatever the
-// filter's proposals are
-double ParticleFilter::weight_current(SMCOutput *current_state, double power)
+double ParticleFilter::weight_current(SMCOutput *current_state)
 {
   if (current_state->number_of_smc_iterations() == 1)
     this->the_worker->weight(this->index.get(), current_state->back());
   else
     this->the_worker->pf_weight(this->index.get(), current_state->back(), *(current_state->end() - 2),
                                 this->transition_proposal_is_evaluated ? this->transition_proposal.get() : NULL);
-  current_state->latest_generation_weighted = true; // (C434)
-  if (power != 1.0)
-  {
-    current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
-    return power*current_state->calculate_latest_log_normalising_constant_ratio();
-  }
   current_state->update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
   return current_state->calculate_latest_log_normalising_constant_ratio();
+}
+
+// (C2330) the log ratio of the next observation (the time step set to it): the
+// latest generation is weighted by it once, and keeps those weights until the
+// observation is committed. Called when the caller's target reaches the
+// observation, so the generation then counts as weighted (C434)
+double ParticleFilter::next_ratio(SMCOutput *current_state)
+{
+  if (!current_state->next_ratio_known)
+  {
+    current_state->next_log_ratio = this->weight_current(current_state);
+    current_state->next_ratio_known = true;
+  }
+  current_state->latest_generation_weighted = true;
+  return current_state->next_log_ratio;
 }
 
 // the generation's entries (one log likelihood and one time each)
@@ -1511,10 +1529,20 @@ bool ParticleFilter::rests_on_ancestors() const
          this->has_lookahead() || (hmm == NULL) || hmm->has_lagged();
 }
 
+// after a move to the next time: the generation before becomes numbers.
+// (C2330) Where the latest generation's weights read the ancestors, it is
+// weighted by the next observation now, while they exist: the weights depend on
+// nothing that changes before that observation is committed. (Its caller then
+// sets latest_generation_weighted to false: the target has not reached it)
 void ParticleFilter::flatten_previous_generation(SMCOutput *current_state)
 {
-  if (!this->rests_on_ancestors())
-    current_state->flatten_previous_generation(this->free_points);
+  current_state->next_ratio_known = false;
+  if (this->rests_on_ancestors())
+  {
+    this->set_time_step(this->first_index + current_state->followed_steps);
+    this->next_ratio(current_state);
+  }
+  current_state->flatten_previous_generation(this->free_points);
   if (!this->reuses_particle_objects())
     this->free_points.clear();
 }
@@ -1525,7 +1553,8 @@ void ParticleFilter::commit_observation(SMCOutput *current_state, const Paramete
 {
   size_t k = current_state->followed_steps; // (committed so far)
   this->set_time_step(this->first_index + k);
-  current_state->committed_log_likelihood += this->weight_current(current_state);
+  current_state->committed_log_likelihood += this->next_ratio(current_state);
+  current_state->next_ratio_known = false;
   current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
   current_state->set_latest_llhd(current_state->committed_log_likelihood);
   current_state->followed_steps = k + 1;
@@ -1630,6 +1659,7 @@ void ParticleFilter::restore_following(SMCOutput *current_state, const Parameter
   current_state->followed_steps = committed;
   current_state->caught_up = true;
   current_state->latest_generation_weighted = true; // (C434)
+  current_state->next_ratio_known = false;
   record_filter_generation(current_state);
   if (committed > this->followed_steps)
     this->followed_steps = committed;
@@ -1654,6 +1684,7 @@ void ParticleFilter::follow_from_start(SMCOutput *current_state, const Parameter
   size_t committed = std::min(this->followed_steps, k);
   current_state->followed_steps = 0;
   current_state->committed_log_likelihood = 0.0;
+  current_state->next_ratio_known = false;
   current_state->latest_generation_weighted = false; // (C434)
   record_filter_generation(current_state);
   while ((current_state->followed_steps < committed) && (current_state->committed_log_likelihood != -arma::datum::inf))

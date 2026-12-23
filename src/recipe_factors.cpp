@@ -1417,6 +1417,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               KalmanFilter *inner_kf = get_kalman_filter(
                   data_in, llhd_model, inner_constants,
                   algorithm_parameters, iterations_to_store, false, "");
+              inner_kf->set_nested_output(); // (C2290) written as a particle filter's runs
               // (C276) the steady-state option: not with SMC^2, whose outputs
               // take their steps in turn (the frozen state is the filter's)
               if (steady_state > 0.0)
@@ -1457,6 +1458,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   algorithm_parameters, number_of_ensemble_members, shifter,
                   iterations_to_store, false, parallel, grain_size, "", seed_in,
                   data_created_in_get_measurement_covariance_estimators);
+              inner_enkf->set_nested_output(); // (C2270) written as a particle filter's runs
               // (C2070) threads for an inner filter with parallel = TRUE
               if (model.contains("number_of_threads"))
                 inner_enkf->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));

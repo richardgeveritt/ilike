@@ -338,6 +338,10 @@ protected:
   virtual bool assign_from(const LikelihoodEstimatorOutput &another) { return false; }
 
   virtual size_t compact_size() const { return 0; }
+  // (C2340) the length of a record made earlier: compact_size() unless the
+  // output's size may have changed since (a filter of SMC^2 with the exchange
+  // step), when the record says it
+  virtual size_t record_size(const double *values) const { return this->compact_size(); }
 
   // Adaptive summaries (dev/plan.md 2.6a, G2). Once the smcfixed part has
   // been evaluated, adaptive_summary() gives adaptive_summary_size() numbers

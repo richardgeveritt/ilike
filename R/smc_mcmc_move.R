@@ -23,7 +23,7 @@
 #' @param move_only_after_resampling (optional) If TRUE, the particles are moved only at the steps where they are resampled (as in SMC^2, Chopin, Jacob and Papaspiliopoulos, 2013); at the other steps they go to the next target unmoved. Default FALSE: moved at every step.
 #' @param seed (optional) The seed for the random number generator.
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.
-#' @param grain_size (optional) The number of particles moved together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and will not depend on whether the run is parallel).
+#' @param grain_size (optional) The number of particles moved together (default 64). With waste_free_chains, the number of chains moved together; when grain_size is not given, that is 64 divided by the length of the chains (number_of_particles/waste_free_chains), rounded up, so that a chunk is still about 64 particles (before version 0.0.243.2 it was 64 chains, which ran up to 64 chains in one chunk and so on one thread). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and will not depend on whether the run is parallel).
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
 #' @param record_schedule (optional) If TRUE, the result has the attributes "schedule" (the sequence variable's value at the start and after each step: with an adaptive target, the values chosen, which another run can use as a fixed schedule, e.g. sequence = annealing(power, betas) with betas given in model_parameter_list), "cess" (each step's conditional ESS) and "barrier" (an estimate of the global barrier, the sum over steps of sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm section (record_schedule = true).
 #' @param proposal (optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture([norm(theta, -4, 1), norm(theta, 4, 1)])". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled.
@@ -137,6 +137,12 @@ SMC_with_MCMC = function(recipe,
   # (IF4, C421) the variables written (all when NULL)
   recipe = set_stored_variables(recipe, store)
   recipe$waste_free_chains = waste_free_chains
+  # (C2320) waste-free chunks count chains, each of N/M states: by default about
+  # 64 particles' worth of chains, as in standard SMC (64 chains would put M <= 64
+  # long chains in one chunk, on one thread). The first generation and the
+  # reweighting keep chunks of grain_size particles.
+  if (isTRUE(waste_free_chains > 0) && !("grain_size" %in% c(names(match.call())[-1], names(prepared$settings))))
+    recipe$waste_free_chunk_size = default_waste_free_chunk_size(number_of_particles, waste_free_chains, grain_size)
   # (DA4) the first generation from A points, each copied
   if ((length(initial_points) != 1) || !is.numeric(initial_points) || (initial_points < 0) ||
       (initial_points != round(initial_points)))
@@ -327,6 +333,12 @@ SMC_with_MCMC = function(recipe,
                             seed))
   }
 }
+
+# (C2320) The default number of waste-free chains moved together: grain_size
+# particles' worth, at least one chain. (More chains than particles are refused
+# in C++.)
+default_waste_free_chunk_size = function(number_of_particles, waste_free_chains, grain_size)
+  max(1, ceiling(grain_size*waste_free_chains/number_of_particles))
 
 # (dev/algorithms/smc.md OA2b) The schedule of T steps at equal increments
 # of the estimated barrier: Lambda(t) = sum over the steps up to t of

@@ -69,4 +69,14 @@ const MCMC* MetropolisStandardMCMCOutput::get_mcmc() const
 {
   return this->mcmc.get();
 }
+
+bool MetropolisStandardMCMCOutput::point_to_mcmc(const MCMC* mcmc_in)
+{
+  // (shared moves are held as a pointer to non-const, as when the chain is made)
+  MetropolisMCMC* moves = const_cast<MetropolisMCMC*>(dynamic_cast<const MetropolisMCMC*>(mcmc_in));
+  if ((moves == NULL) || ((this->mcmc != NULL) && this->mcmc.get_deleter().owns))
+    return false;
+  this->mcmc = std::unique_ptr<MetropolisMCMC, OptionalDelete>(moves, OptionalDelete(false));
+  return true;
+}
 }

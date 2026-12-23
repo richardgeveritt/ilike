@@ -469,6 +469,11 @@ size_t AnnealedLikelihoodEstimatorOutput::compact_size() const
   return (inner == 0) ? 0 : 1 + inner;
 }
 
+size_t AnnealedLikelihoodEstimatorOutput::record_size(const double *values) const
+{
+  return 1 + this->estimator_output->record_size(values + 1);
+}
+
 void AnnealedLikelihoodEstimatorOutput::compact_values(double *values) const
 {
   values[0] = this->log_likelihood;

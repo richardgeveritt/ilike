@@ -129,6 +129,16 @@ public:
   // chunks a copy of it (not when twisted: copies share the policy)
   bool supports_parallel_copies() const;
 
+  // (C2240, C2260) the kernel is known to be able to draw points where the
+  // prior, or the likelihood, is zero: the backward kernel is then cut to
+  // where they are not (divide_by_backward_mass). Not known: from the step
+  // at which a run first meets such a zero.
+  void set_kernel_leaves(bool prior_in, bool likelihood_in)
+  {
+    this->kernel_leaves_prior = prior_in;
+    this->kernel_leaves_likelihood = likelihood_in;
+  }
+
   // (TW-S3, dev/algorithms/smc.md) controlled SMC for static targets
   // (Heng, Bishop, Deligiannidis & Doucet): the forward kernel (langevin or
   // a Gaussian random walk) twisted by a log-quadratic policy, one psi per
@@ -241,6 +251,13 @@ protected:
   // particle may have several children) before the kernel moves from them
   void prepare_ancestors(Particles &generation);
   double target_at_ancestor(Particle &ancestor) const;
+  // (C2240) c_i + log N_i, E[N_i] = 1/L(support of the target | x'_i)
+  void divide_by_backward_mass(Particles &generation, arma::colvec &c, bool in_parallel);
+  bool kernel_leaves_prior = false;
+  bool kernel_leaves_likelihood = false;
+  // (C2260) whether this run has met a particle of zero prior, or likelihood
+  bool met_zero_prior = false;
+  bool met_zero_likelihood = false;
   // L = K reversed and K symmetric: the two kernel densities cancel
   bool kernel_terms_cancel() const;
   // the target at each of those ancestors, by its position in its generation

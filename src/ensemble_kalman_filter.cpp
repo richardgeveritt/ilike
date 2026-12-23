@@ -7,6 +7,7 @@
 #include "single_point_move_output.h"
 #include "proposal_kernel.h"
 #include "ensemble_factor_variables.h"
+#include "nested_records.h"
 #include "ensemble_kalman_filter.h"
 #include "ensemble_kalman_worker.h"
 #include "ensemble_factors.h"
@@ -190,6 +191,11 @@ void EnsembleKalmanFilter::make_copy(const EnsembleKalmanFilter &another)
   this->inner_states = another.inner_states;
   this->smoother_lag = another.smoother_lag;
   this->followed_steps = another.followed_steps; // (the same counter: shared)
+  this->nested_records = another.nested_records; // (C2270: the same file)
+  // (C2270) a copied output's record may need its update, before the copy's
+  // next trial gives the filter the parameters again
+  if (this->latent_log_density != NULL)
+    this->latent_given = another.latent_given;
   this->lag = another.lag;
 
 }
@@ -1043,13 +1049,22 @@ double EnsembleKalmanFilter::follow_trial_value(EnsembleKalmanOutput* current_st
     return value;
   if (this->latent_log_density != NULL)
     this->latent_given = conditioned_on_parameters; // (QM-12)
+  current_state->trial_share = 0.0;
   switch (caller_trial(current_state->followed_steps, k, r))
   {
     case CallerTrial::committed:
       return value;
     case CallerTrial::next:
-      this->follow_set_time_step(current_state->followed_steps);
-      return value + ((r > 0.0) ? r : 1.0)*this->follow_increment(current_state);
+      current_state->trial_share = (r > 0.0) ? r : 1.0; // (C2270)
+      // (C2330) the increment does not depend on the caller's target: worked
+      // out once, and kept until the observation is committed
+      if (!current_state->next_increment_known)
+      {
+        this->follow_set_time_step(current_state->followed_steps);
+        current_state->next_increment = this->follow_increment(current_state);
+        current_state->next_increment_known = true;
+      }
+      return value + ((r > 0.0) ? r : 1.0)*current_state->next_increment;
     default:
       Rcpp::stop(caller_trial_too_far_message());
   }
@@ -1071,6 +1086,8 @@ void EnsembleKalmanFilter::follow_commit(EnsembleKalmanOutput* current_state,
   current_state->set_llhd(current_state->committed_log_likelihood);
   current_state->set_time();
   current_state->followed_steps = step + 1;
+  current_state->trial_share = 0.0;
+  current_state->next_increment_known = false;
   if (current_state->followed_steps > *this->followed_steps)
     *this->followed_steps = current_state->followed_steps;
   if ((current_state->followed_steps < this->observations()) && (current_state->committed_log_likelihood != -arma::datum::inf))
@@ -1083,12 +1100,33 @@ void EnsembleKalmanFilter::follow_commit(EnsembleKalmanOutput* current_state,
   }
 }
 
+void EnsembleKalmanFilter::set_nested_output()
+{
+  this->nested_records = std::make_shared<NestedRecords>();
+}
+
+void EnsembleKalmanFilter::add_updated_copy(EnsembleKalmanOutput* current_state)
+{
+  this->follow_set_time_step(current_state->followed_steps);
+  current_state->all_ensembles.push_back(Ensemble(current_state->all_ensembles.back()));
+  try
+  {
+    this->assimilate(current_state, true);
+  }
+  catch (...)
+  {
+    current_state->all_ensembles.pop_back();
+    throw;
+  }
+}
+
 // (smc2.md CF, continue_SMC) A continuation of an SMC over the data. The
 // stored run's record of this output is its latest ensemble with the number
 // of observations committed, c. Either c is the run's last observation (its
 // SMC committed it: the ensemble is updated by it and, with no observation
 // left, not moved on), or c is one fewer (the ensemble moved on to the last
-// observation and weighted there by a trial, not yet committed). The output is
+// observation and weighted there by a trial, not yet committed: runs stored
+// before C2270, which records the ensemble updated by it, c the last). The output is
 // made again with that ensemble: the members take the stored states, and
 // their predicted measurements are simulated again from them (as when
 // members are given to a run).
@@ -1106,9 +1144,6 @@ void EnsembleKalmanFilter::restore_following(EnsembleKalmanOutput* current_state
 {
   if (!this->follows_caller_target)
     Rcpp::stop("continue_SMC: an ensemble Kalman filter is continued only when the SMC's data sequence takes in its observations.");
-  if (this->has_exchange())
-    Rcpp::stop("continue_SMC: an ensemble Kalman filter with the exchange step (increase = exchange(...)) cannot be continued yet: "
-               "its runs do not keep their ensembles.");
   const bool weighted_only = (log_likelihood != committed_log_likelihood);
   if ((committed == 0) || (committed + (weighted_only ? 1 : 0) > this->observations()))
     Rcpp::stop("continue_SMC: the stored run took in " + std::to_string(committed + (weighted_only ? 1 : 0)) +
@@ -1149,6 +1184,7 @@ void EnsembleKalmanFilter::restore_following(EnsembleKalmanOutput* current_state
   this->proposed_particles_inputted = given_flag;
   current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
   current_state->followed_steps = committed;
+  current_state->next_increment_known = false;
   current_state->committed_log_likelihood = committed_log_likelihood;
   current_state->log_likelihood = committed_log_likelihood;
   current_state->caught_up = true;
@@ -1187,6 +1223,7 @@ void EnsembleKalmanFilter::follow_from_start(EnsembleKalmanOutput* current_state
                          this->followed_anneal, k, r);
   size_t committed = std::min(*this->followed_steps, k);
   current_state->followed_steps = 0;
+  current_state->next_increment_known = false;
   current_state->committed_log_likelihood = 0.0;
   current_state->log_likelihood = 0.0;
   // (QM-12) the latent steps' seed for this run

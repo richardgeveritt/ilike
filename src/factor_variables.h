@@ -40,6 +40,10 @@ public:
   // result and must call set_particle on it.
   virtual FactorVariables* copy_with_new_outputs(const Parameters &new_parameters,
                                                  const Index* new_outputs_index) const=0;
+  // (C2300) the same for a move on subsamples: the new outputs are simulated
+  // on the subsample
+  virtual FactorVariables* subsample_copy_with_new_outputs(const Parameters &new_parameters,
+                                                           const Index* new_outputs_index) const=0;
   
   virtual void evaluate_smcfixed_part_of_likelihoods(const Index* index)=0;
   virtual double evaluate_smcadaptive_part_given_smcfixed_likelihoods(const Index* index)=0;
@@ -63,6 +67,8 @@ public:
   // from each factor's cache without evaluating anything. Valid only if those
   // factors were last evaluated at the particle's current parameters.
   virtual double get_cached_likelihoods(const Index* index) const=0;
+  // (C2300) the same for the values computed on subsamples
+  virtual double subsample_get_cached_likelihoods(const Index* index) const=0;
 
   // Consistency check for MCMC factor indices: for every factor NOT in
   // new_outputs_index whose output is exact (deterministic), re-evaluate a copy

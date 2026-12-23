@@ -243,6 +243,8 @@ public:
   
   MoveOutput* move(RandomNumberGenerator &rng,
                    const Particle &particle) const;
+  MoveOutput* move_from(RandomNumberGenerator &rng,
+                        Particle &&start) const;
   // (dev/plan.md 3.21 (c6), step 2) the chains reuse a dropped generation's
   // outputs (Particles::spare)
   bool reuses_particle_objects() const;
@@ -653,17 +655,21 @@ protected:
   // group of chunks, each particle's inner runs drawing from a seed counter
   // set from its chunk's stream).
   int rich_chunk_mode() const;
+  // (C2230) the moves may take the ancestors' factor variables
+  bool hands_over_ancestors() const;
 public:
   // an inner SMC of a factor: an outer algorithm may give each group of its
   // chunks a copy of it (see the definition for when)
   bool supports_parallel_copies() const;
+  const MCMC* get_moves() const { return this->mcmc.get(); }
 protected:
   // (UM-8.1) the pairs, in chunks of pairs with their own streams
   void move_coupled_pairs(Particles* next_particles,
                           Particles* current_particles);
   void move_rich_in_chunks(Particles* next_particles,
                            Particles* current_particles,
-                           bool copies);
+                           bool copies,
+                           bool hand_over);
   void move_flat(Particles* next_particles,
                  Particles* current_particles);
   // waste-free SMC (dev/plan.md 2.7): M ancestors, each run as a chain of

@@ -65,14 +65,17 @@ private:
 
 // (dev/efficiency.md item 3) what a particle of an inner algorithm points to
 // in the algorithm that made it (its factors, the schedule variables its
-// parameters share, its lists of proposals), so that it can be made to point
-// to another copy of that algorithm (Particle::repoint_home)
+// parameters share, its lists of proposals; in an SMC sampler, C2370, the moves
+// that its particles' chains point to), so that it can be made to point to
+// another copy of that algorithm (Particle::repoint_home)
+class MCMC;
 struct ParticleHome
 {
   const Factors* factors = NULL;
   const Parameters* schedule = NULL;
   const std::vector<const ProposalKernel*>* proposals_to_transform_for = NULL;
   const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for = NULL;
+  const MCMC* mcmc = NULL;
 };
 
 class Particle
@@ -194,6 +197,9 @@ public:
              const Parameters &sequencer_parameters);
   
   Particle copy_without_factor_variables() const;
+  // (C2230) a copy that takes this particle's factor variables rather than
+  // duplicating them; this particle is left without any
+  Particle copy_taking_factor_variables();
   
   Particle(const Particle &another);
   Particle& operator=(const Particle &another);
@@ -234,6 +240,7 @@ public:
   // Sum of the cached factor values over index (no evaluation; see
   // FactorVariables::get_cached_likelihoods).
   double get_cached_likelihoods(const Index* index) const;
+  double subsample_get_cached_likelihoods(const Index* index) const; // (C2300)
 
   void subsample_evaluate_smcfixed_part_of_likelihoods(const Index* index);
   double subsample_evaluate_smcadaptive_part_given_smcfixed_likelihoods(const Index* index);
@@ -375,6 +382,9 @@ public:
   void simulate_ensemble_factor_variables(const EnsembleFactors* ensemble_factors);
 
   void subsample_simulate_factor_variables(const Factors* factors);
+  // (C2300) current->subsample_copy_with_new_outputs
+  void subsample_simulate_factor_variables(const FactorVariables* current,
+                                           const Index* new_outputs_index);
   
   void subsample_simulate_ensemble_factor_variables(const EnsembleFactors* ensemble_factors);
 

@@ -14,6 +14,7 @@ using namespace Rcpp;
 
 namespace ilike
 {
+struct NestedRecords;
 
 class EnsembleKalmanOutput;
 class ProposalKernel;
@@ -93,6 +94,10 @@ public:
   // the next time); a new output is run through the observations committed.
   void set_follows_caller_target(const std::string &fraction_variable, bool anneal);
   bool advances_at_caller_target() const { return this->follows_caller_target; }
+  // (C2270) a filter inside another algorithm: its runs are written as a
+  // particle filter's are, all the outer points' in one file
+  void set_nested_output();
+  bool is_written_while_following() const { return this->follows_caller_target && (this->nested_records != NULL); }
   // (smc2.md CF, continue_SMC) an output of a filter that follows its caller,
   // made from a stored run's record of it at the run's end: its predicted
   // ensemble at observation committed + 1 (each member's packed state, one
@@ -303,6 +308,13 @@ protected:
   // (the most observations any output has committed; shared by the copies of
   // this filter, since each output owns its own copy of the filter)
   std::shared_ptr<size_t> followed_steps = std::make_shared<size_t>(0);
+  // (C2270: NULL unless nested; shared by the copies of this filter)
+  std::shared_ptr<NestedRecords> nested_records;
+  // (C2270) a copy of the output's latest ensemble added after it and updated
+  // by the observation it was last weighted by, which the filter has not
+  // committed yet: the ensemble that follow_commit will make. No random
+  // numbers: the measurement noise was drawn when the members were moved
+  void add_updated_copy(EnsembleKalmanOutput* current_state);
   void follow_set_time_step(size_t step);
   double follow_increment(EnsembleKalmanOutput* current_state);
   double follow_trial_value(EnsembleKalmanOutput* current_state, const Parameters &conditioned_on_parameters,

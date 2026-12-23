@@ -128,6 +128,8 @@ public:
   bool logical(const std::string &name) const;
   arma::colvec vector(const std::string &name) const;
   arma::mat matrix(const std::string &name) const;
+  // as bound, whatever its type
+  const RecipeValue &value(const std::string &name) const { return this->get(name); }
 
   void set(const std::string &name, const RecipeValue &value, bool given_in);
 
@@ -218,6 +220,12 @@ const std::vector<Builtin> &builtin_registry();
 // arguments (name, type, required, default, description), for the
 // documentation and tests
 RecipeValue builtin_table();
+
+// A call bound to its entry, for write_algorithm(): {builtin, arguments (with
+// the defaults), given (the names supplied), settings (an adaptor's target,
+// kappa and C)}. proposal_type and barker: what the adaptor's defaults depend on.
+RecipeValue bound_builtin(const RecipeValue &node, const std::string &role_name, const RecipeValue &constants,
+                          const std::string &proposal_type, bool barker);
 
 }
 

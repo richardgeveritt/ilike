@@ -331,6 +331,10 @@ LikelihoodEstimator* SMCGeneric::duplicate() const
 void SMCGeneric::make_copy(const SMCGeneric &another)
 {
   this->step_log_estimates = another.step_log_estimates;
+  this->kernel_leaves_prior = another.kernel_leaves_prior;
+  this->kernel_leaves_likelihood = another.kernel_leaves_likelihood;
+  this->met_zero_prior = false;
+  this->met_zero_likelihood = false;
   this->starting_log_evidence = another.starting_log_evidence;
   this->average_steps = another.average_steps;
   if (another.proposal_kernel!=NULL)
@@ -535,11 +539,89 @@ double SMCGeneric::correct_to_previous_target(SMCOutput* current_state)
     record.log_potential = c - current.previous_normalised_log_weights;
     this->twist_step = this->twist_step + 1;
   }
+  // (after the record: the policy is fitted without this factor's noise)
+  // (C2260) zeros not known beforehand: from the first one met (each gives a
+  // weight of 0, so the particles are read again only when there is one)
+  const size_t to_read = c.has_nonfinite() ? n : 0;
+  for (size_t i = 0; i < to_read; ++i)
+  {
+    const double prior = this->cancelled_values[i], likelihood = current[i]->back().previous_target_evaluated;
+    if (std::isnan(prior) || (prior == -arma::datum::inf))
+      this->met_zero_prior = true;
+    else if (std::isnan(likelihood) || (likelihood == -arma::datum::inf))
+      this->met_zero_likelihood = true;
+  }
+  if (this->kernel_leaves_prior || this->kernel_leaves_likelihood || this->met_zero_prior || this->met_zero_likelihood)
+    this->divide_by_backward_mass(current, c, in_parallel);
   double log_ratio = log_sum_exp(c);
   if (log_ratio == -arma::datum::inf)
-    Rcpp::stop(this->who() + ": every particle has zero weight after the move (the kernel's draws all fall where the target is zero).");
+  {
+    current.previous_normalised_log_weights = c;
+    return log_ratio; // (all zero: see run_steps)
+  }
   current.previous_normalised_log_weights = c - log_ratio;
   return current_state->log_likelihood + log_ratio;
+}
+
+// (C2240) The weight pi(x') L(x | x')/{pi(x) K(x' | x)} has mean Z only when
+// L(. | x') puts all its mass where pi > 0: its mean is the integral of
+// pi(x') L(support | x') dx'. When K reversed can step outside the prior's
+// support, L is K reversed cut to the support, L(x | x')/L(support | x'), so
+// each weight is divided by p = L(support | x'). p is not known, but the
+// number N of draws from L(. | x') up to the first one inside the support is
+// geometric with mean 1/p, so multiplying the weight by N keeps the evidence
+// unbiased. Particles of weight 0 need no draw (and the ancestor of any
+// other lies inside, so p > 0).
+// (C2260) The same where the likelihood is zero in places: a draw is then
+// inside when the whole current target is positive, so the likelihood is
+// evaluated (or estimated) at each draw inside the prior's support. That is
+// paid only by a run whose likelihood is known to have zeros the kernel can
+// reach, or that has met one.
+// In chunks of a fixed size, each with its own stream: the same numbers
+// whatever the threads.
+void SMCGeneric::divide_by_backward_mass(Particles &generation, arma::colvec &c, bool in_parallel)
+{
+  const ProposalKernel* backward = (this->L_kernel == NULL) ? this->proposal_kernel.get() : this->L_kernel.get();
+  const bool likelihood_too = this->kernel_leaves_likelihood || this->met_zero_likelihood;
+  const size_t n = generation.size();
+  const size_t B = 64;
+  const size_t K = (n + B - 1)/B;
+  RandomNumberGenerator first_stream(*this->the_worker->get_rng());
+  first_stream.seed(this->the_worker->get_seed());
+  std::vector<RandomNumberGenerator> streams = chunk_streams(first_stream, K);
+  run_chunk_groups(0, K, in_parallel, this->number_of_threads,
+                   [&](size_t group, size_t first_chunk, size_t end_chunk)
+                   {
+                     for (size_t k = first_chunk; k < end_chunk; ++k)
+                     {
+                       RandomNumberGenerator local_rng(streams[k]);
+                       auto is_zero = [](double value) { return std::isnan(value) || (value == -arma::datum::inf); };
+                       for (size_t i = k*B; i < std::min(n, (k + 1)*B); ++i)
+                       {
+                         if (c[i] == -arma::datum::inf)
+                           continue;
+                         const Particle &particle = generation[i]->back();
+                         size_t draws = 0;
+                         bool inside;
+                         do
+                         {
+                           Particle drawn = backward->move(local_rng, particle, this->all_index.get());
+                           inside = (this->cancelled_index == NULL) || !is_zero(drawn.evaluate_likelihoods(this->cancelled_index.get()));
+                           if (inside && likelihood_too)
+                           {
+                             drawn.evaluate_smcfixed_part_of_likelihoods(this->index.get());
+                             inside = !is_zero(drawn.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get()));
+                           }
+                           draws = draws + 1;
+                           if (draws % 1000 == 0)
+                             check_interrupt();
+                         }
+                         while (!inside);
+                         c[i] = c[i] + std::log(double(draws));
+                       }
+                     }
+                   });
+  this->the_worker->set_seed(this->the_worker->get_seed() + n);
 }
 
 SMCOutput* SMCGeneric::specific_run()
@@ -576,6 +658,10 @@ void SMCGeneric::simulate_step(SMCOutput* current_state, const Parameters* condi
     }
     if (this->policy != nullptr)
       this->start_twisted_run();
+    // (C2220) kept with the run until its evaluation (run_steps), before
+    // which other outer points' pilot runs may change the sampler's
+    if ((conditioned_on_parameters != NULL) && this->controlled && !this->in_pilot)
+      current_state->fitted_policy = std::make_shared<const QuadraticPolicy>(*this->policy);
     // the first generation, from the prior (or the importance proposal)
     if (conditioned_on_parameters == NULL)
       this->simulate_proposal(current_state);
@@ -708,6 +794,18 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
   // since a chunk of outer points simulates all its first generations first)
   if ((conditioned_on_parameters != NULL) && this->supports_parallel_copies())
     this->start_afresh();
+  // (C2220) for the same reason, what the sampler holds may be another
+  // run's: its prior screening (this first generation, drawn from the prior,
+  // has none), and with twisting its policy, step count and records
+  this->cancelled_values.reset();
+  this->met_zero_prior = false;
+  this->met_zero_likelihood = false;
+  if (current_state->fitted_policy != nullptr)
+  {
+    *this->policy = *current_state->fitted_policy; // (the twisted kernel points at the sampler's)
+    current_state->fitted_policy.reset();
+    this->start_twisted_run();
+  }
   while (true)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
@@ -721,6 +819,11 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
     this->step_log_estimates.push_back(current_state->log_likelihood); // (MIS-5, P2)
 
     current_state->back().schedule_parameters = this->sequencer.schedule_parameters.deep_copy();
+
+    // (C2260) the first generation, drawn from the prior, shows the
+    // likelihood's zeros before any move
+    if (this->weight_reads_ancestor() && (this->step_log_estimates.size() == 1))
+      this->met_zero_likelihood = current_state->back().incremental_log_weights.has_nonfinite();
 
     if (this->sequencer.check_termination())
     {
@@ -761,8 +864,35 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
       break;
     }
 
+    // (C2280) every weight zero. With the ancestors' weights the estimate is
+    // a product over the steps, so it is 0 whatever is done next (as SMC with
+    // MCMC moves gives)
+    if (current_state->log_likelihood == -arma::datum::inf)
+    {
+      if ((conditioned_on_parameters == NULL) || this->weight_reads_ancestor())
+      {
+        current_state->terminate();
+        break;
+      }
+      // marginal weighting estimates each constant from the newest generation
+      // alone, so ending here with 0 would lose the later estimate and bias
+      // it. The mixture the next generation is drawn from may have any
+      // weights: those before this reweighting, or equal ones
+      Particles &generation = current_state->back();
+      generation.unnormalised_log_weights = generation.previous_normalised_log_weights;
+      if (generation.calculate_log_normalising_constant() == -arma::datum::inf)
+      {
+        generation.unnormalised_log_weights.zeros();
+        generation.calculate_log_normalising_constant();
+      }
+    }
+
     this->simulate_step(current_state, conditioned_on_parameters);
     log_previous_estimate = this->correct_to_previous_target(current_state);
+    // (C2280) a run of its own has nothing to give; as a factor, the outer
+    // algorithm goes on, with an estimate of 0 if the run ends so
+    if ((log_previous_estimate == -arma::datum::inf) && (conditioned_on_parameters == NULL))
+      Rcpp::stop(this->who() + ": every particle has zero weight after the move (the kernel's draws all fall where the target is zero).");
   }
 }
 

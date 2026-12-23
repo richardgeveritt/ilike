@@ -130,7 +130,8 @@ replace_placeholders <- function(x, types, foreign_getters = list())
       if (is_function_placeholder(item))
       {
         getter = placeholder_getter(item$ilike_function, item$role)
-        x[[k]] = get(getter)()
+        # (its name in the file, for write_algorithm(); a getter makes a new pointer each time)
+        x[[k]] = structure(get(getter)(), ilike_function = item$ilike_function)
         type = types[[getter]]
         if (!is.null(type) && type != 0)
           x[["type"]] = type

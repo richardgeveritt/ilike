@@ -90,6 +90,17 @@ ilike_pivot_longer <- function(output)
   long
 }
 
+# whether an output file of an (ensemble) Kalman filter inside another
+# algorithm holds the runs of the outer points
+holds_nested_runs = function(h5_path)
+{
+  if (!file.exists(h5_path))
+    return(FALSE)
+  h5f <- hdf5r::H5File$new(h5_path, mode = "r")
+  on.exit(h5f$close_all())
+  ("nested_external_points" %in% hdf5r::h5attr_names(h5f)) && ("log_likelihood" %in% names(h5f))
+}
+
 #' Loading SMC output into R memory.
 #'
 #' @param results_directory The folder in which the results are stored.
@@ -97,7 +108,7 @@ ilike_pivot_longer <- function(output)
 #' @param ggsmc (optional) Output in tidy format for plotting in ggsmc package.
 #' @param ilike.output (optional) Output can be processed by ilike,output package (default is TRUE). Choosing TRUE for this argument is incompatiable with ggmcmc=TRUE, since the two packages require different formatting of the output.
 #' @param as.mcmc (optional) Output treats particles as different MCMC chains.
-#' @param as.enk (optional) Output treats particles as an ensemble.
+#' @param as.enk (optional) Output treats particles as an ensemble. Not needed with nesting_level = 1, where the kind of the inner algorithm is found from its output.
 #' @param which.targets (optional) The indices of the targets to output (defaults to all).
 #' @param directory_prefix (optional; for nested output only) The first part of the name of the directory within results_directory that contains the results. (default is "ilike", giving a directory of results_directory/ilike_smc)
 #' @param external_log_weights (optional; for nested output only) The weights of the importance points external to the current folder. (default is 1, to be used at the top level of nested output)
@@ -110,6 +121,7 @@ ilike_pivot_longer <- function(output)
 #'   moved it there (with waste-free chains every state of a chain is a
 #'   particle), with its LogWeight; the weights of a target's rows are
 #'   normalised to sum to 1.
+#' With nesting_level = 1 and a Kalman filter as the factor, each point is the mean of the filter's state, and the columns whose names start with Covariance hold its covariance matrix.
 #' @export
 load_smc_output = function(results_directory,
                            ggmcmc = FALSE,
@@ -129,7 +141,11 @@ load_smc_output = function(results_directory,
 
   if (nesting_level==0)
   {
-    if (as.enk==TRUE)
+    if (grepl("^factor[0-9]+_kf$", directory_prefix)) # (C2290: from nesting_level = 1)
+    {
+      results_directory = file.path(results_directory, directory_prefix)
+    }
+    else if (as.enk==TRUE)
     {
       results_directory = paste(results_directory,"/",directory_prefix,"_enk",sep="")
     }
@@ -140,7 +156,6 @@ load_smc_output = function(results_directory,
   }
   else
   {
-    # Can't yet cope with enk nested.
     results_directory = paste(results_directory,"/",directory_prefix,"_smc",sep="")
   }
 
@@ -181,7 +196,14 @@ load_smc_output = function(results_directory,
     {
       numbers = extract_numbers(all_dirs[i])
       target_id = numbers[length(numbers)]
-      if (!dir.exists(file.path(all_dirs[i], paste(factor_name, "_smc", sep = ""))))
+      # a particle filter or SMC (_smc), an ensemble Kalman filter (_enk) or
+      # a Kalman filter (_kf; one point, its mean); none when nothing was stored
+      kind = c("_smc", "_enk", "_kf")
+      kind = kind[dir.exists(file.path(all_dirs[i], paste(factor_name, kind, sep = "")))]
+      if (length(kind) == 0)
+        next
+      nested_enk = kind[1] != "_smc"
+      if (nested_enk && !holds_nested_runs(file.path(all_dirs[i], paste(factor_name, kind[1], sep = ""), "output.h5")))
         next
       # MCMC output: the outer points loaded are those of the final iteration
       if (as.mcmc && (target_id != max(get_directory_numbers(all_dirs))))
@@ -200,9 +222,9 @@ load_smc_output = function(results_directory,
                                    ggmcmc=FALSE,
                                    ggsmc=ggsmc,
                                    as.mcmc = FALSE,
-                                   as.enk = as.enk,
+                                   as.enk = nested_enk,
                                    which.targets = which.targets,
-                                   directory_prefix=factor_name,
+                                   directory_prefix = if (kind[1] == "_kf") paste(factor_name, "_kf", sep = "") else factor_name,
                                    external_log_weights = external_log_weights,#poorman::filter(poorman::filter(theta_output,Target==i),Dimension==1)$LogWeight,
                                    nesting_level = nesting_level-1,
                                    wide = wide)
@@ -492,7 +514,7 @@ load_smc_output = function(results_directory,
       index$ISESS = ess_val
       # (dev/algorithms/smc.md P7) the Pareto k-hat of the target's weights
       # (one per external point), filled in below from the weights
-      if (!as.enk)
+      if (!as.enk || nested_file)
         index$ParetoK = NA_real_
       if (!is.null(schedule_parameters))
         index$TargetParameters = as.character(schedule_parameters[1])
@@ -517,9 +539,14 @@ load_smc_output = function(results_directory,
       }
       index$Iteration = point_iteration
       index$Particle = point_chain
-      if (!as.enk)
+      # (C2270) an ensemble has no weights: inside another algorithm, whose
+      # points have, its members count equally
+      if (!as.enk || nested_file)
       {
-        log_weight_raw <- as.numeric(h5f[[iter_grp_path]][["unnormalised_log_weights"]]$read())
+        if (as.enk)
+          log_weight_raw <- rep(0, number_of_points/chain_length)
+        else
+          log_weight_raw <- as.numeric(h5f[[iter_grp_path]][["unnormalised_log_weights"]]$read())
         lw_per_external = length(log_weight_raw)/number_of_external_points
         log_weight_list = lapply(seq_len(number_of_external_points), FUN = function(i) {
           lw = log_weight_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]
@@ -556,7 +583,7 @@ load_smc_output = function(results_directory,
           point_log_weight = point_log_weight - log(chain_length)
         # the shape of a generalised Pareto fit to the largest weights:
         # above 0.7, the weights' tail is too heavy for reliable estimates
-        pareto_k = vapply(seq_len(number_of_external_points), FUN = function(i)
+        pareto_k = if (as.enk) rep(NA_real_, number_of_external_points) else vapply(seq_len(number_of_external_points), FUN = function(i)
           do_pareto_k_hat(log_weight_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]), numeric(1))
         # with smoothing = pareto the weights written are the smoothed ones:
         # the raw weights' k-hat, kept when they were smoothed, is used instead
@@ -613,6 +640,25 @@ load_smc_output = function(results_directory,
       output$ParameterName = rep(output_names, times = number_of_points)
       output$Dimension = as.integer(rep(output_index, times = number_of_points))
       output$Value = as.vector(t(values))
+    }
+
+    # (C2290) a Kalman filter's point is its mean; beside it, its covariance
+    # matrix: wide, one column per entry; long, each element's row of it
+    if (nested_file && ("posterior_covariances" %in% names(h5f[[iter_grp_path]])))
+    {
+      covariances = matrix(as.numeric(h5f[[iter_grp_path]][["posterior_covariances"]]$read()), nrow = p_total)
+      element_names = paste(output_names, output_index, sep = "_")
+      if (wide)
+      {
+        covariances = as.data.frame(matrix(covariances, ncol = p_total^2, byrow = TRUE))
+        names(covariances) = paste("Covariance", rep(element_names, each = p_total), rep(element_names, times = p_total), sep = "_")
+      }
+      else
+      {
+        covariances = as.data.frame(t(covariances))
+        names(covariances) = paste("Covariance", element_names, sep = "_")
+      }
+      output = cbind(output, covariances)
     }
 
     if ((k==1) || (as.mcmc))

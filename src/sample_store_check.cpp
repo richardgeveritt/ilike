@@ -58,7 +58,28 @@ List sample_store_check()
   SampleStore copy = store;
   copy.clear();
 
-  return List::create(_["size"] = store.size(),
+  // (C2310) wide points: room for those asked for only, and the store grows
+  SampleStore wide;
+  wide.set_number_of_extra_columns(1000);
+  wide.reserve_after_first(3);
+  std::vector<double> wide_extra(1000);
+  for (int i = 0; i < 3; ++i)
+  {
+    wide_extra[999] = i;
+    wide.append(points[i], wide_extra.data());
+  }
+  const double wide_bytes = double(wide.memory_bytes());
+  for (int i = 3; i < 5; ++i)
+  {
+    wide_extra[999] = i;
+    wide.append(points[i], wide_extra.data());
+  }
+  NumericVector wide_last(5);
+  for (int i = 0; i < 5; ++i) wide_last[i] = wide.extra_at(i, 999);
+
+  return List::create(_["wide_bytes"] = wide_bytes,
+                      _["wide_last"] = wide_last,
+                      _["size"] = store.size(),
                       _["matrix"] = store.matrix_of(variables),
                       _["expected"] = expected,
                       _["transposed"] = transposed,

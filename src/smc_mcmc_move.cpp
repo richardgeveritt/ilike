@@ -20,6 +20,7 @@
 #include "ensemble_factor_variables.h"
 #include "chunk_parallel.h"
 #include "factors_drawing_from_group.h"
+#include "ancestor_hand_over.h"
 #include "progress_reporter.h"
 #include <sstream>
 #include <mutex>
@@ -1617,6 +1618,19 @@ SMCOutput* SMCMCMCMove::specific_initialise_smc()
   return output;
 }
 
+// (C2230) whether the moves may take the current generation's factor
+// variables: when they hold inner algorithms (otherwise a copy costs little),
+// and nothing reads the generation's after the moves. It is written with them
+// before the moves (normalise_and_resample_weights), unless the output is
+// written only at the end of the run; and a run that keeps more than the last
+// two generations (integrate ... with smc(..., keep = true) among them) may
+// read any of them later.
+bool SMCMCMCMove::hands_over_ancestors() const
+{
+  return (this->rich_chunk_mode() == 2) && (this->lag <= 2) &&
+         (!this->outputs_written || !this->results_name.empty());
+}
+
 int SMCMCMCMove::rich_chunk_mode() const
 {
   return (this->mcmc == NULL) ? 0 : this->factor_chunk_mode();
@@ -1624,7 +1638,8 @@ int SMCMCMCMove::rich_chunk_mode() const
 
 void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
                                       Particles* current_particles,
-                                      bool copies)
+                                      bool copies,
+                                      bool hand_over)
 {
   // A kernel that adapts is copied for every chain (C98), which touches a
   // static counter of the kernels: such runs are chunked but not parallel.
@@ -1649,7 +1664,8 @@ void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
                                      size_t iterations = this->mcmc->known_number_of_iterations();
                                      ProgressReporter::instance().update(double(particles_done)*double(iterations));
                                    }
-                                 });
+                                 },
+                                 hand_over);
 }
 
 // A run inside a factor: what a copy of this SMC, drawing from a generator
@@ -1657,9 +1673,11 @@ void SMCMCMCMove::move_rich_in_chunks(Particles* next_particles,
 bool SMCMCMCMove::supports_parallel_copies() const
 {
   // only an estimator of a factor whose generations are kept compactly (an
-  // annealed path's SMC, or one following the caller's targets, is not), and
+  // annealed path's SMC is not) or (C2370) which follows the caller's targets
+  // (its particles are pointed to the main sampler when its output leaves a
+  // group's copy: SMCOutput::repoint_estimator, as a filter's of SMC^2), and
   // not one whose generations other moves read (keep = true)
-  if (!this->compact_stored_output || this->follows_caller_target || !this->reference.empty() ||
+  if ((!this->compact_stored_output && !this->follows_caller_target) || !this->reference.empty() ||
       (this->lag == SMC::all_generations) || (this->factors == NULL) || !this->factors->supports_parallel_copies() || this->factors->adapts_from_population())
     return false;
   // nothing learnt in one run may be left for the next: the moves' settings
@@ -2122,6 +2140,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
   next_particles->spare.clear(); // (SMC² memory, as move_rich_in_chunks)
   // (W4) each chunk's moves and accepted moves (a chunk is run by one group)
   std::vector<size_t> moves_in_chunk(K, 0), accepted_in_chunk(K, 0);
+  AncestorHandOver starts(*current_particles, plan.ancestors, this->hands_over_ancestors()); // (C2230)
 
   run_chunk_groups(0, K, in_parallel, this->number_of_threads,
                    [&](size_t group, size_t first_chunk, size_t end_chunk)
@@ -2166,7 +2185,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                            kept.tuning = NULL;
                            next_particles->particles[row].reset(new SinglePointMoveOutput(std::move(kept)));
                          };
-                         current = ancestor;
+                         current = starts.start_from(plan.ancestors[m]);
                          current.tuning = NULL;
                          if (this->cancelled_index != NULL)
                            current.evaluate_likelihoods(this->cancelled_index.get());
@@ -2234,7 +2253,11 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
   const size_t P = N/M;
   plan.M = M;
   plan.P = P;
-  plan.B = ((this->chunk_size == 0) || (this->chunk_size > M)) ? M : this->chunk_size;
+  // (C2320) a chunk of chains: its own size when set, since a chain is P
+  // states and chunk_size counts particles in the first generation and the
+  // reweighting
+  const size_t chunk = (this->waste_free_chunk_size > 0) ? this->waste_free_chunk_size : this->chunk_size;
+  plan.B = ((chunk == 0) || (chunk > M)) ? M : chunk;
   plan.K = (M + plan.B - 1)/plan.B;
 
   arma::colvec weights = exp(current_particles->normalised_log_weights - log_sum_exp(current_particles->normalised_log_weights));
@@ -3057,7 +3080,8 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state)
     {
       this->move_rich_in_chunks(next_particles,
                                 current_particles,
-                                this->rich_chunk_mode() == 2);
+                                this->rich_chunk_mode() == 2,
+                                this->hands_over_ancestors());
     }
     else
     {
@@ -3235,6 +3259,14 @@ void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* curren
 MoveOutput* SMCMCMCMove::move(RandomNumberGenerator &rng,
                               const Particle &particle) const
 {
+  return this->move_from(rng, Particle(particle));
+}
+
+// (C2230) the chain runs in start itself: move's copy of the particle, or the
+// last offspring's of an ancestor, holding its factor variables
+MoveOutput* SMCMCMCMove::move_from(RandomNumberGenerator &rng,
+                                   Particle &&start) const
+{
   // The MCMC moves read their acceptance-ratio denominators from the
   // particle's per-factor cache, so every factor in the target must have been
   // evaluated at the current parameters. The SMC has evaluated the factors in
@@ -3247,23 +3279,15 @@ MoveOutput* SMCMCMCMove::move(RandomNumberGenerator &rng,
   // particle's target (before, they read the fresh outputs' zeros).
   if (!this->mcmc->reads_cached_factors())
   {
-    MoveOutput* output = this->mcmc->run(rng, particle);
+    MoveOutput* output = this->mcmc->run(rng, std::move(start));
     this->mcmc->evaluate_unadjusted_factors(output->back());
     output->back().target_evaluated = output->back().get_cached_likelihoods(this->index.get());
     return output;
   }
   
-  MoveOutput* output;
   if (this->cancelled_index!=NULL)
-  {
-    Particle start = particle;
     start.evaluate_likelihoods(this->cancelled_index.get());
-    output = this->mcmc->run(rng, std::move(start)); // (its own copy: moved in, c6)
-  }
-  else
-  {
-    output = this->mcmc->run(rng, particle);
-  }
+  MoveOutput* output = this->mcmc->run(rng, std::move(start)); // (moved in, c6)
   // (C538) a sweep's unadjusted moves' factors (no other move reads them)
   this->mcmc->evaluate_unadjusted_factors(output->back());
   
@@ -3358,7 +3382,11 @@ void SMCMCMCMove::simulate_smc(SMCOutput* current_state,
     this->update_annealed_surrogates(*current_particles); // (DA2)
     this->choose_screen_tolerance(*current_particles); // (DA4)
     Particles* next_particles = current_state->add_particles(current_particles);
-    this->mcmc->set_store_iterations(this->chains_only || this->outputs_written || (this->lag == SMC::all_generations)); // (c5: stored only when written; UM-18: or kept)
+    // (c5: stored only when written; UM-18: or kept)
+    // (C2360) A run that follows its caller is written from its particles'
+    // current states (SMCOutput::write_to_file), so its chains store nothing
+    this->mcmc->set_store_iterations(this->chains_only || (this->outputs_written && !this->written_while_following) ||
+                                     (this->lag == SMC::all_generations));
     this->mcmc->set_store_final_only(this->final_states_only()); // (WP)
     this->start_adaptive_moves(); // (dev/plan.md 3.21 (c3))
     // (CS2b-3; dev/efficiency.md W3) waste-free chains in the runs of this
@@ -3760,8 +3788,19 @@ void SMCMCMCMove::weight_for_adapting_sequence(const Index* index,
 MoveOutput* SMCMCMCMove::subsample_move(RandomNumberGenerator &rng,
                                         const Particle &particle) const
 {
-  return this->mcmc->subsample_run(rng,
-                                   particle);
+  // (C2300) as move_from: the moves read their denominators from the cached
+  // values, so the factors this SMC does not evaluate are evaluated first; and
+  // the particle's target is over this SMC's own factors
+  const bool cached = this->mcmc->reads_cached_factors();
+  Particle start(particle);
+  if (cached && (this->cancelled_index != NULL))
+    start.subsample_evaluate_likelihoods(this->cancelled_index.get());
+  MoveOutput* output = this->mcmc->subsample_run(rng, start);
+  if (cached)
+    output->back().subsample_target_evaluated = output->back().subsample_get_cached_likelihoods(this->index.get());
+  else
+    output->back().subsample_evaluate_likelihoods(this->index.get());
+  return output;
 }
 
 void SMCMCMCMove::subsample_weight_for_adapting_sequence(const Index* index,
@@ -3845,6 +3884,10 @@ void SMCMCMCMove::advance_at_caller_target_smc(SMCOutput *current_state, const P
   double target = this->followed_target(conditioned_on_parameters);
   if (this->followed_targets.empty() || (this->followed_targets.back() != target))
     this->followed_targets.push_back(target);
+  // (C2370: not from the settings left by the output advanced before; and the
+  // starting settings are known before any tuning, so every copy has them)
+  if (this->supports_parallel_copies())
+    this->mcmc->start_run();
   this->advance_at_current_target(current_state, conditioned_on_parameters);
 }
 
@@ -3860,6 +3903,10 @@ void SMCMCMCMove::advance_at_caller_target_smc(SMCOutput *current_state, const P
 // searches from there in either direction), so nothing is kept at it.
 void SMCMCMCMove::follow_from_start(SMCOutput *current_state, const Parameters &conditioned_on_parameters)
 {
+  // (C2370) the moves of each run from the same settings, whichever copy of
+  // the sampler makes it (as when it runs its own sequence)
+  if (this->supports_parallel_copies())
+    this->mcmc->start_run();
   double current = this->followed_target(conditioned_on_parameters);
   current_state->committed_log_likelihood = 0.0;
   record_generation(current_state); // (the first generation's entries)

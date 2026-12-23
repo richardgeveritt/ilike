@@ -434,6 +434,7 @@ void Particles::make_copy(const Particles &another)
   this->log_normalising_constant_ratio = another.log_normalising_constant_ratio;
   this->resampled_flag = another.resampled_flag;
   this->chains = another.chains;
+  this->factors_handed_over = another.factors_handed_over;
   this->schedule_parameters = another.schedule_parameters;
   this->ess = another.ess;
   this->cess = another.cess;
@@ -502,6 +503,7 @@ void Particles::make_copy(Particles &&another)
   this->log_normalising_constant_ratio = std::move(another.log_normalising_constant_ratio);
   this->resampled_flag = std::move(another.resampled_flag);
   this->chains = another.chains;
+  this->factors_handed_over = another.factors_handed_over;
   this->schedule_parameters = std::move(another.schedule_parameters);
   this->ess = std::move(another.ess);
   this->cess = std::move(another.cess);
@@ -523,6 +525,7 @@ void Particles::make_copy(Particles &&another)
   another.log_normalising_constant_ratio = 0.0;
   another.resampled_flag = false;
   another.chains = 0;
+  another.factors_handed_over = false;
   another.schedule_parameters = Parameters();
   another.ess = 0.0;
   another.cess = arma::datum::nan;

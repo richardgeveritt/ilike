@@ -943,6 +943,18 @@ void Particle::simulate_proposal_variables(const std::vector<const ProposalKerne
   
 }
 
+Particle Particle::copy_taking_factor_variables()
+{
+  std::unique_ptr<FactorVariables> taken = std::move(this->factor_variables);
+  Particle copy(*this); // (this particle has none now: nothing is duplicated)
+  if (taken != NULL)
+  {
+    copy.factor_variables = std::move(taken);
+    copy.factor_variables->set_particle(&copy);
+  }
+  return copy;
+}
+
 Particle Particle::copy_without_factor_variables() const
 {
   Particle new_particle;
@@ -1019,6 +1031,11 @@ double Particle::subsample_evaluate_smcadaptive_part_given_smcfixed_likelihoods(
   }
   else
     return 0.0;
+}
+
+double Particle::subsample_get_cached_likelihoods(const Index* index) const
+{
+  return (this->factor_variables != NULL) ? this->factor_variables->subsample_get_cached_likelihoods(index) : 0.0;
 }
 
 double Particle::get_cached_likelihoods(const Index* index) const
@@ -1208,6 +1225,31 @@ arma::rowvec Particle::get_rowvec(const std::vector<std::string> &state_names) c
   return this->parameters.get_rowvec(state_names);
 }
 
+// the schedule's variables in a particle's parameters pointed at another
+// owner's, as parameters.merge_with_fixed(schedule). (C2350) That makes room for
+// all of them first, as if they were new; here the particle has them already,
+// and the larger table stayed with every inner particle of SMC^2's filters,
+// allocated again at each parallel step. So it is used only when one is missing
+static void point_schedule_variables(Parameters &parameters, const Parameters &schedule)
+{
+  bool all_present = (schedule.any_begin() == schedule.any_end());
+  for (auto i = schedule.vector_begin(); all_present && (i != schedule.vector_end()); ++i)
+  {
+    auto j = parameters.vector_begin();
+    while ((j != parameters.vector_end()) && (j->first != i->first))
+      ++j;
+    if (j == parameters.vector_end())
+      all_present = false;
+    else
+    {
+      j->second.first = i->second.first;
+      j->second.second = true; // (fixed: shared with its owner)
+    }
+  }
+  if (!all_present)
+    parameters.merge_with_fixed(schedule);
+}
+
 bool Particle::repoint_home(const ParticleHome &home)
 {
   if (this->ensemble_factor_variables != NULL)
@@ -1215,7 +1257,7 @@ bool Particle::repoint_home(const ParticleHome &home)
   if ((this->factor_variables != NULL) && !this->factor_variables->repoint_to(home.factors))
     return false;
   if (home.schedule != NULL)
-    this->parameters.merge_with_fixed(*home.schedule);
+    point_schedule_variables(this->parameters, *home.schedule);
   if (this->proposals_to_transform_for_pointer != NULL)
     this->proposals_to_transform_for_pointer = home.proposals_to_transform_for;
   if (this->proposals_to_find_gradient_for_pointer != NULL)
@@ -1350,6 +1392,14 @@ void Particle::simulate_ensemble_factor_variables(const EnsembleFactors* ensembl
   }
   
   this->ensemble_factor_variables.reset(new_ensemble_factor_variables);
+}
+
+void Particle::subsample_simulate_factor_variables(const FactorVariables* current,
+                                                   const Index* new_outputs_index)
+{
+  FactorVariables* new_factor_variables = current->subsample_copy_with_new_outputs(this->parameters, new_outputs_index);
+  new_factor_variables->set_particle(this);
+  this->factor_variables.reset(new_factor_variables);
 }
 
 void Particle::subsample_simulate_factor_variables(const Factors* factors)

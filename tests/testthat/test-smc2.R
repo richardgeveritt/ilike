@@ -77,6 +77,29 @@ test_that("SMC^2 writes each stored state's filter, weighted by the target's obs
   }
 })
 
+# (C2230) in the moves the last offspring of each ancestor takes its filter;
+# not when the output is written only at the end of the run, which writes the
+# last two generations, the ancestors' filters with them
+test_that("SMC^2 written at the end of the run has its last two generations' filters, as when written at each step", {
+  for (extra in c("", "  waste_free_chains = 6")) {
+    d = smc2_files(6, 60, 10, extra = if (extra == "") character(0) else extra)
+    on.exit(unlink(c(d, "smc2_each", "smc2_end"), recursive = TRUE), add = TRUE)
+    r = suppressMessages(ilike::compile(file.path(d, "smc2.ilike")))
+    z = suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_each", seed = 1, grain_size = 8))
+    expect_identical(suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_end", seed = 1, grain_size = 8,
+                                                           write_to_file_at_each_iteration = FALSE)), z)
+    each = ilike::load_smc_output("smc2_each", nesting_level = 1, factor = 2, wide = TRUE)
+    end = ilike::load_smc_output("smc2_end", nesting_level = 1, factor = 2, wide = TRUE)
+    last = tail(sort(unique(each$ExternalTarget)), 2)
+    expect_identical(length(unique(end$ExternalTarget)), 2L)
+    each = each[each$ExternalTarget %in% last, ]
+    expect_identical(nrow(end), nrow(each))
+    expect_identical(end$x_1, each$x_1)
+    expect_identical(end$LogWeight, each$LogWeight)
+    unlink(c("smc2_each", "smc2_end"), recursive = TRUE)
+  }
+})
+
 test_that("SMC^2 gives the evidence and the posterior of a state-space model", {
   skip_on_cran()
   d = smc2_files(20, 400, 100)
@@ -162,6 +185,66 @@ test_that("SMC^2 with anneal = true on whole observations is the run without it"
   expect_identical(o1$LogWeight, o2$LogWeight)
 })
 
+# (C2330) a filter works out the next observation's likelihood ratio once: the caller's target only multiplies it by a
+# share. With a proposal of the filter's own, each density is evaluated once for each particle moved, however many
+# targets the adaptive schedule tries (it was about five times)
+test_that("SMC^2 weights each particle of a filter once, whatever the targets tried", {
+  d = smc2_files(5, 20, 10, anneal = "true", schedule = "[0, 1]", extra = "  target = cess(0.9)", transition_proposal = TRUE)
+  on.exit(unlink(d, recursive = TRUE), add = TRUE)
+  f = file.path(d, "inner.ilike"); l = readLines(f)
+  # (each call adds one character to a file)
+  tally = function(name) paste0("{ FILE *f = std::fopen(\"", file.path(d, name), "\", \"a\"); std::fputc('x', f); std::fclose(f); }")
+  l = sub("^cpp \\{$", "cpp {\n#include <cstdio>", l)
+  l = sub("  return Parameters(\"x\", rnorm", paste0("  ", tally("moves"), " return Parameters(\"x\", rnorm"), l, fixed = TRUE)
+  l = sub("  return dnorm(proposed", paste0("  ", tally("densities"), " return dnorm(proposed"), l, fixed = TRUE)
+  writeLines(l, f)
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(file.path(d, "smc2.ilike")), seed = 1))
+  expect_gt(file.size(file.path(d, "moves")), 1000)
+  expect_identical(file.size(file.path(d, "densities")), file.size(file.path(d, "moves")))
+})
+
+# (C2330) the weights read each particle's ancestor in a measurement of the previous state: y_t ~ N(x_t + x_{t-1}/2, 1)
+# for t > 1. Against the Kalman filter on (x_t, x_{t-1})
+test_that("SMC^2 with a measurement that reads the previous state gives the exact evidence and posterior", {
+  skip_on_cran()
+  y = c(0.4, -0.9, -1.6, 0.2, 1.1, 1.9, 0.6, -0.4)
+  exact = function(a) {
+    m = c(0, 0); P = diag(c(1, 0)); l = dnorm(y[1], 0, sqrt(2), log = TRUE)
+    m = c(y[1]/2, 0); P[1, 1] = 0.5
+    for (t in 2:8) {
+      A = rbind(c(a, 0), c(1, 0)); m = drop(A %*% m); P = A %*% P %*% t(A) + diag(c(0.5, 0)); H = c(1, 0.5)
+      S = drop(H %*% P %*% H) + 1; e = y[t] - sum(H*m); l = l + dnorm(e, 0, sqrt(S), log = TRUE)
+      K = drop(P %*% H)/S; m = m + K*e; P = P - K %*% t(H) %*% P
+    }
+    l
+  }
+  grid = seq(-0.999, 0.999, length.out = 400); l = sapply(grid, exact); w = exp(l - max(l))
+  log_z = max(l) + log(mean(w)); mean_a = sum(w*grid)/sum(w)
+  d = tempfile(); dir.create(d); on.exit(unlink(c(d, "smc2_lagged"), recursive = TRUE), add = TRUE)
+  writeLines(c("model {", "  x ~ norm(0, 1)", "  transition x = linear_gaussian(matrix = cpp::transition_matrix, covariance = 0.5)",
+               "  factor first = density(log = cpp::first)", "  factor obs = density(log = cpp::lagged, previous = [x])",
+               "  time = ssm(index = i, first_index = 0, last_index = 7, time = t, initial_time = 0,",
+               "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}", "cpp {",
+               "arma::mat transition_matrix(const Parameters &parameters) { arma::mat A(1, 1); A(0, 0) = parameters[\"a\"][0]; return A; }",
+               "double first(const Parameters &parameters, const Data &data)",
+               "{ return (parameters[\"i\"][0] > 0.5) ? 0.0 : dnorm(data[\"y\"][0], parameters[\"x\"][0], 1.0); }",
+               "double lagged(const Parameters &parameters, const Data &data)",
+               "{ return dnorm(data[\"y\"][0], parameters[\"x\"][0] + 0.5*parameters[\"previous_x\"][0], 1.0); }",
+               "}", "algorithm filter { particles = 200 }"), file.path(d, "inner.ilike"))
+  for (anneal in c("false", "true"))
+  {
+    writeLines(c("import \"inner.ilike\" as inner", paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  a ~ unif(-1, 1)",
+                 "  factor filter = pf(inner)", "}", "algorithm smc {", "  move m = metropolis(norm_rw(a, 0.4))", "  termination = iterations(2)",
+                 paste0("  sequence = data(fraction, [", if (anneal == "true") "0, 1" else paste((0:8)/8, collapse = ", "), "], factors = [filter], anneal = ", anneal, ")"),
+                 if (anneal == "true") "  target = cess(0.9)", "  particles = 1000", "}"), file.path(d, "smc2.ilike"))
+    unlink("smc2_lagged", recursive = TRUE)
+    z = suppressMessages(ilike::SMC_with_MCMC(ilike::compile(file.path(d, "smc2.ilike")), results_name = "smc2_lagged", seed = 1))
+    o = ilike::load_smc_output("smc2_lagged"); o = o[o$Target == max(o$Target), ]; w = exp(o$LogWeight - max(o$LogWeight))
+    expect_lt(abs(as.numeric(z) - log_z), 0.15)
+    expect_lt(abs(sum(w*o$Value)/sum(w) - mean_a), 0.05)
+  }
+})
+
 test_that("SMC^2 refuses a fixed schedule that passes a whole observation", {
   d = smc2_files(5, 20, 10, anneal = "true", schedule = "[0, 0.1, 1]")
   on.exit(unlink(d, recursive = TRUE), add = TRUE)
@@ -227,6 +310,166 @@ test_that("SMC^2 with an ensemble Kalman filter gives the evidence and posterior
   o = o[o$Target == max(o$Target), ]
   w = exp(o$LogWeight - max(o$LogWeight))
   expect_equal(sum(w*o$Value)/sum(w), exact[["mean"]], tolerance = 0.05)
+})
+
+# (C2270) an ensemble Kalman filter inside another algorithm is stored, written
+# and loaded as a particle filter is: at target k each outer particle's
+# ensemble, updated by observation k, whose mean and variance are near the
+# exact Kalman filter's at that particle's a (errors of order 1/sqrt(members))
+smc2_filtered_moments = function(d, a)
+{
+  y = eval(parse(text = paste0("c(", sub(".*\\[(.*)\\].*", "\\1", readLines(file.path(d, "smc2.ilike"))[2]), ")")))
+  m = 0; v = 1; out = matrix(0, length(y), 2)
+  for (t in seq_along(y))
+  {
+    if (t > 1) { m = a*m; v = a^2*v + 0.5 }
+    g = v/(v + 1); m = m + g*(y[t] - m); v = (1 - g)*v
+    out[t, ] = c(m, v)
+  }
+  out
+}
+# the largest errors of the ensembles' means and variances at each target
+smc2_ensemble_errors = function(d, results, members)
+{
+  o = ilike::load_smc_output(results, wide = TRUE)
+  n = ilike::load_smc_output(results, nesting_level = 1, factor = 2, wide = TRUE)
+  sapply(sort(unique(n$ExternalTarget)), function(k) {
+    ok = o[o$Target == k, ]; nk = n[n$ExternalTarget == k, ]
+    expect_identical(as.vector(table(factor(nk$ExternalIndex, levels = seq_len(nrow(ok))))), rep(as.integer(members), nrow(ok)))
+    expect_equal(nk$LogWeight, ok$LogWeight[nk$ExternalIndex] - log(members), tolerance = 1e-10)
+    exact = t(sapply(ok$a_1, function(a) smc2_filtered_moments(d, a)[k, ]))
+    c(max(abs(tapply(nk$x_1, nk$ExternalIndex, mean) - exact[, 1])), max(abs(tapply(nk$x_1, nk$ExternalIndex, var) - exact[, 2])))
+  })
+}
+
+test_that("SMC^2 writes each particle's ensemble, updated by the target's observation, and it loads", {
+  for (case in list(list(), list(shifter = "sqrt"), list(extra = "  waste_free_chains = 5"),
+                    list(more = ", increase = exchange(below = 0)")))
+  {
+    shifter = if (is.null(case$shifter)) "stochastic" else case$shifter
+    factor = paste0("enkf(inner, ensemble_members = 1000, shifter = \"", shifter, "\"", case$more, ")")
+    d = smc2_files(4, 20, 10, pf = factor, inner_file = "inner_kf.ilike", extra = if (is.null(case$extra)) character(0) else case$extra)
+    on.exit(unlink(c(d, "smc2_enkf_nested", "smc2_enkf_end"), recursive = TRUE), add = TRUE)
+    unlink(c("smc2_enkf_nested", "smc2_enkf_end"), recursive = TRUE)
+    r = suppressMessages(ilike::compile(file.path(d, "smc2.ilike")))
+    z = suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_enkf_nested", seed = 1))
+    # (writing them changes nothing in the run)
+    expect_identical(as.numeric(suppressMessages(ilike::SMC_with_MCMC(r, seed = 1))), as.numeric(z))
+    errors = smc2_ensemble_errors(d, "smc2_enkf_nested", 1000)
+    expect_identical(ncol(errors), 4L)
+    expect_lt(max(errors), 0.25)
+    # written at the end of the run: the last two generations', the same
+    suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_enkf_end", seed = 1, write_to_file_at_each_iteration = FALSE))
+    a = ilike::load_enk_output("smc2_enkf_nested", nesting_level = 1, factor = 2, wide = TRUE)
+    b = ilike::load_enk_output("smc2_enkf_end", nesting_level = 1, factor = 2, wide = TRUE)
+    b = b[b$ExternalTarget == 4, ]; a = a[a$ExternalTarget == 4, ]
+    expect_identical(b$x_1, a$x_1)
+  }
+})
+
+test_that("an ensemble Kalman filter in MCMC stores its last iterations for every state of the chain, as a particle filter does", {
+  mcmc = c("algorithm chain {", "  move m = metropolis(norm_rw(a, 0.3))", "  termination = iterations(30)", "}")
+  for (stored in 0:2)
+  {
+    d = smc2_files(4, 1, 1, pf = paste0("enkf(inner, ensemble_members = 1000, shifter = \"stochastic\", iterations_to_store = ", stored, ")"),
+                   inner_file = "inner_kf.ilike", algorithm = mcmc)
+    on.exit(unlink(c(d, "enkf_pmmh"), recursive = TRUE), add = TRUE)
+    unlink("enkf_pmmh", recursive = TRUE)
+    suppressMessages(ilike::MCMC(ilike::compile(file.path(d, "smc2.ilike")), results_name = "enkf_pmmh", initial_values = list(list(a = 0.5)), seed = 1))
+    if (stored == 0)
+    {
+      expect_error(ilike::load_smc_output("enkf_pmmh", nesting_level = 1, factor = 2), "No nested output for factor 2", fixed = TRUE)
+      next
+    }
+    o = ilike::load_mcmc_output("enkf_pmmh", wide = TRUE)
+    n = ilike::load_smc_output("enkf_pmmh", nesting_level = 1, factor = 2, wide = TRUE, as.mcmc = TRUE, ggsmc = FALSE)
+    # (the filter's own times: the last ones)
+    expect_identical(sort(unique(n$Target)), as.integer(4:(5 - stored))[stored:1])
+    for (k in unique(n$Target))
+    {
+      nk = n[n$Target == k, ]
+      expect_identical(nrow(nk), as.integer(1000*nrow(o)))
+      exact = t(sapply(o$a_1, function(a) smc2_filtered_moments(d, a)[k, ]))
+      expect_lt(max(abs(tapply(nk$x_1, nk$ExternalIndex, mean) - exact[, 1])), 0.25)
+      expect_lt(max(abs(tapply(nk$x_1, nk$ExternalIndex, var) - exact[, 2])), 0.25)
+    }
+  }
+})
+
+# (C2290) a Kalman filter likewise: one point for each outer particle, its mean, with its covariance
+test_that("SMC^2 writes each particle's Kalman filter, updated by the target's observation, and it loads", {
+  for (extra in list(character(0), "  waste_free_chains = 5"))
+  {
+    d = smc2_files(4, 20, 10, pf = "kf(inner)", inner_file = "inner_kf.ilike", extra = extra)
+    on.exit(unlink(c(d, "smc2_kf_nested", "smc2_kf_end"), recursive = TRUE), add = TRUE)
+    unlink(c("smc2_kf_nested", "smc2_kf_end"), recursive = TRUE)
+    r = suppressMessages(ilike::compile(file.path(d, "smc2.ilike")))
+    suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_kf_nested", seed = 1))
+    o = ilike::load_smc_output("smc2_kf_nested", wide = TRUE)
+    n = ilike::load_smc_output("smc2_kf_nested", nesting_level = 1, factor = 2, wide = TRUE)
+    expect_identical(sort(unique(n$ExternalTarget)), sort(unique(as.numeric(o$Target))))
+    for (k in 1:4)
+    {
+      ok = o[o$Target == k, ]; nk = n[n$ExternalTarget == k, ]
+      expect_identical(nk$ExternalIndex, seq_len(nrow(ok)))
+      expect_equal(nk$LogWeight, ok$LogWeight, tolerance = 1e-12)
+      exact = t(sapply(ok$a_1, function(a) smc2_filtered_moments(d, a)[k, ]))
+      expect_equal(nk$x_1, exact[, 1], tolerance = 1e-10)
+      expect_equal(nk$Covariance_x_1_x_1, exact[, 2], tolerance = 1e-10)
+    }
+    suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_kf_end", seed = 1, write_to_file_at_each_iteration = FALSE))
+    e = ilike::load_smc_output("smc2_kf_end", nesting_level = 1, factor = 2)
+    l = ilike::load_smc_output("smc2_kf_nested", nesting_level = 1, factor = 2)
+    expect_identical(e$Value[e$ExternalTarget == 4], l$Value[l$ExternalTarget == 4])
+    expect_identical(l$Value, n$x_1)
+    expect_identical(l$Covariance_x_1, n$Covariance_x_1_x_1)
+  }
+})
+
+test_that("a Kalman filter in MCMC stores its last iterations for every state of the chain", {
+  # a state of two elements (both observed through their sum)
+  d = tempfile(); dir.create(d)
+  on.exit(unlink(c(d, "kf_mcmc"), recursive = TRUE), add = TRUE)
+  y = c(0.3, -0.5, 1.2, 0.8)
+  writeLines(c("model {", "  x ~ mvnorm([0, 1], [[1, 0.2], [0.2, 2]])", "  transition x = linear_gaussian(matrix = cpp::A, covariance = [[0.5, 0.1], [0.1, 0.3]])",
+               "  factor obs = linear_gaussian(data = y, state = x, matrix = [[1, 1]], covariance = 1)",
+               "  time = ssm(index = i, first_index = 0, last_index = 3, time = t, initial_time = 0,",
+               "             time_difference = dt, time_step = 1, predictions_per_update = 1)", "}", "cpp {",
+               "arma::mat A(const Parameters &parameters) { arma::mat A(2, 2); A(0, 0) = parameters[\"a\"][0]; A(0, 1) = 0.3; A(1, 0) = 0.0; A(1, 1) = 0.8; return A; }",
+               "}", "algorithm kalman {", "}"), file.path(d, "inner.ilike"))
+  exact = function(a, k) {
+    m = c(0, 1); P = matrix(c(1, 0.2, 0.2, 2), 2); A = matrix(c(a, 0, 0.3, 0.8), 2); H = matrix(1, 1, 2)
+    for (t in 1:k) {
+      if (t > 1) { m = A %*% m; P = A %*% P %*% t(A) + matrix(c(0.5, 0.1, 0.1, 0.3), 2) }
+      K = P %*% t(H)/drop(H %*% P %*% t(H) + 1); m = m + K*drop(y[t] - H %*% m); P = P - K %*% H %*% P
+    }
+    c(m, P)
+  }
+  for (stored in 0:2)
+  {
+    f = file.path(d, "outer.ilike")
+    writeLines(c("import \"inner.ilike\" as inner", "data { y = [0.3, -0.5, 1.2, 0.8] }", "model {", "  a ~ unif(-1, 1)",
+                 paste0("  factor filter = kf(inner, iterations_to_store = ", stored, ")"), "}",
+                 "algorithm chain {", "  move m = metropolis(norm_rw(a, 0.3))", "  termination = iterations(30)", "}"), f)
+    unlink("kf_mcmc", recursive = TRUE)
+    suppressMessages(ilike::MCMC(ilike::compile(f), results_name = "kf_mcmc", initial_values = list(list(a = 0.5)), seed = 1))
+    if (stored == 0)
+    {
+      expect_error(ilike::load_smc_output("kf_mcmc", nesting_level = 1, factor = 2), "No nested output for factor 2", fixed = TRUE)
+      next
+    }
+    o = ilike::load_mcmc_output("kf_mcmc", wide = TRUE)
+    n = ilike::load_smc_output("kf_mcmc", nesting_level = 1, factor = 2, wide = TRUE, as.mcmc = TRUE, ggsmc = FALSE)
+    expect_identical(sort(unique(n$Target)), (5L - stored):4L)
+    for (k in unique(n$Target))
+    {
+      nk = n[n$Target == k, ]
+      values = as.matrix(nk[, c("x_1", "x_2", "Covariance_x_1_x_1", "Covariance_x_1_x_2", "Covariance_x_2_x_1", "Covariance_x_2_x_2")])
+      expect_equal(unname(values), t(sapply(o$a_1, exact, k = k)), tolerance = 1e-10)
+    }
+    l = ilike::load_smc_output("kf_mcmc", nesting_level = 1, factor = 2, as.mcmc = TRUE, ggsmc = FALSE)
+    expect_identical(l$Covariance_x_2[l$Dimension == 1], n$Covariance_x_1_x_2)
+  }
 })
 
 test_that("SMC^2 with an ensemble Kalman filter and anneal = true on whole observations is the run without it", {
@@ -383,6 +626,29 @@ smc2_halves = function(d, m, inner_file = "inner.ilike")
   list(first = file.path(d, "first.ilike"), y = y)
 }
 
+test_that("continue_SMC on SMC^2 with an ensemble Kalman filter and the exchange step starts from its stored number of members", {
+  inner = "inner_kf.ilike"
+  d = smc2_files(6, 30, 10, pf = "enkf(inner, ensemble_members = 10, shifter = \"stochastic\", increase = exchange(below = 0.9, max = 40))", inner_file = inner)
+  on.exit(unlink(c(d, "smc2_enx_a", "smc2_enx_b"), recursive = TRUE), add = TRUE)
+  unlink(c("smc2_enx_a", "smc2_enx_b"), recursive = TRUE)
+  h = smc2_halves(d, 4, inner)
+  r = ilike::compile(h$first)
+  suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_enx_a", seed = 1))
+  expect_true(is.finite(suppressMessages(ilike::continue_SMC("smc2_enx_a", list(y = h$y[5:6]), r, results_name = "smc2_enx_b", seed = 2))))
+  members = function(results, last) {
+    n = ilike::load_smc_output(results, nesting_level = 1, factor = 2, wide = TRUE)
+    max(n$Particle[n$ExternalTarget == (if (last) max(n$ExternalTarget) else min(n$ExternalTarget))])
+  }
+  expect_gt(members("smc2_enx_a", TRUE), 10)
+  expect_equal(members("smc2_enx_b", FALSE), members("smc2_enx_a", TRUE))
+  # without the exchange step a different number of members is refused
+  fixed = readLines(h$first)
+  writeLines(sub(", increase = exchange(below = 0.9, max = 40)", "", fixed, fixed = TRUE), h$first)
+  unlink("smc2_enx_b", recursive = TRUE)
+  expect_error(suppressMessages(ilike::continue_SMC("smc2_enx_a", list(y = h$y[5:6]), ilike::compile(h$first), results_name = "smc2_enx_b", seed = 2)),
+               "members, and the filter now has 10", fixed = TRUE)
+})
+
 test_that("continue_SMC on SMC^2: refusals, and the filters' stored sizes are taken up", {
   d = smc2_files(6, 30, 10, pf = "pf(inner, increase = exchange(below = 0.9, max = 40))")
   on.exit(unlink(c(d, "smc2_cont_a", "smc2_cont_b"), recursive = TRUE), add = TRUE)
@@ -414,7 +680,10 @@ test_that("continue_SMC on SMC^2 with particle, Kalman and ensemble Kalman filte
   skip_on_cran()
   for (case in list(list(pf = "pf(inner)", inner = "inner.ilike", tolerance = 0.2),
                     list(pf = "kf(inner)", inner = "inner_kf.ilike", tolerance = 0.15),
-                    list(pf = "enkf(inner, ensemble_members = 100, shifter = \"stochastic\")", inner = "inner_kf.ilike", tolerance = 0.25)))
+                    list(pf = "enkf(inner, ensemble_members = 100, shifter = \"stochastic\")", inner = "inner_kf.ilike", tolerance = 0.25),
+                    # (C2340) grown from 50 members
+                    list(pf = "enkf(inner, ensemble_members = 50, shifter = \"stochastic\", increase = exchange(below = 0.8, max = 200))", inner = "inner_kf.ilike",
+                         tolerance = 0.25)))
   {
     d = smc2_files(20, 400, 100, pf = case$pf, inner_file = case$inner)
     on.exit(unlink(c(d, "smc2_cont_1", "smc2_cont_2"), recursive = TRUE), add = TRUE)
@@ -440,14 +709,14 @@ test_that("continue_SMC on SMC^2 with a Kalman filter: its stored mean and covar
   h = smc2_halves(d, 4, "inner_kf.ilike")
   r = ilike::compile(h$first)
   suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_kf_a", seed = 1))
-  # a copy of the stored run without the states (as an earlier version wrote it): the filter is run again instead
+  # a copy of the stored run without the states (as an early version wrote it): the filter is run again instead
   dir.create("smc2_kf_b")
   file.copy(file.path("smc2_kf_a", list.files("smc2_kf_a")), "smc2_kf_b", recursive = TRUE)
   iterations = list.files(file.path("smc2_kf_b", "ilike_smc"), "^iteration")
   final = iterations[which.max(as.integer(sub("iteration", "", iterations)))]
   f = hdf5r::H5File$new(file.path("smc2_kf_b", "ilike_smc", final, "factor2_kf", "output.h5"), mode = "r+")
-  expect_true("posterior" %in% names(f))
-  f$link_delete("posterior")
+  expect_true(all(c("committed_steps", "iteration") %in% names(f)))
+  f$link_delete("committed_steps"); f$link_delete("iteration")
   f$close_all()
   z1 = suppressMessages(ilike::continue_SMC("smc2_kf_a", list(y = h$y[5:6]), r, results_name = "smc2_kf_c", seed = 2))
   z2 = suppressMessages(ilike::continue_SMC("smc2_kf_b", list(y = h$y[5:6]), r, results_name = "smc2_kf_d", seed = 2))
@@ -501,6 +770,28 @@ smc2_mixed = function(m, second, particles = 400, order = TRUE)
                paste0("  particles = ", particles), "}"), file.path(d, "mixed.ilike"))
   list(file = file.path(d, "mixed.ilike"), y = y, z = z, d = d)
 }
+
+# (C2340) with the exchange step a chain is recorded with its filters' size and may be written after they have grown:
+# the values of the factors after the filter are then found by the record's own length
+test_that("SMC^2's exchange step leaves the values written for the other factors right", {
+  d = smc2_mixed(6, "statements", particles = 40)
+  on.exit(unlink(c(d$d, "smc2_exchange_mixed"), recursive = TRUE), add = TRUE)
+  unlink("smc2_exchange_mixed", recursive = TRUE)
+  writeLines(sub("kf(iy)", "enkf(iy, ensemble_members = 10, shifter = \"stochastic\", increase = exchange(below = 1, max = 80))", readLines(d$file), fixed = TRUE), d$file)
+  r = suppressMessages(ilike::compile(d$file))
+  suppressMessages(ilike::SMC_with_MCMC(r, results_name = "smc2_exchange_mixed", seed = 1))
+  sizes = ilike::load_smc_inner_particles("smc2_exchange_mixed")
+  expect_equal(max(sizes$particles_after), 80)
+  o = ilike::load_smc_output("smc2_exchange_mixed", wide = TRUE)
+  # at target k: the density of the k - 1 statements that the chain's target had
+  for (k in 2:6)
+  {
+    h = hdf5r::H5File$new(file.path("smc2_exchange_mixed", "ilike_smc", paste0("iteration", k), "factor3_exact.h5"), mode = "r")
+    value = h[["log_likelihood"]]$read()
+    h$close_all()
+    expect_equal(value, sapply(o$a_1[o$Target == k], function(a) sum(dnorm(d$z[seq_len(k - 1)], a, 1, log = TRUE))), tolerance = 1e-10)
+  }
+})
 
 test_that("continue_SMC on SMC^2 over a filter and a likelihood written as statements needs order = given, then continues", {
   for (order in c(FALSE, TRUE))

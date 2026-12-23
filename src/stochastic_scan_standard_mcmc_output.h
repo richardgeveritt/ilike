@@ -37,6 +37,7 @@ public:
 
   MCMC* get_mcmc();
   const MCMC* get_mcmc() const;
+  bool point_to_mcmc(const MCMC* mcmc_in);
   
 protected:
 
