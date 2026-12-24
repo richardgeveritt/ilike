@@ -1711,6 +1711,14 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // (FS2) path = x: the variable sample_path(x) draws
               if (llhd_details["parameters"].contains("path") && !llhd_details["parameters"]["path"].is_null())
                 forward_factor->set_path_variable(llhd_details["parameters"]["path"].as_string());
+              // (C3060) integrate z with enumeration: its sum as one function
+              if (forward_parameters.contains("sum"))
+              {
+                forward_factor->set_data(data_in);
+                forward_factor->set_sum(forward_parameters["sum"].function_pointer<EvaluateLogLikelihoodPtr>(),
+                                        forward_parameters.contains("sum_gradients") ? forward_parameters["sum_gradients"].function_pointer<PlateGradientsPtr>() : NULL,
+                                        forward_parameters.contains("sum_value_gradients") ? forward_parameters["sum_value_gradients"].function_pointer<PlateValueGradientsPtr>() : NULL);
+              }
               // (FS10) SMC^2: the caller's data tempering takes in its observations one at a time
               if (factor_plan.data_tempered)
               {

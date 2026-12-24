@@ -46,6 +46,13 @@ public:
                                        const Parameters &x);
   arma::mat get_gradient_of_log(const std::string &variable,
                                 const Parameters &x);
+  // (C3060) in one pass, where the factor gives them so
+  std::vector<arma::mat> get_gradients_of_log(const std::vector<std::string> &variables,
+                                              const Parameters &x);
+  bool evaluate_with_gradients(const Parameters &parameters,
+                               const std::vector<std::string> &variables,
+                               double &value,
+                               std::vector<arma::mat> &gradients);
   arma::mat subsample_get_gradient_of_log(const std::string &variable,
                                           const Parameters &x);
   

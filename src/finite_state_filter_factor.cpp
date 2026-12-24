@@ -57,6 +57,9 @@ void FiniteStateFilterFactor::make_copy(const FiniteStateFilterFactor &another)
   this->path_variable = another.path_variable;
   this->followed_variable = another.followed_variable;
   this->followed_anneal = another.followed_anneal;
+  this->sum = another.sum;
+  this->sum_gradients = another.sum_gradients;
+  this->sum_value_gradients = another.sum_value_gradients;
 }
 
 size_t FiniteStateFilterFactor::observations() const
@@ -97,6 +100,8 @@ double FiniteStateFilterFactor::likelihood_evaluate(const Parameters &input) con
     caller_tempering_point(input[this->followed_variable][0], this->filter->number_of_times(), this->followed_anneal, k, r);
     return this->filter->finite_state_log_likelihood(this->conditioned_on(input), this->states, NULL, NULL, "forward(inner)", NULL, k, r);
   }
+  if (this->sum != NULL) // (C3060)
+    return this->sum(input, *this->data);
   if (this->path_variable.empty())
     return this->filter->finite_state_log_likelihood(input, this->states);
   return this->filter->finite_state_log_likelihood(this->conditioned_on(input), this->states);
@@ -155,7 +160,24 @@ arma::mat FiniteStateFilterFactor::likelihood_evaluate_gradient(const std::strin
     const arma::mat x = input[variable];
     return arma::mat(x.n_rows, x.n_cols, arma::fill::zeros);
   }
+  std::vector<arma::mat> gradients;
+  if (this->evaluate_with_gradients(std::vector<std::string>(1, variable), input, NULL, gradients)) // (C3060)
+    return gradients[0];
   return this->filter->finite_state_gradient(variable, this->conditioned_on(input), this->states, "forward(inner)");
+}
+
+bool FiniteStateFilterFactor::evaluate_with_gradients(const std::vector<std::string> &variables, const Parameters &input,
+                                                      double* value, std::vector<arma::mat> &gradients) const
+{
+  if ((this->sum_gradients == NULL) || (this->sum_value_gradients == NULL) || !this->followed_variable.empty())
+    return false;
+  // (zeros in the path, which it does not read)
+  gradients.clear();
+  if (value != NULL)
+    *value = this->sum_value_gradients(variables, gradients, input, *this->data);
+  else
+    this->sum_gradients(variables, gradients, input, *this->data);
+  return true;
 }
 
 void FiniteStateFilterFactor::specific_set_data()

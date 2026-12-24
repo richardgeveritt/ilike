@@ -278,6 +278,15 @@ def mixtures():
         pm.Mixture("k", w=[0.1, 0.2, 0.7], observed=counts,      # (at 3 the first two have probability 0)
                    comp_dists=[pm.DiracDelta.dist(0), pm.DiracDelta.dist(1), pm.Poisson.dist(s[1])])
         pm.Mixture("yes", w=[0.5, 0.5], observed=np.array([1, 0]), comp_dists=pm.Bernoulli.dist(pt.stack([p, p**2]), shape=(2, 2)))
+        pm.NormalMixture("pair", w=pt.stack([p, 1 - p]), mu=pt.stack([m[0], m[1]]), sigma=pt.stack([s[0], s[1]]), observed=real)
+        pm.Mixture("waits", w=[0.3, 0.7], comp_dists=pm.Gamma.dist(2, s, shape=(3, 2)), observed=positive)
+        # vectors: a row of the data has one component
+        rows = np.array([[0.2, 1.1], [1.9, -0.4], [0.7, 0.3]])
+        centre = pm.Normal("centre", 0, 1, shape=(2, 2))
+        pm.Mixture("points", w=pt.stack([p, 1 - p]), observed=rows,
+                   comp_dists=pm.MvNormal.dist(mu=centre, cov=pt.stack([pt.stack([s[0], 0.1]), pt.stack([0.1, s[1]])])))
+        shares = np.array([[0.2, 0.3, 0.5], [0.6, 0.3, 0.1]])
+        pm.Mixture("shares", w=[0.4, 0.6], comp_dists=pm.Dirichlet.dist(a=np.array([[1.0, 2, 3], [4, 2, 1]]) * s[0]), observed=shares)
         # weights and components of their own for each observation, and a matrix
         weights = pt.stack([pt.ones(3) * p, 1 - np.array([0.1, 0.5, 0.9]) * p - pt.ones(3) * p * np.array([0.9, 0.5, 0.1])], axis=-1)
         pm.Mixture("each", w=weights, comp_dists=pm.Normal.dist(m[:, None] * np.array([1.0, 2.0]), 1, shape=(3, 2)), observed=real)

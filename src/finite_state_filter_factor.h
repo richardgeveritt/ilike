@@ -10,6 +10,7 @@ using namespace Rcpp;
 #include <vector>
 
 #include "likelihood_factor.h"
+#include "plate_likelihood_estimator.h"
 #include "finite_state_recursions.h"
 
 namespace ilike
@@ -48,6 +49,18 @@ public:
 
   // (evaluating sets the filter's data and time variables)
   bool thread_safe() const { return false; }
+
+  // (C3060) integrate z with enumeration: the sum over z's values, generated as
+  // one function, and its gradients (see enumerated_functions in
+  // ilike_language_lowering.cpp). The filter still draws and smooths z
+  void set_sum(EvaluateLogLikelihoodPtr sum_in, PlateGradientsPtr gradients_in, PlateValueGradientsPtr value_gradients_in)
+  {
+    this->sum = sum_in;
+    this->sum_gradients = gradients_in;
+    this->sum_value_gradients = value_gradients_in;
+  }
+  bool evaluate_with_gradients(const std::vector<std::string> &variables, const Parameters &input,
+                               double* value, std::vector<arma::mat> &gradients) const;
 
   const ParticleFilter* get_filter() const { return this->filter.get(); }
 
@@ -88,6 +101,9 @@ protected:
   std::string path_variable; // (FS2: empty when no path is kept)
   std::string followed_variable; // (FS10: empty unless SMC^2 follows)
   bool followed_anneal = false;
+  EvaluateLogLikelihoodPtr sum = NULL; // (C3060)
+  PlateGradientsPtr sum_gradients = NULL;
+  PlateValueGradientsPtr sum_value_gradients = NULL;
 
 };
 

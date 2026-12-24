@@ -275,6 +275,36 @@ rj_estimate_model = function(move, iterations)
   model
 }
 
+# (C3040) a kernel that also moves a shared parameter m: its value at the end
+# of the path is part of the new state (it was lost, with the right model
+# probabilities but the wrong joint distribution of m and mu)
+test_that("annealed reversible jump: a kernel that also moves a parameter outside the jump", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)
+  Y = rbind(c(2.5, 3.2, 1.9), c(3.3, 2.4, 3.1))
+  prior = c(0.0031, 0.0532, 0.9437)
+  # exact: m, mu[1], ..., mu[K] and y are jointly normal
+  exact = sapply(1:3, function(K) {
+    g = rep(1:K, each = 2); v = as.vector(Y[, 1:K])
+    V = diag(2*K) + outer(g, g, "==") + 9
+    A = rbind(rep(9, 2*K), 9 + (g == 1))
+    P = matrix(c(9, 9, 9, 10), 2) - A %*% solve(V, t(A)); mean = A %*% solve(V, v)
+    c(prior[K]*exp(-0.5*sum(v*solve(V, v)) - 0.5*as.numeric(determinant(V)$modulus) - K*log(2*pi)), mean, P[1, 1], P[2, 2], P[1, 2]) })
+  p = exact[1, ]/sum(exact[1, ])
+  covariance = function(a, b, ab) sum(p*(ab + a*b)) - sum(p*a)*sum(p*b)
+  correlation = covariance(exact[2, ], exact[3, ], exact[6, ])/sqrt(covariance(exact[2, ], exact[2, ], exact[4, ])*covariance(exact[3, ], exact[3, ], exact[5, ]))
+  writeLines(c("data { y = [[2.5, 3.2, 1.9], [3.3, 2.4, 3.1]] }", "model {", "  k ~ categorical([0.0031, 0.0532, 0.9437])", "  m ~ norm(0, 3)",
+               "  for (j in 1:k) mu[j] ~ norm(m, 1)", "  for (j in 1:k) for (i in 1:2) y[i, j] ~ norm(mu[j], 1)", "}", "algorithm mcmc {",
+               "  for (j in 1:3) move w = metropolis(norm_rw(mu[j], 1))", "  move h = metropolis(norm_rw(m, 1.5))",
+               "  move b = birth_death(k, [mu], bridges = 4, kernel = [w, h])", "  termination = iterations(40000)", "}"), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 1, initial_values = list(list(k = 1, m = 1, mu = c(1, 1, 1))))
+  o = ilike::load_mcmc_output("rj_output"); o = o[o$Iteration > 2000, ]
+  k = o$Value[o$ParameterName == "k"]
+  expect_lt(max(abs(tabulate(k, 3)/length(k) - p)), 0.03)
+  expect_lt(abs(cor(o$Value[o$ParameterName == "m"], o$Value[(o$ParameterName == "mu") & (o$Dimension == 1)]) - correlation), 0.05)
+})
+
 test_that("annealed reversible jump with an estimated factor: no bridges is the plain move, and bridges run", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)

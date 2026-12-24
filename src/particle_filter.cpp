@@ -154,7 +154,6 @@ void ParticleFilter::operator=(const ParticleFilter &another)
   
   this->index.reset();
   this->free_points.clear(); // (made with the old factors; the copy starts with none)
-  this->dropped_points.clear(); // (C2840: likewise)
   
   SMC::operator=(another);
   this->make_copy(another);
@@ -354,27 +353,6 @@ void ParticleFilter::evaluate_smcfixed_part_smc(SMCOutput* current_state)
 bool ParticleFilter::reuses_particle_objects() const
 {
   return this->predictions_per_update == 1;
-}
-
-// (C2840, AL-1) Most runs of a filter inside an MCMC move (PMMH, SMC^2) are
-// dropped whole: a rejected proposal's, or an accepted one's predecessor. A
-// new run then made its first generation from nothing, about a dozen small
-// objects per particle. The dropped run's latest generation is kept here
-// instead (dropped_points: one generation for this estimator, not one per
-// output), and a new run's first generation is made in it. A run whose
-// output keeps its record compactly (PMMH's) gives its latest generation when
-// it is compacted, at its end, since it needs its objects no longer. Only the thread running this estimator calls these: a copy of the
-// filter for each group of chains in parallel.
-void ParticleFilter::keep_dropped_generation(std::vector<std::unique_ptr<MoveOutput>> &objects)
-{
-  if (this->dropped_points.empty())
-    this->dropped_points.swap(objects);
-}
-
-void ParticleFilter::offer_first_generation_spares(Particles &generation)
-{
-  if (!this->dropped_points.empty() && generation.spare.empty())
-    generation.spare.swap(this->dropped_points);
 }
 
 MoveOutput* ParticleFilter::move_reusing(RandomNumberGenerator &rng,

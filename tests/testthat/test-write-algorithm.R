@@ -47,15 +47,15 @@ test_that("nothing is run: the random numbers are as they were, and the call's o
 
 test_that("what is not described is listed, and strict = TRUE refuses it", {
   skip_on_cran()
-  file = algorithm_file(c("move m1 = metropolis_hastings(hug([a, b], step = 0.3, steps = 3))", "move m2 = metropolis(norm_rw(a, 0.5))",
+  file = algorithm_file(c("move m1 = metropolis_hastings(hug([a, b], step = 0.3, steps = 3, chances = 2))", "move m2 = metropolis(norm_rw(a, 0.5))",
                           "termination = iterations(100)"))
   on.exit(unlink(file))
   text = ilike::write_algorithm(MCMC(file), format = "latex")
   expect_equal(attr(text, "not_described"), "move 1, hug(a, b)")
   expect_match(text, "\\subsection*{Not described}", fixed = TRUE)
-  expect_match(text, "it is the move or proposal hug", fixed = TRUE)
+  expect_match(text, "hug has extra chances", fixed = TRUE)
   expect_match(text, "a' &\\sim", fixed = TRUE)
-  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "the move or proposal hug")
+  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "hug has extra chances")
 })
 
 test_that("only calls that can be described are taken", {

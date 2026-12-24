@@ -67,9 +67,11 @@ void SequentialSMCWorker::set_unnormalised_log_incremental_weights(const arma::c
   this->log_unnormalised_incremental_weights = weights;
 }
 
-// (C2840, AL-1) a spare object of a first generation (the SMC offers the
-// objects a dropped run left: ParticleFilter), ready to be filled as a new
-// particle; NULL if there is none. An object of another kind is freed.
+// (C2840, C3190; AL-1) a spare object of a first generation (the SMC offers
+// the objects a dropped run left: SMC::keep_dropped_generations), ready to be
+// filled as a new particle; NULL if there is none. A chain's object (an SMC
+// with MCMC moves keeps its generations as chains) gives up its last state, a
+// particle with its factor variables, to a new plain output, and is freed.
 static SinglePointMoveOutput* take_first_generation_spare(Particles* generation)
 {
   while (!generation->spare.empty())
@@ -78,8 +80,8 @@ static SinglePointMoveOutput* take_first_generation_spare(Particles* generation)
     SinglePointMoveOutput* output = dynamic_cast<SinglePointMoveOutput*>(object);
     if (output == NULL)
     {
+      output = new SinglePointMoveOutput(std::move(object->back()));
       delete object;
-      continue;
     }
     // what refill does not set, as a new particle has them
     Particle &particle = output->back();

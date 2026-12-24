@@ -2289,6 +2289,37 @@ test_that("split_merge alone and with gibbs, annealed and with three anchors, ha
         "three anchors, anneal, with gibbs")
 })
 
+# (the sampler resamples below half its particles: it had never resampled, the
+# threshold being half a particle, so that the scheme made no difference) eight
+# points and two labels, where most moves resample, against enumeration
+test_that("split_merge resamples its particles, and has the exact posterior when it does", {
+  skip_on_cran()
+  on.exit(unlink("conjugate_output", recursive = TRUE), add = TRUE)
+  y = c(-1.4, -0.9, 0.3, 1.1, 1.6, -0.2, 0.7, -1.9)
+  run = function(settings, iterations) {
+    unlink("conjugate_output", recursive = TRUE)
+    f = tempfile(fileext = ".ilike")
+    writeLines(c(paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  p ~ dirichlet([1, 1])", "  for (i in 1:8) z[i] ~ categorical(p)", "  for (k in 1:2) mu[k] ~ norm(0, 2)",
+                 "  for (i in 1:8) y[i] ~ norm(mu[z[i]], 0.5)", "  integrate p with conjugate", "  integrate mu with conjugate", "}", "algorithm mcmc {",
+                 paste0("  move s = conditional_smc(z, particles = 8, sequence = split_merge()", settings, ")"), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+    suppressMessages(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "conjugate_output", seed = 1, initial_values = list(list(z = matrix(1, 8, 1)))))
+    o = ilike::load_mcmc_output("conjugate_output")
+    matrix(o$Value[o$ParameterName == "z"], ncol = 8, byrow = TRUE)
+  }
+  expect_false(identical(run("", 200), run(", resampling_scheme = multinomial", 200)))
+  all = as.matrix(expand.grid(rep(list(1:2), 8)))
+  h = apply(all, 1, function(z) {
+    counts = tabulate(z, 2); l = sum(lgamma(1 + counts))
+    for (k in which(counts > 0)) { v = y[z == k]; S = 0.25*diag(length(v)) + 4; l = l - 0.5*(length(v)*log(2*pi) + determinant(S)$modulus[1] + sum(v*solve(S, v))) }
+    l })
+  w = exp(h - max(h)); w = w/sum(w)
+  for (settings in c("", ", resampling_scheme = multinomial", ", resampling_scheme = systematic", ", resampling_scheme = residual")) {
+    Z = run(settings, 20000)
+    for (pair in list(c(1, 3), c(2, 6), c(3, 7), c(4, 7), c(3, 6)))
+      expect_lt(abs(mean(Z[, pair[1]] == Z[, pair[2]]) - sum(w*(all[, pair[1]] == all[, pair[2]]))), 0.02, label = paste(settings, paste(pair, collapse = ",")))
+  }
+})
+
 # (T1 stage d) partition priors on the labels 1..n: z ~ dirichlet_process(alpha,
 # n), z ~ pitman_yor(alpha, discount, n); density the EPPF times a uniform
 # choice of the blocks' labels, (n - J)!/n!
@@ -2642,7 +2673,6 @@ test_that("rows x[e, ] in model statements: densities, a chain, and the refusals
   refused = function(lines, moves, pattern, prior = character(0))
     expect_error(suppressMessages(ilike::compile(rows_file(lines, moves, 2, prior = prior, data = data))), pattern)
   refused(lines[1:2], "move m = gibbs(q)", "written by rows")
-  refused(lines[1:2], "move m = nuts(q)", "a simplex per row")
   refused("  for (k in 1:2) w[k, ] ~ norm(0, 1)", "move m = metropolis(norm_rw(w, 0.1))", "an empty index")
   refused(c("  for (k in 1:2) for (d in 1:2) w[k, d] ~ norm(0, 1)", "  for (i in 1:5) Y[i, 1] ~ norm(w[g[i], ], 1)"), "move m = metropolis(norm_rw(w, 0.1))", "an empty index")
   # closed forms: one covariance for the data; terms of the family; the same range for the second index

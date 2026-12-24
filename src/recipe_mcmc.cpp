@@ -1160,6 +1160,7 @@ Transform *transform_from_recipe(const RecipeValue &list) {
               : (kind == "simplex") ? ElementwiseTransformComponent::Kind::simplex
               : (kind == "cov") ? ElementwiseTransformComponent::Kind::cov
               : (kind == "corr") ? ElementwiseTransformComponent::Kind::corr
+              : (kind == "simplex_rows") ? ElementwiseTransformComponent::Kind::simplex_rows
               : (kind == "ordered") ? ElementwiseTransformComponent::Kind::ordered
               : ElementwiseTransformComponent::Kind::logit;
     spec.lower = item["lower"].as_double();
@@ -1809,7 +1810,8 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
         RestrictedGibbsProposalKernel* proposal = new RestrictedGibbsProposalKernel(
             variable, SplitMergeMCMC::order_variable(variable), SplitMergeMCMC::count_variable(variable),
             SplitMergeMCMC::labels_variable(variable), anchors, new VectorIndex(positions));
-        SMCGeneric* sampler = new SMCGeneric(&placeholder_rng, &placeholder_seed, data, particles, 0.5, factors,
+        // (the threshold is an effective sample size in particles: half of them)
+        SMCGeneric* sampler = new SMCGeneric(&placeholder_rng, &placeholder_seed, data, particles, 0.5*double(particles), factors,
                                              new VectorIndex(positions), SplitMergeMCMC::count_variable(variable),
                                              proposal, new InvolutionProposalKernel());
         InvolutionProposalKernel *kernel = new InvolutionProposalKernel();

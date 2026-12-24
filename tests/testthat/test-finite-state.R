@@ -418,6 +418,119 @@ test_that("integrate z with enumeration: a mixture's likelihood, gradients, allo
           "integrate z with enumeration: z has one statement, for (i in 1:n) z[i] ~ categorical(q) with n ≥ 2")
 })
 
+# (C3030) the number of values from weights written as expressions
+test_that("integrate z with enumeration: weights written with their elements, as a node, and as rows", {
+  W = rbind(c(0.2, 0.5, 0.3), c(0.1, 0.1, 0.8), c(0.3, 0.3, 0.4), c(0.6, 0.2, 0.2), c(0.25, 0.25, 0.5), c(0.4, 0.5, 0.1))
+  x = c(0.1, 0.9, 0.3, 0.6, 0.2, 0.8); g = c(1, 2, 1, 2, 2, 1)
+  data = paste0("y = [", paste(mx_y, collapse = ", "), "]; x = [", paste(x, collapse = ", "), "]; g = [", paste(g, collapse = ", "), "]; W = [",
+                paste(apply(W, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+  check = function(K, weights, prior, parameters, w, log_prior)
+  {
+    r = suppressMessages(ilike::compile(mx_files(lines = c(prior, paste0("  for (k in 1:", K, ") mu[k] ~ norm(0, 3)"), paste0("  for (i in 1:6) z[i] ~ categorical(", weights, ")"),
+                                                           "  for (i in 1:6) y[i] ~ norm(mu[z[i]], 1)"), data = data)))
+    mu = c(-1, 2, 0.5)[1:K]
+    p = c(parameters, list(mu = mu))
+    terms = mx_phi(mu)*w
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = p)), sum(log(rowSums(terms))) + sum(dnorm(mu, 0, 3, log = TRUE)) + log_prior, tolerance = 1e-10)
+    # (no numerical derivative on rows that sum to 1)
+    error = ilike::check_gradient(r, p)$error
+    expect_lt(max(abs(error), na.rm = TRUE), 1e-6)
+    expect_equal(ilike::forward_backward(r, parameters = p)$smoothing, terms/rowSums(terms), tolerance = 1e-10)
+  }
+  beta = "  theta ~ beta(2, 2)"
+  prior = dbeta(0.3, 2, 2, log = TRUE)
+  check(2, "[theta, 1 - theta]", beta, list(theta = 0.3), matrix(c(0.3, 0.7), 6, 2, byrow = TRUE), prior)
+  check(2, "[theta * x[i], 1 - theta * x[i]]", beta, list(theta = 0.3), cbind(0.3*x, 1 - 0.3*x), prior)
+  e = c(0.1, -0.4, 0.6)
+  check(3, "q", c("  for (k in 1:3) e[k] ~ norm(0, 1)", "  for (k in 1:3) q[k] <- exp(e[k]) / (exp(e[1]) + exp(e[2]) + exp(e[3]))"), list(e = e),
+        matrix(exp(e)/sum(exp(e)), 6, 3, byrow = TRUE), sum(dnorm(e, log = TRUE)))
+  check(3, "W[i, ]", character(0), list(), W, 0)
+  rows = rbind(c(0.2, 0.3, 0.5), c(0.6, 0.1, 0.3))
+  check(3, "p[g[i], ]", "  for (h in 1:2) p[h, ] ~ dirichlet([1, 1, 1])", list(p = rows), rows[g, ], 2*log(2))
+  expect_error(suppressMessages(ilike::compile(mx_files(lines = c("  for (k in 1:2) e[k] ~ unif(0, 1)", "  for (i in 1:6) z[i] ~ categorical(e)", "  for (i in 1:6) y[i] ~ norm(z[i], 1)")))),
+               "the number of values K must be known when compiling", fixed = TRUE)
+})
+
+# (C3060) the sum is one generated function when every statement reading z reads
+# it directly (several, with loops of their own and other names for the index),
+# in a loop over z's values when there are many; otherwise the filter does it
+test_that("integrate z with enumeration: several statements reading z, many values, and what the filter still does", {
+  set.seed(1)
+  n = 8
+  y = round(rnorm(n), 2); k = rpois(n, 2); u = round(runif(n, 0.1, 0.9), 2); X = matrix(round(rnorm(2*n), 2), n)
+  vector = function(v) paste0("[", paste(v, collapse = ", "), "]")
+  data = paste0("y = ", vector(y), "; k = ", vector(k), "; u = ", vector(u), "; X = ", vector(apply(X, 1, vector)))
+  check = function(lines, p, terms, prior)
+  {
+    r = suppressMessages(ilike::compile(mx_files(lines = lines, moves = "  move s = sample_path(z)", data = data)))
+    expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = p)), sum(log(rowSums(exp(terms)))) + prior, tolerance = 1e-10)
+    expect_lt(max(abs(ilike::check_gradient(r, p)$error), na.rm = TRUE), 1e-6)
+    expect_equal(ilike::forward_backward(r, parameters = p)$smoothing, exp(terms)/rowSums(exp(terms)), tolerance = 1e-10)
+  }
+  two = c("  theta ~ beta(2, 2)", "  for (h in 1:2) for (d in 1:2) m[h, d] ~ norm(0, 1)", "  for (i in 1:8) z[i] ~ categorical([theta * u[i], 1 - theta * u[i]])")
+  p = list(theta = 0.3, m = rbind(c(-0.5, 0.8), c(0.4, 1.1)))
+  prior = dbeta(0.3, 2, 2, log = TRUE) + sum(dnorm(p$m, log = TRUE))
+  w = log(cbind(0.3*u, 1 - 0.3*u))
+  counts = sapply(1:2, function(h) dpois(k, exp(p$m[h, 1])*u, log = TRUE))
+  rows = sapply(1:2, function(h) dnorm(X[, 1], p$m[h, 1], h, log = TRUE) + dnorm(X[, 2], p$m[h, 2], h, log = TRUE))
+  check(c(two, "  for (j in 1:8) k[j] ~ pois(exp(m[z[j], 1]) * u[j])", "  for (i in 1:8) for (d in 1:2) X[i, d] ~ norm(m[z[i], d], ifelse(z[i] == 1, 1, 2))"), p, w + counts + rows, prior)
+  # 8 values, with Dirichlet weights
+  q = list(w = (1:8)/36, m = seq(-2, 2, length.out = 8))
+  check(c("  w ~ dirichlet([1, 1, 1, 1, 1, 1, 1, 1])", "  for (h in 1:8) m[h] ~ norm(0, 1)", "  for (i in 1:8) z[i] ~ categorical(w)", "  for (i in 1:8) y[i] ~ t(4, m[z[i]], 1)"), q,
+        outer(y, q$m, function(a, b) dt(a - b, 4, log = TRUE)) + rep(log(q$w), each = n), lgamma(8) + sum(dnorm(q$m, log = TRUE)))
+  # a distribution of a vector
+  S = rbind(c(2, 0.5), c(0.5, 1))
+  normal = sapply(1:2, function(h) apply(X, 1, function(x) -log(2*pi) - log(det(S))/2 - sum((x - p$m[h, ])*solve(S, x - p$m[h, ]))/2))
+  check(c(two, "  for (i in 1:8) X[i, ] ~ mvnorm(m[z[i], ], [[2, 0.5], [0.5, 1]])"), p, w + normal, prior)
+  # the filter: z read through a node, a statement on some of the elements
+  through = sapply(1:2, function(h) dnorm(y, 2*p$m[h, 1], 1, log = TRUE))
+  check(c(two, "  for (i in 1:8) c[i] <- 2 * m[z[i], 1]", "  for (i in 1:8) y[i] ~ norm(c[i], 1)"), p, w + through, prior)
+  through[1:2, ] = 0
+  check(c(two, "  for (i in 3:8) y[i] ~ norm(2 * m[z[i], 1], 1)"), p, w + through, prior)
+})
+
+# (C3070) against the filter, which evaluates it when the generated functions are taken out of the recipe
+test_that("integrate z with enumeration: mixtures of every distribution of a vector", {
+  set.seed(1)
+  n = 8
+  matrix_text = function(M) paste0("[", paste(apply(M, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+  U = matrix(rgamma(3*n, 2), n); U = round(U/rowSums(U), 3); U[, 3] = 1 - U[, 1] - U[, 2]
+  data = paste0("X = ", matrix_text(matrix(round(rnorm(2*n), 2), n)), "; U = ", matrix_text(U), "; N = ", matrix_text(t(rmultinom(n, 5, c(0.2, 0.3, 0.5)))),
+                "; y = [", paste(sample(3, n, TRUE), collapse = ", "), "]")
+  check = function(lines, p, weights = "[theta, 1 - theta]", prior = "  theta ~ beta(2, 2)")
+  {
+    r = suppressMessages(ilike::compile(mx_files(lines = c(prior, lines[-length(lines)], paste0("  for (i in 1:8) z[i] ~ categorical(", weights, ")"), lines[length(lines)]),
+                                                 moves = "  move s = sample_path(z)", data = data)))
+    filter = r
+    k = which(vapply(r$factor, function(f) !is.null(f$algorithmic_likelihood), logical(1)))
+    expect_false(is.null(r$factor[[k]]$algorithmic_likelihood$parameters$sum_value_gradients))
+    for (e in c("sum", "sum_gradients", "sum_value_gradients"))
+      filter$factor[[k]]$algorithmic_likelihood$parameters[[e]] = NULL
+    if (is.null(p$w)) p$theta = 0.3
+    expect_equal(ilike::evaluate_log(r, parameters = p), ilike::evaluate_log(filter, parameters = p), tolerance = 1e-12)
+    for (v in names(p))
+      expect_equal(ilike:::evaluate_gradient_log(r, p, v), ilike:::evaluate_gradient_log(filter, p, v), tolerance = 1e-10)
+  }
+  m = rbind(c(1, 2), c(0.5, 1.2)); S = rbind(c(1.5, 0.3), c(0.3, 0.8)); q = rbind(c(0.2, 0.3, 0.5), c(0.6, 0.1, 0.3))
+  means = "  for (h in 1:2) for (d in 1:2) m[h, d] ~ norm(0, 1)"
+  covariance = "  S ~ invwishart(5, [[2, 0.5], [0.5, 1]])"
+  rows = "  for (h in 1:2) q[h, ] ~ dirichlet([1, 1, 1])"
+  check(c(means, covariance, "  for (i in 1:8) X[i, ] ~ mvnorm(m[z[i], ], S)"), list(m = m, S = S))
+  check(c(means, "  for (h in 1:2) s[h] ~ gamma(2, 1)", "  for (i in 1:8) X[i, ] ~ mvnorm(m[z[i], ], [[s[z[i]]^2, 0.3 * s[z[i]]], [0.3 * s[z[i]], 1]])"), list(m = m, s = c(1.2, 0.7)))
+  check(c(means, covariance, "  for (i in 1:8) X[i, ] ~ mvt(4, m[z[i], ], S)"), list(m = m, S = S))
+  # (C3100: the covariance inverted once for each value, unless it changes with i)
+  check(c(means, "  for (h in 1:2) s[h] ~ gamma(2, 1)", "  for (i in 1:8) X[i, ] ~ mvnorm(m[z[i], ], [[s[z[i]] + y[i], 0.2], [0.2, 1]])"), list(m = m, s = c(1.2, 0.7)))
+  check(c(means, "  for (h in 1:2) s[h] ~ gamma(2, 1)", "  for (i in 1:8) X[i, ] ~ mvt(5, m[z[i], ], [[s[z[i]], 0.2], [0.2, 1]])"), list(m = m, s = c(1.2, 0.7)))
+  # (not positive definite for the second value: only the first counts)
+  check(c(means, "  for (h in 1:2) s[h] ~ gamma(2, 1)", "  for (i in 1:8) X[i, ] ~ mvnorm(m[z[i], ], [[s[z[i]], 0.9], [0.9, 1]])"), list(m = m, s = c(1.2, 0.7)))
+  check(c("  for (h in 1:2) for (d in 1:3) a[h, d] ~ gamma(2, 1)", "  for (i in 1:8) U[i, ] ~ dirichlet(a[z[i], ])"), list(a = rbind(c(1, 2, 1.5), c(3, 0.7, 1))))
+  check(c(rows, "  for (i in 1:8) N[i, ] ~ multinom(5, q[z[i], ])"), list(q = q))
+  check(c(rows, "  for (i in 1:8) y[i] ~ categorical(q[z[i], ])"), list(q = q))
+  # many values, in a loop, each with its scale
+  check(c("  for (h in 1:7) for (d in 1:2) m[h, d] ~ norm(0, 1)", "  for (h in 1:7) s[h] ~ gamma(2, 1)", "  for (i in 1:8) X[i, ] ~ mvnorm(m[z[i], ], [[s[z[i]], 0.2], [0.2, 1]])"),
+        list(w = (1:7)/28, m = matrix(seq(-2, 2, length.out = 14), 7), s = (3:9)/5), weights = "w", prior = "  w ~ dirichlet([1, 1, 1, 1, 1, 1, 1])")
+})
+
 test_that("MALA with a mixture's allocations summed out by integrate z with enumeration gives the exact posterior", {
   skip_on_cran()
   on.exit(unlink("finite_state_output", recursive = TRUE), add = TRUE)

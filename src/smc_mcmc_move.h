@@ -248,6 +248,9 @@ public:
   // (dev/plan.md 3.21 (c6), step 2) the chains reuse a dropped generation's
   // outputs (Particles::spare)
   bool reuses_particle_objects() const;
+  // (C3190, AL-1) a dropped run's chain objects, for a new run's second
+  // generation (SMC::keep_dropped_generations): when the chains run in them
+  bool keeps_dropped_chains() const { return this->reuses_particle_objects(); }
   MoveOutput* move_reusing(RandomNumberGenerator &rng,
                            const Particle &particle,
                            MoveOutput* spare) const;

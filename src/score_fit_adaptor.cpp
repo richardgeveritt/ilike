@@ -259,6 +259,14 @@ void ScoreFitAdaptor::append_state(std::vector<std::string> *names,
   HierarchicalMetricKernel* kernel = dynamic_cast<HierarchicalMetricKernel*>(this->proposal);
   if ((kernel == NULL) || !kernel->get_hierarchical())
     return;
+  // (step_rule = kesten: the step, under the name and on the scale of the scale recursion's, eps^2)
+  if (this->kesten && (this->first_scale >= 0.0))
+  {
+    if (names != NULL)
+      names->push_back(prefix + kernel->metric_block() + ".scale");
+    if (values != NULL)
+      values->push_back(std::exp(2.0*this->log_step));
+  }
   HierarchicalMetric &metric = kernel->adapted_hierarchical_metric();
   // block b's phi (blocks numbered as written; upper/lower are blocks 1 and 2):
   // the trace, phi[b,t,f] averaged over the block's elements; at the end,

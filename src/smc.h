@@ -452,6 +452,22 @@ public:
                                    const Particle &particle,
                                    MoveOutput* spare) const;
 
+  // (C2840, C3190; AL-1) the objects of a dropped run (inside an MCMC move: a
+  // rejected proposal's, or an accepted one's predecessor), kept by its
+  // sampler for its next runs instead of being freed: given by the run's
+  // output (SMCOutput::give_objects_for_reuse, compact) with its latest
+  // generation and, if it still holds its objects, the one before; taken by a
+  // new run's first generation (dropped_points) and, for a sampler that keeps
+  // dropped chains, by its second generation's moves (dropped_chains)
+  void keep_dropped_generations(std::vector<std::unique_ptr<MoveOutput>> &latest,
+                                std::vector<std::unique_ptr<MoveOutput>> *previous);
+  void offer_first_generation_spares(Particles &generation);
+  void offer_second_generation_spares(Particles &generation);
+  // whether a dropped run's chain objects are kept for a new run's second
+  // generation: a sampler whose moves run in them (SMC with MCMC moves); a
+  // particle filter's later steps are made in its own circulating store
+  virtual bool keeps_dropped_chains() const { return false; }
+
   virtual void weight_for_adapting_sequence(const Index* index,
                                             Particles &current_particles)=0;
 
@@ -595,6 +611,11 @@ protected:
   ResamplingScheme conditional_scheme() const;
 
   void make_copy(const SMC &another);
+
+  // (C2840, C3190) at most one generation each, for this sampler object (each
+  // thread's copy has its own); never copied (made with this object's factors)
+  std::vector<std::unique_ptr<MoveOutput>> dropped_points;
+  std::vector<std::unique_ptr<MoveOutput>> dropped_chains;
 
   friend SMCWorker;
   friend SMCOutput;

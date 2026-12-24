@@ -70,9 +70,11 @@ that no distribution reads is left out, with a warning.
 
 Anything else stops with a message naming the variable: among others,
 variables with more than two dimensions, Wishart, LKJCorr,
-mixtures, Censored, time series distributions, Gaussian
+Censored, time series distributions, Gaussian
 processes, CustomDist, pm.logp of a distribution with random parameters,
-minibatches, and transforms other than PyMC's own.
+minibatches, mixtures of different distributions of vectors or with a
+covariance matrix for each component, and transforms other than PyMC's own and
+ordered (increasing).
 
 An algorithm section is added with a NUTS move on all the parameters (with
 dual averaging of the step and a diagonal mass matrix learnt over the first 1000 iterations), unless nuts

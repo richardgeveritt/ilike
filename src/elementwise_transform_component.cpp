@@ -16,6 +16,47 @@ ElementwiseTransformComponent::ElementwiseTransformComponent(const std::vector<S
       Rcpp::stop("logit(" + spec.variable + ", a, b): a must be below b.");
 }
 
+// --- simplex_rows (C3160): the matrices are held by columns, so element k of row r
+// is at r + k*R (z has K - 1 columns, x has K)
+
+static arma::uword simplex_rows_count(double K, arma::uword elements, bool transformed, const std::string &variable)
+{
+  const arma::uword columns = arma::uword(K) - (transformed ? 1 : 0);
+  if ((K < 2.0) || (elements % columns != 0))
+    Rcpp::stop("transform simplex(" + variable + "): the matrix does not have " + std::to_string(int(K)) + " columns.");
+  return elements/columns;
+}
+
+static double logistic(double a) { return 1.0/(1.0 + std::exp(-a)); }
+
+// d/dz of log pi(x(z)) + log |dx/dz|, back along each row: with y_k the share
+// that x_k takes of what is left, left_k, x_k = left_k y_k and
+// log |dx/dz| = sum_k log y_k + log(1 - y_k) + log left_k
+arma::colvec ElementwiseTransformComponent::simplex_rows_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient)
+{
+  const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, z.n_elem, true, spec.variable);
+  arma::colvec output(z.n_elem);
+  std::vector<double> y(K - 1), left(K - 1);
+  for (arma::uword r = 0; r < R; ++r)
+  {
+    double rest = 1.0;
+    for (arma::uword k = 0; k + 1 < K; ++k)
+    {
+      y[k] = logistic(z[r + k*R] - std::log(double(K - 1 - k)));
+      left[k] = rest;
+      rest = rest*(1.0 - y[k]);
+    }
+    double d_left = gradient[r + (K - 1)*R]; // (with respect to what is left after element k)
+    for (arma::uword k = K - 1; k-- > 0;)
+    {
+      const double g = gradient[r + k*R];
+      output[r + k*R] = y[k]*(1.0 - y[k])*left[k]*(g - d_left) + 1.0 - 2.0*y[k];
+      d_left = y[k]*g + (1.0 - y[k])*d_left + 1.0/left[k];
+    }
+  }
+  return output;
+}
+
 // --- ordered (C2790): x increasing, y = g(x) for the limits, z from y's steps -------
 
 // the first value is on the log scale: a lower limit and no upper one
@@ -91,6 +132,8 @@ arma::uword ElementwiseTransformComponent::model_size(const std::string &variabl
     return n + 1;
   if (spec->kind == Kind::ordered)
     return n;
+  if (spec->kind == Kind::simplex_rows)
+    return simplex_rows_count(spec->lower, n, true, variable)*arma::uword(spec->lower);
   arma::uword p = triangle_side(n, spec->kind == Kind::cov);
   return p*p;
 }
@@ -107,6 +150,22 @@ arma::colvec ElementwiseTransformComponent::whole_forward(const Spec &spec, cons
       double y = x[k]/stick;
       z[k] = std::log(y) - std::log1p(-y) + std::log(double(K - 1 - k));
       stick = stick - x[k];
+    }
+    return z;
+  }
+  if (spec.kind == Kind::simplex_rows)
+  {
+    const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, x.n_elem, false, spec.variable);
+    arma::colvec z(R*(K - 1));
+    for (arma::uword r = 0; r < R; ++r)
+    {
+      double left = 1.0;
+      for (arma::uword k = 0; k + 1 < K; ++k)
+      {
+        const double y = x[r + k*R]/left;
+        z[r + k*R] = std::log(y) - std::log1p(-y) + std::log(double(K - 1 - k));
+        left = left - x[r + k*R];
+      }
     }
     return z;
   }
@@ -171,6 +230,23 @@ arma::mat ElementwiseTransformComponent::whole_backward(const Spec &spec, const 
     x[K - 1] = stick;
     return x;
   }
+  if (spec.kind == Kind::simplex_rows)
+  {
+    const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, z.n_elem, true, spec.variable);
+    arma::mat x(R, K);
+    for (arma::uword r = 0; r < R; ++r)
+    {
+      double left = 1.0;
+      for (arma::uword k = 0; k + 1 < K; ++k)
+      {
+        const double y = logistic(z[r + k*R] - std::log(double(K - 1 - k)));
+        x(r, k) = left*y;
+        left = left*(1.0 - y); // (never negative)
+      }
+      x(r, K - 1) = left;
+    }
+    return x;
+  }
   if (spec.kind == Kind::ordered)
   {
     arma::colvec x = ordered_line(spec.lower, spec.upper, z);
@@ -219,6 +295,22 @@ double ElementwiseTransformComponent::whole_log_dx_dz(const Spec &spec, const ar
       // log y + log(1 - y) + log(stick), y = logit^-1(a)
       value = value - std::log1p(std::exp(-a)) - std::log1p(std::exp(a)) + std::log(stick);
       stick = stick*(1.0 - 1.0/(1.0 + std::exp(-a)));
+    }
+    return value;
+  }
+  if (spec.kind == Kind::simplex_rows)
+  {
+    const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, z.n_elem, true, spec.variable);
+    double value = 0.0;
+    for (arma::uword r = 0; r < R; ++r)
+    {
+      double log_left = 0.0;
+      for (arma::uword k = 0; k + 1 < K; ++k)
+      {
+        const double a = z[r + k*R] - std::log(double(K - 1 - k)), log_rest = -std::log1p(std::exp(a)); // log(1 - y)
+        value += -std::log1p(std::exp(-a)) + log_rest + log_left;
+        log_left += log_rest;
+      }
     }
     return value;
   }
@@ -507,6 +599,11 @@ void ElementwiseTransformComponent::gradient_to_transformed(const std::string &v
     arma::colvec g = arma::vectorise(gradient);
     if (g.n_elem != this->model_size(variable, z0.n_elem))
       Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+    if (spec->kind == Kind::simplex_rows)
+    {
+      gradient = simplex_rows_gradient(*spec, z0, g);
+      return;
+    }
     if (spec->kind == Kind::ordered)
     {
       gradient = ordered_gradient(*spec, z0, g);

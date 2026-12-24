@@ -402,6 +402,11 @@ class Translator:
         return self.element(node["input"], self.through_index(node, indices))
 
     def element_stack(self, node, indices):
+        if indices[0].number is None:      # stack([x[0], x[1], ...]) is x
+            parts = [self.nodes[k] for k in node["inputs"]]
+            if all(p["kind"] == "index" and p["input"] == parts[0]["input"] and p["entries"] == [["at", n]]
+                   for n, p in enumerate(parts)):
+                return self.element(parts[0]["input"], indices)
         if indices[0].number is None:
             raise NeedsNumber()
         return self.element(node["inputs"][indices[0].number - 1], [])
@@ -1108,6 +1113,9 @@ class Translator:
         weights, *parameters = variable["parameters"]
         size = self.nodes[weights]["shape"][-1]
         given = variable["components"]
+        lines = self.enumerated_mixture(name, size)
+        if lines:
+            return lines
         for c in given:
             if c["vector"]:
                 raise ConversionError(f"a mixture of distributions of vectors ({c['label']}) cannot be translated.")
@@ -1171,6 +1179,52 @@ class Translator:
         if value is None:
             self.mixed.append(own)
             lines = self.statements(shape, lambda at: f"{self.target(own, at)} ~ flat()", only_loops=True) + lines
+        return lines
+
+    def enumerated_mixture(self, name, size):
+        """A mixture of one distribution for a vector of data (or the rows of a matrix), with an allocation for each value that ilike sums out
+        (integrate z with enumeration); None if it cannot be written so."""
+        variable = self.variables[name]
+        shape, value = variable["shape"], variable["value"]
+        weights, *parameters = variable["parameters"]
+        given = variable["components"]
+        kind = given[0]["distribution"]
+        row = given[0]["vector"]
+        if value is None or len(given) != 1 or len(shape) != (2 if row else 1) or shape[0] < 2 or size < 2:
+            return None
+        if row and kind not in WHOLE_VECTOR:
+            return None
+        if not row and kind not in SAME_PARAMETERS and kind not in SAME_PARAMETERS_DISCRETE and kind not in (
+                "ExponentialRV", "GammaRV", "HalfNormalRV"):
+            return None
+        own = self.names[name]
+        z = f"{own}_component"
+        if z in self.taken:
+            return None
+        component = {"distribution": kind, "label": given[0]["label"], "shape": shape[:1] + [size] + shape[1:],
+                     "parameters": parameters[given[0]["from"]:given[0]["to"]]}
+
+        def write_allocation(indices):
+            at = self.broadcast(weights, indices + [ROW])
+            at[-1] = ROW
+            text = self.whole_or_written(weights, at).text
+            node = self.nodes[weights]
+            known = node["kind"] == "constant" or (node["kind"] == "variable" and node["name"] in self.variables
+                                                   and self.variables[node["name"]]["distribution"] == "DirichletRV")
+            if not known and not re.fullmatch(r"\[[^\[].*\]", text):      # (ilike must know the number of values)
+                raise NeedsNumber()
+            return f"{self.target(z, indices)} ~ categorical({text})"
+
+        def write_value(indices):
+            allocation = Index(base=self.target(z, indices))
+            return f"{self.target(own, indices, row)} ~ {self.distribution(component, indices + [allocation])}"
+
+        try:
+            lines = (self.statements(shape[:1], write_allocation, only_loops=True)
+                     + self.statements(shape[:1], write_value, only_loops=True) + [f"integrate {z} with enumeration"])
+        except (NeedsNumber, NotWhole, ConversionError):
+            return None
+        self.taken.add(z)
         return lines
 
     def mixture_of_matrix(self, shape, size, own, factor, write_term):
@@ -1327,8 +1381,6 @@ class Translator:
         """Why nuts cannot move the parameters, or None."""
         if any(v["distribution"] in DISCRETE for v in parameters):
             return "some parameters are discrete, which nuts cannot move"
-        if any(v["distribution"] == "DirichletRV" and len(v["shape"]) > 1 for v in parameters):
-            return "nuts cannot yet move a matrix whose rows have Dirichlet distributions"
         if any(v["distribution"] == "MvStudentTRV" and self.nodes[v["parameters"][0]]["kind"] != "constant"
                for v in self.variables.values()):
             return "the gradient of mvt in its degrees of freedom, which nuts needs, is not available"

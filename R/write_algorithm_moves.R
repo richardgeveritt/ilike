@@ -1,0 +1,273 @@
+# write_algorithm(): the thermostats (adaptive_langevin, sghmc), hug, hop, pcn_mala,
+# the proposals for discrete variables (gibbs_with_gradients, discrete_langevin,
+# grid, grid_rw), and the moves with an acceptance step of their own: multiple_try,
+# delayed_rejection and delayed acceptance (screen). Written from
+# ThermostatProposalKernel, HMCProposalKernel::bounce_step, HopProposalKernel,
+# PCNLangevinProposalKernel, DiscreteGradientProposalKernel, grid_kernels.cpp,
+# MultipleTryStep, DelayedRejectionMCMC, and decide_by_stages() with
+# set_move_stages() (src/).
+
+thermostats <- c("adaptive_langevin", "sghmc")
+# which adaptations of these moves are written; and those from the particles of SMC,
+# whose c is for a scale that they do not have
+written_adaptors <- list(adaptive_langevin = c("precondition", "control_variate"), sghmc = c("precondition", "control_variate"), hop = "scale", hug = character(0), pcn_mala = character(0),
+                         gibbs_with_gradients = character(0), discrete_langevin = character(0), grid = character(0), grid_rw = character(0))
+check_written_adaptors <- function(type, adaptors, smc_adaptor)
+{
+  if (!(type %in% names(written_adaptors)))
+    return(invisible(NULL))
+  for (item in adaptors)
+    if (!(item$adaptor$type %in% written_adaptors[[type]]))
+      not_described(paste("it is adapted by", item$adaptor$type))
+  for (node in smc_adaptation_nodes(smc_adaptor))
+  {
+    own = smc_adaptation_types(node)
+    if (!((own == "gaussian") && (type %in% c(thermostats, "hug", "hop")) && (length(node$parameters) == 0)) && !((own == "esjd") && (type %in% c("hug", "hop", "pcn_mala"))))
+      not_described("its adaptation to the particles")
+  }
+}
+
+# the gradient that an unadjusted move uses: exact, from minibatches, or from
+# values of the target, as list(symbol, lines, where, text)
+sampler_gradient <- function(a, m, w)
+{
+  argument(a, "zero_variance")
+  batch = argument(a, "subsample")
+  m$batch = batch
+  if (!is.null(batch))
+  {
+    symbol = sub("\\nabla", "\\hat{\\nabla}", grad(m), fixed = TRUE)
+    return(list(symbol = symbol, text = minibatch_text(batch, paste0("$", symbol, "$"), "for each step")))
+  }
+  if (!is_given(a, "spsa_c"))
+    return(list(symbol = grad(m), text = gradient_note(m)))
+  if (!is.null(argument(a, "spsa_decay")))
+    not_described("the perturbation of its zeroth-order gradient has a decay")
+  sampler = list2env(list(x = m$x, target = paste0("\\log ", m$target)))
+  g = optimiser_gradient(a, sampler, w)
+  fixed = function(text) gsub("$\\ell$", paste0("$\\log ", m$target, "$"), gsub("g_{n}", "g", gsub("c_{n}", "c", text, fixed = TRUE), fixed = TRUE), fixed = TRUE)
+  list(symbol = "g", lines = fixed(g$lines[length(g$lines)]), where = g$where[1], text = c(fixed(g$text), "It is made afresh for each step."))
+}
+
+# --- moves with a momentum that is kept, and a friction ----------------------------------------
+
+thermostat_template <- function(a, m, w)
+{
+  x = m$x
+  fixed = a$name == "sghmc"
+  F = sampler_gradient(a, m, w)
+  extra = argument(a, "gradient_noise")
+  estimated = fixed && isTRUE(argument(a, "estimate_noise"))
+  first_order = argument(a, "integrator") %in% c("pad", "euler")
+  mass = argument(a, "mass")
+  if (estimated && (F$symbol == "g"))
+    not_described("the noise of a zeroth-order gradient is estimated")
+  noise = function(symbol) paste0(symbol, " \\sim \\mathcal{N}\\left(0, C^{-1}\\right)")
+  force = if (extra > 0) paste0("F &= ", F$symbol, " + s \\, \\zeta, \\quad ", noise("\\zeta")) else paste0("F &= ", F$symbol)
+  if (estimated)
+    force = c("F &= \\frac{1}{2} \\left(F_{a} + F_{b}\\right)", "b_{n} &= \\frac{h}{8 d} \\sum_{i} C_{ii} \\left(F_{a} - F_{b}\\right)_{i}^{2}, \\quad \\sigma = \\sqrt{2 \\max\\left\\{\\xi - \\frac{1}{n} \\sum_{k = 1}^{n} b_{k}, 0\\right\\}}")
+  heat = function(factor) if (fixed) NULL else paste0("\\xi &\\leftarrow \\xi + \\frac{h}{", factor, "\\mu} \\left(p^{\\top} C \\, p - d\\right)")
+  move = function(size) paste0(x, " &\\leftarrow ", x, " + ", size, " \\, C \\, p")
+  steps = if (first_order) c(paste0("p &\\leftarrow p + h \\, F - h \\, \\xi \\, p + \\sqrt{h} \\, \\sigma \\, \\eta, \\quad ", noise("\\eta")), move("h"), heat(""))
+          else c("p &\\leftarrow p + h \\, F", move("\\frac{h}{2}"), heat("2 "),
+                 paste0("p &\\leftarrow e^{-\\xi h} \\, p + \\sigma \\sqrt{\\frac{1 - e^{-2 \\xi h}}{2 \\xi}} \\, \\eta, \\quad ", noise("\\eta")), heat("2 "), move("\\frac{h}{2}"))
+  B = if (fixed) argument(a, "noise") else NULL
+  if (fixed && !estimated && !(B < argument(a, "friction")))
+    stop("write_algorithm: sghmc needs noise below friction, so the run would stop.", call. = FALSE)
+  list(head = paste0(if (fixed) "Stochastic gradient Hamiltonian Monte Carlo (Chen, Fox and Guestrin, 2014)" else "The adaptive Langevin thermostat (Leimkuhler and Shang, 2016)",
+                     ": $", x, "$ has a momentum $p$, of the same size", if (fixed) "." else ", and a friction $\\xi$, a number.", " One use of the move makes these changes, in this order:"),
+       lines = c(F$lines, force, steps),
+       where = c(where_item("h", argument(a, "step"), w, "the step size"), F$where,
+                 if (fixed) where_item("\\xi", argument(a, "friction"), w, "the friction", !is_given(a, "friction")) else where_item("\\mu", argument(a, "mu"), w, "the mass of the thermostat", !is_given(a, "mu")),
+                 if (fixed) { if (!estimated) c(paste0("$\\sigma = \\sqrt{2 \\left(\\xi - B\\right)}$"), where_item("B", B, w, "the noise of the gradient", !is_given(a, "noise"))) } else where_item("\\sigma", argument(a, "sigma"), w, "the scale of the noise that is added", !is_given(a, "sigma")),
+                 if (identical(m$adapted, "the particles")) "$C$, the inverse mass matrix, set from the particles as described below" else if (is.null(mass)) "$C$, the inverse mass matrix: $\\mathbf{I}$ (default)" else where_item("C", mass, w, "the inverse mass matrix", covariance = TRUE),
+                 if (extra > 0) where_item("s", extra, w, if (estimated) "the scale of the artificial noise" else NULL)),
+       text = c(F$text,
+                if (estimated) paste0("$F_{a}$ and $F_{b}$ are two independent estimates of the gradient, ", if (!is.null(m$batch)) paste0("each from a minibatch of ", max(1, m$batch %/% (if (m$batch >= 2) 2 else 1)), " terms") else paste0("each $", F$symbol, "$"),
+                                      if (extra > 0) paste0(" plus $\\sqrt{2} \\, s \\, \\zeta$ with its own $", noise("\\zeta"), "$") else "", ". $n$ counts the uses of the move", if (w$smc) " by the particle" else "", "."),
+                if (!first_order) paste0("At the first use the first change is $p \\leftarrow p + \\frac{h}{2} F$. If $\\xi h = 0$, the root is $\\sqrt{h}$."),
+                paste0("$d$ is the number of elements of $", x, "$. Before the first use, $p$ is drawn from $\\mathcal{N}\\left(0, C^{-1}\\right)$", if (fixed) "" else " and $\\xi = \\sigma^{2} / 2$", ". After that ", if (fixed) "it is" else "both are", " kept from one use of the move to the next",
+                       if (w$smc) ", and stay with the particle when that is resampled" else "", ", except that $p$ is drawn again (and the next use counts as a first one for it) if $C$ has changed.")),
+       ratio = "dynamics")
+}
+
+# --- proposals along and across the contours of the target ----------------------------------------
+
+hug_template <- function(a, m, w)
+{
+  if (argument(a, "metric") != "global")
+    not_described("hug has the setting metric = hessian")
+  if (argument(a, "chances") > 0)
+    not_described("hug has extra chances (chances)")
+  step = argument(a, "step")
+  length = argument(a, "length")
+  most = argument(a, "max_steps")
+  steps = argument(a, "steps")
+  B = if (!is.null(steps)) steps else max(1, min(round(length / step), if (is.null(most)) Inf else most))
+  jitter = argument(a, "jitter")
+  mass = argument(a, "mass")
+  x = m$x
+  list(head = paste0("The Hug proposal (Ludkin and Sherlock, 2023): $", x, "$ moves with a velocity $v$ that bounces off the gradient, close to a contour of the target. Start from $x_{0} = ", x, "$ and $v_{0} \\sim \\mathcal{N}\\left(0, C\\right)$. For $l = 1, \\ldots, B$:"),
+       lines = c("\\bar{x}_{l} &= x_{l - 1} + \\frac{\\delta}{2} \\, v_{l - 1}, \\quad g_{l} = \\nabla \\log " %+% m$target %+% "\\left(\\bar{x}_{l}\\right)",
+                 "v_{l} &= v_{l - 1} - \\frac{2 \\, g_{l}^{\\top} v_{l - 1}}{g_{l}^{\\top} C \\, g_{l}} \\, C \\, g_{l}", "x_{l} &= \\bar{x}_{l} + \\frac{\\delta}{2} \\, v_{l}"),
+       where = c(where_item("\\delta", step, w, "the step size"), where_item("B", B, w, "the number of bounces"), if (identical(m$adapted, "the particles")) "$C$, the covariance matrix of the velocity, set from the particles as described below" else if (is.null(mass)) "$C$, the covariance matrix of the velocity: $\\mathbf{I}$ (default)" else where_item("C", mass, w, "the covariance matrix of the velocity", covariance = TRUE)),
+       text = c(paste0("The proposal is $", m$y, " = x_{B}$. ($v$ does not change where $g_{l} = 0$.)"), if (jitter > 0) paste0("Each time the move is used its step size is drawn uniformly between $", number_tex(1 - jitter), " \\, \\delta$ and $", number_tex(1 + jitter), " \\, \\delta$, and is the same for all its bounces.")),
+       ratio = paste0("\\frac{", m$target, bracketed(m$y), "}{", m$target, bracketed(m$x), "} \\, \\exp\\left(\\frac{1}{2} v_{0}^{\\top} C^{-1} v_{0} - \\frac{1}{2} v_{B}^{\\top} C^{-1} v_{B}\\right)"))
+}
+
+hop_template <- function(a, m, w)
+{
+  if (argument(a, "metric") != "global")
+    not_described("hop has the setting metric = hessian")
+  cov = argument(a, "cov")
+  list(lines = c(paste0(m$y, " &\\sim ", normal_tex(m$x, "\\frac{1}{r^{2}} \\, L \\left(\\lambda \\kappa \\, \\mathbf{I} + \\left(\\lambda^{2} - \\lambda \\kappa\\right) e \\, e^{\\top}\\right) L^{\\top}")),
+                 paste0("g &= L^{\\top} \\, ", grad(m), ", \\quad e = \\frac{g}{\\left\\|g\\right\\|}, \\quad r = \\max\\left\\{1, \\left\\|g\\right\\|\\right\\}")),
+       where = c(where_item("\\lambda", argument(a, "lambda"), w, if (is.null(m$adapted)) "the scale along the gradient" else "the scale along the gradient, at the start"), where_item("\\kappa", argument(a, "kappa"), w),
+                 if (identical(m$adapted, "the particles")) "$C$, set from the particles as described below" else if (is.null(cov)) "$C$: $\\mathbf{I}$ (default)" else where_item("C", cov, w, covariance = TRUE)),
+       text = paste0("This is the Hop proposal (Ludkin and Sherlock, 2023). $L$ is the lower Cholesky factor of $C$ ($C = L L^{\\top}$), and $e = 0$ if $g = 0$. ", gradient_note(m)), ratio = "density")
+}
+
+pcn_mala_template <- function(a, m, w)
+  list(lines = c(paste0(m$y, " &= \\mu + \\frac{2 - \\delta}{2 + \\delta} \\left(", m$x, " - \\mu\\right) + \\frac{2 \\delta}{2 + \\delta} \\left(S \\, ", grad(m), " + ", m$x, " - \\mu\\right) + \\frac{\\sqrt{8 \\delta}}{2 + \\delta} \\, \\epsilon"), "\\epsilon &\\sim \\mathcal{N}\\left(0, S\\right)"),
+       where = c(where_item("\\delta", argument(a, "delta"), w, "the step size"), where_item("\\mu", argument(a, "mean"), w), where_item("S", argument(a, "cov"), w, covariance = TRUE)),
+       text = paste0("$\\mathcal{N}\\left(\\mu, S\\right)$ is meant to be the distribution of $", m$x, "$ in the model. ", gradient_note(m)), ratio = "density")
+
+# --- discrete variables --------------------------------------------------------------------------------
+
+discrete_gradient_template <- function(a, m, w)
+{
+  one = a$name == "gibbs_with_gradients"
+  onehot = m$entry$onehot
+  x = m$x
+  g = paste0("\\partial_{i} \\log ", m$target, bracketed(x))
+  if (is.null(onehot))
+    list(lines = c(paste0("D_{i} &= \\left(1 - 2 ", x, "_{i}\\right) \\, ", g), if (one) "\\rho_{i} &= \\frac{e^{D_{i} / 2}}{\\sum_{k} e^{D_{k} / 2}}" else "\\rho_{i} &= \\frac{1}{1 + \\exp\\left(-\\frac{D_{i}}{2} + \\frac{1}{2 \\alpha}\\right)}"),
+         where = if (!one) where_item("\\alpha", argument(a, "step"), w, "the step size"),
+         text = c(paste0("The elements of $", x, "$ are 0 or 1, and $\\partial_{i}$ is the derivative of the log target in element $i$, as if $", x, "$ were continuous, so that $D_{i}$ approximates the change that flipping element $i$ makes."),
+                  if (one) paste0("One element is flipped: $", m$y, " = ", x, "$, except that $", m$y, "_{i} = 1 - ", x, "_{i}$ for one $i$, drawn with probabilities $\\rho_{i}$. So $q\\left(", m$y, " \\mid ", x, "\\right) = \\rho_{i}$, and $q\\left(", x, " \\mid ", m$y, "\\right)$ is the $\\rho_{i}$ of the same $i$ at $", m$y, "$.")
+                  else paste0("Each element is flipped independently, $", m$y, "_{i} = 1 - ", x, "_{i}$ with probability $\\rho_{i}$. So $q\\left(", m$y, " \\mid ", x, "\\right) = \\prod_{i} \\rho_{i}^{1\\left\\{", m$y, "_{i} \\ne ", x, "_{i}\\right\\}} \\left(1 - \\rho_{i}\\right)^{1\\left\\{", m$y, "_{i} = ", x, "_{i}\\right\\}}$.")),
+         ratio = "density")
+  else
+    list(lines = c(paste0("D_{ik} &= G_{ik} - G_{i, ", x, "_{i}}"), if (one) "\\rho_{ik} &\\propto e^{D_{ik} / 2}, \\quad k \\ne " %+% x %+% "_{i}" else paste0("\\rho_{ik} &\\propto \\exp\\left(\\frac{D_{ik}}{2} - \\frac{1}{2 \\alpha} \\, 1\\left\\{k \\ne ", x, "_{i}\\right\\}\\right)")),
+         where = if (!one) where_item("\\alpha", argument(a, "step"), w, "the step size"),
+         text = c(paste0("The elements of $", x, "$ are categories $1, \\ldots, ", number_tex(onehot$categories), "$. $G_{ik}$ is the derivative of the log target in $h_{ik}$, when element $i$ is written as the vector $h_{i}$ with a 1 at its category and 0 elsewhere, so that $D_{ik}$ approximates the change from giving element $i$ the category $k$."),
+                  if (one) paste0("One element is changed: the pair $\\left(i, k\\right)$ is drawn with probabilities $\\rho_{ik}$, which sum to 1 over all pairs with $k \\ne ", x, "_{i}$, and $", m$y, "_{i} = k$. $q\\left(", m$y, " \\mid ", x, "\\right)$ is this $\\rho_{ik}$.")
+                  else paste0("Each element is drawn independently, $", m$y, "_{i} = k$ with probability $\\rho_{ik}$, where $\\sum_{k} \\rho_{ik} = 1$ for each $i$. $q\\left(", m$y, " \\mid ", x, "\\right)$ is the product of these probabilities.")),
+         ratio = "density")
+}
+
+grid_items <- function(values, w)
+  if (length(values) <= w$max_values) paste0("$", paste(vapply(values, number_tex, character(1)), collapse = ", "), "$") else paste0(length(values), " values from $", number_tex(values[1]), "$ to $", number_tex(values[length(values)]), "$")
+grid_template <- function(a, m, w)
+{
+  weights = argument(a, "log_weights")
+  list(lines = paste0(m$y, " &\\sim \\operatorname{Grid}\\left(v, \\ell\\right)"),
+       where = c("$\\operatorname{Grid}\\left(v, \\ell\\right)$, the distribution on the values $v_{k}$ with probabilities proportional to $e^{\\ell_{k}}$", paste0("$v$: ", grid_items(argument(a, "values"), w)), where_item("\\ell", weights, w)))
+}
+grid_rw_template <- function(a, m, w)
+  list(lines = paste0(m$y, " &= v_{k \\pm 1}, \\quad \\text{each with probability } \\tfrac{1}{2}, \\text{ for } ", m$x, " = v_{k}"), where = paste0("$v_{1} < v_{2} < \\ldots$, the grid: ", grid_items(sort(argument(a, "values")), w)),
+       text = paste0("At an end of the grid, a step off it leaves $", m$y, " = ", m$x, "$."), ratio = "symmetric")
+
+# --- acceptance steps of their own ----------------------------------------------------------------------
+
+# multiple_try(q, ...), after the proposal has been written
+multiple_try_text <- function(s, m, w, symmetric)
+{
+  document = w$document
+  x = m$x
+  y = m$y
+  pi = function(at) paste0(m$target, bracketed(at))
+  extra = setdiff(names(s), c("tries", "threshold", "max_tries", "asymmetric", "parallel"))
+  if (length(extra) > 0)
+    not_described(paste("multiple_try has the setting", extra[1]))
+  if (is.null(s$threshold))
+  {
+    n = number_tex(s$tries)
+    omega = function(at, from) paste0("\\omega\\left(", at, " \\mid ", from, "\\right)")
+    return(c(document$paragraph(paste0("Multiple-try Metropolis (Liu, Liang and Wong, 2000): this proposal is used many times. Points are weighed by $", omega("b", "a"), " = ", if (symmetric) paste0(pi("b"), "$.") else paste0(pi("b"), " / q\\left(b \\mid a\\right)$, with $q$ the density of the proposal."))),
+      document$steps(list(paste0("Draw $y_{1}, \\ldots, y_{", n, "}$ independently from the proposal at $", x, "$."), paste0("Set $", y, "$ to one of them, $y_{j}$ with probability proportional to $", omega("y_{j}", x), "$. If all the weights are 0, $", x, "$ keeps its value and the move ends."),
+                          paste0("Draw $z_{1}, \\ldots, z_{", number_tex(s$tries - 1), "}$ independently from the proposal at $", y, "$, and set $z_{", n, "} = ", x, "$."),
+                          paste0("With probability $\\alpha$, $", x, " \\leftarrow ", y, "$; otherwise $", x, "$ keeps its value."))),
+      document$display(c(paste0("R &= \\frac{\\sum_{j = 1}^{", n, "} ", omega("y_{j}", x), "}{\\sum_{j = 1}^{", n, "} ", omega("z_{j}", y), "}"), "\\alpha &= \\min\\left\\{1, R\\right\\}"))))
+  }
+  N = number_tex(s$max_tries)
+  rule = function(points, from) paste0("the first $k \\ge 2$ with $\\sum_{j \\le k} ", pi(paste0(points, "_{j}")), " \\ge ", number_tex(s$threshold), " \\, ", pi(from), "$, or $k = ", N, "$ if there is none before")
+  c(document$paragraph("Multiple-try Metropolis with a random number of tries (Andrieu, Lee and Livingstone, 2020): this proposal, which is symmetric, is used until a rule stops it."),
+    document$steps(list(paste0("Draw $y_{1}, y_{2}, \\ldots$ one after another, independently, from the proposal at $", x, "$, and stop at $n$: ", rule("y", x), "."),
+                        paste0("Set $", y, " = y_{l}$, with $l$ one of $1, \\ldots, n - 1$, drawn with probability proportional to $", pi("y_{l}"), "$. If these are all 0, $", x, "$ keeps its value and the move ends."),
+                        paste0("Set $z_{1} = ", x, "$, draw $z_{2}, z_{3}, \\ldots$ in the same way from the proposal at $", y, "$, and stop at $m$: ", rule("z", y), "."),
+                        "Draw $r$ uniformly from $1, \\ldots, m - 1$. Exchange $y_{1}$ with $y_{l}$ in the first list, and $z_{1}$ with $z_{r}$ in the second. If the rule would now stop either list at another place than before, the move is rejected.",
+                        paste0("With probability $\\alpha$, $", x, " \\leftarrow ", y, "$; otherwise $", x, "$ keeps its value."))),
+    document$display(c(paste0("R &= \\frac{m - 1}{n - 1} \\, \\frac{\\sum_{j = 1}^{n - 1} ", pi("y_{j}"), "}{\\sum_{j = 1}^{m - 1} ", pi("z_{j}"), "}"), "\\alpha &= \\min\\left\\{1, R\\right\\}")))
+}
+
+# delayed_rejection(q1, q2, ...), after the first proposal has been written
+delayed_rejection_text <- function(s, m, w, adaptors)
+{
+  document = w$document
+  extra = setdiff(names(s), c("second", "stages", "adapted"))
+  if (length(extra) > 0)
+    not_described(paste("delayed_rejection has the setting", extra[1]))
+  x = m$x
+  K = length(s$stages) + 1
+  later = unlist(lapply(seq_along(s$stages), function(j)
+  {
+    node = s$stages[[j]]
+    a = bound_arguments(node, "mh_proposal", w$constants)
+    template = proposal_templates[[a$name]]
+    if (is.null(template))
+      not_described(paste("a stage of it is", a$name))
+    own = list2env(as.list(m))
+    own$type = a$name
+    own$y = paste0("y_{", j + 1, "}")
+    p = template(a, own, w)
+    unused_arguments(a)
+    if (!(p$ratio %in% c("symmetric", "density")) || !is.null(own$batch))
+      not_described(paste("a stage of it is", a$name))
+    c(document$paragraph(paste0("Proposal of stage ", j + 1, ", ", document$code(a$name), " (its letters are its own):")), document$display(p$lines), if (length(p$where) > 0) document$items(p$where), unlist(lapply(p$text, document$paragraph)))
+  }))
+  pi = function(at) paste0(m$target, bracketed(at))
+  general = "\\alpha_{j}\\left(z_{0}, \\ldots, z_{j}\\right) &= \\min\\left\\{1, \\frac{" %+% pi("z_{j}") %+% "}{" %+% pi("z_{0}") %+%
+    "} \\prod_{i = 1}^{j} \\frac{q_{i}\\left(z_{j - i} \\mid z_{j}\\right)}{q_{i}\\left(z_{i} \\mid z_{0}\\right)} \\prod_{i = 1}^{j - 1} \\frac{1 - \\alpha_{i}\\left(z_{j}, z_{j - 1}, \\ldots, z_{j - i}\\right)}{1 - \\alpha_{i}\\left(z_{0}, z_{1}, \\ldots, z_{i}\\right)}\\right\\}"
+  c(later, document$paragraph(paste0("Delayed rejection (Tierney and Mira, 1999; Green and Mira, 2001), in at most ", K, " stages. Write $y_{1}$ for the $", m$y, "$ of the first proposal, and $q_{j}\\left(\\cdot \\mid \\cdot\\right)$ for the density of the proposal of stage $j$. All of them start from $", x, "$.")),
+    document$steps(list(list(paste0("For $j = 1, \\ldots, ", K, "$:"), paste0("Draw $y_{j}$ from $q_{j}\\left(\\cdot \\mid ", x, "\\right)$."),
+                                                                          paste0("With probability $\\alpha_{j}\\left(", x, ", y_{1}, \\ldots, y_{j}\\right)$, $", x, " \\leftarrow y_{j}$ and the move ends.")), paste0("If no stage accepts, $", x, "$ keeps its value."))),
+    document$paragraph("The probabilities are, for a list of points $z_{0}, \\ldots, z_{j}$,"), document$display(general),
+    document$paragraph("which for $j = 1$ is the usual one, and for $j > 1$ uses the probabilities of the earlier stages along the list and along its reverse. If one of those along the reverse is 1, $\\alpha_{j} = 0$."),
+    if (length(adaptors) > 0) document$paragraph("In the adaptation below, $\\alpha_{n}$ and the proposed point are those of the first stage. It is the first proposal that is adapted. After each update, a later stage with a normal random walk or Langevin proposal has its covariance matrix (that of the whole step) set to a multiple of the first proposal's. The multiple is the ratio of the averages of their diagonals just after the first update."))
+}
+
+# delayed acceptance: the stages of screen = [...], in place of the acceptance step
+screen_text <- function(entry, prefix, m, w, ratio, rule)
+{
+  document = w$document
+  used = factor_numbers(entry, paste0(prefix, "_factor_index"))
+  if (is.null(used))
+    used = w$target_factors
+  used = setdiff(used, factor_numbers(entry, paste0(prefix, "_cut_factor_index")))
+  sets = lapply(entry$screen, as.integer)
+  if (!identical(entry$screen_prior, FALSE))
+    sets[[1]] = union(used[vapply(w$factors[used], is_prior_factor, logical(1))], sets[[1]])
+  sets = c(sets, list(used))
+  surrogates = setdiff(unlist(sets), w$target_factors)
+  for (k in surrogates)
+    if (!isTRUE(w$factors[[k]]$surrogate))
+      not_described("a surrogate that is fitted, or that follows a factor")
+  K = length(sets)
+  new = setdiff(surrogates, w$surrogates_written)
+  items = vapply(new, function(k) paste0("$", factor_symbol(w$factor_names[k]), "$: ", describe_factor(k, w)), character(1))
+  w$surrogates_written = c(w$surrogates_written, new)
+  estimated = intersect(surrogates, w$estimated_factors)
+  refreshed = if (isTRUE(entry$screen_refresh)) surrogates else if (is.null(entry$screen_refresh)) estimated else integer(0)
+  D = function(k, at) paste0("D_{", k, "}", bracketed(at))
+  q = if (ratio == "symmetric") "" else paste0(" \\, \\frac{q", if (ratio == "independent") bracketed(m$x) else bracketed(paste0(m$x, " \\mid ", m$y)), "}{q", if (ratio == "independent") bracketed(m$y) else bracketed(paste0(m$y, " \\mid ", m$x)), "}")
+  each = function(k) gsub("R", paste0("R_{", k, "}"), rule$tex, fixed = TRUE)
+  c(if (length(new) > 0) c(document$paragraph(paste0("The move uses ", if (length(new) == 1) "a surrogate, which is" else "surrogates, which are", " not part of the target:")), document$items(items)),
+    document$paragraph(paste0("Delayed acceptance (Christen and Fox, 2005), in ", K, " stages", if (nzchar(rule$name)) paste0(", each by ", rule$name) else "", ". Let $D_{k}$ be the product of the factors of stage $k$:")),
+    document$items(vapply(seq_len(K), function(k) paste0("$D_{", k, "}$: ", factor_list(sets[[k]], w)), character(1))),
+    document$display(c(paste0("R_{1} &= \\frac{", D(1, m$y), "}{", D(1, m$x), "}", q), paste0("R_{k} &= \\frac{", D("k", m$y), "}{", D("k", m$x), "} \\, \\frac{", D("k - 1", m$x), "}{", D("k - 1", m$y), "}, && k = ", if (K == 2) "2" else paste0("2, \\ldots, ", K)))),
+    document$steps(list(paste0("For $k = 1, \\ldots, ", K, "$: find $R_{k}$, and with probability $1 - \\alpha_{k}$, $\\alpha_{k} = ", each("k"), "$, reject the proposal: $", m$x, "$ keeps its value, and no later stage is needed."), paste0("If every stage has been passed, $", m$x, " \\leftarrow ", m$y, "$."))),
+    if (nzchar(q)) document$paragraph("$q$ is the density of the proposal."),
+    if (length(estimated) > 0) document$paragraph(paste0("The value of ", factor_list(estimated, w), " is an estimate, made for the proposed point at its stage, and kept with the point if that is accepted.")),
+    if (length(refreshed) > 0) document$paragraph(paste0("At the start of every iteration of the chain, before its first move, the value of ", factor_list(refreshed, w), " at the current point is ", if (all(refreshed %in% estimated)) "estimated again, with new random numbers." else "found again (with new random numbers, for an estimate).")))
+}

@@ -198,8 +198,8 @@ public:
   double smcadaptive_from_summary(const double *values,
                                   const Parameters &parameters) const;
   bool repoint_estimator(LikelihoodEstimator* estimator_in);
-  // (C2840) a dropped run: its latest generation's objects to its estimator
-  // (a particle filter keeps them), for its next run's first generation
+  // (C2840, C3190) a dropped or compacted run: its generations' objects to
+  // its sampler, for its next runs (SMC::keep_dropped_generations)
   void give_objects_for_reuse();
   
   void subsample_simulate();

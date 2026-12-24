@@ -28,6 +28,9 @@ namespace ilike
 // - corr:     a p x p correlation matrix <- p(p - 1)/2 values: canonical
 //             partial correlations tanh(z) (column by column), turned into a
 //             Cholesky factor (Stan's read_corr_L)
+// - simplex_rows: (C3160) an R x K matrix, each row K probabilities <- R x (K - 1)
+//             values, each row as simplex; K is in `lower`. Its gradient's chain
+//             rule is in closed form.
 // - ordered(a, b): (C2790) K increasing values <- K values, z_1 = x_1 (log(x_1 - a)
 //             with a lower limit a), z_k = log(x_k - x_{k-1}); with an upper
 //             limit b, the same for y = -log(b - x) or logit((x - a)/(b - a)).
@@ -43,7 +46,7 @@ class ElementwiseTransformComponent : public TransformComponent
 {
 public:
 
-  enum class Kind { log, lower, upper, logit, simplex, cov, corr, ordered };
+  enum class Kind { log, lower, upper, logit, simplex, cov, corr, ordered, simplex_rows };
 
   struct Spec
   {
@@ -102,10 +105,11 @@ private:
   static double d_log_dx_dz(const Spec &spec, double z);     // d/dz log |dx/dz|
   static double d2x_dz2(const Spec &spec, double z);         // (C504)
   static double d2_log_dx_dz(const Spec &spec, double z);    // (C504) d^2/dz^2 log |dx/dz|
-  static bool whole(Kind kind) { return (kind == Kind::simplex) || (kind == Kind::cov) || (kind == Kind::corr) || (kind == Kind::ordered); }
+  static bool whole(Kind kind) { return (kind == Kind::simplex) || (kind == Kind::cov) || (kind == Kind::corr) || (kind == Kind::ordered) || (kind == Kind::simplex_rows); }
   static arma::colvec whole_forward(const Spec &spec, const arma::mat &x);
   static arma::mat whole_backward(const Spec &spec, const arma::colvec &z);
   static double whole_log_dx_dz(const Spec &spec, const arma::colvec &z);
+  static arma::colvec simplex_rows_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient); // (C3160)
   static arma::colvec ordered_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient); // (C2790)
 
   std::vector<Spec> specs;

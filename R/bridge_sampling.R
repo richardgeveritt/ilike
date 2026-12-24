@@ -181,6 +181,8 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
     if (is.null(support))
       next
     kind = as.character(support$kind)
+    if (kind == "simplex_rows")
+      stop("bridge_sampling: ", v, " is a matrix whose rows are probabilities; the normal proposal needs real scalars or vectors.", call. = FALSE)
     if (kind %in% c("simplex", "cov", "corr", "ordered"))
       stop("bridge_sampling: ", v, " is ", if (kind == "ordered") "an " else "a ", kind, " parameter; the normal proposal needs real scalars or vectors.", call. = FALSE)
     columns_v = names_of == v

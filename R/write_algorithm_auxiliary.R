@@ -1,0 +1,200 @@
+# write_algorithm(): distributions whose normalising constant is not known (ising,
+# potts, unnormalised), the exchange moves for their parameters, and the split-merge
+# sampler, conditional_smc(z, sequence = split_merge()). Written from ExchangeRatioStep,
+# EstimatedRatio::log_term(), FieldPath, UnnormalisedGradientEstimator, SplitMergeMCMC,
+# RestrictedGibbsProposalKernel and SMCGeneric::run_given() (src/).
+
+# --- a normalising constant that is not known -------------------------------------------------
+
+recipe_data_names <- function(recipe)
+{
+  names = tryCatch(names(do_get_data(recipe)), error = function(e) NULL)
+  if (is.null(names)) mfds_data_names(recipe) else names
+}
+# a_1, ..., a_n
+listed_tex <- function(a, n, first = 1)
+  if (n - first < 2) paste0(a, "_{", first:n, "}", collapse = ", ") else paste0(a, "_{", first, "}, \\ldots, ", a, "_{", n, "}")
+
+constant_symbol <- function(x) paste0("Z_{", x, "}")
+potential_symbol <- function(name, w) factor_symbol(paste0(name, "_potential"))
+parameters_tex <- function(names, w) paste(vapply(names, symbol_of, character(1), w = w), collapse = ", ")
+
+# how one draw of x given its parameters is made, as list(text, exact)
+field_draw <- function(field, w, reverse = FALSE)
+{
+  x = symbol_of(field$variable, w)
+  own = function(f) { name = function_name_of(f); is.null(name) || startsWith(name, "ilike_") }
+  if (!is.null(field$exact))
+    return(list(exact = TRUE, text = if (own(field$exact)) "an exact draw (by coupling from the past)" else paste0("a draw made by ", function_text(field$exact, w))))
+  if (is.null(field$sweep))
+    not_described(paste0("the distribution of ", field$variable, " is written as a block, with moves of its own"))
+  latent = !(field$variable %in% recipe_data_names(w$recipe))
+  m = field$sweeps
+  start = if (latent) paste0("from the current $", x, "$") else if (own(field$sweep)) "from elements drawn independently, with equal probabilities for their values" else "from an empty value, which the function fills"
+  list(exact = FALSE, text = paste0("the result of $", number_tex(m), "$ ", if (m == 1) "sweep" else "sweeps", " ", start, ". ", sweep_text(field, w)))
+}
+sweep_text <- function(field, w)
+{
+  x = symbol_of(field$variable, w)
+  name = function_name_of(field$sweep)
+  if (is.null(name) || startsWith(name, "ilike_")) paste0("A sweep draws each element of $", x, "$ in turn, in their order, from its distribution given the others")
+  else paste0("A sweep is made by ", function_text(field$sweep, w))
+}
+
+# the distributions known up to a constant, for the target's section of MCMC()
+unnormalised_note <- function(run, w)
+{
+  document = w$document
+  fields = w$recipe$unnormalised
+  estimated = vapply(w$factors, function(f) !is.null(f$unnormalised_normaliser), logical(1))
+  if ((length(fields) == 0) || any(estimated) || !is.null(w$recipe$unnormalised_engines))
+    return(character(0))
+  w$unnormalised_written = TRUE
+  given = if (length(run$initial_values) > 0) names(run$initial_values[[1]]) else character(0)
+  data = recipe_data_names(w$recipe)
+  constants = vapply(fields, function(f) paste0(constant_symbol(symbol_of(f$variable, w)), bracketed(parameters_tex(f$normaliser, w))), character(1))
+  text = vapply(seq_along(fields), function(k)
+  {
+    f = fields[[k]]
+    x = symbol_of(f$variable, w)
+    paste0("The distribution of $", x, "$ given $", parameters_tex(f$normaliser, w), "$ is known only up to a constant. The factors above, as a function of $", x, "$, have to be divided by $", constants[k], "$, their sum (or integral) over all values of $", x, "$, which is not known.",
+           if (!(f$variable %in% data) && !(f$variable %in% given)) paste0(" The starting value of $", x, "$ is not from the prior: given the other starting values it is ", field_draw(f, w)$text, "."))
+  }, character(1))
+  c(unlist(lapply(text, document$paragraph)),
+    document$paragraph(paste0("So the distribution that the chain is run for is $\\pi\\left(X\\right) / ", if (length(constants) == 1) constants else bracketed(paste(constants, collapse = " \\, ")), "$, and $\\pi$ below is without the ", if (length(constants) == 1) "constant" else "constants",
+                              ". Where a move changes only other parameters, the ", if (length(constants) == 1) "constant cancels." else "constants cancel.")))
+}
+
+# the estimate of the gradient of -log Z that a gradient-based move uses
+constant_gradient_note <- function(entry, prefix, m, w)
+{
+  used = factor_numbers(entry, paste0(prefix, "_factor_index"))
+  if (is.null(used))
+    used = w$target_factors
+  out = character(0)
+  for (k in used)
+  {
+    g = w$factors[[k]]$unnormalised_gradient
+    if (is.null(g))
+      next
+    x = symbol_of(g$variable, w)
+    b = symbol_of(g$parameter, w)
+    R = if (is.null(g$replicates)) 1 else g$replicates
+    draw = field_draw(g, w)
+    f = potential_symbol(g$variable, w)
+    out = c(out, paste0("The gradient includes that of $-\\log ", constant_symbol(x), bracketed(b), "$, which is not known. In its place is the estimate $-", if (R == 1) "" else number_tex(R), "\\frac{1}{", number_tex(g$points), "} \\sum_{n = 1}^{", number_tex(g$points), "} \\frac{\\partial}{\\partial ", b, "} \\log ",
+                        f, bracketed(paste0("u_{n} \\mid ", b)), "$, where $", f, bracketed(paste0("u \\mid ", b)), "$ is that factor at $", x, " = u$", if (R == 1) "" else ", for one replicate", ". Each $u_{n}$ is a draw from the distribution of $", x, "$ given $", b, "$: ", draw$text,
+                        ". They are drawn once for each point, and kept with it: the density of the proposal from a point always uses the draws of that point.", if (nzchar(m$x) && (m$x == "z")) paste0(" On the transformed scale the estimate is multiplied by $\\partial ", b, " / \\partial z$.")))
+  }
+  out
+}
+
+# --- exchange(proposal, ...), after the proposal has been written ---------------------------------
+
+exchange_text <- function(entry, m, w, ratio, rule)
+{
+  document = w$document
+  if (is.null(w$unnormalised_written))
+    not_described("the constant that it cancels is also estimated, or its distribution is written as a block")
+  fields = entry$exchange
+  N = if (is.null(entry$exchange_points)) 1 else entry$exchange_points
+  noisy = isTRUE(entry$exchange_noisy)
+  many = length(fields) > 1
+  y_of = function(names) paste(paste0(vapply(names, symbol_of, character(1), w = w), "'"), collapse = ", ")
+  one = lapply(seq_along(fields), function(k)
+  {
+    field = fields[[k]]
+    known_settings(field, c("variable", "potential", "sweep", "exact", "sweeps", "replicates", "bridges", "bridge_sweeps", "reverse_sweep", "normaliser"), "exchange")
+    x = symbol_of(field$variable, w)
+    f = potential_symbol(field$variable, w)
+    R = field$replicates
+    K = if (is.null(field$bridges)) 0 else field$bridges
+    draw = field_draw(field, w)
+    at = function(u, b) paste0(f, bracketed(paste0(u, " \\mid ", b)))
+    from = parameters_tex(field$normaliser, w)
+    to = y_of(field$normaliser)
+    vector = length(field$normaliser) > 1
+    text = paste0("Draw $u$ from the distribution of ", if (R == 1) "" else "one replicate of ", "$", x, "$ given $", to, "$: ", draw$text, ".", if (!draw$exact) " This draw is approximate.")
+    term = if (K == 0) list(paste0("$e", if (many) paste0("_{", x, "}") else "", " = \\frac{", at("u", from), "}{", at("u", to), "}$."))
+    else
+    {
+      s = field$bridge_sweeps
+      list(paste0("With $b_{k} = ", if (vector) bracketed(to) else to, " + \\frac{k}{", K + 1, "} \\left(", if (vector) bracketed(from) else from, " - ", if (vector) bracketed(to) else to, "\\right)$ and $u_{0} = u$: for $k = ", if (K <= 2) paste(1:K, collapse = ", ") else paste0("1, \\ldots, ", K), "$, make $u_{k}$ from $u_{k - 1}$ by ",
+                  if (s == 1) "a sweep and then a sweep in the reverse order" else paste0(s, " times a sweep and then a sweep in the reverse order"), ", given ", "$b_{k}$", ". ", sweep_text(field, w), "."),
+           paste0("$e", if (many) paste0("_{", x, "}") else "", " = \\prod_{k = 0}^{", K, "} \\frac{", at("u_{k}", "b_{k + 1}"), "}{", at("u_{k}", "b_{k}"), "}$."))
+    }
+    name = function_name_of(field$reverse_sweep)
+    list(steps = c(list(text), term, if (R > 1) list(paste0("Do this $", number_tex(R), "$ times, once for each replicate, and let $e", if (many) paste0("_{", x, "}") else "", "$ be the product of the $", number_tex(R), "$ values."))),
+         note = paste0("$", at("u", parameters_tex(field$normaliser, w)), "$ is the factor $", f, "$ at $", x, " = u$", if (R > 1) ", for one replicate" else "", "."),
+         reverse = if ((K > 0) && !is.null(name) && !startsWith(name, "ilike_")) paste0("The sweep in the reverse order is made by ", function_text(field$reverse_sweep, w), "."), exact = draw$exact, term = paste0("e_{", x, "}"), constant = constant_symbol(x), from = from, to = to)
+  })
+  Zs = function(which) paste(vapply(one, function(o) paste0(o$constant, bracketed(o[[which]])), character(1)), collapse = " \\, ")
+  pi_ratio = paste0("\\frac{", m$target, bracketed(m$y), "}{", m$target, bracketed(m$x), "}")
+  q = function(to, from) paste0("q", bracketed(if (ratio == "independent") to else paste0(to, " \\mid ", from)))
+  R = paste0(pi_ratio, if (ratio == "symmetric") "" else paste0(" \\, \\frac{", q(m$x, m$y), "}{", q(m$y, m$x), "}"), " \\, ", if (N == 1) "e" else "\\bar{e}")
+  steps = unlist(lapply(one, function(o) o$steps), recursive = FALSE)
+  if (many)
+    steps = c(steps, list(paste0("$e = ", paste(vapply(one, function(o) o$term, character(1)), collapse = " \\, "), "$.")))
+  body = c(document$paragraph(paste0("The exchange algorithm (Murray, Ghahramani and MacKay, 2006). The acceptance ratio needs $", Zs("from"), " / ", if (many) bracketed(Zs("to")) else Zs("to"), "$, which is not known. In its place is an estimate $e$ of it, made like this from $", m$x, "$ to $", m$y, "$:")),
+           document$steps(steps), document$paragraph(c(vapply(one, function(o) o$note, character(1)), unlist(lapply(one, function(o) o$reverse)))))
+  if (N > 1)
+  {
+    forward = paste0("$\\bar{e} = \\frac{1}{", N, "} \\sum_{i = 1}^{", N, "} e_{i}$, with $", listed_tex("e", N), "$ independent estimates made in this way.")
+    if (noisy)
+      body = c(body, document$paragraph(paste0("This is the noisy exchange algorithm (Alquier, Friel, Everitt and Boland, 2016): ", forward, " The average makes the move approximate.")))
+    else
+      body = c(body, document$paragraph(paste0("The estimate is averaged (Andrieu, Yildirim, Doucet and Chopin, 2021):")),
+               document$steps(list(list("With probability $\\frac{1}{2}$:", forward),
+                                   list("Otherwise:", paste0("Make $e_{1}$ in this way, and ", "$", listed_tex("e", N, 2), "$", if (N > 2) " independently", " in the same way but from $", m$y, "$ to $", m$x, "$ (the two exchanged everywhere above)."),
+                                        paste0("$\\bar{e} = \\left[\\frac{1}{", N, "} \\left(\\frac{1}{e_{1}} + ", if (N == 2) "e_{2}" else paste0("\\sum_{i = 2}^{", N, "} e_{i}"), "\\right)\\right]^{-1}$.")))))
+  }
+  built_in = any(vapply(fields, function(f) !is.null(f$exact) && startsWith(paste0(function_name_of(f$exact), ""), "ilike_"), logical(1)))
+  c(body, document$paragraph(paste0("Acceptance", if (nzchar(rule$name)) paste0(", by ", rule$name) else "", ":")),
+    document$display(c(paste0("R &= ", R), paste0("\\alpha &= ", rule$tex))),
+    document$paragraph(paste0("With probability $\\alpha$, $", m$x, " \\leftarrow ", m$y, "$; otherwise $", m$x, "$ keeps its value.", if (ratio == "symmetric") "" else " $q$ is the density of the proposal.",
+                              if (built_in) " The exact draws can be made only where the first parameter of the distribution is not negative; elsewhere the proposal is rejected." else "")),
+    if (!all(vapply(one, function(o) o$exact, logical(1)))) document$paragraph("Because the draws are approximate, so is the distribution that this move leaves invariant. It would be exact with exact draws, or nearly so with many sweeps."))
+}
+
+# --- conditional_smc(z, particles = P, sequence = split_merge(...)) ------------------------------------
+
+describe_split_merge <- function(entry, w)
+{
+  document = w$document
+  s = entry$split_merge
+  extra = setdiff(names(entry), c("split_merge", "mh_factor_index"))
+  if (length(extra) > 0)
+    not_described(paste("it has the setting", extra[1]))
+  known_settings(s, c("variable", "particles", "labels", "factors", "prior_factor", "anchors", "anneal", "resampling_scheme"), "split_merge")
+  numbers = as.integer(s$factors)
+  if (length(intersect(numbers, w$estimated_factors)) > 0)
+    not_described("a factor that its variable enters is estimated")
+  z = symbol_of(s$variable, w)
+  P = number_tex(s$particles)
+  A = number_tex(s$anchors)
+  K = number_tex(s$labels)
+  anneal = isTRUE(s$anneal)
+  target = if (anneal) "\\rho" else "\\gamma"
+  body = c(document$paragraph(paste0("The particle Gibbs split-merge sampler (Bouchard-", if (w$latex) "C\\^{o}t\\'e" else "C\u00f4t\u00e9", ", Doucet and Roth, 2017). $", z, "$ gives each of $n$ points one of the labels $1, \\ldots, ", K, "$. The points with the same label are a block, and the sampler draws again how the points of some blocks are divided. The weights and the parameters of the mixture are integrated out of ", factor_list(numbers, w), ", the factors that $", z, "$ enters.")),
+           document$steps(list(
+             paste0("Choose $", A, "$ different points $", listed_tex("a", s$anchors), "$, the anchors, uniformly and in a random order. Let $S$ be the set of all points that have the same label as one of the anchors, and $F$ the set of labels that no point outside $S$ has. At most $B = \\min\\left\\{", A, ", \\left|F\\right|\\right\\}$ blocks will be made. If $B = 1$, nothing changes and the move ends."),
+             paste0("Put the $m$ points of $S$ in an order $s_{1}, \\ldots, s_{m}$: the anchors $", listed_tex("a", s$anchors), "$, and then the others in a uniformly random order."),
+             paste0("Make $", P, "$ particles. Each will divide $s_{1}, \\ldots, s_{t}$ into blocks, for $t = 1, 2, \\ldots$ At $t = 1$ each has the single block $\\left\\{s_{1}\\right\\}$, and weight $W_{i} = 1 / ", P, "$. Particle 1 always divides these points as the current $", z, "$ does."),
+             list("For $t = 2, \\ldots, m$:",
+                  paste0("If $\\left(\\sum_{i} W_{i}^{2}\\right)^{-1} < ", number_tex(s$particles / 2), "$, resample as given below: set particle $i$ to a copy of particle $A_{i}$ for every $i$ at once, and $W_{i} = 1 / ", P, "$."),
+                  paste0("For each particle $i$, the choices $c$ for $s_{t}$ are the blocks that the particle has and, if $t \\le ", A, "$ and it has fewer than $B$, a new block. Let $", target, "_{t}\\left(c\\right)$ be the value of $", target, "_{t}$ below when $s_{t}$ is put there, and $", target, "_{t - 1}$ its value at $t - 1$, before this."),
+                  paste0("Weight: $W_{i} \\leftarrow W_{i} \\, \\sum_{c} ", target, "_{t}\\left(c\\right) / ", target, "_{t - 1}$. When all have been weighted, divide the weights by their sum."),
+                  paste0("In each particle, put $s_{t}$ in $c$ with probability $", target, "_{t}\\left(c\\right) / \\sum_{c'} ", target, "_{t}\\left(c'\\right)$; for particle 1, put it where the current $", z, "$ has it.")),
+             "Choose one particle, $i$ with probability $W_{i}$.",
+             paste0("Give its blocks different labels, drawn uniformly from $F$. These are the new values of $", z, "$ for the points of $S$. The other points keep theirs."))),
+           document$paragraph(paste0("The resampling keeps particle 1. It is ", gsub("\\bP\\b", P, conditional_scheme_text(if (is.null(s$resampling_scheme)) "stratified" else s$resampling_scheme), perl = TRUE), " $A_{1} = 1$.")),
+           document$paragraph("For a division of $s_{1}, \\ldots, s_{t}$, the target is"),
+           document$display(paste0("\\gamma_{t} &= \\frac{", K, "!}{\\left(", K, " - J\\right)!} \\, ", paste(vapply(numbers, function(k) paste0(factor_symbol(w$factor_names[k]), "^{\\left(t\\right)}"), character(1)), collapse = " \\, "))),
+           document$paragraph(paste0("where the factors marked $\\left(t\\right)$ are those of a model that has only the points outside $S$, with their labels, and $s_{1}, \\ldots, s_{t}$, with a different label of $F$ for each block, and the data of these points alone. (Which labels are used makes no difference.) $J$ is the number of labels that these points have.")))
+  if (anneal)
+    body = c(body, document$paragraph("The sampler uses a sequence that brings in the target of the anchors gradually:"),
+             document$display(paste0("\\rho_{t} &= \\begin{cases} 1 & \\text{if } t \\le ", A, " \\text{ and } m > ", A, " \\\\ \\gamma_{t} \\, \\gamma_{", A, "}^{\\zeta_{t} - 1} & \\text{otherwise} \\end{cases}, \\quad \\zeta_{t} = \\frac{t - ", A, "}{m - ", A, "} \\quad \\left(\\zeta_{t} = 1 \\text{ if } m = ", A, "\\right)")),
+             document$paragraph(paste0("$\\gamma_{", A, "}$ is found for the particle's own division of the anchors.")))
+  body = c(body, document$paragraph(no_acceptance(w)))
+  list(title = paste0("$", z, "$"), name = "split_merge", body = body)
+}

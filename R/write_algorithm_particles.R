@@ -131,7 +131,7 @@ describe_particle_move <- function(entry, kind, w)
     not_described(paste("it has the setting", extra[1]))
   s = entry[[which]]
   known = switch(which, conditional_is = c("variable", "points", "by_element", "latent_factors", "own_log", "simulate"), sample_path = c("variable", "factor", "backward", "independent", "states"),
-                 c("variable", "factor", "particles", "backward", "ancestor_sampling", "resampling_scheme", "model_variable", "latent_factors", "log_own", "simulate", "power_schedule"))
+                 c("variable", "factor", "particles", "backward", "ancestor_sampling", "resampling_scheme", "model_variable", "latent_factors", "log_own", "simulate", "power_schedule", if (which == "conditional_smc") c("subspace", "annealed_factors")))
   extra = setdiff(names(s), known)
   if (length(extra) > 0)
     not_described(paste("it has the setting", extra[1]))
@@ -223,30 +223,26 @@ conditional_sampler_text <- function(s, x, entry, w)
   powers = if (is.null(s$power_schedule)) NULL else s$power_schedule
   levels = if (is.null(powers)) K + 1 else length(powers) - 1
   P = number_tex(s$particles)
-  own = function(at) paste0("p\\left(", at, " \\mid \\text{the other parameters}\\right)")
+  # (on the active coordinates of a subspace, the others are held)
+  on = if (!is.null(s$subspace)) subspace_symbols(s$subspace, w)
+  raised = as.integer(s$latent_factors)
+  if (!is.null(s$annealed_factors) && !setequal(s$annealed_factors, raised[!vapply(w$factors[raised], is_prior_factor, logical(1))]))
+    not_described("the factors that its powers raise are not those of the likelihood")
+  own = function(at) paste0("p\\left(", at, " \\mid ", if (is.null(on)) "\\text{the other parameters}" else on$inactive, "\\right)")
   moves = path$kernel + 1
-  # (SymmetricScanMCMC: one move that is reversible as a whole is made once)
-  scan = function(k)
-  {
-    order = w$recipe$order_of_mcmc
-    e = w$recipe[[move_kinds[order[k]]]][[sum(order[seq_len(k)] == order[k])]]
-    !is.null(e$m_elements) && (length(e$m_elements$rows) > 1)
-  }
-  if (any(vapply(moves, function(k) w$recipe$order_of_mcmc[k] == 4, logical(1))))
-    not_described("its kernel has an unadjusted move")
-  sweep = if (length(moves) == 0) NULL else
-    if ((length(moves) == 1) && !scan(moves)) paste0("move ", moves) else if (length(moves) == 1) paste0("move ", moves, " on its elements in order, and then in the reverse order") else paste0("moves ", paste(moves, collapse = ", "), " in this order, and then in the reverse order")
+  sweep = kernel_sweep(moves, w)
   scheme = if (is.null(s$resampling_scheme)) "stratified" else s$resampling_scheme
   last = levels - 1
   steps = list(paste0("Set $\\bar{u}_{", last, "}$ to the current $", x, "$.", if (last > 0) paste0(" For $k = ", if (last <= 2) paste(last:1, collapse = ", ") else paste0(last, ", \\ldots, 1"), "$, make $\\bar{u}_{k - 1}$ from $\\bar{u}_{k}$ by the kernel $M_{k}$.") else ""),
                paste0("Set $X_{1} = \\bar{u}_{0}$, draw $X_{2}, \\ldots, X_{", P, "}$ independently from $", own("\\cdot"), "$, and set $W_{i} = 1 / ", P, "$."),
                if (last > 0) list(paste0("For $k = ", if (last <= 2) paste(1:last, collapse = ", ") else paste0("1, \\ldots, ", last), "$:"),
                     "Weight: $W_{i} \\leftarrow W_{i} w_{i} / \\sum_{j} W_{j} w_{j}$, with $w_{i} = \\rho_{k}\\left(X_{i}\\right) / \\rho_{k - 1}\\left(X_{i}\\right)$.",
-                    paste0("Resample unless all the weights are equal, with $A_{1} = 1$ and the others drawn given that: ", gsub("P", P, conditional_scheme_text(scheme), fixed = TRUE), " Then set $X_{i} \\leftarrow X_{A_{i}}$ for every $i$ at once, and $W_{i} = 1 / ", P, "$."),
+                    paste0("Resample unless all the weights are equal, with $A_{1} = 1$ and the others drawn given that: ", gsub("\\bP\\b", P, conditional_scheme_text(scheme), perl = TRUE), " Then set $X_{i} \\leftarrow X_{A_{i}}$ for every $i$ at once, and $W_{i} = 1 / ", P, "$."),
                     "Move each of the particles from 2 on, independently, by $M_{k}$, and set $X_{1} = \\bar{u}_{k}$."),
                paste0("Weight once more in the same way, with $w_{i} = \\rho_{", levels, "}\\left(X_{i}\\right) / \\rho_{", last, "}\\left(X_{i}\\right)$."),
                paste0("Set $", x, " \\leftarrow X_{i}$ with probability $W_{i}$."))
-  c(document$paragraph(paste0("A conditional sequential Monte Carlo sampler with ", P, " particles goes from the distribution of $", x, "$ in the model to its distribution given everything else, through the targets")),
+  c(if (!is.null(on)) document$paragraph(paste0("The move changes the active coordinates $", on$active, "$ of $", x, "$ in its active subspace, described above. Every value of $", x, "$ in it has the current inactive coordinates $", on$inactive, "$: it is $", on$c, " + ", on$Q, " a + ", on$B, " \\, ", on$inactive, "$ for some $a$, and a draw from $", own("\\cdot"), "$ has $a \\sim \\mathcal{N}\\left(-H^{-1} ", on$Q, "^{\\top} ", on$Sigma, "^{-1} ", on$B, " \\, ", on$inactive, ", H^{-1}\\right)$, with $H = ", on$Q, "^{\\top} ", on$Sigma, "^{-1} ", on$Q, "$ (the prior given $", on$inactive, "$).")),
+    document$paragraph(paste0("A conditional sequential Monte Carlo sampler with ", P, " particles goes from the distribution of $", x, "$ in the model to its distribution given everything else, through the targets")),
     document$display(paste0("\\rho_{k}\\left(", x, "\\right) &= ", own(x), "^{1 - \\lambda_{k}} \\, ", w$pi, "\\left(", x, "\\right)^{\\lambda_{k}}, && ", if (is.null(powers)) paste0("\\lambda_{k} = k / ", levels, ", \\quad k = 0, \\ldots, ", levels) else paste0("\\left(\\lambda_{0}, \\ldots, \\lambda_{", levels, "}\\right) = \\left(", paste(vapply(powers, number_tex, character(1)), collapse = ", "), "\\right)"))),
     if (last > 0) document$paragraph(paste0("The kernel $M_{k}$ is ", if (path$sweeps == 1) "one use" else paste(path$sweeps, "uses"), " of ", sweep, ", with $\\rho_{k}$ as the target.")),
     document$steps(Filter(Negate(is.null), steps)),

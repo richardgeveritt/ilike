@@ -304,6 +304,17 @@ MoveOutput* MCMC::run_reusing(RandomNumberGenerator &rng,
 {
   StandardMCMCOutput* mcmc_output = dynamic_cast<StandardMCMCOutput*>(spare);
   Particle scratch;
+  // (C3190, AL-1) a spare that is not a chain (a plain particle: an SMC's
+  // third generation is given its first, and a new run's second generation a
+  // dropped run's that had no chains yet): its particle, with its factor
+  // variables, is the chain's scratch, in which the proposals are made, as
+  // after reset_for_new_chain; only the chain object is new
+  if ((spare != NULL) && (mcmc_output == NULL) && !this->adapts())
+  {
+    scratch = std::move(spare->back());
+    delete spare;
+    return this->run_chain(rng, std::move(start), this->initialise_mcmc_output(), scratch);
+  }
   if ((mcmc_output == NULL) || this->adapts() || !mcmc_output->reset_for_new_chain(this, scratch))
   {
     delete spare;

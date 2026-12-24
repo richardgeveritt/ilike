@@ -589,7 +589,19 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
       out.parameters.overwrite_variable(name, *value);
     }
   }
-  // (the path changed the jump's variables: every factor at the new state)
+  // (C3040) the kernel may move other variables of the model too (not the
+  // indicator: the lowering refuses that). The path's weight is for its last
+  // point, so their values there are part of the new state, on both sides of
+  // the jump (the map does not change them)
+  for (auto v = path_state.vector_begin(); v != path_state.vector_end(); ++v)
+  {
+    if (contains(this->variables, v->first) || (v->first == this->indicator) || v->second.second)
+      continue;
+    const arma::mat* before = static_cast<const Parameters&>(out.parameters).find_vector(v->first);
+    if ((before != NULL) && !arma::approx_equal(*before, *v->second.first, "absdiff", 0.0))
+      out.parameters.overwrite_variable(v->first, *v->second.first);
+  }
+  // (the path changed these variables: every factor at the new state)
   if ((out.factor_variables != NULL) && (current.factor_variables != NULL))
     out.factor_variables->redo_carry_over(current.factor_variables.get(), out.parameters, this->annealing.state_index.get());
   // (C373) the new state's estimates: the larger model's, the path's last

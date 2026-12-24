@@ -107,6 +107,30 @@ arma::mat ExactLikelihoodEstimatorOutput::get_gradient_of_log(const std::string 
   return this->estimator->evaluate_gradient(variable,x);
 }
 
+// (C3060)
+std::vector<arma::mat> ExactLikelihoodEstimatorOutput::get_gradients_of_log(const std::vector<std::string> &variables,
+                                                                            const Parameters &x)
+{
+  std::vector<arma::mat> gradients;
+  if (this->estimator->evaluate_with_gradients(variables, x, NULL, gradients))
+    return gradients;
+  return LikelihoodEstimatorOutput::get_gradients_of_log(variables, x);
+}
+
+bool ExactLikelihoodEstimatorOutput::evaluate_with_gradients(const Parameters &parameters,
+                                                             const std::vector<std::string> &variables,
+                                                             double &value,
+                                                             std::vector<arma::mat> &gradients)
+{
+  if (!this->estimator->evaluate_with_gradients(variables, parameters, &value, gradients))
+    return false;
+  // (as evaluate)
+  if (this->estimator->smcfixed_flag)
+    this->log_likelihood_smcfixed_part = value;
+  this->log_likelihood = value;
+  return true;
+}
+
 arma::mat ExactLikelihoodEstimatorOutput::get_second_gradient_of_log(const std::string &variable1,
                                                                      const std::string &variable2,
                                                                      const Parameters &x)

@@ -408,7 +408,7 @@ public:
         for (const ModelStatement &st : this->model_statements)
           if ((st.variable == name) && !st.observed && row_target(st))
             rows = true;
-        if (rows)
+        if (rows && !this->dirichlet_rows(name)) // (C3160)
           continue;
         RecipeValue item = this->automatic_transform(name);
         if (!item.is_null())
@@ -9602,6 +9602,9 @@ private:
     if (f == "mvt")
     {
       check(3, "the degrees of freedom, a location vector and a scale matrix");
+      const std::string once = this->covariance_once(st, arguments[2], context); // (C3100)
+      if (!once.empty())
+        return "ilike_model_dmvt_once(" + vx + ", " + this->scalar_code(arguments[0], context) + ", arma::colvec(arma::vectorise(" + this->matrix_code(arguments[1], context) + ")), " + once + ")";
       return std::string(this->parameters_read(arguments[2], context).empty() ? "ilike_model_dmvt(" : "ilike_model_dmvt_inside(") + vx + ", " + this->scalar_code(arguments[0], context) + ", arma::colvec(arma::vectorise(" +
              this->matrix_code(arguments[1], context) + ")), " + this->matrix_code(arguments[2], context) + ")";
     }
@@ -9669,6 +9672,9 @@ private:
       if (arguments.size() != 2)
         this->error(call, "mvnorm takes a mean vector and a covariance matrix.");
       // (C2470) a covariance that reads parameters may be proposed outside the positive definite matrices
+      const std::string once = this->covariance_once(st, arguments[1], context); // (C3100)
+      if (!once.empty())
+        return std::string((this->summing == nullptr) ? "ilike_model_dmvnorm_kept(" : "ilike_model_dmvnorm_once(") + "arma::colvec(arma::vectorise(" + x + ")), arma::colvec(arma::vectorise(" + this->matrix_code(arguments[0], context) + ")), " + once + ")";
       return std::string(this->parameters_read(arguments[1], context).empty() ? "dmvnorm(" : "ilike_model_dmvnorm(") + "arma::colvec(arma::vectorise(" + x + ")), arma::colvec(arma::vectorise(" + this->matrix_code(arguments[0], context) +
              ")), " + this->matrix_code(arguments[1], context) + ")";
     }
@@ -9862,8 +9868,408 @@ private:
     return false;
   }
 
+  // (C3060) integrate z with enumeration, as one term for each i: log sum_k q_k(i)
+  // prod_s f_s(... | z[i] = k), over the statements s that read z[i]. It is a
+  // statement for the generators (op "enumerate"), so its log density and all
+  // its gradients (in one pass) are generated as any factor's. The filter
+  // (a chain whose transition does not read the previous value) stays, for the
+  // draws of z, forward_backward(), second derivatives, and what is not
+  // written here (a distribution of a vector, z read through a node, ...)
+  struct EnumeratedSum
+  {
+    ModelStatement term;                                  // its loop is over i
+    std::vector<RecipeValue> weights;                     // q_k for each k, or one in terms of the index `k`
+    std::vector<std::vector<ModelStatement>> statements;  // for each k (or one), those reading z, without the loop over i
+    size_t K = 0;
+    std::string k;                                        // the index's name (empty: each k written out)
+  };
+  std::map<std::string, EnumeratedSum> enumerated_sums;
+  std::string term_weight; // (C3060: what multiplies the gradient of the term being written)
+  // (C3100) while the terms of a sum over z's values are written: the covariance of
+  // mvnorm or mvt is inverted once in an evaluation for each value, before the
+  // loop over i, if it does not change with i. The C++ name of what holds it
+  // (ilike_model_covariance), or "" if it does change
+  // (C3120) Elsewhere, for the rows of a loop, for (i in 1:n) X[i, ] ~ mvnorm(m, S):
+  // the last one inverted by this statement is kept (one for each thread) and
+  // used while S is the same, number for number. So also where each row is
+  // evaluated by a call of its own (a plate's terms)
+  const EnumeratedSum* summing = nullptr;
+  bool covariance_functions_written = false;
+  // (C3140: the covariances kept, by their text: one for all the functions, and
+  // statements, that use it)
+  std::map<std::string, size_t> covariances_kept;
+  std::string covariance_once(const ModelStatement &st, const RecipeValue &S, const CodeContext &context)
+  {
+    if ((context.hoist == nullptr) || this->dual_mode)
+      return "";
+    // (C3140, C3150) also for a statement on its own: a fixed covariance is the same
+    // at every evaluation, and one that reads parameters while only others move;
+    // the density and the gradient at a point share it too
+    std::set<std::string> changing;
+    if (this->summing != nullptr)
+      changing.insert(this->summing->term.loops[0].index);
+    for (const ModelLoop &loop : st.loops)
+      changing.insert(loop.index);
+    bool fixed = true, by_value = false;
+    std::function<void(const RecipeValue &)> look = [&](const RecipeValue &e) {
+      if (!e.is_list())
+        return;
+      if (kind_of(e) == "name")
+      {
+        const std::string name = e["name"].as_string();
+        fixed = fixed && !changing.count(name);
+        by_value = by_value || ((this->summing != nullptr) && !this->summing->k.empty() && (name == this->summing->k));
+      }
+      for (size_t k = 0; k < e.size(); ++k)
+        look(e[k]);
+    };
+    look(S);
+    if (!fixed)
+      return "";
+    const std::string random = this->parameters_read(S, context).empty() ? "false" : "true", code = this->matrix_code(S, context);
+    this->write_covariance_functions();
+    if (this->summing == nullptr) // (C3120)
+    {
+      const std::string key = "ilike_model_covariance_kept(" + code + ", " + random + ")";
+      auto found = context.hoist->names.find(key);
+      if (found != context.hoist->names.end())
+        return found->second;
+      const size_t at = this->covariances_kept.emplace(this->ilike_text(S), this->covariances_kept.size() + 1).first->second; // (C3140)
+      const std::string name = "ilike_ref" + std::to_string(++this->hoist_count);
+      context.hoist->declarations += "const ilike_model_covariance &" + name + " = ilike_model_covariance_kept<" + std::to_string(at) + ">(" +
+                                     code + ", " + random + ");\n";
+      context.hoist->names[key] = name;
+      return name;
+    }
+    if (!by_value)
+      return this->hoisted("ilike_model_covariance(" + code + ", " + random + ")", "const ilike_model_covariance", context);
+    return this->hoisted("ilike_model_covariances(" + std::to_string(this->summing->K) + ", " + random + ", [&](int " + this->summing->k + ") { return arma::mat(" + code + "); })",
+                         "const std::vector<ilike_model_covariance>", context) + "[(size_t)(" + this->summing->k + " - 1)]";
+  }
+  void write_covariance_functions()
+  {
+    if (!this->covariance_functions_written)
+      this->model_header += covariance_once_functions();
+    this->covariance_functions_written = true;
+  }
+  static std::string covariance_once_functions()
+  {
+    return
+      "// (C3100) a covariance matrix's inverse and log determinant, for many vectors; one that reads\n"
+      "// parameters and is not positive definite gives density 0, a fixed one is an error (as in dmvnorm)\n"
+      "struct ilike_model_covariance\n{\n  bool inside = false;\n  arma::mat inverse;\n  double log_det = 0.0;\n"
+      "  ilike_model_covariance() {}\n"
+      "  ilike_model_covariance(const arma::mat &S, bool random)\n  : inside(true)\n  {\n"
+      "    if (random && !S.is_finite())\n    {\n      this->outside(S);\n      return;\n    }\n"
+      "    try\n    {\n      this->log_det = arma::log_det_sympd(S);\n      this->inverse = arma::inv_sympd(S);\n    }\n"
+      "    catch (const std::runtime_error &)\n    {\n      if (!random) throw;\n      this->outside(S);\n    }\n  }\n"
+      "  void outside(const arma::mat &S)\n  {\n    this->inside = false;\n    this->inverse = arma::mat(arma::size(S), arma::fill::value(arma::datum::nan));\n  }\n"
+      "  double squared(const arma::colvec &x, const arma::colvec &m) const // (x - m)' S^-1 (x - m)\n  {\n"
+      "    const arma::uword p = this->inverse.n_rows;\n"
+      "    if ((x.n_elem != p) || (m.n_elem != p))\n      Rcpp::stop(\"mvnorm or mvt: the vector, its mean and the covariance matrix have different sizes.\");\n"
+      "    double q = 0.0;\n    for (arma::uword j = 0; j < p; ++j)\n    {\n      double each = 0.0;\n"
+      "      for (arma::uword i = 0; i < p; ++i) each += this->inverse(i, j)*(x[i] - m[i]);\n      q += each*(x[j] - m[j]);\n    }\n    return q;\n  }\n};\n"
+      "template <class F> inline std::vector<ilike_model_covariance> ilike_model_covariances(int K, bool random, const F &of)\n{\n"
+      "  std::vector<ilike_model_covariance> all;\n  all.reserve((size_t)K);\n  for (int k = 1; k <= K; ++k) all.emplace_back(of(k), random);\n  return all;\n}\n"
+      "inline double ilike_model_dmvnorm_once(const arma::colvec &x, const arma::colvec &m, const ilike_model_covariance &S)\n{\n"
+      "  if (!S.inside) return -std::numeric_limits<double>::infinity();\n"
+      "  return -((S.inverse.n_rows / 2.0) * std::log(2.0 * M_PI)) - 0.5 * S.log_det - 0.5 * S.squared(x, m);\n}\n"
+      "inline double ilike_model_dmvt_once(const arma::colvec &x, double nu, const arma::colvec &m, const ilike_model_covariance &S)\n{\n"
+      "  if (!S.inside || !(nu > 0.0)) return -std::numeric_limits<double>::infinity();\n  const double p = double(x.n_elem);\n"
+      "  return std::lgamma(0.5*(nu + p)) - std::lgamma(0.5*nu) - 0.5*p*std::log(nu*3.14159265358979323846) - 0.5*S.log_det -\n"
+      "         0.5*(nu + p)*std::log1p(S.squared(x, m)/nu);\n}\n"
+      "// (C3120) the last one that a statement needed (its number: at), while S is the same\n"
+      "template <int at> inline const ilike_model_covariance &ilike_model_covariance_kept(const arma::mat &S, bool random)\n{\n"
+      "  thread_local arma::mat last;\n  thread_local ilike_model_covariance kept;\n  thread_local bool made = false;\n"
+      "  if (!made || (last.n_rows != S.n_rows) || (last.n_cols != S.n_cols) || (std::memcmp(last.memptr(), S.memptr(), S.n_elem*sizeof(double)) != 0))\n"
+      "  {\n    made = false;\n    kept = ilike_model_covariance(S, random);\n    last = S;\n    made = true;\n  }\n  return kept;\n}\n"
+      "// (as dmvnorm, to the last digit)\n"
+      "inline double ilike_model_dmvnorm_kept(const arma::colvec &x, const arma::colvec &m, const ilike_model_covariance &S)\n{\n"
+      "  return S.inside ? dmvnorm_using_precomp(x, m, S.inverse, S.log_det) : -std::numeric_limits<double>::infinity();\n}\n\n";
+  }
+
+  // (C3070) the same for a vector's or matrix's derivatives
+  std::string weighted(const std::string &derivative) const
+  {
+    return this->term_weight.empty() ? derivative : "arma::mat(" + this->term_weight + "*(" + derivative + "))";
+  }
+
+  static RecipeValue replace_nodes(const RecipeValue &expression, const std::function<bool(const RecipeValue &, RecipeValue &)> &replace)
+  {
+    RecipeValue other;
+    if (!expression.is_list())
+      return expression;
+    if (replace(expression, other))
+      return other;
+    RecipeValue copy = RecipeValue::list();
+    const std::vector<std::string> names = expression.names();
+    for (size_t k = 0; k < expression.size(); ++k)
+      copy.push_back(replace_nodes(expression[k], replace), (k < names.size()) ? names[k] : std::string());
+    return copy;
+  }
+  static RecipeValue name_element(const std::string &name, const RecipeValue &at)
+  {
+    RecipeValue node = RecipeValue::list();
+    node.push_back(RecipeValue("name"), "expression");
+    node.push_back(RecipeValue(name), "name");
+    node.push_back(RecipeValue(""), "namespace");
+    return positioned(node, at);
+  }
+
+  // z's sum from its statement for (i in 1:n) z[i] ~ categorical(q) and those
+  // reading it; false if it cannot be written this way
+  bool find_enumerated_sum(const std::string &z, const ModelStatement &prior, double n, EnumeratedSum &sum)
+  {
+    static const std::set<std::string> numbers = {"norm", "lnorm", "gamma", "unif", "exp", "pois", "tnorm", "beta", "bern", "binom", "invgamma", "t",
+                                                  "cauchy", "halfnorm", "halfcauchy", "halft", "negbinom", "geom", "vonmises", "chisq", "weibull",
+                                                  "laplace", "logis",
+                                                  "mvnorm", "mvt", "dirichlet", "multinom", "categorical"}; // (C3070: of vectors too)
+    const std::string i = prior.loops[0].index;
+    const RecipeValue &q = prior.value["arguments"][0];
+    sum.K = this->categorical_size(q);
+    if (sum.K < 2)
+      return false;
+    std::vector<ModelStatement> readers;
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.variable == z) && !st.observed)
+        continue;
+      bool reads = this->reads_name(st.value, z);
+      for (size_t k = 0; k < st.indices.size(); ++k)
+        reads = reads || this->reads_name(st.indices[k], z);
+      for (const ModelLoop &loop : st.loops)
+        reads = reads || this->reads_name(loop.from, z) || this->reads_name(loop.to, z);
+      if (!reads)
+        continue;
+      if (!st.conjugate.empty() || this->statement_rates.count(st.variable))
+        return false;
+      if (st.op == "~")
+      {
+        if (!st.observed || !numbers.count(st.value["function"].as_string()) || !st.value["namespace"].as_string().empty())
+          return false;
+      }
+      else if ((st.op != "+=") || cpp_term(st.value))
+        return false;
+      // its loop over z's elements, from 1 to n, with the prior's name for its index
+      std::string own;
+      bool simple = true;
+      std::function<void(const RecipeValue &)> find = [&](const RecipeValue &e) {
+        if (!e.is_list())
+          return;
+        if ((kind_of(e) == "index") && (kind_of(e["target"]) == "name") && (e["target"]["name"].as_string() == z))
+        {
+          const bool named = (e["indices"].size() == 1) && (kind_of(e["indices"][0]) == "name");
+          const std::string index = named ? e["indices"][0]["name"].as_string() : std::string();
+          simple = simple && named && (own.empty() || (own == index));
+          own = index;
+          return;
+        }
+        if ((kind_of(e) == "name") && (e["name"].as_string() == z))
+          simple = false; // (z whole)
+        for (size_t k = 0; k < e.size(); ++k)
+          find(e[k]);
+      };
+      find(st.value);
+      for (size_t k = 0; k < st.indices.size(); ++k)
+        find(st.indices[k]);
+      if (!simple || own.empty())
+        return false; // (read through a node, or at another element)
+      ModelStatement inner = st;
+      inner.loops.clear();
+      bool found = false;
+      for (const ModelLoop &loop : st.loops)
+      {
+        double from = 0.0, to = 0.0;
+        if (loop.index == own)
+        {
+          if (!this->known_bound(loop.from, from) || !this->known_bound(loop.to, to) || (from != 1.0) || (to != n))
+            return false;
+          found = true;
+          continue;
+        }
+        if (loop.index == i)
+          return false;
+        inner.loops.push_back(loop);
+      }
+      if (!found)
+        return false;
+      const auto rename = [&](const RecipeValue &e, RecipeValue &other) {
+        if ((kind_of(e) != "name") || !e["namespace"].as_string().empty() || (e["name"].as_string() != own))
+          return false;
+        other = name_element(i, e);
+        return true;
+      };
+      inner.value = replace_nodes(inner.value, rename);
+      inner.indices = replace_nodes(inner.indices, rename);
+      for (ModelLoop &loop : inner.loops)
+      {
+        loop.from = replace_nodes(loop.from, rename);
+        loop.to = replace_nodes(loop.to, rename);
+      }
+      readers.push_back(inner);
+    }
+    if (readers.empty())
+      return false;
+    // (many values with weights that have an index: in a loop over them)
+    std::map<std::string, double> constants;
+    for (const std::string &constant : this->constant_names)
+    {
+      double value;
+      if (this->constant_number(constant, value))
+        constants[constant] = value;
+    }
+    arma::mat number;
+    const bool numeric_weights = this->numeric(substitute(q, constants), number);
+    const bool indexed = !numeric_weights && ((kind_of(q) == "name") || is_row(q));
+    if (indexed && (sum.K > 6))
+      sum.k = "ilike_" + z + "_k";
+    if (!numeric_weights && !indexed && (kind_of(q) != "vector"))
+      return false;
+    RecipeValue all = RecipeValue::list(); // (everything that the term reads)
+    for (size_t k = 1; k <= (sum.k.empty() ? sum.K : size_t(1)); ++k)
+    {
+      const RecipeValue at = sum.k.empty() ? number_element(double(k), prior.node) : name_element(sum.k, prior.node);
+      const RecipeValue weight = numeric_weights ? number_element(number(k - 1), prior.node)
+                               : (kind_of(q) == "vector") ? RecipeValue(q["elements"][k - 1])
+                               : is_row(q) ? indexed_element(q["target"], q["indices"][0], &at, prior.node)
+                               : indexed_element(q, at, NULL, prior.node);
+      sum.weights.push_back(weight);
+      all.push_back(weight, "");
+      const auto value = [&](const RecipeValue &e, RecipeValue &other) {
+        if ((kind_of(e) != "index") || (kind_of(e["target"]) != "name") || (e["target"]["name"].as_string() != z))
+          return false;
+        other = at;
+        return true;
+      };
+      std::vector<ModelStatement> given = readers;
+      for (ModelStatement &st : given)
+      {
+        st.value = replace_nodes(st.value, value);
+        st.indices = replace_nodes(st.indices, value);
+        all.push_back(st.value, "");
+        for (size_t j = 0; j < st.indices.size(); ++j)
+          all.push_back(st.indices[j], "");
+      }
+      sum.statements.push_back(given);
+    }
+    sum.term = prior;
+    sum.term.op = "enumerate";
+    sum.term.observed = true; // (z is not a variable of the term)
+    sum.term.indices = RecipeValue::list();
+    RecipeValue read = RecipeValue::list();
+    read.push_back(RecipeValue("vector"), "expression");
+    read.push_back(all, "elements");
+    sum.term.value = positioned(read, prior.node);
+    return true;
+  }
+
+  // the log terms ilike_l[k - 1] of one i, and ilike_t, the log of their sum
+  std::string enumerated_values_code(const EnumeratedSum &sum, const CodeContext &context)
+  {
+    const std::string size = std::to_string(sum.K);
+    std::string code = "double ilike_l[" + size + "];\n";
+    for (size_t j = 0; j < sum.weights.size(); ++j)
+    {
+      const std::string at = sum.k.empty() ? std::to_string(j) : (sum.k + " - 1");
+      CodeContext inner = context;
+      if (!sum.k.empty())
+        inner.indices.insert(sum.k);
+      // (an index outside its variable at this value of z: density 0 there)
+      std::string terms = "ilike_l[" + at + "] = std::log((double)(" + this->scalar_code(sum.weights[j], inner) + "));\n";
+      for (const ModelStatement &st : sum.statements[j])
+      {
+        CodeContext with = inner, outside = inner;
+        for (const ModelLoop &loop : st.loops)
+          with.indices.insert(loop.index);
+        terms += this->loops_code(st, outside, "ilike_l[" + at + "] += " + this->term_code(st, with) + ";\n", "");
+      }
+      terms = "try\n{\n" + indented_code(terms) + "}\ncatch (const ilike_model_outside &) { ilike_l[" + at + "] = -std::numeric_limits<double>::infinity(); }\n";
+      code += sum.k.empty() ? terms : ("for (int " + sum.k + " = 1; " + sum.k + " <= " + size + "; ++" + sum.k + ")\n{\n" + indented_code(terms) + "}\n");
+    }
+    return code + "double ilike_t = ilike_l[0];\nfor (int ilike_j = 1; ilike_j < " + size + "; ++ilike_j) if (!(ilike_l[ilike_j] <= ilike_t)) ilike_t = ilike_l[ilike_j];\n"
+           "if (std::isfinite(ilike_t))\n{\n  double ilike_s = 0.0;\n  for (int ilike_j = 0; ilike_j < " + size + "; ++ilike_j) ilike_s += std::exp(ilike_l[ilike_j] - ilike_t);\n"
+           "  ilike_t += std::log(ilike_s);\n}\n";
+  }
+
+  // the gradient of one i's term: each value's, times p(z[i] = k | y)
+  std::string enumerated_gradient_code(const EnumeratedSum &sum, const CodeContext &context)
+  {
+    this->dual_refuse(sum.term.node, "integrate " + sum.term.variable + " with enumeration");
+    std::string code = this->enumerated_values_code(sum, context);
+    const std::string weight = "ilike_w" + std::to_string(++this->gradient_temporaries);
+    for (size_t j = 0; j < sum.weights.size(); ++j)
+    {
+      const std::string at = sum.k.empty() ? std::to_string(j) : (sum.k + " - 1");
+      CodeContext inner = context;
+      if (!sum.k.empty())
+        inner.indices.insert(sum.k);
+      std::string terms = this->gradient_code(call_element("log", sum.weights[j], sum.term.node), weight, inner);
+      for (const ModelStatement &st : sum.statements[j])
+      {
+        CodeContext with = inner, outside = inner;
+        for (const ModelLoop &loop : st.loops)
+          with.indices.insert(loop.index);
+        this->term_weight = weight;
+        std::string term;
+        try
+        {
+          term = this->term_gradient_code(st, with);
+        }
+        catch (...)
+        {
+          this->term_weight.clear();
+          throw;
+        }
+        this->term_weight.clear();
+        terms += this->loops_code(st, outside, term, "");
+      }
+      terms = "const double " + weight + " = std::exp(ilike_l[" + at + "] - ilike_t);\nif (" + weight + " > 0.0)\n{\n" + indented_code(terms) + "}\n";
+      code += sum.k.empty() ? ("{\n" + indented_code(terms) + "}\n")
+                            : ("for (int " + sum.k + " = 1; " + sum.k + " <= " + std::to_string(sum.K) + "; ++" + sum.k + ")\n{\n" + indented_code(terms) + "}\n");
+    }
+    return "{\n" + indented_code(code) + "}\n";
+  }
+
+  // the functions of z's sum: its log density, and its gradients (with and
+  // without the density) in one pass; the names are put in `parameters`
+  void enumerated_functions(const std::string &z, RecipeValue &parameters)
+  {
+    auto found = this->enumerated_sums.find(z);
+    if (found == this->enumerated_sums.end())
+      return;
+    const EnumeratedSum &sum = found->second;
+    const std::string suffix = "enumerated_" + z, name = "ilike_model_log_likelihood_" + suffix;
+    this->summing = &sum;
+    try
+    {
+      CodeContext context, fresh;
+      context.indices.insert(sum.term.loops[0].index);
+      Hoist hoist;
+      context.hoist = &hoist;
+      const std::string term = "log_density += " + this->term_code(sum.term, context) + ";\n";
+      const std::string body = this->series_open(false, false) + "double log_density = 0.0;\n" + hoist.declarations + this->loops_code(sum.term, fresh, term, "") + "return log_density;\n";
+      const std::string gradient = this->generate_gradient("likelihood_" + suffix, std::vector<const ModelStatement*>(1, &sum.term), false);
+      this->deferred_function_code += "// integrate " + z + " with enumeration: the sum over its values (C3060)\ndouble " + name +
+                                      "(const Parameters &parameters, const Data &data)\n{\n  try\n  {\n" + indented_code(indented_code(body)) +
+                                      "  }\n  catch (const ilike_model_outside &)\n  {\n    return -std::numeric_limits<double>::infinity();\n  }\n}\n\n";
+      parameters.push_back(this->placeholder(name, "evaluate_log_likelihood"), "sum");
+      if (!gradient.empty())
+      {
+        parameters.push_back(this->placeholder(gradient + "_many", "plate_gradients"), "sum_gradients");
+        parameters.push_back(this->placeholder(gradient + "_many_value", "plate_value_gradients"), "sum_value_gradients");
+      }
+    }
+    catch (std::exception &e)
+    {
+      // (something the generators do not write: the filter does it)
+    }
+    this->summing = nullptr;
+  }
+
   std::string term_code(const ModelStatement &st, const CodeContext &context)
   {
+    if (st.op == "enumerate") // (C3060)
+      return "[&]() -> double\n{\n" + indented_code(this->enumerated_values_code(this->enumerated_sums.at(st.variable), context)) + "  return ilike_t;\n}()";
     if ((st.op == "+=") && cpp_term(st.value))
       return this->cpp_term_code(st.value, context);
     if (st.op == "+=")
@@ -10623,11 +11029,13 @@ private:
     if (f == "mvnorm")
     {
       const bool random_covariance = !this->parameters_read(arguments[1], context).empty(); // (C2470)
+      const std::string once = this->covariance_once(st, arguments[1], context); // (C3100)
       std::string code = "{\n  arma::colvec ilike_x = arma::vectorise(" + this->target_code(st, context, false) + ");\n"
-                         "  arma::colvec ilike_m = arma::vectorise(" + this->matrix_code(arguments[0], context) + ");\n"
+                         "  arma::colvec ilike_m = arma::vectorise(" + this->matrix_code(arguments[0], context) + ");\n" +
+                         (!once.empty() ? "  const arma::mat &ilike_Si = " + once + ".inverse;\n  arma::colvec ilike_r = ilike_Si*(ilike_x - ilike_m);\n" :
                          "  arma::mat ilike_S = " + this->matrix_code(arguments[1], context) + ";\n" +
                          (random_covariance ? "  const arma::mat ilike_Si = ilike_model_inv_sympd(ilike_S);\n" : "") +
-                         "  arma::colvec ilike_r = arma::solve(ilike_S, ilike_x - ilike_m, arma::solve_opts::likely_sympd);\n";
+                         "  arma::colvec ilike_r = arma::solve(ilike_S, ilike_x - ilike_m, arma::solve_opts::likely_sympd);\n");
       auto is_parameter = [&](const RecipeValue &e) {
         return kind_of(e) == "name" && !this->data_names.count(e["name"].as_string()) &&
                !this->constant_names.count(e["name"].as_string()); };
@@ -10636,11 +11044,11 @@ private:
         code += this->target_gradient_add(st, "-ilike_r", context);
       // (C407) the mean's gradient: r, passed back through the mean's
       // expression (a parameter by name as before; rows, %*%, sums)
-      code += indented_code(this->matrix_adjoint_code(arguments[0], "arma::mat(ilike_r)", context));
+      code += indented_code(this->matrix_adjoint_code(arguments[0], this->weighted("arma::mat(ilike_r)"), context));
       // (C232) d/dS = -S^-1/2 + S^-1 r r' S^-1/2 (= -S^-1/2 + r r'/2 in terms
       // of r = S^-1 (x - m)); (C408) passed back through the covariance's
       // expression, as the mean's (it reached only a parameter by name)
-      code += indented_code(this->matrix_adjoint_code(arguments[1], "arma::mat(-0.5*" + std::string(random_covariance ? "ilike_Si" : "arma::inv_sympd(ilike_S)") + " + 0.5*ilike_r*ilike_r.t())", context));
+      code += indented_code(this->matrix_adjoint_code(arguments[1], this->weighted("arma::mat(-0.5*" + std::string(random_covariance ? "ilike_Si" : "arma::inv_sympd(ilike_S)") + " + 0.5*ilike_r*ilike_r.t())"), context));
       return code + "}\n";
     }
     if (f == "abc_gaussian")
@@ -10917,23 +11325,25 @@ private:
       if (f == "mvt")
       {
         const bool random_scale = !this->parameters_read(arguments[2], context).empty(); // (C2470)
+        const std::string once = this->covariance_once(st, arguments[2], context); // (C3100)
         code += "  arma::colvec ilike_x = arma::vectorise(" + target + ");\n"
                 "  const double ilike_nu = " + this->scalar_code(arguments[0], context) + ";\n"
-                "  arma::colvec ilike_m = arma::vectorise(" + this->matrix_code(arguments[1], context) + ");\n"
+                "  arma::colvec ilike_m = arma::vectorise(" + this->matrix_code(arguments[1], context) + ");\n" +
+                (!once.empty() ? "  const arma::mat &ilike_Si = " + once + ".inverse;\n  arma::colvec ilike_r = ilike_Si*(ilike_x - ilike_m);\n" :
                 "  arma::mat ilike_S = " + this->matrix_code(arguments[2], context) + ";\n" +
                 (random_scale ? "  const arma::mat ilike_Si = ilike_model_inv_sympd(ilike_S);\n" : "") +
-                "  arma::colvec ilike_r = arma::solve(ilike_S, ilike_x - ilike_m, arma::solve_opts::likely_sympd);\n"
+                "  arma::colvec ilike_r = arma::solve(ilike_S, ilike_x - ilike_m, arma::solve_opts::likely_sympd);\n") +
                 "  const double ilike_q = arma::dot(ilike_x - ilike_m, ilike_r);\n"
                 "  arma::colvec ilike_w = ((ilike_nu + ilike_x.n_elem)/(ilike_nu + ilike_q))*ilike_r;\n";
         if (!st.observed)
           code += this->target_gradient_add(st, "-ilike_w", context);
         // (C407) the location's gradient w, passed back through its expression
-        code += indented_code(this->matrix_adjoint_code(arguments[1], "arma::mat(ilike_w)", context));
+        code += indented_code(this->matrix_adjoint_code(arguments[1], this->weighted("arma::mat(ilike_w)"), context));
         refuse_reading(arguments[0], "the degrees of freedom");
         // (C232) d/dS = -S^-1/2 + (nu + p)/2 S^-1 r r' S^-1/(nu + q), r = x - m;
         // (C408) passed back through the scale's expression
-        code += indented_code(this->matrix_adjoint_code(arguments[2], "arma::mat(-0.5*" + std::string(random_scale ? "ilike_Si" : "arma::inv_sympd(ilike_S)") + " + "
-                "0.5*((ilike_nu + ilike_x.n_elem)/(ilike_nu + ilike_q))*ilike_r*ilike_r.t())", context));
+        code += indented_code(this->matrix_adjoint_code(arguments[2], this->weighted("arma::mat(-0.5*" + std::string(random_scale ? "ilike_Si" : "arma::inv_sympd(ilike_S)") + " + "
+                "0.5*((ilike_nu + ilike_x.n_elem)/(ilike_nu + ilike_q))*ilike_r*ilike_r.t())"), context));
       }
       else if (f == "dirichlet")
       {
@@ -10943,7 +11353,8 @@ private:
           code += this->target_gradient_add(st, "arma::colvec((ilike_a - 1.0)/ilike_x)", context);
         std::string alpha = parameter_name(arguments[0]);
         const std::string d_alpha = "    arma::colvec ilike_d(ilike_a.n_elem);\n    const double ilike_s = R::digamma(arma::accu(ilike_a));\n"
-                                    "    for (arma::uword k = 0; k < ilike_a.n_elem; ++k) ilike_d[k] = ilike_s - R::digamma(ilike_a[k]) + std::log(ilike_x[k]);\n";
+                                    "    for (arma::uword k = 0; k < ilike_a.n_elem; ++k) ilike_d[k] = ilike_s - R::digamma(ilike_a[k]) + std::log(ilike_x[k]);\n" +
+                                    (this->term_weight.empty() ? std::string() : "    ilike_d *= " + this->term_weight + ";\n");
         if (!alpha.empty())
           code += "  {\n" + d_alpha + "  " + add_to(alpha, "ilike_d") + "  }\n";
         else
@@ -10958,10 +11369,10 @@ private:
                 "  arma::colvec ilike_p = arma::vectorise(" + this->matrix_code(arguments[1], context) + ");\n";
         std::string probabilities = parameter_name(arguments[1]);
         if (!probabilities.empty())
-          code += add_to(probabilities, "arma::colvec(ilike_x/ilike_p)");
+          code += add_to(probabilities, this->weighted("arma::colvec(ilike_x/ilike_p)"));
         else
           // (FS follow-up) probabilities written as an expression (C407)
-          code += indented_code(this->matrix_adjoint_code(arguments[1], "arma::mat(ilike_x/ilike_p)", context));
+          code += indented_code(this->matrix_adjoint_code(arguments[1], this->weighted("arma::mat(ilike_x/ilike_p)"), context));
       }
       else
       {
@@ -10971,7 +11382,8 @@ private:
         std::string probabilities = parameter_name(arguments[0]);
         const std::string one_hot = "    arma::colvec ilike_d(ilike_p.n_elem, arma::fill::zeros);\n"
                                     "    arma::uword ilike_k = (arma::uword)(ilike_x - 1.0);\n"
-                                    "    if (ilike_k < ilike_p.n_elem) ilike_d[ilike_k] = 1.0/ilike_p[ilike_k];\n";
+                                    "    if (ilike_k < ilike_p.n_elem) ilike_d[ilike_k] = 1.0/ilike_p[ilike_k];\n" +
+                                    (this->term_weight.empty() ? std::string() : "    ilike_d *= " + this->term_weight + ";\n");
         if (!probabilities.empty())
           code += "  {\n" + one_hot + "  " + add_to(probabilities, "ilike_d") + "  }\n";
         else
@@ -11190,6 +11602,14 @@ private:
       d[1] = "(" + x + " - " + v[0] + "*" + v[1] + ")";
     }
 
+    if (!this->term_weight.empty()) // (C3060)
+    {
+      for (std::string &each : d)
+        if (!each.empty())
+          each = "(" + this->term_weight + "*" + each + ")";
+      if (!dx.empty())
+        dx = "(" + this->term_weight + "*" + dx + ")";
+    }
     std::string code = "{\n  const double " + x + " = " + this->target_code(st, context, false) + ";\n";
     for (size_t k = 0; k < arguments.size() && k < 4; ++k)
       code += "  const double " + v[k] + " = " + this->scalar_code(arguments[k], context) + ";\n";
@@ -11218,8 +11638,10 @@ private:
 
   std::string term_gradient_code(const ModelStatement &st, const CodeContext &context)
   {
+    if (st.op == "enumerate") // (C3060)
+      return this->enumerated_gradient_code(this->enumerated_sums.at(st.variable), context);
     if (st.op == "+=")
-      return this->gradient_code(st.value, "1.0", context);
+      return this->gradient_code(st.value, this->term_weight.empty() ? std::string("1.0") : this->term_weight, context);
     return this->density_gradient_code(st, context);
   }
 
@@ -17504,7 +17926,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   // (FS5) the number of values K of categorical(p): p's length when p is
   // numbers (constants substituted) or data given as values, or the length of the concentrations of a
   // Dirichlet that p has (numbers, or a parameter vector alpha[k] ~ … in a
-  // loop to a number), as gibbs finds it (C227, C390); 0 when unknown
+  // loop to a number), as gibbs finds it (C227, C390); 0 when unknown.
+  // (C3030) Also a vector written with its elements, [theta, 1 - theta]; a node
+  // written element by element in a loop to a number; and a row, W[i, ], of
+  // data given as values or of Dirichlet vectors
   size_t categorical_size(const RecipeValue &probabilities)
   {
     std::map<std::string, double> constants;
@@ -17517,8 +17942,31 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     arma::mat number;
     if (this->numeric(substitute(probabilities, constants), number))
       return number.n_elem;
+    if (kind_of(probabilities) == "vector")
+    {
+      const RecipeValue &elements = probabilities["elements"];
+      for (size_t k = 0; k < elements.size(); ++k)
+        if ((kind_of(elements[k]) == "vector") || is_matrix_call(elements[k]))
+          return 0; // (a matrix, or a vector within it)
+      return elements.size();
+    }
+    if (is_row(probabilities) && (kind_of(probabilities["target"]) == "name"))
+    {
+      const std::string name = probabilities["target"]["name"].as_string();
+      for (const auto &item : this->literal_data)
+        if (item.first == name)
+          return item.second.as_matrix().n_cols;
+      for (const ModelStatement &other : this->model_statements)
+        if ((other.op == "~") && !other.observed && (other.variable == name) && row_target(other) &&
+            (other.value["function"].as_string() == "dirichlet"))
+          return this->categorical_size(other.value["arguments"][0]);
+      return 0;
+    }
     if (kind_of(probabilities) != "name")
       return 0;
+    arma::uword rows = 0, columns = 0;
+    if (this->looped_node(probabilities["name"].as_string(), rows, columns) && (columns == 1))
+      return rows;
     // (data given as values: their length)
     for (const auto &item : this->literal_data)
       if (item.first == probabilities["name"].as_string())
@@ -17539,6 +17987,35 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
               K = std::max(K, (size_t)number(0));
       }
     return K;
+  }
+
+  // (C3160) the length of a vector expression where it is known when compiling
+  // (0 if not): categorical_size's, a parameter written element by element,
+  // a row of a matrix parameter, and arithmetic on these
+  size_t vector_length(const RecipeValue &e)
+  {
+    const size_t K = this->categorical_size(e);
+    if (K > 0)
+      return K;
+    const std::string kind = kind_of(e);
+    if ((kind == "binary") && (e["operator"].as_string() != "%*%"))
+      return std::max(this->vector_length(e["left"]), this->vector_length(e["right"]));
+    if (kind == "unary")
+      return this->vector_length(e["operand"]);
+    const bool row = is_row(e) && (kind_of(e["target"]) == "name");
+    if (!row && (kind != "name"))
+      return 0;
+    const std::string name = row ? e["target"]["name"].as_string() : e["name"].as_string();
+    double largest = 0.0;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "~") && !st.observed && (st.variable == name) && (st.indices.size() == (row ? 2 : 1)) && !row_target(st))
+        for (const ModelLoop &loop : st.loops)
+        {
+          double to = 0.0;
+          if (is_name_node(st.indices[row ? 1 : 0], loop.index) && this->known_bound(loop.to, to))
+            largest = std::max(largest, to);
+        }
+    return size_t(largest);
   }
 
   // (FS5) the variables of sample_path(x) moves
@@ -18101,6 +18578,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (this->reads_name(st.value, z))
         this->error(st.node, who + ": the probabilities of " + z + "[i] read " + z + " (so the values are not independent; a chain "
                              "reading " + z + "[i - 1] is integrate " + z + " with forward).");
+      {
+        EnumeratedSum sum; // (C3060)
+        if (this->find_enumerated_sum(z, st, to, sum))
+          this->enumerated_sums[z] = sum;
+      }
       ModelStatement first = st, rest = st;
       first.loops.clear();
       RecipeValue one = RecipeValue::list();
@@ -18379,7 +18861,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           const size_t K = this->categorical_size(initial->value["arguments"][0]);
           if (K < 2)
             this->error(initial->node, who + ": the number of values K must be known when compiling: the probabilities p of " + first +
-                                       " ~ categorical(p) are numbers (or constants or data given as values), or p has a Dirichlet distribution with such concentrations.");
+                                       " ~ categorical(p) are numbers (or constants or data given as values), a vector written with its elements ([theta, 1 - theta]), "
+                                       "a node written element by element, or p has a Dirichlet distribution with such concentrations.");
           double length = 1.0;
           if (m.rows.count(v))
           {
@@ -19023,7 +19506,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (m.states > 0)
         parameters.push_back(RecipeValue((double)m.states), "states");
       if (m.independent)
+      {
         parameters.push_back(RecipeValue(true), "independent");
+        this->enumerated_functions(x, parameters); // (C3060)
+      }
       if (!m.finite_names.empty())
       {
         parameters.push_back(RecipeValue(m.finite_names), "finite_names");
@@ -23276,18 +23762,31 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return std::vector<std::string>(reads.begin(), reads.end());
   }
 
+  // (C3160) whether a parameter is written by rows of Dirichlet draws
+  bool dirichlet_rows(const std::string &variable) const
+  {
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.variable == variable) && !st.observed && row_target(st) && (st.value["function"].as_string() == "dirichlet"))
+        return true;
+    return false;
+  }
+
   // the transform of a variable from its support in the model section
   // (transform = auto): NULL when it needs none (or the support is not known)
   RecipeValue automatic_transform(const std::string &variable)
   {
-    // (step 2b) a variable written by rows: the transforms of a whole
-    // variable (a simplex, a covariance) do not apply, and none per row is
-    // written yet
+    // (C3160) a variable written by rows of Dirichlet draws: a simplex for each row
     for (const ModelStatement &st : this->model_statements)
       if ((st.variable == variable) && !st.observed && row_target(st) && (st.value["function"].as_string() == "dirichlet"))
-        this->error(st.node, variable + " is written by rows of Dirichlet draws (" + variable + "[e, ] ~ dirichlet(…)); the automatic "
-                    "transforms (transform = auto) have none for it yet (a simplex per row): move it with metropolis or "
-                    "metropolis_hastings moves, or integrate it out.");
+      {
+        const size_t K = this->vector_length(st.value["arguments"][0]);
+        if (K < 2)
+          this->error(st.node, variable + " is written by rows of Dirichlet draws (" + variable + "[e, ] ~ dirichlet(a)); the transform that keeps each "
+                      "row's sum at 1 (transform = auto) needs the length of a, of two or more, known when compiling: numbers, data given as "
+                      "values, or a parameter written element by element in a loop to a number. Or move it with metropolis moves on its elements "
+                      "(transform = none), or integrate it out.");
+        return transform_item(variable, "simplex_rows", double(K), 0.0);
+      }
     RecipeValue call = this->distribution_of(variable);
     if (!call.is_null())
     {
@@ -23378,7 +23877,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           {
             if (arguments.size() != 1)
               this->error(item, f + "(" + x + ") takes only the variable.");
-            list.push_back(transform_item(x, f, 0.0, 0.0));
+            if ((f == "simplex") && this->dirichlet_rows(x)) // (C3160)
+              list.push_back(this->automatic_transform(x));
+            else
+              list.push_back(transform_item(x, f, 0.0, 0.0));
             continue;
           }
           if (f == "ordered") // (C2790)
@@ -28821,9 +29323,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (arguments.has("averaged"))
       {
         const RecipeValue &value = arguments.named["averaged"];
-        if ((kind_of(value) != "name") || ((value["name"].as_string() != "true") && (value["name"].as_string() != "false")))
+        if (kind_of(value) != "logical")
           this->error(value, usage + ": averaged is true or false.");
-        averaged = (value["name"].as_string() == "true");
+        averaged = value["value"].as_bool();
       }
       entry.push_back(this->function_placeholder(arguments.positional[0], "adapt_" + p + "_proposal", "the adaptation"),
                       "adapt_" + p + "_proposal");

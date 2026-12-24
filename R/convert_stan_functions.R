@@ -251,6 +251,11 @@ stan_expand <- function(tr, e, depth = 0)
     return(list(kind = "number", value = value, text = stan_number_text(value)))
   }
   if (!own && ((e$name %in% c("square", "inv")) || !is.na(stan_functions[e$name]))) return(e)
+  if (!own && e$name == "log_sum_exp" && length(e$arguments) == 1) # (C3160)
+  {
+    sum = stan_running_sum(tr, e$arguments[[1]])
+    if (!is.null(sum)) return(sum)
+  }
   f = if (!own && ((e$name == "log_sum_exp" && length(e$arguments) == 1) || e$name == "categorical_logit_lpmf")) NULL else stan_find_function(tr$functions, e$name, length(e$arguments))
   if (is.null(f))
   {
@@ -283,6 +288,57 @@ stan_expand <- function(tr, e, depth = 0)
   tryCatch(stan_symbolic_call(tr, e), error = function(err)
     stop("convert_stan_model: the function ", e$name, " cannot be translated here: ",
          sub("^convert_stan_model: (transformed data: )?", "", conditionMessage(err)), call. = FALSE))
+}
+
+# (C3160) log_sum_exp of a long vector: written out, each element needs the maximum
+# of all of them. Instead a node of the logs of the partial sums, each from the
+# one before it, computed once in an evaluation; its last element is the value.
+# NULL where it does not apply (short, inside a loop, or no expression for its
+# elements). tr$sums holds the nodes; stan_emit_sums writes those that are read.
+stan_running_sum <- function(tr, x)
+{
+  if (length(tr$indices) > 0 || is.null(tr$declarations)) return(NULL)
+  x = stan_expand(tr, x)
+  shape = tryCatch(stan_shape_of(tr, x), error = function(err) NULL)
+  if (is.null(shape) || length(shape$n) != 1 || shape$n < 20) return(NULL)
+  n = shape$n
+  if (is.null(tryCatch(stan_element(tr, x, "i0"), error = function(err) NULL))) return(NULL)
+  found = Filter(function(s) identical(s$x, x), tr$sums)
+  if (length(found) > 0) name = found[[1]]$name
+  else
+  {
+    name = stan_fresh_name(tr, paste0("log_sum", length(tr$sums) + 1))
+    tr$declarations[[name]] = list(kind = "declare", name = name, type = "vector", sizes = list(stan_number_node(n)), array_dims = list(), role = "node")
+    tr$assigned = c(tr$assigned, name)
+    tr$sums = c(tr$sums, list(list(name = name, x = x, n = n)))
+  }
+  list(kind = "index", target = stan_name_node(name), indices = list(stan_number_node(n)))
+}
+
+stan_emit_sums <- function(tr)
+{
+  tr$depth = 1
+  tr$indices = character(0)
+  # (the last first: one may read another, which was made before it)
+  for (s in rev(tr$sums))
+    if (stan_reads_name(tr, s$name))
+    {
+      i = stan_new_index(tr)
+      text = function(at) stan_element(tr, s$x, at)
+      before = paste0(s$name, "[", i, " - 1]")
+      stan_line(tr, "// the log of a sum of exponentials, by its partial sums")
+      this = text(i)
+      if (s$x$kind != "name")
+      {
+        # (its elements are read several times)
+        of = stan_fresh_name(tr, paste0(s$name, "_term"))
+        stan_line(tr, paste0("for (", i, " in 1:", s$n, ") ", of, "[", i, "] <- ", this))
+        this = paste0(of, "[", i, "]")
+      }
+      # (a term may be log(0))
+      stan_line(tr, paste0("for (", i, " in 1:", s$n, ") ", s$name, "[", i, "] <- ifelse(", i, " == 1, ", sub(paste0("[", i, "]"), "[1]", this, fixed = TRUE),
+                           ", ifelse(", this, " == -Inf, ", before, ", max(", before, ", ", this, ") + log1p(exp(-abs(", before, " - ", this, ")))))"))
+    }
 }
 
 # calls that stan_shape_of and stan_element take element by element

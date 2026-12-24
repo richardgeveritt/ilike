@@ -13,6 +13,8 @@ coupling_section <- function(entry, kind, w)
   document = w$document
   if (any(particle_moves %in% names(entry)))
     return(particle_coupling(entry, w))
+  if (any(c("multiple_try", "delayed_rejection", "screen", "exchange", "split_merge", "annealed", "averaged", "involution") %in% names(entry)))
+    not_described("the coupling of its acceptance step")
   given = entry$coupling
   asked = if (is.null(given)) "automatic" else given$kind
   mark = if (asked == "automatic") " (default)" else ""

@@ -137,6 +137,14 @@ public:
         return true;
     return false;
   }
+  // (C3060) the value and gradients of a single likelihood factor that gives them
+  // in one pass; false if it does not, or there are other factors
+  bool evaluate_with_gradients(const std::vector<std::string> &variables, const Parameters &parameters,
+                               double* value, std::vector<arma::mat> &gradients) const
+  {
+    return (this->numerator_likelihood_factors.size() == 1) && this->numerator_distribution_factors.empty() && this->numerator_proposals.empty() &&
+           this->numerator_likelihood_factors[0]->evaluate_with_gradients(variables, parameters, value, gradients);
+  }
   bool supports_reinitialise() const { return true; }
   // (CS2) unless a factor keeps state while evaluating (ssm(…, path = x)'s filter)
   bool supports_parallel_chunks() const

@@ -43,6 +43,12 @@ public:
   virtual arma::mat likelihood_evaluate_gradient(const std::string &variable,
                                                  const Parameters &input) const=0;
   
+  // (C3060) the value, and the gradients in several variables, in one pass;
+  // false (nothing changed) if the factor has no such function. value NULL:
+  // only the gradients are wanted
+  virtual bool evaluate_with_gradients(const std::vector<std::string> &variables, const Parameters &input,
+                                       double* value, std::vector<arma::mat> &gradients) const { return false; }
+  
   void set_data(Data* data_in);
   
 protected:

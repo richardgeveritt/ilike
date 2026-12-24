@@ -125,7 +125,7 @@ test_that("what cannot be translated is refused with a message naming the variab
   refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=pm.Dirichlet.dist([[1, 2], [2, 1]]), observed=[0.5, 0.5])", "y: a mixture of distributions of vectors (Dirichlet)")
   refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=[pm.VonMises.dist(0, 1), pm.Normal.dist(3, 1)], observed=y2)", "y: the distribution VonMises cannot be written as an expression")
   refuse("pm.Mixture('x', w=[0.5, 0.5], comp_dists=[pm.HalfNormal.dist(1), pm.Normal.dist(3, 1)])", "x: a mixture is translated for observed variables")
-  refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=pm.LogNormal.dist([0, 1], 1), observed=[0.0, 1.0])", "y: the data have a value of 0, at the limit")
+  refuse("pm.Mixture('y', w=[0.5, 0.5], comp_dists=[pm.LogNormal.dist(0, 1), pm.Normal.dist(0, 1)], observed=[0.0, 1.0])", "y: the data have a value of 0, at the limit")
   refuse("pm.HurdlePoisson('y', psi=0.5, mu=1, observed=[0, 1])", "y: the distribution Hurdle")
   refuse("pm.Censored('y', pm.Normal.dist(0, 1), lower=0, upper=None, observed=y2)", "y: the distribution Censored")
   refuse("pm.Normal('y', pm.Normal.dist(0, 1), 1, observed=y2)", "y: a random variable that is not one of the model's named variables")

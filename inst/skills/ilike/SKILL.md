@@ -227,7 +227,7 @@ compile and see.
   `lang_finite_state_statements.ilike`),
   or `ffbs(x)` on the same statements without `integrate`;
   independent discrete variables (a mixture's allocations): one statement `for (i in 1:n) z[i] ~ categorical(q)` and
-  `integrate z with enumeration` sum each z[i] out exactly (gradients too; `sample_path(z)` draws them;
+  `integrate z with enumeration` (q a Dirichlet vector, data, or written out, `[theta, 1 - theta]`) sum each z[i] out exactly (gradients too; `sample_path(z)` draws them;
   `forward_backward()` gives p(z_i = k | y); `lang_mixture_enumeration.ilike`);
   `forward_backward(recipe, parameters = list(…))` gives the exact filtering/smoothing probabilities (T x K), the
   Viterbi path and the log-likelihood (`pairwise = TRUE` for p(x_t, x_{t+1} | y)); `forward_backward(recipe,

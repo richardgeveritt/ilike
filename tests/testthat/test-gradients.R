@@ -182,3 +182,64 @@ test_that("the gradients of bern and binom are finite where the probability is 0
   expect_equal(g$gradient, -1/0.6 + 2/0.4 + (-3*3*0.4^2/(1 - 0.4^3)) + (2/0.4 - 1/0.6), tolerance = 1e-10)
   expect_lt(abs(g$error), 1e-6)
 })
+
+# (C3120) the covariance of mvnorm and mvt in a loop over rows is inverted once
+# while it is the same: two such statements, and one whose covariance changes
+# with the row, at points with other covariances, in parallel too
+test_that("mvnorm and mvt over the rows of a matrix: densities, gradients, and parallel moves", {
+  set.seed(1)
+  X = matrix(round(rnorm(24), 2), 12)
+  g = rep(1:3, 4); u = seq(1, 2, length.out = 12)
+  f = withr::local_tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { X = [", paste(apply(X, 1, function(r) paste0("[", r[1], ", ", r[2], "]")), collapse = ", "), "]; Y = [[1, 2], [0, 1], [2, 2]]; g = [",
+                      paste(g, collapse = ", "), "]; u = [", paste(u, collapse = ", "), "] }"), "model {",
+               "  for (d in 1:2) m[d] ~ norm(0, 1)", "  s ~ gamma(2, 1)", "  S ~ invwishart(5, [[1, 0], [0, 1]])", "  for (h in 1:3) b[h, ] ~ mvnorm(m, S)",
+               "  for (i in 1:12) X[i, ] ~ mvnorm(b[g[i], ], [[s, 0.3], [0.3, 1]])", "  for (i in 1:3) Y[i, ] ~ mvt(4, m, S)",
+               "  for (i in 1:12) factor f += 0 * u[i]", "}", "algorithm a {", "  sequence = annealing(power, [0, 0.5, 1])",
+               "  move v = metropolis_hastings(hmc([m, s, b], step = 0.05, steps = 5), transform = auto)", "}"), f)
+  r = ilike::compile(f)
+  normal = function(x, m, S) -log(2*pi) - log(det(S))/2 - sum((x - m)*solve(S, x - m))/2
+  t4 = function(x, m, S) lgamma(3) - lgamma(2) - log(4*pi) - log(det(S))/2 - 3*log1p(sum((x - m)*solve(S, x - m))/4)
+  Y = rbind(c(1, 2), c(0, 1), c(2, 2))
+  value = function(p) sum(dnorm(p$m, log = TRUE)) + dgamma(p$s, 2, 1, log = TRUE) + 
+    (-5*log(2) - (log(pi)/2 + lgamma(2.5) + lgamma(2)) - 4*log(det(p$S)) - sum(diag(solve(p$S)))/2) + sum(apply(p$b, 1, normal, p$m, p$S)) +
+    sum(sapply(1:12, function(i) normal(X[i, ], p$b[g[i], ], rbind(c(p$s, 0.3), c(0.3, 1))))) + sum(apply(Y, 1, t4, p$m, p$S))
+  points = list(list(m = c(0.2, 0.5), s = 1.2, S = rbind(c(1.5, 0.3), c(0.3, 0.8)), b = matrix(c(0.1, 0.4, -0.3, 1, 0.6, 0.2), 3)),
+                list(m = c(-0.4, 0.1), s = 0.7, S = rbind(c(0.6, -0.1), c(-0.1, 2)), b = matrix(c(1.1, -0.4, 0.3, 0, 0.6, 1.2), 3)))
+  for (p in points[c(1, 2, 1)]) # (back to the first covariance)
+  {
+    expect_equal(ilike::evaluate_log(r, parameters = p), value(p), tolerance = 1e-10)
+    error = ilike::check_gradient(r, p)
+    expect_lt(max(abs(error$error)[error$variable != "S"]), 1e-5)
+  }
+  # not positive definite: density 0, and the next point is not affected
+  expect_identical(ilike::evaluate_log(r, parameters = utils::modifyList(points[[1]], list(s = 0.05))), -Inf)
+  expect_equal(ilike::evaluate_log(r, parameters = points[[1]]), value(points[[1]]), tolerance = 1e-10)
+  run = function(parallel) suppressMessages(as.numeric(ilike::SMC_with_MCMC(r, number_of_particles = 200, results_name = "", seed = 1, parallel = parallel)))
+  expect_identical(run(TRUE), run(FALSE))
+})
+
+# (C3140, C3150) one statement: the inverse of its covariance is kept between
+# evaluations while it is the same, one for each covariance, fixed or not
+test_that("mvnorm and mvt in one statement: two fixed covariances, and one that reads a parameter", {
+  y = c(0.3, -1.1, 0.8)
+  S1 = rbind(c(2, 0.5, 0.1), c(0.5, 1, 0.2), c(0.1, 0.2, 1.5)); S2 = diag(c(1, 2, 3))
+  text = function(M) paste0("[", paste(apply(M, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+  f = withr::local_tempfile(fileext = ".ilike")
+  writeLines(c(paste0("data { y = [0.3, -1.1, 0.8]; v = [1, 0, 2]; w = [0.5, 0.5, 0]; S1 = ", text(S1), "; S2 = ", text(S2), " }"), "model {",
+               "  m ~ mvnorm([0, 0, 0], S2)", "  s ~ gamma(2, 1)", "  y ~ mvnorm(m, S1)", "  v ~ mvt(4, m, S1)", "  w ~ mvnorm(m, [[s, 0.5, 0], [0.5, 1, 0], [0, 0, 1]])", "}"), f)
+  r = ilike::compile(f)
+  normal = function(x, m, S) -1.5*log(2*pi) - log(det(S))/2 - sum((x - m)*solve(S, x - m))/2
+  value = function(p) normal(p$m, 0, S2) + dgamma(p$s, 2, 1, log = TRUE) + normal(y, p$m, S1) + normal(c(0.5, 0.5, 0), p$m, rbind(c(p$s, 0.5, 0), c(0.5, 1, 0), c(0, 0, 1))) +
+    lgamma(3.5) - lgamma(2) - 1.5*log(4*pi) - log(det(S1))/2 - 3.5*log1p(sum((c(1, 0, 2) - p$m)*solve(S1, c(1, 0, 2) - p$m))/4)
+  for (p in list(list(m = c(0.1, 0.2, 0.3), s = 1), list(m = c(-1, 0.5, 2), s = 0.4), list(m = c(0.1, 0.2, 0.3), s = 3)))
+  {
+    expect_equal(ilike::evaluate_log(r, parameters = p), value(p), tolerance = 1e-12)
+    expect_lt(max(abs(ilike::check_gradient(r, p)$error)), 1e-6)
+  }
+  # not positive definite: density 0, and the next point is not affected
+  p = list(m = c(0.1, 0.2, 0.3), s = 0.2)
+  expect_identical(ilike::evaluate_log(r, parameters = p), -Inf)
+  p$s = 3
+  expect_equal(ilike::evaluate_log(r, parameters = p), value(p), tolerance = 1e-12)
+})

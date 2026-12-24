@@ -11,17 +11,32 @@
 particle_covariance <-
   paste0("$S$ is the weighted covariance matrix of all the parameters over the particles, $S = \\left(1 - \\sum_{i} W_{i}^{2}\\right)^{-1} \\sum_{i} W_{i} \\left(X_{i} - \\bar{X}\\right) \\left(X_{i} - \\bar{X}\\right)^{\\top}$ with $\\bar{X} = \\sum_{i} W_{i} X_{i}$, shrunk towards its diagonal if it is not positive definite")
 
+# (one adaptation, or several of them: smc_adapt = [a, b])
+smc_adaptation_nodes <- function(node)
+  if (is.null(node)) list() else if (is.null(node$type) && is.null(node$builtin)) unname(as.list(node)) else list(node)
+smc_adaptation_types <- function(node)
+  vapply(smc_adaptation_nodes(node), function(n) if (is.null(n$type)) as.character(n$builtin) else as.character(n$type), character(1))
+
 smc_adaptation <- function(node, m, w)
 {
-  if (is.null(node$type) && is.null(node$builtin))
-    not_described("it has several adaptations to the particles")
+  nodes = smc_adaptation_nodes(node)
+  if (length(nodes) > 1)
+    return(c(w$document$paragraph(paste0("The move has ", length(nodes), " adaptations to the particles, which are made in this order.")), unlist(lapply(nodes, smc_adaptation, m = m, w = w))))
+  node = nodes[[1]]
   a = bound_arguments(node, "smc_adaptor", w$constants)
-  if (a$name != "gaussian")
-    not_described(paste("it is adapted to the particles by", a$name))
   if (isTRUE(m$independent))
     not_described("its distribution is set from the particles")
+  if (a$name %in% names(smc_adaptor_templates))
+  {
+    text = smc_adaptor_templates[[a$name]](a, m, w)
+    unused_arguments(a)
+    return(text)
+  }
+  if (a$name != "gaussian")
+    not_described(paste("it is adapted to the particles by", a$name))
   c_given = is_given(a, "c")
-  text = paste0("Before it is used at a target, $C$ is set from the weighted particles: to the covariance of $", m$x, "$ given the parameters that are not in the move, $C = S_{xx} - S_{xr} S_{rr}^{-1} S_{rx}$, where $x$ marks $",
+  text = if (!is.null(m$subspace)) paste0("Before it is used at a target, but after the subspace is found, $C$ is set to $", subspace_covariance(m$x, if (m$subspace$active) m$subspace$s$k else paste0("\\left(d - ", m$subspace$s$k, "\\right)")), "$.") else
+    paste0("Before it is used at a target, $C$ is set from the weighted particles: to the covariance of $", m$x, "$ given the parameters that are not in the move, $C = S_{xx} - S_{xr} S_{rr}^{-1} S_{rx}$, where $x$ marks $",
                 m$x, "$ and $r$ the others ($C = S$ if there are none). Here ", particle_covariance, if (m$x == "z") ", with the move's variables on its scale" else "", ".",
                 if (m$type == "mirror") " The centre $c$ is set to the weighted mean." else "")
   scale = if (c_given)
@@ -43,6 +58,12 @@ smc_adaptation <- function(node, m, w)
 smc_element_adaptation <- function(node, h, x, w)
 {
   a = bound_arguments(node, "smc_adaptor", w$constants)
+  if (a$name == "esjd")
+  {
+    text = esjd_text(a, list(type = "elements", x = x, h = h), w)
+    unused_arguments(a)
+    return(text)
+  }
   if (a$name != "gaussian")
     not_described(paste("its elements are adapted to the particles by", a$name))
   constant = if (is_given(a, "c")) argument(a, "c") else 2.38
@@ -120,12 +141,15 @@ describe_sequence <- function(run, w)
     # (objective = posterior: the prior too is raised, by the powers above 1 only
     # when it is what the particles start from; whole_posterior: by every power)
     raised = if (!is.null(listed)) as.integer(listed) else if (from_prior && (objective != "whole_posterior")) setdiff(target, priors) else target
+    # (anneal = inside, with the points a variable: the power is inside the average)
+    w$inside = Filter(function(k) { node = w$factors[[k]]$algorithmic_likelihood; is.list(node) && identical(node$parameters$anneal, "inside") && !is.null(node$parameters$as) }, raised)
     rest = setdiff(target, raised)
     above = from_prior && (objective == "posterior")
+    outer = setdiff(raised, w$inside)
     power = function(numbers, exponent) paste0(if (length(numbers) == 1) paste0(factor_symbol(w$factor_names[numbers]), "\\left(X\\right)") else paste0("\\left(", factor_product(numbers, w), "\\right)"), "^{", exponent, "}")
     parts = c(if (length(rest) > 0) { if (above) power(rest, "\\max\\left\\{1, \\lambda_{t}\\right\\}") else factor_product(rest, w) },
               if (!from_prior && is.null(listed)) (if (objective == "likelihood") "q\\left(X\\right)^{1 - \\lambda_{t}}" else "q\\left(X\\right)^{\\max\\left\\{0, 1 - \\lambda_{t}\\right\\}}"),
-              if (length(raised) > 0) power(raised, "\\lambda_{t}"))
+              if (length(outer) > 0) power(outer, "\\lambda_{t}"), vapply(w$inside, function(k) paste0(factor_symbol(w$factor_names[k]), "\\left(X; \\lambda_{t}\\right)"), character(1)))
     lines = paste0("\\gamma_{t}\\left(X\\right) &= ", paste(parts, collapse = " \\, "))
     text = NULL
   }
@@ -234,7 +258,6 @@ samplers_not_described <- function(run, w)
 {
   recipe = run$recipe
   reasons = c(if (!is.null(recipe$tsmc)) "jumps between models",
-              if (length(recipe$subspaces) > 0) "active subspaces",
               if (!is.null(recipe$saem)) "maximisation by SAEM",
               if (!is.null(recipe$pgd)) "maximisation by particle gradient descent",
               if (!is.null(recipe$twisting) && !identical(run$weighting, "backward")) "twisting",
@@ -433,6 +456,8 @@ describe_smc <- function(run, w)
   iterations = part(describe_iterations(run, w))
   choice = if (is.null(sequence)) NULL else part(describe_next_target(run, sequence, w))
   ending = if (is.null(sequence)) NULL else part(describe_smc_termination(run, sequence, w))
+  w$recipe_sequence = if (is.null(sequence)) "none" else sequence$name
+  subspaces = if (is.null(sequence)) NULL else part(subspace_plan(run, w, sequence, kernel_sampler))
   drawn = part(drawn_paths(run, w, sequence$raised))
   first$step = paste0(first$step, drawn$step)
 
@@ -497,7 +522,7 @@ describe_smc <- function(run, w)
     add(whole_not_described(w))
   else
     add(if (kernel_sampler) kernel_sampler_steps(run, w, first, sequence, choice, resampling, iterations, ending, sweep, kernel, plan)
-        else moves_sampler_steps(run, w, first, choice, resampling, iterations, ending, sweep, recipe))
+        else moves_sampler_steps(run, w, first, choice, resampling, iterations, ending, sweep, recipe, subspaces))
   if ((length(w$whole) == 0) && !is.null(drawn$note))
     add(document$paragraph(drawn$note))
   unmoved = setdiff(recipe$unmoved_variables, names(run$fixed))
@@ -510,11 +535,12 @@ describe_smc <- function(run, w)
     add(document$paragraph(paste0("$K\\left(\\cdot \\mid X\\right)$ changes the parameters below and keeps the others.")))
     add(kernel$body)
   }
+  add(subspaces$sections)
   add(move_sections(moves, w, skipped))
 
   if (!identical(as.character(run$estimator), "product"))
     w$add_missing(paste("estimator", paste(unlist(run$estimator), collapse = ", ")), "the estimate of the evidence returned is not the product written above")
-  list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "kernel_only_moves", "smc_kernel", "dc_tree", "tsmc", "subspaces", "saem", "pgd", "twisting", "annealing_objective", "annealing_from", "level_set_objective",
+  list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "kernel_only_moves", "smc_kernel", "dc_tree", "tsmc", "subspaces", "subspace_points", "transformations", "saem", "pgd", "twisting", "annealing_objective", "annealing_from", "level_set_objective",
                               "waste_free_chains", "waste_free_chunk_size", "initial_points", "move_only_after_resampling", "smc_estimator", "record_schedule", "ilike_pass_allowed",
                               "marginal_parallel", "marginal_grain_size"),
                     c("mcmc_termination", "mcmc_weights", "smc_sequence", "enk_sequence", "adaptive_target", "adaptive_resampling", "resampling_scheme", "smc_termination", "smoothing", "smoothing_above", "dc_tree"), "SMC")
@@ -525,19 +551,19 @@ start_step <- function(first)
   if (!is.null(first$start)) first$start else paste0("For $i = 1, \\ldots, P$, independently: ", sub("^Draw", "draw", first$step), ", and set $W_{i} = 1 / P$. Set $\\hat{Z} = 1$ and $\\gamma_{0} = ", first$tex, "$.")
 reweight_lines <- "w_{i} = \\frac{\\gamma_{t}\\left(X_{i}\\right)}{\\gamma_{t - 1}\\left(X_{i}\\right)}"
 
-moves_sampler_steps <- function(run, w, first, choice, resampling, iterations, ending, sweep, recipe)
+moves_sampler_steps <- function(run, w, first, choice, resampling, iterations, ending, sweep, recipe, subspaces = NULL)
 {
   document = w$document
   moving = if (is.null(sweep)) NULL else c(list(paste0("Move each particle, independently, by $N$ iterations of the following MCMC, which has target $\\gamma_{t}$.", if (is.null(iterations$step)) "" else paste0(" ", iterations$step))), sweep)
   filters = data_steps(w)
-  steps = list(choice$step,
+  steps = c(list(choice$step), as.list(subspaces$before), list(
              paste0("Reweight: $", reweight_lines, "$, then $\\hat{Z} \\leftarrow \\hat{Z} \\sum_{i} W_{i} w_{i}$ and $W_{i} \\leftarrow W_{i} w_{i} / \\sum_{k} W_{k} w_{k}$."),
-             paste0("Stop if $\\gamma_{t}$ is the last target.", ending),
+             paste0("Stop if $\\gamma_{t}$ is the last target.", ending)), as.list(subspaces$after), list(
              if (uses_particles(recipe)) "Adapt the moves to the weighted particles, as described with each move." else NULL,
              filters$before,
              paste0("Resample ", resampling$rule, ": draw $A_{1}, \\ldots, A_{P}$, then set $X_{i} \\leftarrow X_{A_{i}}$ for every $i$ at once, and $W_{i} = 1 / P$.", if (isTRUE(recipe$move_only_after_resampling)) " If not, go to the next target without moving." else ""),
-             moving, if (!is.null(moving)) filters$after)
-  c(document$steps(list(start_step(first), c(list("For $t = 1, 2, \\ldots$:"), Filter(Negate(is.null), steps)))),
+             moving, if (!is.null(moving)) filters$after))
+  c(document$steps(c(list(start_step(first)), as.list(subspaces$start), list(c(list("For $t = 1, 2, \\ldots$:"), Filter(Negate(is.null), steps))))),
     document$paragraph("The result is $\\log \\hat{Z}$, where $\\hat{Z}$ estimates the normalising constant of the last target, and the weighted particles $\\left(X_{i}, W_{i}\\right)$ at the last target (they are not moved after their last weighting)."))
 }
 

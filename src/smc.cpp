@@ -148,6 +148,45 @@ MoveOutput* SMC::move_reusing(RandomNumberGenerator &rng,
   return this->move(rng, particle);
 }
 
+// (C2840, C3190; AL-1) Most runs of a sampler inside an MCMC move (a particle
+// filter in PMMH or SMC^2, rare-event ABC's inner SMC) are dropped whole, and
+// the next proposal's run made the same objects again from nothing. A dropped
+// run's objects are kept here instead: its latest generation for a new run's
+// first generation (dropped_points: a particle filter's, whose later steps
+// are made in its circulating free_points) or, when this sampler keeps
+// dropped chains, for a new run's second generation, whose moves have no
+// generation of their own to give up (dropped_chains), and then the
+// generation before it for the first generation. At most one generation in
+// each store, for this sampler object: only the thread running it calls these
+// (each group of chains in parallel has its own copy of the factors). What is
+// not kept stays in the output, to be freed with it.
+void SMC::keep_dropped_generations(std::vector<std::unique_ptr<MoveOutput>> &latest,
+                                   std::vector<std::unique_ptr<MoveOutput>> *previous)
+{
+  std::vector<std::unique_ptr<MoveOutput>>* given[2] = {&latest, previous};
+  for (std::vector<std::unique_ptr<MoveOutput>>* objects : given)
+  {
+    if ((objects == NULL) || objects->empty())
+      continue;
+    if (this->keeps_dropped_chains() && this->dropped_chains.empty())
+      this->dropped_chains.swap(*objects);
+    else if (this->dropped_points.empty())
+      this->dropped_points.swap(*objects);
+  }
+}
+
+void SMC::offer_first_generation_spares(Particles &generation)
+{
+  if (!this->dropped_points.empty() && generation.spare.empty())
+    generation.spare.swap(this->dropped_points);
+}
+
+void SMC::offer_second_generation_spares(Particles &generation)
+{
+  if (!this->dropped_chains.empty() && generation.spare.empty())
+    generation.spare.swap(this->dropped_chains);
+}
+
 SMC::~SMC()
 {
   // (C367) appends still held (e.g. a run stopped by an interrupt before its
@@ -184,6 +223,9 @@ void SMC::operator=(const SMC &another)
 
 void SMC::make_copy(const SMC &another)
 {
+  // (C3190) made with this object's factors: a copy starts with none
+  this->dropped_points.clear();
+  this->dropped_chains.clear();
   this->factors_separated = false;
   this->write_factor_output = another.write_factor_output;
   this->stored_variables = another.stored_variables;

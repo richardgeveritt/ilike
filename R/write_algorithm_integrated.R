@@ -122,9 +122,17 @@ importance_factor_section <- function(k, node, w)
     not_described(paste("random_numbers =", argument(a, "random_numbers")))
   if (argument(a, "smoothing") != "none")
     not_described("Pareto smoothing of the weights")
-  if (argument(a, "anneal") != "outside")
-    not_described("anneal = inside")
+  as = if (is_given(a, "as")) argument(a, "as")
+  inside = argument(a, "anneal") != "outside"
   unused_arguments(a)
+  if (!is.null(as))
+  {
+    if (!is.null(node$element) || (inside && !(k %in% w$inside)))
+      not_described("anneal = inside without an annealing sequence that has this factor")
+    return(points_factor_section(k, node, as, points, inside, w))
+  }
+  if (inside)
+    not_described("anneal = inside")
   by_element = !is.null(node$element)
   if (by_element && (isTRUE(node$element$correlated) || (node$element$blocks > 1)))
     not_described("blocks of its random numbers are kept from one estimate to the next (correlated)")
@@ -153,6 +161,23 @@ importance_factor_section <- function(k, node, w)
   list(lines = lines, what = "a likelihood with a variable integrated out, estimated by importance sampling as described below")
 }
 
+# is(points = N, as = T): the points are the rows of a variable T of the target, so the
+# average is a function of the parameters and not an estimate
+points_factor_section <- function(k, node, as, points, inside, w)
+{
+  document = w$document
+  terms = integrand(k, node, w)
+  f = factor_symbol(w$factor_names[k])
+  T = symbol_of(as, w)
+  N = number_tex(points)
+  text = sub(paste0("The value of $", f, "\\left(X\\right)$ "), "", terms$text, fixed = TRUE)
+  list(lines = c(document$heading(paste0("The average that is $", f, "$")),
+      document$paragraph(paste0(text, "The integral is estimated by importance sampling with ", N, " points, and these points are parameters: they are the rows $", T, "_{1}, \\ldots, ", T, "_{", N, "}$ of $", T, "$. Each has the density $p\\left(", T, "_{n} \\mid X\\right)$ of $", terms$x, "$, among the prior densities of the target. The factor is")),
+      document$display(paste0(f, "\\left(X", if (inside) "; \\lambda" else "", "\\right) &= \\frac{1}{", N, "} \\sum_{n = 1}^{", N, "} g\\left(", T, "_{n}, X\\right)", if (inside) "^{\\lambda}" else "")),
+      document$paragraph(paste0("so a move changes the points only where it is said to. The weight of $", T, "_{n}$ as a value of $", terms$x, "$ is $g\\left(", T, "_{n}, X\\right)", if (inside) "^{\\lambda}" else "", "$ divided by the sum over the rows."))),
+    what = "the average of a likelihood over points that are among the parameters, described below")
+}
+
 # --- sums over a state with finitely many values -------------------------------------------
 
 forward_factor_section <- function(k, node, w)
@@ -161,7 +186,7 @@ forward_factor_section <- function(k, node, w)
   f = factor_symbol(w$factor_names[k])
   statements = is.null(node$import_path)
   p = node$parameters
-  known_settings(p, c("path", "states", "independent", "finite_names", "finite_lengths", "finite_sizes"), "the factor")
+  known_settings(p, c("path", "states", "independent", "sum", "sum_gradients", "sum_value_gradients", "finite_names", "finite_lengths", "finite_sizes"), "the factor")
   if ((length(p$finite_names) > 1) || any(p$finite_lengths > 1) || grepl(",|;", paste(p$path, collapse = "")))
     not_described("its state has several variables or elements")
   heading = document$heading(paste0("The sum that computes $", f, "$"))

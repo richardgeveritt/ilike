@@ -726,11 +726,10 @@ Particles* SMCOutput::add_particles()
   }
   this->all_particles.push_back(Particles());
   this->all_particles.back().spare.swap(recycled);
-  // (C2840) a particle filter's new run: the objects a dropped run left
-  // (ParticleFilter::keep_dropped_generation), for the first generation
+  // (C2840, C3190) a new run: the objects a dropped run left
+  // (SMC::keep_dropped_generations), for the first generation
   if (first_generation)
-    if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(this->estimator))
-      filter->offer_first_generation_spares(this->all_particles.back());
+    this->estimator->offer_first_generation_spares(this->all_particles.back());
   this->all_particles.back().reserve(this->estimator->number_of_particles);
   return &this->all_particles.back();
 }
@@ -751,6 +750,11 @@ Particles* SMCOutput::add_particles(Particles* most_recent_particles)
   }
   this->all_particles.push_back(Particles());
   this->all_particles.back().spare.swap(recycled);
+  // (C3190) a new run's second generation, which has no generation of its own
+  // to give up: the chain objects a dropped run left, when its sampler keeps
+  // them (SMC with MCMC moves)
+  if ((num_to_pop_front == 0) && (this->all_particles.size() == 2) && this->estimator->keeps_dropped_chains())
+    this->estimator->offer_second_generation_spares(this->all_particles.back());
   this->all_particles.back().reserve(this->estimator->number_of_particles);
   
   if ((this->all_particles.end()-2)->resampled_flag==true)
@@ -1030,13 +1034,10 @@ void SMCOutput::terminate()
 void SMCOutput::compact()
 {
   this->fill_compact_generations(0);
-  // the rich particles are no longer needed: (C2840) a particle filter keeps
-  // the latest generation's objects for its next run's first generation (the
-  // run is finished, on the thread that ran it), the rest are freed
-  if (!this->all_particles.empty() && !this->all_particles.back().is_flat() &&
-      !this->all_particles.back().particles.empty())
-    if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(this->estimator))
-      filter->keep_dropped_generation(this->all_particles.back().particles);
+  // the rich particles are no longer needed: (C2840, C3190) the sampler keeps
+  // their objects for its next runs (the run is finished, on the thread that
+  // ran it), the rest are freed
+  this->give_objects_for_reuse();
   this->all_particles.clear();
   this->compacted = true;
 }
@@ -1913,12 +1914,12 @@ double SMCOutput::smcadaptive_from_summary(const double *values,
   return log_sum_exp(unnormalised);
 }
 
-// (C2840, AL-1) called by a move that has dropped this output's particle,
-// just before the output is destroyed. The latest generation's particle
-// objects are given to a particle filter (which keeps them or leaves them
-// here to be freed); their pointers to the generation before are cleared when
-// they are filled again. A flat or compacted latest generation has no
-// objects. (Other SMCs keep nothing.)
+// (C2840, C3190; AL-1) called by a move that has dropped this output's
+// particle, just before the output is destroyed: its generations' particle
+// objects to its sampler (SMC::keep_dropped_generations), which keeps them
+// or leaves them here to be freed; their pointers to the generation before
+// are cleared or overwritten when they are used again. A flat or compacted
+// generation has no objects.
 void SMCOutput::give_objects_for_reuse()
 {
   if ((this->estimator == NULL) || this->all_particles.empty())
@@ -1926,8 +1927,14 @@ void SMCOutput::give_objects_for_reuse()
   Particles &latest = this->all_particles.back();
   if (latest.is_flat() || latest.particles.empty())
     return;
-  if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(this->estimator))
-    filter->keep_dropped_generation(latest.particles);
+  std::vector<std::unique_ptr<MoveOutput>>* previous = NULL;
+  if (this->all_particles.size() >= 2)
+  {
+    Particles &before = *(this->all_particles.end() - 2);
+    if (!before.is_flat() && !before.particles.empty())
+      previous = &before.particles;
+  }
+  this->estimator->keep_dropped_generations(latest.particles, previous);
 }
 
 bool SMCOutput::repoint_estimator(LikelihoodEstimator* estimator_in)

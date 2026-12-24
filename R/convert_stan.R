@@ -483,6 +483,7 @@ stan_translate <- function(program, data)
   # (the factor of a parameter may be read by the priors only)
   body = length(tr$statements)
   tr$statements = c(tr$statements, defaults)
+  stan_emit_sums(tr) # (C3160)
   stan_emit_factors(tr)
   if (length(defaults) > 0) tr$statements = tr$statements[-(body + seq_along(defaults))]
   if (length(tr$correlation) > 0)
@@ -513,9 +514,7 @@ stan_translate <- function(program, data)
   # (simplex, cov_matrix and corr_matrix through nuts's automatic transforms, C232)
   movable = all(vapply(parameters, function(name) tr$declarations[[name]]$type %in%
                          c("real", "vector", "row_vector", "matrix", "simplex", "cov_matrix", "corr_matrix"), logical(1)))
-  if (length(tr$rows) > 0)
-    out = c(out, "// (no algorithm section: nuts cannot yet move a matrix whose rows have Dirichlet distributions)")
-  else if (movable && (length(parameters) > 0))
+  if (movable && (length(parameters) > 0))
     out = c(out, "algorithm mcmc {",
             paste0("  move m = nuts([", paste(parameters, collapse = ", "), "], step = 0.1, adapt = dual_averaging(until = iterations(1000), mass = diagonal))"),
             "  termination = iterations(3000)", "}")
@@ -1190,7 +1189,6 @@ stan_sample <- function(tr, target, distribution, arguments, truncation)
     call = stan_constrained(name, distribution, args, lower, upper, call)
   if (whole && row(target))
   {
-    if (d$role == "parameter" && distribution == "dirichlet") tr$rows = c(tr$rows, name)
     return(stan_line(tr, paste0(row_text(target), " ~ ", call)))
   }
   targettext = if (is.null(element)) stan_expr(tr, target) else stan_expr(tr, target, element)
@@ -1333,7 +1331,6 @@ stan_default_prior <- function(tr, d)
     if (is.null(K)) stop("convert_stan_model: the size of the simplex ", name, " must be known from the data.")
     if (length(dims) > 2) stop("convert_stan_model: the parameter ", name, " has more than two dimensions.")
     # (an array of simplexes: a row each)
-    if (length(dims) == 2) tr$rows = c(tr$rows, name)
     return(paste0("  ", if (length(dims) == 2) paste0("for (i0 in 1:", condition_operand(stan_expr(tr, dims[[1]])), ") "), name, if (length(dims) == 2) "[i0, ]",
                   " ~ dirichlet([", paste(rep("1", K), collapse = ", "), "])"))
   }
