@@ -84,18 +84,28 @@ private:
 // the step's generation (its weights before and after the reweighting).
 // corrected: minus (dp)^2/12 (Var_new[l] - Var_old[l]), the trapezoid's error
 // term (d E[l]/dp = Var[l]), for annealed factors that share one power.
+// The first generation is drawn from the proposal q, which need not be the
+// target gamma_0 at the schedule's first value (a likelihood factor that is
+// not annealed, a proposal with factors = [...], from = [...], a schedule
+// that starts above 0). Then the first E_old weights the draws by gamma_0/q,
+// and log Z starts at the estimate of gamma_0's normalising constant, the log
+// mean of gamma_0/q (log_evidence_start: path_sampling's estimate, of the
+// ratio of the path's two ends, leaves it out).
 class PathSamplingRecord : public SMCEstimatorRecord
 {
 public:
   PathSamplingRecord(bool corrected_in) : corrected(corrected_in) {}
   SMCEstimatorRecord* duplicate() const { return new PathSamplingRecord(*this); }
-  void reset() { this->log_z = 0.0; }
+  void reset() { this->log_z = 0.0; this->log_z_start = 0.0; this->first_step = true; }
   void after_weighting(const Particles &generation, double previous_log_normalising_constant,
                        const Parameters &previous_schedule, const Parameters &schedule);
   void at_end(const Particles &generation, bool moved, double log_normalising_constant) {}
   double log_evidence() const { return this->log_z; }
+  double log_evidence_start() const { return this->log_z_start; }
 private:
   bool corrected = false;
+  double log_z_start = 0.0;
+  bool first_step = true;
   double log_z = 0.0;
 };
 

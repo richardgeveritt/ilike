@@ -149,6 +149,9 @@ public:
       // and data are known and before the model is lowered
       if (pass == 1)
       {
+        // (OD2) z <- ode(…): the node's elements, in loops over the times and
+        // the state
+        this->rewrite_ode_statements();
         this->collect_sequence_maxima();
         this->rewrite_reparameterisations();
         // (R2c) integrate u with is(…, as = P): P's statements
@@ -1389,6 +1392,8 @@ private:
       node.push_back(criteria, "parameters");
       return node;
     }
+    if ((setting == "target") && (kind_of(value) == "call") && (this->builtin_name(value) == "ess"))
+      this->error(value, target_ess_refusal());
     return this->builtin_node(value, false);
   }
 
@@ -1930,7 +1935,7 @@ private:
     const RecipeValue &arguments = call["arguments"];
     if (f == "ilike_ordered") // (C2790: of each element)
       return this->support_of(arguments[0], lower, upper);
-    static const std::set<std::string> real_line = {"norm", "t", "cauchy", "logis", "laplace", "mvnorm", "mvt", "besag", "gmrf"};
+    static const std::set<std::string> real_line = {"norm", "t", "cauchy", "logis", "laplace", "mvnorm", "mvt", "matnorm", "besag", "gmrf"};
     static const std::set<std::string> positive = {"gamma", "lnorm", "exp", "invgamma", "halfnorm", "halfcauchy", "halft", "chisq", "weibull",
                                                    "pois", "negbinom", "geom", "binom"};
     if (real_line.count(f)) { lower = -inf; upper = inf; return true; }
@@ -3432,6 +3437,528 @@ private:
     return "{\n  arma::mat &ilike_drawn = parameters[" + quoted(st.variable) + "];\n  std::sort(ilike_drawn.begin(), ilike_drawn.end());\n}\n";
   }
 
+  // (OD2, interface.md 3.4f) z <- ode(drift = [f1, f2], initial = [a1, a2],
+  // times = ts, initial_time = 0, time = t): the solution of dz/dt = f(t, z),
+  // z[n, k] its element k at ts[n]. Rewritten as a node defined by its elements,
+  //   for (ilike_n in 1:length(ts)) for (ilike_k in 1:2) z[ilike_n, ilike_k] <- ode(…),
+  // so that everything about a node's elements holds for it; what solves the
+  // equation, once for all of them, is made where the nodes' functions are. In
+  // the drift the state becomes ilike_state[k] and the time ilike_time.
+  // [u, v] <- ode(…) is a node for the whole state, and u[n], v[n] its columns
+  static bool ode_call(const RecipeValue &value)
+  {
+    return (kind_of(value) == "call") && value["namespace"].as_string().empty() && (value["function"].as_string() == "ode");
+  }
+  bool is_ode_node(const std::string &name) const
+  {
+    return this->is_deterministic(name) && ode_call(this->deterministic_statement(name).value);
+  }
+  bool has_ode_nodes() const
+  {
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "<-") && ode_call(st.value))
+        return true;
+    return false;
+  }
+  std::string equation_kind = "ode"; // (for the messages: ode, or sde while its drift is lowered)
+  // an expression of the drift, with the state's and the time's names replaced
+  RecipeValue ode_local(const RecipeValue &e, const std::map<std::string, size_t> &state, const std::string &whole, size_t d, const std::string &time)
+  {
+    if (!e.is_list())
+      return e;
+    const std::string kind = kind_of(e);
+    auto element = [&](const RecipeValue &index) { return indexed_element(name_element("ilike_state", e), index, NULL, e); };
+    if ((kind == "name") && e["namespace"].as_string().empty())
+    {
+      const std::string name = e["name"].as_string();
+      if (state.count(name))
+        return element(number_element(double(state.at(name)), e));
+      if (!whole.empty() && (name == whole))
+      {
+        if (d == 1)
+          return element(number_element(1.0, e));
+        this->error(e, this->equation_kind + "(…): in the drift " + whole + " is the state, with " + std::to_string(d) + " elements: write the one meant, " + whole + "[k].");
+      }
+      if (!time.empty() && (name == time))
+        return name_element("ilike_time", e);
+      return e;
+    }
+    if ((kind == "index") && (kind_of(e["target"]) == "name") && e["target"]["namespace"].as_string().empty())
+    {
+      const std::string name = e["target"]["name"].as_string();
+      if (state.count(name))
+        this->error(e, this->equation_kind + "(…): in the drift " + name + " is one element of the state, a number: write it without an index.");
+      if (!whole.empty() && (name == whole))
+      {
+        if ((e["indices"].size() != 1) || (kind_of(e["indices"][0]) == "empty"))
+          this->error(e, this->equation_kind + "(…): in the drift " + whole + " is the state at the current time, with one index: " + whole + "[k].");
+        const RecipeValue index = this->ode_local(e["indices"][0], state, whole, d, time);
+        arma::mat number;
+        if (this->numeric(index, number) && (number.n_elem == 1) && ((number(0) < 1.0) || (number(0) > double(d)) || (number(0) != std::floor(number(0)))))
+          this->error(e, this->equation_kind + "(…): the state has " + std::to_string(d) + " elements (one for each expression of the drift).");
+        return element(index);
+      }
+    }
+    if (kind == "sum")
+    {
+      const std::string k = e["index"].as_string();
+      if (state.count(k) || (k == whole) || (k == time))
+        this->error(e, this->equation_kind + "(…): the index " + k + " of a sum in the drift is also the name of the state or the time.");
+    }
+    RecipeValue copy = RecipeValue::list();
+    const std::vector<std::string> names = e.names();
+    for (size_t k = 0; k < e.size(); ++k)
+      copy.push_back(this->ode_local(e[k], state, whole, d, time), (k < names.size()) ? names[k] : std::string());
+    return copy;
+  }
+  // the loops and target of a statement, parsed from text, with this value at the innermost
+  RecipeValue ode_statement(const std::string &text, const RecipeValue &value, const RecipeValue &at)
+  {
+    RecipeValue parsed = parse_ilike_language("model {\n" + text + "\n}\n", this->file);
+    std::function<RecipeValue(const RecipeValue &)> fill = [&](const RecipeValue &st) {
+      RecipeValue out = st;
+      for (const char *place : {"line", "column"})
+        if (at.contains(place))
+          out.set(place, at[place]);
+      if (st["keyword"].as_string() == "for")
+      {
+        RecipeValue body = RecipeValue::list();
+        for (size_t k = 0; k < st["body"].size(); ++k)
+          body.push_back(fill(st["body"][k]));
+        out.set("body", body);
+      }
+      else if (!value.is_null())
+        out.set("value", value);
+      return out; };
+    return fill(parsed["sections"][0]["statements"][0]);
+  }
+  // one statement, or a loop with ode statements in its body, rewritten into out;
+  // loop: the index of the loop around it ("" for none); true if anything changed.
+  // In for (j in 1:J), [u[j], v[j]] <- ode(…) is an equation for each j, whose
+  // solution is u[j, n]
+  bool rewrite_ode_statement(const RecipeValue &st, const std::string &loop, bool nested, RecipeValue &out)
+  {
+    if (st["keyword"].as_string() == "for")
+    {
+      RecipeValue body = RecipeValue::list();
+      bool changed = false;
+      for (size_t k = 0; k < st["body"].size(); ++k)
+        changed = this->rewrite_ode_statement(st["body"][k], st["index"].as_string(), !loop.empty(), body) || changed;
+      if (!changed)
+      {
+        out.push_back(st);
+        return false;
+      }
+      RecipeValue copy = st;
+      copy.set("body", body);
+      out.push_back(copy);
+      return true;
+    }
+    const std::string op = st.contains("operator") ? st["operator"].as_string() : "";
+    const bool list = st.contains("target") && (kind_of(st["target"]) == "vector");
+    const bool is_ode = (op != "") && st.contains("value") && ode_call(st["value"]);
+    if ((op == "<-") && list && !is_ode)
+      this->error(st["target"], "a list of variables on the left of <- is written only for the solution of a differential equation: [u, v] <- ode(…).");
+    if (!is_ode)
+    {
+      out.push_back(st);
+      return false;
+    }
+    if (op != "<-")
+      this->error(st, "ode(…) is computed, not random, so it is written with <-: z <- ode(…). (A state with noise is z ~ sde(…).)");
+    if (nested)
+      this->error(st, "ode(…) can be inside one loop, with an equation for each value of its index, not inside two.");
+    const RecipeValue &target = st["target"], &call = st["value"];
+    // the state's names: for each element, or (outside loops) one for the whole
+    std::map<std::string, size_t> state;
+    std::vector<std::string> names;
+    std::string whole;
+    auto element_name = [&](const RecipeValue &e) {
+      if (loop.empty())
+      {
+        if ((kind_of(e) != "name") || !e["namespace"].as_string().empty())
+          this->error(e, "ode(…): the left side lists names, one for each element of the state: [u, v] <- ode(…).");
+        return e["name"].as_string();
+      }
+      if ((kind_of(e) != "index") || (kind_of(e["target"]) != "name") || (e["indices"].size() != 1) || (kind_of(e["indices"][0]) != "name") ||
+          (e["indices"][0]["name"].as_string() != loop))
+        this->error(e, "ode(…) in a loop over " + loop + ": the left side names each element of the state with that index, [u[" + loop + "], v[" + loop +
+                       "]] <- ode(…); then u[" + loop + ", n] is the solution at the n-th time.");
+      return e["target"]["name"].as_string();
+    };
+    if (list)
+      for (size_t e = 0; e < target["elements"].size(); ++e)
+        names.push_back(element_name(target["elements"][e]));
+    else if (loop.empty())
+    {
+      if (kind_of(target) != "name")
+        this->error(target, "ode(…): the solution is written without an index, z <- ode(…); then z[n, k] is element k of the state at the n-th time.");
+      whole = target["name"].as_string();
+    }
+    else
+      names.push_back(element_name(target)); // (u[j] <- ode(…): a state of one element)
+    for (size_t e = 0; e < names.size(); ++e)
+      if (!state.insert(std::make_pair(names[e], e + 1)).second)
+        this->error(target, "ode(…): " + names[e] + " is listed twice.");
+    Arguments arguments = this->split_arguments(call);
+    this->allow_only(call, arguments, {"drift", "initial", "initial_time", "times", "time"}, 0);
+    for (const char *needed : {"drift", "initial", "times"})
+      if (!arguments.has(needed))
+        this->error(call, std::string("ode(…) needs ") + needed + " = …: ode(drift = [ … ], initial = [ … ], times = ts).");
+    RecipeValue drift = arguments.named["drift"], initial = arguments.named["initial"];
+    if (kind_of(drift) != "vector")
+      this->error(drift, "ode(…): drift = [f1, f2, …], the rate of change of each element of the state, as expressions.");
+    if (kind_of(initial) != "vector")
+      this->error(initial, "ode(…): initial = [a1, a2, …], the state at the initial time, one expression for each element.");
+    const size_t d = drift["elements"].size();
+    if ((d == 0) || (initial["elements"].size() != d) || (whole.empty() && (state.size() != d)))
+      this->error(call, "ode(…): the drift has " + std::to_string(d) + " expressions and the initial state " +
+                        std::to_string(initial["elements"].size()) + (whole.empty() ? ", for " + std::to_string(state.size()) + " names" : "") +
+                        ": one of each for every element of the state.");
+    std::string time;
+    if (arguments.has("time"))
+    {
+      const RecipeValue &given = arguments.named["time"];
+      if ((kind_of(given) != "name") || !given["namespace"].as_string().empty())
+        this->error(given, "ode(…): time = t names the time, for a drift that reads it.");
+      time = given["name"].as_string();
+      if (state.count(time) || (time == whole) || (time == loop) || this->data_names.count(time) || this->constant_names.count(time))
+        this->error(given, "ode(…): time = " + time + ": " + time + " is already the name of the state, a loop's index, data or a constant.");
+    }
+    // the times: data, or a row of it for each value of the loop's index
+    const RecipeValue &times = arguments.named["times"];
+    auto known_name = [&](const RecipeValue &e) {
+      return (kind_of(e) == "name") && e["namespace"].as_string().empty() &&
+             (this->data_names.count(e["name"].as_string()) || this->constant_names.count(e["name"].as_string())); };
+    std::string size;
+    arma::mat values;
+    if (known_name(times))
+      size = "length(" + times["name"].as_string() + ")";
+    else if (this->numeric(times, values) && (values.n_elem > 0))
+      size = std::to_string(values.n_elem);
+    else if (!loop.empty() && is_row(times) && known_name(times["target"]) && (kind_of(times["indices"][0]) == "name") && (times["indices"][0]["name"].as_string() == loop))
+      size = "ncol(" + times["target"]["name"].as_string() + ")";
+    else
+      this->error(times, std::string("ode(…): times is data or a constant, or a list of numbers") + (loop.empty() ? "" : ", or a row of data for each value of the loop's index, ts[" + loop + ", ]") + ".");
+    const RecipeValue initial_time = arguments.has("initial_time") ? arguments.named["initial_time"] : number_element(0.0, call);
+    std::set<std::string> read;
+    this->read_parameters(initial_time, read);
+    read.erase(loop);
+    if (!read.empty())
+      this->error(initial_time, "ode(…): initial_time is a number, data or a constant (" + *read.begin() + " is none of these).");
+    RecipeValue new_drift = RecipeValue::list();
+    for (size_t i = 0; i < d; ++i)
+      new_drift.push_back(this->ode_local(drift["elements"][i], state, whole, d, time));
+    RecipeValue given = RecipeValue::list();
+    drift.set("elements", new_drift);
+    given.push_back(drift, "drift");
+    given.push_back(initial, "initial");
+    given.push_back(initial_time, "initial_time");
+    given.push_back(times, "times");
+    RecipeValue new_call = call;
+    new_call.set("arguments", given);
+    const std::string z = whole.empty() ? "ilike_ode" + std::to_string(++this->ode_states) : whole, at = loop.empty() ? "" : loop + ", ";
+    out.push_back(this->ode_statement("for (ilike_n in 1:" + size + ") {\nfor (ilike_k in 1:" + std::to_string(d) + ") {\n" + z +
+                                      "[" + at + "ilike_n, ilike_k] <- 0\n}\n}", new_call, st));
+    for (const auto &item : state)
+      out.push_back(this->ode_statement("for (ilike_n in 1:" + size + ") {\n" + item.first + "[" + at + "ilike_n] <- " + z + "[" + at + "ilike_n, " +
+                                        std::to_string(item.second) + "]\n}", RecipeValue(), st));
+    return true;
+  }
+  size_t ode_states = 0;
+  void rewrite_ode_statements()
+  {
+    RecipeValue rewritten = RecipeValue::list();
+    std::vector<std::string> tree_names = this->trees.names();
+    for (size_t t = 0; t < this->trees.size(); ++t)
+    {
+      this->file = this->trees[t]["file"].as_string();
+      RecipeValue tree = this->trees[t];
+      const RecipeValue &sections = tree["sections"];
+      std::vector<std::string> section_names = sections.names();
+      RecipeValue new_sections = RecipeValue::list();
+      bool changed = false;
+      for (size_t c = 0; c < sections.size(); ++c)
+      {
+        RecipeValue section = sections[c];
+        if ((section["section"].as_string() == "model") && section.contains("statements"))
+        {
+          const RecipeValue &statements = section["statements"];
+          RecipeValue out = RecipeValue::list();
+          bool section_changed = false;
+          for (size_t k = 0; k < statements.size(); ++k)
+            section_changed = this->rewrite_ode_statement(statements[k], "", false, out) || section_changed;
+          if (section_changed)
+          {
+            section.set("statements", out);
+            changed = true;
+          }
+        }
+        new_sections.push_back(section, (c < section_names.size()) ? section_names[c] : "");
+      }
+      if (changed)
+        tree.set("sections", new_sections);
+      rewritten.push_back(tree, (t < tree_names.size()) ? tree_names[t] : "");
+    }
+    this->trees = rewritten;
+  }
+
+  // (OD2) the functions of an ode node: its solution, made once in an evaluation
+  // and kept in ilike_model_series_scope as the elements of a series are; the
+  // derivatives of what reads it, gathered and passed back through the solver's
+  // steps once (ilike_ode.h); what it reads; and the same on dual numbers
+  RecipeValue ode_part(const ModelStatement &st, const char *part) const { return st.value["arguments"][part]; }
+  size_t ode_dimension(const std::string &name) const { return this->ode_part(this->deterministic_statement(name), "drift")["elements"].size(); }
+  std::vector<std::string> ode_nodes() const
+  {
+    std::vector<std::string> names;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "<-") && ode_call(st.value))
+        names.push_back(st.variable);
+    return names;
+  }
+  std::string ode_node_functions(const ModelStatement &st)
+  {
+    const std::string &z = st.variable;
+    const RecipeValue drift = this->ode_part(st, "drift")["elements"], initial = this->ode_part(st, "initial")["elements"];
+    const std::string d = std::to_string(drift.size());
+    const std::string what = quoted(this->element_description(z, st.node));
+    // (C3400) an equation for each value of a loop's index: it is the first of
+    // the node's indices, and which: solution to use
+    const std::string loop = (st.indices.size() == 3) ? st.indices[0]["name"].as_string() : std::string();
+    const std::string which = loop.empty() ? "0" : loop, more = loop.empty() ? "" : ", " + loop, more_int = loop.empty() ? "" : ", int " + loop;
+    CodeContext plain;
+    plain.data = "(*data)";
+    plain.node = true;
+    if (!loop.empty())
+      plain.indices.insert(loop);
+    this->fixed_index = loop;
+    const std::string times = this->matrix_code(this->ode_part(st, "times"), plain);
+    const std::string first = this->scalar_code(this->ode_part(st, "initial_time"), plain);
+    // (OD4) the drift's Jacobian in the state, in doubles, for the implicit method
+    auto jacobian_code = [&](CodeContext &context) {
+      const bool was_dual = this->dual_mode;
+      this->dual_mode = false;
+      this->state_gradient_only = true;
+      std::string rows;
+      try
+      {
+        for (size_t i = 0; i < drift.size(); ++i)
+        {
+          const std::string row = this->gradient_code(drift[i], "1.0", context);
+          if (!row.empty())
+            rows += "{\n  double ilike_yb[" + d + "] = {0.0};\n" + indented_code(row) + "  for (int ilike_j = 0; ilike_j < " + d + "; ++ilike_j) ilike_J(" +
+                    std::to_string(i) + ", ilike_j) = ilike_yb[ilike_j];\n}\n";
+        }
+      }
+      catch (...)
+      {
+        this->dual_mode = was_dual;
+        this->state_gradient_only = false;
+        throw;
+      }
+      this->dual_mode = was_dual;
+      this->state_gradient_only = false;
+      return "  [&](double ilike_t, const double *ilike_y, arma::mat &ilike_J)\n  {\n    (void)ilike_t; (void)ilike_y; (void)ilike_J;\n" + indented_code(indented_code(rows)) + "  }"; };
+    // the solution, and the pass back, for numbers of type N
+    auto solve_code = [&](bool dual) {
+      Hoist hoist, jacobian_hoist;
+      CodeContext context = plain, jacobian_context = plain;
+      context.hoist = &hoist;
+      jacobian_context.hoist = &jacobian_hoist;
+      this->fixed_nodes = true;
+      const std::string number = dual ? "Dual" : "double";
+      std::string slopes, starts;
+      for (size_t i = 0; i < drift.size(); ++i)
+      {
+        slopes += "    ilike_dy[" + std::to_string(i) + "] = " + this->scalar_code(drift[i], context) + ";\n";
+        starts += std::string(i ? ", " : "") + number + "(" + this->scalar_code(initial[i], context) + ")";
+      }
+      std::string key;
+      if (!dual)
+      {
+        std::vector<std::string> added;
+        std::set<std::string> visited;
+        for (size_t i = 0; i < drift.size(); ++i)
+        {
+          this->ode_key(drift[i], context, added, visited);
+          this->ode_key(initial[i], context, added, visited);
+        }
+        for (const std::string &code : added)
+          key += code;
+      }
+      const std::string jacobian = jacobian_code(jacobian_context);
+      this->fixed_nodes = false;
+      const std::string constants = "const arma::mat ilike_times = " + times + ";\nconst double ilike_t0 = " + first + ";\n";
+      if (!dual)
+        key = constants + hoist.declarations + "std::vector<double> ilike_key = {(double)ilike_model_ode_generation(), ilike_t0};\n"
+          "ilike::ode_add(ilike_key, ilike_times);\n" + key +
+          "thread_local ilike::OdeKept ilike_kept(" + (loop.empty() ? "4" : "2") + ");\n"
+          "if (ilike::OdeKept::Pointer ilike_found = ilike_kept.find(" + which + ", ilike_key))\n  return ilike_found;\n"
+          "std::shared_ptr<ilike::OdeSolution<double>> ilike_made = std::make_shared<ilike::OdeSolution<double>>();\n"
+          "ilike::OdeSolution<double> &ilike_solution = *ilike_made;\nilike_solution.record = true;\n";
+      std::string code = (dual ? hoist.declarations : std::string()) + "const std::vector<ILIKE_N> ilike_initial = {" + starts + "};\n"
+        "ilike::ode_solve([&](double ilike_t, const ILIKE_N *ilike_y, ILIKE_N *ilike_dy)\n  {\n    (void)ilike_t;\n" + slopes + "  },\n"
+        "  ilike_initial, ilike_t0, ilike_times, ilike_model_ode_solver(), ilike_solution,\nILIKE_JACOBIAN);\n";
+      if (dual)
+        code = dual_text(code);
+      code = replace_all(code, "ILIKE_JACOBIAN", jacobian);
+      code = replace_all(code, "ILIKE_N", number);
+      if (dual)
+        return jacobian_hoist.declarations + constants + code;
+      return key + jacobian_hoist.declarations + code + "ilike_model_ode_counts().add(ilike_solution);\nilike_kept.store(" + which + ", ilike_key, ilike_made);\nreturn ilike_made;\n"; };
+    auto back_code = [&](bool dual) {
+      Hoist hoist, jacobian_hoist;
+      CodeContext context = plain, jacobian_context = plain;
+      context.hoist = &hoist;
+      jacobian_context.hoist = &jacobian_hoist;
+      std::string pass, start, state_pass;
+      std::map<std::string, std::string> gathered;
+      this->fixed_nodes = true;
+      for (size_t i = 0; i < drift.size(); ++i)
+      {
+        this->gathered_nodes = &gathered;
+        pass += this->gradient_code(drift[i], "ilike_k[" + std::to_string(i) + "]", context);
+        this->gathered_nodes = nullptr;
+        this->state_gradient_only = true;
+        state_pass += this->gradient_code(drift[i], "ilike_k[" + std::to_string(i) + "]", context);
+        this->state_gradient_only = false;
+        start += this->gradient_code(initial[i], "ilike_first[" + std::to_string(i) + "]", context);
+      }
+      const std::string jacobian = jacobian_code(jacobian_context);
+      this->fixed_nodes = false;
+      std::string totals;
+      for (const auto &item : gathered)
+      {
+        totals += "ILIKE_N " + item.second + "(0.0);\n";
+        start += replace_all(item.first, "ILIKE_ADJOINT", item.second);
+      }
+      const std::string arguments_of_pass = "  [&](double ilike_t, const ILIKE_N *ilike_y, const ILIKE_N *ilike_k, ILIKE_N *ilike_yb)\n  {\n"
+                                            "    (void)ilike_t; (void)ilike_y; (void)ilike_k; (void)ilike_yb;\n";
+      std::string code = hoist.declarations + totals + "const std::vector<ILIKE_N> ilike_first = ilike::ode_pass_back(\n" + arguments_of_pass +
+        indented_code(indented_code(pass)) + "  }, ilike_solution, ilike_adjoints,\nILIKE_JACOBIAN,\n" + arguments_of_pass +
+        indented_code(indented_code(state_pass)) + "  });\n(void)ilike_first;\n" + start;
+      if (dual)
+        code = dual_text(code);
+      code = jacobian_hoist.declarations + replace_all(code, "ILIKE_JACOBIAN", jacobian);
+      return replace_all(code, "ILIKE_N", dual ? "Dual" : "double"); };
+    const std::string outside = "  if (!ilike_solution.failure.empty())\n    throw ilike_model_outside(ilike_model_where(" + what +
+                                ") + \": the differential equation has no solution at this point (\" + ilike_solution.failure + \").\");\n";
+    const std::string arguments = "const Parameters &parameters, const Data *data", element = more_int + ", int ilike_n, int ilike_k",
+                      given = "parameters, data" + more + ", ilike_n, ilike_k";
+    const std::string checked = outside + "  if ((ilike_n < 1) || (ilike_k < 1) || (ilike_k > " + d + ") || (ilike_n > (int)ilike_solution.number_of_times()))\n"
+                                "    Rcpp::stop(ilike_model_where(" + what + ") + \": element [\" + std::to_string(ilike_n) + \", \" + std::to_string(ilike_k) + \"] is outside the "
+                                "solution (one row for each time, one column for each element of the state).\");\n";
+    std::string declared;
+    auto define = [&](const std::string &signature, const std::string &body) {
+      declared += signature + ";\n";
+      this->deferred_node_code += signature + "\n{\n" + body + "}\n\n"; };
+    // on doubles: the solution, kept for the next evaluations (ilike::OdeKept)
+    // and, within this one, by the scope
+    define("inline ilike::OdeKept::Pointer ilike_model_ode_solution_" + z + "(" + arguments + more_int + ")", indented_code(solve_code(false)));
+    define("inline double ilike_model_node_" + z + "(" + arguments + element + ")",
+           "  ilike_model_series_scope *ilike_s = ilike_model_series_scope::of(parameters, data);\n  ilike::OdeKept::Pointer ilike_own;\n"
+           "  ilike::OdeKept::Pointer &ilike_at = (ilike_s != NULL) ? ilike_s->solution_" + z + "[" + which + "] : ilike_own;\n"
+           "  if (!ilike_at)\n    ilike_at = ilike_model_ode_solution_" + z + "(parameters, data" + more + ");\n"
+           "  const ilike::OdeSolution<double> &ilike_solution = *ilike_at;\n" + checked + "  return ilike_solution.at(ilike_n - 1, ilike_k - 1);\n");
+    std::string back;
+    try
+    {
+      back = indented_code(back_code(false));
+    }
+    catch (std::exception &e)
+    {
+      this->fixed_nodes = this->state_gradient_only = false;
+      this->gathered_nodes = nullptr;
+      back = "  Rcpp::stop(" + quoted("The gradient through the differential equation of " + z + " is not available.") + ");\n";
+    }
+    define("inline void ilike_model_ode_back_" + z + "(ilike_model_gradients &ilike_G, const ilike::OdeSolution<double> &ilike_solution, "
+           "const std::vector<double> &ilike_adjoints, " + arguments + more_int + ")", back);
+    define("inline void ilike_model_node_gradient_" + z + "(ilike_model_gradients &ilike_G, double ilike_adjoint, " + arguments + element + ")",
+           "  ilike_model_series_scope *ilike_s = ilike_model_series_scope::of(parameters, data);\n  if ((ilike_s == NULL) || !ilike_s->gradient)\n  {\n"
+           "    ilike_model_series_scope ilike_own(parameters, data, true);\n    ilike_model_node_gradient_" + z + "(ilike_G, ilike_adjoint, " + given + ");\n"
+           "    ilike_own.pass_back(ilike_G);\n    return;\n  }\n  (void)ilike_model_node_" + z + "(" + given + "); // (solved, and the element checked)\n"
+           "  std::vector<double> &ilike_a = ilike_s->adjoints_" + z + "[" + which + "];\n  if (ilike_a.empty())\n    ilike_a.assign(ilike_s->solution_" + z + "[" + which + "]->values.size(), 0.0);\n"
+           "  ilike_a[(ilike_n - 1)*" + d + " + (ilike_k - 1)] += ilike_adjoint;\n");
+    std::string reads;
+    CodeContext read_context = plain;
+    for (size_t i = 0; i < drift.size(); ++i)
+      reads += this->reads_code(drift[i], read_context, false) + this->reads_code(initial[i], read_context, false);
+    define("inline void ilike_model_node_reads_" + z + "(std::vector<double> &reads, double term, const Data *data" + element + ")",
+           "  Parameters parameters; // (no index read here depends on the parameters)\n  ilike_model_series_reads ilike_once;\n"
+           "  if (!ilike_once.first(\"" + z + "\", " + which + ")) return; // (every element of a solution reads the same)\n" + indented_code(reads));
+    // on dual numbers: kept by ilike_model_ode_kept_d while a column of the
+    // second derivatives is computed
+    const bool was_dual = this->dual_mode;
+    std::string dual_solve, dual_back;
+    try
+    {
+      this->dual_mode = true;
+      dual_solve = indented_code("if (!ilike_solution.solved)\n{\n" + indented_code(solve_code(true)) + "}\n") + outside;
+      dual_back = indented_code(back_code(true));
+    }
+    catch (std::exception &e)
+    {
+      this->fixed_nodes = this->state_gradient_only = false;
+      this->gathered_nodes = nullptr;
+      dual_solve = dual_back = "  Rcpp::stop(" + quoted("Second derivatives through the differential equation of " + z + " are not available.") + ");\n";
+    }
+    this->dual_mode = was_dual;
+    const std::string seeded = "const ilike_model_seed &ilike_S, " + arguments, solution_d = "ilike_s->solution_" + z + "[" + which + "]";
+    auto define_dual = [&](const std::string &signature, const std::string &body) {
+      this->dual_node_declarations += signature + ";\n";
+      this->dual_node_code += signature + "\n{\n" + body + "}\n\n"; };
+    define_dual("inline void ilike_model_ode_solve_d_" + z + "(ilike::OdeSolution<Dual> &ilike_solution, " + seeded + more_int + ")", dual_solve);
+    define_dual("inline void ilike_model_ode_back_d_" + z + "(ilike_model_dual_gradients &ilike_G, const ilike::OdeSolution<Dual> &ilike_solution, "
+                "const std::vector<Dual> &ilike_adjoints, " + seeded + more_int + ")", dual_back);
+    define_dual("inline Dual ilike_model_node_d_" + z + "(" + seeded + element + ")",
+                "  ilike_model_ode_kept_d *ilike_s = ilike_model_ode_kept_d::of(ilike_S);\n  if (ilike_s == NULL)\n  {\n"
+                "    ilike_model_ode_kept_d ilike_own(ilike_S);\n    return ilike_model_node_d_" + z + "(ilike_S, " + given + ");\n  }\n"
+                "  ilike::OdeSolution<Dual> &ilike_solution = " + solution_d + ";\n  ilike_solution.record = true;\n"
+                "  ilike_model_ode_solve_d_" + z + "(ilike_solution, ilike_S, parameters, data" + more + ");\n" + checked + "  return ilike_solution.at(ilike_n - 1, ilike_k - 1);\n");
+    define_dual("inline void ilike_model_node_gradient_d_" + z + "(ilike_model_dual_gradients &ilike_G, const ilike_model_seed &ilike_S, Dual ilike_adjoint, " + arguments + element + ")",
+                "  ilike_model_ode_kept_d *ilike_s = ilike_model_ode_kept_d::of(ilike_S);\n  if (ilike_s == NULL)\n  {\n"
+                "    ilike_model_ode_kept_d ilike_own(ilike_S);\n    ilike_model_node_gradient_d_" + z + "(ilike_G, ilike_S, ilike_adjoint, " + given + ");\n"
+                "    ilike_own.pass_back(ilike_G, parameters, data);\n    return;\n  }\n  (void)ilike_model_node_d_" + z + "(ilike_S, " + given + ");\n"
+                "  std::vector<Dual> &ilike_a = ilike_s->adjoints_" + z + "[" + which + "];\n  if (ilike_a.empty())\n    ilike_a.assign(" + solution_d + ".values.size(), Dual(0.0));\n"
+                "  ilike_a[(ilike_n - 1)*" + d + " + (ilike_k - 1)] += ilike_adjoint;\n");
+    this->fixed_index.clear();
+    return declared;
+  }
+  // the waiting derivatives of the ode nodes passed back, one node at a time,
+  // the last defined first; true if one was (it may have added to a series, or
+  // to another ode, that it reads)
+  std::string ode_pass_code(bool dual)
+  {
+    std::string code;
+    const std::string d = dual ? "d_" : "", seed = dual ? "*this->seed, " : "";
+    std::vector<std::string> names = this->ode_nodes();
+    for (size_t k = names.size(); k-- > 0; )
+    {
+      const bool looped = (this->deterministic_statement(names[k]).indices.size() == 3);
+      code += "if (!this->adjoints_" + names[k] + ".empty())\n{\n"
+              "  std::map<int, std::vector<" + std::string(dual ? "Dual" : "double") + ">> ilike_all;\n  ilike_all.swap(this->adjoints_" + names[k] + ");\n"
+              "  for (const auto &ilike_a : ilike_all)\n"
+              "    ilike_model_ode_back_" + d + names[k] + "(ilike_G, " + (dual ? "" : "*") + "this->solution_" + names[k] + "[ilike_a.first], ilike_a.second, " + seed + "parameters, data" +
+              (looped ? ", ilike_a.first" : "") + ");\n  continue;\n}\n";
+    }
+    return code;
+  }
+  std::string ode_kept_code() // (the dual numbers' store)
+  {
+    std::string code = "struct ilike_model_ode_kept_d\n{\n  const ilike_model_seed *seed;\n  ilike_model_ode_kept_d *before;\n";
+    for (const std::string &z : this->ode_nodes())
+      code += "  std::map<int, ilike::OdeSolution<Dual>> solution_" + z + ";\n  std::map<int, std::vector<Dual>> adjoints_" + z + ";\n";
+    return code +
+      "  static ilike_model_ode_kept_d* &current() { thread_local ilike_model_ode_kept_d *now = NULL; return now; }\n"
+      "  ilike_model_ode_kept_d(const ilike_model_seed &s) : seed(&s), before(current()) { current() = this; }\n"
+      "  ~ilike_model_ode_kept_d() { current() = this->before; }\n"
+      "  ilike_model_ode_kept_d(const ilike_model_ode_kept_d &) = delete;\n"
+      "  ilike_model_ode_kept_d& operator=(const ilike_model_ode_kept_d &) = delete;\n"
+      "  static ilike_model_ode_kept_d* of(const ilike_model_seed &s) { return ((current() != NULL) && (current()->seed == &s)) ? current() : NULL; }\n"
+      "  void pass_back(ilike_model_dual_gradients &ilike_G, const Parameters &parameters, const Data *data);\n};\n";
+  }
+
   // (SD1, dev/algorithms/state-space.md) x ~ sde(linear = …, nonlinear = …,
   // diffusion = …, flow = …): the SDE that the state follows between
   // times, beside its initial distribution x ~ norm | mvnorm(…); rewritten
@@ -4037,7 +4564,7 @@ private:
     // (GB-17) matrix parameters (two indices, rows A[i, ], or whole by
     // wishart, invwishart or lkj): each copy is a parameter of its own, A_1 …
     // A_m, since a parameter has no third index for the copy
-    static const std::set<std::string> matrix_distributions = {"wishart", "invwishart", "lkj"};
+    static const std::set<std::string> matrix_distributions = {"wishart", "invwishart", "lkj", "matnorm"};
     std::set<std::string> matrices;
     std::map<std::string, bool> variables;
     std::set<std::string> nodes; // the deterministic nodes
@@ -7806,8 +8333,10 @@ private:
     auto adaptive_target = [&](const RecipeValue &value, const std::string &where) {
       if (!biased)
         this->error(value, where + ": an adaptive schedule makes the estimate biased (the path's targets depend on its own draws), so it needs sav(…, exact = false).");
-      if ((kind_of(value) != "call") || ((value["function"].as_string() != "cess") && (value["function"].as_string() != "ess")))
-        this->error(value, where + ": target = cess(p) (or ess(p)), the next target chosen as for SMC.");
+      if ((kind_of(value) == "call") && (value["function"].as_string() == "ess"))
+        this->error(value, where + ": " + target_ess_refusal());
+      if ((kind_of(value) != "call") || (value["function"].as_string() != "cess"))
+        this->error(value, where + ": target = cess(p), the next target chosen as for SMC.");
       RecipeValue node = this->builtin_node(value, false);
       RecipeValue output = RecipeValue::list();
       output.push_back(node["type"], "method");
@@ -8587,7 +9116,7 @@ private:
       // then read from their values compiled in (data given by a function
       // cannot reach the prior, deterministic_call)
       if (context.node && this->is_literal_data(name))
-        return "(data != nullptr ? (*data)[" + quoted(name) + "] : " + this->literal_data_matrix(name, node) + ")";
+        return this->hoisted("(data != nullptr ? (*data)[" + quoted(name) + "] : " + this->literal_data_matrix(name, node) + ")", "const arma::mat &", context);
       return this->hoisted(context.data + "[" + quoted(name) + "]", "const arma::mat &", context);
     }
     // (C414) a Route B transition's read of another row state's new value
@@ -8693,8 +9222,33 @@ private:
   }
 
   // an expression read as an int: an index (in dual mode its value, C503)
+  // (C3420) a loop's index, or one with whole numbers added or taken away, as
+  // int arithmetic: the same number, without going through double at each step
+  // of an innermost loop. "" for anything else. Used in nodes with sums only:
+  // other code gained nothing from it
+  bool whole_indices = false;
+  std::string whole_code(const RecipeValue &e, const CodeContext &context) const
+  {
+    const std::string kind = kind_of(e);
+    if ((kind == "name") && e["namespace"].as_string().empty() && context.indices.count(e["name"].as_string()))
+      return e["name"].as_string();
+    if ((kind == "number") && !e.contains("runtime_size"))
+    {
+      const double v = e["value"].as_double();
+      return ((v == std::floor(v)) && (std::fabs(v) < 1e6)) ? std::to_string((long)v) : std::string();
+    }
+    if ((kind == "binary") && ((e["operator"].as_string() == "+") || (e["operator"].as_string() == "-")))
+    {
+      const std::string a = this->whole_code(e["left"], context), b = this->whole_code(e["right"], context);
+      return (a.empty() || b.empty()) ? std::string() : "(" + a + " " + e["operator"].as_string() + " " + b + ")";
+    }
+    return "";
+  }
   std::string int_code(const RecipeValue &expression, const CodeContext &context)
   {
+    const std::string whole = this->whole_indices ? this->whole_code(expression, context) : std::string();
+    if (!whole.empty())
+      return whole;
     return (this->dual_mode ? "(int)value_of(" : "(int)(") + this->scalar_code(expression, context) + ")";
   }
 
@@ -8703,6 +9257,26 @@ private:
   {
     if (this->dual_mode)
       this->error(where, "second derivatives are not available through " + what + ".");
+  }
+
+  // every "from" in a text replaced, in one pass (std::string::replace moves the
+  // rest of the text each time: far too slow for the text of a large model)
+  static std::string replace_all(const std::string &text, const std::string &from, const std::string &to)
+  {
+    size_t at = text.find(from);
+    if (at == std::string::npos)
+      return text;
+    std::string out;
+    out.reserve(text.size() + text.size()/8);
+    size_t done = 0;
+    for (; at != std::string::npos; at = text.find(from, done))
+    {
+      out.append(text, done, at - done);
+      out += to;
+      done = at + from.size();
+    }
+    out.append(text, done, std::string::npos);
+    return out;
   }
 
   // (C503) the dual copy of code the lowering wrote for doubles: the number
@@ -8721,8 +9295,7 @@ private:
       {"ilike_model_at(", "ilike_model_at_d(ilike_S, "}, {"ilike_model_one(", "ilike_model_one_d(ilike_S, "},
       {"arma::mat *const", "ilike_model_dual_target *const"}, {"if (arma::mat *ilike_gv", "if (ilike_model_dual_target *ilike_gv"}};
     for (const auto &swap : swaps)
-      for (size_t at = code.find(swap.first); at != std::string::npos; at = code.find(swap.first, at + swap.second.size()))
-        code.replace(at, swap.first.size(), swap.second);
+      code = replace_all(code, swap.first, swap.second);
     return code;
   }
 
@@ -8804,15 +9377,16 @@ private:
       ++i;
     }
     static const std::vector<std::pair<std::string, std::string>> swaps = {
-      {"ilike_model_seed &", "ilike_model_seed2 &"},
+      {"ilike_model_seed &", "ilike_model_seed2 &"}, {"ilike_model_seed *", "ilike_model_seed2 *"},
+      {"ilike_model_ode_solve_d_", "ilike_model_ode_solve_d2_"}, {"ilike_model_ode_back_d_", "ilike_model_ode_back_d2_"},
+      {"ilike_model_ode_kept_d", "ilike_model_ode_kept_d2"},
       {"ilike_model_at_d(", "ilike_model_at_d2("}, {"ilike_model_one_d(", "ilike_model_one_d2("},
       {"ilike_model_min_d(", "ilike_model_min_d2("}, {"ilike_model_branch_d(", "ilike_model_branch_d2("}, {"ilike_model_max_d(", "ilike_model_max_d2("},
       {"ilike_model_add_whole_d(", "ilike_model_add_whole_d2("}, {"ilike_model_add_row_d(", "ilike_model_add_row_d2("},
       {"ilike_model_dual_target", "ilike_model_dual2_target"}, {"ilike_model_dual_gradients", "ilike_model_dual2_gradients"},
       {"ilike_model_node_d_", "ilike_model_node_d2_"}, {"ilike_model_node_gradient_d_", "ilike_model_node_gradient_d2_"}};
     for (const auto &swap : swaps)
-      for (size_t at = out.find(swap.first); at != std::string::npos; at = out.find(swap.first, at + swap.second.size()))
-        out.replace(at, swap.first.size(), swap.second);
+      out = replace_all(out, swap.first, swap.second);
     return out;
   }
 
@@ -8937,6 +9511,8 @@ private:
       std::string name = expression["name"].as_string();
       if (context.indices.count(name))
         return "(double)" + name;
+      if (name == "ilike_time") // (OD2: in an ode's drift)
+        return "ilike_t";
       if (this->is_deterministic(name))
         return this->deterministic_call(name, RecipeValue::list(), expression, context);
       return this->one_number(this->variable_matrix(name, expression, context), name, expression);
@@ -8951,6 +9527,8 @@ private:
         this->error(expression, "only a variable can be indexed.");
       std::string name = target["name"].as_string();
       const RecipeValue &indices = expression["indices"];
+      if (name == "ilike_state") // (OD2: in an ode's drift)
+        return "ilike_y[" + this->index_code(indices[0], context) + "]";
       if (this->is_deterministic(name))
         return this->deterministic_call(name, indices, expression, context);
       std::string base = this->variable_matrix(name, target, context);
@@ -9047,6 +9625,8 @@ private:
       }
       if (is_condition_operator(f)) // (a condition's value, 1 or 0)
         return "(" + this->condition_code(expression, context) + " ? 1.0 : 0.0)";
+      if (f == "ode")
+        this->error(expression, "ode(…) defines a whole node, not part of an expression: z <- ode(…), then z[n, k].");
       this->error(expression, "unknown function " + f + " in a model statement (functions: exp, log, sqrt, abs, pow, "
                   "inv_logit, logit, lgamma, log1p, expm1, sin, cos, tanh, min, max, equals, step, ifelse).");
     }
@@ -9255,6 +9835,15 @@ private:
     }
     if (!expression.is_list())
       return;
+    if ((kind == "call") && ode_call(expression)) // (OD2) the state and time are the equation's own
+    {
+      std::set<std::string> inner;
+      this->read_parameters(expression["arguments"], inner, visited);
+      inner.erase("ilike_state");
+      inner.erase("ilike_time");
+      found.insert(inner.begin(), inner.end());
+      return;
+    }
     for (size_t k = 0; k < expression.size(); ++k)
       if (expression[k].is_list())
         this->read_parameters(expression[k], found, visited);
@@ -9320,7 +9909,94 @@ private:
                                        : "ilike_model_node_" + name + "(parameters, " + data;
     for (size_t k = 0; k < indices.size(); ++k)
       call += ", " + this->int_code(indices[k], context);
+    // (OD4) in an ode's drift, a node's element known by its number is computed
+    // once, not at each stage of the solver
+    if (this->fixed_nodes && this->numbered(indices))
+      return this->hoisted(call + ")", "const double", context);
     return call + ")";
+  }
+  bool fixed_nodes = false;
+  // (and its derivative gathered in a number, passed on once: the number's
+  // name, by the call that passes it on, with ILIKE_ADJOINT for it)
+  std::map<std::string, std::string> *gathered_nodes = nullptr;
+  std::string fixed_index; // (the loop's index, where there is an equation for each)
+  bool numbered(const RecipeValue &indices) const
+  {
+    for (size_t k = 0; k < indices.size(); ++k)
+    {
+      arma::mat value;
+      const RecipeValue &i = indices[k];
+      if ((kind_of(i) == "name") && i["namespace"].as_string().empty() && !this->fixed_index.empty() && (i["name"].as_string() == this->fixed_index))
+        continue;
+      if (!this->numeric(i, value) || (value.n_elem != 1))
+        return false;
+    }
+    return true;
+  }
+  // (C3400) the numbers that a solution is made from, as code adding each to a
+  // key: elements where their indices are fixed, and otherwise whole variables
+  void ode_key(const RecipeValue &e, const CodeContext &context, std::vector<std::string> &added, std::set<std::string> &visited, bool inside_node = false)
+  {
+    if (!e.is_list())
+      return;
+    const std::string kind = kind_of(e);
+    auto add = [&](const std::string &value) {
+      const std::string code = "ilike::ode_add(ilike_key, " + value + ");\n";
+      if (std::find(added.begin(), added.end(), code) == added.end())
+        added.push_back(code); };
+    std::string name;
+    const RecipeValue none = RecipeValue::list();
+    const RecipeValue *indices = &none, *place = &e;
+    if ((kind == "name") && e["namespace"].as_string().empty())
+      name = e["name"].as_string();
+    else if ((kind == "index") && (kind_of(e["target"]) == "name"))
+    {
+      name = e["target"]["name"].as_string();
+      indices = &e["indices"];
+      place = &e["target"];
+    }
+    if (!name.empty())
+    {
+      if ((name != "ilike_state") && (name != "ilike_time") && !this->constant_names.count(name) && !context.indices.count(name))
+      {
+        const bool node = this->is_deterministic(name), row = is_row(e);
+        const bool fixed = !inside_node && !row && (indices->size() > 0) && this->numbered(*indices);
+        if (node && !this->is_cpp_node(name) && !this->is_whole_node(name) && !this->is_row_node(name) && (fixed || (!inside_node && (indices->size() == 0) &&
+                    (this->deterministic_statement(name).indices.size() == 0))))
+          add("(double)" + this->scalar_code(e, context));
+        else if (node)
+        {
+          if (visited.insert(name).second)
+          {
+            // (its own indices are local to it: what it reads, whole)
+            const ModelStatement &st = this->deterministic_statement(name);
+            CodeContext local = context;
+            for (size_t k = 0; k < st.indices.size(); ++k)
+              if (kind_of(st.indices[k]) == "name")
+                local.indices.insert(st.indices[k]["name"].as_string());
+            this->ode_key(st.value, local, added, visited, true);
+          }
+        }
+        else if (fixed)
+          add("(double)" + this->scalar_code(e, context));
+        else
+          add(this->variable_matrix(name, *place, context));
+      }
+      for (size_t k = 0; k < indices->size(); ++k)
+        this->ode_key((*indices)[k], context, added, visited, inside_node);
+      return;
+    }
+    if (kind == "sum")
+    {
+      CodeContext local = context;
+      local.indices.insert(e["index"].as_string());
+      this->ode_key(e["range"], context, added, visited, inside_node);
+      this->ode_key(e["body"], local, added, visited, inside_node);
+      return;
+    }
+    for (size_t k = 0; k < e.size(); ++k)
+      if (e[k].is_list())
+        this->ode_key(e[k], context, added, visited, inside_node);
   }
 
   // the log density of target ~ dist(arguments), and (for priors) the code
@@ -9608,6 +10284,14 @@ private:
       return std::string(this->parameters_read(arguments[2], context).empty() ? "ilike_model_dmvt(" : "ilike_model_dmvt_inside(") + vx + ", " + this->scalar_code(arguments[0], context) + ", arma::colvec(arma::vectorise(" +
              this->matrix_code(arguments[1], context) + ")), " + this->matrix_code(arguments[2], context) + ")";
     }
+    // (C3400) matnorm(M, U, V, v): a matrix normal, with noise of variance v
+    if (f == "matnorm")
+    {
+      if ((arguments.size() != 3) && (arguments.size() != 4))
+        this->error(call, "matnorm takes the mean M (a matrix, or one number), the covariance U of the rows, the covariance V of the columns, and "
+                          "optionally the variance v of independent noise: Y ~ matnorm(M, U, V, v).");
+      return "ilike_model_dmatnorm(arma::mat(" + x + "), " + this->matnorm_arguments(arguments, context) + ")";
+    }
     if ((f == "wishart") || (f == "invwishart"))
     {
       check(2, "the degrees of freedom and a scale matrix");
@@ -9715,7 +10399,7 @@ private:
              this->scalar_code(arguments[1]["arguments"][0], context) + ")";
     auto found = densities.find(f);
     if (found == densities.end())
-      this->error(call, "unknown distribution " + f + " in a model statement (norm, lnorm, gamma, invgamma, unif, exp, pois, tnorm, beta, t, cauchy, halfnorm, halfcauchy, halft, vonmises, chisq, weibull, laplace, logis, bern, binom, negbinom, geom, categorical, mvnorm, mvt, multinom, dirichlet, wishart, invwishart, lkj, besag, gmrf, pc_bym2_phi, whittle, flat).");
+      this->error(call, "unknown distribution " + f + " in a model statement (norm, lnorm, gamma, invgamma, unif, exp, pois, tnorm, beta, t, cauchy, halfnorm, halfcauchy, halft, vonmises, chisq, weibull, laplace, logis, bern, binom, negbinom, geom, categorical, mvnorm, mvt, multinom, dirichlet, wishart, invwishart, lkj, matnorm, besag, gmrf, pc_bym2_phi, whittle, flat).");
     if (arguments.size() != found->second.first)
       this->error(call, f + " takes " + std::to_string(found->second.first) + " argument(s).");
     std::string code = found->second.second + "(" + x;
@@ -9724,13 +10408,19 @@ private:
     return code + ")";
   }
 
+  std::string matnorm_arguments(const RecipeValue &arguments, const CodeContext &context)
+  {
+    return this->matrix_code(arguments[0], context) + ", " + this->matrix_code(arguments[1], context) + ", " + this->matrix_code(arguments[2], context) + ", " +
+           ((arguments.size() == 4) ? "(double)(" + this->scalar_code(arguments[3], context) + ")" : std::string("0.0"));
+  }
+
   // distributions whose target is a whole vector (mvnorm, multinom,
   // dirichlet, mvt) or matrix (wishart, invwishart, lkj), written without an
   // index (C227)
   static bool whole_target(const std::string &f)
   {
     return (f == "mvnorm") || (f == "multinom") || (f == "dirichlet") || (f == "mvt") ||
-           (f == "dirichlet_process") || (f == "pitman_yor") || (f == "besag") || (f == "gmrf") ||
+           (f == "dirichlet_process") || (f == "pitman_yor") || (f == "besag") || (f == "gmrf") || (f == "matnorm") ||
            (f == "wishart") || (f == "invwishart") || (f == "lkj") || (f == "abc_uniform") || (f == "abc_gaussian") || (f == "whittle");
   }
   // (step 2b) x[e, ]: a row of a matrix (the second index empty), as the
@@ -10367,6 +11057,8 @@ private:
     if (f == "mvt")
       return "ilike_model_rmvt(rng, " + this->scalar_code(arguments[0], context) + ", " + vector_argument(1) + ", " +
              this->matrix_code(arguments[2], context) + ")";
+    if (f == "matnorm")
+      return "ilike_model_rmatnorm(rng, " + this->matnorm_arguments(arguments, context) + ")";
     if ((f == "wishart") || (f == "invwishart"))
       return "ilike_model_r" + f + "(rng, " + this->scalar_code(arguments[0], context) + ", " + this->matrix_code(arguments[1], context) + ")";
     if (f == "lkj")
@@ -10481,6 +11173,7 @@ private:
   // no parameters are skipped. dev/plan.md, "Gradients of model statements".
 
   size_t gradient_temporaries = 0;
+  bool state_gradient_only = false;
 
   static std::string indented_code(const std::string &code)
   {
@@ -10528,10 +11221,19 @@ private:
              this->index_code(indices[1], context) + ", " + adjoint + ", " + quoted(this->element_description(name, RecipeValue())) +
              "), parameters, " + data + ", (int)(" + this->scalar_code(indices[0], context) + "));\n";
     }
-    std::string call = this->dual_mode ? "ilike_model_node_gradient_d_" + name + "(ilike_G, ilike_S, " + adjoint + ", parameters, " + data
-                                       : "ilike_model_node_gradient_" + name + "(ilike_G, " + adjoint + ", parameters, " + data;
+    const bool gathered = (this->gathered_nodes != nullptr) && this->numbered(indices);
+    const std::string passed = gathered ? std::string("ILIKE_ADJOINT") : adjoint;
+    std::string call = this->dual_mode ? "ilike_model_node_gradient_d_" + name + "(ilike_G, ilike_S, " + passed + ", parameters, " + data
+                                       : "ilike_model_node_gradient_" + name + "(ilike_G, " + passed + ", parameters, " + data;
     for (size_t k = 0; k < indices.size(); ++k)
       call += ", " + this->int_code(indices[k], context);
+    if (gathered)
+    {
+      std::string &total = (*this->gathered_nodes)[call + ");\n"];
+      if (total.empty())
+        total = "ilike_total" + std::to_string(++this->gradient_temporaries);
+      return total + " += " + adjoint + ";\n";
+    }
     return call + ");\n";
   }
 
@@ -10674,6 +11376,9 @@ private:
   {
     if (this->parameters_read(expression, context).empty())
       return "";
+    // (OD5) a Jacobian in the state alone: what does not read it adds nothing
+    if (this->state_gradient_only && !this->parameters_read(expression, context).count("ilike_state"))
+      return "";
     std::string kind = kind_of(expression);
     // (C545, mcmc-kernels.md F7) the one-hot gradient: a categorical variable
     // is read only through indices (a[z[e]]), handled at the index below
@@ -10688,6 +11393,8 @@ private:
     if (kind == "name")
     {
       const std::string name = expression["name"].as_string();
+      if (name == "ilike_time")
+        return "";
       if (this->is_deterministic(name))
         return this->node_gradient_call(name, RecipeValue::list(), adjoint, context);
       return "if (arma::mat *ilike_gv = " + this->hoisted("ilike_G.find(" + quoted(name) + ")", "arma::mat *const", context) +
@@ -10719,6 +11426,8 @@ private:
                "  for (arma::uword ilike_k = 0; (ilike_k < ilike_OH.n_cols) && (ilike_k < ilike_tv" + n + ".n_elem); ++ilike_k)\n"
                "    ilike_OH(ilike_e" + n + ", ilike_k) += (" + adjoint + ")*ilike_tv" + n + "(ilike_k);\n}\n";
       }
+      if (name == "ilike_state") // (OD2)
+        return "ilike_yb[" + this->index_code(indices[0], context) + "] += " + adjoint + ";\n";
       if (this->is_deterministic(name))
         return this->node_gradient_call(name, indices, adjoint, context);
       if (this->constant_names.count(name) || this->data_names.count(name))
@@ -11276,6 +11985,25 @@ private:
           target_name.push_back(RecipeValue("name"), "expression");
           target_name.push_back(RecipeValue(st.variable), "name");
           target_name.push_back(RecipeValue(""), "namespace");
+          // concentrations that are data, by their name: only (a_k - 1) log x_k
+          // has a derivative, and its code is written once, in a loop over k
+          // (written out, the code grows with the square of their number)
+          if ((kind_of(vector_argument) == "name") && this->data_names.count(vector_argument["name"].as_string()) &&
+              this->parameters_read(vector_argument, context).empty() && ((st.indices.size() == 0) || row_target(st)))
+          {
+            const std::string k = "ilike_dk" + std::to_string(++this->gradient_temporaries);
+            RecipeValue index = RecipeValue::list();
+            index.push_back(RecipeValue("name"), "expression");
+            index.push_back(RecipeValue(k), "name");
+            index.push_back(RecipeValue(""), "namespace");
+            const RecipeValue x_k = row_target(st) ? indexed_element(target_name, st.indices[0], &index, call) : indexed_element(target_name, index, NULL, call);
+            const RecipeValue a_k = indexed_element(vector_argument, index, NULL, call);
+            CodeContext inside = context;
+            inside.indices.insert(k);
+            const RecipeValue term = binary_element("*", binary_element("-", a_k, number_element(1.0, call), call), call_element("log", x_k, call), call);
+            return code + "  for (int " + k + " = 1; " + k + " <= " + std::to_string(q.size()) + "; ++" + k + ")\n  {\n" +
+                   indented_code(indented_code(this->gradient_code(term, "1.0", inside))) + "  }\n}\n";
+          }
           for (size_t k = 0; k < q.size(); ++k)
           {
             const RecipeValue column = number_element(double(k + 1), call);
@@ -11300,6 +12028,27 @@ private:
           }
         }
       }
+    }
+    if (f == "matnorm")
+    {
+      // (C3400) in closed form: with K = V (x) U + v I and A = K^-1 vec(Y - M)
+      // as a matrix, d/dM = A, d/dY = -A, d/dU = (A V A' - P diag(sum_j q_j/e_ij) P')/2
+      // with U = P diag(p) P', V = Q diag(q) Q' and e_ij = p_i q_j + v, and
+      // likewise in V and v; no eigenvector is differentiated
+      this->dual_refuse(call, "matnorm's gradient (a matrix)");
+      std::string code = "{\n  arma::mat ilike_dM, ilike_dU, ilike_dV;\n  double ilike_dv = 0.0;\n"
+                         "  ilike_model_matnorm(arma::mat(" + this->target_code(st, context, false) + "), " + this->matnorm_arguments(arguments, context) +
+                         ", &ilike_dM, &ilike_dU, &ilike_dV, &ilike_dv);\n  (void)ilike_dv;\n";
+      if (!st.observed)
+        code += this->target_gradient_add(st, this->weighted("arma::mat(-ilike_dM)"), context);
+      if (!this->parameters_read(arguments[0], context).empty())
+        code += "  if (arma::mat(" + this->matrix_code(arguments[0], context) + ").n_elem == 1)\n    ilike_dM = arma::mat(1, 1, arma::fill::value(arma::accu(ilike_dM)));\n" +
+                indented_code(this->matrix_adjoint_code(arguments[0], this->weighted("arma::mat(ilike_dM)"), context));
+      code += indented_code(this->matrix_adjoint_code(arguments[1], this->weighted("arma::mat(ilike_dU)"), context));
+      code += indented_code(this->matrix_adjoint_code(arguments[2], this->weighted("arma::mat(ilike_dV)"), context));
+      if (arguments.size() == 4)
+        code += indented_code(this->gradient_code(arguments[3], this->weighted("ilike_dv"), context));
+      return code + "}\n";
     }
     if ((f == "mvt") || (f == "dirichlet") || (f == "multinom") || (f == "categorical"))
     {
@@ -12003,7 +12752,8 @@ private:
         "  for (arma::uword ilike_k = 0; ilike_k < ilike_columns; ++ilike_k)\n  {\n"
         "    const ilike_model_seed ilike_S{&ilike_x2, ilike_k, ilike_direction};\n"
         "    ilike_model_dual_gradients ilike_G(variable1, ilike_x1, ilike_H.colptr(ilike_k));\n"
-        "    try\n    {\n" + indented_code(indented_code(indented_code(body))) + "    }\n"
+        "    try\n    {\n" + (this->has_ode_nodes() ? "      ilike_model_ode_kept_d ilike_kept(ilike_S);\n" : "") + indented_code(indented_code(indented_code(body))) +
+        (this->has_ode_nodes() ? std::string("      ilike_kept.pass_back(ilike_G, parameters, ") + (prior ? "nullptr" : "&data") + ");\n" : std::string()) + "    }\n"
         "    catch (const ilike_model_outside &)\n    {\n"
         "      ilike_H.col(ilike_k).fill(arma::datum::nan); // (density 0 at this point)\n    }\n  }\n"
         "  return ilike_H;\n}\n\n";
@@ -12123,7 +12873,7 @@ private:
     this->series_found = true;
     std::map<std::string, std::set<std::string>> direct;
     for (const ModelStatement &st : this->model_statements)
-      if ((st.op == "<-") && !this->is_cpp_node(st.variable))
+      if ((st.op == "<-") && !this->is_cpp_node(st.variable) && !ode_call(st.value))
         this->node_reads(st.value, direct[st.variable]);
     auto reached = [&](const std::string &from) {
       std::set<std::string> out;
@@ -12157,6 +12907,49 @@ private:
         most = std::max(most, this->most_reads(this->deterministic_statement(other).value, group));
       this->series[name] = (most > 1);
     }
+    // (C3400) and nodes whose elements are sums, read within a sum of another
+    // statement or three times or more in one expression (the layers of a
+    // network, h[n, j] <- tanh(sum(m in 1:M, x[n, m] * a[m, j])), read in
+    // sum(j in 1:J, h[n, j] * b[j, k])): kept as a series' elements are, or each
+    // read would compute the sum again
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.op != "<-") || this->series.count(st.variable) || this->is_cpp_node(st.variable) || ode_call(st.value) ||
+          this->is_row_node(st.variable) || this->is_whole_node(st.variable) || !has_sum(st.value))
+        continue;
+      arma::uword rows = 0, columns = 0;
+      if (!this->looped_node(st.variable, rows, columns))
+        continue;
+      bool often = false;
+      for (const ModelStatement &other : this->model_statements)
+        if (other.variable != st.variable)
+          often = often || (this->reads_of(other.value, st.variable, false) >= 3);
+      if (often)
+        this->series[st.variable] = false;
+    }
+  }
+  static bool has_sum(const RecipeValue &e)
+  {
+    if (!e.is_list())
+      return false;
+    if (kind_of(e) == "sum")
+      return true;
+    for (size_t k = 0; k < e.size(); ++k)
+      if (has_sum(e[k]))
+        return true;
+    return false;
+  }
+  // how often an expression reads a variable (once in a sum counts as many)
+  size_t reads_of(const RecipeValue &e, const std::string &name, bool in_sum) const
+  {
+    if (!e.is_list())
+      return 0;
+    if ((kind_of(e) == "name") && e["namespace"].as_string().empty() && (e["name"].as_string() == name))
+      return in_sum ? 3 : 1;
+    size_t total = 0;
+    for (size_t k = 0; k < e.size(); ++k)
+      total += this->reads_of(e[k], name, in_sum || (kind_of(e) == "sum"));
+    return total;
   }
 
   // a series whose second derivatives would never finish: their code does not
@@ -12188,7 +12981,7 @@ private:
   // the values and adjoints kept, and the pass that hands the adjoints back
   std::string series_scope_code() const
   {
-    if (this->series.empty())
+    if (this->series.empty() && !this->has_ode_nodes())
       return "";
     std::string code =
       "// (C2740) the elements of nodes that read their own elements, kept within one\n"
@@ -12198,6 +12991,8 @@ private:
       "  const Parameters *parameters;\n  const Data *data;\n  const bool gradient;\n  ilike_model_series_scope *before;\n  long waiting = 0;\n";
     for (const auto &item : this->series)
       code += "  std::vector<double> value_" + item.first + ", adjoint_" + item.first + ";\n  std::vector<char> known_" + item.first + ", waits_" + item.first + ";\n";
+    for (const std::string &z : this->ode_nodes()) // (OD2)
+      code += "  std::map<int, ilike::OdeKept::Pointer> solution_" + z + ";\n  std::map<int, std::vector<double>> adjoints_" + z + ";\n";
     code +=
       "  static ilike_model_series_scope* &current() { thread_local ilike_model_series_scope *now = NULL; return now; }\n"
       "  ilike_model_series_scope(const Parameters &parameters_in, const Data *data_in, bool gradient_in)\n"
@@ -12212,13 +13007,15 @@ private:
   }
   std::string series_pass_code()
   {
-    if (this->series.empty())
+    if (this->series.empty() && !this->has_ode_nodes())
       return "";
+    const bool odes = this->has_ode_nodes();
     std::string code =
       "// each waiting element's adjoint to what it reads, the last elements first (a\n"
       "// series that reads later elements is finished by the passes the other way)\n"
       "void ilike_model_series_scope::pass_back(ilike_model_gradients &ilike_G)\n{\n"
-      "  const Parameters &parameters = *this->parameters;\n  const Data *data = this->data;\n"
+      "  const Parameters &parameters = *this->parameters;\n  const Data *data = this->data;\n" +
+      std::string(odes ? "  while (true) // (the series, then one differential equation, until nothing waits)\n  {\n" : "") +
       "  for (bool down = true; this->waiting > 0; down = !down)\n  {\n    long n = 0;\n";
     for (const auto &item : this->series)
       code += "    n = std::max(n, (long)this->waits_" + item.first + ".size());\n";
@@ -12237,16 +13034,16 @@ private:
               "          this->adjoint_" + name + "[k] = 0.0;\n          this->waits_" + name + "[k] = 0;\n          --this->waiting;\n"
               "          ilike_model_node_gradient_now_" + name + "(ilike_G, adjoint, parameters, data, " + at + ");\n          again = true;\n        }\n";
     }
-    return code + "      }\n    }\n  }\n}\n\n";
+    return code + "      }\n    }\n  }\n" + (odes ? indented_code(this->ode_pass_code(false)) + "  break;\n  }\n" : std::string()) + "}\n\n";
   }
   // before the terms of a function of the parameters (and data), and after them
   std::string series_open(bool prior, bool gradient) const
   {
-    if (this->series.empty())
+    if (this->series.empty() && !this->has_ode_nodes())
       return "";
     return std::string("ilike_model_series_scope ilike_series(parameters, ") + (prior ? "nullptr" : "&data") + ", " + (gradient ? "true" : "false") + ");\n";
   }
-  std::string series_close() const { return this->series.empty() ? "" : "ilike_series.pass_back(ilike_G);\n"; }
+  std::string series_close() const { return (this->series.empty() && !this->has_ode_nodes()) ? "" : "ilike_series.pass_back(ilike_G);\n"; }
 
   // C++ recording what an expression reads, for the plate's structure
   // function: an element (row, column, 0-based) or a whole variable (-1, -1).
@@ -12269,7 +13066,7 @@ private:
       if (!expression["namespace"].as_string().empty())
         return "";
       std::string name = expression["name"].as_string();
-      if (context.indices.count(name) || this->constant_names.count(name) || this->data_names.count(name))
+      if (context.indices.count(name) || this->constant_names.count(name) || this->data_names.count(name) || (name == "ilike_time"))
         return "";
       if (this->is_deterministic(name))
         return this->node_reads_call(name, RecipeValue::list(), context);
@@ -12284,6 +13081,8 @@ private:
       const RecipeValue &indices = expression["indices"];
       std::string code;
       bool stochastic = false;
+      if (name == "ilike_state") // (OD2)
+        return "";
       // (step 2b) a row x[e, ]: the variable read whole (the plate's structure
       // does not know a parameter's number of columns)
       if (is_row(expression))
@@ -12513,7 +13312,7 @@ private:
     }
     bool reads_series = false;
     for (const std::string &name : nodes)
-      reads_series = reads_series || (this->series.count(name) > 0);
+      reads_series = reads_series || (this->series.count(name) > 0) || this->is_ode_node(name);
     if (reads_series)
     {
       this->series_plates.insert(suffix);
@@ -14146,6 +14945,59 @@ inline bool ilike_model_sympd(const arma::mat &X)
 {
   return (X.n_rows == X.n_cols) && X.is_symmetric(1e-10*(1.0 + arma::abs(X).max())) && arma::mat(X).is_sympd();
 }
+// (C3400) matnorm(M, U, V, v): vec(Y) ~ N(vec(M), V (x) U + v I), from the
+// eigenvalues of U (rows) and V (columns): r^3 + c^3 operations, not (r c)^3.
+// Its derivatives in M (in Y with the sign changed), U, V and v if asked for
+inline double ilike_model_matnorm(const arma::mat &Y, const arma::mat &M, const arma::mat &U, const arma::mat &V, double v,
+                                  arma::mat *dM = NULL, arma::mat *dU = NULL, arma::mat *dV = NULL, double *dv = NULL)
+{
+  if ((U.n_rows != Y.n_rows) || (U.n_cols != Y.n_rows) || (V.n_rows != Y.n_cols) || (V.n_cols != Y.n_cols) ||
+      ((M.n_elem != 1) && ((M.n_rows != Y.n_rows) || (M.n_cols != Y.n_cols))))
+    Rcpp::stop("matnorm(M, U, V, v): for a target of " + std::to_string(Y.n_rows) + " rows and " + std::to_string(Y.n_cols) + " columns, M has that size (or is one number), U is " +
+               std::to_string(Y.n_rows) + " x " + std::to_string(Y.n_rows) + " and V is " + std::to_string(Y.n_cols) + " x " + std::to_string(Y.n_cols) + ".");
+  auto outside = [&]() {
+    const double none = arma::datum::nan;
+    if (dM != NULL) { dM->set_size(arma::size(Y)); dM->fill(none); dU->set_size(arma::size(U)); dU->fill(none); dV->set_size(arma::size(V)); dV->fill(none); *dv = none; }
+    return -std::numeric_limits<double>::infinity(); };
+  arma::colvec p, q;
+  arma::mat P, Q;
+  if (!U.is_finite() || !V.is_finite() || !(v >= 0.0) || !arma::eig_sym(p, P, arma::mat(0.5*(U + U.t()))) || !arma::eig_sym(q, Q, arma::mat(0.5*(V + V.t()))))
+    return outside();
+  const double p_most = arma::abs(p).max(), q_most = arma::abs(q).max();
+  if ((p.min() < -1e-10*p_most) || (q.min() < -1e-10*q_most)) // (a covariance: no eigenvalue below 0, but for rounding)
+    return outside();
+  p.transform([](double a) { return std::max(a, 0.0); });
+  q.transform([](double a) { return std::max(a, 0.0); });
+  arma::mat E = p*q.t();
+  E += v;
+  if (!(E.min() > 0.0))
+    return outside();
+  const arma::mat residual = (M.n_elem == 1) ? arma::mat(Y - M(0)) : arma::mat(Y - M);
+  const arma::mat Z = P.t()*residual*Q, W = Z/E;
+  if (dM != NULL)
+  {
+    const arma::mat A = P*W*Q.t(), inverse = 1.0/E;
+    *dM = A;
+    *dU = 0.5*(A*V*A.t() - P*arma::diagmat(arma::colvec(inverse*q))*P.t());
+    *dV = 0.5*(A.t()*U*A - Q*arma::diagmat(arma::colvec(inverse.t()*p))*Q.t());
+    *dv = 0.5*(arma::accu(arma::square(A)) - arma::accu(inverse));
+  }
+  return -0.5*arma::accu(Z % W) - 0.5*arma::accu(arma::log(E)) - 0.5*double(Y.n_elem)*std::log(2.0*arma::datum::pi);
+}
+inline double ilike_model_dmatnorm(const arma::mat &Y, const arma::mat &M, const arma::mat &U, const arma::mat &V, double v) { return ilike_model_matnorm(Y, M, U, V, v); }
+inline arma::mat ilike_model_rmatnorm(RandomNumberGenerator &rng, const arma::mat &M, const arma::mat &U, const arma::mat &V, double v)
+{
+  auto root = [](const arma::mat &S) {
+    arma::colvec e;
+    arma::mat B;
+    arma::eig_sym(e, B, arma::mat(0.5*(S + S.t())));
+    return arma::mat(B*arma::diagmat(arma::sqrt(arma::clamp(e, 0.0, arma::datum::inf)))); };
+  arma::mat Z(U.n_rows, V.n_rows), E(U.n_rows, V.n_rows);
+  for (double &z : Z) z = rnorm(rng, 0.0, 1.0);
+  for (double &e : E) e = rnorm(rng, 0.0, 1.0);
+  arma::mat Y = root(U)*Z*root(V).t() + std::sqrt(v)*E;
+  return (M.n_elem == 1) ? arma::mat(Y + M(0)) : arma::mat(Y + M);
+}
 inline double ilike_model_dwishart(const arma::mat &X, double nu, const arma::mat &S)
 {
   double p = double(X.n_rows), log_det_X, log_det_S, sign;
@@ -15228,6 +16080,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->deferred_node_code += reads_signature + "\n{\n  Parameters parameters; // (no index read here depends on the parameters)\n" + reads + "}\n\n";
         continue;
       }
+      if (ode_call(st.value)) // (OD2)
+      {
+        node_code += this->ode_node_functions(st);
+        continue;
+      }
       // (M5c) a whole matrix node, M <- e, and a row node, m[i, ] <- e: the
       // value (a matrix; a row as a column), what it reads, and its gradient
       // taking a matrix adjoint (passed back through e by matrix_adjoint_code)
@@ -15293,14 +16150,28 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       std::string passed; // (the node's indices, as arguments)
       for (size_t k = 0; k < st.indices.size(); ++k)
         passed += ", " + st.indices[k]["name"].as_string();
-      std::string body = signature + ")\n{\n  return " + this->scalar_code(st.value, context) + ";\n}\n\n";
+      // (C3420) a node with sums: its lookups by name once, before them, as a
+      // statement's are
+      Hoist value_hoist, gradient_hoist;
+      const bool sums = has_sum(st.value);
+      CodeContext value_context = context, gradient_context = context;
+      if (sums)
+      {
+        value_context.hoist = &value_hoist;
+        gradient_context.hoist = &gradient_hoist;
+      }
+      this->whole_indices = sums;
+      const std::string value_body = this->scalar_code(st.value, value_context);
+      this->whole_indices = false;
+      const std::string returned = indented_code(value_hoist.declarations) + "  return " + value_body + ";\n}\n\n";
+      std::string body = signature + ")\n{\n" + returned;
       if (kept)
       {
         const std::string &v = st.variable;
         const std::string now = "ilike_model_node_now_" + v;
         const std::string now_signature = "inline double " + now + signature.substr(("inline double ilike_model_node_" + v).size()) + ")";
         node_code += now_signature + ";\n";
-        body = now_signature + "\n{\n  return " + this->scalar_code(st.value, context) + ";\n}\n\n" +
+        body = now_signature + "\n{\n" + returned +
                signature + ")\n{\n  ilike_model_series_scope *ilike_s = ilike_model_series_scope::of(parameters, data);\n  if (ilike_s == NULL)\n  {\n" +
                (this->series.at(v) ? "    ilike_model_series_scope ilike_own(parameters, data, false);\n    return ilike_model_node_" + v + "(parameters, data" + passed + ");\n"
                                    : "    return " + now + "(parameters, data" + passed + ");\n") +
@@ -15335,10 +16206,14 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       std::string gradient_body;
       try
       {
-        gradient_body = this->gradient_code(st.value, "ilike_adjoint", context);
+        this->whole_indices = sums;
+        gradient_body = this->gradient_code(st.value, "ilike_adjoint", gradient_context);
+        this->whole_indices = false;
+        gradient_body = gradient_hoist.declarations + gradient_body;
       }
       catch (std::exception &e)
       {
+        this->whole_indices = false;
         gradient_body = "Rcpp::stop(" + quoted("The gradient through the deterministic node " + st.variable + " is not available.") + ");\n";
       }
       if (kept) // (C2740) the adjoint waits until every term has added to it
@@ -15391,8 +16266,19 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->dual_node_code += dual_value_signature + "\n{\n" + dual_value + "}\n\n" + dual_gradient_signature + "\n{\n" + dual_gradient + "}\n\n";
       }
     }
-    if (!this->series.empty()) // (C2740)
+    if (!this->series.empty() || this->has_ode_nodes()) // (C2740)
     {
+      if (this->has_ode_nodes())
+      {
+        node_code = "// how the differential equations are solved: the algorithm's solver = …, set\n// before a run\n"
+                    "static ilike::OdeSolver &ilike_model_ode_solver()\n{\n  static ilike::OdeSolver solver;\n  return solver;\n}\n"
+                    "// (a number for each time it is set: solutions kept from before are not used)\n"
+                    "static double &ilike_model_ode_generation() { static double generation = 0.0; return generation; }\n"
+                    "static ilike::OdeCounts &ilike_model_ode_counts() { static ilike::OdeCounts counts; return counts; }\n" + node_code;
+        this->dual_node_declarations = this->ode_kept_code() + this->dual_node_declarations;
+        this->dual_node_code += "inline void ilike_model_ode_kept_d::pass_back(ilike_model_dual_gradients &ilike_G, const Parameters &parameters, const Data *data)\n{\n"
+                                "  while (true)\n  {\n" + indented_code(indented_code(this->ode_pass_code(true))) + "    break;\n  }\n}\n\n";
+      }
       node_code = this->series_scope_code() +
                   "// the elements that a term has read (with the nodes read inside them)\n"
                   "struct ilike_model_series_reads\n{\n"
@@ -20058,6 +20944,82 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return false;
   }
 
+  // (OD5) an sde's drift given as expressions: the function of the state and
+  // the parameters that a file's own nonlinear = cpp::gamma is, its Jacobian in
+  // the state (by the statements' adjoint code), and which elements of the
+  // state each expression reads
+  void push_drift(RecipeValue &node, Arguments &arguments, const std::string &key, const std::string &variable, const RecipeValue &call)
+  {
+    const RecipeValue &elements = arguments.named[key]["elements"];
+    const size_t d = elements.size();
+    std::map<std::string, size_t> state;
+    std::string whole = variable;
+    if (arguments.has("state") && (kind_of(arguments.named["state"]) == "vector"))
+    {
+      const RecipeValue &names = arguments.named["state"]["elements"];
+      if (names.size() > 1)
+      {
+        whole.clear();
+        for (size_t e = 0; e < names.size(); ++e)
+          state[names[e]["name"].as_string()] = e + 1;
+        if (d != names.size())
+          this->error(call, "sde: " + key + " has " + std::to_string(d) + " expressions for a state of " + std::to_string(names.size()) + " variables: one for each.");
+      }
+    }
+    if (d == 0)
+      this->error(call, "sde: " + key + " has no expressions: one for each element of the state.");
+    std::vector<RecipeValue> f;
+    this->equation_kind = "sde";
+    arma::mat reads(d, d, arma::fill::zeros);
+    std::set<std::string> found;
+    for (size_t i = 0; i < d; ++i)
+    {
+      f.push_back(this->ode_local(elements[i], state, whole, d, ""));
+      if (this->uses_runtime_data(f[i]))
+        this->error(elements[i], "sde: the drift reads data given at run time, which its function does not receive: write the values in the data section, or as a constant.");
+      std::function<void(const RecipeValue &)> walk = [&](const RecipeValue &e) {
+        if (!e.is_list())
+          return;
+        if ((kind_of(e) == "index") && (kind_of(e["target"]) == "name") && (e["target"]["name"].as_string() == "ilike_state"))
+        {
+          arma::mat k;
+          if (this->numeric(e["indices"][0], k) && (k.n_elem == 1))
+            reads(i, (arma::uword)k(0) - 1) = 1.0;
+          else
+            reads.row(i).ones();
+        }
+        for (size_t k = 0; k < e.size(); ++k)
+          walk(e[k]); };
+      walk(f[i]);
+    }
+    this->equation_kind = "ode";
+    this->read_parameters(arguments.named[key], found);
+    this->gaussian_mean_expressions.push_back(std::make_pair(arguments.named[key], found));
+    CodeContext context;
+    context.prior = true;
+    const std::string name = "ilike_generated_drift_" + std::to_string(++this->generated_count), n = std::to_string(d);
+    const std::string signature = "(const arma::colvec &ilike_x, const Parameters &parameters)\n{\n"
+      "  if (ilike_x.n_elem != " + n + ")\n    Rcpp::stop(\"sde: the drift has " + n + " expression(s), for a state of \" + std::to_string(ilike_x.n_elem) + \" element(s).\");\n"
+      "  const double *ilike_y = ilike_x.memptr();\n  (void)ilike_y;\n";
+    Hoist value_hoist, jacobian_hoist;
+    std::string value, jacobian;
+    context.hoist = &value_hoist;
+    for (size_t i = 0; i < d; ++i)
+      value += "  ilike_dy[" + std::to_string(i) + "] = " + this->scalar_code(f[i], context) + ";\n";
+    context.hoist = &jacobian_hoist;
+    this->state_gradient_only = true;
+    for (size_t i = 0; i < d; ++i)
+      jacobian += "  {\n    double ilike_yb[" + n + "] = {0.0};\n" + indented_code(indented_code(this->gradient_code(f[i], "1.0", context))) +
+                  "    for (int ilike_j = 0; ilike_j < " + n + "; ++ilike_j) ilike_J(" + std::to_string(i) + ", ilike_j) = ilike_yb[ilike_j];\n  }\n";
+    this->state_gradient_only = false;
+    this->deferred_function_code += "// an sde's drift written as expressions, and its Jacobian in the state (OD5)\n"
+      "arma::colvec " + name + signature + indented_code(value_hoist.declarations) + "  arma::colvec ilike_dy(" + n + ");\n" + value + "  return ilike_dy;\n}\n\n"
+      "arma::mat " + name + "_jacobian" + signature + indented_code(jacobian_hoist.declarations) + "  arma::mat ilike_J(" + n + ", " + n + ", arma::fill::zeros);\n" + jacobian + "  return ilike_J;\n}\n\n";
+    node.push_back(this->placeholder(name, "sde_drift"), key);
+    node.push_back(this->placeholder(name + "_jacobian", "sde_jacobian"), "jacobian");
+    node.push_back(RecipeValue(reads), "reads_state");
+  }
+
   // (C376) a matrix argument of a Gaussian model written as an expression of
   // the parameters: not numbers (folded), not a function
   bool is_gaussian_expression(const RecipeValue &expression) const
@@ -21260,14 +22222,24 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     }
     if (function == "sde")
     {
+      // (OD5) the drift as expressions of the state: drift = [f1, f2], the
+      // whole of it (linear = A, if given, is then the part of it that the
+      // splitting schemes solve exactly), or nonlinear = [g1, g2], added to A x
+      auto as_expressions = [&](const char *a) { return arguments.has(a) && (kind_of(arguments.named[a]) == "vector"); };
+      if (arguments.has("drift") && !as_expressions("drift"))
+        this->error(arguments.named["drift"], "sde: drift = [f1, f2, …], the rate of change of each element of the state, as expressions "
+                                              "(a function of the file is given as nonlinear = cpp::gamma).");
+      if (arguments.has("drift") && (arguments.has("nonlinear") || arguments.has("flow")))
+        this->error(value, "sde: drift is the whole drift. Give it with linear = A, for the splitting schemes, or alone; nonlinear and flow are of a drift written in two parts.");
+      const std::string written = arguments.has("drift") ? "drift" : (as_expressions("nonlinear") ? "nonlinear" : "");
       // (SD1) dx = (A x + gamma(x)) dt + Sigma dW: A and Sigma numbers or
       // functions of the parameters; gamma, the flow of dx/dt = gamma(x),
       // its inverse and log-Jacobian functions of the state (and h)
-      this->allow_only(value, arguments, {"linear", "nonlinear", "diffusion", "flow", "inverse_flow", "log_jacobian", "state"}, 0);
+      this->allow_only(value, arguments, {"drift", "linear", "nonlinear", "diffusion", "flow", "inverse_flow", "log_jacobian", "state"}, 0);
       if (!arguments.has("diffusion"))
         this->error(value, "sde: diffusion (Sigma, in dx = (A x + gamma(x)) dt + Sigma dW) is missing.");
-      if (!arguments.has("linear") && !arguments.has("nonlinear") && !arguments.has("flow"))
-        this->error(value, "sde: the drift is missing: linear = A, nonlinear = cpp::gamma, or both.");
+      if (!arguments.has("drift") && !arguments.has("linear") && !arguments.has("nonlinear") && !arguments.has("flow"))
+        this->error(value, "sde: the drift is missing: drift = [f1, f2, …], or its parts, linear = A and nonlinear = [g1, g2, …] or cpp::gamma.");
       if (arguments.has("inverse_flow") != arguments.has("log_jacobian"))
         this->error(value, "sde: inverse_flow and log_jacobian are given together (both are needed by the Strang scheme).");
       if (arguments.has("inverse_flow") && !arguments.has("flow"))
@@ -21283,13 +22255,24 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         else if (this->is_function_reference(arguments.named[a]))
           node.push_back(this->function_placeholder(arguments.named[a], "sde_matrix", a), a + "_function");
         else
-          this->error(arguments.named[a], "sde: " + a + " is a number, a matrix or a function of the parameters (cpp::f).");
+        {
+          // (OD5) an expression of the parameters, as linear_gaussian's matrices
+          std::set<std::string> state = {variable};
+          if (arguments.has("state") && (kind_of(arguments.named["state"]) == "vector"))
+            for (size_t e = 0; e < arguments.named["state"]["elements"].size(); ++e)
+              state.insert(arguments.named["state"]["elements"][e]["name"].as_string());
+          RecipeValue made = RecipeValue::list();
+          this->push_expression_matrix(made, arguments.named[a], "sde: " + a, true, "sde_matrix", state);
+          node.push_back(made["sde_matrix"], a + "_function");
+        }
       }
+      if (!written.empty())
+        this->push_drift(node, arguments, written, variable, value);
       std::vector<std::pair<std::string, std::string>> functions = {{"nonlinear", "sde_drift"}, {"flow", "sde_flow"},
                                                                      {"inverse_flow", "sde_flow"}, {"log_jacobian", "sde_log_jacobian"}};
       for (const auto &f : functions)
       {
-        if (!arguments.has(f.first))
+        if (!arguments.has(f.first) || (f.first == written))
           continue;
         const RecipeValue &given = arguments.named[f.first];
         // (FN1) flow, inverse_flow and log_jacobian may be given per
@@ -29933,6 +30916,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     bool has_twisting = false;
     RecipeValue scheme; // (SD1) scheme = euler_maruyama() | lie_trotter(…) | strang()
     bool has_scheme = false;
+    RecipeValue ode_solver; // (OD2) solver = rk45(…) | rk4(…) | implicit(…)
+    bool has_ode_solver = false;
     double bridges = 1.0; // (SD2)
     bool has_bridges = false;
     RecipeValue settings = RecipeValue::list();
@@ -30428,6 +31413,19 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         bridges = number(0);
         has_bridges = true;
       }
+      else if (target == "solver")
+      {
+        // (OD2) how z <- ode(…) is solved: rk45(…), rk4(…) or implicit(…), bound by the registry
+        if (has_ode_solver)
+          this->error(value, "solver is given twice.");
+        if (!this->has_ode_nodes())
+          this->error(value, "solver says how a differential equation, z <- ode(…), is solved: this model has none.");
+        if ((kind_of(value) != "call") || !role_exists(this->builtin_name(value), BuiltinRole::ODESolver))
+          this->error(value, "solver is rk45(tolerance = 1e-6), rk4(steps = 10) or, for a stiff equation, implicit(tolerance = 1e-6).");
+        ode_solver = RecipeValue::list();
+        ode_solver.push_back(this->builtin_node(value, false), "builtin");
+        has_ode_solver = true;
+      }
       else if (target == "scheme")
       {
         // (SD1) the numerical scheme of x ~ sde(…): euler_maruyama(),
@@ -30435,10 +31433,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         if (has_scheme)
           this->error(value, "scheme is given twice.");
         if (kind_of(value) != "call")
-          this->error(value, "scheme is euler_maruyama(), lie_trotter() or strang().");
+          this->error(value, "scheme is euler_maruyama(), lie_trotter(), strang() or linear_noise().");
         std::string type = this->builtin_name(value);
         if (!role_exists(type, BuiltinRole::SDEScheme))
-          this->error(value, "scheme is euler_maruyama(), lie_trotter() or strang(); " + type + " is not a scheme.");
+          this->error(value, "scheme is euler_maruyama(), lie_trotter(), strang() or linear_noise(); " + type + " is not a scheme.");
         scheme = RecipeValue::list();
         scheme.push_back(this->builtin_node(value, false), "builtin");
         has_scheme = true;
@@ -30879,6 +31877,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       algorithm.push_back(lookahead, "lookahead");
     if (has_twisting)
       algorithm.push_back(twisting, "twisting");
+    if (has_ode_solver)
+      algorithm.push_back(ode_solver, "ode_solver");
     if (has_scheme)
       algorithm.push_back(scheme, "scheme");
     if (has_bridges)

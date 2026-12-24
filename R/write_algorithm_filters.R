@@ -565,14 +565,14 @@ ienki_target <- function(run, schedule, simulator, several, w)
   start = paste0("from $\\lambda_{0} = ", number_tex(schedule[1]), "$")
   if (a$name == "positive")
     return(list(setting = paste0("Values of $\\lambda_{t}$, in order, ", start, ": ", number_list(schedule[-1], w)), step = "Take $\\lambda_{t}$, the next value of the schedule, and $\\Delta_{t} = \\lambda_{t} - \\lambda_{t - 1}$."))
-  if (a$name != "ess")
+  if (a$name != "cess")
     not_described(paste("the next target is chosen by", a$name))
   if (simulator)
     not_described("the next target is chosen by weights, with a simulator")
   bound = paste0(number_tex(argument(a, "proportion")), " \\, N")
   unused_arguments(a)
   list(setting = paste0("Values of $\\lambda_{t}$: chosen as the algorithm goes, ", start, " to $", number_tex(schedule[length(schedule)]), "$", if (length(schedule) > 2) paste0(", taking in every one of ", number_list(schedule[2:(length(schedule) - 1)], w)) else ""),
-       step = paste0("Choose $\\lambda_{t}$ by the effective sample size $\\left(\\sum_{j} w_{j}\\right)^{2} / \\sum_{j} w_{j}^{2}$, with $w_{j} = L_{j}^{\\lambda_{t} - \\lambda_{t - 1}}$ and $L_{j}$ below. If it is at least $", bound,
+       step = paste0("Choose $\\lambda_{t}$ by the conditional effective sample size of the step, which is $\\left(\\sum_{j} w_{j}\\right)^{2} / \\sum_{j} w_{j}^{2}$ as the members have equal weights, with $w_{j} = L_{j}^{\\lambda_{t} - \\lambda_{t - 1}}$ and $L_{j}$ below. If it is at least $", bound,
                      "$ at the next value of the schedule, $\\lambda_{t}$ is that value. If not, it is the value between $\\lambda_{t - 1}$ and that one at which it is equal to $", bound, "$, found by 100 halvings of the interval. Set $\\Delta_{t} = \\lambda_{t} - \\lambda_{t - 1}$."))
 }
 

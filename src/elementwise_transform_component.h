@@ -110,6 +110,7 @@ private:
   static arma::mat whole_backward(const Spec &spec, const arma::colvec &z);
   static double whole_log_dx_dz(const Spec &spec, const arma::colvec &z);
   static arma::colvec simplex_rows_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient); // (C3160)
+  static Spec one_simplex_row(const Spec &spec, arma::uword K);
   static arma::colvec ordered_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient); // (C2790)
 
   std::vector<Spec> specs;

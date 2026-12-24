@@ -1,6 +1,7 @@
 #ifndef GAUSSIANPROPOSALINFO_H
 #define GAUSSIANPROPOSALINFO_H
 
+#include <memory>
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -46,6 +47,13 @@ public:
   void set_covariance(const arma::mat &covariance_in);
   void set_A(const arma::mat &A_in);
   void set_covariance_info();
+
+  // A diagonal covariance, given by its variances: only these are kept, and the
+  // d x d matrices above are made when one of them is asked for (a mass matrix
+  // of thousands of parameters is then not a dense matrix). get_diagonal is
+  // NULL when the covariance was given as a matrix.
+  void set_diagonal_covariance(const arma::colvec &variances_in);
+  const arma::colvec* get_diagonal() const { return this->diagonal.get(); }
   
   const arma::colvec& get_mean() const;
   arma::mat get_A() const;
@@ -82,6 +90,14 @@ public:
   arma::colvec mean_at(const Parameters &parameters) const;
 
 protected:
+
+  std::shared_ptr<const arma::colvec> diagonal;
+
+  // makes the matrices of a diagonal covariance, if they are not made yet
+  void make_dense() const;
+
+  // before the matrices may be changed: the covariance is no longer a diagonal one
+  void forget_diagonal();
   
   void make_copy(const GaussianProposalInfo &another);
   
@@ -89,14 +105,14 @@ protected:
   
   arma::colvec mean;
   arma::mat A;
-  arma::mat covariance;
+  mutable arma::mat covariance;
   Scale scale;
-  arma::mat chol;
+  mutable arma::mat chol;
 
   // chol^T, see get_chol_lower.
-  arma::mat chol_lower;
-  arma::mat inv;
-  arma::mat inv_chol;
+  mutable arma::mat chol_lower;
+  mutable arma::mat inv;
+  mutable arma::mat inv_chol;
   double logdet;
 
   std::vector<std::string> rest_names;

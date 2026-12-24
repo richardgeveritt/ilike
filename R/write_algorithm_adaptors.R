@@ -144,7 +144,7 @@ score_fit_template <- function(a, m, w, particles = FALSE)
                 text = c("Here $\\alpha_{n}$ is the average of $\\min\\left\\{1, \\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x, r\\right)\\right)\\right\\}$ over the states of the last extension of the trajectory, $K$ is the number of times that $\\alpha^{*} - \\alpha_{n}$ has changed sign before, and $\\xi$ starts at $\\log \\varepsilon$.", floor_text))
          else
            list(lines = c(gain$line, "\\log s &\\leftarrow \\log s + \\gamma_{n} \\left(\\alpha_{n} - \\alpha^{*}\\right)"), where = c(target, gain$where),
-                text = c(scale_note(m), if (m$type == "nuts") "For this move $\\alpha_{n}$ is the average, over all the states that the move built, of $\\min\\left\\{1, \\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x, r\\right)\\right)\\right\\}$.", floor_text))
+                text = c(scale_note(m), if (m$type == "nuts") paste0("For this move $\\alpha_{n}$ is the average, over ", nuts_states(m), ", of $\\min\\left\\{1, \\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x, r\\right)\\right)\\right\\}$."), floor_text))
   # the masses
   lines = c(paste0("\\eta_{n} &= \\left(n + n_{0}\\right)^{-\\kappa", if (kesten || !step) "" else "'", "}, \\quad g = ", grad(m)),
             if (centre) "\\bar{g} &\\leftarrow \\left(1 - \\eta_{n}\\right) \\bar{g} + \\eta_{n} \\, g, \\quad g \\leftarrow g - \\bar{g}",
@@ -189,7 +189,7 @@ spsa_template <- function(a, m, w)
        text = c(paste0(if (several) "Each element of $\\Delta$ is" else "$\\Delta$ is", " $1$ or $-1$ with probability $\\frac{1}{2}$, drawn again after each update, with random numbers that are the same in every chain and every run. ",
                        if (two) paste0("For each update the move is made $", N, "$ times with $\\log \\tau + c_{k} \\Delta$ in place of $\\log \\tau$, and then $", N, "$ times with $\\log \\tau - c_{k} \\Delta$; $\\bar{J}^{+}$ and $\\bar{J}^{-}$ are the averages of the $J_{n}$ of the two groups.")
                        else paste0("For each update the move is made $", N, "$ times with $\\log \\tau + c_{k} \\Delta$ in place of $\\log \\tau$, and $\\bar{J}^{+}$ is the average of these $J_{n}$. $\\ell_{k}$ is the average of the $\\log \\bar{J}^{+}$ of the $k$ updates before; the first time, $\\tau$ does not change."), " The square brackets limit each change to $\\frac{1}{2}$ in size."),
-                paste0("$\\alpha_{n}$ is the acceptance probability at use $n$", if (m$type == "nuts") " (the average over all the states that the move built)" else "", ", $", m$x, "$ the value before the move and $", m$y, "$ the ", if (m$type == "nuts") "value after it" else "proposed one", ". $V_{i}$ is the variance of element $i$ over the values after uses $1$ to $n$ (divisor $n - 1$); all the $V_{i}$ are 1 while $n \\le 10$, or if one of them is 0. An average $\\bar{J}$ below $10^{-300}$ counts as $10^{-300}$."),
+                paste0("$\\alpha_{n}$ is the acceptance probability at use $n$", if (m$type == "nuts") paste0(" (the average over ", nuts_states(m), ")") else "", ", $", m$x, "$ the value before the move and $", m$y, "$ the ", if (m$type == "nuts") "value after it" else "proposed one", ". $V_{i}$ is the variance of element $i$ over the values after uses $1$ to $n$ (divisor $n - 1$); all the $V_{i}$ are 1 while $n \\le 10$, or if one of them is 0. An average $\\bar{J}$ below $10^{-300}$ counts as $10^{-300}$."),
                 if (!is.null(m$until)) "When adaptation stops, $\\tau$ is used without the $c_{k} \\Delta$."))
 }
 

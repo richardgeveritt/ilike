@@ -1,5 +1,5 @@
 # (NS, dev/algorithms/smc.md V4) nested sampling as SMC (Salomone, South, Drovandi, Kroese & Johansen,
-# arXiv-1805.03924): sequence = nested_sampling(l) with target = ess(alpha) and termination = remaining(eps);
+# arXiv-1805.03924): sequence = nested_sampling(l) with target = cess(alpha) and termination = remaining(eps);
 # the evidence and the weighted posterior sample, every power of the likelihood after the run, the unbiased
 # double run; and (NS-E) the estimator names shared by SMC_with_MCMC and IENKI, with path sampling for SMC.
 
@@ -9,7 +9,7 @@ ns_log_z = function(beta) {
   n = length(ns_y); a = 1 + beta*n; b = beta*sum(ns_y)
   -0.5*beta*n*log(2*pi) - 0.5*beta*sum(ns_y^2) + 0.5*b^2/a - 0.5*log(a)
 }
-ns_recipe = function(extra = character(0), sequence = "nested_sampling(l)", target = "ess(0.37)", termination = "remaining(1e-4)",
+ns_recipe = function(extra = character(0), sequence = "nested_sampling(l)", target = "cess(0.37)", termination = "remaining(1e-4)",
                      particles = 1000) {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
@@ -51,7 +51,7 @@ test_that("nested_sampling: the evidence, the posterior and every power of the l
 })
 
 test_that("estimator = path and corrected_path in SMC_with_MCMC; the names shared with IENKI", {
-  r = ns_recipe(sequence = "annealing(power, [0, 1])", target = "ess(0.9)", termination = NULL)
+  r = ns_recipe(sequence = "annealing(power, [0, 1])", target = "cess(0.9)", termination = NULL)
   product = suppressMessages(ilike::SMC_with_MCMC(r, algorithm = "ns", seed = 1, number_of_particles = 300))
   path = suppressMessages(ilike::SMC_with_MCMC(r, algorithm = "ns", seed = 1, number_of_particles = 300, estimator = "path"))
   # the product estimate is the attribute (not the same run as without a record: a record keeps the generations
@@ -96,7 +96,7 @@ test_that("nested_sampling: the paper's spike and slab, where annealing fails", 
                paste0("  factor spike += log(0.1*exp(-0.5*", ss, "/0.01 - ", d, "*log(0.1*2.506628275)) + 0.9*exp(-0.5*", ss,
                       "/0.0001 - ", d, "*log(0.01*2.506628275)))"), "}",
                "algorithm ns {", paste0("  move = metropolis(mvnorm_rw(x, 0.01*diag(", d, ")), smc_adapt = gaussian(2.38))"),
-               "  termination = iterations(50)", "  sequence = nested_sampling(l)", "  target = ess(0.37)", "  termination = remaining(1e-5)",
+               "  termination = iterations(50)", "  sequence = nested_sampling(l)", "  target = cess(0.37)", "  termination = remaining(1e-5)",
                "  particles = 1000", "}"), f)
   z = suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), algorithm = "ns", seed = 1))
   expect_equal(exp(as.numeric(z)), 2^-10, tolerance = 0.35)
@@ -108,7 +108,7 @@ test_that("level sets with tied particles: no collapse, the run stops", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
   section = function(name, sequence, termination) c(paste0("algorithm ", name, " {"), "  move = metropolis(norm_rw(theta, 1))",
-    "  termination = iterations(2)", paste0("  sequence = ", sequence), "  target = ess(0.4)", paste0("  termination = ", termination),
+    "  termination = iterations(2)", paste0("  sequence = ", sequence), "  target = cess(0.4)", paste0("  termination = ", termination),
     "  particles = 5", "}")
   writeLines(c("model {", "  theta ~ norm(0, 10)", "  factor bumps += -0.5*theta^2", "}",
                section("ce", "level_set(gamma)", "stable(1e-3, 2)"), section("ns", "nested_sampling(gamma)", "remaining(1e-12)")), f)

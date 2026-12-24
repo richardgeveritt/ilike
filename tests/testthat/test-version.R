@@ -201,3 +201,37 @@ test_that("the version step: older MFDS sections of files with gaussian_abc get 
   expect_identical(steps$up(other), other)
   expect_identical(steps$down(other), other)
 })
+
+test_that("the version step: older target = ess(...) becomes cess(...)", {
+  steps = Filter(function(s) s$at == "0.0.273.1", ilike:::.ilike_version_steps)[[1]]
+  old = c("algorithm smc { // target = ess(0.1)", "  target = ess(0.5); resampling = ess(0.5)", "  target =", "    ilike::ess(0.4)",
+          "  target = all_of(ess( 0.9 ), khat(0.5))", "  resampling = all_of(ess(0.5), khat(0.7))", "  move m = metropolis(norm_rw(x, 1), adapt = scale(target = 0.3))",
+          "  subspace s = active_subspace(x, k = ess(0.2))", "}", "")
+  new = steps$up(old)
+  expect_identical(new, c(old[1], "  target = cess(0.5); resampling = ess(0.5)", old[3], "    ilike::cess(0.4)", "  target = all_of(cess( 0.9 ), khat(0.5))", old[6:10]))
+  expect_identical(steps$up(new), new)
+  expect_identical(steps$down(new), new)
+})
+
+test_that("target = ess(...) is refused, and an older file that has it runs as with cess(...)", {
+  folder = tempfile(); dir.create(folder)
+  on.exit(unlink(folder, recursive = TRUE), add = TRUE)
+  file = file.path(folder, "m.ilike")
+  write = function(target, version = NULL) writeLines(c(version, "data { y = 1.5 }", "model { theta ~ norm(0, 1); y ~ norm(theta, 0.2) }", "algorithm s {",
+    "  move = metropolis(norm_rw(theta, 1))", "  sequence = annealing(p, [0, 1])", paste0("  target = ", target), "}"), file)
+  for (target in c("ess(0.5)", "all_of(khat(0.7), ess(0.5))"))
+  {
+    write(target)
+    expect_error(ilike::compile(file), "m.ilike:6:.*use target = cess\\(...\\)")
+  }
+  run = function() as.numeric(suppressMessages(ilike::SMC(file, number_of_particles = 50, seed = 1)))
+  write("cess(0.5)")
+  value = run()
+  write("ess(0.5)", "// ilike-version: 0.0.270.0")
+  expect_identical(run(), value)
+  # a prepared recipe that names ess is refused too
+  write("cess(0.5)")
+  recipe = suppressMessages(ilike::compile(file))
+  recipe$algorithms$s$method = lapply(recipe$algorithms$s$method, function(m) { if (!is.null(m$adaptive_target)) m$adaptive_target$type = "ess"; m })
+  expect_error(suppressMessages(ilike::SMC(recipe, number_of_particles = 50, seed = 1)), "use target = cess(...)", fixed = TRUE)
+})

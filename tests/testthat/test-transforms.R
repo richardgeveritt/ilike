@@ -231,3 +231,25 @@ test_that("nuts moves a matrix whose rows are Dirichlet, by a simplex for each r
   score = sapply(1:3, function(k) 1 + b[, k]*(-1 + 2*(digamma(rowSums(b)) - digamma(b[, k])) + log(q[, 2*k - 1]) + log(q[, 2*k])) + 1)
   expect_lt(max(abs(colMeans(score))/apply(score, 2, sd)), 0.12)
 })
+
+# (C3270) small concentrations: the later elements of a row are together far below
+# 1e-16, so 1 minus the earlier ones has none of them left (and the same for a vector)
+test_that("nuts moves sparse Dirichlet rows and vectors, whose last elements may be tiny", {
+  f = tempfile(fileext = ".ilike"); on.exit(unlink(c(f, "transforms_sparse"), recursive = TRUE), add = TRUE)
+  first = c(1 - 1e-20, 1e-20*(1 - 1e-30), rep(1e-50/4, 4)); second = c(0.1, 0.2, 0.3, 0.2, 0.1, 0.1)
+  run = function(statement, start, elements)
+  {
+    writeLines(c("data { a = [0.1, 0.1, 0.1, 0.1, 0.1, 0.1] }", "model {", statement, "}", "algorithm mcmc {",
+                 "  move m = nuts(q, step = 0.2, adapt = dual_averaging(mass = diagonal, until = iterations(300)))", "  termination = iterations(4000)", "}"), f)
+    unlink("transforms_sparse", recursive = TRUE)
+    ilike::MCMC(ilike::compile(f), results_name = "transforms_sparse", seed = 4, initial_values = list(list(q = start)))
+    o = ilike::load_mcmc_output("transforms_sparse"); o = o[o$Iteration > 300, ]
+    x = sapply(1:elements, function(k) o$Value[o$Dimension == k])
+    expect_true(all(is.finite(x)) && all(x > 0))
+    # each element is beta(0.1, 0.5): the mean, and that of log x, far into the tail
+    expect_lt(max(abs(colMeans(x) - 1/6)), 0.06)
+    expect_equal(mean(log(x)), digamma(0.1) - digamma(0.6), tolerance = 0.1)
+  }
+  run("  for (k in 1:2) q[k, ] ~ dirichlet(a)", rbind(first, second), 12)
+  run("  q ~ dirichlet(a)", first, 6)
+})

@@ -48,6 +48,7 @@ internal_roles <- list(
   transition_hessian = c("arma::mat", "const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters"),
   categorical_matrix_hvp = c("arma::mat", "const std::string &variable1, const std::string &variable2, const arma::mat &adjoint, const Parameters &parameters"),
   sde_drift = c("arma::colvec", "const arma::colvec &x, const Parameters &parameters"),
+  sde_jacobian = c("arma::mat", "const arma::colvec &x, const Parameters &parameters"),
   sde_flow = c("arma::colvec", "const arma::colvec &x, double h, const Parameters &parameters"),
   sde_log_jacobian = c("double", "const arma::colvec &x, double h, const Parameters &parameters"),
   mfds_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters"),
@@ -296,9 +297,11 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   # own values when the parameters do not have it)
   cpp_constants = union(quoted_names(lowered$user_code), lowered$outer_constants)
   constants_setter = NULL
+  ode_setter = NULL
   if (length(getters) > 0 || length(foreign$code) > 0)
   {
     sets_file = grepl("ilike_model_file()", lowered$generated_code, fixed = TRUE)
+    solves_odes = grepl("ilike::ode_solve", lowered$generated_code, fixed = TRUE)
     model_for_compilation_name = tempfile(pattern = "ilike_language_", fileext = ".cpp")
     if (!keep_temporary_recipe_code)
       on.exit(unlink(model_for_compilation_name), add = TRUE)
@@ -320,6 +323,8 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
                    '#include <ilike_autodiff.h>' else character(0),
                  # (the closed forms' families, C390 and step 2a)
                  if (grepl("ilike::conjugate_", lowered$generated_code, fixed = TRUE)) '#include <ilike_conjugate.h>' else character(0),
+                 # (the differential equations' solver)
+                 if (grepl("ilike::ode_solve", lowered$generated_code, fixed = TRUE)) '#include <ilike_ode.h>' else character(0),
                  'using namespace ilike;',
                  '',
                  lowered$user_code,
@@ -327,6 +332,11 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
                  constant_code,
                  lowered$generated_code,
                  if (sets_file) c('', '// [[Rcpp::export]]', 'void ilike_model_set_file(std::string file) { ilike_model_file() = file; }') else character(0),
+                 if (solves_odes) c('', '// [[Rcpp::export]]', 'void ilike_model_set_ode_solver(int method, double tolerance, double absolute_tolerance, double max_steps, int steps)',
+                                    '{', '  ilike::OdeSolver &solver = ilike_model_ode_solver();', '  solver.method = (method == 1) ? ilike::OdeSolver::rk45 : ((method == 2) ? ilike::OdeSolver::rk4 : ilike::OdeSolver::implicit);',
+                                    '  solver.tolerance = tolerance;', '  solver.absolute_tolerance = absolute_tolerance;', '  solver.max_steps = max_steps;', '  solver.steps = steps;', '  ilike_model_ode_generation() += 1.0;', '}',
+                                    '', '// [[Rcpp::export]]', 'std::vector<double> ilike_model_ode_count(bool reset)', '{', '  ilike::OdeCounts &c = ilike_model_ode_counts();',
+                                    '  std::vector<double> counts = {(double)c.solved, (double)c.too_many_steps, (double)c.not_finite};', '  if (reset) c.solved = c.too_many_steps = c.not_finite = 0;', '  return counts;', '}') else character(0),
                  if (length(cpp_constants) > 0) c('', '// [[Rcpp::export]]', 'void ilike_model_set_constants(Rcpp::List constants) { Parameters::run_constants() = list_to_parameters(constants); }') else character(0),
                  '',
                  getters,
@@ -338,6 +348,12 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
     # code, so that the compile cache does not depend on the path)
     if (sets_file)
       get("ilike_model_set_file", envir = globalenv())(lowered$element_file)
+    if (solves_odes) # (kept by a key, as the constants' below)
+    {
+      ode_setter = paste0("model_", length(.ilike_env$ode_setters) + 1)
+      .ilike_env$ode_setters[[ode_setter]] = get("ilike_model_set_ode_solver", envir = globalenv())
+      .ilike_env$ode_counters[[ode_setter]] = get("ilike_model_ode_count", envir = globalenv())
+    }
     # (C2520) kept by a key, since the next model's has the same name
     if (length(cpp_constants) > 0)
     {
@@ -360,6 +376,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   recipe$compiled_constants = compiled_constants
   if (!is.null(constants_setter))
     recipe$cpp_constants = list(setter = constants_setter, names = cpp_constants, declared = intersect(cpp_constants, lowered$declared_constants))
+  recipe$ode_setter = ode_setter
   # (IF1 (d), (e)) the declared parameters and the constants' types, checked at run time
   recipe$declarations = lowered$declarations
   recipe$factor_names = lowered$factor_names # (GB2) the factors' names by number
@@ -734,6 +751,8 @@ prepare_recipe <- function(recipe, algorithm, given_values, transform_allowed = 
   # (sets_constants = FALSE: an inner recipe prepared while compiling)
   if (sets_constants && imports_complete)
     set_run_constants(prepared, constants)
+  if (sets_constants)
+    set_ode_solvers(prepared, constants)
   # transform = auto (or a list) in an algorithm section: for IENKI (and MFDS,
   # which says why it cannot use one); MCMC and SMC moves take their own (C209)
   # (IF5 (c), C422) likelihood = [obs1, ...] in an algorithm section: for EnKF and IENKI
@@ -860,6 +879,64 @@ set_run_constants <- function(recipe, constants)
   for (key in setters)
     .ilike_env$constant_setters[[key]](table)
   .ilike_env$constants_set_by = setters
+  invisible(NULL)
+}
+
+# How the differential equations of a recipe, and of the files it imports, are
+# solved: the solver = ... of the algorithm chosen, or the default
+ode_solver_settings <- function(node, constants)
+{
+  if (is.null(node))
+    return(list(name = "rk45", tolerance = 1e-6, absolute_tolerance = 1e-6, max_steps = 1e5, steps = 10))
+  a = bound_arguments(node$builtin, "solver", constants)
+  utils::modifyList(ode_solver_settings(NULL, NULL), c(list(name = a$name), a$values))
+}
+set_ode_solvers <- function(x, constants)
+{
+  if (!is.list(x))
+    return(invisible(NULL))
+  if (!is.null(names(x)) && !is.null(x[["ode_setter"]]))
+  {
+    s = ode_solver_settings(x[["ode_solver"]], if (is.null(constants)) list() else constants)
+    .ilike_env$ode_setters[[x[["ode_setter"]]]](match(s$name, c("rk45", "rk4", "implicit")), s$tolerance, s$absolute_tolerance, s$max_steps, as.integer(s$steps))
+  }
+  if (!is.null(names(x)) && ("import_name" %in% names(x)))
+    constants = x[["constants"]]
+  for (part in x)
+    if (is.list(part))
+      set_ode_solvers(part, constants)
+  invisible(NULL)
+}
+
+# The models with differential equations in a recipe (and in the files it imports)
+ode_models <- function(x)
+{
+  if (!is.list(x))
+    return(character(0))
+  unique(c(if (!is.null(names(x))) x[["ode_setter"]], unlist(lapply(x, ode_models))))
+}
+# Called just before a run: the counts are set to 0 and, when the function that
+# runs it (frame) ends, reported if an equation had no solution at some points
+watch_odes <- function(recipe, frame)
+{
+  models = ode_models(recipe)
+  if (length(models) == 0)
+    return(invisible(NULL))
+  for (key in models)
+    .ilike_env$ode_counters[[key]](TRUE)
+  report = function()
+  {
+    counts = Reduce(`+`, lapply(models, function(key) .ilike_env$ode_counters[[key]](TRUE)))
+    if (sum(counts[2:3]) == 0)
+      return(invisible(NULL))
+    number = function(v) format(v, big.mark = ",", scientific = FALSE, trim = TRUE)
+    message("The differential equations had no solution in ", number(sum(counts[2:3])), " of the ", number(counts[1]), " times they were solved (",
+            paste(c(if (counts[2] > 0) paste(number(counts[2]), "with more than max_steps steps"), if (counts[3] > 0) paste(number(counts[3]), "where the solution is not finite")), collapse = ", "),
+            "): the density was taken as 0 at those points. ",
+            if (counts[2] > 0) "If there are many, the equation may be stiff there: try solver = implicit(...). " else "",
+            "A few are expected at the start of a run, before the moves are adapted.")
+  }
+  do.call("on.exit", list(as.call(list(report)), add = TRUE), envir = frame)
   invisible(NULL)
 }
 

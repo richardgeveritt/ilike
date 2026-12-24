@@ -4,15 +4,15 @@
 # LaplaceApproximation::fit and LaplaceLikelihoodEstimator::log_approximation,
 # ImportanceSampler and ElementImportanceEstimator, and
 # ParticleFilter::finite_state_log_likelihood with ForwardRecursion (src/).
-# (integrate u with smc(...) is not written yet, and is listed.)
+# (integrate u with smc(...) is in write_algorithm_inner.R.)
 
 # the section for factor k, as list(lines, what) or list(reason); NULL for other factors
 integrated_section <- function(k, w)
 {
   node = w$factors[[k]]$algorithmic_likelihood
-  if (!is.list(node) || !is.list(node$model) || !(node$type %in% c("laplace", "is", "forward")))
+  if (!is.list(node) || !is.list(node$model) || !(node$type %in% c("laplace", "is", "forward", "smc")))
     return(NULL)
-  tryCatch(switch(node$type, laplace = laplace_factor_section(k, node, w), is = importance_factor_section(k, node, w), forward = forward_factor_section(k, node, w)),
+  tryCatch(switch(node$type, laplace = laplace_factor_section(k, node, w), is = importance_factor_section(k, node, w), forward = forward_factor_section(k, node, w), smc = smc_factor_section(k, node, w)),
            ilike_not_described = function(e) list(reason = conditionMessage(e)))
 }
 
@@ -43,8 +43,9 @@ integrand <- function(k, node, w)
                             if (length(own) > 0) paste0(" (their logs include the value of ", paste(unlist(own), collapse = " and of "), ")") else "",
                             if (length(node$rank_one_factor) > 0) paste0(", with the soft constraint", if (length(node$extra_soft_factors) > 0) "s" else "", " on its sum") else "", ". The value of $", factor_symbol(w$factor_names[k]), "\\left(X\\right)$ "))
 }
-integral_tex <- function(k, x, w)
-  paste0(factor_symbol(w$factor_names[k]), "\\left(X\\right) &", "= \\int p\\left(", x, " \\mid X\\right) \\, g\\left(", x, ", X\\right) \\, d", x)
+# (changed: what a sequence of targets outside changes in it, after X in f, after X in g, and after g)
+integral_tex <- function(k, x, w, changed = c("", "", ""))
+  paste0(factor_symbol(w$factor_names[k]), "\\left(X", changed[1], "\\right) &", "= \\int p\\left(", x, " \\mid X\\right) \\, g\\left(", x, ", X", changed[2], "\\right)", changed[3], " \\, d", x)
 
 # --- the Laplace approximation -----------------------------------------------------------
 
@@ -120,8 +121,7 @@ importance_factor_section <- function(k, node, w)
   points = argument(a, "points")
   if (argument(a, "random_numbers") != "independent")
     not_described(paste("random_numbers =", argument(a, "random_numbers")))
-  if (argument(a, "smoothing") != "none")
-    not_described("Pareto smoothing of the weights")
+  smoothed = argument(a, "smoothing") != "none"
   as = if (is_given(a, "as")) argument(a, "as")
   inside = argument(a, "anneal") != "outside"
   unused_arguments(a)
@@ -129,35 +129,48 @@ importance_factor_section <- function(k, node, w)
   {
     if (!is.null(node$element) || (inside && !(k %in% w$inside)))
       not_described("anneal = inside without an annealing sequence that has this factor")
+    if (smoothed)
+      not_described("Pareto smoothing of the weights of points that are a variable")
     return(points_factor_section(k, node, as, points, inside, w))
   }
-  if (inside)
-    not_described("anneal = inside")
+  if (inside && !(k %in% w$inside))
+    not_described("anneal = inside without an annealing sequence that has this factor")
   by_element = !is.null(node$element)
+  if (by_element && smoothed)
+    stop("write_algorithm: is(..., by = element) has no Pareto smoothing, so the run would stop.", call. = FALSE)
   if (by_element && (isTRUE(node$element$correlated) || (node$element$blocks > 1)))
     not_described("blocks of its random numbers are kept from one estimate to the next (correlated)")
   # (its points are then kept, and weighted again at each target)
   sequences = unlist(lapply(w$recipe$method, function(m) m$smc_sequence$type))
-  if (w$smc && any(sequences != "annealing"))
+  kept = inside || (w$smc && identical(sequences, "parameter"))
+  if (kept && by_element)
+    not_described("its points, element by element, along a sequence of targets that changes it")
+  if (w$smc && !kept && any(sequences != "annealing"))
     not_described("its points may be kept and weighted again along the sequence of targets")
   terms = integrand(k, node, w)
   x = terms$x
   f = factor_symbol(w$factor_names[k])
   N = number_tex(points)
+  # (at the target of a sequence outside that changes it)
+  changed = if (inside) c("; \\lambda", "", "^{\\lambda}") else if (kept) c("; s", "; s", "") else c("", "", "")
+  at_point = paste0("g\\left(", x, "^{(n)}, X", changed[2], "\\right)", changed[3])
   lines = c(document$heading(paste0("The importance sampling that estimates $", f, "$")),
     document$paragraph(paste0(terms$text, "is an estimate of the integral")),
-    document$display(integral_tex(k, x, w)),
+    document$display(integral_tex(k, x, w, changed)),
     if (by_element) c(
       document$paragraph(paste0("The elements of $", x, "$ are independent given $X$, and each density in $g$ reads at most one of them. So $g$ is a product $g_{0}\\left(X\\right) \\prod_{j} g_{j}\\left(", x, "_{j}, X\\right)$, and the integral of each element is estimated on its own:")),
       document$steps(list(paste0("For $n = 1, \\ldots, ", N, "$, independently: draw $", x, "^{(n)} \\sim p\\left(\\cdot \\mid X\\right)$."),
                           "Estimate the integral from these points by")),
       document$display(paste0("\\hat{", f, "}\\left(X\\right) &= g_{0}\\left(X\\right) \\prod_{j} \\frac{1}{", N, "} \\sum_{n = 1}^{", N, "} g_{j}\\left(", x, "_{j}^{(n)}, X\\right)")))
     else c(
-      document$steps(list(paste0("For $n = 1, \\ldots, ", N, "$, independently: draw $", x, "^{(n)} \\sim p\\left(\\cdot \\mid X\\right)$."),
-                          "Estimate the integral from these points by")),
-      document$display(paste0("\\hat{", f, "}\\left(X\\right) &= \\frac{1}{", N, "} \\sum_{n = 1}^{", N, "} g\\left(", x, "^{(n)}, X\\right)"))),
-    document$paragraph(paste0("The estimate is unbiased, and it is used wherever $", f, "\\left(X\\right)$ is written. Each new $X$ has new points",
-                              if (by_element) "." else paste0("; the weight of point $n$ among them is $g\\left(", x, "^{(n)}, X\\right)$ divided by the sum over the points."))))
+      document$steps(Filter(Negate(is.null), list(paste0("For $n = 1, \\ldots, ", N, "$, independently: draw $", x, "^{(n)} \\sim p\\left(\\cdot \\mid X\\right)$", if (smoothed) paste0(", and let $g_{n} = ", at_point, "$") else "", "."),
+                          if (smoothed) paste0("Smooth $g_{1}, \\ldots, g_{", N, "}$ by the Pareto smoothing below.") else NULL,
+                          "Estimate the integral from these points by"))),
+      document$display(paste0("\\hat{", f, "}\\left(X", changed[1], "\\right) &= \\frac{1}{", N, "} \\sum_{n = 1}^{", N, "} ", if (smoothed) "g_{n}" else at_point))),
+    if (kept) document$paragraph(paste0("Here $", if (inside) "\\lambda" else "s", "$ is its value at the target. The points of a value of $X$ are drawn once and kept from one target to the next, with that $X$ when it is copied in a resampling: only the weights change, so no random numbers are drawn while the next target is chosen.")),
+    document$paragraph(paste0("The estimate is ", if (smoothed) "biased (by the smoothing)" else "unbiased", ", and it is used wherever $", f, "\\left(X\\right)$ is written. Each new $X$ has new points",
+                              if (by_element) "." else paste0("; the weight of point $n$ among them is $", if (smoothed) "g_{n}" else at_point, "$ divided by the sum over the points."))),
+    if (smoothed) smoothing_section(w))
   list(lines = lines, what = "a likelihood with a variable integrated out, estimated by importance sampling as described below")
 }
 

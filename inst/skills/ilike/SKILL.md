@@ -114,6 +114,15 @@ compile and see.
   (1 if x >= 0) and `equals(a, b)`. There are no `if` statements.
 - A node may read its own earlier elements: `for (t in 1:T) s[t] <- ifelse(t == 1, s1, sqrt(a + b * y[t - 1]^2 + c * s[t - 1]^2))`
   (GARCH, moving averages). The first element must not read an earlier one, hence the `ifelse`.
+- An ordinary differential equation: `[u, v] <- ode(drift = [(a - b * v) * u, (-c + d * u) * v], initial = [u0, v0],
+  times = ts, initial_time = 0, time = t)`, outside loops (`<-`, not `~`). Inside `drift`, `u` and `v` are the state now and `t` the time
+  (name it only if read); elsewhere `u[n]` is the solution at `ts[n]`. Or one name, `z <- ode(...)`: `z[k]` inside, `z[n, k]` elsewhere.
+  `times` is data, increasing. Exact gradients, so use `nuts`, with initial values near plausible ones. In the algorithm section,
+  `solver = rk45(tolerance = 1e-6, max_steps = 100000)` (default), `rk4(steps = 10)`, or, only for a stiff equation, `implicit(tolerance = 1e-6)` (`lang_ode.ilike`).
+  For subjects j: `for (j in 1:J) [u[j], v[j]] <- ode(drift = [...], initial = [...], times = ts[j, ])` (or common `ts`), read as
+  `u[j, n]` (`lang_ode_subjects.ilike`). If the rates jump at a known time, include it in `times`. A state with noise is `~ sde(...)`, for a filter.
+- A matrix whose rows and columns are both correlated (multi-output Gaussian processes) is `Y ~ matnorm(M, U, V, v)`: U the covariance of the
+  rows, V of the columns, v optional noise. Much faster than `mvnorm` on the stacked vector.
 - Indices start at 1, as in R. Vectors are `[1, 2, 3]`, matrices are written
   row by row: `[[1, 0.5], [0.5, 2]]`. Names may not contain `.`.
 - Functions in other languages need their prefix: `cpp::f`, `r::f`, `py::f`,
@@ -176,7 +185,7 @@ compile and see.
   (from one likelihood to another, e.g. correcting an `enkf` likelihood to a `pf` one: `annealing(power, [0, …, 1],
   factors = [f], from = [e])`, the `from` factors raised to 1 - power)
   (or, for a spiked likelihood where annealing fails, nested sampling: `sequence = nested_sampling(l)`,
-  `target = ess(0.37)`, `termination = remaining(1e-4)`, random-walk moves; `nested_sampling_weights()` gives
+  `target = cess(0.37)`, `termination = remaining(1e-4)`, random-walk moves; `nested_sampling_weights()` gives
   the weighted posterior sample, `lang_nested_sampling.ilike`; `estimator = path` picks path sampling, the
   same names as IENKI's; for an unbiased evidence with an adaptive target and tuned moves, `rounds = 3` in the
   section: round 1 as written, then fixed schedules of 2× and 4× its steps placed by its ESS losses, each
@@ -256,16 +265,19 @@ compile and see.
   "previous" refits from the last policy: not exact); the bootstrap filter is often as good unless it needs many particles;
   a state of d variables needs at least d(d+1)/2 + d + 1 particles for the fit (fewer: untwisted, with a warning), or
   `controlled(…, diagonal = true)` with 2d + 1 (approximate, much cheaper in high dimension);
-  a state following an SDE: `x ~ sde(linear = A, nonlinear = cpp::gamma, diffusion = Sigma, flow = cpp::flow)` beside
-  `x ~ norm(…)` (γ: `arma::colvec f(const arma::colvec &x, const Parameters&)`; flow and inverse_flow add `double h`),
-  the step h = time_step/predictions_per_update, `scheme = lie_trotter()` (default; RK4 flow without `flow`),
-  `euler_maruyama()` or `strang()` (needs `inverse_flow` and `log_jacobian`) in the algorithm section; `bridges = B` there
+  a state following an SDE: `x ~ sde(drift = [f1, f2], diffusion = Sigma)` beside `x ~ norm(…)`, the drift as expressions of
+  `x[1]`, `x[2]` (or `[u, v] ~ sde(…)` with `u`, `v`), or in two parts, `linear = A, nonlinear = [g1, g2]`: prefer these
+  (`lang_ssm_sde_drift.ilike`). `nonlinear = cpp::gamma` also works (`arma::colvec f(const arma::colvec &x, const Parameters&)`;
+  `flow`, `inverse_flow` add `double h`); the step h = time_step/predictions_per_update; in the algorithm section
+  `scheme = lie_trotter()` (default), `strang()` (more accurate; with a cpp nonlinear part it needs `flow`, `inverse_flow` and
+  `log_jacobian`), `linear_noise()` (good for small noise and long steps; needs expressions) or `euler_maruyama()`; for a stiff drift, `lie_trotter(stiff = true)`
+  or `linear_noise(stiff = true)`, or its fast linear part in `linear`; `bridges = B` there
   makes each of B steps per observation interval a filter generation (measurements only at observation times), so
   `twisting = controlled(…)` fits a policy at every step (no lookahead with bridges; `lang_ssm_sde.ilike`); exact
   observations: `[y, u] ~ sde(…)` with y a data name (u latent; no prior on y, no measurement factor; `y ~ sde(…)` observes
   all; with `twisting = controlled(…)` (one latent variable), not with lookahead; `lang_ssm_sde_exact.ilike`); `strang()` with
-  exact observations needs a nonlinear part acting on each variable separately, with `flow = [cpp::f_y, cpp::f_u]`,
-  `inverse_flow = […]`, `log_jacobian = […]` one per variable in the state's order (twisting with strang works, the
+  exact observations needs a nonlinear part acting on each variable separately: expressions `nonlinear = [g_y, g_u]`, the rest in
+  `linear`, or `flow = [cpp::f_y, cpp::f_u]`, `inverse_flow = […]`, `log_jacobian = […]` one per variable in the state's order (twisting with strang works, the
   policy in w = flow^{-1}(x'); `lang_ssm_sde_fhn.ilike`, FitzHugh–Nagumo); with bridges and noise on the latent
   variable only, the first pilot run (psi = 1) can collapse: `controlled(…, start = "coarse")` fits the first policy on
   points from the filter without bridges (needs bridges; particle filters only); a simulator:
@@ -553,7 +565,7 @@ compile and see.
   For a global maximum (several modes), an SMC section with `sequence = annealing(power,
   [0, 1, 1000], objective = posterior)` (or the default `likelihood`), `target = cess(0.9)`,
   run with `maximise()`; `refine = "local"` polishes with a local section. The cross-entropy method:
-  `sequence = level_set(gamma)` with `target = ess(0.1)`, `termination = stable(1e-6, 3)` and random-walk moves.
+  `sequence = level_set(gamma)` with `target = cess(0.1)`, `termination = stable(1e-6, 3)` and random-walk moves.
   Minibatch SGLD with control variates centred where an optimiser ended: `maximise()` a
   minibatch sgd section, then `MCMC(…, initial_values = m$average)` with
   `adapt = control_variate(centre = start)`.

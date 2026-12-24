@@ -1,3 +1,11 @@
+# a list of names written by h5_set_str_attr (src/ilike_hdf5_utils.h): an attribute of
+# the file, or a dataset if it is too long for one
+h5_names = function(h5f, name)
+{
+  if (name %in% hdf5r::h5attr_names(h5f)) h5f$attr_open(name)$read() else h5f[[name]]$read()
+}
+h5_has_names = function(h5f, name) (name %in% hdf5r::h5attr_names(h5f)) || (name %in% names(h5f))
+
 extract_numbers <- function(inputString)
 {
   # Use regular expression to find all numbers in the string
@@ -122,6 +130,8 @@ holds_nested_runs = function(h5_path)
 #'   particle), with its LogWeight; the weights of a target's rows are
 #'   normalised to sum to 1.
 #' With nesting_level = 1 and a Kalman filter as the factor, each point is the mean of the filter's state, and the columns whose names start with Covariance hold its covariance matrix.
+#'
+#' With nesting_level = 1 and an inner SMC that chooses its own targets (or stops early), the inner runs may have different numbers of targets: Target counts each run's own, TargetParameters gives the value each run had there, and the rows of a target are those of the outer points (ExternalIndex) whose run reached it and stored it. A run's last target is the largest Target of its ExternalIndex.
 #' @export
 load_smc_output = function(results_directory,
                            ggmcmc = FALSE,
@@ -300,7 +310,7 @@ load_smc_output = function(results_directory,
   on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
 
   # Root attributes: variable names and sizes
-  variable_names <- h5f$attr_open("variable_names")$read()
+  variable_names <- h5_names(h5f, "variable_names")
   variable_sizes  <- as.numeric(h5f$attr_open("variable_sizes")$read())
 
   # Top-level datasets
@@ -315,6 +325,15 @@ load_smc_output = function(results_directory,
   # iteration group, and one log-likelihood, time and ESS per outer point.
   nested_file <- "nested_external_points" %in% hdf5r::h5attr_names(h5f)
   output_lengths <- list()
+  # (C3320) the first and last iteration of each outer point's run: NULL in a
+  # Kalman or ensemble Kalman filter's file (all runs have the same), and in
+  # files written before 0.0.271.10
+  nested_first <- nested_last <- NULL
+  if (nested_file && ("nested_first_iteration" %in% names(h5f)))
+  {
+    nested_first <- as.integer(h5f[["nested_first_iteration"]]$read())
+    nested_last <- as.integer(h5f[["nested_last_iteration"]]$read())
+  }
   if (!nested_file)
   {
     ol_ds <- h5f[["output_lengths"]]
@@ -411,7 +430,23 @@ load_smc_output = function(results_directory,
 
     old_column_names = names(output)
     number_of_points = nrow(output)
-    number_of_importance_points = nrow(output) / number_of_external_points # number_of_importance_points in the waste-free SMC viewpoint
+    # the outer points this iteration holds: in a nested file only those whose
+    # run reached it (with adaptive targets the runs differ in their number)
+    runs = seq_len(number_of_external_points)
+    if (!is.null(nested_first))
+      runs = which((nested_first <= target) & (nested_last >= target))
+    else if (nested_file && ("ess" %in% names(h5f[[iter_grp_path]])))
+    {
+      # an older file does not say which: only whether some are missing
+      if (length(h5f[[iter_grp_path]][["ess"]]$read()) != number_of_external_points)
+        stop("load_smc_output: the inner runs in ", results_directory, " have different numbers of targets, and this output, ",
+             "written by an ilike before 0.0.271.10, does not record which outer point each belongs to. Run the algorithm again to load its inner output.")
+    }
+    number_of_runs = length(runs)
+    run_log_weights = external_log_weights[runs]
+    number_of_importance_points = nrow(output) / number_of_runs # number_of_importance_points in the waste-free SMC viewpoint
+    if (nested_file && (number_of_importance_points != round(number_of_importance_points)))
+      stop("load_smc_output: target ", target, " of the nested output holds ", nrow(output), " points, which ", number_of_runs, " runs cannot share equally.")
     # output_lengths[[target]] is the row for this iteration (1-indexed)
     if (nested_file)
       chain_length = max(as.numeric(h5f[[iter_grp_path]][["output_lengths"]]$read()))
@@ -450,9 +485,9 @@ load_smc_output = function(results_directory,
     # numbers kept only 15 significant digits.)
     p_total = sum(variable_sizes)
     points_per_external = number_of_chains*chain_length
-    point_external = rep(seq_len(number_of_external_points), each = points_per_external)
-    point_chain = rep(rep(seq_len(number_of_chains), each = chain_length), times = number_of_external_points)
-    point_iteration = rep(seq_len(chain_length), times = number_of_chains*number_of_external_points)
+    point_external = rep(runs, each = points_per_external)
+    point_chain = rep(rep(seq_len(number_of_chains), each = chain_length), times = number_of_runs)
+    point_iteration = rep(seq_len(chain_length), times = number_of_chains*number_of_runs)
     # (C551) MCMC chains of different lengths (termination = converged(…)
     # stops each chain when its optimisers converge): each chain's own length
     lengths = if (!nested_file) as.numeric(output_lengths[[length_row(target)]]) else numeric(0)
@@ -479,8 +514,8 @@ load_smc_output = function(results_directory,
       as.numeric(h5f[[iter_grp_path]][["ess"]]$read()),
       error = function(e) NA_real_
     )
-    if (nested_file && (length(ess_val) == number_of_external_points))
-      ess_val = ess_val[point_external]
+    if (nested_file && (length(ess_val) == number_of_runs))
+      ess_val = ess_val[match(point_external, runs)]
 
     index = data.frame(ExternalIndex = point_external)
     if (as.mcmc)
@@ -517,7 +552,16 @@ load_smc_output = function(results_directory,
       if (!as.enk || nested_file)
         index$ParetoK = NA_real_
       if (!is.null(schedule_parameters))
+      {
         index$TargetParameters = as.character(schedule_parameters[1])
+        # nested: the runs whose own target differs from the first run's
+        if ("other_schedule_runs" %in% names(h5f[[iter_grp_path]]))
+        {
+          other = match(point_external, as.integer(h5f[[iter_grp_path]][["other_schedule_runs"]]$read()) + 1L)
+          other_parameters = as.character(h5f[[iter_grp_path]][["other_schedule_parameters"]]$read())
+          index$TargetParameters[!is.na(other)] = other_parameters[other[!is.na(other)]]
+        }
+      }
       # (dev/algorithms/active-subspaces.md AS9) each subspace's k at this
       # target, and the median ESS fraction of k = ess(…) at it (NA for the
       # other rules): columns SubspaceK_<name> and SubspaceESS_<name>
@@ -547,19 +591,19 @@ load_smc_output = function(results_directory,
           log_weight_raw <- rep(0, number_of_points/chain_length)
         else
           log_weight_raw <- as.numeric(h5f[[iter_grp_path]][["unnormalised_log_weights"]]$read())
-        lw_per_external = length(log_weight_raw)/number_of_external_points
-        log_weight_list = lapply(seq_len(number_of_external_points), FUN = function(i) {
+        lw_per_external = length(log_weight_raw)/number_of_runs
+        log_weight_list = lapply(seq_len(number_of_runs), FUN = function(i) {
           lw = log_weight_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]
           lw = lw - log_sum_exp(lw)
           lw[is.nan(lw)] = -Inf
-          lw + external_log_weights[i]
+          lw + run_log_weights[i]
         })
         # each particle's weight covers its chain_length stored iterations
         point_log_weight = unlist(lapply(log_weight_list, FUN = function(w) rep(as.numeric(w), each = chain_length)))
         if (length(point_log_weight) != number_of_points)
         {
           stop(paste("load_smc_output: target ", target, " has ", length(point_log_weight)/chain_length,
-                     " weights but ", number_of_chains*number_of_external_points, " particles.", sep = ""))
+                     " weights but ", number_of_chains*number_of_runs, " particles.", sep = ""))
         }
         # (dev/algorithms/smc.md WS, WP) an SMC writes each particle's final
         # state; files written by 0.0.151.x hold every stored state of the
@@ -572,25 +616,25 @@ load_smc_output = function(results_directory,
           state_log_weight_raw = as.numeric(h5f[[iter_grp_path]][["state_log_weights"]]$read())
         if (!is.null(state_log_weight_raw) && (length(state_log_weight_raw) == number_of_points))
         {
-          point_log_weight = unlist(lapply(seq_len(number_of_external_points), FUN = function(i) {
+          point_log_weight = unlist(lapply(seq_len(number_of_runs), FUN = function(i) {
             lw = state_log_weight_raw[(i - 1)*points_per_external + seq_len(points_per_external)]
             lw = lw - log_sum_exp(lw)
             lw[is.nan(lw)] = -Inf
-            lw + external_log_weights[i]
+            lw + run_log_weights[i]
           }))
         }
         else if (chain_length > 1)
           point_log_weight = point_log_weight - log(chain_length)
         # the shape of a generalised Pareto fit to the largest weights:
         # above 0.7, the weights' tail is too heavy for reliable estimates
-        pareto_k = if (as.enk) rep(NA_real_, number_of_external_points) else vapply(seq_len(number_of_external_points), FUN = function(i)
+        pareto_k = if (as.enk) rep(NA_real_, number_of_runs) else vapply(seq_len(number_of_runs), FUN = function(i)
           do_pareto_k_hat(log_weight_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]), numeric(1))
         # with smoothing = pareto the weights written are the smoothed ones:
         # the raw weights' k-hat, kept when they were smoothed, is used instead
         if ("pareto_k_raw" %in% names(h5f[[iter_grp_path]]))
         {
           raw_k = as.numeric(h5f[[iter_grp_path]][["pareto_k_raw"]]$read())
-          if (length(raw_k) == number_of_external_points)
+          if (length(raw_k) == number_of_runs)
             pareto_k = ifelse(is.na(raw_k), pareto_k, raw_k)
         }
         index$ParetoK = rep(pareto_k, each = lw_per_external*chain_length)
@@ -600,11 +644,19 @@ load_smc_output = function(results_directory,
           error = function(e) seq_len(number_of_chains)
         )
         if (length(ancestor_index_raw) == 0) ancestor_index_raw <- seq_len(number_of_chains)
-        if (length(ancestor_index_raw) == number_of_chains*number_of_external_points)
+        with_ancestors = runs[nested_first[runs] < target]
+        if ((length(with_ancestors) > 0) && (length(ancestor_index_raw) == number_of_chains*length(with_ancestors)))
+        {
+          # one set per external point, but a run's first stored target has none
+          ancestors = matrix(seq_len(number_of_chains), nrow = number_of_chains, ncol = number_of_runs)
+          ancestors[, match(with_ancestors, runs)] = ancestor_index_raw
+          index$AncestorIndex = rep(as.integer(ancestors), each = chain_length)
+        }
+        else if (length(ancestor_index_raw) == number_of_chains*number_of_runs)
           # one set of ancestors per external point (nested output)
           index$AncestorIndex = rep(ancestor_index_raw, each = chain_length)
         else
-          index$AncestorIndex = rep(rep(ancestor_index_raw[seq_len(number_of_chains)], each = chain_length), times = number_of_external_points)
+          index$AncestorIndex = rep(rep(ancestor_index_raw[seq_len(number_of_chains)], each = chain_length), times = number_of_runs)
         index$LogWeight = point_log_weight
         # (TW5) a particle filter with a look-ahead: the filtering weights
         # (W_t / H_t), written beside the run's own for the generations
@@ -614,11 +666,11 @@ load_smc_output = function(results_directory,
           filtering_raw <- as.numeric(h5f[[iter_grp_path]][["filtering_log_weights"]]$read())
           if (length(filtering_raw) == length(log_weight_raw))
           {
-            filtering = unlist(lapply(seq_len(number_of_external_points), FUN = function(i) {
+            filtering = unlist(lapply(seq_len(number_of_runs), FUN = function(i) {
               lw = filtering_raw[(i - 1)*lw_per_external + seq_len(lw_per_external)]
               lw = lw - log_sum_exp(lw)
               lw[is.nan(lw)] = -Inf
-              rep(as.numeric(lw + external_log_weights[i]), each = chain_length)
+              rep(as.numeric(lw + run_log_weights[i]), each = chain_length)
             }))
             index$FilteringLogWeight = filtering
           }
@@ -661,7 +713,7 @@ load_smc_output = function(results_directory,
       output = cbind(output, covariances)
     }
 
-    if ((k==1) || (as.mcmc))
+    if ((k==which.targets[1]) || (as.mcmc))
     {
       all_output = output
     }
@@ -1173,10 +1225,10 @@ load_mcmc_adaptation = function(results_directory,
     stop(paste("HDF5 output file not found:", h5_path))
   h5f <- hdf5r::H5File$new(h5_path, mode = "r")
   on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-  if (!("adaptation_trace_names" %in% hdf5r::h5attr_names(h5f)))
+  if (!h5_has_names(h5f, "adaptation_trace_names"))
     stop("load_mcmc_adaptation: the output holds no adaptation (no adaptive MCMC move was used).")
-  trace_names <- h5f$attr_open("adaptation_trace_names")$read()
-  final_names <- h5f$attr_open("adaptation_final_names")$read()
+  trace_names <- h5_names(h5f, "adaptation_trace_names")
+  final_names <- h5_names(h5f, "adaptation_final_names")
 
   targets <- sort(as.integer(names(h5f[["iteration"]])))
   if (is.null(target))
@@ -1602,7 +1654,7 @@ open_diagnostics_file = function(results_directory, caller)
   if (!file.exists(h5_path))
     stop(paste("HDF5 output file not found:", h5_path))
   h5f <- hdf5r::H5File$new(h5_path, mode = "r")
-  if (!("diagnostics_names" %in% hdf5r::h5attr_names(h5f)))
+  if (!h5_has_names(h5f, "diagnostics_names"))
   {
     h5f$close_all()
     stop(caller, ": the output holds no diagnostics (no hmc or nuts move was used).")
@@ -1615,7 +1667,7 @@ open_diagnostics_file = function(results_directory, caller)
 # diagnostics' columns.
 read_diagnostics = function(h5f, targets, target, caller)
 {
-  names <- h5f$attr_open("diagnostics_names")$read()
+  names <- h5_names(h5f, "diagnostics_names")
   if (!(as.character(target) %in% names(h5f[["iteration"]])))
     stop(caller, ": there is no iteration ", target, ".")
   group <- h5f[[paste0("iteration/", target)]]

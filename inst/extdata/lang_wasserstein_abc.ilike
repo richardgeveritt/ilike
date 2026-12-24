@@ -17,7 +17,7 @@ algorithm abc_smc {
   move = metropolis(norm_rw(phi, 0.2), smc_adapt = gaussian(2.38))
   termination = iterations(5)
   sequence = parameter(epsilon, [Inf, 0.3])
-  target = ess(0.5)
+  target = cess(0.5)
   particles = 1000
 }
 cpp {

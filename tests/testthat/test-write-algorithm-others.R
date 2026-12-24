@@ -181,7 +181,7 @@ test_that("maximise(): a search on level sets", {
   described(text, "1\\left\\{\\ell\\left(X\\right) \\ge b_{t}\\right\\}")
   for (objective in c("likelihood", "posterior"))
     in_folder(c(climb_model, "algorithm m {", "  move = metropolis(norm_rw(theta, 1))", "  move = metropolis(norm_rw(s, 0.3))", "  particles = 60", paste0("  sequence = level_set(gamma, objective = ", objective, ")"),
-                "  target = ess(0.4)", "  termination = stable(1e-6, 2)", "}"), function(file)
+                "  target = cess(0.4)", "  termination = stable(1e-6, 2)", "}"), function(file)
     {
       described(ilike::write_algorithm(maximise(file), format = "markdown"), "b_{t}$ is the highest level", "at 2 targets in a row", if (objective == "posterior") "\\ell\\left(X\\right) &= \\log f_{\\mathrm{model\\_prior}}")
       ilike::SMC(file, results_name = "r", seed = 2, smc_iterations_to_store = 100, progress = FALSE)

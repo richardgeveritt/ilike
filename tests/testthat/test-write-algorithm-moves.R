@@ -169,8 +169,8 @@ test_that("hug, hop and pcn_mala: one use of the move, from one point", {
     list("metropolis_hastings(hop(v, 1.5, 0.8, [[0.8, 0.2], [0.2, 0.4]]))", 1, function() normal_move(start, function(z) list(mean = z, C = hop_covariance(z, 1.5, 0.8, C)))$x, "This is the Hop proposal"),
     list("metropolis_hastings(hop(v, 1.5, 0.8, [[0.8, 0.2], [0.2, 0.4]]), adapt = scale(target = 0.6, C = 1.4))", 5, function() adapted_hop(0.6), "Here $s = \\lambda^{2}$."),
     list("metropolis_hastings(pcn_mala(v, [0.2, -0.1], [[1, 0.3], [0.3, 0.5]], 0.7))", 1, function() normal_move(start, pcn)$x, "\\frac{\\sqrt{8 \\delta}}{2 + \\delta}")), start)
-  in_new_folder(c(model, "algorithm g {", "  move m = metropolis_hastings(hug(v, step = 0.4, steps = 3, chances = 2))", "  termination = iterations(3)", "}"), function(file)
-    expect_equal(attr(ilike::write_algorithm(MCMC(file)), "not_described"), "move 1, hug(v)"))
+  in_new_folder(c(model, "algorithm g {", "  move m = metropolis_hastings(langevin(v, cov = [[1, 0], [0, 1]], scale = 0.1, gradient = zeroth_order(mu = 0.01)))", "  termination = iterations(3)", "}"), function(file)
+    expect_equal(attr(ilike::write_algorithm(MCMC(file)), "not_described"), "move 1, langevin(v)"))
 })
 
 # the same table of values, for a discrete variable
@@ -390,4 +390,159 @@ test_that("surrogates and the shipped examples", {
   screened = c("cpp {", "double g(const Parameters &p, const Data &d) { return 0.0; }", "}", head(model, -1), "  surrogate cheap = density(log = cpp::g)", "}")
   in_new_folder(c(screened, "algorithm g {", "  move m = metropolis(norm_rw(v, 0.9))", "  termination = iterations(3)", "}"), function(file)
     expect_equal(attr(ilike::write_algorithm(MCMC(file)), "not_described"), "cheap"))
+})
+
+# --- the options of the moves that follow a gradient ---
+
+inverse_C = solve(C)
+energy = function(s) -log_f(s$x) + 0.5 * sum(s$r * (C %*% s$r))
+leap = function(s, h) { r = s$r + h / 2 * gradient(s$x); x = s$x + h * as.vector(C %*% r); list(x = x, r = r + h / 2 * gradient(x)) }
+begin_state = function(from = start) list(x = from, r = normal(inverse_C))
+# (a start and steps where many proposals are rejected, so that the details of the options matter)
+far = c(2, 0.8)
+hessian = function(x) { off = (1.5 - 2 * x[1] * x[2]) / 0.36; -solve(Q) + matrix(c(-x[2]^2 / 0.36, off, off, -x[1]^2 / 0.36), 2) }
+local_metric = function(x, smallest)
+{
+  e = eigen(-hessian(x))
+  d = if (all(e$values > smallest)) e$values else abs(e$values) + smallest
+  list(S = e$vectors %*% diag(1 / d) %*% t(e$vectors), A = e$vectors %*% diag(1 / sqrt(d)))
+}
+mass_text = "mass = [[0.8, 0.2], [0.2, 0.4]]"
+
+test_that("hmc with extra chances, and with multinomial sampling: a few uses, from one point", {
+  skip_on_cran()
+  chances = function(h, L, c)
+  {
+    s = begin_state(far)
+    H = energy(s)
+    U = runif(1)
+    for (n in 1:(1 + c))
+    {
+      for (l in seq_len(L)) s = leap(s, h)
+      if (exp(H - energy(s)) >= U) return(s$x)
+    }
+    far
+  }
+  multinomial = function(h, L)
+  {
+    s = begin_state()
+    forward = sample(0:L, 1)
+    points = list(s)
+    now = s
+    for (l in seq_len(forward)) { now = leap(now, h); points = c(points, list(now)) }
+    now = s
+    for (l in seq_len(L - forward)) { now = leap(now, -h); points = c(points, list(now)) }
+    H = vapply(points, energy, 1)
+    points[[sample(length(points), 1, prob = exp(min(H) - H))]]$x
+  }
+  compare_moves(model, list(
+    list(paste0("metropolis_hastings(hmc(v, step = 0.8, steps = 1, ", mass_text, ", chances = 1))"), 1, function() chances(0.8, 1, 1), "n = 1, 2$"),
+    list(paste0("metropolis_hastings(hmc(v, step = 0.8, steps = 1, ", mass_text, ", chances = 2))"), 1, function() chances(0.8, 1, 2), c("With extra chances", "n = 1, 2, 3$", "There is no other acceptance step.")),
+    list(paste0("metropolis_hastings(hmc(v, step = 0.5, steps = 2, ", mass_text, ", chances = 1, jitter = 0.3))"), 1, function() chances(0.5 * runif(1, 0.7, 1.3), 2, 1), "\\mathcal{U}\\left(\\varepsilon")), far)
+  compare_moves(model, list(
+    list(paste0("metropolis_hastings(hmc(v, step = 0.9, steps = 3, ", mass_text, ", sampling = multinomial))"), 1, function() multinomial(0.9, 3), c("Draw $F$ uniformly from $0, 1, \\ldots, L$.", "There is no acceptance step."))), start)
+})
+
+test_that("hug with extra chances, and hug and hop with a local metric: one use, from one point", {
+  skip_on_cran()
+  bounce = function(s, h, S)
+  {
+    middle = s$x + h / 2 * s$v
+    g = gradient(middle)
+    Sg = as.vector(S(middle) %*% g)
+    v = s$v - 2 * sum(g * s$v) / sum(g * Sg) * Sg
+    list(x = middle + h / 2 * v, v = v)
+  }
+  D = matrix(c(2.5, 0.3, 0.3, 0.4), 2)
+  chances = function(h, B, c)
+  {
+    s = list(x = far, v = normal(D))
+    joint = function(s) log_f(s$x) - 0.5 * sum(s$v * solve(D, s$v))
+    first = joint(s)
+    U = runif(1)
+    for (n in 1:(1 + c))
+    {
+      for (l in seq_len(B)) s = bounce(s, h, function(x) D)
+      if (exp(joint(s) - first) >= U) return(s$x)
+    }
+    far
+  }
+  hughess = function(h, B, smallest)
+  {
+    at = function(x) local_metric(x, smallest)$S
+    s = list(x = start, v = normal(at(start)))
+    first = log_f(s$x) + log_normal(s$v, c(0, 0), at(s$x))
+    for (l in seq_len(B)) s = bounce(s, h, at)
+    if (log(runif(1)) < log_f(s$x) + log_normal(s$v, c(0, 0), at(s$x)) - first) s$x else start
+  }
+  hophess = function(lambda, kappa, smallest)
+  {
+    law = function(x)
+    {
+      A = local_metric(x, smallest)$A
+      g = as.vector(t(A) %*% gradient(x))
+      e = g / sqrt(sum(g^2))
+      A %*% (lambda * kappa * diag(2) + (lambda^2 - lambda * kappa) * e %*% t(e)) %*% t(A) / max(1, sqrt(sum(g^2)))^2
+    }
+    V = law(start)
+    y = start + normal(V)
+    if (log(runif(1)) < log_f(y) - log_f(start) + log_normal(start, y, law(y)) - log_normal(y, start, V)) y else start
+  }
+  compare_moves(model, list(
+    list("metropolis_hastings(hug(v, step = 1, steps = 1, mass = [[2.5, 0.3], [0.3, 0.4]], chances = 2))", 1, function() chances(1, 1, 2), c("With extra chances", "x_{n B}")),
+    list("metropolis_hastings(hug(v, step = 0.6, steps = 2, mass = [[2.5, 0.3], [0.3, 0.4]], chances = 1))", 1, function() chances(0.6, 2, 1), "n = 1, 2$")), far)
+  compare_moves(model, list(
+    # (at the start one eigenvalue is above 1 and the other is not)
+    list("metropolis_hastings(hug(v, step = 0.5, steps = 2, metric = hessian))", 1, function() hughess(0.5, 2, 1e-3), c("HugHess", "l_{i} > 0.001$")),
+    list("metropolis_hastings(hug(v, step = 0.5, steps = 2, metric = hessian, epsilon = 2))", 1, function() hughess(0.5, 2, 2), "\\left|l_{i}\\right| + 2$ for every $i$"),
+    list("metropolis_hastings(hop(v, lambda = 2, kappa = 0.7, metric = hessian))", 1, function() hophess(2, 0.7, 1e-3), c("HopHess", "Its root is")),
+    list("metropolis_hastings(hop(v, lambda = 2, kappa = 0.7, metric = hessian, epsilon = 2))", 1, function() hophess(2, 0.7, 2), "\\left|l_{i}\\right| + 2$ for every $i$")), start)
+})
+
+test_that("nuts(variant = paper): one use, from one point", {
+  skip_on_cran()
+  paper = function(h, D)
+  {
+    velocity = function(s) as.vector(C %*% s$r)
+    straight = function(a, b) (sum((b$x - a$x) * velocity(a)) >= 0) && (sum((b$x - a$x) * velocity(b)) >= 0)
+    s = begin_state()
+    log_U = -energy(s) + log(runif(1))
+    # the states of a new part in the order they are made, or NULL if it stops the trajectory
+    grow = function(from, step, j)
+    {
+      states = list()
+      for (l in seq_len(2^j)) { from = leap(from, step); states = c(states, list(from)) }
+      if (any(vapply(states, energy, 1) + log_U >= 1000)) return(NULL)
+      for (size in 2^seq_len(j))
+        for (first in seq(1, 2^j, by = size))
+        {
+          ends = states[c(first, first + size - 1)]
+          if (step < 0) ends = rev(ends)
+          if (!straight(ends[[1]], ends[[2]])) return(NULL)
+        }
+      states
+    }
+    left = right = candidate = s
+    n = 1
+    for (j in 0:(D - 1))
+    {
+      forwards = runif(1) < 0.5
+      new = grow(if (forwards) right else left, if (forwards) h else -h, j)
+      if (is.null(new)) break
+      inside = Filter(function(x) -energy(x) >= log_U, new)
+      if ((length(inside) > 0) && (runif(1) < length(inside) / n)) candidate = inside[[sample(length(inside), 1)]]
+      n = n + length(inside)
+      if (forwards) right = new[[length(new)]] else left = new[[length(new)]]
+      if (!straight(left, right)) break
+    }
+    candidate$x
+  }
+  compare_moves(model, list(list(paste0("nuts(v, step = 0.45, ", mass_text, ", variant = paper, max_depth = 3)"), 1, function() paper(0.45, 3), c("Algorithm 3 of Hoffman and Gelman", "Draw the slice")),
+                            list(paste0("nuts(v, step = 0.25, ", mass_text, ", variant = paper)"), 1, function() paper(0.25, 10), "the maximum number of doublings: $10$")), start)
+})
+
+test_that("nuts: which states adapt it, for the two variants", {
+  for (variant in c("stan", "paper"))
+    in_new_folder(c(model, "algorithm g {", paste0("  move m = nuts(v, step = 0.3, variant = ", variant, ", adapt = scale())"), "  termination = iterations(3)", "}"), function(file)
+      all_written(ilike::write_algorithm(MCMC(file), format = "markdown"), if (variant == "paper") "over the states that its last doubling built" else "over all the states that the move built"))
 })

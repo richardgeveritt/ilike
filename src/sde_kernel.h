@@ -17,6 +17,7 @@ typedef arma::mat (*SDEMatrixPtr)(const Parameters &parameters);
 typedef arma::colvec (*SDEDriftPtr)(const arma::colvec &x, const Parameters &parameters);
 typedef arma::colvec (*SDEFlowPtr)(const arma::colvec &x, double h, const Parameters &parameters);
 typedef double (*SDELogJacobianPtr)(const arma::colvec &x, double h, const Parameters &parameters);
+typedef arma::mat (*SDEJacobianPtr)(const arma::colvec &x, const Parameters &parameters);
 
 // (SD1) One step of length h (the filter's time-difference variable) of a
 // numerical scheme for the SDE dX = (A X + gamma(X)) dt + Sigma dW, as a
@@ -29,13 +30,18 @@ typedef double (*SDELogJacobianPtr)(const arma::colvec &x, double h, const Param
 //  - Strang: x' = Gamma_{h/2}(e^{Ah} Gamma_{h/2}(x) + xi), xi ~ N(0, C(h));
 //    its density by the change of variables w = Gamma_{h/2}^{-1}(x'): log
 //    N(w; e^{Ah} Gamma_{h/2}(x), C(h)) - log|det D Gamma_{h/2}(w)| (the
-//    user's flow, inverse flow and log-Jacobian).
-// The first two are Gaussian (gaussian_moments), so they can be twisted.
+//    user's flow, inverse flow and log-Jacobian; or, with the drift as
+//    expressions (OD5), RK4's map with flow_steps sub-steps, its derivative,
+//    and its inverse by Newton's method, all of the map as computed, so that
+//    the density is that of the step simulated);
+//  - linear noise (OD6): N(m(h), S(h)), dm/dt = F(m), dS/dt = J S + S J' +
+//    Sigma Sigma', J the Jacobian of the drift F at m, from m = x and S = 0.
+// All but Strang are Gaussian (gaussian_moments), so they can be twisted.
 class SDEKernel : public ProposalKernel
 {
 public:
 
-  enum class Scheme { euler_maruyama, lie_trotter, strang };
+  enum class Scheme { euler_maruyama, lie_trotter, strang, linear_noise };
 
   SDEKernel();
   virtual ~SDEKernel();
@@ -67,6 +73,15 @@ public:
   void set_inverse_flows(const std::vector<SDEFlowPtr> &inverse_in) { this->inverse_flows = inverse_in; }
   void set_log_jacobians(const std::vector<SDELogJacobianPtr> &log_jacobians_in) { this->log_jacobians = log_jacobians_in; }
   void set_flow_steps(size_t steps) { this->flow_steps = steps; }
+  // (OD5) the whole drift F(x), in place of A x + gamma(x): gamma is then
+  // F(x) - A x. The Jacobian is of what is given, F or gamma; reads(i, j) is
+  // not 0 if its element i reads the state's element j
+  void set_whole_drift(SDEDriftPtr drift_in) { this->whole_drift = drift_in; }
+  void set_jacobian(SDEJacobianPtr jacobian_in, const arma::mat &reads) { this->jacobian = jacobian_in; this->reads_state = reads; }
+  // Lie-Trotter's flow by rk45 if above 0; linear noise's solver
+  void set_tolerances(double relative, double absolute) { this->tolerance = relative; this->absolute_tolerance = absolute; }
+  // (C3420) these two by the implicit method, for a stiff drift
+  void set_stiff(bool stiff_in) { this->stiff = stiff_in; }
   // refuses a scheme without what it needs
   void check() const;
 
@@ -135,6 +150,17 @@ protected:
   arma::mat Sigma_at(const Parameters &parameters) const;
   arma::colvec gamma_at(const arma::colvec &x, const Parameters &parameters) const;
   arma::colvec flow_at(const arma::colvec &x, double h, const Parameters &parameters) const;
+  // (OD5) gamma as a function of x alone, with A computed once: from the
+  // function given, or as F(x) - A x; and its Jacobian
+  bool has_nonlinear() const { return (this->drift != NULL) || (this->whole_drift != NULL); }
+  arma::colvec nonlinear_part(const arma::colvec &x, const arma::mat &A, const Parameters &parameters) const;
+  // RK4's map over h, on the elements marked (the others stay), and its derivative
+  bool numerical_flow() const { return (this->flow == NULL) && this->flows.empty() && (this->jacobian != NULL); }
+  arma::colvec map_flow(const arma::colvec &x, double h, const Parameters &parameters, const arma::uvec &marked, arma::mat *derivative) const;
+  arma::colvec map_inverse(const arma::colvec &x, double h, const Parameters &parameters, const arma::uvec &marked) const;
+  arma::uvec marked(int which, const Parameters &like) const;
+  void linear_noise_moments(const Parameters &parameters, const arma::colvec &x, double h, const arma::mat &A, const arma::mat &Sigma,
+                            arma::colvec &mean, arma::mat &covariance) const;
   // (FN1) the Strang scheme's half flow, its inverse and log|det| of its
   // Jacobian at w (joint, or per variable); the inverse and log-Jacobian
   // on some variables only: which = 0 all, 1 the observed, 2 the others
@@ -178,6 +204,12 @@ protected:
   std::vector<SDEFlowPtr> inverse_flows;
   std::vector<SDELogJacobianPtr> log_jacobians;
   size_t flow_steps = 10;
+  SDEDriftPtr whole_drift = NULL;
+  SDEJacobianPtr jacobian = NULL;
+  arma::mat reads_state;
+  double tolerance = 0.0;
+  double absolute_tolerance = 0.0;
+  bool stiff = false;
   Parameters* proposal_parameters = NULL;
 };
 

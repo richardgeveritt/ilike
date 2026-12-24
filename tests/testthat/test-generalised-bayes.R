@@ -876,7 +876,7 @@ gb_wabc_file = function(extra)
                paste0("  factor sim = sbi(wasserstein_abc(number_of_points = 1, tolerance_variable = epsilon, tolerance = 0.4, method = sort",
                       extra, "), simulate = cpp::simulate_y, data = y)"), "}",
                "algorithm abc_smc {", "  move = metropolis(norm_rw(theta, 0.5), smc_adapt = gaussian(2.38))",
-               "  termination = iterations(5)", "  sequence = parameter(epsilon, [Inf, 0.4])", "  target = ess(0.5)",
+               "  termination = iterations(5)", "  sequence = parameter(epsilon, [Inf, 0.4])", "  target = cess(0.5)",
                "  particles = 2000", "}",
                "cpp {", "Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)",
                "{ arma::colvec y(10); for (arma::uword i = 0; i < 10; ++i) y[i] = rnorm(rng, parameters[\"theta\"][0], 1.0); return Data(\"y\", y); }",

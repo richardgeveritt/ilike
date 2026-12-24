@@ -51,8 +51,19 @@
 #' converting, on the names of the parameters, and each element of its result
 #' becomes an expression (for results of up to 200 elements, whose sizes and
 #' loops depend on the data only). Functions f_lpdf and f_lpmf can be used with
-#' ~ or target +=. Not translated: functions that change the target (_lp), and
-#' differential equations (ode_rk45 and the others).
+#' ~ or target +=. Not translated: functions that change the target (_lp).
+#'
+#' Differential equations solved by ode_rk45, ode_ckrk, ode_adams or ode_bdf,
+#' their _tol forms, or the older integrate_ode_rk45, integrate_ode_adams and
+#' integrate_ode_bdf, become z <- ode(drift = [...], ...), and the tolerances
+#' given go to the algorithm section, in solver = rk45(...), or implicit(...) for
+#' bdf, Stan's method for stiff equations. The times must be data. One solved in a
+#' loop, for each subject, becomes [u[j], v[j]] <- ode(...) in a loop.
+#'
+#' A product of large matrices is written as sums, with a node for each part that
+#' is itself a sum. A term of the target written with eigenvectors_sym() and
+#' eigenvalues_sym() of two matrices becomes y ~ matnorm(0, U, V, v) if it is that
+#' density, which is checked by running the program at random values.
 #'
 #' A parameter cholesky_factor_corr[K] L is written as its correlation matrix,
 #' L_corr ~ lkj(eta, K) for L ~ lkj_corr_cholesky(eta), which is the same model:
@@ -467,6 +478,7 @@ stan_translate <- function(program, data)
     if (st$type == "cholesky_factor_corr") stan_declare_factor(tr, st) # (C2940)
     else tr$declarations[[st$name]] = st
   }
+  program = stan_find_kronecker(tr, program)
   stan_emit(tr, "// transformed parameters", program[["transformed parameters"]], "transformed parameters")
   stan_emit(tr, "// model", program[["model"]], "model")
   # parameters without a prior statement
@@ -486,6 +498,7 @@ stan_translate <- function(program, data)
   stan_emit_sums(tr) # (C3160)
   stan_emit_factors(tr)
   if (length(defaults) > 0) tr$statements = tr$statements[-(body + seq_along(defaults))]
+  stan_emit_odes(tr)
   if (length(tr$correlation) > 0)
     warning("convert_stan_model: ", paste(names(tr$correlation), collapse = ", "), if (length(tr$correlation) == 1) " is a Cholesky factor, written as its correlation matrix " else " are Cholesky factors, written as their correlation matrices ",
             paste(unlist(tr$correlation), collapse = ", "), ": give the initial values of, and read in the results, the correlations.", call. = FALSE)
@@ -515,7 +528,7 @@ stan_translate <- function(program, data)
   movable = all(vapply(parameters, function(name) tr$declarations[[name]]$type %in%
                          c("real", "vector", "row_vector", "matrix", "simplex", "cov_matrix", "corr_matrix"), logical(1)))
   if (movable && (length(parameters) > 0))
-    out = c(out, "algorithm mcmc {",
+    out = c(out, "algorithm mcmc {", stan_ode_solver_line(tr),
             paste0("  move m = nuts([", paste(parameters, collapse = ", "), "], step = 0.1, adapt = dual_averaging(until = iterations(1000), mass = diagonal))"),
             "  termination = iterations(3000)", "}")
   else if (length(parameters) > 0)
@@ -611,6 +624,12 @@ stan_statement <- function(tr, st, block)
     if (identical(tr$mode[[name]], "data")) return(invisible())
     if (!is.null(tr$locals[[name]])) return(stan_run_scratch(tr, list(st)))
     if (!is.null(st$op)) { st$value = list(kind = "binary", op = st$op, left = st$target, right = st$value); st$op = NULL }
+    # (OD3) z = ode_rk45(...): the node is z itself
+    if (st$target$kind == "name" && st$value$kind == "call" && stan_is_ode(st$value$name) && is.null(tr$functions[[st$value$name]]) && length(tr$indices) == 0 &&
+        identical(tr$mode[[name]], "simple") && !(name %in% tr$assigned) && length(stan_dims(tr$declarations[[name]])) == 2) return(stan_assign_ode(tr, name, st$value))
+    # (z[j] = ode_rk45(...) in a loop over j, z with a third dimension for the state)
+    if (identical(tr$mode[[name]], "inline") && st$value$kind == "call" && stan_is_ode(st$value$name) && is.null(tr$functions[[st$value$name]]))
+      return(stan_assign_ode_each(tr, name, st$target, st$value))
   }
   # loops and branches that only assign scratch variables are run
   if (st$kind %in% c("for", "if"))
@@ -627,6 +646,7 @@ stan_statement <- function(tr, st, block)
   if (st$kind == "sample") st$arguments = lapply(st$arguments, function(a) stan_expand(tr, a))
   switch(st$kind,
     skip = invisible(),
+    kronecker = stan_emit_kronecker(tr, st),
     block = for (b in st$body) stan_statement(tr, b, block),
     declare = {
       if (block %in% c("data", "parameters"))
@@ -1009,6 +1029,8 @@ stan_assign <- function(tr, target, value)
     stan_line(tr, paste0(stan_expr(tr, target), " <- ", stan_expr(tr, value)))
     return(invisible())
   }
+  # ({a, b, c}: a choice between its elements)
+  if (value$kind == "vector") value = tryCatch(stan_symbolic_call(tr, value), error = function(err) value)
   i = stan_new_index(tr)
   # (a node can be read whole, in %*%, only if its loop ends at a number)
   size = tr$data[[n]]
@@ -1032,6 +1054,11 @@ stan_assign_matrix <- function(tr, name, value)
   }
   S = stan_covariance_of(tr, value)
   if (!is.null(S)) tr$products[[name]] = S
+  if (value$kind != "computed" && stan_large_product(tr, value))
+  {
+    tr$large_elements = TRUE
+    on.exit(tr$large_elements <- FALSE)
+  }
   dims = vapply(stan_dims(tr$declarations[[name]]), function(e) { v = stan_value(tr, e); if (is.null(v)) NA else v }, numeric(1))
   at = c(stan_new_index(tr), stan_new_index(tr))
   text = if (value$kind != "computed") tryCatch({

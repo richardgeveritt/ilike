@@ -16,10 +16,10 @@ algorithm fixed {
   kernel = norm_rw(theta, 0.5)
   sequence = annealing(power, [0, 0.01, 0.05, 0.2, 0.5, 1])
 }
-algorithm by_ess {
+algorithm by_cess {
   kernel = mvnorm_rw(theta, diag(2), smc_adapt = gaussian())
   sequence = annealing(power, [0, 1])
-  target = ess(0.5)
+  target = cess(0.5)
 }
 algorithm moves {
   move m = metropolis(mvnorm_rw(theta, diag(2)))

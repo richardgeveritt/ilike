@@ -95,19 +95,25 @@ describe_sequence <- function(run, w)
     return(NULL)
   }
   a = bound_arguments(sequences[[1]], "smc_sequence", w$constants)
-  if (!(a$name %in% c("annealing", "tempering", "parameter", "level_set", "data")))
+  if (!(a$name %in% c("annealing", "tempering", "parameter", "level_set", "nested_sampling", "data")))
   {
     w$whole = c(w$whole, paste("the sequence", a$name))
     return(NULL)
   }
-  if (!is.null(run$recipe$annealing_from))
-    w$whole = c(w$whole, "the option from of annealing")
+  # (from = [...]: factors that leave as the listed ones enter)
+  leaving = as.integer(run$recipe$annealing_from)
   objective = if (is.null(run$recipe$annealing_objective)) "likelihood" else run$recipe$annealing_objective
   schedule = suppressMessages(smc_schedule(run$sequence, w$constants))
   argument(a, "schedule")
+  if (!is.null(run$recipe$tsmc))
+  {
+    unused_arguments(a)
+    return(models_sequence(run, w, schedule))
+  }
   if ("steps" %in% names(a$values))
     argument(a, "steps")
-  listed = if (a$name == "level_set") NULL else argument(a, "factors")
+  levels = a$name %in% c("level_set", "nested_sampling")
+  listed = if (levels) NULL else argument(a, "factors")
   if (a$name != "data")
     unused_arguments(a)
   from_prior = is.null(run$recipe$is_proposal)
@@ -119,8 +125,10 @@ describe_sequence <- function(run, w)
     unused_arguments(a)
     return(out)
   }
-  if (a$name == "level_set")
+  if (levels)
   {
+    if (length(run$smc_termination) == 0 && !identical(run$target$method, "positive") && (bound_arguments(run$target, "adaptive_target", w$constants)$name != "positive"))
+      stop("write_algorithm: sequence = ", a$name, "(...) with target = ... needs a termination (", if (a$name == "level_set") "stable(...)" else "remaining(...)", "), so the run would stop.", call. = FALSE)
     if (!from_prior)
       w$whole = c(w$whole, "level sets with a proposal for the first particles")
     letter = "b"
@@ -141,19 +149,25 @@ describe_sequence <- function(run, w)
     # (objective = posterior: the prior too is raised, by the powers above 1 only
     # when it is what the particles start from; whole_posterior: by every power)
     raised = if (!is.null(listed)) as.integer(listed) else if (from_prior && (objective != "whole_posterior")) setdiff(target, priors) else target
-    # (anneal = inside, with the points a variable: the power is inside the average)
-    w$inside = Filter(function(k) { node = w$factors[[k]]$algorithmic_likelihood; is.list(node) && identical(node$parameters$anneal, "inside") && !is.null(node$parameters$as) }, raised)
-    rest = setdiff(target, raised)
+    # (anneal = inside: the power is inside the average over the points, or in the inner sampler's targets)
+    w$inside = Filter(function(k) { node = w$factors[[k]]$algorithmic_likelihood; is.list(node) && identical(node$parameters$anneal, "inside") }, raised)
+    if (any(leaving %in% raised))
+      stop("write_algorithm: annealing has a factor in both factors and from, so the run would stop.", call. = FALSE)
+    if ((length(leaving) > 0) && is.null(listed))
+      stop("write_algorithm: annealing(..., from = [...]) needs factors = [...] too, so the run would stop.", call. = FALSE)
+    rest = setdiff(target, c(raised, leaving))
     above = from_prior && (objective == "posterior")
     outer = setdiff(raised, w$inside)
     power = function(numbers, exponent) paste0(if (length(numbers) == 1) paste0(factor_symbol(w$factor_names[numbers]), "\\left(X\\right)") else paste0("\\left(", factor_product(numbers, w), "\\right)"), "^{", exponent, "}")
     parts = c(if (length(rest) > 0) { if (above) power(rest, "\\max\\left\\{1, \\lambda_{t}\\right\\}") else factor_product(rest, w) },
               if (!from_prior && is.null(listed)) (if (objective == "likelihood") "q\\left(X\\right)^{1 - \\lambda_{t}}" else "q\\left(X\\right)^{\\max\\left\\{0, 1 - \\lambda_{t}\\right\\}}"),
+              if (length(leaving) > 0) power(leaving, "1 - \\lambda_{t}"),
               if (length(outer) > 0) power(outer, "\\lambda_{t}"), vapply(w$inside, function(k) paste0(factor_symbol(w$factor_names[k]), "\\left(X; \\lambda_{t}\\right)"), character(1)))
     lines = paste0("\\gamma_{t}\\left(X\\right) &= ", paste(parts, collapse = " \\, "))
     text = NULL
   }
-  list(name = a$name, letter = letter, lines = lines, text = text, schedule = schedule, raised = if (a$name == "parameter") integer(0) else if (a$name == "level_set") counted else raised)
+  list(name = a$name, variable = a$values$variable, letter = letter, lines = lines, text = text, schedule = schedule, several_powers = (length(leaving) > 0) || (!from_prior && is.null(listed)),
+       start_differs = (length(leaving) > 0) || (!from_prior && !is.null(listed)) || (schedule[1] != 0) || (from_prior && (length(setdiff(rest, priors)) > 0)), objective = objective, from_proposal = !from_prior && is.null(listed) && (a$name %in% c("annealing", "tempering")), raised = if (a$name == "parameter") integer(0) else if (levels) counted else raised)
 }
 
 # how the next target is chosen
@@ -167,9 +181,8 @@ describe_next_target <- function(run, sequence, w)
   if (a$name == "positive")
     return(list(setting = paste0("Values of $", l, "_{t}$, in order: ", values, ".", if (is.infinite(schedule[1])) "" else start, if (is.null(get_method(run$recipe, "adaptive_target"))) " None is added between them (default)." else ""),
                 step = paste0("Take the next target $\\gamma_{t}$, with $", l, "_{t}$ the next value of the schedule."), adaptive = FALSE))
-  proportion = if (a$name %in% c("ess", "cess")) argument(a, "proportion") else NULL
+  proportion = if (a$name == "cess") argument(a, "proportion") else NULL
   criterion = switch(a$name,
-    ess = list(tex = "\\frac{\\left(\\sum_{i} W_{i} w_{i}\\right)^{2}}{\\sum_{i} W_{i}^{2} w_{i}^{2}}", name = "the effective sample size", bound = paste0(number_tex(proportion), " \\, P")),
     cess = list(tex = "\\frac{P \\left(\\sum_{i} W_{i} w_{i}\\right)^{2}}{\\sum_{i} W_{i} w_{i}^{2}}", name = "the conditional effective sample size", bound = paste0(number_tex(proportion), " \\, P")),
     unique = list(tex = NULL, name = "the number of distinct particles that resampling by the new weights would leave, with the uniforms that it will use", bound = number_tex(argument(a, "particles"))),
     not_described(paste("the next target is chosen by", a$name)))
@@ -177,8 +190,8 @@ describe_next_target <- function(run, sequence, w)
   measure = if (is.null(criterion$tex)) criterion$name else paste0(criterion$name, " $", criterion$tex, "$")
   list(setting = paste0("Values of $", l, "_{t}$: chosen as the sampler goes, from $", number_tex(schedule[1]), "$ to $", number_tex(schedule[length(schedule)]), "$",
                         if (length(schedule) > 2) paste0(", taking in every one of ", number_list(schedule[2:(length(schedule) - 1)], w)) else "", "."),
-       step = if (identical(sequence$name, "level_set")) paste0("Choose $b_{t}$, and so the target $\\gamma_{t}$, by ", measure, " of the step, with $w_{i}$ as in the next step ($1$ for a particle at or above the level, and $0$ below it). $b_{t}$ is the highest level, up to $",
-                                                                  number_tex(schedule[length(schedule)]), "$, at which it is at least $", criterion$bound, "$, found by 100 halvings of the interval from $b_{t - 1}$ up. It changes only at the values $\\ell\\left(X_{i}\\right)$, so $b_{t}$ is one of these, up to rounding: the particles with exactly that value are kept or dropped together, as the last halving falls just below it or just above it. If no higher level keeps any particle, the run stops at the current one.") else
+       step = if (isTRUE(sequence$name %in% c("level_set", "nested_sampling"))) paste0("Choose $b_{t}$, and so the target $\\gamma_{t}$, by ", measure, " of the step, with $w_{i}$ as in the next step ($1$ for a particle at or above the level, and $0$ below it). $b_{t}$ is the highest level, up to $",
+                                                                  number_tex(schedule[length(schedule)]), "$, at which it is at least $", criterion$bound, "$, found by 100 halvings of the interval from $b_{t - 1}$ up. It changes only at the values $\\ell\\left(X_{i}\\right)$, so $b_{t}$ is one of these, up to rounding: the particles with exactly that value are kept or dropped together, as the last halving falls just below it or just above it. (If it is exactly equal to the bound at some halving, the search stops there. Then $b_{t}$ is between two of these values, and the same particles are kept as at the higher one.) If no higher level keeps any particle, the run stops at the current one.") else
               paste0("Choose $", l, "_{t}$, and so the target $\\gamma_{t}$, by ", measure, " of the step, with $w_{i}$ as in the next step. If it is at least $", criterion$bound,
                      "$ at the next value of the schedule, $", l, "_{t}$ is that value. If not, $", l, "_{t}$ is the value between $", l, "_{t - 1}$ and it at which it is equal to $", criterion$bound,
                      "$, found by 100 halvings of the interval.",
@@ -187,14 +200,14 @@ describe_next_target <- function(run, sequence, w)
 }
 
 # P draws A_1, ..., A_P from the probabilities W, by a resampling scheme
-scheme_text <- function(scheme, A, W)
+scheme_text <- function(scheme, A, W, P = "P")
 {
-  smallest = function(u) paste0("$", A, "_{i}$ is the smallest $k$ with $\\sum_{m \\le k} ", W, "_{m} \\ge \\left(i - 1 + ", u, "\\right) / P$")
+  smallest = function(u) paste0("$", A, "_{i}$ is the smallest $k$ with $\\sum_{m \\le k} ", W, "_{m} \\ge \\left(i - 1 + ", u, "\\right) / ", P, "$")
   switch(scheme,
          multinomial = paste0("the $", A, "_{i}$ are independent draws, $\\Pr\\left(", A, "_{i} = k\\right) = ", W, "_{k}$"),
          stratified = paste0(smallest("U_{i}"), ", with $U_{i} \\sim \\mathcal{U}\\left(0, 1\\right)$ independent"),
          systematic = paste0(smallest("U"), ", with one $U \\sim \\mathcal{U}\\left(0, 1\\right)$"),
-         residual = paste0("each $k$ is taken $\\lfloor P ", W, "_{k} \\rfloor$ times, and the rest are independent draws with probabilities proportional to $P ", W, "_{k} - \\lfloor P ", W, "_{k} \\rfloor$"),
+         residual = paste0("each $k$ is taken $\\lfloor ", P, " ", W, "_{k} \\rfloor$ times, and the rest are independent draws with probabilities proportional to $", P, " ", W, "_{k} - \\lfloor ", P, " ", W, "_{k} \\rfloor$"),
          not_described(paste("the scheme of its draws is", scheme)))
 }
 
@@ -232,6 +245,12 @@ describe_smc_termination <- function(run, sequence, w)
   a = bound_arguments(run$smc_termination, "smc_termination", w$constants)
   if (a$name == "always")
     return(" The run also stops at the first target (termination: always).")
+  if (a$name == "remaining")
+  {
+    if (!identical(sequence$name, "nested_sampling"))
+      stop("write_algorithm: termination = remaining(...) is the stopping rule of sequence = nested_sampling(...), so the run would stop.", call. = FALSE)
+    return(paste0(" The run also ends when $R / \\left(R + \\hat{E}\\right) \\le ", number_tex(argument(a, "epsilon")), "$: this is the estimated share of the evidence that is still to come."))
+  }
   if (a$name != "stable")
     not_described(paste("the run ends by the rule", a$name))
   k = argument(a, "consecutive")
@@ -253,19 +272,20 @@ describe_iterations <- function(run, w)
                      number_tex(a$values$max), "$ if $p = 0$, and $1$ if $p = 1$)."))
 }
 
-# what changes a sampler's steps so much that they are not written out
-samplers_not_described <- function(run, w)
+# what changes a sampler's steps so much that they are not written out (options:
+# whether those of write_algorithm_options.R are among them)
+samplers_not_described <- function(run, w, options = TRUE, sequences = FALSE)
 {
   recipe = run$recipe
-  reasons = c(if (!is.null(recipe$tsmc)) "jumps between models",
+  reasons = c(if (!sequences && !is.null(recipe$tsmc)) "jumps between models",
               if (!is.null(recipe$saem)) "maximisation by SAEM",
               if (!is.null(recipe$pgd)) "maximisation by particle gradient descent",
               if (!is.null(recipe$twisting) && !identical(run$weighting, "backward")) "twisting",
-              if (isTRUE(run$unbiased)) "an unbiased estimate by a second run",
-              if (!is.null(run$rounds) && !identical(as.numeric(run$rounds), 1)) "rounds of runs",
-              if (isTRUE(run$waste_free_chains > 0)) "waste-free chains",
-              if (isTRUE(run$initial_points > 0)) "copies of fewer initial points",
-              if (any(vapply(recipe$method, function(x) !is.null(x$smoothing), logical(1)))) "Pareto smoothing of the weights")
+              if (!sequences && isTRUE(run$unbiased)) "an unbiased estimate by a second run",
+              if (options && !is.null(run$rounds) && !identical(as.numeric(run$rounds), 1)) "rounds of runs",
+              if (options && isTRUE(run$waste_free_chains > 0)) "waste-free chains",
+              if (options && isTRUE(run$initial_points > 0)) "copies of fewer initial points",
+              if (options && any(vapply(recipe$method, function(x) !is.null(x$smoothing), logical(1)))) "Pareto smoothing of the weights")
   w$whole = c(w$whole, reasons)
 }
 
@@ -377,6 +397,9 @@ describe_is <- function(run, w)
   first = first_particles(run, w)
   from_prior = first$tex == "p"
   weighted = if (from_prior) w$target_factors[!vapply(w$factors[w$target_factors], is_prior_factor, logical(1))] else w$target_factors
+  smoothing = smoothing_plan(run$recipe)
+  if (!is.null(smoothing) && !(smoothing$kind %in% c("pareto", "pareto_for_adaptation")))
+    stop("write_algorithm: importance sampling never resamples, so the run would stop for smoothing = pareto(when = ...).", call. = FALSE)
 
   add(document$heading("Target"))
   add(document$paragraph("Importance sampling is used for the distribution of the parameters $X$ whose density is proportional to"))
@@ -389,16 +412,22 @@ describe_is <- function(run, w)
   if (!is.null(first$details))
     add(c(document$paragraph("The proposal is"), first$details))
   add(document$heading("Algorithm"))
-  if (any(vapply(run$recipe$method, function(x) !is.null(x$smoothing), logical(1))))
-    w$whole = c(w$whole, "Pareto smoothing of the weights")
   drawn = drawn_paths(run, w)
-  first$step = paste0(first$step, drawn$step)
-  if (run$iterations > 1)
-    w$whole = c(w$whole, paste0(run$iterations, " runs with the proposal adapted between them (adapt = ", run$adapt, ")"))
+  adaptive = run$iterations > 1
+  if (adaptive && !is.null(drawn))
+    w$whole = c(w$whole, "a path that is drawn, with a proposal that adapts")
   if (length(w$whole) > 0)
     add(whole_not_described(w))
+  else if (adaptive)
+    add(adaptive_importance_steps(run, first, weighted, w, smoothing))
   else
-    add(c(importance_steps(first, weighted, from_prior, w, drawn$weighted), if (!is.null(drawn$note)) document$paragraph(drawn$note)))
+  {
+    first$step = paste0(first$step, drawn$step)
+    add(c(importance_steps(first, weighted, from_prior, w, drawn$weighted, !is.null(smoothing) && !smoothing$adaptation), if (!is.null(drawn$note)) document$paragraph(drawn$note)))
+  }
+  # (adapt = amis smooths for its fit whatever the k-hat is; with no adaptation a copy is not used)
+  if ((length(w$whole) == 0) && !is.null(smoothing) && (adaptive || !smoothing$adaptation))
+    add(smoothing_section(w, if (adaptive && smoothing$adaptation && (run$adapt == "amis")) -Inf else smoothing$above))
   # (IS() makes no moves and has no sequence, whatever the section has)
   if (length(run$recipe$order_of_mcmc) > 0)
     w$add_missing("moves", "the section has moves, which IS() does not make")
@@ -407,7 +436,7 @@ describe_is <- function(run, w)
 }
 
 # drawing the points and weighting them
-importance_steps <- function(first, weighted, from_prior, w, drawn = integer(0))
+importance_steps <- function(first, weighted, from_prior, w, drawn = integer(0), smoothed = FALSE)
 {
   document = w$document
   # (a factor whose path the run draws: the estimate of the run that drew it is in its place)
@@ -418,11 +447,12 @@ importance_steps <- function(first, weighted, from_prior, w, drawn = integer(0))
       text = sub(paste0(factor_symbol(w$factor_names[k]), "\\left(X_{i}\\right)"), path_estimate(k, w), text, fixed = TRUE)
     text
   }
-  c(document$steps(list(
+  c(document$steps(Filter(Negate(is.null), list(
       paste0("For $i = 1, \\ldots, P$, independently: ", sub("^Draw", "draw", first$step), ", and compute its weight $w_{i}$."),
+      if (smoothed) "Smooth $w_{1}, \\ldots, w_{P}$ by the Pareto smoothing below." else NULL,
       "Normalise the weights: $W_{i} = w_{i} / \\sum_{k} w_{k}$.",
-      "Estimate the normalising constant of $\\gamma$: $\\hat{Z} = \\frac{1}{P} \\sum_{i} w_{i}$.")),
-    document$paragraph("The weights are"),
+      "Estimate the normalising constant of $\\gamma$: $\\hat{Z} = \\frac{1}{P} \\sum_{i} w_{i}$."))),
+    document$paragraph(if (smoothed) "The weights, before smoothing, are" else "The weights are"),
     document$display(if (from_prior) c(paste0("w_{i} &= ", if (length(drawn) > 0) "" else "\\frac{\\gamma\\left(X_{i}\\right)}{p\\left(X_{i}\\right)} = ", if (length(weighted) == 0) "1" else product()))
                          else if (isTRUE(first$own)) "w_{i} &= \\frac{\\gamma\\left(X_{i}\\right)}{q_{L_{i}}\\left(X_{i}\\right)}"
                          else "w_{i} &= \\frac{\\gamma\\left(X_{i}\\right)}{q\\left(X_{i}\\right)}"),
@@ -448,7 +478,7 @@ describe_smc <- function(run, w)
   add = function(x) out <<- c(out, x)
   kernel_sampler = run$weighting != "invariant"
   first = first_particles(run, w)
-  samplers_not_described(run, w)
+  samplers_not_described(run, w, options = FALSE, sequences = TRUE)
   # (what cannot be written exactly gives up the list of steps, not the rest)
   part = function(expression) tryCatch(expression, ilike_not_described = function(e) { w$whole = c(w$whole, conditionMessage(e)); NULL })
   sequence = part(describe_sequence(run, w))
@@ -457,9 +487,19 @@ describe_smc <- function(run, w)
   choice = if (is.null(sequence)) NULL else part(describe_next_target(run, sequence, w))
   ending = if (is.null(sequence)) NULL else part(describe_smc_termination(run, sequence, w))
   w$recipe_sequence = if (is.null(sequence)) "none" else sequence$name
+  if (isTRUE(run$unbiased) && !is.null(sequence) && ((sequence$name != "nested_sampling") || !identical(as.numeric(run$rounds), 1)))
+    stop("write_algorithm: unbiased = TRUE needs sequence = nested_sampling(...), and no rounds, so the run would stop.", call. = FALSE)
+  nested = if (is.null(sequence)) NULL else part(nested_sampling_plan(run, sequence, choice, w))
   subspaces = if (is.null(sequence)) NULL else part(subspace_plan(run, w, sequence, kernel_sampler))
   drawn = part(drawn_paths(run, w, sequence$raised))
   first$step = paste0(first$step, drawn$step)
+  w$sequence = sequence
+  jumps = sequence$jumps
+  if (!is.null(jumps))
+    first[c("step", "tex", "where")] = jumps$first
+  first = copied_start(first, run)
+  smoothing = smoothing_plan(recipe)
+  chains = part(waste_free_plan(run, iterations, w))
 
   order = recipe$order_of_mcmc
   if (kernel_sampler && ((length(order) == 0) || !isTRUE(recipe$smc_kernel)))
@@ -476,11 +516,12 @@ describe_smc <- function(run, w)
   else
   {
     add(document$display(sequence$lines))
-    if (!is.null(sequence$text))
-      add(document$paragraph(sequence$text))
+    add(unlist(lapply(sequence$text, document$paragraph)))
     add(document$paragraph("The factors are"))
   }
   add(factor_items(w))
+  if (kernel_sampler && (length(w$following) > 0))
+    w$whole = c(w$whole, "an inner sampler that follows its targets, with a kernel")
   add(fixed_items(run, w))
   add(document$paragraph(paste0("The first particles are drawn from $\\gamma_{0} = ", first$tex, "$, ", first$where, ".")))
   add(first$details)
@@ -494,15 +535,23 @@ describe_smc <- function(run, w)
     if (length(order) > 1)
       stop("write_algorithm: twisting does not go with moves beside the kernel, so the run would stop.", call. = FALSE)
     plan = part(twisting_plan(recipe$twisting, w, "smc"))
+    if (!is.null(smoothing))
+      w$whole = c(w$whole, "Pareto smoothing of the weights, with twisting")
   }
+  path = if (is.null(sequence)) NULL else part(path_estimate_section(run, sequence, w))
+  rounds = if (is.null(sequence)) NULL else part(rounds_section(run, sequence, choice, w))
   add(document$heading("Settings"))
   add(document$items(c(
-    paste0("Number of particles: $P = ", number_tex(run$number_of_particles), "$"), plan$settings,
+    paste0("Number of particles: $P = ", number_tex(run$number_of_particles), "$"), first$setting, plan$settings,
     paste0("Weighting: ", switch(run$weighting, invariant = "SMC with MCMC moves (invariant)", backward = "a kernel, with its reverse as the backward kernel (backward)",
                                  marginal = "a kernel, with the mixture over the previous particles (marginal)")),
     choice$setting,
-    if (!is.null(resampling)) paste0("Resampling: ", resampling$rule, ". Scheme: ", resampling$scheme),
-    if (!kernel_sampler || (length(order) > 1)) iterations$setting,
+    if (!is.null(chains)) chains$settings else if (!is.null(resampling)) paste0("Resampling: ", resampling$rule, ". Scheme: ", resampling$scheme),
+    if (is.null(chains) && (!kernel_sampler || (length(order) > 1))) iterations$setting,
+    smoothing_setting(smoothing),
+    if (!is.null(rounds)) paste0("Rounds (described below): ", number_tex(run$rounds), ", each with $", number_tex(run$round_growth), "$ times as many targets as the one before, rounded up"),
+    if (!is.null(path)) paste0("Estimate of the evidence: by path sampling", if (identical(as.character(run$estimator), "corrected_path")) ", corrected" else "", ", described below"),
+    nested$setting,
     seed_item(run))))
 
   # the moves, and the kernel (which is the last mh_proposal)
@@ -521,8 +570,10 @@ describe_smc <- function(run, w)
   if (length(w$whole) > 0)
     add(whole_not_described(w))
   else
-    add(if (kernel_sampler) kernel_sampler_steps(run, w, first, sequence, choice, resampling, iterations, ending, sweep, kernel, plan)
-        else moves_sampler_steps(run, w, first, choice, resampling, iterations, ending, sweep, recipe, subspaces))
+    add(if (kernel_sampler) kernel_sampler_steps(run, w, first, sequence, choice, resampling, iterations, ending, sweep, kernel, plan, smoothing)
+        else moves_sampler_steps(run, w, first, choice, resampling, iterations, ending, sweep, recipe, subspaces, smoothing, chains, nested, jumps))
+  if (length(w$whole) == 0)
+    add(c(jumps$section, nested$section, path, rounds, if (!is.null(smoothing)) smoothing_section(w, smoothing$above)))
   if ((length(w$whole) == 0) && !is.null(drawn$note))
     add(document$paragraph(drawn$note))
   unmoved = setdiff(recipe$unmoved_variables, names(run$fixed))
@@ -538,7 +589,7 @@ describe_smc <- function(run, w)
   add(subspaces$sections)
   add(move_sections(moves, w, skipped))
 
-  if (!identical(as.character(run$estimator), "product"))
+  if (!identical(as.character(run$estimator), "product") && (length(w$whole) > 0))
     w$add_missing(paste("estimator", paste(unlist(run$estimator), collapse = ", ")), "the estimate of the evidence returned is not the product written above")
   list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "kernel_only_moves", "smc_kernel", "dc_tree", "tsmc", "subspaces", "subspace_points", "transformations", "saem", "pgd", "twisting", "annealing_objective", "annealing_from", "level_set_objective",
                               "waste_free_chains", "waste_free_chunk_size", "initial_points", "move_only_after_resampling", "smc_estimator", "record_schedule", "ilike_pass_allowed",
@@ -551,27 +602,31 @@ start_step <- function(first)
   if (!is.null(first$start)) first$start else paste0("For $i = 1, \\ldots, P$, independently: ", sub("^Draw", "draw", first$step), ", and set $W_{i} = 1 / P$. Set $\\hat{Z} = 1$ and $\\gamma_{0} = ", first$tex, "$.")
 reweight_lines <- "w_{i} = \\frac{\\gamma_{t}\\left(X_{i}\\right)}{\\gamma_{t - 1}\\left(X_{i}\\right)}"
 
-moves_sampler_steps <- function(run, w, first, choice, resampling, iterations, ending, sweep, recipe, subspaces = NULL)
+moves_sampler_steps <- function(run, w, first, choice, resampling, iterations, ending, sweep, recipe, subspaces = NULL, smoothing = NULL, chains = NULL, nested = NULL, jumps = NULL)
 {
   document = w$document
   moving = if (is.null(sweep)) NULL else c(list(paste0("Move each particle, independently, by $N$ iterations of the following MCMC, which has target $\\gamma_{t}$.", if (is.null(iterations$step)) "" else paste0(" ", iterations$step))), sweep)
   filters = data_steps(w)
-  steps = c(list(choice$step), as.list(subspaces$before), list(
-             paste0("Reweight: $", reweight_lines, "$, then $\\hat{Z} \\leftarrow \\hat{Z} \\sum_{i} W_{i} w_{i}$ and $W_{i} \\leftarrow W_{i} w_{i} / \\sum_{k} W_{k} w_{k}$."),
-             paste0("Stop if $\\gamma_{t}$ is the last target.", ending)), as.list(subspaces$after), list(
+  steps = c(list(jumps$start, choice$step), as.list(subspaces$before), list(
+             nested$keep,
+             reweight_step(smoothing),
+             jumps$end,
+             paste0("Stop if $\\gamma_{t}$ is the last target.", ending)), as.list(subspaces$after), if (!is.null(chains)) c(list(
+             if (uses_particles(recipe)) "Adapt the moves to the weighted particles, as described with each move." else NULL),
+             waste_free_steps(sweep, c(filters$before, following_step(w)), filters$after, screen_step(recipe, "fit"))) else list(
              if (uses_particles(recipe)) "Adapt the moves to the weighted particles, as described with each move." else NULL,
-             filters$before,
+             filters$before, following_step(w), if (is.null(moving)) NULL else screen_step(recipe, "fit"),
              paste0("Resample ", resampling$rule, ": draw $A_{1}, \\ldots, A_{P}$, then set $X_{i} \\leftarrow X_{A_{i}}$ for every $i$ at once, and $W_{i} = 1 / P$.", if (isTRUE(recipe$move_only_after_resampling)) " If not, go to the next target without moving." else ""),
+             if (is.null(moving)) NULL else screen_step(recipe, "pass"),
              moving, if (!is.null(moving)) filters$after))
-  c(document$steps(c(list(start_step(first)), as.list(subspaces$start), list(c(list("For $t = 1, 2, \\ldots$:"), Filter(Negate(is.null), steps))))),
-    document$paragraph("The result is $\\log \\hat{Z}$, where $\\hat{Z}$ estimates the normalising constant of the last target, and the weighted particles $\\left(X_{i}, W_{i}\\right)$ at the last target (they are not moved after their last weighting)."))
+  c(document$steps(c(list(start_step(first)), as.list(subspaces$start), as.list(nested$start), list(c(list("For $t = 1, 2, \\ldots$:"), Filter(Negate(is.null), steps))), as.list(nested$end))),
+    document$paragraph(if (!is.null(w$result)) w$result else "The result is $\\log \\hat{Z}$, where $\\hat{Z}$ estimates the normalising constant of the last target, and the weighted particles $\\left(X_{i}, W_{i}\\right)$ at the last target (they are not moved after their last weighting)."))
 }
 
 # whether a move of the recipe is adapted to the particles
-uses_particles <- function(recipe)
-  any(vapply(move_kinds, function(kind) any(vapply(recipe[[kind]], function(e) !is.null(e$smc_adaptor) || !is.null(e$m_elements$smc_adapt), logical(1))), logical(1)))
+uses_particles <- function(recipe) moves_use_particles(recipe)
 
-kernel_sampler_steps <- function(run, w, first, sequence, choice, resampling, iterations, ending, sweep, kernel, plan = NULL)
+kernel_sampler_steps <- function(run, w, first, sequence, choice, resampling, iterations, ending, sweep, kernel, plan = NULL, smoothing = NULL)
 {
   document = w$document
   if (!is.null(plan))
@@ -586,7 +641,7 @@ kernel_sampler_steps <- function(run, w, first, sequence, choice, resampling, it
     c(list(paste0("Set $Y_{i} = X_{A_{i}}$, and move each $Y_{i}$, independently, by $N$ iterations of the following MCMC, which has target $\\gamma_{t}$.", if (is.null(iterations$step)) "" else paste0(" ", iterations$step))), sweep)
   steps = list(
     choice$step,
-    paste0("Reweight: $", reweight_lines, "$, then $\\hat{Z}_{t} = \\tilde{Z}_{t - 1} \\sum_{i} W_{i} w_{i}$ and $W_{i} \\leftarrow W_{i} w_{i} / \\sum_{k} W_{k} w_{k}$."),
+    reweight_step(smoothing, "\\tilde{Z}_{t - 1}", "\\hat{Z}_{t}"),
     paste0("Stop if $\\gamma_{t}$ is the last target.", ending),
     if (uses_particles(run$recipe)) "Adapt the kernel (and any moves) to the weighted particles, as described below." else NULL,
     paste0("Resample ", resampling$rule, ": draw $A_{1}, \\ldots, A_{P}$ and set $V_{i} = 1 / P$. If not, $A_{i} = i$ and $V_{i} = W_{i}$."),
@@ -601,6 +656,6 @@ kernel_sampler_steps <- function(run, w, first, sequence, choice, resampling, it
     else if (isTRUE(kernel$symmetric)) document$paragraph("The kernel is symmetric, so its densities cancel.")
     else NULL,
     if (!marginal) document$paragraph(paste0("If $K$ can give points where $\\gamma_{t}$ is zero (known from the model, or from the step at which it first happens), $c_{i}$ is also multiplied by the number of draws from $K\\left(\\cdot \\mid X'_{i}\\right)$ needed to get one point where the prior, and the likelihood if it can be zero too, is not zero.")),
-    document$paragraph(paste0("The result is ", if (constant) "$\\log$ of the average of $\\hat{Z}_{1}, \\hat{Z}_{2}, \\ldots$ (the target is the same at every step), an estimate of the normalising constant of the target"
+    document$paragraph(if (!is.null(w$result)) w$result else paste0("The result is ", if (constant) "$\\log$ of the average of $\\hat{Z}_{1}, \\hat{Z}_{2}, \\ldots$ (the target is the same at every step), an estimate of the normalising constant of the target"
                               else "$\\log \\hat{Z}_{t}$ at the last target, an estimate of its normalising constant", ", and the weighted particles $\\left(X_{i}, W_{i}\\right)$ at the last target.")))
 }

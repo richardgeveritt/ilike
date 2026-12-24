@@ -200,7 +200,8 @@ test_that("an SDE observed exactly in full gives the product of its transition d
   # with one step per interval every particle is the data: the likelihood exactly
   truth = sum(dnorm(y[-1], exp(-0.5)*y[-6], sqrt(0.64*(1 - exp(-1))), log = TRUE))
   expect_equal(as.numeric(suppressMessages(ilike::PF(recipe, algorithm = "one", seed = 1))), truth, tolerance = 1e-8)
-  expect_error(suppressMessages(ilike::PF(recipe, algorithm = "strang", seed = 1)), "strang")
+  # (with no nonlinear part Strang's step is the same, exact one)
+  expect_equal(as.numeric(suppressMessages(ilike::PF(recipe, algorithm = "strang", seed = 1))), truth, tolerance = 1e-8)
   expect_error(suppressMessages(ilike::PF(recipe, algorithm = "twisted", seed = 1)))
   expect_error(ilike::compile(sde_file(c("model {", "  [a, b] ~ norm(0, 1)", "}"))), "sde")
 })

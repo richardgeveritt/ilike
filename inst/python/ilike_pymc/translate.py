@@ -34,6 +34,7 @@ class OnlyWhole(ConversionError):
     """A matrix whose elements cannot be written one by one (an inverse)."""
 
 
+LARGE = 100              # elements of a matrix that is given a node of its own rather than written in place
 LONGEST = 1000           # elements written one at a time, or terms of a sum
 SHORT = 10               # elements of a vector or matrix of numbers written in place, not as data
 LONGEST_TEXT = 20000     # characters in one expression
@@ -73,7 +74,7 @@ SHIFT = {"GeometricRV": 1, "CategoricalRV": -1}
 
 COMPARISONS = {"EQ": ("==", operator.eq), "NEQ": ("!=", operator.ne), "GT": (">", operator.gt), "LT": ("<", operator.lt),
                "GE": (">=", operator.ge), "LE": ("<=", operator.le)}
-CONDITIONS = set(COMPARISONS) | {"AND", "OR", "Invert"}
+CONDITIONS = set(COMPARISONS) | {"AND", "OR", "Invert", "IsInf", "IsNan"}
 
 SUM, PRODUCT, MINUS, POWER, ATOM = 1, 2, 3, 4, 5      # how tightly a text binds
 
@@ -137,6 +138,8 @@ class Translator:
         self.potentials = description["potentials"]
         self.in_place = set()        # deterministics written where they are used
         self.uniform = {}            # a number of values -> the data holding their equal probabilities
+        self.places = {}             # the sizes of a matrix written as a vector, and an axis -> the data with its indices
+        self.split = {}              # data with infinite values -> the first of the constants they are written with
         self.data = {}               # name in the file -> (shape, values)
         self.constant_names, self.index_names = {}, {}
         self.taken, self.renamed = set(RESERVED), []
@@ -152,6 +155,14 @@ class Translator:
         self.factor_nodes = {}           # the elements of its Cholesky factor -> their statements
         self.normalised, self.beside = [], []      # ordered vectors: (name, length), and those with a flat prior
         self.mixed = []                            # parameters with a mixture for a distribution
+        self.matrix_nodes = {}                     # a matrix that has a node of its own in the file -> its name
+        self.matrix_lines = []                     # the statements of these
+        self.scans = description.get("scans", [])
+        self.series = {}                           # a state of a scan -> the name of its node in the file
+        self.now = None                            # the step of a scan being written, counted from 1
+        self.series_block = None                   # the names and statements of the states being written together, and their scan
+        self.beside_limits = []                    # parameters with a flat prior between limits, and their density as a term
+        self.halves()
         self.recognise_covariances()
 
     # --- names ---
@@ -227,7 +238,26 @@ class Translator:
             return Text.of(values[self.position(c["shape"], indices)])
         if len(c["shape"]) > 2:
             raise ConversionError("data with more than two dimensions cannot be translated.")
+        if any(isinstance(v, float) and math.isinf(v) for v in values):
+            return self.infinite_constant(k, indices)
         return Text(f"{self.data_name(k)}[{', '.join(i.text for i in indices)}]")
+
+    def infinite_constant(self, k, indices):
+        """An element of data with infinite values, which a file cannot hold: its finite values, and where the others are."""
+        shape, values = self.constants[k]["shape"], self.constants[k]["values"]
+        signs = {v for v in values if isinstance(v, float) and math.isinf(v)}
+        if k not in self.split:
+            finite = [0 if v in signs else v for v in values]
+            for part in (finite, *([int(v == sign) for v in values] for sign in sorted(signs))):
+                self.constants.append({"name": None, "file_name": None, "shape": shape, "integer": False, "values": part})
+            self.split[k] = len(self.constants) - 1 - len(signs)
+            left = {v for v in values if v not in signs}
+            if len(left) == 1:      # (one finite value)
+                self.constants[self.split[k]]["values"] = list(left) * len(values)
+        text = self.constant(self.split[k], indices).text
+        for n, sign in enumerate(sorted(signs)):
+            text = f"ifelse({self.constant(self.split[k] + 1 + n, indices).text} == 1, {number_text(sign)}, {text})"
+        return Text(text)
 
     # --- indices ---
 
@@ -237,6 +267,8 @@ class Translator:
             raise ConversionError("an index computed from random variables is translated only if it is made of variables "
                                   "that count from 0, sums and products (in Python a negative index counts from the end).")
         text = self.element(k, indices)
+        if text.number is not None:
+            return Index(number=int(text.number) + 1)
         if text.unshifted is not None:
             return Index(base=text.unshifted[0], offset=text.unshifted[1] + 1)
         return Index(base=text.within(SUM), offset=1)
@@ -248,6 +280,8 @@ class Translator:
         if kind == "constant":
             c = self.constants[node["constant"]]
             return c["integer"] and all(v >= 0 for v in c["values"])
+        if kind == "step":
+            return True
         if kind == "variable":
             if node["name"] in self.deterministics:
                 return self.counts(self.deterministics[node["name"]])
@@ -354,12 +388,78 @@ class Translator:
 
     def element_reshape(self, node, indices):
         if any(i.number is None for i in indices):
-            raise NeedsNumber()
+            return self.element(node["input"], self.reshaped(node["shape"], self.nodes[node["input"]]["shape"], indices))
         k, inner = self.position(node["shape"], indices), []
         for size in reversed(self.nodes[node["input"]]["shape"]):
             inner.insert(0, Index(number=k % size + 1))
             k //= size
         return self.element(node["input"], inner)
+
+    def reshaped(self, new, old, indices):
+        """The indices of the input of a reshape, some of them following a loop.
+
+        The axes are taken in groups, new ones beside the old ones with as many
+        elements: one beside one keeps its index; several new ones beside one
+        old one (a vector as a matrix) count its elements; and one new one
+        beside several (a matrix as a vector) looks its row and column up in data.
+        """
+        inner, i, j = [], 0, 0
+        while i < len(new) or j < len(old):
+            if i < len(new) and new[i] == 1:
+                i += 1
+                continue
+            if j < len(old) and old[j] == 1:
+                inner.append(ONE)
+                j += 1
+                continue
+            a, b = [i], [j]
+            while math.prod(new[k] for k in a) != math.prod(old[k] for k in b):
+                if math.prod(new[k] for k in a) < math.prod(old[k] for k in b):
+                    a.append(a[-1] + 1)
+                else:
+                    b.append(b[-1] + 1)
+            i, j = a[-1] + 1, b[-1] + 1
+            sizes = [old[k] for k in b]
+            if len(a) == 1 and len(b) == 1:
+                inner.append(indices[a[0]])
+                continue
+            position = self.counted([new[k] for k in a], [indices[k] for k in a])
+            if len(b) == 1:
+                inner.append(position)
+            elif position.number is not None:
+                k, found = position.number - 1, []
+                for size in reversed(sizes):
+                    found.insert(0, Index(number=k % size + 1))
+                    k //= size
+                inner += found
+            else:
+                inner += [self.place(sizes, axis, position) for axis in range(len(sizes))]
+        return inner
+
+    @staticmethod
+    def counted(sizes, indices):
+        """The position, along all the elements, of those at some indices."""
+        if len(indices) == 1:
+            return indices[0]
+        offset, terms = 1, []
+        for axis, index in enumerate(indices):
+            step = math.prod(sizes[axis + 1:])
+            if index.number is not None:
+                offset += (index.number - 1) * step
+                continue
+            offset += (index.offset - 1) * step
+            simple = re.fullmatch(r"\w+(\[.*\])?", index.base)
+            terms.append(index.base if step == 1 else f"{step} * {index.base if simple else f'({index.base})'}")
+        return Index(number=offset) if not terms else Index(base=" + ".join(terms), offset=offset)
+
+    def place(self, sizes, axis, position):
+        """The index along one axis of the element at a position, in data."""
+        key = (tuple(sizes), axis)
+        if key not in self.places:
+            step, name = math.prod(sizes[axis + 1:]), self.numbered_name("place")
+            self.places[key] = name
+            self.data[name] = ([math.prod(sizes)], [k // step % sizes[axis] + 1 for k in range(math.prod(sizes))])
+        return Index(base=f"{self.places[key]}[{position.text}]")
 
     def through_index(self, node, indices):
         """The indices of the input of an indexed node."""
@@ -414,13 +514,305 @@ class Translator:
     def element_join(self, node, indices):
         axis, at = node["axis"], indices[node["axis"]].number
         if at is None:
-            raise NeedsNumber()
+            return self.joined_loop(node, indices)
         for k in node["inputs"]:
             size = self.nodes[k]["shape"][axis]
             if at <= size:
                 return self.element(k, indices[:axis] + [Index(number=at)] + indices[axis + 1:])
             at -= size
         raise AssertionError("an index beyond a join's end")
+
+    def joined_loop(self, node, indices):
+        """An element of a join at a loop's index."""
+        axis, parts = node["axis"], node["inputs"]
+        sizes = [self.nodes[k]["shape"][axis] for k in parts]
+        # a scan's first values and then the others are its values
+        last = self.nodes[self.through_same(parts[-1])]
+        if axis == 0 and last["kind"] == "index" and last["entries"][0] == ["slice", sum(sizes[:-1]), 1]:
+            scan = self.nodes[self.through_same(last["input"])]
+            if scan["kind"] == "scan" and scan["shape"][0] == node["shape"][0]:
+                state, rest = self.scans[scan["scan"]][scan["state"]], indices[1:]
+                firsts = [self.element(k, [Index(number=n + 1)] + rest).text for k, size in zip(parts, sizes[:-1]) for n in range(size)]
+                if state["initial"] is not None and state["start"] == len(firsts) and firsts == [
+                        self.element(state["initial"], [Index(number=n + 1)] + rest).text for n in range(len(firsts))]:
+                    return self.element_scan(scan, indices)
+        if node["shape"][axis] <= LONGEST or len(parts) > SHORT:
+            raise NeedsNumber()
+        # (too long to be written one at a time)
+        index, end = indices[axis], sum(sizes)
+        out = None
+        for k, size in reversed(list(zip(parts, sizes))):
+            end -= size
+            at = ONE if size == 1 else Index(base=index.base, offset=index.offset - end)
+            text = self.element(k, indices[:axis] + [at] + indices[axis + 1:]).text
+            out = text if out is None else f"ifelse({index.text} <= {end + size}, {text}, {out})"
+        return Text(out)
+
+    # --- the states of a scan: series, each element from those before it ---
+
+    def element_step(self, node, indices):
+        if self.now.number is not None:
+            return Text.of(self.now.number - 1)
+        base, shift = self.now.base, self.now.offset - 1
+        text = base if shift == 0 else f"{base} {'+' if shift > 0 else '-'} {abs(shift)}"
+        return Text(text, ATOM if shift == 0 else SUM, unshifted=(base, shift))
+
+    def element_state(self, node, indices):
+        state = self.scans[node["scan"]][node["state"]]
+        forward = state["start"] - node["back"]
+        at = Index(number=self.now.number + forward) if self.now.number is not None else Index(
+            base=self.now.base, offset=self.now.offset + forward)
+        if state["constant"] is not None:
+            return self.constant(state["constant"], [at] + list(indices))
+        return Text(self.target(self.series_name(node["scan"], node["state"]), [at] + list(indices)))
+
+    def element_scan(self, node, indices):
+        state = self.scans[node["scan"]][node["state"]]
+        if state["initial"] is None:      # (an expression of each step, which no other step reads)
+            before, self.now = self.now, indices[0]
+            try:
+                return self.element(state["value"], indices[1:])
+            finally:
+                self.now = before
+        return Text(self.target(self.series_name(node["scan"], node["state"]), indices))
+
+    def series_name(self, s, j):
+        """The name of the node that holds a state, whose statement is written with those of the states it reads."""
+        if (s, j) in self.series:
+            return self.series[s, j]
+        state, start = self.scans[s][j], self.scans[s][j]["start"]
+        if start > SHORT:
+            raise ConversionError(f"a scan that starts from {start} values is too long to be written out.")
+        name = self.series[s, j] = self.numbered_name("series")
+
+        def component(k, before, rest):
+            """An element of a vector state, one expression for each of them if they have none in common."""
+            try:
+                return self.element(k, before + rest).text
+            except NeedsNumber:
+                if not rest or rest[0].number is not None or state["shape"][1] > SHORT:
+                    raise
+            texts = [self.element(k, before + [Index(number=n + 1)]).text for n in range(state["shape"][1])]
+            out = texts.pop()
+            for n in range(len(texts), 0, -1):
+                out = f"ifelse({rest[0].text} == {n}, {texts[n - 1]}, {out})"
+            return out
+
+        def write(indices):
+            t, rest = indices[0], indices[1:]
+            self.now = Index(base=t.base, offset=t.offset - start)
+            text = component(state["value"], [], rest)
+            for n in range(start, 0, -1):
+                text = f"ifelse({t.text} == {n}, {component(state['initial'], [Index(number=n)], rest)}, {text})"
+            return f"{self.target(name, indices)} <- {text}"
+
+        loops, now, outer = self.loops, self.now, self.series_block
+        self.loops, self.series_block = [], ([], []) if outer is None or outer[2] != s else outer[:2]
+        block = self.series_block = (*self.series_block, s)
+        try:
+            lines = self.statements(state["shape"], write, only_loops=True)
+        except NeedsNumber:
+            raise ConversionError("a scan whose steps do not follow one expression cannot be translated.") from None
+        finally:
+            self.loops, self.now, self.series_block = loops, now, outer
+        block[0].append(name)
+        block[1].extend(lines)
+        if outer is None or outer[2] != s:      # (states that read each other stay together)
+            self.matrix_lines.append(block[:2])
+        return name
+
+    # --- the parameters of a density, checked ---
+
+    def limits_of(self, k):
+        """Limits that an expression is within by its form, or by the distribution of the variable that it is."""
+        node = self.nodes[k]
+        while node["kind"] in ("axes", "broadcast", "index"):
+            node = self.nodes[node["input"]]
+        if node["kind"] == "constant":
+            values = self.constants[node["constant"]]["values"]
+            return min(values), max(values)
+        if node["kind"] == "function" and (node["function"] in ("Exp", "Sqrt", "Sqr", "Abs") or node["function"] in (
+                "Mul", "TrueDiv", "Add", "Reciprocal", "Sign") and all(self.limits_of(i)[0] >= 0 for i in node["inputs"])
+                or node["function"] == "Pow" and self.limits_of(node["inputs"][0])[0] >= 0):
+            return 0, math.inf
+        if node["kind"] == "function" and node["function"] == "Sigmoid":
+            return 0, 1
+        variable = self.variables.get(node["name"]) if node["kind"] == "variable" else None
+        if variable is None:
+            return -math.inf, math.inf
+        if variable["distribution"] in ("BetaRV", "DirichletRV"):
+            return 0, 1
+        if variable["distribution"] == "UniformRV":
+            a, b = (self.nodes[p] for p in variable["parameters"])
+            if a["kind"] == b["kind"] == "constant":
+                return min(self.constants[a["constant"]]["values"]), max(self.constants[b["constant"]]["values"])
+        return (0 if variable["distribution"] in POSITIVE else -math.inf), math.inf
+
+    def never_infinite(self, k):
+        """Whether this is log(x) or log(1 - x) of a parameter whose prior keeps it from 0 or 1.
+
+        PyMC's densities ask whether such a log is -inf, which it is only on the limit of the prior.
+        """
+        def inner(k):
+            while self.nodes[k]["kind"] in ("axes", "broadcast"):
+                k = self.nodes[k]["input"]
+            return k
+
+        node = self.nodes[inner(k)]
+        if node.get("function") != "Log":
+            return False
+        k, limit = inner(node["inputs"][0]), 0
+        node = self.nodes[k]
+        if node.get("function") == "Sub" and self.known_values(node["inputs"][0], lambda v: v == 1):
+            k, limit = inner(node["inputs"][1]), 1
+        if self.nodes[k]["kind"] not in ("variable", "index"):
+            return False
+        lower, upper = self.limits_of(k)
+        return lower >= 0 if limit == 0 else upper <= 1
+
+    def implied(self, k):
+        """Whether a condition always holds, except on the limits of a prior, where there is no probability."""
+        node = self.nodes[k]
+        if node["kind"] in ("axes", "broadcast"):
+            return self.implied(node["input"])
+        if node["kind"] == "constant":
+            return all(self.constants[node["constant"]]["values"])
+        if node["kind"] != "function" or node["function"] not in ("GT", "GE", "LT", "LE", "AND"):
+            return False
+        a, b = node["inputs"]
+        if node["function"] == "AND":
+            return self.implied(a) and self.implied(b)
+        if node["function"] in ("LT", "LE"):
+            a, b = b, a
+        return self.limits_of(a)[0] >= self.limits_of(b)[1]
+
+    def separate(self, k):
+        """The conditions that must all hold for one that is made with all()."""
+        node = self.nodes[k]
+        if node["kind"] == "all" or node["kind"] == "broadcast" and node["shape"] == self.nodes[node["input"]]["shape"]:
+            return self.separate(node["input"])
+        if node["kind"] == "stack":
+            return [c for i in node["inputs"] for c in self.separate(i)]
+        return [k]
+
+    def element_check(self, node, indices):
+        value, rest = self.element(node["input"], self.broadcast(node["input"], indices)), []
+        for k in (c for i in node["inputs"] for c in self.separate(i)):
+            if self.implied(k):
+                continue
+            if math.prod(self.nodes[k]["shape"]) == 1:
+                holds = self.truth(k, [ONE] * len(self.nodes[k]["shape"]))
+            else:
+                wrong = self.total(self.nodes[k]["shape"], lambda at: self.one_if(self.truth(k, at), "0", "1"))
+                holds = Text.of(int(wrong.number == 0)) if wrong.number is not None else Text(f"{wrong.within(SUM)} == 0")
+            if holds.number == 0:
+                return Text.of(-math.inf)
+            if holds.number is None:
+                rest.append(holds.text)
+        if not rest:
+            return value
+        return Text(f"ifelse({rest[0] if len(rest) == 1 else ' && '.join(f'({t})' for t in rest)}, {value.text}, -Inf)")
+
+    @staticmethod
+    def one_if(condition, yes, no):
+        if condition.number is not None:
+            return Text.of(int(yes if condition.number else no))
+        return Text(f"ifelse({condition.text}, {yes}, {no})")
+
+    # --- truncated distributions ---
+
+    def halves(self):
+        """A distribution symmetric about 0 and cut there is a half distribution, or an exponential one."""
+        for name, variable in self.variables.items():
+            cut = variable.get("truncation")
+            if cut is None:
+                continue
+            kind, parameters = variable["distribution"], variable["parameters"]
+            centre = {"StudentTRV": 1, "CauchyRV": 0, "LaplaceRV": 0}.get(kind)
+            if centre is not None and self.known_values(parameters[centre], lambda v: v == 0) and self.known_values(
+                    cut["lower"], lambda v: v == 0) and self.infinite(cut["upper"]):
+                variable = {k: v for k, v in variable.items() if k != "truncation"}
+                variable["distribution"] = {"StudentTRV": "HalfStudentTRV", "CauchyRV": "HalfCauchyRV", "LaplaceRV": "ExponentialRV"}[kind]
+                variable["parameters"] = parameters[:centre] + parameters[centre + 1:]
+                self.variables[name] = variable
+        self.description = dict(self.description, variables=[self.variables[v["name"]] for v in self.description["variables"]])
+
+    def infinite(self, k):
+        while self.nodes[k]["kind"] in ("axes", "broadcast"):
+            k = self.nodes[k]["input"]
+        return self.nodes[k]["kind"] == "constant" and all(v == math.inf for v in self.constants[self.nodes[k]["constant"]]["values"])
+
+    def known_ends(self, k):
+        while self.nodes[k]["kind"] in ("axes", "broadcast"):
+            k = self.nodes[k]["input"]
+        return self.constants[self.nodes[k]["constant"]]["values"]
+
+    @staticmethod
+    def minus(text):
+        return number_text(-text.number) if text.number is not None else f"-{text.within(POWER)}"
+
+    def truncated_statements(self, name):
+        variable, own = self.variables[name], self.names[name]
+        cut, kind, shape = variable["truncation"], variable["distribution"], variable["shape"]
+        if "ordered" in variable:
+            raise ConversionError("a truncated distribution of an ordered vector cannot be translated.")
+        if cut["mass"] is None:
+            raise ConversionError(f"a truncated {variable['label']} distribution is translated if its parameters and limits are "
+                                  "known numbers, or if it is a StudentT, Cauchy or Laplace around 0 cut at 0.")
+        term, mass = self.new_name(f"{own}_density" if variable["value"] is None else f"{own}_truncation"), cut["mass"]
+        plain = {k: v for k, v in variable.items() if k != "truncation"}
+
+        def limit(k, indices):
+            return self.element(k, self.broadcast(k, indices))
+
+        if variable["value"] is not None:      # the density before it was cut, and what the cut adds
+            values = self.constants[variable["value"]]["values"]
+            for n, x in enumerate(values):
+                at = []
+                for size in reversed(shape):
+                    at.insert(0, Index(number=n % size + 1))
+                    n //= size
+                if not limit(cut["lower"], at).number <= x <= limit(cut["upper"], at).number:
+                    raise ConversionError("the data have a value outside the limits of the truncated distribution.")
+            self.variables[name] = plain
+            try:
+                lines = self.variable_statements(name)
+            finally:
+                self.variables[name] = variable
+            return lines + self.statements(shape, lambda at: f"factor {term} += {self.minus(self.constant(mass, at))}")
+        if kind in DISCRETE:
+            raise ConversionError("a truncated distribution of whole numbers is translated for observed variables only.")
+        self.beside_limits.append(own)
+        # (a uniform prior between two finite limits has a density of its own to take away)
+        masses = []
+        for n, value in enumerate(self.constants[mass]["values"]):
+            at = []
+            for size in reversed(shape):
+                at.insert(0, Index(number=n % size + 1))
+                n //= size
+            lower, upper = limit(cut["lower"], at).number, limit(cut["upper"], at).number
+            if kind in POSITIVE:
+                lower = max(lower, 0)
+            masses.append(value - math.log(upper - lower) if math.isfinite(upper - lower) else value)
+        if len({math.isfinite(a - b) for a, b in itertools.product(*(self.known_ends(cut[k]) for k in ("upper", "lower")))}) > 1:
+            raise ConversionError("a truncated distribution whose limits are finite for some elements only cannot be translated.")
+        self.constants.append(dict(self.constants[mass], file_name=None, values=masses))
+        density_mass = len(self.constants) - 1
+
+        def write_prior(at):
+            lower, upper = limit(cut["lower"], at), limit(cut["upper"], at)
+            if kind in POSITIVE and lower.number is not None and lower.number < 0:
+                lower = Text.of(0)
+            finite = math.isfinite(lower.number or 0) and math.isfinite(upper.number or 0)
+            return f"{self.target(own, at)} ~ {'unif' if finite else 'flat'}({lower.text}, {upper.text})"
+
+        def write_density(at):
+            text = self.log_density(kind, variable["label"], variable["parameters"], at, self.target(own, at))
+            known = self.constant(density_mass, at)
+            text = text if known.number == 0 else f"{text} + {number_text(-known.number)}" if (known.number or 0) < 0 else f"{text} - {known.within(PRODUCT)}"
+            return f"factor {term} += {text}"
+
+        return self.statements(shape, write_prior) + self.statements(shape, write_density)
 
     def total(self, sizes, term):
         """The sum of term(indices) over every index of the sizes."""
@@ -480,8 +872,69 @@ class Translator:
         if i.text == j.text:
             return self.element(node["input"], [i])
         if i.number is None or j.number is None:
-            raise NeedsNumber()
+            return Text(f"ifelse({i.text} == {j.text}, {self.element(node['input'], [i]).text}, 0)")
         return Text.of(0)
+
+    # --- a matrix with a node of its own in the file, and a Cholesky factor ---
+
+    def matrix_node(self, k, base):
+        """The name of the node of the file that holds a matrix, defined by its elements in two loops."""
+        k = self.through_same(k)
+        node = self.nodes[k]
+        if node["kind"] == "variable" and node["name"] not in self.in_place and node["name"] not in self.covariances and self.shift(node["name"]) == 0:
+            return self.names[node["name"]]
+        if k not in self.matrix_nodes:
+            name = self.numbered_name(base)
+            loops, self.loops = self.loops, []
+            try:
+                line = self.statements(node["shape"], lambda at: f"{self.target(name, at)} <- {self.element(k, at).text}", only_loops=True)
+            finally:
+                self.loops = loops
+            self.matrix_nodes[k] = name
+            self.matrix_lines.append(([name], line))
+        return self.matrix_nodes[k]
+
+    def through_same(self, k):
+        while self.nodes[k]["kind"] == "broadcast" and self.nodes[self.nodes[k]["input"]]["shape"] == self.nodes[k]["shape"]:
+            k = self.nodes[k]["input"]
+        return k
+
+    def cholesky(self, node):
+        """The name of the node that holds the Cholesky factor of a matrix: each element from those before it."""
+        k = self.through_same(node["input"])
+        if ("cholesky", k) not in self.matrix_nodes:
+            size = node["shape"][0]
+            try:
+                S = self.matrix_node(k, "covariance")
+            except NeedsNumber:
+                raise ConversionError("the Cholesky factor of a matrix whose elements have no expression in common cannot be translated.") from None
+            L = self.numbered_name("factor")
+            loops, self.loops = self.loops, []
+            i, j = self.loop_name(), None
+            self.loops.append(i)
+            j = self.loop_name()
+            self.loops.append(j)
+            m = self.loop_name("kmn")
+            self.loops = loops
+            self.matrix_nodes["cholesky", k] = L
+            self.matrix_lines.append(([L], [
+                f"for ({i} in 1:{size}) for ({j} in 1:{size}) {L}[{i}, {j}] <- ifelse({j} > {i}, 0, ifelse({i} == {j}, "
+                f"sqrt({S}[{i}, {i}] - sum({m} in 1:({i} - 1), {L}[{i}, {m}]^2)), "
+                f"({S}[{i}, {j}] - sum({m} in 1:({j} - 1), {L}[{i}, {m}] * {L}[{j}, {m}])) / {L}[{j}, {j}]))"]))
+        return self.matrix_nodes["cholesky", k]
+
+    def element_cholesky(self, node, indices):
+        if all(i.number is not None for i in indices) and indices[1].number > indices[0].number:
+            return Text.of(0)
+        return Text(self.target(self.cholesky(node), indices))
+
+    def factored(self, node):
+        """The matrix that a product is, if it is that of its Cholesky factor and the factor's transpose."""
+        left, right = (self.nodes[self.through(k)] for k in node["inputs"])
+        if left["kind"] != "cholesky" or right["kind"] != "axes" or right["order"] != [1, 0]:
+            return None
+        other = self.nodes[self.through(right["input"])]
+        return left["input"] if other["kind"] == "cholesky" and other["input"] == left["input"] else None
 
     def element_on_diagonal(self, node, indices):
         return self.element(node["input"], [indices[0], indices[0]])
@@ -503,7 +956,14 @@ class Translator:
         return None
 
     def element_product(self, node, indices):
+        whole = self.factored(node)
+        if whole is not None:
+            return self.element(whole, indices)
         left, right = node["inputs"]
+        for k, at in ((left, indices[0]), (right, indices[1])):      # (one term for a diagonal matrix)
+            if self.nodes[self.through_same(k)]["kind"] == "diagonal":
+                return self.multiply(self.element(left, [indices[0], indices[0] if k == left else at]),
+                                     self.element(right, [at if k == right else indices[0], indices[1]]))
         size = self.nodes[left]["shape"][1]
         a, vector = self.nodes[left], self.whole_vector(right)
         # the row of a data matrix times a vector, as it would be written by hand
@@ -549,6 +1009,13 @@ class Translator:
             return self.element(node["inputs"][1], self.broadcast(node["inputs"][1], indices))
         if name == "Switch":
             return self.switch(node, indices)
+        if name == "Sign":
+            if self.limits_of(node["inputs"][0])[0] >= 0:
+                return Text.of(1)
+            a = self.element(node["inputs"][0], self.broadcast(node["inputs"][0], indices))
+            if a.number is not None:
+                return Text.of((a.number > 0) - (a.number < 0))
+            return Text(f"ifelse({a.text} > 0, 1, ifelse({a.text} < 0, -1, 0))")
         if name in CONDITIONS:
             chosen = self.condition(node, indices)
             return chosen if chosen.number is not None else Text(f"ifelse({chosen.text}, 1, 0)")
@@ -578,6 +1045,12 @@ class Translator:
             return Text(f"{a[0].within(ATOM)}^2", POWER)
         if name in ("Identity", "Cast"):
             return a[-1]
+        if name == "LogAddExp" and len(a) == 2:
+            return Text(f"max({a[0].text}, {a[1].text}) + log1p(exp(-abs({a[0].within(SUM)} - {a[1].within(PRODUCT)})))", SUM)
+        if name == "Softplus":
+            return Text(f"max({a[0].text}, 0) + log1p(exp(-abs({a[0].text})))", SUM)
+        if name == "Log1mexp":
+            return Text(f"log(-expm1({a[0].text}))")
         if name in FUNCTIONS:
             return Text(f"{FUNCTIONS[name]}({', '.join(x.text for x in a)})")
         raise ConversionError(f"the function {name} cannot be translated.")
@@ -603,8 +1076,15 @@ class Translator:
             if len(rest) < 2:
                 return rest[0] if rest else Text.of(1 - decides)
             return Text(f"({rest[0].text}) {'&&' if name == 'AND' else '||'} ({rest[1].text})")
+        if name in ("IsInf", "IsNan"):
+            a = self.element(*inputs[0])
+            if a.number is not None:
+                return Text.of(int(name == "IsInf" and math.isinf(a.number)))
+            return Text(f"abs({a.text}) == Inf" if name == "IsInf" else f"{a.within(SUM)} != {a.within(SUM)}")
         a, b = (self.element(k, at) for k, at in inputs)
         symbol, holds = COMPARISONS[name]
+        if name == "EQ" and any(self.never_infinite(inputs[n][0]) and other.number == -math.inf for n, other in ((0, b), (1, a))):
+            return Text.of(0)
         if a.number is not None and b.number is not None:
             return Text.of(int(holds(a.number, b.number)))
         return Text(f"{a.within(SUM)} {symbol} {b.within(SUM)}")
@@ -809,7 +1289,13 @@ class Translator:
         if kind in ("lkj_corr", "lkj_sd"):
             return self.called(self.covariances[node["name"]][0 if kind == "lkj_corr" else 1], indices)
         if kind == "product":
+            covariance = self.factored(node)
+            if covariance is not None:
+                own = self.matrix_nodes.get(self.through_same(covariance))
+                return self.called(own, indices) if own else self.whole_or_written(covariance, indices)
             return self.whole_product(node, indices, relaxed)
+        if kind == "cholesky":
+            return self.called(self.cholesky(node), indices)
         if kind in ("inverse", "solve"):
             return self.whole_solution(node, indices, relaxed)
         if kind == "function":
@@ -930,6 +1416,12 @@ class Translator:
             try:
                 return self.whole(k, indices)
             except NotWhole:
+                pass
+        if shape == own and set(indices) == {ROW, COLUMN} and math.prod(shape) > LARGE:
+            # (a large matrix, as the covariance of a Gaussian process: by a node, if its elements have one expression)
+            try:
+                return self.called(self.matrix_node(k, "covariance"), indices)
+            except (NeedsNumber, OnlyWhole):
                 pass
         try:
             return self.written(shape, indices, lambda at: self.element(k, self.broadcast(k, at)))
@@ -1322,6 +1814,8 @@ class Translator:
             seen.add(k)
             node = self.nodes[k]
             stack.extend(node.get("inputs", []))
+            if node["kind"] in ("scan", "state"):
+                stack.extend(k for state in self.scans[node["scan"]] for k in (state["initial"], state["value"]) if k is not None)
             stack.extend(e[1] for e in node.get("entries", []) if e[0] == "computed")
             if "input" in node:
                 stack.append(node["input"])
@@ -1343,6 +1837,8 @@ class Translator:
             raise ConversionError("a geometric distribution is translated for observed variables only.")
         if observed and variable["distribution"] == MIXTURE:
             self.data[self.names[name]] = (shape, self.constants[variable["value"]]["values"])
+        if "truncation" in variable:
+            return self.truncated_statements(name)
         if variable["distribution"] == MIXTURE:
             return self.mixture_statements(name)
         if "ordered" in variable:
@@ -1429,6 +1925,9 @@ class Translator:
         if self.mixed:
             notes.append(f"{', '.join(self.mixed)}: a flat prior, with the mixture's density as a term of the model, so give MCMC "
                          "initial values.")
+        if self.beside_limits:
+            notes.append(f"{', '.join(self.beside_limits)}: a prior that is flat between the limits, with the density as a term of the "
+                         "model, so give MCMC initial values.")
         if self.beside:
             notes.append(f"{', '.join(self.beside)}: a flat prior on the increasing vectors, with the density as a term of the "
                          "model, so give MCMC initial values, in increasing order.")
@@ -1442,6 +1941,12 @@ class Translator:
             own = [node for node, _ in self.factor_nodes.values()]
             first = next(i for i, line in enumerate(model) if any(re.search(rf"\b{node}\b", line) for node in own))
             model[first:first] = nodes
+        # (likewise the matrices with a node of their own)
+        for own, lines in reversed(self.matrix_lines):      # (a later one may read an earlier one)
+            reads = re.compile(rf"\b({'|'.join(own)})\b")
+            first = next((i for i, other in enumerate(model) if reads.search(other)), None)
+            if first is not None:
+                model[first:first] = lines
         out = [f"// ilike-version: {ilike_version}"] if ilike_version else []
         out.append("// converted from PyMC by convert_pymc_model()")
         # (a loop given up for separate statements may have named data that nothing reads)

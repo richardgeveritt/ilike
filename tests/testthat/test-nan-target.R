@@ -80,7 +80,7 @@ test_that("delayed rejection and bouncy leave a NaN or zero start for a point of
 test_that("an ensemble member whose predicted measurement is NaN stops IENKI with an error (C1761)", {
   # sqrt(theta) is NaN for members with theta < 0; the ensemble Kalman update
   # uses every member's measurement, so the whole ensemble became NaN: IENKI
-  # returned NaN silently, and with target = ess(...) it never ended
+  # returned NaN silently, and with target = cess(...) it never ended
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
   run = function(algorithm) {
@@ -95,5 +95,5 @@ test_that("an ensemble member whose predicted measurement is NaN stops IENKI wit
     suppressMessages(ilike::IENKI(suppressMessages(ilike::compile(f)), results_name = name, number_of_ensemble_members = 50, seed = 1))
   }
   expect_error(run(character(0)), "is not finite (NaN or infinite)", fixed = TRUE)
-  expect_error(run("algorithm enki { target = ess(0.5) }"), "is not finite (NaN or infinite)", fixed = TRUE)
+  expect_error(run("algorithm enki { target = cess(0.5) }"), "is not finite (NaN or infinite)", fixed = TRUE)
 })

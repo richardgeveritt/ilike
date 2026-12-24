@@ -64,7 +64,8 @@ enum class BuiltinRole
   LinearGaussianTransitionModel, // linear_gaussian_transition_model
   Lookahead,                     // lookahead (TW2): a particle filter's look-ahead; bound only (the filter builds it)
   Twisting,                      // twisting (TW5): a particle filter's policy iterations; bound only
-  SDEScheme                      // scheme (SD1): the numerical scheme of x ~ sde(…); bound only
+  SDEScheme,                     // scheme (SD1): the numerical scheme of x ~ sde(…); bound only
+  ODESolver                      // solver (OD2): how z <- ode(…) is solved; bound only
 };
 
 // the block name of a role (for messages), and what it builds ("MCMC adaptor")
@@ -205,6 +206,9 @@ MCMCAdaptor *make_builtin_mcmc_adaptor(const RecipeValue &node, const MCMCAdapto
 SMCAdaptor *make_builtin_smc_adaptor(const RecipeValue &node, ProposalKernel *proposal,
                                      const RecipeValue &constants);
 MCMCTermination *make_builtin_mcmc_termination(const RecipeValue &node, const RecipeValue &constants);
+// (C3370) why target = ess(...) is refused, and what to write
+std::string target_ess_refusal();
+
 // role: AdaptiveResampling or AdaptiveTarget
 SMCCriterion *make_builtin_smc_criterion(const RecipeValue &node, BuiltinRole role,
                                          const RecipeValue &constants, size_t number_of_particles);

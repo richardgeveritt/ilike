@@ -14,6 +14,7 @@ import sys
 
 import numpy as np
 import pymc as pm
+import pytensor
 import pytensor.tensor as pt
 
 SCHOOLS_Y = np.array([28.0, 8.0, -3.0, 7.0, -1.0, 1.0, 18.0, 12.0])
@@ -308,6 +309,119 @@ def zero_inflated():
     return model
 
 
+def patterns():
+    """Values read through a pattern in data: a repeated vector, and matrices put in another shape."""
+    rng = np.random.default_rng(5)
+    x = np.round(rng.normal(size=(12, 1)), 2)
+    row, column = np.array([0, 1, 2, 2, 1, 0, 1]), np.array([3, 0, 1, 2, 2, 1, 3])
+    with pm.Model() as model:
+        a = pm.Normal("a", 0, 1, shape=4)
+        b = pm.Normal("b", 0, 1, shape=1)
+        m = pm.Normal("m", 0, 1, shape=(3, 4))
+        tiled = pm.Deterministic("tiled", pt.tile(a[None, :], (3, 1)))
+        pm.Normal("y1", tiled[row, column], 1, observed=np.round(rng.normal(size=7), 2))
+        pm.Normal("y2", (x * b).flatten(), 1, observed=np.round(rng.normal(size=12), 2))
+        pm.Normal("y3", m.flatten(), 2, observed=np.round(rng.normal(size=12), 2))
+        pm.Normal("y4", m.flatten().reshape((6, 2)), 3, observed=np.round(rng.normal(size=(6, 2)), 2))
+        pm.Normal("y5", m.flatten()[2:9], 1.5, observed=np.round(rng.normal(size=7), 2))
+    return model
+
+
+def factors():
+    """Cholesky factors of matrices that depend on parameters."""
+    rng = np.random.default_rng(6)
+    x = np.arange(11.0)
+    square = np.round(-0.5 * (x[:, None] - x[None, :]) ** 2, 3)
+    with pm.Model() as model:
+        length = pm.Gamma("length", 25, 4)
+        scale = pm.HalfNormal("scale", 2)
+        z = pm.Normal("z", 0, 1, shape=11)
+        cov = scale ** 2 * pt.exp(square / length ** 2) + pt.eye(11) * 1e-6
+        L = pt.linalg.cholesky(cov)
+        f = pm.Deterministic("f", L @ z)
+        pm.Poisson("k", pt.exp(f), observed=rng.poisson(3, size=11))
+        noise = pm.HalfNormal("noise", 1)
+        total = pt.linalg.cholesky(cov + pt.diag(pt.full(11, noise)))
+        pm.MvNormal("y", np.zeros(11), chol=total, observed=np.round(rng.normal(size=11), 2))
+        # (small, with the factor itself read, and its transpose)
+        s = pm.HalfNormal("s", 1, shape=3)
+        r = pm.Uniform("r", 0, 0.9)
+        small = pt.linalg.cholesky(pt.diag(s) @ (r + (1 - r) * pt.eye(3)) @ pt.diag(s))
+        w = pm.Normal("w", 0, 1, shape=3)
+        pm.Normal("v", small.T @ w, 1, observed=np.round(rng.normal(size=3), 2))
+        pm.MvNormal("u", np.zeros(3), chol=small, observed=np.round(rng.normal(size=(4, 3)), 2))
+        pm.Potential("volume", -pt.log(pt.diag(small)).sum())
+    return model
+
+
+def truncated():
+    """Distributions cut at limits (pm.Truncated)."""
+    rng = np.random.default_rng(7)
+    with pm.Model() as model:
+        s = pm.HalfNormal("s", 1)
+        pm.Truncated("half_t", pm.StudentT.dist(nu=3, mu=0, sigma=36), lower=0)
+        pm.Truncated("half_cauchy", pm.Cauchy.dist(0, s), lower=0, shape=2)
+        pm.Truncated("half_laplace", pm.Laplace.dist(0, 2), lower=0)
+        pm.Truncated("t_above", pm.StudentT.dist(nu=3, mu=1, sigma=2), lower=0.5)
+        pm.Truncated("gamma_below", pm.Gamma.dist(2, 1), upper=5)
+        pm.Truncated("between", pm.Logistic.dist(np.array([0.0, 1.0, 2.0]), 1), lower=-1, upper=np.array([2.0, 3.0, 4.0]))
+        pm.Truncated("counts", pm.Poisson.dist(2.5), lower=1, observed=rng.poisson(3, size=9) + 1)
+        pm.Truncated("values", pm.StudentT.dist(nu=4, mu=0, sigma=1), lower=-1, upper=2, observed=np.round(rng.uniform(-1, 2, size=5), 2))
+    return model
+
+
+def log_densities():
+    """Densities of distributions with random parameters in a term (pm.logp), whose checks of the parameters are kept."""
+    rng = np.random.default_rng(8)
+    y = np.round(rng.normal(size=6), 2)
+    with pm.Model() as model:
+        p = pm.Uniform("p", 0, 1)
+        s = pm.HalfNormal("s", 1)
+        free = pm.Normal("free", 2, 0.5)
+        several = pm.Normal("several", 3, 0.5, shape=6)
+        x = pm.Normal("x", 0, 1)
+        pm.Potential("normal", pm.logp(pm.Normal.dist(x, s), y))
+        pm.Potential("checked", pm.logp(pm.Normal.dist(x, free), y))
+        pm.Potential("each", pm.logp(pm.Normal.dist(0, several), y))
+        pm.Potential("student", pm.logp(pm.StudentT.dist(nu=4, mu=x, sigma=s), y).sum())
+        pm.Potential("binomial", pm.logp(pm.Binomial.dist(5, p), np.array([0, 2, 5])))
+        pm.Potential("logit", pm.logp(pm.Binomial.dist(5, pm.math.invlogit(x)), np.array([0, 2, 5])))
+        pm.Potential("mixed", pm.math.logaddexp(pt.log(p) + pm.logp(pm.Exponential.dist(1 / s), abs(y)), pt.log(1 - p)))
+    return model
+
+
+def scans():
+    """Series built by pytensor.scan."""
+    rng = np.random.default_rng(9)
+    y = np.round(rng.normal(size=20), 2)
+    x = np.round(rng.normal(size=20), 2)
+    with pm.Model() as model:
+        a = pm.Uniform("a", 0, 0.9)
+        b = pm.Normal("b", 0, 0.5)
+        s = pm.HalfNormal("s", 1)
+
+        # (a variance from the one before it, whose first value is a parameter)
+        variance = pytensor.scan(lambda v, last, a: 0.1 + a * last + 0.1 * v ** 2, sequences=[pt.as_tensor(y[:-1])], outputs_info=[s ** 2],
+                                 non_sequences=[a])[0]
+        pm.Normal("y1", 0, pt.sqrt(pt.concatenate([(s ** 2)[None], variance])), observed=y)
+
+        # (two steps back, and an expression that no step reads)
+        (level, scale), _ = pytensor.scan(lambda e, l1, l2, b: (b * l1 - 0.2 * l2 + e, pt.exp(0.1 * l1)), sequences=[pt.as_tensor(x)],
+                                          outputs_info=[dict(initial=pt.stack([b, s]), taps=[-1, -2]), None], non_sequences=[b])
+        pm.Normal("y2", level, scale, observed=y)
+
+        # (a vector, the step's number, and a series of data alone)
+        def step(k, e, state, total, a, b):
+            total = 0.5 * total + e
+            return pt.stack([state[1], a * state[0] + b * total / (k + 1)]), total
+
+        (pair, _), _ = pytensor.scan(step, sequences=[pt.as_tensor(np.arange(20)), pt.as_tensor(x)], outputs_info=[pt.stack([b, 1.0]), pt.as_tensor(0.0)],
+                                     non_sequences=[a, b])
+        pm.Normal("y3", pair[:, 1], 1, observed=y)
+        pm.Normal("y4", pair[-1, 0], 1, observed=y[:2])
+    return model
+
+
 def ordered():
     order, start = pm.distributions.transforms.Ordered, np.arange(1.0, 4.0)
     with pm.Model() as model:
@@ -324,7 +438,8 @@ def ordered():
 
 MODELS = [schools, schools_centred, regression, counts, distributions, indexing, series, discrete, arithmetic, matrices,
           categories, potentials, covariances, switches,
-          mixtures, zero_inflated, ordered]
+          mixtures, zero_inflated, ordered, patterns, factors,
+          truncated, log_densities, scans]
 
 
 def covariance_coordinates(packed):
@@ -368,7 +483,8 @@ def points(model, text, seed=3):
     for _ in range(2):
         start = {k: (v + rng.normal(size=np.shape(v), scale=0.4) if np.asarray(v).dtype.kind == "f" else v)
                  for k, v in model.initial_point().items()}
-        start = {k: np.asarray(v) for k, v in start.items()}
+        # (PyMC starts a distribution centred on its limit at the limit, -inf after the transform)
+        start = {k: np.where(np.isfinite(v), v, 0.3 * (len(out) + 1)) if np.asarray(v).dtype.kind == "f" else np.asarray(v) for k, v in start.items()}
         values = dict(zip(names, natural(start)))
         parameters = {k: np.asarray(values[k]) + shift[k] for k in free}
         log_density = float(density(start))

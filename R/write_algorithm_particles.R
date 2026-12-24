@@ -216,8 +216,11 @@ conditional_smc_text <- function(s, x, w)
 conditional_sampler_text <- function(s, x, entry, w)
 {
   document = w$document
+  # (inside SMC lambda_t is the power of the sequence)
+  l = if (w$smc) "\\kappa" else "\\lambda"
   if (length(intersect(as.integer(s$latent_factors), w$estimated_factors)) > 0)
     not_described("a factor that its variable enters is estimated")
+  bridges_in_sequence(w)
   path = entry$conditional_path
   K = path$bridges
   powers = if (is.null(s$power_schedule)) NULL else s$power_schedule
@@ -243,7 +246,7 @@ conditional_sampler_text <- function(s, x, entry, w)
                paste0("Set $", x, " \\leftarrow X_{i}$ with probability $W_{i}$."))
   c(if (!is.null(on)) document$paragraph(paste0("The move changes the active coordinates $", on$active, "$ of $", x, "$ in its active subspace, described above. Every value of $", x, "$ in it has the current inactive coordinates $", on$inactive, "$: it is $", on$c, " + ", on$Q, " a + ", on$B, " \\, ", on$inactive, "$ for some $a$, and a draw from $", own("\\cdot"), "$ has $a \\sim \\mathcal{N}\\left(-H^{-1} ", on$Q, "^{\\top} ", on$Sigma, "^{-1} ", on$B, " \\, ", on$inactive, ", H^{-1}\\right)$, with $H = ", on$Q, "^{\\top} ", on$Sigma, "^{-1} ", on$Q, "$ (the prior given $", on$inactive, "$).")),
     document$paragraph(paste0("A conditional sequential Monte Carlo sampler with ", P, " particles goes from the distribution of $", x, "$ in the model to its distribution given everything else, through the targets")),
-    document$display(paste0("\\rho_{k}\\left(", x, "\\right) &= ", own(x), "^{1 - \\lambda_{k}} \\, ", w$pi, "\\left(", x, "\\right)^{\\lambda_{k}}, && ", if (is.null(powers)) paste0("\\lambda_{k} = k / ", levels, ", \\quad k = 0, \\ldots, ", levels) else paste0("\\left(\\lambda_{0}, \\ldots, \\lambda_{", levels, "}\\right) = \\left(", paste(vapply(powers, number_tex, character(1)), collapse = ", "), "\\right)"))),
+    document$display(paste0("\\rho_{k}\\left(", x, "\\right) &= ", own(x), "^{1 - ", l, "_{k}} \\, ", w$pi, "\\left(", x, "\\right)^{", l, "_{k}}, && ", if (is.null(powers)) paste0("", l, "_{k} = k / ", levels, ", \\quad k = 0, \\ldots, ", levels) else paste0("\\left(", l, "_{0}, \\ldots, ", l, "_{", levels, "}\\right) = \\left(", paste(vapply(powers, number_tex, character(1)), collapse = ", "), "\\right)"))),
     if (last > 0) document$paragraph(paste0("The kernel $M_{k}$ is ", if (path$sweeps == 1) "one use" else paste(path$sweeps, "uses"), " of ", sweep, ", with $\\rho_{k}$ as the target.")),
     document$steps(Filter(Negate(is.null), steps)),
     unlist(lapply(c(no_acceptance(w), factors_sentence(entry, "mh", w, "the weights")), document$paragraph)))

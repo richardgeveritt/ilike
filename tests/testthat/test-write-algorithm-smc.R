@@ -81,10 +81,10 @@ test_that("SMC with MCMC moves: the targets, weights, resampling and evidence in
 
   # an adaptive schedule: at every target but the last the criterion is at its bound; resampling by default
   P = 40
-  for (criterion in c("cess", "ess"))
+  for (ruled in c(TRUE, FALSE))
   {
-    run = run_smc(c("sequence = annealing(p, [0, 1])", move, paste0("target = ", criterion, "(0.8)"), if (criterion == "cess") "resampling = ess(0.6)"))
-    below = if (criterion == "cess") 0.6 * P else P
+    run = run_smc(c("sequence = annealing(p, [0, 1])", move, "target = cess(0.8)", if (ruled) "resampling = ess(0.6)"))
+    below = if (ruled) 0.6 * P else P
     expect_moves_sampler(run, function(x, l) log_prior(x) + l * log_likelihood(x), log_prior, below)
     W = rep(1 / P, P)
     before = 0
@@ -92,7 +92,7 @@ test_that("SMC with MCMC moves: the targets, weights, resampling and evidence in
     for (g in run$generations)
     {
       w = exp((g$target - before) * log_likelihood(g$x))
-      value = if (criterion == "cess") P * sum(W * w)^2 / sum(W * w^2) else ess(W * w)
+      value = P * sum(W * w)^2 / sum(W * w^2)
       if (g$target < 1) expect_equal(value, 0.8 * P, tolerance = 1e-6) else expect_gte(value, 0.8 * P)
       W = g$W
       if (ess(W) < below) W = rep(1 / P, P)
@@ -133,7 +133,7 @@ test_that("SMC over a parameter's values: the targets in the text are the engine
 
 # a sampler with a kernel, recomputed. log_kernel(to, from, l, g): log K(to | from) at target l, one row of
 # to at a time against all of from; g: the generation K is adapted to
-expect_kernel_sampler = function(run, log_kernel, marginal, resample_below)
+expect_kernel_sampler = function(run, log_kernel, marginal, resample_below, smooth = function(v, resampled) v)
 {
   log_target = function(x, l) log_prior(x) + l * log_likelihood(x)
   P = nrow(run$generations[[1]]$x)
@@ -163,8 +163,10 @@ expect_kernel_sampler = function(run, log_kernel, marginal, resample_below)
       W = exp(c - log_mean(c))
     }
     w = (g$target - before) * log_likelihood(g$x)
-    log_Z = log_Z + log(sum(W * exp(w)))
-    W = W * exp(w) / sum(W * exp(w))
+    v = W * exp(w)
+    v = smooth(v, ess(v) < resample_below)
+    log_Z = log_Z + log(sum(v))
+    W = v / sum(v)
     expect_equal(g$W, W, tolerance = 1e-6)
     expect_equal(g$Z, log_Z, tolerance = 1e-6)
     before = g$target
@@ -185,6 +187,17 @@ test_that("SMC with a kernel: both weightings, and the adaptation to the particl
   run = run_smc(c(schedule, walk_kernel, "resampling = ess(0.7)"), "backward")
   expect_match(run$text, "The kernel is symmetric, so its densities cancel.", fixed = TRUE)
   expect_kernel_sampler(run, walk, FALSE, 0.7 * 40)
+
+  # Pareto smoothing, at every target and only where the particles are not resampled (test-write-algorithm-options.R has its formulas)
+  smooth = function(v) exp(as.vector(ilike:::do_pareto_smooth_log_weights(log(v))))
+  for (weighting in c("marginal", "backward"))
+  {
+    run = run_smc(c(schedule, walk_kernel, "resampling = ess(0.7)", "smoothing = pareto"), weighting)
+    expect_match(run$text, "Smooth $v_{1}, \\ldots, v_{P}$ by the Pareto smoothing below. Then", fixed = TRUE)
+    expect_kernel_sampler(run, walk, weighting == "marginal", 0.7 * 40, function(v, resampled) smooth(v))
+    run = run_smc(c(schedule, walk_kernel, "resampling = ess(0.5)", "smoothing = pareto(when = not_resampling)"), weighting)
+    expect_kernel_sampler(run, walk, weighting == "marginal", 0.5 * 40, function(v, resampled) if (resampled) v else smooth(v))
+  }
 
   # langevin: the gradient of the current target, and densities that do not cancel
   gradient = function(x, l)
@@ -284,36 +297,32 @@ test_that("importance sampling from a mixture: the weights in the text are the e
 
 test_that("a run whose steps are not written out says so, and lists why", {
   skip_on_cran()
-  section = c("sequence = annealing(p, [0, 1])", "target = cess(0.9)", "move m = metropolis(norm_rw([a, b], 0.5))")
-  in_folder(section, function(file)
+  move = "move m = metropolis(norm_rw([a, b], 0.5))"
+  in_folder(c("sequence = nested_sampling(b)", "target = cess(0.5)", "termination = remaining(1e-3)", "smoothing = pareto", move), function(file)
   {
-    text = ilike::write_algorithm(SMC(file, number_of_particles = 100, waste_free_chains = 10), format = "markdown")
-    expect_equal(attr(text, "not_described"), "the steps of the algorithm")
-    expect_match(text, "The steps are not written out here, because the run has waste-free chains.", fixed = TRUE)
+    text = ilike::write_algorithm(SMC(file, number_of_particles = 100), format = "markdown")
+    expect_true("the steps of the algorithm" %in% attr(text, "not_described"))
+    expect_match(text, "The steps are not written out here, because the run has Pareto smoothing of the weights, in nested sampling", fixed = TRUE)
     expect_false(grepl("Reweight:", text, fixed = TRUE))
     # (the moves still are)
     expect_match(text, "\\gamma_{t}\\left(u'\\right)", fixed = TRUE)
-    expect_error(ilike::write_algorithm(SMC(file, number_of_particles = 100, rounds = 2), strict = TRUE), "rounds of runs")
-    text = ilike::write_algorithm(SMC(file, number_of_particles = 100, estimator = "path"), format = "markdown")
-    expect_equal(attr(text, "not_described"), "estimator path")
+    expect_error(ilike::write_algorithm(SMC(file, number_of_particles = 100), strict = TRUE), "nested sampling")
+  })
+  in_folder(c("sequence = annealing(p, [0, 1])", "target = cess(0.9)", move), function(file)
+  {
     # SMC_with_MCMC() is what SMC() runs
     expect_identical(as.character(ilike::write_algorithm(SMC_with_MCMC(file, number_of_particles = 100))), as.character(ilike::write_algorithm(SMC(file, number_of_particles = 100))))
     expect_error(ilike::write_algorithm(SMC(file, number_of_particles = 100, weighting = "marginal")), "needs a kernel")
-  })
-  in_folder(c(section, "proposal = norm(a, 0, 1)"), function(file)
-  {
-    text = ilike::write_algorithm(IS(file, number_of_importance_points = 10, iterations = 3, adapt = "amis"), format = "markdown")
-    expect_true("the steps of the algorithm" %in% attr(text, "not_described"))
   })
 })
 
 test_that("the LaTeX of the samplers compiles", {
   skip_on_cran()
   skip_if(Sys.which("pdflatex") == "")
-  compiles = function(section, weighting = NULL)
+  compiles = function(section, weighting = NULL, ...)
     in_folder(section, function(file)
     {
-      text = ilike::write_algorithm(SMC(file, number_of_particles = 100, weighting = weighting), file = "a.tex", standalone = TRUE)
+      text = ilike::write_algorithm(SMC(file, number_of_particles = 100, weighting = weighting, ...), file = "a.tex", standalone = TRUE)
       expect_length(attr(text, "not_described"), 0)
       expect_equal(system2("pdflatex", c("-interaction=nonstopmode", "-halt-on-error", "a.tex"), stdout = FALSE, stderr = FALSE), 0)
     })
@@ -321,4 +330,7 @@ test_that("the LaTeX of the samplers compiles", {
              "move m1 = metropolis(norm_rw(a, 0.5), smc_adapt = gaussian(2.4))", "move m2 = metropolis_hastings(hmc([a, b], step = 0.1, steps = 5), smc_adapt = gaussian())",
              "weights = [1, 2]", "termination = adaptive_iterations(0.1, 20)"))
   compiles(c("sequence = annealing(p, [0, 0.5, 1])", "kernel = langevin([a, b], diag(2), 0.1)", "move m = metropolis(norm_rw(a, 0.5))", "termination = iterations(2)"), "backward")
+  walk = "move m = metropolis(mvnorm_rw([a, b], diag(2)), smc_adapt = gaussian(2))"
+  compiles(c("sequence = annealing(p, [0, 1])", "target = cess(0.5)", walk, "rounds = 3", "smoothing = pareto(when = resampling, above = 0.5)", "estimator = corrected_path"))
+  compiles(c("sequence = annealing(p, [0, 0.5, 1])", walk), waste_free_chains = 10, initial_points = 20)
 })

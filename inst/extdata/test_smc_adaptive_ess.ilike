@@ -4,7 +4,7 @@ algorithm main {
   move m1 = metropolis(norm_rw(theta, 1))
   termination = iterations(5)
   sequence = annealing(power, [0, 1])
-  target = ess(0.95)
+  target = cess(0.95)
 }
 
 cpp {

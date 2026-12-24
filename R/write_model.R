@@ -425,6 +425,8 @@ model_distributions = list(
              "$\\mathrm{MultivariateT}(\\nu, m, S)$ has $\\nu$ degrees of freedom, location $m$ and scale matrix $S$ (not the covariance)."),
   dirichlet = list("alpha", named_family("Dirichlet"), "$\\mathrm{Dirichlet}(a)$ has the vector $a$ of concentrations."),
   wishart = list(c("df", "S"), named_family("Wishart"), "$\\mathrm{Wishart}(\\nu, S)$ has $\\nu$ degrees of freedom and scale matrix $S$ (mean $\\nu S$)."),
+  matnorm = list(c("M", "U", "V", "v"), function(a, e, w) paste0("\\mathcal{MN}", bracketed(paste(a, collapse = ", "))),
+                 "$\\mathcal{MN}(M, U, V)$ is the matrix normal distribution: a matrix $Y$ whose columns, one below the other, are normal with mean that of $M$ (each element, if it is one number) and covariance $V \\otimes U$, so that $U$ is the covariance of the rows and $V$ of the columns. $\\mathcal{MN}(M, U, V, v)$ has independent noise of variance $v$ added to each element: covariance $V \\otimes U + v \\mathbf{I}$."),
   invwishart = list(c("df", "S"), named_family("InvWishart"),
                     "$\\mathrm{InvWishart}(\\nu, S)$ has $\\nu$ degrees of freedom and scale matrix $S$ (mean $S / (\\nu - p - 1)$ for a $p \\times p$ matrix)."),
   lkj = list(c("eta", "d"), function(a, e, w) paste0("\\mathrm{LKJ}", bracketed(a[1])),
@@ -445,7 +447,7 @@ model_distributions = list(
 
 # distributions of the language that are listed under "Not described" for now
 model_distributions_not_described = c("besag", "pc_bym2_phi", "bym2", "abc_uniform", "abc_gaussian", "dirichlet_process", "pitman_yor",
-                                      "ising", "potts", "unnormalised", "sde")
+                                      "ising", "potts", "unnormalised")
 
 # the arguments of a call in the order of the names in formal, as R matches them
 matched_arguments <- function(call, formal, optional = character(0))
@@ -491,7 +493,7 @@ distribution_tex <- function(call, w)
   entry = model_distributions[[f]]
   if (is.null(entry))
     not_described(paste("the distribution", f, "is not written out yet"))
-  e = matched_arguments(call, entry[[1]], optional = switch(f, tnorm = c("lower", "upper"), lkj = "d", whittle = "w", flat = c("lower", "upper"), character(0)))
+  e = matched_arguments(call, entry[[1]], optional = switch(f, tnorm = c("lower", "upper"), lkj = "d", matnorm = "v", whittle = "w", flat = c("lower", "upper"), character(0)))
   if (f == "tnorm")
   {
     infinite = function(v) list(expression = "number", value = v)
@@ -584,6 +586,133 @@ term_of_factor <- function(st, loops, w)
   list(name = st$target$name, tex = text, loss = loss)
 }
 
+is_sde_call <- function(e) identical(e$expression, "call") && identical(e[["function"]], "sde") && identical(e$namespace, "")
+
+# x ~ sde(...): dx = (...) dt + Sigma dW, each part as it is written
+sde_statement <- function(st, loops, w)
+{
+  a = st$value$arguments
+  keys = names(a)
+  if (length(loops) > 0 || is.null(keys) || !all(keys %in% c("drift", "linear", "nonlinear", "diffusion", "flow", "inverse_flow", "log_jacobian")) || is.null(a[["diffusion"]]))
+    not_described("this form of sde(...) is not written out")
+  listed = identical(st$target$expression, "vector")
+  names_of_state = if (listed) vapply(st$target$elements, function(e) e$name, character(1)) else st$target$name
+  column = function(x) if (length(x) == 1) x else paste0("\\begin{pmatrix} ", paste(x, collapse = " \\\\ "), " \\end{pmatrix}")
+  used = unname(w$symbols)
+  unused = function(candidates) c(setdiff(candidates, used), candidates[length(candidates)])[1]
+  time = "t" # (in a state-space model a t of the file is the time too)
+  brownian = unused(c("W", "B", "\\mathrm{W}"))
+  state = column(vapply(names_of_state, function(n) w$symbols[[n]], character(1)))
+  function_of = function(e, arguments)
+    if ((e$expression %in% c("name")) && nzchar(e$namespace)) paste0(upright(e$name), arguments) else NULL
+  # a matrix: a number, a name, an expression, or a function of the file (of the parameters)
+  factor = function(e, first = FALSE)
+  {
+    f = function_of(e, "")
+    if (!is.null(f)) return(f)
+    part = tex_part(e, w)
+    if (first && isTRUE(part$minus)) part$tex else at_level(part, 2)
+  }
+  expressions = function(e)
+  {
+    elements = e$elements
+    if (length(elements) == 1 && !listed)
+      elements = lapply(elements, function(x) whole_state_name(x, names_of_state))
+    if (length(elements) == 1) tex_part(elements[[1]], w) else list(tex = column(vapply(elements, tex, character(1), w = w)), level = 5)
+  }
+  parts = list()
+  if (!is.null(a[["drift"]]))
+    parts = list(if (identical(a[["drift"]]$expression, "vector")) expressions(a[["drift"]]) else not_described("its drift is not a list of expressions"))
+  else
+  {
+    if (!is.null(a[["linear"]]))
+      parts = c(parts, list(list(tex = paste(factor(a[["linear"]], TRUE), "\\,", state), level = 2)))
+    given = if (is.null(a[["nonlinear"]])) NULL else if (identical(a[["nonlinear"]]$expression, "vector")) expressions(a[["nonlinear"]]) else
+      list(tex = function_of(a[["nonlinear"]], bracketed(state)), level = 5)
+    if (is.null(given) && !is.null(a[["flow"]]))
+      not_described("its nonlinear part is given only by its flow")
+    if (!is.null(given)) parts = c(parts, list(given))
+  }
+  if (length(parts) == 0 || is.null(parts[[length(parts)]]$tex))
+    not_described("this form of sde(...) is not written out")
+  drift = if (length(parts) == 1) at_level(parts[[1]], 2) else bracketed(paste0(parts[[1]]$tex, if (startsWith(parts[[2]]$tex, "-")) " " else " + ", parts[[2]]$tex))
+  w$lines = c(w$lines, paste0("\\mathrm{d} ", state, " &= ", drift, " \\, \\mathrm{d} ", time, " + ", factor(a[["diffusion"]]), " \\, \\mathrm{d} ", brownian))
+  w$notes = unique(c(w$notes, paste0("$", brownian, "$ is a Brownian motion", if (length(names_of_state) > 1) " (a vector of independent ones)" else "", ".")))
+  w$random = unique(c(w$random, names_of_state))
+}
+# x[1] of a state of one element, in its drift, as x
+whole_state_name <- function(e, name)
+{
+  if (!is.list(e))
+    return(e)
+  if (identical(e$expression, "index") && identical(e$target$name, name) && length(e$indices) == 1 && is_number(e$indices[[1]], 1))
+    return(e$target)
+  lapply(e, whole_state_name, name = name)
+}
+
+is_ode_call <- function(e) identical(e$expression, "call") && identical(e[["function"]], "ode") && identical(e$namespace, "")
+
+# z <- ode(...): the equation of each element of the state with its initial
+# value, then the node as the solution at the times. A state named as a whole
+# has the elements z_k; one given by names, [u, v], has its own symbols
+ode_statement <- function(st, loops, w)
+{
+  a = st$value$arguments
+  unknown = setdiff(names(a), c("drift", "initial", "initial_time", "times", "time"))
+  if (length(loops) > 1 || length(unknown) > 0 || is.null(a$drift$elements) || is.null(a$initial$elements) || is.null(a$times))
+    not_described("this form of ode(...) is not written out")
+  # (in a loop over j, the elements u[j], v[j] of an equation for each j)
+  each = length(loops) == 1
+  listed = identical(st$target$expression, "vector") || each
+  targets = if (identical(st$target$expression, "vector")) st$target$elements else list(st$target)
+  names_of_state = vapply(targets, function(e) if (each) e$target$name else e$name, character(1))
+  subject = if (each) w$symbols[[loops[[1]]$index]] else NULL
+  d = length(a$drift$elements)
+  if (length(a$initial$elements) != d || (listed && length(names_of_state) != d))
+    not_described("its drift and initial state have different sizes")
+  used = unname(w$symbols)
+  unused = function(candidates) c(setdiff(candidates, used), candidates[length(candidates)])[1]
+  time = if (is.null(a[["time"]])) unused(c("t", "\\tau", "\\mathrm{time}")) else tex(a[["time"]], w)
+  index = unused(c("n", "m", "i", "\\ell", "n'"))
+  element = function(k) if (each) paste0(w$symbols[[names_of_state[k]]], "_{", subject, "}") else if (listed) w$symbols[[names_of_state[k]]] else paste0(w$symbols[[names_of_state]], "_{", k, "}")
+  start = if (is.null(a$initial_time)) "0" else tex(a$initial_time, w)
+  row = identical(a$times$expression, "index") # (ts[j, ]: row j of the data)
+  at = if (row) paste0(tex(a$times$target, w), "_{", subject, ", ", index, "}") else paste0(tex(a$times, w), "_{", index, "}")
+  over = if (each) paste0(", && ", loops_tex(loops, w)) else ""
+  range = if (identical(a$times$expression, "vector") && length(a$times$elements) > 0) paste0(index, " = 1, \\ldots, ", length(a$times$elements)) else
+    paste0(index, " = 1, 2, \\ldots")
+  drift = a$drift$elements
+  if (!listed && d == 1) # (z alone is its only element)
+    drift = lapply(drift, function(e) whole_state_element(e, names_of_state))
+  # (inside the equation of subject j, u is u_j)
+  equation = function(k)
+  {
+    if (each)
+    {
+      symbols = w$symbols
+      on.exit(w$symbols <- symbols)
+      for (i in seq_len(d)) w$symbols[[names_of_state[i]]] = paste0(symbols[[names_of_state[i]]], "_{", subject, "}")
+    }
+    tex(drift[[k]], w)
+  }
+  for (k in seq_len(d))
+    w$lines = c(w$lines, paste0("\\frac{\\mathrm{d} ", element(k), "}{\\mathrm{d} ", time, "} &= ", equation(k), ", && ",
+                                element(k), "\\left(", start, "\\right) = ", tex(a$initial$elements[[k]], w), over))
+  for (k in seq_len(d))
+    w$lines = c(w$lines, paste0(if (each) paste0(w$symbols[[names_of_state[k]]], "_{", subject, ", ", index, "}") else if (listed) paste0(element(k), "_{", index, "}") else paste0(w$symbols[[names_of_state]], "_{", index, ", ", k, "}"),
+                                " &= ", element(k), "\\left(", at, "\\right), && ", range, sub(", &&", ", \\;", over, fixed = TRUE)))
+  w$defined = c(w$defined, names_of_state)
+  w$read = setdiff(w$read, c(a[["time"]]$name, names_of_state))
+}
+whole_state_element <- function(e, name)
+{
+  if (!is.list(e) || identical(e$expression, "index") && identical(e$target$name, name))
+    return(e)
+  if (identical(e$expression, "name") && identical(e$name, name) && identical(e$namespace, ""))
+    return(list(expression = "index", target = e, indices = list(list(expression = "number", value = 1))))
+  lapply(e, whole_state_element, name = name)
+}
+
 model_statement <- function(st, loops, w)
 {
   keyword = st$keyword
@@ -591,7 +720,9 @@ model_statement <- function(st, loops, w)
   if (op %in% c("~", "<-", "+="))
     w$read = unique(c(w$read, variables_read(st$value), variables_read(st$target$indices), variables_read(lapply(loops, function(l) l$range))))
   w$read = setdiff(w$read, vapply(loops, function(l) l$index, character(1)))
-  if ((keyword == "") && (op == "~"))
+  if ((keyword == "") && (op == "~") && is_sde_call(st$value))
+    sde_statement(st, loops, w)
+  else if ((keyword == "") && (op == "~"))
   {
     if (length(st$body) > 0)
       not_described("a distribution written as a block is not written out yet")
@@ -600,6 +731,8 @@ model_statement <- function(st, loops, w)
     w$lines = c(w$lines, lines)
     w$random = unique(c(w$random, if (identical(st$target$expression, "index")) st$target$target$name else st$target$name))
   }
+  else if ((keyword == "") && (op == "<-") && is_ode_call(st$value))
+    ode_statement(st, loops, w)
   else if ((keyword == "") && (op == "<-"))
   {
     w$defined = c(w$defined, if (identical(st$target$expression, "index")) st$target$target$name else st$target$name)
@@ -796,7 +929,7 @@ document_writer <- function(format)
 #'
 #' Writes the model of an ilike file in LaTeX or markdown: its data, constants and parameters, its statements as equations, and the functions it uses. The model is read, not compiled or run, and it is written as in the file (constants keep their names).
 #'
-#' Every statement is either written exactly or listed, with its source, in a section "Not described", so that nothing is left out without saying so. Written out now are the distributions of model statements (section "Model statements" of the book), loops, deterministic nodes, terms \code{factor name += ...} and losses, learning rates, the priors \code{iid}, \code{rw1}, \code{rw2} and \code{ar1}, and priors and likelihoods given by functions, which are named with their source in the file. Not yet written out are state-space models (\code{transition}, \code{time}), simulation-based and algorithmic likelihoods (\code{sbi}, \code{pf}, ...), \code{integrate}, and unnormalised distributions. The algorithm sections are not part of the model.
+#' Every statement is either written exactly or listed, with its source, in a section "Not described", so that nothing is left out without saying so. Written out now are the distributions of model statements (section "Model statements" of the book), loops, deterministic nodes, differential equations (\code{ode}, and \code{sde} for a state), terms \code{factor name += ...} and losses, learning rates, the priors \code{iid}, \code{rw1}, \code{rw2} and \code{ar1}, and priors and likelihoods given by functions, which are named with their source in the file. Not yet written out are state-space models (\code{transition}, \code{time}), simulation-based and algorithmic likelihoods (\code{sbi}, \code{pf}, ...), \code{integrate}, and unnormalised distributions. The algorithm sections are not part of the model.
 #'
 #' Normal distributions are written with their variance, although \code{norm} takes a standard deviation in the file; the notation of each distribution used is explained in the output.
 #'

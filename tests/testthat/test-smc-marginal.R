@@ -68,8 +68,8 @@ test_that("marginal SMC: parallel = TRUE gives exactly the sequential run (rando
 
 test_that("marginal SMC: the refusals", {
   recipe = suppressMessages(ilike::compile(marginal_smc_file()))
-  # ess on the whole weight could make no progress
-  expect_error(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 10, algorithm = "by_ess", seed = 1)), "cess")
+  # (target = ess(...) was refused here; everywhere since C3370. With cess the section runs)
+  expect_true(is.finite(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 100, algorithm = "by_cess", seed = 1))))
   # moves are not a kernel; a kernel is not a move
   expect_error(suppressMessages(ilike::SMC_marginal(recipe, number_of_particles = 10, algorithm = "moves", seed = 1)), "kernel = ")
   expect_error(suppressMessages(ilike::SMC_with_MCMC(recipe, number_of_particles = 10, algorithm = "adaptive", seed = 1)), "SMC_marginal")

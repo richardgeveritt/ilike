@@ -283,3 +283,19 @@ test_that("a sum whose bounds and indices are read from data (neighbour sums) ha
   H[1, 2] = H[2, 1] = H[1, 3] = H[3, 1] = 0.2
   expect_equal(ilike:::evaluate_hessian_log(model, list(x = c(0.3, -0.2, 0.5)), "x"), H, tolerance = 1e-12)
 })
+
+# (C3260) dirichlet with concentrations that are data: a loop over the elements, not
+# their sum written out, which for hundreds of them never finished compiling
+test_that("the second derivatives of dirichlet draws with many concentrations given as data", {
+  set.seed(1)
+  a = round(rgamma(300, 2, 1) + 0.1, 3); b = c(0.4, 2, 1.7)
+  f = tempfile(fileext = ".ilike"); on.exit(unlink(f), add = TRUE)
+  writeLines(c("data {", paste0("  a = [", paste(a, collapse = ", "), "]"), "  b = [0.4, 2, 1.7]", "}", "model {",
+               "  w ~ dirichlet(a)", "  for (h in 1:2) q[h, ] ~ dirichlet(b)", "}"), f)
+  recipe = ilike::compile(f)
+  w = rexp(300) + 0.01; w = w/sum(w)
+  q = rbind(c(0.2, 0.3, 0.5), c(0.6, 0.1, 0.3))
+  p = list(w = w, q = q)
+  expect_equal(ilike:::evaluate_hessian_log(recipe, p, "w"), diag(-(a - 1)/w^2), tolerance = 1e-12, ignore_attr = TRUE)
+  expect_equal(ilike:::evaluate_hessian_log(recipe, p, "q"), diag(-(rep(b, each = 2) - 1)/as.vector(q)^2), tolerance = 1e-12, ignore_attr = TRUE)
+})

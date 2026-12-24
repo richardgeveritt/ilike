@@ -686,6 +686,10 @@ protected:
   // (flush_h5_buffer: when full, when the file is closed, before any other
   // write to it, and when the algorithm is destroyed)
   H5AppendBuffer h5_buffer;
+  // (C3320) of the nested runs in h5_file: how many it holds, and the schedule
+  // parameters stored in each iteration's group (those of the first run there)
+  size_t nested_runs_written = 0;
+  std::map<size_t, std::string> nested_schedule_parameters;
   void flush_h5_buffer()
   {
     if (this->h5_file && !this->h5_buffer.empty())

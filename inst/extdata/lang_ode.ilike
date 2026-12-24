@@ -1,0 +1,50 @@
+// A model with a differential equation: the numbers of hares u and lynx v
+// follow the Lotka-Volterra equations
+//   du/dt = (a - b v) u,  dv/dt = (-c + d u) v,
+// from unknown numbers at time 0, and are observed each year with
+// log-normal errors.
+// [u, v] <- ode(...) solves them: inside drift = [...], u and v are the state
+// at the current time; elsewhere, u[n] is the solution at the n-th of times.
+// It is computed from the parameters, not random, so nuts and hmc have its
+// gradient. (A state with noise is [u, v] ~ sde(...), for a filter.)
+
+data {
+  year = [1, 2, 3, 4, 5, 6, 7, 8]
+  hare = [47.2, 70.2, 77.4, 36.3, 20.6, 18.1, 21.4, 22.0]
+  lynx = [6.1, 9.8, 35.2, 59.4, 41.7, 19.0, 13.0, 8.3]
+}
+
+model {
+  a ~ tnorm(1, 0.5, 0, Inf)
+  b ~ tnorm(0.05, 0.05, 0, Inf)
+  c ~ tnorm(1, 0.5, 0, Inf)
+  d ~ tnorm(0.05, 0.05, 0, Inf)
+  u0 ~ lnorm(log(30), 0.5)
+  v0 ~ lnorm(log(5), 0.5)
+  s ~ lnorm(-1, 1)
+
+  [u, v] <- ode(drift = [(a - b * v) * u, (-c + d * u) * v],
+                initial = [u0, v0], times = year)
+
+  for (n in 1:8) hare[n] ~ lnorm(log(u[n]), s)
+  for (n in 1:8) lynx[n] ~ lnorm(log(v[n]), s)
+}
+
+// solver = ... says how the equation is solved: rk45(tolerance = 1e-6),
+// the default, chooses the length of each step from an estimate of its error;
+// rk4(steps = m) takes m equal steps between each two times; and
+// implicit(tolerance = 1e-6) is for a stiff equation, whose parts change at
+// very different speeds (this one is not)
+algorithm nuts {
+  solver = rk45(tolerance = 1e-6)
+  move m = nuts([a, b, c, d, u0, v0, s], step = 0.1,
+                adapt = dual_averaging(until = iterations(500), mass = diagonal))
+  termination = iterations(3000)
+}
+
+algorithm fixed_steps {
+  solver = rk4(steps = 20)
+  move m = nuts([a, b, c, d, u0, v0, s], step = 0.1,
+                adapt = dual_averaging(until = iterations(500), mass = diagonal))
+  termination = iterations(3000)
+}

@@ -230,6 +230,15 @@ inline void h5_set_str_attr(HighFive::Group &grp,
 {
   if (grp.hasAttribute(attr_name))
     grp.deleteAttribute(attr_name);
+  // An attribute holds at most 64 KB (16 bytes for each string): a longer list is
+  // a dataset of the same name (read by h5_names in R/load_output.R)
+  if (vals.size() > 4000)
+  {
+    if (grp.exist(attr_name))
+      grp.unlink(attr_name);
+    grp.createDataSet(attr_name, vals);
+    return;
+  }
   grp.createAttribute(attr_name, vals);
 }
 
@@ -353,6 +362,28 @@ inline void h5_append_ints(HighFive::File &file,
   }
 }
 
+// Append strings to a 1-D extendable dataset in one operation.
+inline void h5_append_strings(HighFive::File &file,
+                              const std::string &dset_path,
+                              const std::vector<std::string> &vals)
+{
+  if (vals.empty()) return;
+  size_t n = vals.size();
+  size_t old_n = 0;
+  if (file.exist(dset_path))
+    old_n = file.getDataSet(dset_path).getDimensions()[0];
+  else
+  {
+    HighFive::DataSetCreateProps props;
+    props.add(HighFive::Chunking(std::vector<hsize_t>{std::min(std::max(n, size_t{64}), size_t{8192})}));
+    HighFive::DataSpace space = HighFive::DataSpace({0}, {HighFive::DataSpace::UNLIMITED});
+    file.createDataSet<std::string>(dset_path, space, props);
+  }
+  auto ds = file.getDataSet(dset_path);
+  ds.resize({old_n + n});
+  ds.select({old_n}, {n}).write(vals);
+}
+
 // (C367, dev/algorithms/conditional-smc.md D2) Appends to a file's
 // extendable datasets, held in memory and written in blocks. Each h5_append_*
 // call opens its dataset, extends it, writes and closes it, and the close
@@ -378,6 +409,12 @@ public:
     e.i.push_back(v);
     this->count = this->count + 1;
   }
+  void string(const std::string &path, const std::string &v)
+  {
+    Entry &e = this->entry(path, Kind::strings, 0);
+    e.s.push_back(v);
+    this->count = this->count + 1 + v.size()/sizeof(double);
+  }
   // nrows rows of ncols values, row by row (e.g. an ncols x nrows Armadillo matrix's memory)
   void rows(const std::string &path, const double *values, size_t nrows, size_t ncols)
   {
@@ -400,6 +437,8 @@ public:
         h5_append_doubles(file, path, e.d, 8192);
       else if (e.kind == Kind::ints)
         h5_append_ints(file, path, e.i);
+      else if (e.kind == Kind::strings)
+        h5_append_strings(file, path, e.s);
       else
         h5_append_rows(file, path, e.d, e.ncols);
     }
@@ -412,13 +451,14 @@ public:
     this->count = 0;
   }
 private:
-  enum class Kind { doubles, ints, rows };
+  enum class Kind { doubles, ints, rows, strings };
   struct Entry
   {
     Kind kind = Kind::doubles;
     size_t ncols = 0;
     std::vector<double> d;
     std::vector<int> i;
+    std::vector<std::string> s;
   };
   Entry &entry(const std::string &path, Kind kind, size_t ncols)
   {

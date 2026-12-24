@@ -135,8 +135,46 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
            stop("MFDS with the kernel of gaussian_abc as part of the noise (the default since 0.0.269.0) has no earlier form: before, the tolerance was ",
                 "ignored (give noise = estimated to convert the file).", call. = FALSE)
          lines
-       })
+       }),
+  # 0.0.273.1 (owner, 2026-12-24, C3370): target = ess(...) is refused; cess, equal
+  # to it when the particles are resampled at every step, takes its place.
+  # (Back: earlier versions have cess too, but not in IENKI(), and a file does
+  # not say which function runs a section.)
+  list(at = "0.0.273.1", note = "target = ess(...) is not available: cess(...) takes its place",
+       up = function(lines) ilike_target_cess(lines),
+       down = function(lines) lines)
 )
+
+# (C3370) target = ess(...) becomes target = cess(...), also in target = all_of(...)
+ilike_target_cess = function(lines)
+{
+  text = paste(lines, collapse = "\n")
+  chars = strsplit(text, "")[[1]]
+  masked = chars
+  masked[!ilike_code_characters(chars) & chars != "\n"] = " "
+  plain = paste(masked, collapse = "")
+  found = gregexpr("(?<![A-Za-z0-9_.])target[[:space:]]*=[[:space:]]*(ilike::)?(ess|all_of)[[:space:]]*\\(", plain, perl = TRUE)[[1]]
+  if (found[1] == -1)
+    return(lines)
+  at = integer(0)
+  for (k in seq_along(found))
+  {
+    open = found[k] + attr(found, "match.length")[k] - 1
+    depth = cumsum((masked[open:length(masked)] == "(") - (masked[open:length(masked)] == ")"))
+    close = open + which(depth == 0)[1] - 1
+    if (is.na(close))
+      next
+    # (for ess(...) its own name is the only one: nothing in its arguments is a criterion)
+    names = gregexpr("(?<![A-Za-z0-9_.])ess(?=[[:space:]]*\\()", substr(plain, found[k], close), perl = TRUE)[[1]]
+    if (names[1] != -1)
+      at = c(at, found[k] + names - 1)
+  }
+  if (length(at) == 0)
+    return(lines)
+  chars[at] = paste0("c", chars[at])
+  out = strsplit(paste(chars, collapse = ""), "\n", fixed = TRUE)[[1]]
+  c(out, rep("", length(lines) - length(out))) # (strsplit drops empty last lines)
+}
 
 ilike_has_gaussian_abc = function(lines) any(grepl("(?<![A-Za-z0-9_.])gaussian_abc[[:space:]]*\\(", sub("//.*", "", lines), perl = TRUE))
 

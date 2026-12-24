@@ -35,7 +35,7 @@ skip_without_python = function(module = NULL)
 convert_script = function(lines, ...)
 {
   f = tempfile(fileext = ".py")
-  writeLines(c("import numpy as np", "import pymc as pm", "import pytensor.tensor as pt", lines), f)
+  writeLines(c("import numpy as np", "import pymc as pm", "import pytensor", "import pytensor.tensor as pt", lines), f)
   ilike::convert_pymc_model(f, ...)
 }
 
@@ -75,6 +75,9 @@ test_that("the models are read from PyMC as stored", {
   {
     text = withCallingHandlers(ilike::convert_pymc_model(models[[name]]()), warning = function(w) {
       expect_match(conditionMessage(w), if (name == "potentials") "terms added by pm.Potential (smooth, centre, square), so its density is not normalised"
+                                        else if (name == "truncated") "t_above, gamma_below, between: a prior that is flat between the limits"
+                                        else if (name == "log_densities") "terms added by pm.Potential (normal, checked, each, student, binomial, logit, mixed)"
+                                        else if (name == "factors") "terms added by pm.Potential (volume)"
                                         else if (name == "switches") "terms added by pm.Potential (limit)"
                                         else if (name == "mixtures") "slab: a flat prior, with the mixture's density as a term of the model"
                                         else if (name == "ordered") "each, cut, own: a flat prior on the increasing vectors"
@@ -131,7 +134,13 @@ test_that("what cannot be translated is refused with a message naming the variab
   refuse("pm.Normal('y', pm.Normal.dist(0, 1), 1, observed=y2)", "y: a random variable that is not one of the model's named variables")
   refuse("pm.CustomDist('y', pm.Normal('m'), logp=lambda v, m: -(v - m)**2, class_name='NormalRV', observed=y2)", "y: the distribution CustomDist")
   refuse("pm.Normal('y', pm.Normal('m'), 1, observed=y2, total_size=10)", "y: the distribution MinibatchRandomVariable")
-  refuse(c("s = pm.Normal('s')", "pm.Potential('p', pm.logp(pm.Normal.dist(0, s), 1.0))"), "p: the log density of a distribution (pm.logp) whose parameters are random")
+  refuse("pm.Truncated('y', pm.StudentT.dist(nu=3, mu=pm.Normal('m')), lower=0, observed=y2)", "y: a truncated StudentT distribution is translated if its parameters and limits are known numbers")
+  refuse("pm.Truncated('x', pm.Poisson.dist(3), lower=1)", "x: a truncated distribution of whole numbers is translated for observed variables only")
+  refuse(c("a = pm.Normal('a')", "f = pytensor.scan(lambda last, a: a * last, outputs_info=[pt.as_tensor(1.0)], non_sequences=[a], n_steps=2)[0]",
+           "g = pytensor.scan(lambda last: a * last, outputs_info=[pt.as_tensor(1.0)], n_steps=2)[0]", "pm.Normal('y', f + g, 1, observed=y2)"),
+         "y: a scan with a random variable in its step (if it is the model's, give it in non_sequences)")
+  refuse(c("from pytensor.scan.utils import until", "a = pm.Normal('a')", "f = pytensor.scan(lambda last, a: (a * last, until(last > 5)), outputs_info=[pt.as_tensor(1.0)], non_sequences=[a], n_steps=2)[0]",
+           "pm.Normal('y', f[:2], 1, observed=y2)"), "y: a scan that stops on a condition")
   refuse(c("s = pm.HalfNormal('s', shape=2)", "pm.Normal('y', pt.linalg.inv(pt.diag(s))[0], 1, observed=y2)"), "y: a matrix inverse, or the solution")
   refuse("pm.Normal('c', 0, 1, shape=2, transform=pm.distributions.transforms.Ordered(ascending=False), initval=[1, 0])", "the transform given to c (Ordered)")
   refuse("pm.Gamma('c', 2, 1, shape=2, transform=pm.distributions.transforms.Ordered(positive=True), initval=[2, 3])", "the transform given to c (ChainedTransform)")
@@ -144,6 +153,8 @@ test_that("what cannot be translated is refused with a message naming the variab
   refuse("pm.LKJCholeskyCov('c', n=2, eta=1, sd_dist=pm.Normal.dist(1))", "c: the distribution Normal of the standard deviations of LKJCholeskyCov")
   refuse(c("L, _, _ = pm.LKJCholeskyCov('c', n=8, eta=1, sd_dist=pm.HalfNormal.dist(1))", "pm.Normal('y', pt.dot(L, pm.Normal('z', shape=8))[:2], 1, observed=y2)"),
          "y: the Cholesky factor of a covariance matrix of 8 variables is too long")
+  refuse(c("s = pm.HalfNormal('s')", "t = pm.HalfNormal('t')", "S = pt.stacklists([[s, 0.1], [0.1, t]])", "pm.Normal('y', pt.linalg.cholesky(S)[1], 1, observed=y2)"),
+         "y: the Cholesky factor of a matrix whose elements have no expression in common")
   refuse(c("n = pm.Poisson('n', 3)", "pm.DiscreteUniform('k', 0, n)"), "k: a discrete uniform distribution is translated only if its limits")
   expect_error(ilike::convert_pymc_model("no_such_file.py"), "model is the name of a Python script", fixed = TRUE)
   expect_error(ilike::convert_pymc_model(list()), "model is the name of a Python script", fixed = TRUE)

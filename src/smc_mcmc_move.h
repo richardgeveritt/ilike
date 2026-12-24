@@ -430,7 +430,7 @@ protected:
   // schedule's parameters before the first generation is made (so that the
   // particles share it), then chosen by a pilot before each step's moves
   void prepare_screen_tolerance();
-  void choose_screen_tolerance(Particles &generation);
+  void choose_screen_tolerance(Particles &generation, std::unique_ptr<Particles> &started);
   std::unique_ptr<HeldParameterUpdate> held_update;
   // (dev/algorithms/smc.md DC-a) the log evidence the run starts from (0;
   // the root of divide-and-conquer SMC: its children's), so that every

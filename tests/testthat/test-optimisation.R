@@ -1534,13 +1534,13 @@ test_that("simplified_cutoff: one pass for an iid field, exact; fewer passes and
   expect_error(inla(r, list(s = 0.5, mu = 0.5), simplified_cutoff = 1), "simplified_cutoff is a correlation")
 })
 
-# (X) the cross-entropy method as SMC on level sets: sequence = level_set(gamma) with target = ess(rho), targets
+# (X) the cross-entropy method as SMC on level sets: sequence = level_set(gamma) with target = cess(rho), targets
 # p(theta) 1{l(theta) >= gamma}, gamma rising; run by maximise()
 test_that("level_set: the cross-entropy method finds global maxima; gamma rises with the elite fraction surviving; refusals", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
   ce = function(move, rho, particles, extra = character(0)) c("algorithm ce {", paste0("  move = ", move), "  termination = iterations(5)",
-    "  sequence = level_set(gamma)", paste0("  target = ess(", rho, ")"), "  termination = stable(1e-6, 3)", paste0("  particles = ", particles), extra, "}")
+    "  sequence = level_set(gamma)", paste0("  target = cess(", rho, ")"), "  termination = stable(1e-6, 3)", paste0("  particles = ", particles), extra, "}")
   writeLines(c("model {", "  theta ~ norm(0, 10)", "  factor bumps += log(exp(-0.5*((theta + 3)/0.3)^2) + 7*exp(-0.5*((theta - 4)/0.1)^2))", "}",
                ce("metropolis(norm_rw(theta, 1), smc_adapt = gaussian(2.38))", 0.1, 200)), f)
   r = ilike::compile(f)
@@ -1565,14 +1565,14 @@ test_that("level_set: the cross-entropy method finds global maxima; gamma rises 
                ce("metropolis_hastings(langevin(theta, 1, 0.5))", 0.1, 50)), f)
   expect_error(suppressMessages(ilike::maximise(ilike::compile(f), algorithm = "ce")), "has no gradient")
   writeLines(c("model {", "  theta ~ norm(0, 10)", "  factor bumps += -theta^2", "}", "algorithm ce {", "  move = metropolis(norm_rw(theta, 1))",
-               "  termination = iterations(1)", "  sequence = level_set(gamma, objective = mode)", "  target = ess(0.1)", "  particles = 50", "}"), f)
+               "  termination = iterations(1)", "  sequence = level_set(gamma, objective = mode)", "  target = cess(0.1)", "  particles = 50", "}"), f)
   expect_error(ilike::compile(f), "objective = likelihood \\| posterior")
   skip_on_cran()
   # a 5-dimensional Rastrigin-type function, many local maxima, the global one 0 at the origin (measured: within
   # 5e-10 of 0 with 3 of 3 seeds, 41 or 42 steps, 0.4 s)
   writeLines(c("model {", "  for (j in 1:5) x[j] ~ unif(-5, 5)", "  for (j in 1:5) factor rastrigin += -(x[j]^2 - cos(6.283185307 * x[j]) + 1)", "}",
                "algorithm ce {", "  move = metropolis(mvnorm_rw(x, diag(5)), smc_adapt = gaussian(2.38))", "  termination = iterations(5)",
-               "  sequence = level_set(gamma)", "  target = ess(0.2)", "  termination = stable(1e-8, 3)", "  particles = 500", "}"), f)
+               "  sequence = level_set(gamma)", "  target = cess(0.2)", "  termination = stable(1e-8, 3)", "  particles = 500", "}"), f)
   m = suppressMessages(ilike::maximise(ilike::compile(f), algorithm = "ce", seed = 1))
   expect_lt(max(abs(m$optimum[[1]]$x)), 1e-3)
   expect_gt(m$objective, -1e-6)

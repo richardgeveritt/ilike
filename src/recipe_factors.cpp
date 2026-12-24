@@ -2366,6 +2366,22 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     }
   }
 
+  // (C3410) in a sampler that a move of an annealing SMC builds from the model
+  // (its bridges): each factor also has the power it has in that SMC's current
+  // target, whose variable every particle holds. (Before the factors that are
+  // made from these: the geometric bridge's, and a jump's mapped back.)
+  if (model.contains("ilike_held_sequence") && !model["ilike_held_sequence"].is_null()) {
+    const RecipeValue &held = model["ilike_held_sequence"];
+    for (const char* which : {"up", "down"})
+      if (held.contains(which))
+        for (double number : static_cast<std::vector<double>>(held[which])) {
+          const size_t i = size_t(number) - 1;
+          if ((i >= likelihood_estimators.size()) || (likelihood_estimators[i] == NULL))
+            stop("a move's bridges: factor " + std::to_string(i + 1) + " was not built (please report this).");
+          likelihood_estimators[i] = at_held_power(model, i + 1, likelihood_estimators[i], rng_in, seed_in, data_in);
+        }
+  }
+
   // Default annealing (all factors) with an importance proposal q: the target
   // path is (all factors)^p q^(1-p), starting at q. When only chosen factors
   // are annealed, the path is (other factors) (chosen factors)^p, with no q
@@ -3031,14 +3047,27 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
       RecipeValue sde = current_factor["sde"];
       SDEKernel::Scheme scheme = SDEKernel::Scheme::lie_trotter;
       size_t flow_steps = 10;
+      double tolerance = 0.0, absolute_tolerance = 0.0; // (OD5, OD6)
+      bool stiff = false;                               // (C3420)
       if (model.contains("scheme")) {
         BuiltinArguments a = bind_builtin(model["scheme"]["builtin"], BuiltinRole::SDEScheme, model_parameters);
         if (a.builtin() == "euler_maruyama")
           scheme = SDEKernel::Scheme::euler_maruyama;
-        else if (a.builtin() == "strang")
+        else if (a.builtin() == "strang") {
           scheme = SDEKernel::Scheme::strang;
-        else if (a.builtin() == "lie_trotter")
           flow_steps = size_t(a.integer("flow_steps"));
+        } else if (a.builtin() == "lie_trotter") {
+          flow_steps = size_t(a.integer("flow_steps"));
+          stiff = a.logical("stiff");
+          tolerance = absolute_tolerance = a.real("flow_tolerance");
+          if (stiff && (tolerance == 0.0))
+            tolerance = absolute_tolerance = 1e-6;
+        } else if (a.builtin() == "linear_noise") {
+          scheme = SDEKernel::Scheme::linear_noise;
+          tolerance = a.real("tolerance");
+          absolute_tolerance = a.real("absolute_tolerance");
+          stiff = a.logical("stiff");
+        }
         else
           stop("scheme: the built-in " + a.builtin() + " is not built here (internal error).");
       }
@@ -3058,6 +3087,10 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
         kernel->set_diffusion(sde["diffusion_function"].function_pointer<SDEMatrixPtr>());
       if (sde.contains("nonlinear"))
         kernel->set_drift(sde["nonlinear"].function_pointer<SDEDriftPtr>());
+      if (sde.contains("drift")) // (OD5) the whole drift
+        kernel->set_whole_drift(sde["drift"].function_pointer<SDEDriftPtr>());
+      if (sde.contains("jacobian"))
+        kernel->set_jacobian(sde["jacobian"].function_pointer<SDEJacobianPtr>(), sde["reads_state"].as_matrix());
       // (FN1) each may be one function or a list, one per variable
       if (sde.contains("flow"))
       {
@@ -3096,6 +3129,8 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
           kernel->set_log_jacobian(sde["log_jacobian"].function_pointer<SDELogJacobianPtr>());
       }
       kernel->set_flow_steps(flow_steps);
+      kernel->set_tolerances(tolerance, absolute_tolerance);
+      kernel->set_stiff(stiff);
       kernel->check();
       return kernel;
     }
@@ -3770,6 +3805,10 @@ SMCMCMCMove *make_path_smc(RandomNumberGenerator *rng, size_t *seed, Data *data,
   // the outer algorithm's subspaces (still being built); it declares none of its own
   if (run_model.contains("subspaces"))
     run_model.set("subspaces", RecipeValue());
+  // (C3410) nor the outer annealing's from = [...]: the factors that leave
+  // have their power from the sequence outside (ilike_held_sequence)
+  if (run_model.contains("annealing_from"))
+    run_model.set("annealing_from", RecipeValue(std::vector<double>()));
   // the SMC's resampling: an ESS fraction
   {
     RecipeValue parameters = RecipeValue::list();
@@ -3928,6 +3967,7 @@ SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data
                             const RecipeValue &inner, const std::vector<double> &path_factors,
                             size_t steps, size_t sweeps, const std::vector<double> &schedule, bool geometric)
 {
+  refuse_held_sequence(model, "annealed(…, bridges = K)");
   RecipeValue run_model = model;
   std::vector<std::string> keys = inner.names();
   for (size_t k = 0; k < inner.size(); ++k)
@@ -3943,6 +3983,7 @@ SMCPath *make_annealed_path(RandomNumberGenerator *rng, size_t *seed, Data *data
                                    path_factors, true, 1, steps, sweeps, 1.0, 0, *data_a, *data_b, "ilike_path_t", schedule);
   SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());
   path->set_geometric(geometric);
+  path->set_held_variables(held_sequence_variables(model));
   path->keep_data(data_a);
   path->keep_data(data_b);
   return path;
@@ -3965,6 +4006,7 @@ SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data
                                   const std::string &sequence_variable, const std::vector<double> &schedule,
                                   size_t waste_free, const std::string &power_variable)
 {
+  refuse_held_sequence(model, "conditional_smc(…, bridges = K)");
   RecipeValue run_model = model;
   std::vector<std::string> keys = inner.names();
   for (size_t k = 0; k < inner.size(); ++k)
@@ -3999,6 +4041,7 @@ SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
                         const RecipeValue &model, const RecipeValue &model_parameters,
                         const RecipeValue &path, const std::vector<double> &path_factors, bool reversed)
 {
+  refuse_held_sequence(model, "A jump with bridges (rj or birth_death(…, bridges = K))");
   RecipeValue run_model = model;
   if (reversed)
     run_model.set("ilike_path_reversed", RecipeValue(true));
@@ -4014,6 +4057,7 @@ SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
                                    size_t(path["sweeps"].as_double()), 1.0, 0, *data_a, *data_b,
                                    jump_path_variable(size_t(path["jump"].as_double())));
   SMCPath *engine = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());
+  engine->set_held_variables(held_sequence_variables(model));
   engine->keep_data(data_a);
   engine->keep_data(data_b);
   return engine;
@@ -4022,6 +4066,94 @@ SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
 std::string conditional_power_variable(const std::string &u)
 {
   return "ilike_conditional_t_" + u;
+}
+
+RecipeValue with_held_sequence(const RecipeValue &model, const CancellationPlan &plan, const std::vector<std::string> &types,
+                               const std::vector<std::string> &variables, bool is_path)
+{
+  // (a path of parameters, an annealed move's: its factors keep the powers of
+  // the sequence outside it, already in the model)
+  if (types.empty() || (is_path && iequals(types[0], "parameter")))
+    return model;
+  RecipeValue output = model;
+  RecipeValue held = RecipeValue::list();
+  std::string refused;
+  if (is_path)
+    refused = "inside the bridges of another move, or a sampler of a tree";
+  else if (types.size() != 1)
+    refused = "with several sequences";
+  else if (model.contains("tsmc") && !model["tsmc"].is_null())
+    refused = "with sequence = models(…)";
+  else if (iequals(types[0], "parameter"))
+    held.push_back(RecipeValue(variables[0]), "variable");
+  else if (!iequals(types[0], "annealing") && !iequals(types[0], "tempering"))
+    refused = "with sequence = " + types[0] + "(…)";
+  else if (plan.add_proposal_path_factor)
+    refused = "with an annealing that starts from an importance proposal (list the factors to anneal: annealing(…, factors = […]))";
+  else if (plan.annealing_objective != "likelihood")
+    refused = "with annealing(…, objective = " + plan.annealing_objective + ")";
+  else {
+    held.push_back(RecipeValue(plan.annealing_variable), "variable");
+    std::vector<double> up, down;
+    for (size_t i = 0; i < plan.factors.size(); ++i)
+      if (plan.factors[i].annealed)
+        (plan.factors[i].annealed_down ? down : up).push_back(double(i + 1));
+    if (!up.empty())
+      held.push_back(RecipeValue(up), "up");
+    if (!down.empty())
+      held.push_back(RecipeValue(down), "down");
+  }
+  if (!refused.empty()) {
+    held = RecipeValue::list();
+    held.push_back(RecipeValue(refused), "refused");
+  }
+  output.set("ilike_held_sequence", held);
+  return output;
+}
+
+LikelihoodEstimator *at_held_power(const RecipeValue &model, size_t number, LikelihoodEstimator *estimator, RandomNumberGenerator *rng, size_t *seed, Data *data)
+{
+  if (!model.contains("ilike_held_sequence") || model["ilike_held_sequence"].is_null())
+    return estimator;
+  const RecipeValue &held = model["ilike_held_sequence"];
+  for (const char* which : {"up", "down"}) {
+    if (!held.contains(which))
+      continue;
+    std::vector<double> numbers = held[which];
+    if (std::find(numbers.begin(), numbers.end(), double(number)) == numbers.end())
+      continue;
+    const PowerFunctionPtr function = (std::string(which) == "up") ? annealing_power : annealing_one_minus_power;
+    const std::string variable = held["variable"].as_string();
+    // (path_sampling(method = "mcmc"): one power for the whole run)
+    const bool constant = model.contains("ilike_held_constant");
+    AnnealedLikelihoodEstimator *annealed = dynamic_cast<AnnealedLikelihoodEstimator *>(estimator);
+    if (annealed == NULL) {
+      annealed = new AnnealedLikelihoodEstimator(rng, seed, data, estimator, 1.0, false);
+      estimator = annealed;
+    }
+    if (constant) {
+      Parameters at;
+      at[variable] = model["ilike_held_constant"].as_double();
+      annealed->multiply_power(function(at, variable));
+    }
+    else
+      annealed->add_held_power(function, variable);
+  }
+  return estimator;
+}
+
+void refuse_held_sequence(const RecipeValue &model, const std::string &who)
+{
+  if (model.contains("ilike_held_sequence") && !model["ilike_held_sequence"].is_null() && model["ilike_held_sequence"].contains("refused"))
+    stop(who + " is not available " + model["ilike_held_sequence"]["refused"].as_string() +
+         ": its sampler cannot follow those targets yet, and the move would not leave them invariant.");
+}
+
+std::vector<std::string> held_sequence_variables(const RecipeValue &model)
+{
+  if (!model.contains("ilike_held_sequence") || model["ilike_held_sequence"].is_null() || !model["ilike_held_sequence"].contains("variable"))
+    return std::vector<std::string>();
+  return std::vector<std::string>{model["ilike_held_sequence"]["variable"].as_string()};
 }
 
 // (2026-11-27) the recipe given to make_mcmc, with the positions of the

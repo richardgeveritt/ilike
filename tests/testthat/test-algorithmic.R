@@ -150,3 +150,101 @@ test_that("an imported file has its own constants, given from the outer run by t
   expect_error(ev(no_default), "The imported file inner has constants with no default that are not given: n")
   expect_identical(ev(no_default, constants = list(inner = list(n = 500))), fixed)
 })
+
+test_that("nested output: inner SMC runs with different numbers of targets", {
+  # (C3320) each inner run chooses its own targets: a stored iteration holds
+  # only the runs that reached it, each at its own value of the sequence
+  skip_on_cran()
+  folder = tempfile(); dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  model = function(settings)
+    c("data { y = 1.5; z = 0.3 }", "model {", "  w ~ norm(0, 1)",
+      paste0("  integrate u with smc(particles = 30, move = metropolis(norm_rw(u, 1)), termination = iterations(2), resampling = ess(0.5), target = cess(0.7), ", settings, "sequence = annealing(p, [0, 1]))"),
+      "  u ~ norm(0.5*w, 1)", "  y ~ norm(u, 0.5)", "  z ~ norm(u, 2)", "}", "algorithm s {", "  move m = metropolis(norm_rw(w, 1))", "  termination = iterations(6)", "}")
+  writeLines(model("keep = true, "), "all.ilike")
+  writeLines(model(""), "two.ilike")
+  log_g = function(u) dnorm(1.5, u, 0.5, log = TRUE) + dnorm(0.3, u, 2, log = TRUE)
+  nested = function(name, ...) suppressMessages(ilike::load_smc_output(name, nesting_level = 1, factor = 2, wide = TRUE, ...))
+  # the stored run of one outer point: its targets, its weights from them, and
+  # the estimate, which is the outer point's
+  check_run = function(p, outer_log_weight)
+  {
+    expect_identical(sort(unique(p$Target)), seq_len(max(p$Target)))
+    W = rep(1/30, 30)
+    before = Z = 0
+    for (t in seq_len(max(p$Target)))
+    {
+      g = p[p$Target == t, ]
+      expect_identical(g$Particle, 1:30)
+      at = as.numeric(sub(".*=([^;=]*);?$", "\\1", unique(g$TargetParameters)))
+      expect_length(at, 1)
+      v = W*exp((at - before)*log_g(g$u_1))
+      Z = Z + log(sum(v))
+      W = v/sum(v)
+      expect_equal(g$LogWeight, log(W) + outer_log_weight, tolerance = 1e-4)
+      expect_equal(g$ISESS[1], 1/sum(W^2), tolerance = 1e-4)
+      if (1/sum(W^2) < 15) W = rep(1/30, 30)
+      before = at
+    }
+    expect_equal(at, 1)
+    expect_equal(g$NormalisingConstant[1], Z, tolerance = 1e-4)
+  }
+  different = number_stayed = 0
+  for (seed in 1:6)
+  {
+    for (file in c("all", "two"))
+      suppressMessages(ilike::IS(paste0(file, ".ilike"), number_of_importance_points = 4, seed = seed, results_name = paste0(file, seed)))
+    outer = ilike::load_smc_output(paste0("all", seed), wide = TRUE)
+    all = nested(paste0("all", seed))
+    targets = tapply(all$Target, all$ExternalIndex, max)
+    different = different + (length(unique(targets)) > 1)
+    expect_identical(all$ExternalParticle, all$ExternalIndex)
+    for (i in 1:4)
+      check_run(all[all$ExternalIndex == i, ], outer$LogWeight[i])
+    # by default each run's last two targets: the second's weights from the
+    # first's, and its ancestors by the particles its moves left where they were
+    two = nested(paste0("two", seed))
+    outer = ilike::load_smc_output(paste0("two", seed), wide = TRUE)
+    different = different + (length(unique(tapply(two$Target, two$ExternalIndex, max))) > 1)
+    for (i in 1:4)
+    {
+      p = two[two$ExternalIndex == i, ]
+      expect_identical(p$Target, rep(max(p$Target) - 1:0, each = 30))
+      at = as.numeric(sub(".*=([^;=]*);?$", "\\1", p$TargetParameters[c(1, 31)]))
+      expect_equal(at[2], 1)
+      W = exp(p$LogWeight - outer$LogWeight[i])
+      expect_identical(p$AncestorIndex[1:30], 1:30)
+      ancestors = p$AncestorIndex[31:60]
+      stayed = p$u_1[31:60] %in% p$u_1[1:30]
+      expect_identical(p$u_1[31:60][stayed], p$u_1[1:30][ancestors][stayed])
+      number_stayed = number_stayed + sum(stayed)
+      v = (if (1/sum(W[1:30]^2) < 15) rep(1/30, 30) else W[1:30])*exp((1 - at[1])*log_g(p$u_1[31:60]))
+      expect_equal(W[31:60], v/sum(v), tolerance = 1e-4)
+    }
+  }
+  expect_gt(different, 4)
+  expect_gt(number_stayed, 20)
+  # one target asked for
+  expect_equal(nested("all6", which.targets = 2), all[all$Target == 2, ], ignore_attr = TRUE)
+  expect_equal(nrow(ilike::ilike_pivot_wider(suppressMessages(ilike::load_smc_output("all6", nesting_level = 1, factor = 2)))), nrow(all))
+  # inside MCMC: the chain's points
+  suppressMessages(ilike::MCMC("all.ilike", initial_values = list(list(w = 0.5)), seed = 2, results_name = "chain"))
+  chain = nested("chain", as.mcmc = TRUE)
+  expect_gt(length(unique(tapply(chain$Target, chain$ExternalIndex, max))), 1)
+  for (i in unique(chain$ExternalIndex))
+    check_run(chain[chain$ExternalIndex == i, ], 0)
+  # a file from before the runs' targets were recorded says so, when they differ
+  strip = function(name)
+  {
+    for (path in grep("factor", list.files(name, "output.h5", recursive = TRUE, full.names = TRUE), value = TRUE))
+    {
+      h = hdf5r::H5File$new(path, "r+")
+      h$link_delete("nested_first_iteration")
+      h$link_delete("nested_last_iteration")
+      h$close_all()
+    }
+  }
+  strip("chain")
+  expect_error(nested("chain", as.mcmc = TRUE), "does not record which outer point each belongs to", fixed = TRUE)
+})

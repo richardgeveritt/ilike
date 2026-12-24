@@ -197,22 +197,27 @@ void DualAveragingAdaptor::adapt(const AdaptationStep &step)
     if (this->window_n == 0)
     {
       this->window_mean = arma::zeros<arma::colvec>(z.n_elem);
-      this->window_scatter = arma::zeros<arma::mat>(z.n_elem, z.n_elem);
+      // (for a diagonal mass, its diagonal only)
+      this->window_scatter = arma::zeros<arma::mat>(z.n_elem, (this->mass == "diagonal") ? 1 : z.n_elem);
     }
     this->window_n = this->window_n + 1;
     arma::colvec delta = z - this->window_mean;
     this->window_mean = this->window_mean + delta/double(this->window_n);
-    this->window_scatter = this->window_scatter + delta*(z - this->window_mean).t();
+    if (this->mass == "diagonal")
+      this->window_scatter = this->window_scatter + delta % (z - this->window_mean);
+    else
+      this->window_scatter = this->window_scatter + delta*(z - this->window_mean).t();
     if (this->iteration == this->window_ends.front())
     {
       double n = double(this->window_n);
       if (this->window_n > 1)
       {
         arma::mat S = this->window_scatter/(n - 1.0);
+        GaussianProposalInfo* info = kernel->get_gaussian_proposal_info(kernel->block());
         if (this->mass == "diagonal")
-          S = arma::diagmat(S);
-        arma::mat C = (n/(n + 5.0))*S + (1e-3*5.0/(n + 5.0))*arma::eye(S.n_rows, S.n_cols);
-        kernel->get_gaussian_proposal_info(kernel->block())->set_covariance(C);
+          info->set_diagonal_covariance(arma::colvec((n/(n + 5.0))*S.col(0) + (1e-3*5.0/(n + 5.0))));
+        else
+          info->set_covariance((n/(n + 5.0))*S + (1e-3*5.0/(n + 5.0))*arma::eye(S.n_rows, S.n_cols));
       }
       this->window_ends.erase(this->window_ends.begin());
       this->window_n = 0;
@@ -261,7 +266,20 @@ void DualAveragingAdaptor::append_state(std::vector<std::string> *names,
   if (final && (this->mass != "none"))
   {
     HMCProposalKernel* kernel = this->kernel();
-    const arma::mat &C = kernel->get_gaussian_proposal_info(kernel->block())->get_covariance();
+    const GaussianProposalInfo* info = kernel->get_gaussian_proposal_info(kernel->block());
+    if (info->get_diagonal() != NULL)
+    {
+      const arma::colvec &variances = *info->get_diagonal();
+      for (arma::uword i = 0; i < variances.n_elem; ++i)
+      {
+        if (names != NULL)
+          names->push_back(label + ".mass[" + std::to_string(i + 1) + "]");
+        if (values != NULL)
+          values->push_back(variances(i));
+      }
+      return;
+    }
+    const arma::mat &C = info->get_covariance();
     for (arma::uword j = 0; j < C.n_cols; ++j)
       for (arma::uword i = 0; i <= j; ++i)
       {

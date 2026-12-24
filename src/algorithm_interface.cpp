@@ -404,10 +404,8 @@ static void add_variance_results(Rcpp::NumericVector &result, const SMC* alg, co
   if (result.hasAttribute("sign") || !output->relative_variance(value, distinct))
     return;
   bool multinomial = (alg->get_resampling_scheme() == ResamplingScheme::multinomial);
-  // (waste-free chains draw their starting points multinomially unless a
-  // scheme is given; correlated filters resample systematically)
-  if ((alg->get_waste_free_chains() > 0) && !alg->is_resampling_scheme_given())
-    multinomial = true;
+  // (waste-free chains draw their starting points by the run's scheme too;
+  // correlated filters resample systematically)
   if (alg->sorted_resampling())
     multinomial = false;
   std::vector<std::string> notes;
@@ -592,6 +590,7 @@ static void add_estimator_results(Rcpp::NumericVector &result, const SMCMCMCMove
   // (NS-E) path sampling: its estimate, with the product estimate
   if (const PathSamplingRecord* record = dynamic_cast<const PathSamplingRecord*>(alg->get_estimator_record())) {
     result.attr("log_evidence_product") = result[0];
+    result.attr("log_evidence_start") = record->log_evidence_start();
     result[0] = record->log_evidence();
   }
   if (model.contains("smc_estimator") && (model["smc_estimator"].as_string() != "product"))
@@ -748,6 +747,11 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   BuildingCoins building_coins;
   struct ClearBuildingCoins { ~ClearBuildingCoins() { set_building_coins(NULL); } } clear_building_coins;
   set_building_coins(&building_coins);
+  // (C3410) (without the factors the path would start at an importance
+  // proposal, which there is none of here: this crashed)
+  if (model.contains("ilike_held_annealing") && !sequencer_types.empty() && factors_affected_by_smc_sequence.empty() &&
+      (iequals(sequencer_types[0], "annealing") || iequals(sequencer_types[0], "tempering")))
+    stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   likelihood_estimators = get_likelihood_estimators(
       &rng, &seed, &the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
@@ -773,8 +777,12 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
         annealed->hold_in_particles();
   }
 
+  // (C3410) at one power, or at the particle's: a move's bridges too
+  RecipeValue moves_model = with_held_sequence(model, plan, sequencer_types, sequencer_variables);
+  if (model.contains("ilike_held_constant_power") && !sequencer_types.empty())
+    moves_model.set("ilike_held_constant", model["ilike_held_constant_power"]);
   MCMC *the_mcmc =
-      make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
+      make_mcmc(with_appended_factors(moves_model, plan), parameters, &the_data, mcmc_termination_method,
                 mcmc_weights_method, full_index, likelihood_estimators);
   set_building_subspaces(NULL);
   set_building_coins(NULL);
@@ -920,6 +928,11 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   BuildingCoins building_coins;
   struct ClearBuildingCoins { ~ClearBuildingCoins() { set_building_coins(NULL); } } clear_building_coins;
   set_building_coins(&building_coins);
+  // (C3410) (without the factors the path would start at an importance
+  // proposal, which there is none of here: this crashed)
+  if (model.contains("ilike_held_annealing") && !sequencer_types.empty() && factors_affected_by_smc_sequence.empty() &&
+      (iequals(sequencer_types[0], "annealing") || iequals(sequencer_types[0], "tempering")))
+    stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   likelihood_estimators = get_likelihood_estimators(
       &rng, &seed, &the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
@@ -930,7 +943,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
       data_created_in_get_measurement_covariance_estimators);
 
   MCMC *the_mcmc =
-      make_mcmc(with_appended_factors(model, plan), parameters, &the_data, mcmc_termination_method,
+      make_mcmc(with_appended_factors(with_held_sequence(model, plan, sequencer_types, sequencer_variables), plan), parameters, &the_data, mcmc_termination_method,
                 mcmc_weights_method, full_index, likelihood_estimators);
   set_building_coins(NULL);
 
@@ -1194,7 +1207,9 @@ SMCMCMCMove *get_smc_mcmc_move(
     if (sequencer_types[k] == "data")
       moves_model.push_back(RecipeValue(sequencer_variables[k]), "data_tempering_variable");
   MCMC *the_mcmc =
-      make_mcmc(with_appended_factors(moves_model, plan), parameters, the_data, mcmc_termination_method,
+      make_mcmc(with_appended_factors(with_held_sequence(moves_model, plan, sequencer_types, sequencer_variables,
+                                                         smc_sequencer_method.contains("ilike_path_schedule")), plan),
+                parameters, the_data, mcmc_termination_method,
                 mcmc_weights_method, full_index, likelihood_estimators);
   set_building_subspaces(outer_subspaces);
 
@@ -2099,13 +2114,6 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
 
   SMCCriterion *resampling_criterion = get_resampling_method(model, parameters, number_of_particles);
   SMCCriterion *adaptive_target_criterion = get_adaptive_target_method(model, parameters, adaptive_target_method, number_of_particles);
-  // (M1) ess measures the whole weight, which at the previous target already
-  // carries the mixture's mismatch: the bisection could make no progress
-  if (dynamic_cast<ESSSMCCriterion *>(adaptive_target_criterion) != NULL) {
-    delete adaptive_target_criterion;
-    stop(who + ": target = ess(…) measures the whole weight, which in marginal SMC is already below the target before the "
-               "next target is chosen; use target = cess(…) (the step from one target to the next), or a fixed schedule.");
-  }
   SMCTermination *smc_termination = get_smc_termination_method(model, parameters, smc_termination_method);
 
   SMCGeneric *alg;
@@ -2169,7 +2177,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
       else
         moves_only.push_back(model[k], key);
     }
-    alg->set_rejuvenation(make_mcmc(moves_only, parameters, the_data, mcmc_termination_method, mcmc_weights_method, full_index, likelihood_estimators));
+    alg->set_rejuvenation(make_mcmc(with_held_sequence(moves_only, plan, sequencer_types, sequencer_variables), parameters, the_data, mcmc_termination_method, mcmc_weights_method, full_index, likelihood_estimators));
   }
   if (twisting)
   {

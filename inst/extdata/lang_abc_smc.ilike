@@ -44,7 +44,7 @@ algorithm abc_smc {
   move = metropolis(norm_rw(theta, 0.5), smc_adapt = gaussian(2.38))
   termination = iterations(5)                     // MCMC iterations per SMC step
   sequence = parameter(epsilon, [Inf, 0.05])      // tolerances, from Inf (the prior) to 0.05
-  target = ess(0.5)                               // the next tolerance: ESS half the particles
+  target = cess(0.5)                              // the next tolerance: conditional ESS half the particles
   termination = stable(0.01, 3)                   // stop when the tolerance stops falling
   particles = 1000
 }

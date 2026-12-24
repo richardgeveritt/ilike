@@ -1,3 +1,4 @@
+#include <mutex>
 #include "gaussian_proposal_info.h"
 #include "utils.h"
 
@@ -88,6 +89,7 @@ GaussianProposalInfo* GaussianProposalInfo::duplicate() const
 
 void GaussianProposalInfo::make_copy(const GaussianProposalInfo &another)
 {
+  this->diagonal = another.diagonal;
   this->covariance = another.covariance;
   this->A = another.A;
   this->chol = another.chol;
@@ -137,6 +139,7 @@ GaussianProposalInfo& GaussianProposalInfo::operator=(GaussianProposalInfo &&ano
 
 void GaussianProposalInfo::make_copy(GaussianProposalInfo &&another)
 {
+  this->diagonal = std::move(another.diagonal);
   this->covariance = std::move(another.covariance);
   this->A = std::move(another.A);
   this->chol = std::move(another.chol);
@@ -166,8 +169,46 @@ void GaussianProposalInfo::set_mean(const arma::colvec &mean_in)
   this->mean = mean_in;
 }
 
+void GaussianProposalInfo::set_diagonal_covariance(const arma::colvec &variances_in)
+{
+  if ((variances_in.n_elem == 0) || !variances_in.is_finite() || arma::any(variances_in <= 0.0))
+    Rcpp::stop("GaussianProposalInfo::set_diagonal_covariance - the variances must be positive numbers.");
+  this->covariance.reset();
+  this->chol.reset();
+  this->chol_lower.reset();
+  this->inv.reset();
+  this->inv_chol.reset();
+  this->logdet = arma::accu(arma::log(variances_in));
+  this->diagonal = std::make_shared<const arma::colvec>(variances_in);
+}
+
+void GaussianProposalInfo::make_dense() const
+{
+  if (this->diagonal == nullptr)
+    return;
+  static std::mutex making;
+  std::lock_guard<std::mutex> lock(making);
+  if (this->covariance.n_rows == this->diagonal->n_elem)
+    return;
+  const arma::colvec sd = arma::sqrt(*this->diagonal);
+  this->chol = arma::diagmat(sd);
+  this->chol_lower = this->chol;
+  this->inv_chol = arma::diagmat(1.0/sd);
+  this->inv = arma::diagmat(1.0/(*this->diagonal));
+  this->covariance = arma::diagmat(*this->diagonal); // (last: its size says that they are made)
+}
+
+void GaussianProposalInfo::forget_diagonal()
+{
+  if (this->diagonal == nullptr)
+    return;
+  this->make_dense();
+  this->diagonal.reset();
+}
+
 void GaussianProposalInfo::set_covariance(const arma::mat &covariance_in)
 {
+  this->diagonal.reset();
   this->covariance = covariance_in;
   if ( (this->covariance.n_rows!=0) && (this->covariance.n_cols!=0) )
   {
@@ -191,6 +232,7 @@ void GaussianProposalInfo::set_A(const arma::mat &A_in)
 
 void GaussianProposalInfo::set_covariance_info()
 {
+  this->forget_diagonal();
   if ( (this->covariance.n_rows!=0) && (this->covariance.n_cols!=0) )
   {
     this->covariance = (this->covariance + this->covariance.t())/2.0;
@@ -213,6 +255,7 @@ const arma::colvec& GaussianProposalInfo::get_mean() const
 
 const arma::mat& GaussianProposalInfo::get_covariance() const
 {
+  this->make_dense();
   return this->covariance;
 }
 
@@ -233,21 +276,25 @@ Scale GaussianProposalInfo::get_scale() const
 
 const arma::mat& GaussianProposalInfo::get_chol() const
 {
+  this->make_dense();
   return this->chol;
 }
 
 const arma::mat& GaussianProposalInfo::get_chol_lower() const
 {
+  this->make_dense();
   return this->chol_lower;
 }
 
 const arma::mat& GaussianProposalInfo::get_inv() const
 {
+  this->make_dense();
   return this->inv;
 }
 
 const arma::mat& GaussianProposalInfo::get_inv_chol() const
 {
+  this->make_dense();
   return this->inv_chol;
 }
 
@@ -263,6 +310,7 @@ arma::colvec& GaussianProposalInfo::get_mean()
 
 arma::mat& GaussianProposalInfo::get_covariance()
 {
+  this->forget_diagonal();
   return this->covariance;
 }
 
@@ -283,21 +331,25 @@ Scale& GaussianProposalInfo::get_scale()
 
 arma::mat& GaussianProposalInfo::get_chol()
 {
+  this->forget_diagonal();
   return this->chol;
 }
 
 arma::mat& GaussianProposalInfo::get_inv()
 {
+  this->forget_diagonal();
   return this->inv;
 }
 
 arma::mat& GaussianProposalInfo::get_inv_chol()
 {
+  this->forget_diagonal();
   return this->inv_chol;
 }
 
 double& GaussianProposalInfo::get_logdet()
 {
+  this->forget_diagonal();
   return this->logdet;
 }
 }

@@ -297,7 +297,7 @@ static void adaptor_settings(const BuiltinArguments &arguments, const MCMCAdapto
 RecipeValue bound_builtin(const RecipeValue &node, const std::string &role_name, const RecipeValue &constants,
                           const std::string &proposal_type, bool barker)
 {
-  for (int r = 0; r <= int(BuiltinRole::SDEScheme); ++r)
+  for (int r = 0; r <= int(BuiltinRole::ODESolver); ++r)
   {
     const BuiltinRole role = BuiltinRole(r);
     if (role_block(role) != role_name)
@@ -2078,11 +2078,12 @@ static std::vector<Builtin> make_registry()
   {
     Builtin b;
     b.name = "ess";
+    // (C3370) not for the next target: it counts the unevenness that the
+    // weights had before the step (see target_ess_refusal)
     b.description = "effective sample size: resample when the ESS falls below proportion times the number "
-                    "of particles (adaptive_resampling), or choose the next target so that the ESS is that "
-                    "value (adaptive_target)";
+                    "of particles";
     b.arguments = {required("proportion", T::Real, "the proportion of the number of particles")};
-    b.roles = {R::AdaptiveResampling, R::AdaptiveTarget};
+    b.roles = {R::AdaptiveResampling};
     b.smc_criterion = [](const BuiltinArguments &a, size_t number_of_particles) -> SMCCriterion* {
       return new ESSSMCCriterion(a.real("proportion") * double(number_of_particles)); };
     table.push_back(b);
@@ -2221,11 +2222,11 @@ static std::vector<Builtin> make_registry()
   {
     // (X, dev/algorithms/optimisation.md) the cross-entropy method as SMC on
     // level sets: the targets p(theta) 1{l(theta) >= gamma}, gamma rising
-    // (with target = ess(rho): the elite fraction rho survives each step)
+    // (with target = cess(rho): the elite fraction rho survives each step)
     Builtin b;
     b.name = "level_set";
     b.description = "the level sets of the objective, p(theta) 1{l(theta) >= gamma} with gamma rising along the schedule "
-                    "(the cross-entropy method as SMC: target = ess(rho) keeps the elite fraction rho at each step)";
+                    "(the cross-entropy method as SMC: target = cess(rho) keeps the elite fraction rho at each step)";
     b.arguments = {required("variable", T::Variable, "the name of the level"),
                    optional("schedule", T::Vector, RecipeValue(std::vector<double>{-1e6, 1e6}),
                             "the range of the level (finite; default [-1e6, 1e6])")};
@@ -2238,7 +2239,7 @@ static std::vector<Builtin> make_registry()
     // particles kept as a weighted posterior sample and the evidence estimated
     Builtin b;
     b.name = "nested_sampling";
-    b.description = "nested sampling as SMC: the prior restricted to L(theta) > gamma, gamma rising (adaptive with target = ess(alpha); "
+    b.description = "nested sampling as SMC: the prior restricted to L(theta) > gamma, gamma rising (adaptive with target = cess(alpha); "
                     "a schedule of levels and no target: NS-SMC); returns the evidence and a weighted posterior sample";
     b.arguments = {required("variable", T::Variable, "the name of the level"),
                    optional("schedule", T::Vector, RecipeValue(std::vector<double>{-1e6, 1e6}),
@@ -2618,16 +2619,58 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "lie_trotter";
     b.description = "the Lie–Trotter splitting scheme (Buckwar et al.): the flow of the nonlinear part, then the exact Ornstein–Uhlenbeck step";
-    b.arguments = {optional("flow_steps", T::Integer, RecipeValue(10.0), "without flow = …: the RK4 sub-steps that integrate the nonlinear part").at_least(1.0)};
+    b.arguments = {optional("flow_steps", T::Integer, RecipeValue(10.0), "without flow = …: the RK4 sub-steps that integrate the nonlinear part").at_least(1.0),
+                   optional("flow_tolerance", T::Real, RecipeValue(0.0), "if above 0, the nonlinear part is integrated by rk45 with this relative and absolute tolerance, not by flow_steps equal steps").at_least(0.0),
+                   optional("stiff", T::Logical, RecipeValue(false), "integrate the nonlinear part by the implicit method for stiff equations (flow_tolerance is then 1e-6 unless given; needs it as expressions)")};
     b.roles = {R::SDEScheme};
     table.push_back(b);
   }
   {
     Builtin b;
     b.name = "strang";
-    b.description = "the Strang splitting scheme: half a flow, the exact Ornstein–Uhlenbeck step, half a flow (needs the flow, its inverse and log-Jacobian)";
-    b.arguments = {};
+    b.description = "the Strang splitting scheme: half a flow, the exact Ornstein–Uhlenbeck step, half a flow (needs the nonlinear part as expressions, or its flow, inverse flow and log-Jacobian)";
+    b.arguments = {optional("flow_steps", T::Integer, RecipeValue(10.0), "without flow = …: the RK4 sub-steps that integrate the nonlinear part over half a step").at_least(1.0)};
     b.roles = {R::SDEScheme};
+    table.push_back(b);
+  }
+  {
+    // (OD6)
+    Builtin b;
+    b.name = "linear_noise";
+    b.description = "the linear noise approximation: the mean follows the equation without noise, and the covariance the drift's Jacobian along it (needs the drift as expressions, or linear)";
+    b.arguments = {optional("tolerance", T::Real, RecipeValue(1e-6), "the largest relative error of a step of rk45, which solves for both").above(0.0),
+                   optional("absolute_tolerance", T::Real, RecipeValue(1e-10), "the largest absolute error of a step (the two are added)").above(0.0),
+                   optional("stiff", T::Logical, RecipeValue(false), "solve for both by the implicit method for stiff equations, not rk45")};
+    b.roles = {R::SDEScheme};
+    table.push_back(b);
+  }
+  // (OD2) how z <- ode(…) is solved: solver = … in the algorithm section; bound only
+  {
+    Builtin b;
+    b.name = "rk45";
+    b.description = "the Dormand–Prince Runge–Kutta method of order 5, each step's length chosen from an estimate of its error";
+    b.arguments = {optional("tolerance", T::Real, RecipeValue(1e-6), "the largest relative error of a step").above(0.0),
+                   optional("absolute_tolerance", T::Real, RecipeValue(1e-6), "the largest absolute error of a step (the two are added)").above(0.0),
+                   optional("max_steps", T::Integer, RecipeValue(100000.0), "the most steps tried in one solution; a point that needs more has density 0").at_least(1.0)};
+    b.roles = {R::ODESolver};
+    table.push_back(b);
+  }
+  {
+    Builtin b;
+    b.name = "implicit";
+    b.description = "for stiff equations: a diagonally implicit Runge–Kutta method of order 4 (SDIRK4, Hairer and Wanner), each step's length chosen from an estimate of its error";
+    b.arguments = {optional("tolerance", T::Real, RecipeValue(1e-6), "the largest relative error of a step").above(0.0),
+                   optional("absolute_tolerance", T::Real, RecipeValue(1e-6), "the largest absolute error of a step (the two are added)").above(0.0),
+                   optional("max_steps", T::Integer, RecipeValue(100000.0), "the most steps tried in one solution; a point that needs more has density 0").at_least(1.0)};
+    b.roles = {R::ODESolver};
+    table.push_back(b);
+  }
+  {
+    Builtin b;
+    b.name = "rk4";
+    b.description = "the classical Runge–Kutta method of order 4, with steps of equal length";
+    b.arguments = {optional("steps", T::Integer, RecipeValue(10.0), "the steps between each two of the times").at_least(1.0)};
+    b.roles = {R::ODESolver};
     table.push_back(b);
   }
   {
@@ -2682,7 +2725,7 @@ static std::vector<Builtin> make_registry()
         case R::SMCTermination: ok = bool(b.smc_termination); break;
         case R::EnKShifter: ok = bool(b.enk_shifter); break;
         case R::SMCSequence: case R::EnKSequence: case R::SBILikelihood: case R::AlgorithmicLikelihood: case R::SSM:
-        case R::LinearGaussianDataModel: case R::LinearGaussianTransitionModel: case R::Lookahead: case R::Twisting: case R::SDEScheme: break;
+        case R::LinearGaussianDataModel: case R::LinearGaussianTransitionModel: case R::Lookahead: case R::Twisting: case R::SDEScheme: case R::ODESolver: break;
       }
       if (!ok)
         Rcpp::stop("Registry: ilike::" + b.name + " lists " + role_block(role) + " but has no constructor for it.");

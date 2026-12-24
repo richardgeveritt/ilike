@@ -211,7 +211,16 @@ stan_expand <- function(tr, e, depth = 0)
   if (e$kind %in% c("name", "index") && isTRUE(stan_base_name(e) %in% names(tr$locals)))
     return(tryCatch(stan_symbolic_call(tr, e), error = function(err) stop("convert_stan_model: ", stan_base_name(e), ": ",
       sub("^convert_stan_model: (transformed data: )?", "", conditionMessage(err)), call. = FALSE)))
-  e = stan_map(e, function(part) stan_expand(tr, part, depth))
+  # (a product of large matrices: written by its elements, as sums, so what it is
+  # made of is not written out)
+  if (!isTRUE(tr$large) && stan_large_product(tr, e))
+  {
+    tr$large = TRUE
+    on.exit(tr$large <- FALSE)
+  }
+  if (!(e$kind == "call" && stan_is_ode(e$name))) # (whose first argument is a function)
+    e = stan_map(e, function(part) stan_expand(tr, part, depth))
+  if (isTRUE(tr$large) && e$kind == "call" && e$name %in% c("append_col", "append_row") && is.null(tr$functions[[e$name]])) return(e)
   # (a matrix of texts: the operation is carried out)
   if (e$kind %in% c("binary", "unary", "transpose") && any(vapply(list(e$left, e$right, e$operand), function(a) identical(a$kind, "computed") && length(a$dims) == 2, logical(1))))
     return(stan_symbolic_call(tr, e))
@@ -223,6 +232,9 @@ stan_expand <- function(tr, e, depth = 0)
       return(stan_expand(tr, stan_call_node("dot_product", if (e$left$kind == "transpose") e$left$operand else e$left, e$right), depth + 1))
   }
   if (e$kind != "call") return(e)
+  # a two-dimensional array as a matrix: the same elements
+  if (e$name == "to_matrix" && length(e$arguments) == 1 && is.null(tr$functions[[e$name]]) && e$arguments[[1]]$kind == "name" &&
+      length(stan_dims(tr$declarations[[e$arguments[[1]]$name]])) == 2) return(e$arguments[[1]])
   if (e$name %in% stan_slice_calls && is.null(tr$functions[[e$name]])) # (C2980)
   {
     slice = stan_slice(tr, e)
@@ -241,9 +253,13 @@ stan_expand <- function(tr, e, depth = 0)
     if (!is.null(shape) && (!(e$name %in% stan_symbolic_functions) || e$name %in% c("gp_exp_quad_cov", "cov_exp_quad", "diag_matrix") || prod(shape$n) > 200)) return(e)
   }
   e$arguments = Filter(function(a) a$kind != "bar", e$arguments) # (f_lpdf(y | a))
-  if (e$name %in% c("integrate_ode_rk45", "integrate_ode_bdf", "integrate_ode", "integrate_ode_adams") || grepl("^(ode|dae)_", e$name))
-    stop("convert_stan_model: differential equations (", e$name, ") cannot be translated.")
   own = !is.null(tr$functions[[e$name]])
+  if (!own) stan_refuse_ode(e$name)
+  if (!own && stan_is_ode(e$name)) # (the solution's node, by its name)
+  {
+    if (length(tr$indices) > 0) return(stan_symbolic_call(tr, e)) # (in a loop: the elements)
+    return(stan_name_node(stan_solve_ode(stan_symbolic_environment(tr), e)$ode))
+  }
   if (grepl("_(lcdf|lccdf|cdf)$", e$name) && !own) # (of numbers: a constant)
   {
     value = stan_known(tr, e)
@@ -341,6 +357,21 @@ stan_emit_sums <- function(tr)
     }
 }
 
+# whether an expression has a product of matrices of more than 5,000
+# multiplications, or a matrix of more than 5,000 elements joined from others
+stan_large_product <- function(tr, e)
+{
+  if (!(e$kind %in% c("binary", "call", "unary", "transpose")) || length(tr$indices) > 0 || is.null(tr$declarations)) return(FALSE)
+  if (e$kind == "call" && (!is.null(tr$functions[[e$name]]) || stan_is_ode(e$name))) return(FALSE)
+  shape = function(x) tryCatch(stan_shape_of(tr, x), error = function(err) NULL)
+  if (e$kind == "binary" && e$op == "*")
+  {
+    a = shape(e$left); b = shape(e$right)
+    if (!is.null(a) && !is.null(b) && identical(a$inner, "matrix") && identical(b$inner, "matrix") && prod(a$n)*b$n[2] > 5000) return(TRUE)
+  }
+  any(vapply(if (e$kind == "call") e$arguments else Filter(Negate(is.null), list(e$left, e$right, e$operand)), function(x) stan_large_product(tr, x), logical(1)))
+}
+
 # calls that stan_shape_of and stan_element take element by element
 stan_matrix_calls <- c("diag_pre_multiply", "diag_post_multiply", "quad_form_diag", "multiply_lower_tri_self_transpose", "tcrossprod", "diag_matrix", "rep_vector", "rep_row_vector",
                        "gp_exp_quad_cov", "cov_exp_quad")
@@ -428,11 +459,58 @@ stan_symbolic_function <- function(env, name, a)
       # (each element is written with the maximum of all of them)
       if (length(a[[1]]$v) > 50) stan_compute_stop("log_sum_exp of ", length(a[[1]]$v), " elements is too long to write out (50 at most).")
       largest = Reduce(function(x, y) paste0("max(", x, ", ", y, ")"), v(1))
-      number(if (length(v(1)) == 1) v(1) else paste0(largest, " + log(", paste(paste0("exp(", stan_text_operate("-", v(1), largest), ")"), collapse = " + "), ")")) },
+      products = if (length(v(1)) > 1 && !is.null(env$translation)) stan_log_products(env$translation, v(1))
+      long = if (length(v(1)) == 1) v(1) else paste0(largest, " + log(", paste(paste0("exp(", stan_text_operate("-", v(1), largest), ")"), collapse = " + "), ")")
+      number(if (is.null(products)) long else paste0("ifelse(", products, " > 1e-290, log(", products, "), ", long, ")")) },
     quad_form_diag = if (length(a) == 2) {
       s = v(2); n = length(s)
       stan_make(stan_text_operate("*", stan_text_operate("*", rep(s, n), rep(s, each = n)), v(1)), "matrix", dims = c(n, n)) },
     NULL)
+}
+
+# log_sum_exp of terms that are each a sum of logs, log(a) + log(b): the sum of
+# their products, a*b + ..., as text, or NULL. Its log is the value, without the
+# maximum of the terms, which is written again for each of them. Where the
+# products underflow the long form is still needed (the caller's choice between
+# them). Only for factors that are probabilities, by the declaration of a parameter
+# or by the data: products of others could overflow, and that of two negative ones
+# would be a number, where Stan's logs are not. (The bounds of a transformed
+# parameter are only a check in Stan, so they say nothing here.)
+stan_log_products <- function(tr, texts)
+{
+  probability = function(e)
+  {
+    if (is.numeric(e)) return(e >= 0 && e <= 1)
+    name = if (is.name(e)) e else if (is.call(e) && identical(e[[1]], as.name("["))) e[[2]]
+    if (!is.name(name)) return(FALSE)
+    name = as.character(name)
+    d = tr$declarations[[name]]
+    if (is.null(d) || !is.null(tr$locals[[name]])) return(FALSE)
+    if (d$role == "data") { x = tr$data[[name]]; return(is.numeric(x) && !anyNA(x) && all(x >= 0 & x <= 1)) }
+    if (!identical(d$role, "parameter")) return(FALSE)
+    if (identical(d$type, "simplex")) return(TRUE)
+    bound = function(b) { x = if (!is.null(b)) tryCatch(stan_value(tr, b), error = function(err) NULL); if (length(x) == 1 && !is.na(x)) x else NaN }
+    isTRUE(bound(d$lower) >= 0 && bound(d$upper) <= 1)
+  }
+  factors = function(e)
+  {
+    if (is.call(e) && identical(e[[1]], as.name("(")) && length(e) == 2) return(factors(e[[2]]))
+    if (is.call(e) && identical(e[[1]], as.name("+")) && length(e) == 3)
+    {
+      a = factors(e[[2]]); b = factors(e[[3]])
+      return(if (is.null(a) || is.null(b)) NULL else c(a, b))
+    }
+    if (!is.call(e) || !identical(e[[1]], as.name("log")) || length(e) != 2 || !probability(e[[2]])) return(NULL)
+    paste(deparse(e[[2]], width.cutoff = 500), collapse = " ")
+  }
+  products = character(0)
+  for (text in texts)
+  {
+    f = tryCatch(factors(parse(text = text, keep.source = FALSE)[[1]]), error = function(err) NULL)
+    if (is.null(f)) return(NULL)
+    products = c(products, paste(f, collapse = "*"))
+  }
+  paste(products, collapse = " + ")
 }
 
 # the covariance matrix s^2 exp(-|x_i - x_j|^2/(2 l^2)) of numbers or vectors x (data)
@@ -463,8 +541,11 @@ stan_symbolic_call <- function(tr, e)
   list(kind = "computed", text = text, dims = stan_shape(x), inner = x$inner, arrays = x$arrays)
 }
 
-# a variable of the model as a value, for a symbolic run
-stan_symbolic_variable <- function(tr, name)
+# a variable of the model as a value, for a symbolic run. With whole = FALSE, one
+# with more elements than are written out is only a shape (its texts are NA), for
+# stan_symbolic_index, which writes the elements that are read.
+stan_most_elements <- 5000
+stan_symbolic_variable <- function(tr, name, whole = TRUE)
 {
   d = tr$declarations[[name]]
   if (is.null(d)) stan_compute_stop("the variable ", name, " is not known here.")
@@ -478,7 +559,11 @@ stan_symbolic_variable <- function(tr, name)
   if (d$role == "data") return(stan_as_declared(shape, data, name))
   dims = shape$dims
   if (length(dims) > 2) stan_compute_stop(name, " has more than two dimensions.")
-  if (prod(dims) > 5000) stan_compute_stop(name, " has too many elements to be written out.")
+  if (prod(dims) > stan_most_elements)
+  {
+    if (whole) stan_compute_stop(name, " has too many elements to be written out.")
+    return(c(stan_make(rep(NA_character_, prod(dims)), inner, shape$arrays, shape$int, dims = dims), list(shape_only = TRUE)))
+  }
   text = if (length(dims) == 0) name else if (length(dims) == 1) paste0(name, "[", seq_len(dims), "]") else
     paste0(name, "[", rep(seq_len(dims[1]), dims[2]), ", ", rep(seq_len(dims[2]), each = dims[1]), "]")
   stan_make(text, inner, shape$arrays, shape$int, dims = dims)
@@ -504,6 +589,13 @@ stan_symbolic_index <- function(env, x, indices, e)
     i = stan_compute(env, indices[[k]])
     list(text = stan_text(i$v), kept = !stan_is_number_value(i))
   })
+  for (k in seq_along(dims))
+  {
+    number = stan_text_number(at[[k]]$text)
+    if (any(at[[k]]$text == "NaN")) stan_compute_stop("a value is used before it is assigned.")
+    if (any(!is.na(number) & (number < 1 | number > dims[k]))) stan_compute_stop("an index of ", name, " is outside 1 to ", dims[k], ".")
+  }
+  if (prod(vapply(at, function(i) length(i$text), numeric(1))) > stan_most_elements) stan_compute_stop("too many elements of ", name, " are read to be written out.")
   kept = vapply(at, function(i) i$kept, logical(1))
   text = if (length(dims) == 1) at[[1]]$text else paste0(rep(at[[1]]$text, length(at[[2]]$text)), ", ", rep(at[[2]]$text, each = length(at[[1]]$text)))
   arrays = sum(kept[seq_len(x$arrays)])
@@ -515,13 +607,31 @@ stan_symbolic_index <- function(env, x, indices, e)
 
 # an element of a computed value at an index known only when the model runs: a
 # choice between its expressions, halving at each step
+# (or the one expression they all are with the position's number in it, as
+# a[1, 2], a[2, 2], a[3, 2])
 stan_choose_element <- function(text, index, from = 1)
 {
   if (length(text) == 1) return(text)
   if (length(unique(text)) == 1) return(text[1])
+  same = stan_same_but_position(text, index, from)
+  if (!is.null(same)) return(same)
   half = length(text) %/% 2
   paste0("ifelse(", index, " <= ", from + half - 1, ", ", stan_choose_element(text[seq_len(half)], index, from), ", ",
          stan_choose_element(text[-seq_len(half)], index, from + half), ")")
+}
+
+stan_same_but_position <- function(text, index, from)
+{
+  if (length(text) < 3) return(NULL)
+  whole = "(?<![A-Za-z0-9_.])[0-9]+(?![A-Za-z0-9_.])" # (whole numbers that are not part of a name or of another number)
+  at = gregexpr(whole, text, perl = TRUE)
+  rest = vapply(regmatches(text, at, invert = TRUE), paste, character(1), collapse = "\1")
+  if (length(unique(rest)) > 1) return(NULL)
+  numbers = do.call(rbind, regmatches(text, at))
+  varies = apply(numbers, 2, function(v) length(unique(v)) > 1)
+  if (!all(numbers[, varies] == as.character(from + seq_along(text) - 1))) return(NULL)
+  parts = regmatches(text[1], at[1], invert = TRUE)[[1]]
+  paste0(c(rbind(parts, c(ifelse(varies, index, numbers[1, ]), ""))), collapse = "")
 }
 
 # a computed value as ilike text: whole, or its element

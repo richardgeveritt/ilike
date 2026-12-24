@@ -1770,6 +1770,9 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
         static size_t placeholder_seed = 0;
         std::vector<LikelihoodEstimator*> estimators;
         std::vector<size_t> positions;
+        // (C3410) inside an annealing SMC, each closed form at the power it
+        // has in the current target
+        refuse_held_sequence(model, who);
         for (double f : numbers) {
           const size_t n = size_t(f);
           if (!model.contains("factor") || (n == 0) || (n > model["factor"].size()) || !model["factor"][n - 1].is_list() ||
@@ -1784,7 +1787,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           if (n == prior_factor)
             plate->set_count_labellings(true);
           positions.push_back(estimators.size());
-          estimators.push_back(plate);
+          estimators.push_back(at_held_power(model, n, plate, &placeholder_rng, &placeholder_seed, data));
           if (anneal) {
             // (T1 stage c) the target γ_t γ_{min(t, A)}^{ζ_t − 1}: a second
             // copy with only the anchors present once they have entered, at
@@ -1795,8 +1798,9 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             if (n == prior_factor)
               anchors_only->set_count_labellings(true);
             positions.push_back(estimators.size());
-            estimators.push_back(new AnnealedLikelihoodEstimator(&placeholder_rng, &placeholder_seed, data, anchors_only,
-                                                                 annealing_power, SplitMergeMCMC::power_variable(variable), false));
+            AnnealedLikelihoodEstimator* raised = new AnnealedLikelihoodEstimator(&placeholder_rng, &placeholder_seed, data, anchors_only,
+                                                                                  annealing_power, SplitMergeMCMC::power_variable(variable), false);
+            estimators.push_back(at_held_power(model, n, raised, &placeholder_rng, &placeholder_seed, data));
           }
         }
         VectorFactors* factors = new VectorFactors(estimators);

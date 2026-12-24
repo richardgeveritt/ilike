@@ -1,4 +1,5 @@
 #include "ilike_spectral.h"
+#include "ilike_ode.h"
 #include "sde_kernel.h"
 #include "particle.h"
 #include "distributions.h"
@@ -74,6 +75,12 @@ void SDEKernel::make_copy(const SDEKernel &another)
   this->inverse_flows = another.inverse_flows;
   this->log_jacobians = another.log_jacobians;
   this->flow_steps = another.flow_steps;
+  this->whole_drift = another.whole_drift;
+  this->jacobian = another.jacobian;
+  this->reads_state = another.reads_state;
+  this->tolerance = another.tolerance;
+  this->absolute_tolerance = another.absolute_tolerance;
+  this->stiff = another.stiff;
   this->proposal_parameters = another.proposal_parameters;
 }
 
@@ -95,11 +102,32 @@ void SDEKernel::check() const
   {
     const bool joint = (this->flow != NULL) && (this->inverse_flow != NULL) && (this->log_jacobian != NULL);
     const bool separate = this->per_variable() && !this->inverse_flows.empty() && !this->log_jacobians.empty();
-    if (!joint && !separate)
+    if (!joint && !separate && !this->numerical_flow() && (this->has_nonlinear() || (this->flow != NULL) || this->per_variable()))
       Rcpp::stop("sde with scheme = strang(): the flow of the nonlinear part, its inverse and the log of the determinant of its Jacobian "
-                 "are needed (flow = cpp::f, inverse_flow = cpp::g, log_jacobian = cpp::j).");
+                 "are needed. Write the nonlinear part as expressions, nonlinear = [g1, g2, …], and they are worked out; or give them "
+                 "(flow = cpp::f, inverse_flow = cpp::g, log_jacobian = cpp::j).");
   }
-  if (!this->observed.empty() && (this->scheme == Scheme::strang) && !this->per_variable())
+  if ((this->scheme == Scheme::linear_noise) && (this->jacobian == NULL) && (this->has_nonlinear() || !this->has_A))
+    Rcpp::stop("sde with scheme = linear_noise(): the derivatives of the drift are needed, so write it as expressions: drift = [f1, f2, …], or "
+               "nonlinear = [g1, g2, …] beside linear = A.");
+  if (this->stiff && (this->scheme == Scheme::lie_trotter) && (this->jacobian == NULL))
+    Rcpp::stop("sde with scheme = lie_trotter(stiff = true): the nonlinear part is integrated by a method that needs its derivatives, so write it as expressions: "
+               "drift = [f1, f2, …] or nonlinear = [g1, g2, …].");
+  // (OD5) with exact observations, Strang's step is inverted on the observed
+  // variables alone, so no expression of theirs may read a latent one, and
+  // the other way round
+  if (!this->observed.empty() && (this->scheme == Scheme::strang) && this->numerical_flow())
+  {
+    if (this->variables.size() == this->reads_state.n_rows)
+      for (size_t i = 0; i < this->variables.size(); ++i)
+        for (size_t j = 0; j < this->variables.size(); ++j)
+          if ((this->reads_state(i, j) != 0.0) && (this->is_observed(this->variables[i]) != this->is_observed(this->variables[j])))
+            Rcpp::stop("sde with exact observations: with scheme = strang() the nonlinear part of " + this->variables[i] + " may not read " +
+                       this->variables[j] + ", as only one of them is observed: put that term in linear = A, with nonlinear = […] for the rest" +
+                       ((this->whole_drift != NULL) ? " (drift = […] counts every term it is written with)" : "") +
+                       ", or use lie_trotter(), linear_noise() or euler_maruyama().");
+  }
+  else if (!this->observed.empty() && (this->scheme == Scheme::strang) && !this->per_variable() && (this->has_nonlinear() || (this->flow != NULL)))
     Rcpp::stop("sde with exact observations: scheme = strang() needs the flow given per variable (flow = [cpp::f_y, cpp::f_u], "
                "and likewise inverse_flow and log_jacobian, each a function of its own variable), so that the step can be "
                "inverted on the observed variables alone; this needs a nonlinear part that acts on each variable separately. "
@@ -151,20 +179,181 @@ arma::colvec SDEKernel::flow_at(const arma::colvec &x, double h, const Parameter
     return this->flow(x, h, parameters);
   if (this->per_variable())
     return this->strang_flow(x, h, parameters);
-  if (this->drift == NULL)
+  if (!this->has_nonlinear())
     return x;
+  const arma::mat A = (this->whole_drift != NULL) ? this->A_at(parameters, x.n_elem) : arma::mat();
+  // (OD1, C3350: the step that ode(…) uses too, ilike_ode.h)
   const size_t m = std::max<size_t>(this->flow_steps, 1);
   const double dt = h/double(m);
-  arma::colvec y = x;
+  std::vector<double> y(x.begin(), x.end()), work;
+  auto gamma = [&](double, const double *at, double *slope) {
+    const arma::colvec g = this->nonlinear_part(arma::colvec(at, x.n_elem), A, parameters);
+    std::copy(g.begin(), g.end(), slope); };
+  if (this->tolerance > 0.0) // (OD5)
+  {
+    OdeSolver solver;
+    solver.tolerance = this->tolerance;
+    solver.absolute_tolerance = this->absolute_tolerance;
+    OdeSolution<double> solution;
+    if (this->stiff) // (C3420)
+    {
+      solver.method = OdeSolver::implicit;
+      ode_solve(gamma, y, 0.0, arma::mat(1, 1, arma::fill::value(h)), solver, solution, [&](double, const double *at, arma::mat &J) {
+        J = this->jacobian(arma::colvec(at, x.n_elem), parameters);
+        if ((this->whole_drift != NULL) && this->has_A)
+          J -= A; });
+      return arma::colvec(solution.values);
+    }
+    ode_solve(gamma, y, 0.0, arma::mat(1, 1, arma::fill::value(h)), solver, solution);
+    return arma::colvec(solution.values); // (NaN if there is none)
+  }
+  for (size_t k = 0; k < m; ++k)
+    ode_classical_step(gamma, double(k)*dt, dt, y, work, (double*)NULL);
+  return arma::colvec(y);
+}
+
+arma::colvec SDEKernel::nonlinear_part(const arma::colvec &x, const arma::mat &A, const Parameters &parameters) const
+{
+  if (this->whole_drift == NULL)
+    return this->gamma_at(x, parameters);
+  arma::colvec f = this->whole_drift(x, parameters);
+  if (this->has_A)
+    f -= A*x;
+  return f;
+}
+
+// (OD5) the elements of the stack that strang_flow and the others are to move
+arma::uvec SDEKernel::marked(int which, const Parameters &like) const
+{
+  if (which != 0)
+  {
+    arma::uvec o, l;
+    this->observed_split(like, o, l);
+    return (which == 1) ? o : l;
+  }
+  arma::uword n = 0;
+  for (const std::string &v : this->variables)
+    n += like[v].n_elem;
+  return arma::regspace<arma::uvec>(0, 1, n - 1);
+}
+
+arma::colvec SDEKernel::map_flow(const arma::colvec &x, double h, const Parameters &parameters, const arma::uvec &moved, arma::mat *derivative) const
+{
+  const size_t d = x.n_elem, m = std::max<size_t>(this->flow_steps, 1);
+  const double dt = h/double(m);
+  const arma::mat A = this->A_at(parameters, d);
+  std::vector<double> y(x.begin(), x.end()), work, points(4*d);
+  arma::colvec on(d, arma::fill::zeros);
+  on.elem(moved).ones();
+  auto gamma = [&](double, const double *at, double *slope) {
+    const arma::colvec g = this->nonlinear_part(arma::colvec(at, d), A, parameters);
+    for (size_t i = 0; i < d; ++i)
+      slope[i] = (on[i] != 0.0) ? g[i] : 0.0; };
+  auto D = [&](const double *at) {
+    arma::mat J = this->jacobian(arma::colvec(at, d), parameters);
+    if ((this->whole_drift != NULL) && this->has_A)
+      J -= A;
+    J.each_col() %= on;
+    return J; };
+  if (derivative != NULL)
+    derivative->eye(d, d);
   for (size_t k = 0; k < m; ++k)
   {
-    arma::colvec k1 = this->gamma_at(y, parameters);
-    arma::colvec k2 = this->gamma_at(y + 0.5*dt*k1, parameters);
-    arma::colvec k3 = this->gamma_at(y + 0.5*dt*k2, parameters);
-    arma::colvec k4 = this->gamma_at(y + dt*k3, parameters);
-    y = y + (dt/6.0)*(k1 + 2.0*k2 + 2.0*k3 + k4);
+    ode_classical_step(gamma, double(k)*dt, dt, y, work, (derivative != NULL) ? points.data() : (double*)NULL);
+    if (derivative != NULL)
+    {
+      // (the step's own derivative: the same formula, applied to the stages')
+      const arma::mat &Y = *derivative;
+      const arma::mat K1 = D(&points[0])*Y, K2 = D(&points[d])*(Y + 0.5*dt*K1), K3 = D(&points[2*d])*(Y + 0.5*dt*K2),
+                      K4 = D(&points[3*d])*(Y + dt*K3);
+      *derivative = Y + (dt/6.0)*(K1 + 2.0*K2 + 2.0*K3 + K4);
+    }
   }
-  return y;
+  return arma::colvec(y);
+}
+
+// z with map_flow(z) = x, by Newton's method from the flow run backwards; NaN
+// if there is none (x is not a value the flow takes)
+arma::colvec SDEKernel::map_inverse(const arma::colvec &x, double h, const Parameters &parameters, const arma::uvec &moved) const
+{
+  arma::colvec z = this->map_flow(x, -h, parameters, moved, NULL);
+  const double scale = 1.0 + arma::abs(x).max();
+  double before = arma::datum::inf;
+  for (int k = 0; k < 50; ++k)
+  {
+    arma::mat D;
+    if (!z.is_finite())
+      break;
+    const arma::colvec r = this->map_flow(z, h, parameters, moved, &D) - x;
+    const double size = arma::abs(r).max();
+    // (done when rounding is all that is left)
+    if ((size <= 1e-15*scale) || ((size <= 1e-11*scale) && (size >= 0.5*before)))
+      return z;
+    arma::colvec step;
+    if (!r.is_finite() || !D.is_finite() || !arma::solve(step, D, r, arma::solve_opts::no_approx))
+      break;
+    z -= step;
+    before = size;
+  }
+  return arma::colvec(x.n_elem, arma::fill::value(arma::datum::nan));
+}
+
+// (OD6) the mean and covariance of the linear noise approximation after h
+void SDEKernel::linear_noise_moments(const Parameters &parameters, const arma::colvec &x, double h, const arma::mat &A, const arma::mat &Sigma,
+                                     arma::colvec &mean, arma::mat &covariance) const
+{
+  const arma::uword d = x.n_elem;
+  const arma::mat Q = Sigma*Sigma.t();
+  if ((Q.n_rows != d) || (Q.n_cols != d))
+    Rcpp::stop("sde: diffusion does not have the state's number of rows.");
+  auto drift_jacobian = [&](const arma::colvec &m) {
+    if (this->jacobian == NULL)
+      return A;
+    const arma::mat J = this->jacobian(m, parameters);
+    return (this->whole_drift != NULL) ? J : arma::mat(A + J); };
+  auto slopes = [&](double, const double *y, double *dy) {
+    const arma::colvec m(y, d);
+    const arma::mat S(y + d, d, d);
+    arma::colvec f;
+    arma::mat J;
+    if (this->whole_drift != NULL)
+      f = this->whole_drift(m, parameters);
+    else
+      f = A*m + this->gamma_at(m, parameters);
+    if (this->jacobian != NULL)
+      J = this->jacobian(m, parameters);
+    if (this->whole_drift == NULL)
+      J = (this->jacobian != NULL) ? arma::mat(A + J) : A;
+    const arma::mat JS = J*S, dS = JS + JS.t() + Q;
+    std::copy(f.begin(), f.end(), dy);
+    std::copy(dS.begin(), dS.end(), dy + d); };
+  std::vector<double> start(d + d*d, 0.0);
+  std::copy(x.begin(), x.end(), start.begin());
+  OdeSolver solver;
+  solver.tolerance = this->tolerance;
+  solver.absolute_tolerance = this->absolute_tolerance;
+  OdeSolution<double> solution;
+  if (this->stiff)
+  {
+    // (C3420) the derivatives of the two equations: J for m, and for S those of
+    // J S + S J', I (x) J + J (x) I. That S's rate also depends on m, through
+    // J(m), would need second derivatives of the drift. It is left out: m does
+    // not depend on S, so Newton's method finds m, and then S, whose equation
+    // is linear, in one step more
+    solver.method = OdeSolver::implicit;
+    ode_solve(slopes, start, 0.0, arma::mat(1, 1, arma::fill::value(h)), solver, solution, [&](double, const double *y, arma::mat &K) {
+      const arma::mat J = drift_jacobian(arma::colvec(y, d)), I = arma::eye(d, d);
+      K.zeros(d + d*d, d + d*d);
+      K.submat(0, 0, d - 1, d - 1) = J;
+      K.submat(d, d, d + d*d - 1, d + d*d - 1) = arma::kron(I, J) + arma::kron(J, I); });
+  }
+  else
+    ode_solve(slopes, start, 0.0, arma::mat(1, 1, arma::fill::value(h)), solver, solution);
+  mean = arma::colvec(solution.values.data(), d);
+  covariance = arma::mat(solution.values.data() + d, d, d);
+  covariance = 0.5*(covariance + covariance.t());
+  if (!solution.failure.empty()) // (no solution: a step to nowhere, whose density is not a number, as an exploding flow's)
+    covariance.eye();
 }
 
 std::vector<std::pair<arma::uword, arma::uword>> SDEKernel::blocks(const Parameters &like) const
@@ -194,6 +383,8 @@ static bool chosen(int which, bool observed)
 
 arma::colvec SDEKernel::strang_flow(const arma::colvec &x, double h, const Parameters &like, int which) const
 {
+  if (!this->per_variable() && (this->flow == NULL)) // (OD5; no nonlinear part: the identity)
+    return this->has_nonlinear() ? this->map_flow(x, h, like, this->marked(which, like), NULL) : x;
   if (!this->per_variable())
     return this->flow(x, h, like);
   const auto b = this->blocks(like);
@@ -212,6 +403,8 @@ arma::colvec SDEKernel::strang_flow(const arma::colvec &x, double h, const Param
 
 arma::colvec SDEKernel::strang_inverse(const arma::colvec &x, double h, const Parameters &like, int which) const
 {
+  if (!this->per_variable() && (this->flow == NULL))
+    return this->has_nonlinear() ? this->map_inverse(x, h, like, this->marked(which, like)) : x;
   if (!this->per_variable())
     return this->inverse_flow(x, h, like);
   const auto b = this->blocks(like);
@@ -230,6 +423,18 @@ arma::colvec SDEKernel::strang_inverse(const arma::colvec &x, double h, const Pa
 
 double SDEKernel::strang_log_jacobian(const arma::colvec &w, double h, const Parameters &like, int which) const
 {
+  if (!this->per_variable() && (this->flow == NULL))
+  {
+    if (!this->has_nonlinear())
+      return 0.0;
+    if (!w.is_finite())
+      return arma::datum::nan;
+    arma::mat D;
+    this->map_flow(w, h, like, this->marked(which, like), &D);
+    double value, sign;
+    arma::log_det(value, sign, D);
+    return value;
+  }
   if (!this->per_variable())
     return this->log_jacobian(w, h, like);
   const auto b = this->blocks(like);
@@ -255,9 +460,20 @@ void SDEKernel::moments(const Parameters &parameters, const arma::colvec &x, arm
   const double h = this->step_length(parameters);
   const arma::mat A = this->A_at(parameters, x.n_elem);
   const arma::mat Sigma = this->Sigma_at(parameters);
+  if (Sigma.is_zero())
+    Rcpp::stop("sde: the diffusion is 0, so the state is not random and a step has no density. A state without noise is the solution of "
+               "an ordinary differential equation: x <- ode(drift = [...], initial = [...], times = ...).");
+  if (this->scheme == Scheme::linear_noise)
+  {
+    this->linear_noise_moments(parameters, x, h, A, Sigma, mean, covariance);
+    return;
+  }
   if (this->scheme == Scheme::euler_maruyama)
   {
-    mean = x + h*(A*x + this->gamma_at(x, parameters));
+    if (this->whole_drift != NULL)
+      mean = x + h*this->whole_drift(x, parameters);
+    else
+      mean = x + h*(A*x + this->gamma_at(x, parameters));
     covariance = h*Sigma*Sigma.t();
     if ((covariance.n_rows != x.n_elem) || (covariance.n_cols != x.n_elem))
       Rcpp::stop("sde: diffusion does not have the state's number of rows.");
@@ -433,7 +649,8 @@ void SDEKernel::conditioned_step(const Parameters &from, const Data &values, arm
     full.elem(fixed) = y;
     const arma::colvec w = this->strang_inverse(full, 0.5*h, from, 1);
     const arma::colvec w_o = w.elem(fixed);
-    log_marginal = dmvnorm(w_o, arma::colvec(m.elem(fixed)), arma::mat(S.submat(fixed, fixed))) - this->strang_log_jacobian(w, 0.5*h, from, 1);
+    log_marginal = !w_o.is_finite() ? -arma::datum::inf :
+      (dmvnorm(w_o, arma::colvec(m.elem(fixed)), arma::mat(S.submat(fixed, fixed))) - this->strang_log_jacobian(w, 0.5*h, from, 1));
     y = w_o;
     if (free.n_elem > 0)
       this->conditioned(m, S, fixed, free, w_o, mean, covariance);
@@ -563,6 +780,8 @@ double SDEKernel::specific_evaluate_kernel(const Particle &proposed_particle,
     const double h = this->step_length(at);
     this->moments(at, this->strang_flow(x, 0.5*h, at), mean, covariance);
     arma::colvec w = this->strang_inverse(x_new, 0.5*h, at);
+    if (!w.is_finite()) // (a point that the flow does not reach)
+      return -arma::datum::inf;
     return dmvnorm(w, mean, covariance) - this->strang_log_jacobian(w, 0.5*h, at);
   }
   this->moments(at, x, mean, covariance);

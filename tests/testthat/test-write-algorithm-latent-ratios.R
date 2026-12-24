@@ -243,3 +243,72 @@ test_that("annealed and averaged: what is not written out", {
   in_new_folder(c(estimate, "algorithm g {", "  for (t in 1:3) move w = metropolis(norm_rw(z[t], 0.9))", "  move m = annealed(norm_rw(theta, 1), bridges = 2, kernel = w)", "  termination = iterations(3)", "}"),
                 function(file) expect_match(ilike::write_algorithm(MCMC(file), format = "markdown"), "it is annealed, in a model with a factor that is an estimate", fixed = TRUE))
 })
+
+# one target of an SMC sampler, at power 0.4: the particles after the moves, against the same step made here
+# from the particles that were resampled
+compare_smc = function(moves, simulate, text, particles = 5000)
+  in_new_folder(c(model, "algorithm g {", paste0("  ", moves), "  sequence = annealing(p, [0, 0.4, 1])", "}"), function(file)
+  {
+    written = ilike::write_algorithm(SMC(file, number_of_particles = particles), format = "markdown")
+    all_written(written, text)
+    ilike::SMC(file, number_of_particles = particles, seed = 1, results_name = "r", smc_iterations_to_store = 10)
+    o = ilike::load_smc_output("r", wide = TRUE)
+    state = function(g) as.matrix(g[c("theta_1", "z_1", "z_2", "z_3")])
+    after = o[o$Target == 2, ]
+    before = state(o[o$Target == 1, ])[after$AncestorIndex, ]
+    seen = state(after)
+    set.seed(2)
+    simulated = t(apply(before, 1, function(x) unlist(simulate(x[1], x[-1]))))
+    expect_gt(suppressWarnings(prop.test(c(sum(seen[, 1] == before[, 1]), sum(simulated[, 1] == before[, 1])), c(particles, particles)))$p.value, 1e-3)
+    for (direction in c(asplit(diag(4), 1), list(rep(1, 4), c(1, -1, -1, -1))))
+    {
+      expect_gt(suppressWarnings(ks.test(seen %*% direction, simulated %*% direction))$p.value, 1e-4)
+      expect_gt(suppressWarnings(ks.test((seen - before) %*% direction, (simulated - before) %*% direction))$p.value, 1e-4)
+    }
+  })
+log_pi_smc = function(theta, z) dnorm(theta, 0, 2, log = TRUE) + sum(dnorm(z, theta, 0.8, log = TRUE)) + 0.4 * sum(dnorm(y, z, 1, log = TRUE))
+
+test_that("annealed and averaged moves inside SMC", {
+  skip_on_cran()
+  walk = function(theta, z)
+  {
+    for (j in 1:3)
+    {
+      new = replace(z, j, z[j] + 0.9 * rnorm(1))
+      if (log(runif(1)) < log_pi_smc(theta, new) - log_pi_smc(theta, z)) z = new
+    }
+    theta_new = theta + 1.5 * rnorm(1)
+    decide(theta, z, theta_new, z, log_pi_smc(theta_new, z) - log_pi_smc(theta, z))
+  }
+  kernel = "for (t in 1:3) move w = metropolis(norm_rw(z[t], 0.9))"
+  compare_smc(c(kernel, "move m = annealed(norm_rw(theta, 1.5), bridges = 0, kernel = w)"), walk, "An annealed move without bridges: $r = \\gamma_{t}")
+  # with bridges, through targets made from gamma_t
+  path = function(theta, z)
+  {
+    for (j in 1:3)
+    {
+      new = replace(z, j, z[j] + 0.9 * rnorm(1))
+      if (log(runif(1)) < log_pi_smc(theta, new) - log_pi_smc(theta, z)) z = new
+    }
+    theta_new = theta + 1.5 * rnorm(1)
+    rho = function(t) function(z) log_pi_smc(theta + t * (theta_new - theta), z)
+    log_r = 0
+    z_new = z
+    for (k in 1:3)
+    {
+      log_r = log_r + rho(k / 3)(z_new) - rho((k - 1) / 3)(z_new)
+      if (k < 3) z_new = walks(z_new, rho(k / 3), 0.9)
+    }
+    decide(theta, z, theta_new, z_new, log_r)
+  }
+  compare_smc(c(kernel, "move m = annealed(norm_rw(theta, 1.5), bridges = 2, kernel = w)"), path, c("\\gamma_{t}\\left(\\theta + t_{k}", "t_{k} = k / 3"))
+  in_new_folder(c(model, "algorithm g {", paste0("  ", kernel), "  move m = conditional_smc(z, particles = 3, bridges = 2, kernel = w)", "  sequence = annealing(p, [0, 0.4, 1])", "}"), function(file)
+    all_written(ilike::write_algorithm(SMC(file, number_of_particles = 10), format = "markdown"), "\\gamma_{t}\\left(z\\right)^{\\kappa_{k}}"))
+  in_new_folder(c(model, "algorithm g {", paste0("  ", kernel), "  move m = conditional_smc(z, particles = 3, bridges = 2, kernel = w)", "  sequence = data(p, [0, 0.4, 1])", "}"), function(file)
+    expect_error(ilike::write_algorithm(SMC(file, number_of_particles = 10)), "bridges is not available with sequence = data"))
+  own = list(function(n, psi, j) rnorm(n, psi, 0.8), function(x, psi, j) dnorm(x, psi, 0.8, log = TRUE))
+  step = function(theta) list(theta = theta + 1.1 * rnorm(1), log_extra = function(z) 0)
+  for (refresh in c(TRUE, FALSE))
+    compare_smc(paste0("move m = averaged(norm_rw(theta, 1.1), latent = z, points = 4", if (refresh) "" else ", refresh = false", ")"), function(theta, z) candidates(theta, z, step, 4, own[[1]], own[[2]], refresh, log_pi. = log_pi_smc),
+                "\\frac{\\gamma_{t}\\left(\\vartheta, z^{j \\to v}\\right)}{\\gamma_{t}\\left(\\vartheta, z\\right)}")
+})

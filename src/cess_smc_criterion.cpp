@@ -1,4 +1,5 @@
 #include "cess_smc_criterion.h"
+#include "ess_smc_criterion.h"
 #include "utils.h"
 #include "smc_output.h"
 #include "ensemble_kalman_output.h"
@@ -76,7 +77,9 @@ void CESSSMCCriterion::find_desired_criterion(SMCOutput* current_state)
 
 double CESSSMCCriterion::operator()(const Ensemble &particles) const
 {
-  Rcpp::stop("ESSSMCCriterion::operator() - not written yet.");
+  // (C3370) an ensemble's members have equal weights before the step, and
+  // its unnormalised weights are the step's alone: the CESS is then the ESS
+  return ESSSMCCriterion(this->desired_criterion)(particles);
 }
 
 void CESSSMCCriterion::find_desired_criterion(EnsembleKalmanOutput* current_state)

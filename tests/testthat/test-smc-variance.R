@@ -59,7 +59,7 @@ test_that("the variance estimate: importance sampling's formula without resampli
   expect_true(is.finite(attr(x, "relative_variance")))
   expect_true(attr(x, "distinct_ancestors") >= 1 && attr(x, "distinct_ancestors") <= N)
   expect_null(attr(x, "variance_note"))
-  # so are waste-free chains, which draw their chains' starts multinomially
+  # so are waste-free chains, when they draw their chains' starts multinomially
   x = suppressMessages(SMC_with_MCMC(rm, number_of_particles = N, waste_free_chains = 20, seed = 1))
   expect_true(is.finite(attr(x, "relative_variance")))
   expect_null(attr(x, "variance_note"))
@@ -76,6 +76,10 @@ test_that("the variance estimate: importance sampling's formula without resampli
   expect_true(is.na(attr(x, "relative_variance")))
   expect_match(attr(x, "variance_note"), "resampling_scheme = multinomial", fixed = TRUE)
   expect_true(attr(x, "distinct_ancestors") >= 1)
+  # and for waste-free chains, whose starts are drawn by the same scheme
+  x = suppressMessages(SMC_with_MCMC(r, number_of_particles = N, waste_free_chains = 20, seed = 1))
+  expect_true(is.na(attr(x, "relative_variance")))
+  expect_match(attr(x, "variance_note"), "resampling_scheme = multinomial", fixed = TRUE)
 
   # the particle filter returns it too; marginal SMC does not (its weights
   # depend on the whole previous generation, outside any theory)

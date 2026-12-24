@@ -126,6 +126,9 @@ public:
   void set_resampling_scheme(ResamplingScheme scheme);
   bool can_draw() const { return this->draw_mcmc != NULL; }
   // (L11) the path is a geometric bridge (BridgeLikelihoodEstimator factors)
+  // (C3410) the variables of the sequence that the move is inside, which its
+  // factors read: given to the run from the state (where they are fixed)
+  void set_held_variables(const std::vector<std::string> &names_in) { this->held_variables = names_in; }
   void set_geometric(bool geometric_in) { this->geometric = geometric_in; }
 
 protected:
@@ -165,6 +168,7 @@ protected:
   std::vector<std::string> variables;
   std::vector<std::string> normaliser;
   std::vector<std::shared_ptr<void>> kept;
+  std::vector<std::string> held_variables;
   bool geometric = false;
 };
 

@@ -45,7 +45,8 @@ sqrt, abs, invlogit (sigmoid), log1p, expm1, sin, cos, tanh, gammaln,
 minimum, maximum and softmax; comparisons and switch; indexing by numbers, slices, data and discrete
 variables; matrix products, transposes, diagonals, sums, stack and
 concatenate, and, in the mean and covariance of MvNormal and MvStudentT,
-inverses and solutions of linear systems; Data, Deterministic and Potential.
+inverses and solutions of linear systems; Cholesky factors; series built by pytensor.scan;
+pm.logp; Data, Deterministic and Potential.
 Indices and the values of a Categorical variable, which count from 0 in PyMC,
 count from 1 in the converted file, as do those of a DiscreteUniform (a
 comment in the file says what to add), and an observed Geometric, which counts
@@ -61,6 +62,23 @@ and the posterior are the same, in other coordinates. The distribution of
 the standard deviations must be one of positive numbers. A switch becomes
 ifelse(condition, a, b).
 
+The Cholesky factor of a matrix that depends on parameters (pt.linalg.cholesky)
+is written as two matrices of deterministic nodes, covariance1 and factor1,
+each element of the factor from those before it. An MvNormal given that
+factor as chol uses the covariance matrix itself.
+
+A series built by pytensor.scan becomes a deterministic node that reads its own
+earlier elements (series1, one for each state of the scan), its first values
+included. The scan must have a known number of steps, states that are numbers
+or vectors, and the parameters that its step reads given in non_sequences.
+
+A distribution cut at limits by pm.Truncated is translated if its parameters
+and limits are known numbers: a parameter then has a flat prior between the
+limits, with the density as a term of the model, and data have their
+distribution, with the log of the probability between the limits taken away.
+A StudentT, Cauchy or Laplace around 0 cut at 0 becomes a half distribution or
+an exponential one, whatever its scale.
+
 Calculations on data alone are done by Python, and their results
 are written in the data section as data1, data2 and so on. Partly missing
 data are translated as PyMC treats them: the data y become y_observed, and
@@ -71,7 +89,7 @@ that no distribution reads is left out, with a warning.
 Anything else stops with a message naming the variable: among others,
 variables with more than two dimensions, Wishart, LKJCorr,
 Censored, time series distributions, Gaussian
-processes, CustomDist, pm.logp of a distribution with random parameters,
+processes, CustomDist,
 minibatches, mixtures of different distributions of vectors or with a
 covariance matrix for each component, and transforms other than PyMC's own and
 ordered (increasing).

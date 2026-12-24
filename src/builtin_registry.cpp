@@ -47,6 +47,7 @@ std::string role_block(BuiltinRole role)
     case BuiltinRole::Lookahead: return "lookahead";
     case BuiltinRole::Twisting: return "twisting";
     case BuiltinRole::SDEScheme: return "scheme";
+    case BuiltinRole::ODESolver: return "solver";
   }
   return "";
 }
@@ -80,6 +81,7 @@ std::string role_description(BuiltinRole role)
     case BuiltinRole::Lookahead: return "particle filter look-ahead";
     case BuiltinRole::Twisting: return "particle filter twisting";
     case BuiltinRole::SDEScheme: return "SDE scheme";
+    case BuiltinRole::ODESolver: return "ODE solver";
   }
   return "";
 }
@@ -406,6 +408,14 @@ static bool same_name(const std::string &a, const std::string &b)
   return true;
 }
 
+std::string target_ess_refusal()
+{
+  return "target = ess(...) is not available: use target = cess(...), the conditional effective sample size, which measures the step to the "
+         "next target alone. (ess also counts the unevenness that the weights had before the step, so unless the particles are resampled at "
+         "every step it makes the steps very small, or never ends. With resampling at every step the two are equal.) "
+         "resampling = ess(...) is available.";
+}
+
 const Builtin &find_builtin(const std::string &name, BuiltinRole role)
 {
   const std::vector<Builtin> &registry = builtin_registry();
@@ -418,6 +428,8 @@ const Builtin &find_builtin(const std::string &name, BuiltinRole role)
       return entry;
     other_role = &entry;
   }
+  if ((other_role != nullptr) && (role == BuiltinRole::AdaptiveTarget) && (other_role->name == "ess"))
+    Rcpp::stop(target_ess_refusal());
   if (other_role != nullptr)
   {
     std::string blocks;

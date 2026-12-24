@@ -137,17 +137,8 @@ void AnnealedLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed
   // (U9 R5) the inner estimate's sign (the target is its absolute value to the power)
   this->sign = this->estimator_output->sign;
   
-  if (this->estimator->use_constant)
   {
-    if (this->estimator->constant_power!=0.0)
-      this->log_likelihood = this->estimator->constant_power * this->estimator_output->log_likelihood;
-    else
-      this->log_likelihood = 0.0;
-  }
-  else
-  {
-    double current_power = this->estimator->function_power(parameters,
-                                                           this->estimator->power_variable);
+    double current_power = this->estimator->power_at(parameters);
     if (current_power!=0.0)
       this->log_likelihood = current_power * this->estimator_output->log_likelihood;
     else
@@ -170,9 +161,7 @@ void AnnealedLikelihoodEstimatorOutput::reweight_from_inner(const Parameters &pa
 
 double AnnealedLikelihoodEstimatorOutput::power(const Parameters &parameters) const
 {
-  if (this->estimator->use_constant)
-    return this->estimator->constant_power;
-  return this->estimator->function_power(parameters, this->estimator->power_variable);
+  return this->estimator->power_at(parameters);
 }
 
 bool AnnealedLikelihoodEstimatorOutput::change_in_place(const Parameters &parameters,
@@ -235,21 +224,8 @@ void AnnealedLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_give
     this->estimator_output->subsample_evaluate_smcadaptive_part_given_smcfixed(parameters);
   }
   
-  if (this->estimator->use_constant)
   {
-    if (this->estimator->constant_power!=0.0)
-    {
-      this->subsample_log_likelihood = this->estimator->constant_power * this->estimator_output->subsample_log_likelihood;
-    }
-    else
-    {
-      this->subsample_log_likelihood = 0.0;
-    }
-  }
-  else
-  {
-    double current_power = this->estimator->function_power(parameters,
-                                                           this->estimator->power_variable);
+    double current_power = this->estimator->power_at(parameters);
     if (current_power!=0.0)
       this->subsample_log_likelihood = current_power * this->estimator_output->subsample_log_likelihood;
     else
@@ -268,25 +244,8 @@ arma::mat AnnealedLikelihoodEstimatorOutput::get_gradient_of_log(const std::stri
   if (this->estimator->skip_at_zero && (this->power(x) == 0.0))
     return zero_gradient(variable, x);
   arma::mat gradient;
-  if (this->estimator->use_constant)
   {
-    if (this->estimator->constant_power!=0.0)
-    {
-      gradient = this->estimator->constant_power * this->estimator_output->get_gradient_of_log(variable,
-                                                                                               x);
-    }
-    else
-    {
-      arma::mat grad = this->estimator_output->get_gradient_of_log(variable,
-                                                                   x);
-      gradient = arma::mat(grad.n_rows,grad.n_cols);
-      gradient.fill(0.0);
-    }
-  }
-  else
-  {
-    double current_power = this->estimator->function_power(x,
-                                                           this->estimator->power_variable);
+    double current_power = this->estimator->power_at(x);
     if (current_power!=0.0)
     {
       gradient = current_power * this->estimator_output->get_gradient_of_log(variable,
@@ -373,8 +332,7 @@ arma::mat AnnealedLikelihoodEstimatorOutput::get_second_gradient_of_log(const st
   arma::mat zeros(x[variable1].n_elem, x[variable2].n_elem, arma::fill::zeros);
   if (this->estimator->skip_at_zero && (this->power(x) == 0.0))
     return zeros;
-  double power = this->estimator->use_constant ? this->estimator->constant_power
-                                               : this->estimator->function_power(x, this->estimator->power_variable);
+  double power = this->estimator->power_at(x);
   if (power == 0.0)
     return zeros;
   return power * this->estimator_output->get_second_gradient_of_log(variable1, variable2, x);
@@ -390,8 +348,7 @@ std::vector<arma::mat> AnnealedLikelihoodEstimatorOutput::get_gradients_of_log(c
       zeros.push_back(zero_gradient(v, x));
     return zeros;
   }
-  double power = this->estimator->use_constant ? this->estimator->constant_power
-                                               : this->estimator->function_power(x, this->estimator->power_variable);
+  double power = this->estimator->power_at(x);
   std::vector<arma::mat> gradients = this->estimator_output->get_gradients_of_log(variables, x);
   for (arma::mat &gradient : gradients)
   {
@@ -407,25 +364,8 @@ arma::mat AnnealedLikelihoodEstimatorOutput::subsample_get_gradient_of_log(const
                                                                            const Parameters &x)
 {
   arma::mat gradient;
-  if (this->estimator->use_constant)
   {
-    if (this->estimator->constant_power!=0.0)
-    {
-      gradient = this->estimator->constant_power * this->estimator_output->subsample_get_gradient_of_log(variable,
-                                                                                                         x);
-    }
-    else
-    {
-      arma::mat grad = this->estimator_output->subsample_get_gradient_of_log(variable,
-                                                                             x);
-      gradient = arma::mat(grad.n_rows,grad.n_cols);
-      gradient.fill(0.0);
-    }
-  }
-  else
-  {
-    double current_power = this->estimator->function_power(x,
-                                                           this->estimator->power_variable);
+    double current_power = this->estimator->power_at(x);
     if (current_power!=0.0)
     {
       gradient = current_power * this->estimator_output->subsample_get_gradient_of_log(variable,
@@ -550,17 +490,8 @@ double AnnealedLikelihoodEstimatorOutput::smcadaptive_from_summary(const double 
     inner = values[0];
   else
     inner = this->estimator_output->smcadaptive_from_summary(values, parameters);
-  if (this->estimator->use_constant)
   {
-    if (this->estimator->constant_power!=0.0)
-      return this->estimator->constant_power * inner;
-    else
-      return 0.0;
-  }
-  else
-  {
-    double current_power = this->estimator->function_power(parameters,
-                                                           this->estimator->power_variable);
+    double current_power = this->estimator->power_at(parameters);
     if (current_power!=0.0)
       return current_power * inner;
     else

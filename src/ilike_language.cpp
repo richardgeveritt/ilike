@@ -580,16 +580,21 @@ private:
       target.push_back(this->arguments("]"), "elements");
       add_position(target, first);
       const Token &next = this->lexer.peek();
-      if (!this->is_symbol(next, "~"))
-        this->lexer.error(next.line, next.column, "expected \"~\" after a list of variables ([y, u] ~ sde(…)), found " + describe(next) + ".");
+      // (OD2) [u, v] <- ode(…)
+      const bool node_next = this->is_symbol(next, "<") && this->is_symbol(this->lexer.peek(1), "-") &&
+                             this->lexer.peek(1).line == next.line && this->lexer.peek(1).column == next.column + 1;
+      if (!node_next && !this->is_symbol(next, "~"))
+        this->lexer.error(next.line, next.column, "expected \"~\" or \"<-\" after a list of variables ([y, u] ~ sde(…), [u, v] <- ode(…)), found " + describe(next) + ".");
       this->lexer.next();
+      if (node_next)
+        this->lexer.next();
       this->skip_newlines_inside();
       RecipeValue node = RecipeValue::list();
       node.push_back(RecipeValue(std::string()), "keyword");
       node.push_back(RecipeValue::list(), "type_arguments");
       node.push_back(RecipeValue::list(), "constraints");
       node.push_back(target, "target");
-      node.push_back(RecipeValue(std::string("~")), "operator");
+      node.push_back(RecipeValue(std::string(node_next ? "<-" : "~")), "operator");
       node.push_back(this->expression(), "value");
       add_position(node, first);
       return node;

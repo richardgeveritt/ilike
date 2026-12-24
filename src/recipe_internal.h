@@ -325,6 +325,16 @@ InvolutionFunctions *read_involution_functions(const RecipeValue &settings, cons
 // at k' annealed from the start f0 (the model at k, through the map)
 SMCPath *make_jump_path(RandomNumberGenerator *rng, size_t *seed, Data *data, const RecipeValue &model, const RecipeValue &model_parameters, const RecipeValue &path, const std::vector<double> &path_factors, bool reversed);
 RecipeValue with_appended_factors(const RecipeValue &model, const CancellationPlan &plan);
+// (C3410) the model given to an algorithm's moves, with the sequence that the
+// moves are inside: a sampler that a move builds from the model (bridges) has
+// each factor at the power it has in the sequence's current target
+RecipeValue with_held_sequence(const RecipeValue &model, const CancellationPlan &plan, const std::vector<std::string> &types,
+                               const std::vector<std::string> &variables, bool is_path = false);
+// stops when the bridges of a move cannot follow that sequence
+void refuse_held_sequence(const RecipeValue &model, const std::string &who);
+std::vector<std::string> held_sequence_variables(const RecipeValue &model);
+// the model's factor `number` (from 1), or a part of it, at the power it has in that sequence (takes the estimator)
+LikelihoodEstimator *at_held_power(const RecipeValue &model, size_t number, LikelihoodEstimator *estimator, RandomNumberGenerator *rng, size_t *seed, Data *data);
 // (dev/algorithms/conditional-smc.md B3) the names of a latent path of several
 // state variables, joined by commas in the recipe ("x,v"; one name as it is)
 std::vector<std::string> split_path_names(const std::string &joined);

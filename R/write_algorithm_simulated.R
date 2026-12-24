@@ -26,7 +26,7 @@ simulated_factor_section <- function(k, f, w)
     not_described(options[[used[1]]])
   known_settings(f, c("simulate_data_model", "sbi_likelihood", "data_variable", "summary_statistics", "generator_jacobian", "generator_vjp", "summary_jacobian", "generator_noise_dimension",
                       "simulate_given_data", "generator_jacobian_given_data", "generator_vjp_given_data", "sbi_covariates", "sbi_rows", "rows_from",
-                      "forecast_simulate", "forecast_from", "forecast_rows", "forecast_jacobian", "forecast_vjp"), "the factor")
+                      "forecast_simulate", "forecast_from", "forecast_rows", "forecast_jacobian", "forecast_vjp", "surrogate", "surrogate_for"), "the factor")
   a = bound_arguments(f$sbi_likelihood, "sbi_likelihood", w$constants)
   # (what is stored, and how the work is shared, change no draw's distribution)
   for (option in c("store_output", "parallel", "grain_size"))
@@ -82,7 +82,9 @@ abc_text <- function(a, M, summarised, symbol, w)
   tolerance = argument(a, "tolerance")
   sequence = Filter(Negate(is.null), lapply(w$recipe$method, function(m) m$smc_sequence))
   follows = w$smc && (length(sequence) > 0) && (variable %in% unlist(lapply(sequence, function(s) s$variables)))
-  epsilon = if (follows) paste0("$\\epsilon$, the tolerance: the value of ", document$code(variable), " at the target $\\gamma_{t}$, given by the sequence")
+  passed = w$smc && any(vapply(unlist(w$recipe[move_kinds], recursive = FALSE), function(e) is.list(e) && identical(e$screen_pass$variable, variable), logical(1)))
+  epsilon = if (passed) paste0("$\\epsilon$, the tolerance: the value of ", document$code(variable), ", chosen at each target as described with the move")
+            else if (follows) paste0("$\\epsilon$, the tolerance: the value of ", document$code(variable), " at the target $\\gamma_{t}$, given by the sequence")
             else where_item("\\epsilon", tolerance, w, "the tolerance")
   s = if (summarised) "s_{j}" else "z_{j}"
   observed = if (summarised) "S\\left(y\\right)" else "y"
@@ -90,7 +92,7 @@ abc_text <- function(a, M, summarised, symbol, w)
     document$steps(list(paste0("For $j = 1, \\ldots, ", M, "$, independently: simulate a data set $z_{j}$ given $X$", if (summarised) ", and find $s_{j} = S\\left(z_{j}\\right)$." else "."),
                         "Average a kernel over them, which is large when they are close to the data:")),
     document$display(c(paste0("\\hat{", symbol, "}\\left(X\\right) &= \\frac{1}{", M, "} \\sum_{j = 1}^{", M, "} K\\left(", s, "\\right)"), kernel)))
-  infinite = if (follows || is.infinite(tolerance)) document$paragraph("For $\\epsilon = \\infty$ the kernel is 1.")
+  infinite = if (!passed && (follows || is.infinite(tolerance))) document$paragraph("For $\\epsilon = \\infty$ the kernel is 1.")
   if (!discrepancy)
   {
     argument(a, "scale_variable")

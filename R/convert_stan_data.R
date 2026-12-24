@@ -231,9 +231,20 @@ stan_index <- function(env, x, indices, name, e)
   {
     if (e$target$kind == "name" && !is.null(env$translation) && is.null(env$values[[e$target$name]])) return(stan_symbolic_index(env, x, indices, e))
     # an element of a value: a choice between its elements
-    if (length(indices) != 1 || length(stan_shape(x)) > 2) stan_compute_stop("an index of ", name, " depends on a parameter or on the index of a loop of the model.")
-    i = stan_plain(stan_compute(env, indices[[1]]))
-    if (!stan_is_number_value(i)) stan_compute_stop("an index of ", name, " depends on a parameter or on the index of a loop of the model.")
+    refused = function() stan_compute_stop("an index of ", name, " depends on a parameter or on the index of a loop of the model.")
+    if (sum(late) != 1) refused()
+    i = stan_plain(stan_compute(env, indices[[which(late)]]))
+    if (!stan_is_number_value(i)) refused()
+    if (length(indices) > 1)
+    {
+      # (z[n, 2]: the others first, the whole of this dimension kept)
+      all = indices
+      all[[which(late)]] = list(kind = "all")
+      number = vapply(indices, function(k) !(k$kind %in% c("all", "range")) && stan_is_number_value(stan_compute(env, k)), logical(1))
+      if (!all(number) || length(indices) != length(stan_shape(x))) refused() # (one element)
+      x = stan_index(env, x, all, name, e)
+    }
+    if (length(stan_shape(x)) > 2) refused()
     text = matrix(stan_text(x$v), stan_shape(x)[1])
     if (nrow(text) > 200) stan_compute_stop("an index of ", name, " depends on the index of a loop, and it has more than 200 elements.")
     chosen = apply(text, 2, stan_choose_element, index = i$v)
@@ -264,7 +275,9 @@ stan_compute <- function(env, e)
       if (is.null(x)) stan_compute_stop("the variable ", e$name, " is not known here.")
       x
     },
-    index = stan_index(env, stan_compute(env, e$target), e$indices, if (is.null(stan_base_name(e))) "an expression" else stan_base_name(e), e),
+    index = if (e$target$kind == "name" && is.null(env$values[[e$target$name]]) && !is.null(env$translation) &&
+                isTRUE((x <- stan_symbolic_variable(env$translation, e$target$name, whole = FALSE))$shape_only)) stan_symbolic_index(env, x, e$indices, e)
+      else stan_index(env, stan_compute(env, e$target), e$indices, if (is.null(stan_base_name(e))) "an expression" else stan_base_name(e), e),
     transpose = {
       x = stan_compute(env, e$operand)
       if (x$arrays > 0) stan_compute_stop("an array cannot be transposed.")
@@ -289,7 +302,7 @@ stan_compute <- function(env, e)
     computed = stan_make(e$text, e$inner, e$arrays, dims = e$dims),
     vector = stan_literal(lapply(e$elements, function(a) stan_plain(stan_compute(env, a))), isTRUE(e$array)),
     binary = stan_operate(e$op, stan_compute(env, e$left), if (e$op %in% c("&&", "||")) NULL else stan_compute(env, e$right), env, e),
-    call = if (grepl("^(integrate_)?ode(_|$)", e$name)) stan_compute_stop("differential equations (", e$name, ") cannot be translated.") else
+    call = if (stan_is_ode(e$name) && is.null(env$functions[[e$name]])) stan_solve_ode(env, e) else
       stan_call_any(env, e$name, lapply(Filter(function(a) a$kind != "bar", e$arguments), function(a) stan_plain(stan_compute(env, a)))),
     stan_compute_stop("an expression of kind ", e$kind, " cannot be computed."))
 }
@@ -432,6 +445,7 @@ stan_run_function <- function(env, f, a)
   inner$depth = 1
   inner$functions = env$functions
   inner$inside = TRUE
+  inner$ode_translation = if (is.null(env$translation)) env$ode_translation else env$translation
   inner$level = level
   stan_run_all(inner, list(f$body))
   if (is.null(inner$result)) stan_compute_stop("the function ", f$name, " does not return.")
@@ -493,6 +507,9 @@ stan_call <- function(env, name, a)
     log_sum_exp = { x = unlist(lapply(seq_len(n), all_of)); stan_scalar(max(x) + log(sum(exp(x - max(x))))) },
     dims = if (one) stan_make(stan_shape(a[[1]]), "scalar", 1, TRUE, dims = length(stan_shape(a[[1]]))),
     softmax = if (one) { x = a[[1]]; e = exp(all_of() - max(all_of())); x$v[] = e/sum(e); x$int = FALSE; x },
+    # (in increasing order, as Stan's; a vector's sign is arbitrary)
+    eigenvalues_sym = if (one && a[[1]]$inner == "matrix") stan_make(rev(eigen(a[[1]]$v, symmetric = TRUE, only.values = TRUE)$values), "vector"),
+    eigenvectors_sym = if (one && a[[1]]$inner == "matrix") stan_make({ Q = eigen(a[[1]]$v, symmetric = TRUE)$vectors; Q[, rev(seq_len(ncol(Q))), drop = FALSE] }, "matrix"),
     transpose = if (one) switch(a[[1]]$inner, vector = stan_make(all_of(), "row"), row = stan_make(all_of(), "vector"), matrix = stan_make(t(a[[1]]$v), "matrix")),
     quad_form_diag = if (n == 2) stan_make(a[[1]]$v*outer(all_of(2), all_of(2)), "matrix"),
     rep_vector = if (n == 2) stan_make(rep(value(1), number(2)), "vector", dims = number(2)), rep_row_vector = if (n == 2) stan_make(rep(value(1), number(2)), "row", dims = number(2)),

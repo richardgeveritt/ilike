@@ -772,3 +772,40 @@ test_that("multifidelity(…, common_seeds = true) continues the low simulation,
   fn = da_mf_custom("da_mf_function", "density(log = cpp::lik_cheap)", same2)
   expect_true(all(is.finite(fn$Value)))
 })
+
+# (C3410) the pilot of pass(eps, A) is made from the particles that are moved (after resampling), so that A of them
+# are expected to pass; before, from the particles before resampling, whatever their weights
+test_that("pass(eps, A): A of the particles that are moved are expected to pass the first stage", {
+  skip_on_cran()
+  # theta ~ N(0, 1); the cheap simulation x ~ N(theta, 0.6^2), accepted within eps of 0.9
+  f = tempfile(fileext = ".ilike")
+  d = tempfile(); dir.create(d)
+  on.exit(unlink(c(f, d), recursive = TRUE), add = TRUE)
+  passing = function(x, epsilon)
+  {
+    grid = seq(-8, 8, length.out = 641)
+    near = function(t) pnorm(0.9 + epsilon, t, 0.6) - pnorm(0.9 - epsilon, t, 0.6)
+    sum(vapply(split(x, cut(x, 400)), function(b) if (length(b) == 0) 0 else { m = mean(b); length(b)*sum(dnorm(grid, m)*near(grid)*(1 - near(m) + near(m)*pmin(1, exp(0.5*(m^2 - grid^2)))))*0.025 }, 1))
+  }
+  for (reuse in c("", ", reuse = true"))
+  {
+    writeLines(c("data { y = [0.8, 1.6, 0.3] }", "cpp {", "double l(const Parameters &p, const Data &d) { return -0.5*arma::accu(arma::square(d[\"y\"] - p[\"theta\"][0])); }",
+                 "Data sim(RandomNumberGenerator &rng, const Parameters &p) { arma::colvec x(1); x[0] = rnorm(rng, p[\"theta\"][0], 0.6); return Data(\"y\", x); }",
+                 "Data mean_of(const Data &d) { arma::colvec s(1); s[0] = arma::mean(arma::vectorise(d[\"y\"])); return Data(\"y\", s); }", "}", "model {", "  theta ~ norm(0, 1)", "  factor lik = cpp::l",
+                 "  surrogate s = sbi(euclidean_uniform_abc(number_of_points = 1, tolerance_variable = e1, tolerance = 1), simulate = cpp::sim, data = y, summaries = cpp::mean_of)", "}",
+                 "algorithm a {", paste0("  move m = metropolis(norm_rw(theta, 1), screen = [s], smc_adapt = pass(e1, 5000", reuse, "))"), "  sequence = annealing(p, [0, 0.4, 1])", "}"), f)
+    name = paste0("r", nchar(reuse))
+    z = suppressMessages(ilike::SMC(f, number_of_particles = 20000, seed = 3, results_name = name, results_path = d, smc_iterations_to_store = 10))
+    o = ilike::load_smc_output(file.path(d, name), wide = TRUE)
+    epsilon = as.numeric(sub(".*e1=([^;]*);.*", "\\1", o$TargetParameters[o$Target == 2][1]))
+    before = o$theta_1[o$Target == 1]
+    x = before[o$AncestorIndex[o$Target == 2]]
+    # (copies of a particle share its simulation: more variable than 5000 independent trials)
+    expect_lt(abs(passing(x, epsilon) - 5000), 6*sqrt(5000))
+    expect_gt(abs(passing(before, epsilon) - 5000), 600)
+    # the target after the moves: N(0.4*2.7/2.2, 1/2.2)
+    after = o$theta_1[o$Target == 2]
+    expect_lt(abs(mean(after) - 1.08/2.2), if (nzchar(reuse)) 0.05 else 0.03)
+    expect_equal(as.numeric(z), -0.5*log(4) - 0.5*sum(c(0.8, 1.6, 0.3)^2) + 0.5*2.7^2/4, tolerance = 0.03)
+  }
+})

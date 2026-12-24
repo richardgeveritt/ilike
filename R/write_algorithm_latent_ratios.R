@@ -100,6 +100,7 @@ annealed_text <- function(entry, m, w, ratio, rule)
   if (K == 0)
     return(c(document$paragraph(paste0("An annealed move without bridges: $r = ", w$pi, bracketed(ownn), " / ", w$pi, bracketed(own), "$, and the other parameters, $", latent, "$, do not change ($", new, " = ", latent, "$).")), accept))
   t = if (is.null(s$schedule)) paste0("t_{k} = k / ", K + 1) else paste0("t_{0}, \\ldots, t_{", K + 1, "} = ", paste(vapply(s$schedule, number_tex, character(1)), collapse = ", "))
+  bridges_in_sequence(w)
   geometric = isTRUE(s$geometric)
   rho = if (geometric) paste0(pi(own, latent), "^{1 - t_{k}} \\, ", pi(ownn, latent), "^{t_{k}}") else pi(paste0(own, " + t_{k} \\left(", ownn, " - ", own, "\\right)"), latent)
   c(document$paragraph(paste0("The proposal is annealed (Karagiannis and Andrieu, 2013): $", latent, "$ ", if (length(symbols) > 1) paste0("(which stands for $", paste(symbols, collapse = "$, $"), "$ together) ") else "", "moves with it, through $", K, "$ ", if (K == 1) "bridge" else "bridges", " between the targets at $", own, "$ and at $", ownn, "$:")),
@@ -150,6 +151,8 @@ averaged_text <- function(entry, m, w, ratio, rule)
   }
 
   # the latent variable is the path of a state-space model
+  if (w$smc)
+    not_described("it is averaged over the paths of a filter, inside SMC")
   f = particle_factor(s$path_factor, w)
   filter = particle_factor_filter(f, w, s$points)
   if (any(grepl("^Look-ahead", filter$parts$settings)))

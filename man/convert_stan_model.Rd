@@ -62,8 +62,19 @@ stays a loop. One with loops, assignments to elements or matrices is run when
 converting, on the names of the parameters, and each element of its result
 becomes an expression (for results of up to 200 elements, whose sizes and
 loops depend on the data only). Functions f_lpdf and f_lpmf can be used with
-~ or target +=. Not translated: functions that change the target (_lp), and
-differential equations (ode_rk45 and the others).
+~ or target +=. Not translated: functions that change the target (_lp).
+
+Differential equations solved by ode_rk45, ode_ckrk, ode_adams or ode_bdf,
+their _tol forms, or the older integrate_ode_rk45, integrate_ode_adams and
+integrate_ode_bdf, become z <- ode(drift = [...], ...), and the tolerances
+given go to the algorithm section, in solver = rk45(...), or implicit(...) for
+bdf, Stan's method for stiff equations. The times must be data. One solved in a
+loop, for each subject, becomes [u[j], v[j]] <- ode(...) in a loop.
+
+A product of large matrices is written as sums, with a node for each part that
+is itself a sum. A term of the target written with eigenvectors_sym() and
+eigenvalues_sym() of two matrices becomes y ~ matnorm(0, U, V, v) if it is that
+density, which is checked by running the program at random values.
 
 A parameter cholesky_factor_corr[K] L is written as its correlation matrix,
 L_corr ~ lkj(eta, K) for L ~ lkj_corr_cholesky(eta), which is the same model:

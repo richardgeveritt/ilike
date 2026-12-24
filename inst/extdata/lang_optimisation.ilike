@@ -10,7 +10,7 @@
 // anneal: a global search, annealing beyond power 1 to the posterior's mode (objective = posterior; the default,
 // likelihood, ends at the likelihood's maximum), run with maximise(…, algorithm = "anneal").
 // ce: the cross-entropy method as SMC on level sets: the elite 10% of the particles survive each step
-// (target = ess(0.1)) and the level gamma rises to the posterior's maximum; run with maximise(…, algorithm = "ce").
+// (target = cess(0.1)) and the level gamma rises to the posterior's maximum; run with maximise(…, algorithm = "ce").
 // lap: Laplace(): a Gaussian approximation of the posterior at its mode (on log s), with the log evidence;
 // correct = true weights its draws to the exact posterior.
 data { y = [1.2, 0.4, 2.1, 1.7, 0.9, 1.4, 0.2, 1.1] }
@@ -54,7 +54,7 @@ algorithm ce {
   move = metropolis(norm_rw(s, 0.3), smc_adapt = gaussian(2.38))
   termination = iterations(3)
   sequence = level_set(gamma, objective = posterior)
-  target = ess(0.1)
+  target = cess(0.1)
   termination = stable(1e-6, 3)
   particles = 200
 }

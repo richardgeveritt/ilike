@@ -384,6 +384,58 @@ stan_shape_of <- function(tr, e)
     NULL)
 }
 
+# element (i, j) of a product of large matrices: a sum over each of the blocks
+# that they are joined from, [A, B] * [C; D] = A * C + B * D, with a part that is
+# itself computed by a sum as a node, so that it is computed once
+stan_product_element <- function(tr, e, i, j, inner, of)
+{
+  joined = function(x, by) x$kind == "call" && x$name == by && is.null(tr$functions[[x$name]])
+  size = function(x, by) { s = stan_shape_of(tr, x); if (by == "append_col") (if (s$inner == "matrix") s$n[2] else if (s$inner == "row") s$n else 1) else (if (s$inner %in% c("matrix", "vector")) s$n[1] else 1) }
+  ends = function(x, by) if (joined(x, by)) { n = size(x$arguments[[1]], by); c(ends(x$arguments[[1]], by), n + ends(x$arguments[[2]], by)) } else size(x, by)
+  # the block that holds position `from`, and the position in it
+  block = function(x, by, from)
+  {
+    if (!joined(x, by)) return(list(x = x, from = from))
+    n = size(x$arguments[[1]], by)
+    if (from <= n) block(x$arguments[[1]], by, from) else block(x$arguments[[2]], by, from - n)
+  }
+  last = sort(unique(c(ends(e$left, "append_col"), ends(e$right, "append_row"))))
+  first = c(1, last[-length(last)] + 1)
+  terms = vapply(seq_along(last), function(b)
+  {
+    left = block(e$left, "append_col", first[b]); right = block(e$right, "append_row", first[b])
+    n = last[b] - first[b] + 1
+    k = if (n > 1) stan_new_index(tr) else NULL
+    place = function(from) if (is.null(k)) as.character(from) else if (from == 1) k else paste(k, "+", from - 1)
+    parts = condition_operand_product(c(of(stan_layer(tr, left$x), i, place(left$from)), of(stan_layer(tr, right$x), place(right$from), j)))
+    if (is.null(k)) parts else paste0("sum(", k, " in 1:", n, ", ", parts, ")")
+  }, character(1))
+  paste(terms, collapse = " + ")
+}
+# a * b, leaving out a factor 1
+condition_operand_product <- function(parts)
+{
+  parts = parts[!(parts %in% c("1", "(1)"))]
+  if (length(parts) == 0) "1" else paste(vapply(parts, condition_operand, character(1)), collapse = " * ")
+}
+# an expression with a product inside it, as a node of its own
+stan_layer <- function(tr, x)
+{
+  has_product = function(x) x$kind == "binary" && x$op == "*" && length(stan_shape_of(tr, x)$n) == 2 || any(vapply(if (x$kind == "call") x$arguments else Filter(Negate(is.null), list(x$left, x$right, x$operand)), has_product, logical(1)))
+  if (x$kind == "name" || !has_product(x)) return(x)
+  shape = stan_shape_of(tr, x)$n
+  if (length(shape) != 2) return(x)
+  same = Filter(function(l) identical(l$x, x), tr$layers)
+  if (length(same) > 0) return(stan_name_node(same[[1]]$name))
+  name = stan_fresh_name(tr, paste0("layer", length(tr$layers) + 1))
+  stan_declare_node(tr, name, shape)
+  tr$layers = c(tr$layers, list(list(name = name, x = x)))
+  at = c(stan_new_index(tr), stan_new_index(tr))
+  text = stan_element(tr, x, at)
+  tr$later = c(tr$later, paste0("  for (", at[1], " in 1:", shape[1], ") for (", at[2], " in 1:", shape[2], ") ", name, "[", at[1], ", ", at[2], "] <- ", text))
+  stan_name_node(name)
+}
+
 # the element at the indices `at` (texts) of an expression, a vector or a matrix
 stan_element <- function(tr, e, at)
 {
@@ -423,6 +475,7 @@ stan_element <- function(tr, e, at)
         i = if (a$inner == "row") "1" else at[1]
         j = if (b$inner == "vector") "1" else at[length(at)]
         inner = if (a$inner == "matrix") a$n[2] else if (a$inner == "row") a$n else 1
+        if (isTRUE(tr$large_elements)) return(stan_product_element(tr, e, i, j, inner, of))
         if (inner == 1) return(paste(condition_operand(of(e$left, i, "1")), "*", condition_operand(of(e$right, "1", j))))
         k = stan_new_index(tr)
         return(paste0("sum(", k, " in 1:", inner, ", ", condition_operand(of(e$left, i, k)), " * ", condition_operand(of(e$right, k, j)), ")"))

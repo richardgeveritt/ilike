@@ -73,7 +73,7 @@ test_that("ilike::annealing with a factor argument anneals only those factors", 
   expect_error(test_smc_z("test_smc_annealing_prior_as_proposal.ilike", "smc_annealing_prior"), "cannot be annealed")
 })
 
-test_that("adaptive_target ilike::ess chooses each power to give the requested effective sample size", {
+test_that("an adaptive target chooses each power to give the requested effective sample size", {
 
   on.exit(unlink("smc_adaptive_ess", recursive=TRUE), add=TRUE)
 

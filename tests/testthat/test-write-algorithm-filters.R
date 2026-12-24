@@ -312,7 +312,7 @@ test_that("IENKI(): the targets, updates and estimates of the evidence in the te
     follow(run("0.6", c(schedule, "shifter = sqrt()"), estimator = estimator), "sqrt", estimator)
   follow(run("0.6", schedule, estimator = "unbiased_gaussian"), "stochastic", "unbiased_gaussian")
   # an adaptive schedule: the effective sample size is at its bound at every target but the last
-  result = run("0.6", c("sequence = annealing(p, [0, 1])", "target = ess(0.7)", "shifter = sqrt()"), expected = "at least $0.7 \\, N$")
+  result = run("0.6", c("sequence = annealing(p, [0, 1])", "target = cess(0.7)", "shifter = sqrt()"), expected = "at least $0.7 \\, N$")
   follow(result, "sqrt", "product")
   expect_gt(length(result$steps), 1)
   X = start

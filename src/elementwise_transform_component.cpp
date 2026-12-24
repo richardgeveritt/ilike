@@ -17,7 +17,10 @@ ElementwiseTransformComponent::ElementwiseTransformComponent(const std::vector<S
 }
 
 // --- simplex_rows (C3160): the matrices are held by columns, so element k of row r
-// is at r + k*R (z has K - 1 columns, x has K)
+// is at r + k*R (z has K - 1 columns, x has K). What is left of a row after some
+// elements is the sum of the later ones, not 1 minus the earlier, and the share it
+// keeps is logistic(-a), not 1 - logistic(a): with small concentrations the later
+// elements are together far below 1e-16, and would be lost
 
 static arma::uword simplex_rows_count(double K, arma::uword elements, bool transformed, const std::string &variable)
 {
@@ -25,6 +28,15 @@ static arma::uword simplex_rows_count(double K, arma::uword elements, bool trans
   if ((K < 2.0) || (elements % columns != 0))
     Rcpp::stop("transform simplex(" + variable + "): the matrix does not have " + std::to_string(int(K)) + " columns.");
   return elements/columns;
+}
+
+// simplex, a probability vector of K elements, is a matrix with one such row
+ElementwiseTransformComponent::Spec ElementwiseTransformComponent::one_simplex_row(const Spec &spec, arma::uword K)
+{
+  Spec row = spec;
+  row.kind = Kind::simplex_rows;
+  row.lower = double(K);
+  return row;
 }
 
 static double logistic(double a) { return 1.0/(1.0 + std::exp(-a)); }
@@ -36,22 +48,24 @@ arma::colvec ElementwiseTransformComponent::simplex_rows_gradient(const Spec &sp
 {
   const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, z.n_elem, true, spec.variable);
   arma::colvec output(z.n_elem);
-  std::vector<double> y(K - 1), left(K - 1);
+  std::vector<double> y(K - 1), keep(K - 1), left(K - 1); // (keep = 1 - y)
   for (arma::uword r = 0; r < R; ++r)
   {
     double rest = 1.0;
     for (arma::uword k = 0; k + 1 < K; ++k)
     {
-      y[k] = logistic(z[r + k*R] - std::log(double(K - 1 - k)));
+      const double a = z[r + k*R] - std::log(double(K - 1 - k));
+      y[k] = logistic(a);
+      keep[k] = logistic(-a);
       left[k] = rest;
-      rest = rest*(1.0 - y[k]);
+      rest = rest*keep[k];
     }
     double d_left = gradient[r + (K - 1)*R]; // (with respect to what is left after element k)
     for (arma::uword k = K - 1; k-- > 0;)
     {
       const double g = gradient[r + k*R];
-      output[r + k*R] = y[k]*(1.0 - y[k])*left[k]*(g - d_left) + 1.0 - 2.0*y[k];
-      d_left = y[k]*g + (1.0 - y[k])*d_left + 1.0/left[k];
+      output[r + k*R] = y[k]*keep[k]*left[k]*(g - d_left) + 1.0 - 2.0*y[k];
+      d_left = y[k]*g + keep[k]*d_left + 1.0/left[k];
     }
   }
   return output;
@@ -141,30 +155,18 @@ arma::uword ElementwiseTransformComponent::model_size(const std::string &variabl
 arma::colvec ElementwiseTransformComponent::whole_forward(const Spec &spec, const arma::mat &x)
 {
   if (spec.kind == Kind::simplex)
-  {
-    arma::uword K = x.n_elem;
-    arma::colvec z(K - 1);
-    double stick = 1.0;
-    for (arma::uword k = 0; k + 1 < K; ++k)
-    {
-      double y = x[k]/stick;
-      z[k] = std::log(y) - std::log1p(-y) + std::log(double(K - 1 - k));
-      stick = stick - x[k];
-    }
-    return z;
-  }
+    return whole_forward(one_simplex_row(spec, x.n_elem), x);
   if (spec.kind == Kind::simplex_rows)
   {
     const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, x.n_elem, false, spec.variable);
     arma::colvec z(R*(K - 1));
     for (arma::uword r = 0; r < R; ++r)
     {
-      double left = 1.0;
-      for (arma::uword k = 0; k + 1 < K; ++k)
+      double later = x[r + (K - 1)*R]; // (the sum of the elements after k)
+      for (arma::uword k = K - 1; k-- > 0;)
       {
-        const double y = x[r + k*R]/left;
-        z[r + k*R] = std::log(y) - std::log1p(-y) + std::log(double(K - 1 - k));
-        left = left - x[r + k*R];
+        z[r + k*R] = std::log(x[r + k*R]) - std::log(later) + std::log(double(K - 1 - k));
+        later = later + x[r + k*R];
       }
     }
     return z;
@@ -217,19 +219,7 @@ arma::colvec ElementwiseTransformComponent::whole_forward(const Spec &spec, cons
 arma::mat ElementwiseTransformComponent::whole_backward(const Spec &spec, const arma::colvec &z)
 {
   if (spec.kind == Kind::simplex)
-  {
-    arma::uword K = z.n_elem + 1;
-    arma::colvec x(K);
-    double stick = 1.0;
-    for (arma::uword k = 0; k + 1 < K; ++k)
-    {
-      double y = 1.0/(1.0 + std::exp(-(z[k] - std::log(double(K - 1 - k)))));
-      x[k] = stick*y;
-      stick = stick - x[k];
-    }
-    x[K - 1] = stick;
-    return x;
-  }
+    return arma::vectorise(whole_backward(one_simplex_row(spec, z.n_elem + 1), z));
   if (spec.kind == Kind::simplex_rows)
   {
     const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, z.n_elem, true, spec.variable);
@@ -239,9 +229,9 @@ arma::mat ElementwiseTransformComponent::whole_backward(const Spec &spec, const 
       double left = 1.0;
       for (arma::uword k = 0; k + 1 < K; ++k)
       {
-        const double y = logistic(z[r + k*R] - std::log(double(K - 1 - k)));
-        x(r, k) = left*y;
-        left = left*(1.0 - y); // (never negative)
+        const double a = z[r + k*R] - std::log(double(K - 1 - k));
+        x(r, k) = left*logistic(a);
+        left = left*logistic(-a);
       }
       x(r, K - 1) = left;
     }
@@ -286,18 +276,7 @@ arma::mat ElementwiseTransformComponent::whole_backward(const Spec &spec, const 
 double ElementwiseTransformComponent::whole_log_dx_dz(const Spec &spec, const arma::colvec &z)
 {
   if (spec.kind == Kind::simplex)
-  {
-    arma::uword K = z.n_elem + 1;
-    double stick = 1.0, value = 0.0;
-    for (arma::uword k = 0; k + 1 < K; ++k)
-    {
-      double a = z[k] - std::log(double(K - 1 - k));
-      // log y + log(1 - y) + log(stick), y = logit^-1(a)
-      value = value - std::log1p(std::exp(-a)) - std::log1p(std::exp(a)) + std::log(stick);
-      stick = stick*(1.0 - 1.0/(1.0 + std::exp(-a)));
-    }
-    return value;
-  }
+    return whole_log_dx_dz(one_simplex_row(spec, z.n_elem + 1), z);
   if (spec.kind == Kind::simplex_rows)
   {
     const arma::uword K = arma::uword(spec.lower), R = simplex_rows_count(spec.lower, z.n_elem, true, spec.variable);
@@ -599,9 +578,9 @@ void ElementwiseTransformComponent::gradient_to_transformed(const std::string &v
     arma::colvec g = arma::vectorise(gradient);
     if (g.n_elem != this->model_size(variable, z0.n_elem))
       Rcpp::stop("The transform of " + variable + " does not match its gradient.");
-    if (spec->kind == Kind::simplex_rows)
+    if ((spec->kind == Kind::simplex) || (spec->kind == Kind::simplex_rows))
     {
-      gradient = simplex_rows_gradient(*spec, z0, g);
+      gradient = simplex_rows_gradient((spec->kind == Kind::simplex) ? one_simplex_row(*spec, z0.n_elem + 1) : *spec, z0, g);
       return;
     }
     if (spec->kind == Kind::ordered)

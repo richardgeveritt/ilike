@@ -69,6 +69,22 @@ test_that("rounds are refused where they do not apply", {
   expect_error(run(rounds = 2, unbiased = TRUE), "not available together")
 })
 
+test_that("rounds after a round of one target", {
+  file = tempfile(fileext = ".ilike")
+  on.exit(unlink(file), add = TRUE)
+  run = function(move)
+  {
+    writeLines(c("data { y = 1.2 }", "model {", "  mu ~ norm(0, 2)", "  y ~ norm(mu, 0.5)", "}", "algorithm s {", paste("  move m =", move), "  sequence = annealing(power, [0, 1])", "}"), file)
+    suppressMessages(ilike::SMC_with_MCMC(file, number_of_particles = 100, rounds = 3, seed = 1))
+  }
+  # moves that adapt have no particles to adapt to in round 2: said so
+  expect_error(run("metropolis(norm_rw(mu, 1), smc_adapt = gaussian(2.38))"), "round 1 had only one target", fixed = TRUE)
+  # moves that do not adapt need none
+  z = run("metropolis(norm_rw(mu, 1))")
+  expect_equal(attr(z, "rounds")$steps, c(1, 2, 4))
+  expect_true(is.finite(as.numeric(z)))
+})
+
 test_that("rounds can be set in the algorithm section", {
   file = tempfile(fileext = ".ilike")
   writeLines(sub("particles = 1000", "particles = 200\n  rounds = 2",

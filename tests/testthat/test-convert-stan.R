@@ -630,7 +630,7 @@ test_that("functions that cannot be translated are refused with a message", {
                                            list(N = 2, y = c(1, 2))), message, fixed = TRUE)
   refuse("real f(real x) { return x < 0 ? 0 : f(x - 1); }", "target += f(a);", "the function f calls itself too many times")
   refuse("void f_lp(real x) { target += x; }", "target += f_lp(a);", "the function f_lp changes the target")
-  refuse("vector f(real t, vector y, real a) { return -a * y; }", "target += sum(ode_rk45(f, y, 0, {1.0}, a)[1]);", "differential equations (ode_rk45)")
+  refuse("vector f(real t, vector y, real a) { return -a * y; }", "target += sum(dae_bdf(f, y, y, 0, {1.0}, a)[1]);", "differential-algebraic equations")
   refuse("real f(real x) { real z = x; while (z > 1) z = z / 2; return z; }", "target += f(a);", "the function f cannot be translated here")
   refuse("real f(real x) { return x; }", "target += f(a, a);", "the function f is called with 2 argument(s), but takes 1")
 })
@@ -677,4 +677,172 @@ test_that("what cannot be translated is refused with a message", {
          "the data z is not in the data given")
   refuse('data { int N; vector[N] y; } parameters { real mu; } model { mu ~ normal(0, 1); y ~ normal(mu > y, 1); }',
          "the operator > is translated between numbers only")
+})
+
+# (C3260) an element of a variable with more elements than are written out (5000),
+# in a scratch variable: only the elements that are read are written. The prior's
+# code, the diagonal mass and the names of the adaptation's output must manage
+# this size too.
+test_that("a topic model with thousands of word probabilities is converted and moved by nuts", {
+  skip_on_cran()
+  set.seed(1)
+  V = 1100; M = 2; N = 300
+  d = list(V = V, M = M, N = N, w = sample(V, N, TRUE), doc = rep(1:2, each = N/2), alpha = rep(0.5, 5), beta = rep(0.7, V))
+  program = "data { int V; int M; int N; array[N] int w; array[N] int doc; vector[5] alpha; vector[V] beta; }
+parameters { array[M] simplex[5] theta; array[5] simplex[V] phi; }
+model {
+  for (m in 1:M) theta[m] ~ dirichlet(alpha);
+  for (k in 1:5) phi[k] ~ dirichlet(beta);
+  for (n in 1:N) { array[5] real gamma;
+    for (k in 1:5) gamma[k] = log(theta[doc[n], k]) + log(phi[k, w[n]]);
+    target += log_sum_exp(gamma); } }"
+  folder = tempfile("lda"); dir.create(folder); f = file.path(folder, "lda.ilike")
+  on.exit(unlink(folder, recursive = TRUE), add = TRUE)
+  text = ilike::convert_stan_model(program, d)
+  writeLines(sub("iterations(3000)", "iterations(30)", sub("iterations(1000)", "iterations(20)", text, fixed = TRUE), fixed = TRUE), f)
+  recipe = ilike::compile(f)
+  rows = function(n, K) { x = matrix(rexp(n*K), n); x/rowSums(x) }
+  p = list(theta = rows(M, 5), phi = rows(5, V))
+  mix = rowSums(p$theta[d$doc, ]*t(p$phi[, d$w]))
+  prior = function(x, a) nrow(x)*(lgamma(sum(a)) - sum(lgamma(a))) + sum(t(log(x))*(a - 1))
+  expect_equal(ilike::evaluate_log(recipe, parameters = p), sum(log(mix)) + prior(p$theta, d$alpha) + prior(p$phi, d$beta), tolerance = 1e-12)
+  gradient = (0.7 - 1)/p$phi
+  for (n in 1:N) gradient[, d$w[n]] = gradient[, d$w[n]] + p$theta[d$doc[n], ]/mix[n]
+  expect_equal(as.vector(ilike:::evaluate_gradient_log(recipe, p, "phi")), as.vector(gradient), tolerance = 1e-10)
+
+  old = setwd(folder); on.exit(setwd(old), add = TRUE, after = FALSE)
+  suppressWarnings(ilike::MCMC(recipe, results_name = "lda", seed = 1, initial_values = list(p)))
+  adaptation = ilike::load_mcmc_adaptation("lda")
+  mass = adaptation$final$Value[grepl("mass[", adaptation$final$Parameter, fixed = TRUE)]
+  expect_length(mass, M*4 + 5*(V - 1))
+  expect_true(all(is.finite(mass)) && all(mass > 0))
+
+  # an index outside the variable is still refused when converting
+  expect_error(ilike::convert_stan_model(sub("phi[k, w[n]]", "phi[k, 1101]", program, fixed = TRUE), d), "outside 1 to 1100")
+})
+
+# (C3270) log_sum_exp of sums of logs of probabilities is the log of the sum of their
+# products; where these underflow, and for other factors, it is as before
+test_that("log_sum_exp of sums of logs of probabilities is written with their products", {
+  program = 'data { int N; array[N] int w; } parameters { simplex[2] theta; array[2] simplex[3] phi; }
+    model { for (n in 1:N) { vector[2] g; for (k in 1:2) g[k] = log(theta[k]) + log(phi[k, w[n]]); target += log_sum_exp(g); } }'
+  d = list(N = 4, w = c(1, 3, 2, 3))
+  tiny = rbind(c(1e-200, 0.4, 0.6), c(1e-210, 0.7, 0.3))
+  density = function(theta, phi) { l = log(theta) + log(phi[, d$w]); m = apply(l, 2, max); sum(m + log(colSums(exp(sweep(l, 2, m))))) + 2*log(2) }
+  stan_same_density(program, d, list(list(theta = c(0.3, 0.7), phi = rbind(c(0.2, 0.3, 0.5), c(0.6, 0.1, 0.3))),
+                                     # (the products of the first word are 0 as doubles)
+                                     list(theta = c(1e-150, 1), phi = tiny), list(theta = c(1 - 1e-120, 1e-120), phi = rbind(tiny[1, ]*c(1e-110, 1, 1), tiny[2, ]))), density, gradient = FALSE)
+  text = paste(ilike::convert_stan_model(program, d), collapse = "\n")
+  expect_match(text, "ifelse(theta[1]*phi[1, w[n]] + theta[2]*phi[2, w[n]] > 1e-290, log(", fixed = TRUE)
+  # a factor that may be negative or large, and a bound that is only a check
+  other = function(declaration, more = "") paste(suppressWarnings(ilike::convert_stan_model(paste0("data { int N; } parameters { ", declaration,
+    " } ", more, " model { for (n in 1:N) { vector[2] g; for (k in 1:2) g[k] = log(a[k]) + log(b[k]); target += log_sum_exp(g); } }"), list(N = 2))), collapse = "\n")
+  expect_match(other("vector<lower=0, upper=1>[2] a; vector<lower=0, upper=1>[2] b;"), "1e-290", fixed = TRUE)
+  expect_no_match(other("vector<lower=0>[2] a; vector<lower=0, upper=1>[2] b;"), "1e-290", fixed = TRUE)
+  expect_no_match(other("vector[2] a; simplex[2] b;"), "1e-290", fixed = TRUE)
+  expect_no_match(other("simplex[2] b; vector[2] x;", "transformed parameters { vector<lower=0, upper=1>[2] a; for (k in 1:2) a[k] = x[k]/2; }"), "1e-290", fixed = TRUE)
+})
+
+test_that("differential equations become ode(...), with the program's tolerances", {
+  program = function(call, declare = "array[T] vector[2] z", signature = "vector decay(real t, vector x, real a, real b)", result = "vector[2] d")
+    paste0("functions { ", signature, " { ", result, "; real loss = a * x[1]; d[1] = -loss; if (t > 1) d[2] = loss - b * x[2]; else d[2] = loss; return d; }
+           real total(array[] real ts, real a, real b, vector x0) { array[3] vector[2] w = ode_rk45(decay, x0, 0, ts, a, b); return sum(w[3]); } }
+           data { int T; array[T] real ts; array[T] real y; } parameters { real<lower=0> a; real<lower=0> b; vector<lower=0>[2] x0; }
+           transformed parameters { ", declare, " = ", call, "; }
+           model { a ~ normal(0, 1); b ~ normal(0, 1); x0 ~ normal(1, 1); for (n in 1:T) y[n] ~ normal(z[n, 1] + 2 * z[n, 2], 0.5); target += -0.1 * total(ts, a, b, x0); }")
+  data = list(T = 3, ts = c(0.5, 1, 2.5), y = c(1.2, 1.9, 3.4))
+  file = tempfile(fileext = ".ilike")
+  convert = function(...) suppressWarnings(ilike::convert_stan_model(program(...), data, output = file, overwrite = TRUE))
+  expect_true(any(grepl("solver = implicit(tolerance = 1e-6)", suppressWarnings(ilike::convert_stan_model(program("ode_bdf(decay, x0, 0, ts, a, b)"), data)), fixed = TRUE)))
+  expect_error(ilike::convert_stan_model(program("ode_rk45(decay, x0, 0, y, a, b)"), data[c("T", "ts")]), "the data y")
+  # two tolerances for one solver
+  expect_error(convert("ode_rk45_tol(decay, x0, 0, ts, 1e-9, 1e-10, 500, a, b)"), "different tolerances")
+  convert("ode_rk45(decay, x0, 0, ts, a, b)")
+  text = readLines(file)
+  # (the call in the function is of the same equation, for the same times: one node)
+  expect_length(grep("<- ode(", text, fixed = TRUE), 1)
+  expect_true(any(grepl("solver = rk45(tolerance = 1e-6)", text, fixed = TRUE)))
+  p = list(a = 0.7, b = 0.4, x0 = c(1.5, 0.6))
+  # the exact solution: x1 = c exp(-a t); x2 by its integral, with the loss of x2 after time 1
+  one = function(t) 1.5*exp(-0.7*t)
+  two = function(t) if (t <= 1) 0.6 + 1.5 - one(t) else
+    (0.6 + 1.5 - one(1))*exp(-0.4*(t - 1)) + 0.7*1.5*exp(-0.4*t)*(exp((0.4 - 0.7)*t) - exp(0.4 - 0.7))/(0.4 - 0.7)
+  z = cbind(one(data$ts), vapply(data$ts, two, 0))
+  exact = sum(dnorm(data$y, z[, 1] + 2*z[, 2], 0.5, log = TRUE)) - 0.1*sum(z[3, ]) + sum(dnorm(c(0.7, 0.4), 0, 1, log = TRUE)) + 2*log(2) + sum(dnorm(p$x0, 1, 1, log = TRUE)) - 2*log(pnorm(1)) # (x0 is above 0)
+  # (finer than the default, whose error is larger at a jump of the rates at the start of a step)
+  writeLines(sub("tolerance = 1e-6", "tolerance = 1e-10, absolute_tolerance = 1e-10", text, fixed = TRUE), file)
+  expect_equal(ilike::evaluate_log(ilike::compile(file), parameters = p), exact, tolerance = 1e-6)
+})
+
+test_that("an equation for each subject in a loop becomes ode(...) in a loop, however the program keeps the solutions", {
+  start = "functions { vector pk(real t, vector x, real ka, real ke) { vector[2] d; d[1] = -ka * x[1]; d[2] = ka * x[1] - ke * x[2]; return d; } }
+           data { int J; int T; array[T] real ts; array[J, T] real tj; vector[J] dose; matrix[J, T] y; }
+           parameters { vector<lower=0>[J] ka; real<lower=0> ke; real<lower=0> s; }"
+  priors = "ka ~ normal(1, 1); ke ~ normal(0, 1); s ~ normal(0, 1);"
+  programs = list(
+    paste(start, "transformed parameters { array[J, T] vector[2] z; for (j in 1:J) z[j] = ode_rk45(pk, [dose[j], 0]', 0, ts, ka[j], ke); }
+          model {", priors, "for (j in 1:J) for (n in 1:T) y[j, n] ~ normal(z[j, n, 2], s); }"),
+    paste(start, "transformed parameters { matrix[J, T] c; for (j in 1:J) { array[T] vector[2] z = ode_rk45(pk, [dose[j], 0]', 0, ts, ka[j], ke); for (n in 1:T) c[j, n] = z[n, 2]; } }
+          model {", priors, "for (j in 1:J) y[j] ~ normal(c[j], s); }"),
+    paste(start, "model {", priors, "for (j in 1:J) { array[T] vector[2] z = ode_rk45(pk, [dose[j], 0]', 0, tj[j], ka[j], ke); y[j] ~ normal(z[ : , 2], s); } }"))
+  ts = c(0.5, 1, 2, 4)
+  data = list(J = 3, T = 4, ts = ts, tj = rbind(ts, 1.5*ts, ts + 0.3), dose = c(3, 5, 2), y = matrix(c(1.1, 0.9, 1, 1.6, 2.2, 1.2, 1.9, 3.1, 1.1, 1.5, 2.8, 0.7), 3))
+  p = list(ka = c(0.8, 1.5, 0.6), ke = 0.3, s = 0.7)
+  exact = function(times)
+    sum(vapply(1:3, function(j) sum(dnorm(data$y[j, ], data$dose[j]*p$ka[j]/(p$ka[j] - p$ke)*(exp(-p$ke*times[j, ]) - exp(-p$ka[j]*times[j, ])), p$s, log = TRUE)), 0)) +
+    sum(dnorm(p$ka, 1, 1, log = TRUE)) - 3*log(pnorm(1)) + sum(dnorm(c(p$ke, p$s), log = TRUE)) + 2*log(2) # (the bounds)
+  for (k in 1:3)
+  {
+    file = tempfile(fileext = ".ilike")
+    ilike::convert_stan_model(programs[[k]], data, output = file)
+    expect_length(grep("for (j in 1:J) [ode1_1[j], ode1_2[j]] <- ode(", readLines(file), fixed = TRUE), 1)
+    expect_equal(ilike::evaluate_log(ilike::compile(file), parameters = p), exact(if (k == 3) data$tj else matrix(ts, 3, 4, byrow = TRUE)), tolerance = 1e-6)
+  }
+  refused = sub("0, ts, ka[j], ke)", "0, ts, ka[j], ke)", sub("for (j in 1:J) z[j] =", "for (j in 2:J) z[j] =", programs[[1]], fixed = TRUE), fixed = TRUE)
+  expect_error(ilike::convert_stan_model(refused, data), "does not go from 1")
+})
+
+test_that("products of large matrices, as in a neural network, are written as sums over layers", {
+  program = "data { int N; int M; int K; matrix[N, M] x; array[N] int y; }
+             transformed data { int J = 5; vector[N] ones = rep_vector(1, N); matrix[N, M + 1] x1 = append_col(ones, x); }
+             parameters { matrix[M, J] alpha; matrix[J, K - 1] beta; row_vector[J] alpha1; row_vector[K - 1] beta1; }
+             model { matrix[N, K] v = append_col(ones, append_col(ones, tanh(x1 * append_row(alpha1, alpha))) * append_row(beta1, beta));
+                     to_vector(alpha) ~ normal(0, 1); to_vector(beta) ~ normal(0, 1); alpha1 ~ normal(0, 1); beta1 ~ normal(0, 1);
+                     for (n in 1:N) y[n] ~ categorical_logit(v[n]'); }"
+  x = outer(1:30, 1:40, function(i, j) round(sin(i*j)^2, 3))
+  data = list(N = 30, M = 40, K = 3, x = x, y = rep(1:3, 10))
+  file = tempfile(fileext = ".ilike")
+  ilike::convert_stan_model(program, data, output = file)
+  text = readLines(file)
+  expect_length(grep("layer1[", text, fixed = TRUE), 2)
+  expect_lt(max(nchar(text[!grepl("^data", text)])), 600)
+  p = list(alpha = outer(1:40, 1:5, function(i, j) cos(i + j)/5), beta = outer(1:5, 1:2, function(i, j) sin(i - j)), alpha1 = c(0.1, -0.2, 0.3, 0, 0.5), beta1 = c(0.4, -0.3))
+  v = cbind(1, cbind(1, tanh(cbind(1, x) %*% rbind(p$alpha1, p$alpha))) %*% rbind(p$beta1, p$beta))
+  exact = sum(v[cbind(1:30, data$y)] - log(rowSums(exp(v)))) + sum(dnorm(unlist(p), log = TRUE))
+  recipe = ilike::compile(file)
+  expect_equal(ilike::evaluate_log(recipe, parameters = p), exact, tolerance = 1e-10)
+  expect_lt(max(ilike::check_gradient(recipe, parameters = p, variables = c("beta", "alpha1", "beta1"))$error), 1e-6)
+})
+
+test_that("a Kronecker density written with eigenvectors becomes matnorm(), and nothing else does", {
+  program = function(term) paste0("functions { matrix mv(matrix A, matrix B, matrix V) { return transpose(A * transpose(B * V)); } }
+    data { int n1; int n2; matrix[n2, n1] y; matrix[n1, n1] d; } parameters { real<lower=0> a; cholesky_factor_corr[n2] L; real<lower=0> s; }
+    transformed parameters { matrix[n1, n1] S = a * exp(-d); matrix[n1, n1] Q1; vector[n1] R1; matrix[n2, n2] Q2; vector[n2] R2; matrix[n2, n1] E; matrix[n2, n2] C = multiply_lower_tri_self_transpose(L);
+      for (i in 1:n1) S[i, i] = S[i, i] + 0.01;
+      Q1 = eigenvectors_sym(S); R1 = eigenvalues_sym(S); Q2 = eigenvectors_sym(C); R2 = eigenvalues_sym(C);
+      for (i in 1:n2) for (j in 1:n1) E[i, j] = R2[i] * R1[j] + square(s); }
+    model { a ~ lognormal(0, 1); s ~ lognormal(0, 1); L ~ lkj_corr_cholesky(2); target += ", term, "; }")
+  good = "-0.5 * sum(y .* mv(Q1, Q2, mv(transpose(Q1), transpose(Q2), y) ./ E)) - 0.5 * sum(log(E))"
+  y = matrix(c(0.3, -0.5, 1.1, 0.2, 0.9, -1.2, 0.4, 0.1, -0.3, 0.8, 0.6, -0.7), 3)
+  data = list(n1 = 4, n2 = 3, y = y, d = outer(1:4, 1:4, function(i, j) (i - j)^2/3))
+  file = tempfile(fileext = ".ilike")
+  suppressWarnings(ilike::convert_stan_model(program(good), data, output = file))
+  expect_true(any(grepl("y ~ matnorm(0, L_corr, S, s^2)", readLines(file), fixed = TRUE)))
+  recipe = ilike::compile(file)
+  C = matrix(c(1, 0.3, -0.2, 0.3, 1, 0.4, -0.2, 0.4, 1), 3)
+  value = function(a, s) ilike::evaluate_log(recipe, parameters = list(a = a, L_corr = C, s = s))
+  exact = function(a, s) { K = kronecker(a*exp(-data$d) + 0.01*diag(4), C) + s^2*diag(12); -0.5*sum(y*solve(K, as.vector(y))) - 0.5*as.numeric(determinant(K)$modulus) + dlnorm(a, log = TRUE) + dlnorm(s, log = TRUE) }
+  expect_equal(value(1.3, 0.6) - value(0.7, 1.1), exact(1.3, 0.6) - exact(0.7, 1.1), tolerance = 1e-9)
+  # (the determinant's part with the wrong factor)
+  expect_error(suppressWarnings(ilike::convert_stan_model(program(sub("- 0.5 * sum(log", "- 0.4 * sum(log", good, fixed = TRUE)), data)), "is not that density")
 })

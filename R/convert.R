@@ -582,6 +582,8 @@ convert_method <- function(e, name_of_factors)
   if (key %in% names(settings))
   {
     b = convert_builtin_call(r)
+    if ((key == "adaptive_target") && (b$name == "ess")) # (C3370: target = ess(...) is refused; see R/version.R)
+      b$name = "cess"
     return(list(where = "algorithm", line = paste("  ", settings[[key]], " = ", convert_call_text(b$name, b$arguments, r), sep = "")))
   }
   if (key %in% c("smc_sequence", "enk_sequence"))

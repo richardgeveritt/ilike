@@ -11,43 +11,72 @@
 # it, with scheme and the variables that are observed exactly
 sde_equation <- function(sde, w, to, from)
 {
-  extra = setdiff(names(sde), c("linear", "linear_function", "diffusion", "diffusion_function", "nonlinear", "flow", "inverse_flow", "log_jacobian", "variables", "observed", "scheme_node", "h"))
+  extra = setdiff(names(sde), c("linear", "linear_function", "diffusion", "diffusion_function", "nonlinear", "flow", "inverse_flow", "log_jacobian", "variables", "observed", "scheme_node", "h", "drift", "jacobian", "reads_state"))
   if (length(extra) > 0)
     not_described(paste("its stochastic differential equation has the setting", extra[1]))
   scheme = "lie_trotter"
   flow_steps = 10
+  tolerance = 0
+  absolute = 0
+  stiff = FALSE
   if (!is.null(sde$scheme_node))
   {
     a = bound_arguments(sde$scheme_node$builtin, "scheme", w$constants)
     scheme = a$name
-    if (scheme == "lie_trotter")
+    if (scheme %in% c("lie_trotter", "strang"))
       flow_steps = argument(a, "flow_steps")
+    if (scheme %in% c("lie_trotter", "linear_noise"))
+      stiff = isTRUE(as.logical(argument(a, "stiff")))
+    if (scheme == "lie_trotter")
+      tolerance = absolute = argument(a, "flow_tolerance")
+    if (stiff && tolerance == 0)
+      tolerance = absolute = 1e-6
+    if (scheme == "linear_noise")
+    {
+      tolerance = argument(a, "tolerance")
+      absolute = argument(a, "absolute_tolerance")
+    }
     unused_arguments(a)
   }
   A = if (is.null(sde$linear)) sde$linear_function else sde$linear
   Sigma = if (is.null(sde$diffusion)) sde$diffusion_function else sde$diffusion
   linear = !is.null(A)
-  nonlinear = !is.null(sde$nonlinear) || !is.null(sde$flow)
+  whole = !is.null(sde$drift) # (drift = [...]: gamma is what is left of it)
+  nonlinear = !is.null(sde$nonlinear) || !is.null(sde$flow) || whole
+  numerical = nonlinear && is.null(sde$flow)
+  # the drift itself, for the schemes that do not split it
+  drift = function(at) if (whole) paste0("F\\left(", at, "\\right)") else if (linear && nonlinear) paste0("A \\, ", at, " + \\gamma\\left(", at, "\\right)") else if (linear) paste0("A \\, ", at) else
+    paste0("\\gamma\\left(", at, "\\right)")
+  split = scheme %in% c("lie_trotter", "strang")
   each = is.list(sde$flow)
   functions = function(value)
     if (is.list(value)) paste0("the functions ", paste(sub("^the function ", "", vapply(value, function_text, character(1), w = w)), collapse = ", "), ", one for each variable of the state") else function_text(value, w)
   flow = function(time, at) if (nonlinear) paste0("\\Gamma_{", time, "}\\left(", at, "\\right)") else at
   decay = function(at) if (linear) paste0("e^{A h} \\, ", at) else at
   half = "h / 2"
-  equation = paste0("dx = ", if (linear && nonlinear) "\\left(A x + \\gamma\\left(x\\right)\\right)" else if (linear) "A x" else "\\gamma\\left(x\\right)", " \\, dt + \\Sigma \\, dW")
+  equation = paste0("dx = ", if (whole) "F\\left(x\\right)" else if (linear && nonlinear) "\\left(A x + \\gamma\\left(x\\right)\\right)" else if (linear) "A x" else "\\gamma\\left(x\\right)", " \\, dt + \\Sigma \\, dW")
   text = switch(scheme,
-    euler_maruyama = paste0(to, " \\sim ", normal_tex(paste0(from, " + h ", if (linear && nonlinear) paste0("\\left(A \\, ", from, " + \\gamma\\left(", from, "\\right)\\right)") else if (linear) paste0("A \\, ", from) else paste0("\\gamma\\left(", from, "\\right)")), "h \\, \\Sigma \\Sigma^{\\top}")),
+    euler_maruyama = paste0(to, " \\sim ", normal_tex(paste0(from, " + h ", if (whole) drift(from) else if (linear && nonlinear) paste0("\\left(A \\, ", from, " + \\gamma\\left(", from, "\\right)\\right)") else if (linear) paste0("A \\, ", from) else paste0("\\gamma\\left(", from, "\\right)")), "h \\, \\Sigma \\Sigma^{\\top}")),
     lie_trotter = paste0(to, " \\sim ", normal_tex(decay(flow("h", from)), "C")),
     strang = paste0(to, " = ", flow(half, "\\omega"), ", \\quad \\omega \\sim ", normal_tex(decay(flow(half, from)), "C")),
+    linear_noise = paste0(to, " \\sim ", normal_tex("m_{h}", "S_{h}")),
     not_described(paste("its numerical scheme is", scheme)))
-  where = c(paste0("a step of length $h = ", number_tex(sde$h), "$ of the ", c(euler_maruyama = "Euler-Maruyama", lie_trotter = "Lie-Trotter splitting", strang = "Strang splitting")[[scheme]], " scheme for $", equation, "$"),
-            if (linear) matrix_item("A", A, w), matrix_item("\\Sigma", Sigma, w),
-            if (nonlinear && !is.null(sde$nonlinear) && ((scheme == "euler_maruyama") || is.null(sde$flow))) matrix_item("\\gamma", sde$nonlinear, w),
-            if (scheme != "euler_maruyama") paste0("$C = \\int_{0}^{h} e^{A u} \\, \\Sigma \\Sigma^{\\top} \\, e^{A^{\\top} u} \\, du$", if (linear) "" else " (here $A = 0$)"),
-            if ((scheme != "euler_maruyama") && nonlinear) paste0("$\\Gamma_{u}\\left(x\\right)$, where the solution of $dz / dt = \\gamma\\left(z\\right)$ from $z = x$ is at time $u$: ",
-              if (is.null(sde$flow)) paste0("found by ", number_tex(flow_steps), " equal steps of the classical fourth-order Runge-Kutta method") else paste0("the value of ", functions(sde$flow))),
-            if (scheme == "strang") paste0("the density of $", to, "$ is that of $\\omega = \\Gamma_{h / 2}^{-1}\\left(", to, "\\right)$ divided by $J\\left(\\omega\\right) = \\left|\\det \\partial \\Gamma_{h / 2}\\left(\\omega\\right) / \\partial \\omega\\right|$, with $\\Gamma_{h / 2}^{-1}$ the value of ", functions(sde$inverse_flow),
-              " and $\\log J$ ", if (is.list(sde$log_jacobian)) "the sum of the values" else "the value", " of ", functions(sde$log_jacobian)))
+  expressions = function(name) paste0("the expressions of ", w$document$code(paste0(name, " = [...]")), " in the file")
+  solved = if (tolerance > 0) paste0("by ", if (stiff) "Hairer and Wanner's implicit Runge-Kutta method SDIRK4, of order 4, for stiff equations" else "the Runge-Kutta method of Dormand and Prince, of order 5", ", with a relative tolerance of $", number_tex(tolerance), "$ and an absolute one of $", number_tex(absolute), "$ at each step") else
+    paste0("found by ", number_tex(flow_steps), " equal steps of the classical fourth-order Runge-Kutta method")
+  where = c(paste0("a step of length $h = ", number_tex(sde$h), "$ of the ", c(euler_maruyama = "Euler-Maruyama", lie_trotter = "Lie-Trotter splitting", strang = "Strang splitting", linear_noise = "linear noise")[[scheme]], " scheme for $", equation, "$"),
+            if (whole) paste0("$F$: ", expressions("drift")),
+            if (linear && !(whole && !split)) matrix_item("A", A, w), matrix_item("\\Sigma", Sigma, w),
+            if (whole && split) paste0("$\\gamma\\left(x\\right) = F\\left(x\\right)", if (linear) " - A x" else "", "$"),
+            if (nonlinear && !is.null(sde$nonlinear) && (!split || is.null(sde$flow)))
+              if (is.null(sde$jacobian)) matrix_item("\\gamma", sde$nonlinear, w) else paste0("$\\gamma$: ", expressions("nonlinear")),
+            if (scheme == "linear_noise") paste0("$m_{h}$ and $S_{h}$ are the solution at time $h$ of $dm / du = ", drift("m"), "$ and $dS / du = J\\left(m\\right) S + S J\\left(m\\right)^{\\top} + \\Sigma \\Sigma^{\\top}$, from $m = ", from,
+              "$ and $S = 0$, with $J$ the matrix of the derivatives of $", drift("x"), "$ in $x$, found ", solved),
+            if (split) paste0("$C = \\int_{0}^{h} e^{A u} \\, \\Sigma \\Sigma^{\\top} \\, e^{A^{\\top} u} \\, du$", if (linear) "" else " (here $A = 0$)"),
+            if (split && nonlinear) paste0("$\\Gamma_{u}\\left(x\\right)$, where the solution of $dz / dt = \\gamma\\left(z\\right)$ from $z = x$ is at time $u$: ",
+              if (is.null(sde$flow)) solved else paste0("the value of ", functions(sde$flow))),
+            if (scheme == "strang" && nonlinear) paste0("the density of $", to, "$ is that of $\\omega = \\Gamma_{h / 2}^{-1}\\left(", to, "\\right)$ divided by $J\\left(\\omega\\right) = \\left|\\det \\partial \\Gamma_{h / 2}\\left(\\omega\\right) / \\partial \\omega\\right|$, ", if (numerical) "both of the map $\\Gamma_{h / 2}$ as those steps compute it: its inverse by Newton's method, and the derivatives of its steps. Where there is no inverse the density is 0" else paste0("with $\\Gamma_{h / 2}^{-1}$ the value of ", functions(sde$inverse_flow),
+              " and $\\log J$ ", if (is.list(sde$log_jacobian)) "the sum of the values" else "the value", " of ", functions(sde$log_jacobian))))
   observed = as.character(sde$observed)
   variables = if (is.null(sde$variables)) NULL else as.character(sde$variables)
   list(text = text, linear = FALSE, where = where, scheme = scheme, nonlinear = nonlinear, observed = observed, latent = setdiff(variables, observed), variables = variables)
@@ -274,5 +303,5 @@ twisted_sampler_steps <- function(w, first, sequence, choice, resampling, ending
     document$paragraph("If $K$ can give points where $\\gamma_{t}$ is zero (known from the model, or from the step at which it first happens), $c_{i}$ is also multiplied by the number of draws from $K_{t}\\left(\\cdot \\mid X'_{i}\\right)$ needed to get one point where the prior, and the likelihood if it can be zero too, is not zero."),
     gaussian_twist_text(w, FALSE),
     policy_text(plan, w, "t", M, FALSE, FALSE, "smc"),
-    document$paragraph("The result is $\\log \\hat{Z}_{t}$ at the last target of the last run, an estimate of its normalising constant, and that run's weighted particles $\\left(X_{i}, W_{i}\\right)$ there."))
+    document$paragraph(if (!is.null(w$result)) w$result else "The result is $\\log \\hat{Z}_{t}$ at the last target of the last run, an estimate of its normalising constant, and that run's weighted particles $\\left(X_{i}, W_{i}\\right)$ there."))
 }

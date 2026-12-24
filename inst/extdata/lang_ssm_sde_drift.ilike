@@ -1,0 +1,49 @@
+// A state that follows a stochastic differential equation written as
+// expressions: a population x growing logistically, with noise,
+//   dx = r x (1 - x / K) dt + 0.3 dW,
+// observed with normal errors at t = 0, 1, ..., 7.
+// drift = [f1, f2, ...] has one expression for each element of the state; in it
+// x is the state (or x[1], x[2], ... if it has several elements).
+// Without noise the state would be computed, not random:
+//   x <- ode(drift = [r * x * (1 - x / K)], ...), see lang_ode.ilike.
+
+constants {
+  real r = 0.9
+  real K = 5
+}
+
+data {
+  y = [0.7, 1.1, 2.4, 3.2, 4.6, 4.9, 4.7, 5.3]
+}
+
+model {
+  x ~ norm(0.8, 0.3)
+  x ~ sde(drift = [r * x * (1 - x / K)], diffusion = 0.3)
+  factor obs = linear_gaussian(y, x, 1, 0.09)
+  time = ssm(index = i, first_index = 0, last_index = 7, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+// scheme = ... says how a step of the equation is approximated.
+// linear_noise(): the mean follows the equation without noise, and the
+// covariance its derivatives: good when the noise is small
+algorithm linear_noise {
+  particles = 200
+  scheme = linear_noise()
+}
+
+// strang(): the inverse of the flow and its Jacobian, which its density needs,
+// are worked out from the expressions; bridges = 4 takes four steps for each
+// observation
+algorithm strang {
+  particles = 200
+  bridges = 4
+  scheme = strang()
+}
+
+// a step that is normal can be twisted towards the next observation
+algorithm twisted {
+  particles = 50
+  scheme = linear_noise()
+  twisting = controlled(iterations = 2)
+}

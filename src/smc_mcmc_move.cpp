@@ -2804,7 +2804,13 @@ void SMCMCMCMove::prepare_screen_tolerance()
     this->sequencer.schedule_parameters[pass->variable] = 1.0;
 }
 
-void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
+// (C3410) The pilot is made from the particles that will be moved: particle i
+// starts from its ancestor (the generation is resampled already; without
+// resampling each is its own). Before, it ran over the generation as it was
+// before resampling, each particle counted once whatever its weight.
+// started: with reuse, each particle after its trial has been decided, from
+// which the moves then start
+void SMCMCMCMove::choose_screen_tolerance(Particles &generation, std::unique_ptr<Particles> &started)
 {
   const MCMC::ScreenPass* pass = (this->mcmc != NULL) ? this->mcmc->get_screen_pass() : NULL;
   if (pass == NULL)
@@ -2815,6 +2821,9 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
   if (generation.is_flat())
     this->make_generation_whole(generation);
   const size_t n = generation.size();
+  if (pass->reuse && (this->waste_free_chains > 0))
+    Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): not available with waste-free chains.");
+  auto ancestor = [&generation, n](size_t i) { return (generation.ancestor_variables.size() == n) ? generation.ancestor_variables[i] : i; };
   // trial proposals (discarded), and each point's first-stage summary
   std::vector<Particle> trials(n);
   std::vector<double> log_terms(n, 0.0);
@@ -2822,7 +2831,7 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
   int m = -1;
   for (size_t i = 0; i < n; ++i)
   {
-    Particle &current = generation[i]->back();
+    Particle &current = generation[ancestor(i)]->back();
     if (current.factor_variables == NULL)
       continue;
     // (the factors that cancel in the weights, the priors when they are the
@@ -2845,7 +2854,7 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
   {
     if (!made[i])
       continue;
-    generation[i]->back().factor_variables->adaptive_summary(first, current_summaries.colptr(i));
+    generation[ancestor(i)]->back().factor_variables->adaptive_summary(first, current_summaries.colptr(i));
     trials[i].factor_variables->adaptive_summary(first, trial_summaries.colptr(i));
   }
   // the expected number passing the first stage at tolerance eps
@@ -2857,7 +2866,7 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
     {
       if (!made[i])
         continue;
-      const double now = generation[i]->back().factor_variables->smcadaptive_from_summary(first, current_summaries.colptr(i), at);
+      const double now = generation[ancestor(i)]->back().factor_variables->smcadaptive_from_summary(first, current_summaries.colptr(i), at);
       const double then = trials[i].factor_variables->smcadaptive_from_summary(first, trial_summaries.colptr(i), at);
       if (then == -arma::datum::inf)
         continue;
@@ -2887,7 +2896,7 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
   for (size_t i = 0; i < n; ++i)
     if (made[i])
     {
-      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(generation[i]->back().factor_variables.get());
+      VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(generation[ancestor(i)]->back().factor_variables.get());
       if (variables == NULL)
         Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …): not available with this model's factors.");
       variables->set_values_from_summary(first, current_summaries.colptr(i), this->sequencer.schedule_parameters);
@@ -2897,18 +2906,23 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation)
   // through the stages (the move's iterations follow as usual)
   if (pass->reuse)
   {
+    started.reset(new Particles());
+    started->reserve(n);
     for (size_t i = 0; i < n; ++i)
     {
+      started->push_back(new SinglePointMoveOutput(Particle(generation[ancestor(i)]->back())));
       if (!made[i])
         continue;
       VectorFactorVariables* trial_variables = dynamic_cast<VectorFactorVariables*>(trials[i].factor_variables.get());
       if (trial_variables == NULL)
         Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): not available with this model's factors.");
       trial_variables->set_values_from_summary(first, trial_summaries.colptr(i), this->sequencer.schedule_parameters);
-      if (!this->mcmc->move_from_trial(*this->rng, generation[i]->back(), trials[i]))
+      if (!this->mcmc->move_from_trial(*this->rng, (*started)[i]->back(), trials[i]))
         Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): available for metropolis, metropolis_hastings "
                    "and independent_mh moves (not exchange).");
     }
+    started->ancestor_variables.resize(n);
+    std::iota(started->ancestor_variables.begin(), started->ancestor_variables.end(), size_t(0));
   }
 }
 
@@ -3072,8 +3086,13 @@ void SMCMCMCMove::simulate_generation(SMCOutput* current_state, const Parameters
     this->refit_fitted_surrogates(*current_particles); // (DA5)
     this->update_multifidelity_between_steps(); // (DA4)
     this->update_annealed_surrogates(*current_particles); // (DA2)
-    this->choose_screen_tolerance(*current_particles); // (DA4)
+    std::unique_ptr<Particles> started;
+    this->choose_screen_tolerance(*current_particles, started); // (DA4)
     Particles* next_particles = current_state->add_particles(current_particles);
+    // (C3410) the moves start from the particles, or from their trials' results
+    Particles* const resampled_particles = current_particles;
+    if (started)
+      current_particles = started.get();
     
     // (dev/plan.md 3.21 (c5)) the chains' iterations need not be stored when
     // the output is not written: only their final states are used (MCMC runs
@@ -3135,6 +3154,9 @@ void SMCMCMCMove::simulate_generation(SMCOutput* current_state, const Parameters
       this->tuning_in_worker = false;
     }
     this->finish_adaptive_moves(next_particles);
+    if (started)
+      for (size_t i = 0; i < next_particles->particles.size(); ++i)
+        (*next_particles)[i]->back().previous_self = &(*resampled_particles)[resampled_particles->ancestor_variables[i]]->back();
     this->last_step_moved = true;
     // (CS2b-2) a conditional run: particle 0 the reference's point of this
     // generation, evaluated at the current target as a moved particle is (the

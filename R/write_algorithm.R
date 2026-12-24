@@ -11,8 +11,14 @@
 
 # Called by an algorithm function just before it runs its sampler. Does nothing
 # unless write_algorithm() is listening, in which case the function goes no further.
+# (And the place where what every run needs just before it starts is done: the
+# counts of the points where a differential equation has no solution, watch_odes.)
 prepared_run <- function(name, ...)
-  signalCondition(structure(class = c("ilike_prepared_run", "condition"), list(message = name, call = NULL, run = list(name = name, ...))))
+{
+  run = list(name = name, ...)
+  signalCondition(structure(class = c("ilike_prepared_run", "condition"), list(message = name, call = NULL, run = run)))
+  watch_odes(run$recipe, parent.frame())
+}
 
 # --- pieces -----------------------------------------------------------------------
 
@@ -89,7 +95,8 @@ gaussian_scale <- function(a, m, w)
                                where_item("s", scale, w, "the factor multiplying the covariance", !is_given(a, "scale"))))
 }
 
-grad <- function(m, at = m$x) paste0("\\nabla \\log ", m$target, bracketed(at))
+# (the gradient of the target, or of the factors in gradient = [...] of a screened move)
+grad <- function(m, at = m$x) paste0("\\nabla \\log ", if (is.null(m$gradient_of)) m$target else m$gradient_of, bracketed(at))
 gradient_note <- function(m) paste0("$\\nabla$ is the gradient in $", m$x, "$.")
 
 proposal_templates <- list(
@@ -177,10 +184,7 @@ proposal_templates <- list(
   {
     h = hamiltonian_pieces(a, m, w)
     chances = argument(a, "chances")
-    if (chances > 0)
-      not_described("hmc has extra chances (chances)")
-    if (argument(a, "sampling") != "end")
-      not_described("hmc draws a point of its trajectory (sampling = multinomial)")
+    multinomial = argument(a, "sampling") != "end"
     jitter = argument(a, "jitter")
     if (is_given(a, "steps"))
       steps = where_item("L", argument(a, "steps"), w, "the number of leapfrog steps")
@@ -195,17 +199,47 @@ proposal_templates <- list(
                      if (is_given(a, "max_steps")) paste0(" and at most ", value_or_size(a$values$max_steps, w$max_values), " steps") else "",
                      if (is.null(m$adapted)) "" else " and the step at the start (it does not change with the step)")
     }
-    list(lines = c(if (jitter > 0) "e &\\sim \\mathcal{U}\\left(\\varepsilon \\left(1 - j\\right), \\varepsilon \\left(1 + j\\right)\\right)", h$start, h$steps(if (jitter > 0) "e" else "\\varepsilon"),
-                   paste0(m$y, " &= x_{L}")),
-         where = c(h$where, steps, if (jitter > 0) where_item("j", jitter, w)), text = h$text,
+    first = if (jitter > 0) "e &\\sim \\mathcal{U}\\left(\\varepsilon \\left(1 - j\\right), \\varepsilon \\left(1 + j\\right)\\right)"
+    e = if (jitter > 0) "e" else "\\varepsilon"
+    where = c(h$where, steps, if (jitter > 0) where_item("j", jitter, w))
+    if (multinomial)
+      return(list(lines = c(first, h$start), where = where,
+                  text = c(paste0("A leapfrog step of size $h$ takes $\\left(x, r\\right)$ to $\\left(x^{+}, r^{+}\\right)$, with $r^{*} = r + \\frac{h}{2} ", grad(m, "x"), "$, $x^{+} = x + h \\, C \\, r^{*}$ and $r^{+} = r^{*} + \\frac{h}{2} ", grad(m, "x^{+}"), "$. $\\nabla$ is the gradient in $x$."),
+                           "The next value is one of the points of the trajectory (multinomial sampling; Betancourt, 2017):"),
+                  steps = c("Draw $F$ uniformly from $0, 1, \\ldots, L$.",
+                            paste0("From $\\left(x_{0}, r_{0}\\right)$, make $F$ leapfrog steps of size $", e, "$, which give $\\left(x_{1}, r_{1}\\right), \\ldots, \\left(x_{F}, r_{F}\\right)$, and $L - F$ of size $-", e, "$, which give $\\left(x_{-1}, r_{-1}\\right), \\ldots, \\left(x_{F - L}, r_{F - L}\\right)$."),
+                            paste0("Set $", m$x, "$ to one of these $L + 1$ points, $x_{l}$ with probability proportional to $\\exp\\left(-H\\left(x_{l}, r_{l}\\right)\\right)$. ($x_{0}$ is one of them. Points after a step that is not finite have probability 0.)")),
+                  after = "There is no acceptance step.", ratio = "none"))
+    if (chances > 0)
+    {
+      leaps = sub(", && l = 1, \\ldots, L", ", && l = 1, 2, \\ldots", h$steps(e), fixed = TRUE)
+      return(list(lines = c(first, h$start, leaps), where = where, text = h$text,
+                  steps = c(paste0("With extra chances (Campos and Sanz-Serna, 2015): draw $U \\sim \\mathcal{U}\\left(0, 1\\right)$."),
+                            paste0("For $n = ", up_to(chances + 1), "$: go on to $\\left(x_{n L}, r_{n L}\\right)$. If $\\exp\\left(H", bracketed("x_{0}, r_{0}"), " - H", bracketed("x_{n L}, r_{n L}"), "\\right) \\ge U$, set $", m$x, " \\leftarrow x_{n L}$, and the move is done."),
+                            paste0("If none passes, $", m$x, "$ keeps its value.")),
+                  after = "There is no other acceptance step.", ratio = "none"))
+    }
+    list(lines = c(first, h$start, h$steps(e), paste0(m$y, " &= x_{L}")),
+         where = where, text = h$text,
          ratio = paste0("\\exp\\left(H", bracketed("x_{0}, r_{0}"), " - H", bracketed("x_{L}, r_{L}"), "\\right)"))
   },
   nuts = function(a, m, w)
   {
-    if (argument(a, "variant") != "stan")
-      not_described("nuts has the setting variant = paper")
+    paper = argument(a, "variant") != "stan"
     h = hamiltonian_pieces(a, m, w)
     depth = where_item("D", argument(a, "max_depth"), w, "the maximum number of doublings", !is_given(a, "max_depth"))
+    if (paper)
+      return(list(lines = h$start, where = c(h$where, depth),
+         text = c(h$text,
+                  paste0("A leapfrog step of size $e$ takes $\\left(x, r\\right)$ to $\\left(x^{+}, r^{+}\\right)$, with $r^{*} = r + \\frac{e}{2} ", grad(m, "x"),
+                         "$, $x^{+} = x + e \\, C \\, r^{*}$ and $r^{+} = r^{*} + \\frac{e}{2} ", grad(m, "x^{+}"), "$."),
+                  "This is Algorithm 3 of Hoffman and Gelman (2014). A part of a trajectory, with first state $\\left(x^{-}, r^{-}\\right)$ and last state $\\left(x^{+}, r^{+}\\right)$ in time, has not turned back if $\\left(x^{+} - x^{-}\\right) \\cdot v^{-} \\ge 0$ and $\\left(x^{+} - x^{-}\\right) \\cdot v^{+} \\ge 0$, where $v = C r$ at these states."),
+         steps = c("Draw the slice, $U \\sim \\mathcal{U}\\left(0, \\exp\\left(-H\\left(x_{0}, r_{0}\\right)\\right)\\right)$. Start the trajectory with the single state $\\left(x_{0}, r_{0}\\right)$, which is also the candidate, and set $n = 1$. Repeat the next steps, for $j = 0, 1, \\ldots, D - 1$, until told to stop.",
+                   "Choose forwards or backwards in time with probability $1/2$ each, and extend the trajectory from that end by $2^{j}$ leapfrog steps, of size $\\varepsilon$ or $-\\varepsilon$. These new states are built as a balanced binary tree. Let $n'$ be the number of them with $\\exp\\left(-H\\left(x, r\\right)\\right) \\ge U$, the states in the slice.",
+                   "Stop, without using the new states, if one of them has $H\\left(x, r\\right) + \\log U \\ge 1000$ (or is not finite), or if one of the subtrees, or the whole of the new part, has turned back.",
+                   "If $n' > 0$, draw one of the new states in the slice, uniformly. It replaces the candidate with probability $\\min\\left\\{1, n' / n\\right\\}$. Then set $n \\leftarrow n + n'$.",
+                   "Stop if the whole trajectory has turned back."),
+         after = paste0("The next value of $", m$x, "$ is that of the candidate. There is no acceptance step."), ratio = "none"))
     list(lines = h$start, where = c(h$where, depth),
          text = c(h$text,
                   paste0("A leapfrog step of size $e$ takes $\\left(x, r\\right)$ to $\\left(x^{+}, r^{+}\\right)$, with $r^{*} = r + \\frac{e}{2} ", grad(m, "x"),
@@ -305,6 +339,17 @@ full_conditional <- function(m, family, how)
   list(lines = paste0(m$y, " &\\sim ", m$target, bracketed(paste0(m$y, " \\mid \\text{the other parameters}"))), where = character(0),
        text = paste0("This is a Gibbs draw: the full conditional is ", family, ", and ", how, "."),
        ratio = "density", after = "For an exact full conditional $R = 1$, up to rounding; the engine computes it all the same.")
+
+# 1, 2 or 1, 2, 3 or 1, \ldots, n
+up_to <- function(n) if (n <= 3) paste(seq_len(n), collapse = ", ") else paste0("1, \\ldots, ", number_tex(n))
+
+# the states whose average acceptance probability adapts nuts
+nuts_states <- function(m)
+{
+  node = m$entry[[m$kind]]
+  paper = is.list(node) && identical(as.character(node$parameters$variant), "paper")
+  if (paper) "the states that its last doubling built" else "all the states that the move built"
+}
 
 # what hmc and nuts share: the momentum, the energy, the leapfrog steps
 hamiltonian_pieces <- function(a, m, w)
@@ -526,7 +571,7 @@ adaptor_templates <- list(
                    where_item("t_{0}", argument(a, "t0"), w, default = !is_given(a, "t0")),
                    where_item("\\kappa", argument(a, "kappa"), w, default = !is_given(a, "kappa"))),
          text = c("At the start $h_{0} = 0$ and $\\log \\bar{\\varepsilon}_{0} = 0$. The next use of the move has step size $\\varepsilon_{n}$; when adaptation stops, the step size becomes $\\bar{\\varepsilon}_{n}$ and stays there.",
-                  if (m$type == "nuts") "For this move $\\alpha_{n}$ is the average, over all the states that the move built, of $\\min\\left\\{1, \\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x, r\\right)\\right)\\right\\}$.",
+                  if (m$type == "nuts") paste0("For this move $\\alpha_{n}$ is the average, over ", nuts_states(m), ", of $\\min\\left\\{1, \\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x, r\\right)\\right)\\right\\}$."),
                   if (isTRUE(find)) paste0("The step $\\varepsilon_{0}$ is found from the step given: with one momentum drawn for the purpose, it is doubled while a single leapfrog step from the current point has $\\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x_{1}, r_{1}\\right)\\right) > 1/2$, or else halved until this ratio is at least $1/2$",
                                            if (is_given(a, "find_step")) "." else " (default).")
                   else "The step $\\varepsilon_{0}$ is the one given.",
@@ -586,7 +631,7 @@ algorithms_not_described <- list(
   other_functions = c("esjd", "pretune", "low_rank", "gaussian", "ess", "cess", "khat", "unique", "positive", "remaining", "stable", "always", "stochastic", "sqrt", "adjustment", "annealing", "level_set",
                       "nested_sampling", "tempering", "parameter", "data", "euclidean_uniform_abc", "gaussian_abc", "lp_uniform_abc", "ienki_abc", "sl", "wasserstein_abc", "mmd_abc",
                       "energy_score", "kernel_score", "mmd", "kf", "forward", "enkf", "pf", "ssm", "is", "laplace", "smc", "predictive_mean", "controlled", "euler_maruyama",
-                      "lie_trotter", "strang", "iapf", "linear_gaussian_data_model", "linear_gaussian_transition_model"))
+                      "lie_trotter", "strang", "linear_noise", "rk45", "rk4", "implicit", "iapf", "linear_gaussian_data_model", "linear_gaussian_transition_model"))
 
 # --- one move ------------------------------------------------------------------------
 
@@ -734,9 +779,8 @@ describe_move <- function(entry, kind, w, kernel = FALSE)
   }
   prefix = sub("_proposal", "", kind)
   known = c(kind, "type", "transform", "acceptance", "coupling", paste0(prefix, c("_factor_index", "_cut_factor_index", "_adaptor", "_adaptor_until", "_adaptors")),
-            paste0("simulate_", kind), paste0("evaluate_log_", kind), "m_elements", "robbins_monro_h", "pdmp_bound", "multiple_try", "delayed_rejection", if (!w$smc) c("screen", "screen_prior", "screen_refresh", "exchange", "exchange_points", "exchange_noisy", "exchange_parallel", "annealed", "averaged"), if (!kernel) "subspace", if (identical(entry[[kind]]$type, "gibbs_with_gradients") || identical(entry[[kind]]$type, "discrete_langevin")) "onehot", if (w$smc) "smc_adaptor")
-  special = c(screen = "delayed acceptance", multiple_try = "multiple-try Metropolis", averaged = "averaged acceptance ratios, inside SMC",
-              annealed = "an annealed path, inside SMC", exchange = "the exchange algorithm, inside SMC", delayed_rejection = "delayed rejection", subspace = "a subspace",
+            paste0("simulate_", kind), paste0("evaluate_log_", kind), "m_elements", "robbins_monro_h", "pdmp_bound", "multiple_try", "delayed_rejection", "screen", "screen_prior", "screen_refresh", "screen_gradient", "annealed", "averaged", if (w$smc) "screen_pass" else c("exchange", "exchange_points", "exchange_noisy", "exchange_parallel"), if (!kernel) "subspace", if (identical(entry[[kind]]$type, "gibbs_with_gradients") || identical(entry[[kind]]$type, "discrete_langevin")) "onehot", if (w$smc) "smc_adaptor")
+  special = c(multiple_try = "multiple-try Metropolis", exchange = "the exchange algorithm, inside SMC", delayed_rejection = "delayed rejection", subspace = "a subspace",
               hierarchical = "a metric that depends on the position")
   function_adapted = !is.null(entry[[paste0("adapt_", kind)]])
   if (function_adapted)
@@ -782,6 +826,7 @@ describe_move <- function(entry, kind, w, kernel = FALSE)
   m$unadjusted = unadjusted
   check_written_adaptors(m$type, adaptors, entry$smc_adaptor)
   m$kind = kind
+  m$gradient_of = if (is.null(entry$screen_gradient)) NULL else "G"
   if (!is.null(entry$hierarchical) && (!all(smc_adaptation_types(entry$smc_adaptor) %in% c("score_fit", "esjd")) || !all(vapply(adaptors, function(i) i$adaptor$type, character(1)) %in% c("score_fit", "scale", "spsa"))))
     not_described("its metric depends on the position, and it has another adaptation than score_fit, esjd, scale or spsa")
   from_smc = smc_adaptation_types(entry$smc_adaptor)
@@ -970,6 +1015,8 @@ describe_move <- function(entry, kind, w, kernel = FALSE)
       sentences = latent_factor_notes(entry, prefix, m, w)
     if (!is.null(entry$multiple_try))
       sentences = sub("The estimate at the current point is kept, not made again, until a proposal is accepted.", "Each point drawn has a new one, and the current point keeps its own.", sentences, fixed = TRUE)
+    if ((m$type == "nuts") && (length(adaptations) > 0) && !any(grepl("the average", unlist(lapply(adaptations, function(x) c(x$text, x$where, x$lines))), fixed = TRUE)))
+      sentences = c(sentences, paste0("In the adaptation below $\\alpha_{n}$ is the average, over ", nuts_states(m), ", of $\\min\\left\\{1, \\exp\\left(H\\left(x_{0}, r_{0}\\right) - H\\left(x, r\\right)\\right)\\right\\}$."))
     if (!is.null(entry$screen) && (length(adaptations) > 0))
       sentences = c(sentences, "In the adaptation below $\\alpha_{n}$ is 1 if the proposal was accepted and 0 if not.")
   }
@@ -977,6 +1024,8 @@ describe_move <- function(entry, kind, w, kernel = FALSE)
     sentences = sub("The estimate at the current point is kept, not made again, until a proposal is accepted.", "One is made at each new point, and kept until the point changes.", sentences, fixed = TRUE)
   if (any(grepl("nabla", p$lines, fixed = TRUE)))
     sentences = c(constant_gradient_note(entry, prefix, m, w), sentences)
+  if (!is.null(m$gradient_of))
+    sentences = c(paste0("$", m$gradient_of, "$ is the product of ", factor_list(as.integer(entry$screen_gradient), w), if (w$smc) screen_powers(as.integer(entry$screen_gradient), w) else "", ": the proposal uses the gradient of these factors only."), sentences)
   for (text in c(p$after, sentences))
     add(document$paragraph(text))
   if (length(adaptations) > 1)
@@ -1121,8 +1170,8 @@ symbol_of <- function(name, w)
 recipe_parts_not_algorithm <- c("padded_variables", "padded_indicators", "jump_paths", "conditional_own", "ilike_rich_factors", 
   "data", "factor", "mfds", "laplace", "constants", "declared_constants", "compiled_constants", "cpp_constants", "outer_constants", "source", "declarations", "factor_names", "fixed_sizes", "loop_sizes", "flat_priors", "variable_supports",
   "constant_types", "language", "uses_r_functions", "algorithms", "transition_model", "model_variables", "unknown_changes", "write_factor_output", "check_factor_index",
-  "number_of_threads", "show_progress", "progress_counts_iterations", "stored_variables", "ilike_bernoulli_factory_allowed", "ilike_surrogates_allowed", "ilike_fit_along_chain",
-  "ilike_refresh_by_default", "mixture_gaussian", "in_place_moves", "integrations", "imports", "file", "parallel")
+  "number_of_threads", "show_progress", "progress_counts_iterations", "stored_variables", "ilike_bernoulli_factory_allowed", "ilike_surrogates_allowed", "ilike_pass_variables", "ilike_fit_along_chain",
+  "ilike_refresh_by_default", "mixture_gaussian", "in_place_moves", "integrations", "imports", "file", "parallel", "ode_setter", "ode_solver")
 
 # what the descriptions of all the algorithms read
 prepare_description <- function(run, w)
@@ -1151,7 +1200,34 @@ prepare_description <- function(run, w)
 factor_product <- function(numbers, w)
   paste(vapply(numbers, function(k) paste0(factor_symbol(w$factor_names[k]), "\\left(X\\right)"), character(1)), collapse = " \\, ")
 factor_items <- function(w)
-  c(w$document$items(vapply(w$target_factors, function(k) paste0("$", factor_symbol(w$factor_names[k]), "$: ", describe_factor(k, w)), character(1))), padded_note(w))
+  c(w$document$items(vapply(w$target_factors, function(k) paste0("$", factor_symbol(w$factor_names[k]), "$: ", describe_factor(k, w)), character(1))), padded_note(w), ode_note(w))
+# how the model's differential equations are solved
+ode_note <- function(w)
+{
+  if (is.null(w$recipe$ode_setter))
+    return(character(0))
+  s = ode_solver_settings(w$recipe[["ode_solver"]], w$constants)
+  number = function(v) paste0("$", number_tex(v), "$")
+  # what the two methods that choose their steps share: their error, and the steps' lengths
+  adaptive = function(error, power)
+    paste0(error, " and is accepted if $r = \\max_{i} \\left|e_{i}\\right| / \\left(",
+           number_tex(s$absolute_tolerance), " + ", number_tex(s$tolerance), " \\max\\left(\\left|y_{i}\\right|, \\left|y^{+}_{i}\\right|\\right)\\right) \\leq 1$. ",
+           "The next step tried has length $h \\min\\left(5, \\max\\left(0.2, 0.9 r^{-1/", power, "}\\right)\\right)$, or, after a step cut to end at one of the times, the length before the cut if that is longer. ",
+           "The first has length $0.01 \\max\\left(\\max_{i} \\left|y_{i}\\right| / s_{i}, 1\\right) / \\max_{i} \\left(\\left|f_{i}\\right| / s_{i}\\right)$, with $f$ the rate of change at the initial state $y$ and $s_{i} = ",
+           number_tex(s$absolute_tolerance), " + ", number_tex(s$tolerance), " \\left|y_{i}\\right|$, and ends by the first time. Where more than ", number(s$max_steps),
+           " steps are tried, or the solution is not finite, the density is 0. Gradients are the exact derivatives of the computed solutions, with the lengths of the steps held fixed.")
+  w$document$paragraph(if (s$name == "rk4")
+    paste0("The differential equations of the model are solved by the classical fourth-order Runge-Kutta method, with ", number(s$steps),
+           " steps of equal length between each two of the times. Gradients are the exact derivatives of these computed solutions.")
+  else if (s$name == "implicit")
+    paste0("The differential equations of the model, $dy / dt = f\\left(t, y\\right)$, are solved by Hairer and Wanner's singly diagonally implicit Runge-Kutta method of order 4 (SDIRK4, for stiff equations), whose steps end at each of the times. ",
+           "The points $w$ of its stages are solutions of $w = w_{0} + \\tfrac{h}{4} f\\left(t', w\\right)$, with $w_{0}$ known from the stages before, found by Newton's method with the matrix $M = \\mathbf{I} - \\tfrac{h}{4} J$, $J$ the derivatives of $f$ in $y$ at the start of the step, or at the current $w$ where this converges slowly. ",
+           "Where Newton's method does not converge the step is tried again with a quarter of its length. ",
+           adaptive("A step of length $h$ from $y$ to $y^{+}$ has the estimated error $e = M^{-1} d$, with the $M$ of the start of the step and $d$ the difference from the method's solution of order 3,", "4"))
+  else
+    paste0("The differential equations of the model are solved by the Runge-Kutta method of Dormand and Prince, of order 5, whose steps end at each of the times. ",
+           adaptive("A step of length $h$ from $y$ to $y^{+}$ has the estimated error $e$, the difference from the method's solution of order 4,", "5")))
+}
 fixed_items <- function(run, w)
   if (length(run$fixed) == 0) character(0) else
     c(w$document$paragraph("These are held at fixed values:"),
@@ -1190,11 +1266,12 @@ try_move <- function(entry, kind, label, w, kernel = FALSE)
          body = w$document$paragraph(paste0("This ", if (kernel) "kernel" else "move", " is not written out: ", if (w$latex) escape_latex(conditionMessage(e)) else conditionMessage(e), ".")))
   })
 }
-move_sections <- function(moves, w, skipped = integer(0))
+# (of: which sampler they are moves of, when it is not the algorithm's own)
+move_sections <- function(moves, w, skipped = integer(0), of = "")
 {
   out = character(0)
   for (k in seq_along(moves))
-    out = c(out, w$document$heading(paste0("Move ", k, ": ", moves[[k]]$title, move_name(moves[[k]], w), if (k %in% skipped) " (used only inside other moves)" else "")), moves[[k]]$body)
+    out = c(out, w$document$heading(paste0("Move ", k, of, ": ", moves[[k]]$title, move_name(moves[[k]], w), if (k %in% skipped) " (used only inside other moves)" else "")), moves[[k]]$body)
   out
 }
 move_name <- function(move, w)
@@ -1367,6 +1444,8 @@ describe_factor <- function(k, w)
     missing("it is estimated, and the method is not written out")
     return("a likelihood that is estimated (see \"Not described\")")
   }
+  if (!is.null(f$fitted_surrogate) && w$smc)
+    return(paste0("a quadratic function, fitted to the values of $\\log ", factor_symbol(w$factor_names[f$surrogate_for]), "$, as described below"))
   if (!is.null(f$bernoulli_factory))
   {
     missing("it is known only through a Bernoulli factory")
@@ -1458,11 +1537,11 @@ describable_functions <- c("MCMC", "SMC", "SMC_with_MCMC", "SMC_marginal", "IS",
 #'
 #' Anything that cannot be described exactly is listed in a section "Not described", so that nothing is left out without saying so. A move that is not known is not written at all, and nor are the steps of a sampler that has an option which changes them.
 #'
-#' Moves (and the kernels of SMC) described now are the Metropolis, Metropolis-Hastings, independent and unadjusted moves whose proposals are random walks (\code{norm_rw}, \code{mvnorm_rw}, \code{unif_rw}, \code{mvunif_rw}, \code{tnorm_rw}, \code{componentwise_rw}, \code{pc_rw}), \code{mirror}, \code{pcn}, \code{langevin}, \code{barker}, \code{hmc}, \code{nuts}, the built-in distributions, or functions of the file; moves on elements; \code{gibbs}; the piecewise-deterministic moves \code{zig_zag}, \code{bps}, \code{boomerang} and \code{local_bps}, and \code{bouncy}; \code{slice} and \code{elliptical}; the thermostats \code{adaptive_langevin} and \code{sghmc}; \code{hug}, \code{hop} and \code{pcn_mala}; for discrete variables, \code{gibbs_with_gradients}, \code{discrete_langevin}, \code{grid} and \code{grid_rw}; \code{multiple_try}, \code{delayed_rejection}, and delayed acceptance (\code{screen}, not yet in SMC); the reversible jumps \code{birth_death} and \code{rj}, with their averages (\code{points}) and bridges; \code{exchange} for the parameters of a distribution with an unknown normalising constant (not yet in SMC); the split-merge sampler \code{conditional_smc(z, sequence = split_merge())}; \code{involution}; \code{annealed} and \code{averaged} (over candidates, or over the paths of a filter; neither yet in SMC); the moves on latent variables \code{conditional_smc}, \code{conditional_is}, \code{sample_path}, \code{ffbs} and \code{pimh}; the adaptation methods \code{am}, \code{rb_am}, \code{scaled_am}, \code{scale}, \code{componentwise_am}, \code{pc_am}, \code{online_pc_am}, \code{dual_averaging}, \code{control_variate}, \code{precondition}, \code{score_fit} (with \code{metric = hierarchical} of \code{hmc}, \code{nuts} and \code{langevin}), \code{spsa} and \code{acceptance_rate} (one, or several together), and adaptation by a function of the file, and in SMC \code{smc_adapt} with \code{gaussian}, \code{esjd}, \code{pretune}, \code{score_fit} and \code{low_rank} (one, or several together); and changes of variable by logarithms and logits.
+#' Moves (and the kernels of SMC) described now are the Metropolis, Metropolis-Hastings, independent and unadjusted moves whose proposals are random walks (\code{norm_rw}, \code{mvnorm_rw}, \code{unif_rw}, \code{mvunif_rw}, \code{tnorm_rw}, \code{componentwise_rw}, \code{pc_rw}), \code{mirror}, \code{pcn}, \code{langevin}, \code{barker}, \code{hmc}, \code{nuts}, the built-in distributions, or functions of the file; moves on elements; \code{gibbs}; the piecewise-deterministic moves \code{zig_zag}, \code{bps}, \code{boomerang} and \code{local_bps}, and \code{bouncy}; \code{slice} and \code{elliptical}; the thermostats \code{adaptive_langevin} and \code{sghmc}; \code{hug}, \code{hop} and \code{pcn_mala}; for discrete variables, \code{gibbs_with_gradients}, \code{discrete_langevin}, \code{grid} and \code{grid_rw}; \code{multiple_try}, \code{delayed_rejection}, and delayed acceptance (\code{screen}); the reversible jumps \code{birth_death} and \code{rj}, with their averages (\code{points}) and bridges; \code{exchange} for the parameters of a distribution with an unknown normalising constant (not yet in SMC); the split-merge sampler \code{conditional_smc(z, sequence = split_merge())}; \code{involution}; \code{annealed} and \code{averaged} (over candidates, or over the paths of a filter; not yet the latter, nor \code{annealed} with bridges, in SMC); the moves on latent variables \code{conditional_smc}, \code{conditional_is}, \code{sample_path}, \code{ffbs} and \code{pimh}; the adaptation methods \code{am}, \code{rb_am}, \code{scaled_am}, \code{scale}, \code{componentwise_am}, \code{pc_am}, \code{online_pc_am}, \code{dual_averaging}, \code{control_variate}, \code{precondition}, \code{score_fit} (with \code{metric = hierarchical} of \code{hmc}, \code{nuts} and \code{langevin}), \code{spsa} and \code{acceptance_rate} (one, or several together), and adaptation by a function of the file, and in SMC \code{smc_adapt} with \code{gaussian}, \code{esjd}, \code{pretune}, \code{score_fit} and \code{low_rank} (one, or several together); and changes of variable by logarithms and logits.
 #'
-#' For \code{SMC}, all three weightings are described, with the sequences \code{annealing}, \code{parameter}, \code{level_set} and \code{data} (the data points of statements, of a filter as in SMC squared, or of a scoring rule), fixed schedules and the adaptive targets \code{ess}, \code{cess} and \code{unique}. Its steps are not yet written for the other sequences (\code{nested_sampling}, \code{models}), waste-free chains, rounds and Pareto smoothing. Active subspaces are described, with the moves on their two blocks, for a vector and for the points of \code{integrate ... with is(..., as = T)} with their reprojection. A twisted kernel (\code{twisting = controlled(...)}) is described. Divide-and-conquer SMC (\code{tree = ...}) is described: the tree with the settings of its nodes, their targets, how the children are joined, and the steps of a node with each weighting. For \code{IS}, the proposal can be the prior, a built-in distribution, functions of the file, a mixture or a proposal made by \code{\link{fit_proposal}}; adaptive importance sampling (\code{iterations} above 1) is not yet written.
+#' For \code{SMC}, all three weightings are described, with the sequences \code{annealing}, \code{parameter}, \code{level_set}, \code{nested_sampling} (the particles that are kept, the estimate of the evidence, and the second run of \code{unbiased = TRUE}), \code{models} (the jumps between the models, the bridges and the estimate for each model) and \code{data} (the data points of statements, of a filter as in SMC squared, or of a scoring rule), fixed schedules and the adaptive targets \code{cess} and \code{unique}. Waste-free chains, copies of fewer first points, rounds, Pareto smoothing of the weights and the estimates of the evidence by path sampling are described. Active subspaces are described, with the moves on their two blocks, for a vector and for the points of \code{integrate ... with is(..., as = T)} with their reprojection. A twisted kernel (\code{twisting = controlled(...)}) is described. Divide-and-conquer SMC (\code{tree = ...}) is described: the tree with the settings of its nodes, their targets, how the children are joined, and the steps of a node with each weighting. For \code{IS}, the proposal can be the prior, a built-in distribution, functions of the file, a mixture or a proposal made by \code{\link{fit_proposal}}; adaptive importance sampling (\code{iterations} above 1, with \code{adapt} \code{means} or \code{amis}) and Pareto smoothing are described.
 #'
-#' For the filters (\code{PF}, \code{KF}, \code{EnKF}), the state-space model is written with the state \eqn{x_t} and the data \eqn{y_t}: Gaussian transitions and measurements, random walks and functions of the file. A state that follows a stochastic differential equation is written with its numerical scheme. For \code{PF}, proposals, look-aheads, bridges, exact observations and twisting (\code{controlled} and \code{iapf}, with the fits of the policy) are described; quasi-random numbers are not yet. For \code{EnKF} and \code{IENKI}, all three updates (\code{stochastic}, \code{sqrt} and \code{adjustment}) and all the estimators are. A likelihood that is computed by a filter on another file's model (\code{pf(inner)}, \code{kf(inner)}, \code{enkf(inner)}) is described in a section of its own, and so is one that integrates a variable out: \code{integrate x with laplace()}, \code{is(points = N)}, \code{forward} or \code{enumeration}, and \code{forward(inner)}. So are the likelihoods estimated from simulated data by \code{sbi(...)}: the ABC methods, synthetic likelihood and the scoring rules.
+#' For the filters (\code{PF}, \code{KF}, \code{EnKF}), the state-space model is written with the state \eqn{x_t} and the data \eqn{y_t}: Gaussian transitions and measurements, random walks and functions of the file. A state that follows a stochastic differential equation is written with its numerical scheme. For \code{PF}, proposals, look-aheads, bridges, exact observations and twisting (\code{controlled} and \code{iapf}, with the fits of the policy) are described; quasi-random numbers are not yet. For \code{EnKF} and \code{IENKI}, all three updates (\code{stochastic}, \code{sqrt} and \code{adjustment}) and all the estimators are. A likelihood that is computed by a filter on another file's model (\code{pf(inner)}, \code{kf(inner)}, \code{enkf(inner)}) is described in a section of its own, and so is one that integrates a variable out: \code{integrate x with laplace()}, \code{is(points = N)}, \code{smc(...)}, \code{forward} or \code{enumeration}, and \code{forward(inner)}. So are the likelihoods estimated from simulated data by \code{sbi(...)}: the ABC methods, synthetic likelihood and the scoring rules.
 #'
 #' For \code{MFDS}, the iterations, both updates, the known and the estimated noise and the rule for stopping are described, the two stages for a hierarchical model, and the importance sampling of \code{correct = TRUE}. For \code{maximise}, the moves \code{sgd}, \code{adam}, \code{newton} and \code{lbfgs} are described, searches by annealing or on level sets with a local search after them (\code{refine}), and \code{saem} and \code{pgd} for models with latent variables, with their standard errors. For \code{find_root}, both recursions of \code{robbins_monro} are. For \code{Laplace}, the scale, the search for the mode (after the optimiser moves of the section, if it has some), the normal approximation, the evidence, the draws and their correction by importance sampling are described. Gradients from minibatches (\code{subsample}) are described wherever they can be used in these. For \code{unbiased_MCMC}, the pairs of chains, the coupling of each move, the estimate and budgets are described. The remaining algorithm functions (\code{INLA}, \code{bridge_sampling}, ...) are not described yet.
 #'

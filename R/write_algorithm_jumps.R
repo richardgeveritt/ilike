@@ -51,6 +51,19 @@ kernel_sweep <- function(moves, w)
     if ((length(moves) == 1) && !scan(moves)) paste0("move ", moves) else if (length(moves) == 1) paste0("move ", moves, " on its elements in order, and then in the reverse order") else paste0("moves ", paste(moves, collapse = ", "), " in this order, and then in the reverse order")
 }
 
+# the bridges of annealed(), birth_death(), rj() and conditional_smc() are a run of a sampler of their own. Inside SMC
+# its targets are made from gamma_t, for the sequences that it can follow; the others are refused (refuse_held_sequence())
+bridges_in_sequence <- function(w)
+{
+  if (!w$smc || is.null(w$sequence))
+    return(invisible(NULL))
+  why = if (!(w$sequence$name %in% c("annealing", "tempering", "parameter"))) paste0("sequence = ", w$sequence$name, "(...)")
+        else if (isTRUE(w$sequence$from_proposal)) "an annealing that starts from an importance proposal"
+        else if (w$sequence$objective != "likelihood") paste0("annealing(..., objective = ", w$sequence$objective, ")")
+  if (!is.null(why))
+    stop("write_algorithm: a move with bridges is not available with ", why, ", so the run would stop.", call. = FALSE)
+}
+
 describe_jump <- function(entry, kind, w)
 {
   document = w$document
@@ -89,8 +102,7 @@ describe_jump <- function(entry, kind, w)
   K = if (is.null(path)) 0 else path$bridges
   if (K > 0)
   {
-    if (w$smc)
-      not_described("it has bridges, inside SMC")
+    bridges_in_sequence(w)
     if (length(estimated) > 0)
       not_described("it has bridges, and a factor that it changes is an estimate")
     order = w$recipe$order_of_mcmc
@@ -114,43 +126,28 @@ describe_jump <- function(entry, kind, w)
   back = paste0("h\\left(", k, " \\mid ", new, "\\right)")
 
   # one jump: how the new values are made, and the number r
+  parts = jump_parts(type, s, w, k, new, x, xn, listed, pi)
   if (type == "birth_death")
   {
-    own = if (length(symbols) == 1) paste0("a new entry of $", x, "$") else paste0("a new entry of each of ", listed)
-    given = if (isTRUE(s$at_end)) "the other parameters and the earlier entries" else "the other parameters"
     p = "p\\left(b\\right)"
     ends = isTRUE(s$at_end)
     body = c(body, document$paragraph(paste0("A jump from $\\left(", k, ", ", x, "\\right)$ to $", new, "$ gives the new entries $", xn, "$ and a number $r$:")),
-             document$items(c(paste0("A birth, $", new, " = ", k, " + 1$: draw $b$, ", own, ", from its distribution in the model given ", given, ". ",
-                                     if (ends) paste0("$", xn, "$ is $", x, "$ with $b$ after its first $", k, "$ entries.")
-                                     else paste0("Draw $j$ uniformly from $1, \\ldots, ", k, " + 1$. $", xn, "$ is $", x, "$ with $b$ put in as entry $j$, and the entries from the $j$th to the $", k, "$th moved up by one place.")),
-                              paste0("A death, $", new, " = ", k, " - 1$: ", if (ends) paste0("$b$ is the last entry in the model, the $", k, "$th, and $", xn, "$ is $", x, "$ without it.")
-                                     else paste0("draw $j$ uniformly from $1, \\ldots, ", k, "$. $", xn, "$ is $", x, "$ without entry $j$, which is $b$, and with the later entries moved down by one place.")))))
+             document$items(c(paste0("A birth, $", new, " = ", k, " + 1$: ", parts$birth), paste0("A death, $", new, " = ", k, " - 1$: ", parts$death))))
     if (K == 0)
       body = c(body, document$display(c(paste0("r &= \\frac{", pi(new, xn), "}{", pi(k, x), " \\, ", p, "} && \\text{for a birth}"), paste0("r &= \\frac{", pi(new, xn), " \\, ", p, "}{", pi(k, x), "} && \\text{for a death}"))))
     body = c(body, document$paragraph(paste0("$", p, "$ is the density of the distribution from which a birth draws $b$.", if (ends) "" else " (The probabilities of the places $j$ are the same for a birth and for the death that undoes it, and cancel.)")))
-    larger = pi("n", "z")
-    smaller = paste0(pi("n - 1", "z_{-j}"), " \\, p\\left(z_{j}\\right)")
-    meaning = paste0("$z$ has $n$ entries, $z_{j}$ is entry $j$", if (ends) ", here the last," else "", " and $z_{-j}$ the others")
     begins = paste0("For a birth, $n = ", new, "$, $z$ starts from the $", xn, "$ above, and $s_{m} = m / ", K + 1, "$. For a death, $n = ", k, "$, $z$ starts from $", x, "$, and $s_{m} = 1 - m / ", K + 1, "$.")
     ends_text = paste0("For a birth $", xn, "$ is the last $z$, and for a death it is $z_{-j}$ of the last $z$.")
   }
   else
   {
-    q = function(u, x, from, to) paste0("q_{", from, ", ", to, "}\\left(", u, " \\mid ", x, "\\right)")
-    jacobian = !is.null(s$log_jacobian)
+    q = parts$q
+    jacobian = parts$jacobian
     body = c(body, document$paragraph(paste0("A jump from $\\left(", k, ", ", x, "\\right)$ to $", new, "$ gives the new values $", xn, "$ and a number $r$. It uses functions of the file, which read all the parameters, and $", new, "$ under the name ", document$code(paste0(s$indicator, "_proposed")), ":")),
-             document$items(c(paste0("Auxiliary variables $u \\sim ", q("\\cdot", x, k, new), "$ are drawn by ", function_text(s$auxiliary, w), "; $\\log ", q("u", x, k, new), "$ is the value of ", function_text(s$log_auxiliary, w), "."),
-                              paste0("$\\left(", xn, ", u'\\right) = \\phi_{", k, ", ", new, "}\\left(", x, ", u\\right)$, by ", function_text(s$map, w), ". $u'$ are the auxiliary variables of the jump back."),
-                              if (jacobian) paste0("$\\log \\left|J_{", k, ", ", new, "}\\left(", x, ", u\\right)\\right|$, the log of the absolute value of the determinant of the derivative of $\\phi_{", k, ", ", new, "}$, is the value of ", function_text(s$log_jacobian, w), "."))))
+             document$items(parts$functions))
     if (K == 0)
       body = c(body, document$display(paste0("r &= \\frac{", pi(new, xn), " \\, ", q("u'", xn, new, k), "}{", pi(k, x), " \\, ", q("u", x, k, new), "}", if (jacobian) paste0(" \\, \\left|J_{", k, ", ", new, "}\\left(", x, ", u\\right)\\right|"))))
-    notes = c(if (!jacobian) "The file gives no determinant for $\\phi$, so it is taken to be 1.",
-              if (s$check > 0) paste0("In the first ", if (s$check == 1) "jump" else paste(s$check, "jumps"), " the map of the jump back is applied to the result, and the run stops if that does not give back the start."))
-    body = c(body, if (length(notes) > 0) document$paragraph(notes))
-    larger = paste0(pi("n", "z"), " \\, ", q("v", "z", "n", "n - 1"))
-    smaller = paste0(pi("n - 1", "y"), " \\, ", q("w", "y", "n - 1", "n"), if (jacobian) " \\, \\left|J_{n - 1, n}\\left(y, w\\right)\\right|^{-1}" else "")
-    meaning = paste0("$\\left(y, w\\right) = \\phi_{n, n - 1}\\left(z, v\\right)$, and $v$ is fixed")
+    body = c(body, if (length(parts$notes) > 0) document$paragraph(parts$notes))
     begins = paste0("For a jump up, $n = ", new, "$, $z$ and $v$ start from the $", xn, "$ and $u'$ above, and $s_{m} = m / ", K + 1, "$. For a jump down, $n = ", k, "$, $z$ and $v$ start from $", x, "$ and $u$, and $s_{m} = 1 - m / ", K + 1, "$.")
     ends_text = paste0("For a jump up $", xn, "$ is the last $z$, and for a jump down it is the $y$ of the last $z$.")
   }
@@ -159,8 +156,8 @@ describe_jump <- function(entry, kind, w)
     levels = K + 1
     sweep = kernel_sweep(path$kernel + 1, w)
     body = c(body, document$paragraph(paste0("The jump is annealed (Karagiannis and Andrieu, 2013), with $", number_tex(K), "$ ", if (K == 1) "bridge" else "bridges", ". A point $z$ of the larger of the two models, which has $n$ components, is moved between the targets")),
-             document$display(paste0("\\rho_{s}\\left(z\\right) &= \\left[", larger, "\\right]^{s} \\left[", smaller, "\\right]^{1 - s}")),
-             document$paragraph(paste0("where ", meaning, ". ", begins, " Then:")),
+             document$display(paste0("\\rho_{s}\\left(z\\right) &= \\left[", parts$larger, "\\right]^{s} \\left[", parts$smaller, "\\right]^{1 - s}")),
+             document$paragraph(paste0("where ", parts$meaning, ". ", begins, " Then:")),
              document$steps(list(list(paste0("Set $r = 1$. For $m = 1, \\ldots, ", levels, "$:"), "$r \\leftarrow r \\, \\rho_{s_{m}}\\left(z\\right) / \\rho_{s_{m - 1}}\\left(z\\right)$.",
                                            paste0("If $m < ", levels, "$, move $z$ by ", if (path$sweeps == 1) "one use" else paste(path$sweeps, "uses"), " of ", sweep, ", with $\\rho_{s_{m}}$ as the target.")), ends_text)),
              if (length(also) > 0) document$paragraph(paste0("These moves also change ", paste0("$", vapply(also, symbol_of, character(1), w = w), "$", collapse = ", "), ": every density above is taken at the latest value, and is part of the jump's result, with its last value.", if (N > 1) " So a jump back, below, starts from the value that the first jump ended with.")))

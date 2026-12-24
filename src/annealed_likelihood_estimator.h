@@ -109,7 +109,7 @@ public:
   void set_power_point_variables(const std::vector<std::string> &names_in) { this->power_point_variables = names_in; }
   bool power_reads_points() const { return !this->power_point_variables.empty(); }
   const std::vector<std::string> &get_power_point_variables() const { return this->power_point_variables; }
-  bool uses_constant_power() const { return this->use_constant; }
+  bool uses_constant_power() const { return this->use_constant && this->held_powers.empty(); }
   // (C465) TSMC gives the jump's annealed likelihood factors their own power
   PowerFunctionPtr get_power_function() const { return this->use_constant ? NULL : this->function_power; }
   void set_power_function(PowerFunctionPtr function_power_in) { this->function_power = function_power_in; this->use_constant = false; }
@@ -132,11 +132,23 @@ public:
   // the sequence's values, are then not available (the rich path, which
   // reads each particle's own, is used)
   void hold_in_particles() { this->power_in_particles = true; }
-  bool power_held_in_particles() const { return this->power_in_particles && !this->use_constant; }
+  bool power_held_in_particles() const { return this->power_in_particles && !this->uses_constant_power(); }
   // (C452) the power at these parameters (the constant, or the power variable's value)
   double power_at(const Parameters &parameters) const
   {
-    return this->use_constant ? this->constant_power : this->function_power(parameters, this->power_variable);
+    double power = this->use_constant ? this->constant_power : this->function_power(parameters, this->power_variable);
+    for (const HeldPower &held : this->held_powers)
+      power = power*held.function(parameters, held.variable);
+    return power*this->power_multiplier;
+  }
+  // (C3410) its power is also multiplied by the powers of the sequences it is
+  // inside (the bridges of a move of an annealing SMC), whose variables every
+  // particle holds. As hold_in_particles: no weights from summaries
+  void multiply_power(double factor) { this->power_multiplier = this->power_multiplier*factor; }
+  void add_held_power(PowerFunctionPtr function, const std::string &variable)
+  {
+    this->held_powers.push_back(HeldPower{function, variable});
+    this->power_in_particles = true;
   }
   LikelihoodEstimatorOutput* initialise();
   LikelihoodEstimatorOutput* initialise(const Parameters &parameters);
@@ -155,6 +167,9 @@ protected:
   double constant_power;
   bool use_constant;
   bool power_in_particles = false; // (PS-12) the power held in each particle
+  struct HeldPower { PowerFunctionPtr function; std::string variable; };
+  std::vector<HeldPower> held_powers; // (C3410)
+  double power_multiplier = 1.0;
   // (stage B) a factor that is evaluated only where its power is not 0 (the
   // bridges' factors of annealed reversible jump, which read variables that
   // exist only on the path): at power 0 its value is 0 without evaluating it

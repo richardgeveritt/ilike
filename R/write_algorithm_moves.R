@@ -95,10 +95,9 @@ thermostat_template <- function(a, m, w)
 
 hug_template <- function(a, m, w)
 {
-  if (argument(a, "metric") != "global")
-    not_described("hug has the setting metric = hessian")
-  if (argument(a, "chances") > 0)
-    not_described("hug has extra chances (chances)")
+  local = argument(a, "metric") != "global"
+  chances = argument(a, "chances")
+  smallest = argument(a, "epsilon")
   step = argument(a, "step")
   length = argument(a, "length")
   most = argument(a, "max_steps")
@@ -107,19 +106,51 @@ hug_template <- function(a, m, w)
   jitter = argument(a, "jitter")
   mass = argument(a, "mass")
   x = m$x
-  list(head = paste0("The Hug proposal (Ludkin and Sherlock, 2023): $", x, "$ moves with a velocity $v$ that bounces off the gradient, close to a contour of the target. Start from $x_{0} = ", x, "$ and $v_{0} \\sim \\mathcal{N}\\left(0, C\\right)$. For $l = 1, \\ldots, B$:"),
+  jittered = if (jitter > 0) paste0("Each time the move is used its step size is drawn uniformly between $", number_tex(1 - jitter), " \\, \\delta$ and $", number_tex(1 + jitter), " \\, \\delta$, and is the same for all its bounces.")
+  if (local)
+    return(list(head = paste0("The Hug proposal with a local metric (HugHess; Ludkin and Sherlock, 2023): $", x, "$ moves with a velocity $v$ that bounces off the gradient, close to a contour of the target. Start from $x_{0} = ", x, "$ and $v_{0} \\sim \\mathcal{N}\\left(0, \\Sigma\\left(x_{0}\\right)\\right)$. For $l = 1, \\ldots, B$:"),
+       lines = c("\\bar{x}_{l} &= x_{l - 1} + \\frac{\\delta}{2} \\, v_{l - 1}, \\quad g_{l} = \\nabla \\log " %+% m$target %+% "\\left(\\bar{x}_{l}\\right)",
+                 "v_{l} &= v_{l - 1} - \\frac{2 \\, g_{l}^{\\top} v_{l - 1}}{g_{l}^{\\top} \\Sigma\\left(\\bar{x}_{l}\\right) g_{l}} \\, \\Sigma\\left(\\bar{x}_{l}\\right) g_{l}", "x_{l} &= \\bar{x}_{l} + \\frac{\\delta}{2} \\, v_{l}"),
+       where = c(where_item("\\delta", step, w, "the step size"), where_item("B", B, w, "the number of bounces")),
+       text = c(paste0("The proposal is $", m$y, " = x_{B}$. ($v$ does not change where $g_{l} = 0$.)"), jittered, hessian_metric_text(m, smallest, w), "$\\mathcal{N}\\left(v; 0, \\Sigma\\right)$ is a normal density at $v$."),
+       ratio = paste0("\\frac{", m$target, bracketed(m$y), "}{", m$target, bracketed(m$x), "} \\, \\frac{\\mathcal{N}\\left(v_{B}; 0, \\Sigma\\left(x_{B}\\right)\\right)}{\\mathcal{N}\\left(v_{0}; 0, \\Sigma\\left(x_{0}\\right)\\right)}")))
+  out = list(head = paste0("The Hug proposal (Ludkin and Sherlock, 2023): $", x, "$ moves with a velocity $v$ that bounces off the gradient, close to a contour of the target. Start from $x_{0} = ", x, "$ and $v_{0} \\sim \\mathcal{N}\\left(0, C\\right)$. For $l = 1, " %+% (if (chances > 0) "2, \\ldots$:" else "\\ldots, B$:")),
        lines = c("\\bar{x}_{l} &= x_{l - 1} + \\frac{\\delta}{2} \\, v_{l - 1}, \\quad g_{l} = \\nabla \\log " %+% m$target %+% "\\left(\\bar{x}_{l}\\right)",
                  "v_{l} &= v_{l - 1} - \\frac{2 \\, g_{l}^{\\top} v_{l - 1}}{g_{l}^{\\top} C \\, g_{l}} \\, C \\, g_{l}", "x_{l} &= \\bar{x}_{l} + \\frac{\\delta}{2} \\, v_{l}"),
        where = c(where_item("\\delta", step, w, "the step size"), where_item("B", B, w, "the number of bounces"), if (identical(m$adapted, "the particles")) "$C$, the covariance matrix of the velocity, set from the particles as described below" else if (is.null(mass)) "$C$, the covariance matrix of the velocity: $\\mathbf{I}$ (default)" else where_item("C", mass, w, "the covariance matrix of the velocity", covariance = TRUE)),
-       text = c(paste0("The proposal is $", m$y, " = x_{B}$. ($v$ does not change where $g_{l} = 0$.)"), if (jitter > 0) paste0("Each time the move is used its step size is drawn uniformly between $", number_tex(1 - jitter), " \\, \\delta$ and $", number_tex(1 + jitter), " \\, \\delta$, and is the same for all its bounces.")),
+       text = c(paste0("The proposal is $", m$y, " = x_{B}$. ($v$ does not change where $g_{l} = 0$.)"), jittered),
        ratio = paste0("\\frac{", m$target, bracketed(m$y), "}{", m$target, bracketed(m$x), "} \\, \\exp\\left(\\frac{1}{2} v_{0}^{\\top} C^{-1} v_{0} - \\frac{1}{2} v_{B}^{\\top} C^{-1} v_{B}\\right)"))
+  if (chances > 0)
+  {
+    out$text[1] = "($v$ does not change where $g_{l} = 0$.)"
+    out$steps = c("With extra chances (Campos and Sanz-Serna, 2015): draw $U \\sim \\mathcal{U}\\left(0, 1\\right)$.",
+                  paste0("For $n = ", up_to(chances + 1), "$: go on to $\\left(x_{n B}, v_{n B}\\right)$. If $\\frac{", m$target, bracketed("x_{n B}"), "}{", m$target, bracketed("x_{0}"), "} \\, \\exp\\left(\\frac{1}{2} v_{0}^{\\top} C^{-1} v_{0} - \\frac{1}{2} v_{n B}^{\\top} C^{-1} v_{n B}\\right) \\ge U$, set $", x, " \\leftarrow x_{n B}$, and the move is done."),
+                  paste0("If none passes, $", x, "$ keeps its value."))
+    out$after = "There is no other acceptance step."
+    out$ratio = "none"
+    out$reads = "the ratio"
+  }
+  out
 }
+
+# metric = hessian (LocalMetric::from_hessian()): the matrix Sigma at a point, with its root A if that is used
+hessian_metric_text <- function(m, smallest, w, root = FALSE)
+  paste0("$\\Sigma\\left(x\\right)$ is found from the second derivatives of $\\log ", m$target, "$ in $", m$x, "$ at the point $x$. Let $V$ and $l_{1}, l_{2}, \\ldots$ be the eigenvectors (columns) and eigenvalues of minus their matrix. Then $\\Sigma\\left(x\\right) = V D^{-1} V^{\\top}$, where the diagonal matrix $D$ has $d_{i} = l_{i}$ if every $l_{i} > ", number_tex(smallest), "$, and otherwise $d_{i} = \\left|l_{i}\\right| + ", number_tex(smallest), "$ for every $i$.",
+         if (root) " Its root is $A\\left(x\\right) = V D^{-1 / 2}$, so $\\Sigma\\left(x\\right) = A\\left(x\\right) A\\left(x\\right)^{\\top}$." else "")
 
 hop_template <- function(a, m, w)
 {
-  if (argument(a, "metric") != "global")
-    not_described("hop has the setting metric = hessian")
+  local = argument(a, "metric") != "global"
+  smallest = argument(a, "epsilon")
   cov = argument(a, "cov")
+  if (local)
+  {
+    A = paste0("A\\left(", m$x, "\\right)")
+    return(list(lines = c(paste0(m$y, " &\\sim ", normal_tex(m$x, paste0("\\frac{1}{r^{2}} \\, ", A, " \\left(\\lambda \\kappa \\, \\mathbf{I} + \\left(\\lambda^{2} - \\lambda \\kappa\\right) e \\, e^{\\top}\\right) ", A, "^{\\top}"))),
+                   paste0("g &= ", A, "^{\\top} \\, ", grad(m), ", \\quad e = \\frac{g}{\\left\\|g\\right\\|}, \\quad r = \\max\\left\\{1, \\left\\|g\\right\\|\\right\\}")),
+         where = c(where_item("\\lambda", argument(a, "lambda"), w, if (is.null(m$adapted)) "the scale along the gradient" else "the scale along the gradient, at the start"), where_item("\\kappa", argument(a, "kappa"), w)),
+         text = c(paste0("This is the Hop proposal with a local metric (HopHess; Ludkin and Sherlock, 2023). $e = 0$ if $g = 0$. ", gradient_note(m), " The proposal back from $", m$y, "$ has $A$, $g$ and $r$ at $", m$y, "$."), hessian_metric_text(m, smallest, w, TRUE)), ratio = "density"))
+  }
   list(lines = c(paste0(m$y, " &\\sim ", normal_tex(m$x, "\\frac{1}{r^{2}} \\, L \\left(\\lambda \\kappa \\, \\mathbf{I} + \\left(\\lambda^{2} - \\lambda \\kappa\\right) e \\, e^{\\top}\\right) L^{\\top}")),
                  paste0("g &= L^{\\top} \\, ", grad(m), ", \\quad e = \\frac{g}{\\left\\|g\\right\\|}, \\quad r = \\max\\left\\{1, \\left\\|g\\right\\|\\right\\}")),
        where = c(where_item("\\lambda", argument(a, "lambda"), w, if (is.null(m$adapted)) "the scale along the gradient" else "the scale along the gradient, at the start"), where_item("\\kappa", argument(a, "kappa"), w),
@@ -250,24 +281,96 @@ screen_text <- function(entry, prefix, m, w, ratio, rule)
     sets[[1]] = union(used[vapply(w$factors[used], is_prior_factor, logical(1))], sets[[1]])
   sets = c(sets, list(used))
   surrogates = setdiff(unlist(sets), w$target_factors)
-  for (k in surrogates)
-    if (!isTRUE(w$factors[[k]]$surrogate))
-      not_described("a surrogate that is fitted, or that follows a factor")
+  fitted = Filter(function(k) !is.null(w$factors[[k]]$fitted_surrogate), surrogates)
+  if ((length(fitted) > 0) && !w$smc)
+    not_described("a surrogate that is fitted along the chain")
+  if (w$smc && !identical(w$sequence$objective, "likelihood"))
+    not_described("delayed acceptance, with annealing for optimisation")
   K = length(sets)
   new = setdiff(surrogates, w$surrogates_written)
   items = vapply(new, function(k) paste0("$", factor_symbol(w$factor_names[k]), "$: ", describe_factor(k, w)), character(1))
   w$surrogates_written = c(w$surrogates_written, new)
   estimated = intersect(surrogates, w$estimated_factors)
-  refreshed = if (isTRUE(entry$screen_refresh)) surrogates else if (is.null(entry$screen_refresh)) estimated else integer(0)
+  refreshed = if (isTRUE(entry$screen_refresh)) surrogates else if (is.null(entry$screen_refresh) && !w$smc) estimated else integer(0)
   D = function(k, at) paste0("D_{", k, "}", bracketed(at))
   q = if (ratio == "symmetric") "" else paste0(" \\, \\frac{q", if (ratio == "independent") bracketed(m$x) else bracketed(paste0(m$x, " \\mid ", m$y)), "}{q", if (ratio == "independent") bracketed(m$y) else bracketed(paste0(m$y, " \\mid ", m$x)), "}")
   each = function(k) gsub("R", paste0("R_{", k, "}"), rule$tex, fixed = TRUE)
   c(if (length(new) > 0) c(document$paragraph(paste0("The move uses ", if (length(new) == 1) "a surrogate, which is" else "surrogates, which are", " not part of the target:")), document$items(items)),
     document$paragraph(paste0("Delayed acceptance (Christen and Fox, 2005), in ", K, " stages", if (nzchar(rule$name)) paste0(", each by ", rule$name) else "", ". Let $D_{k}$ be the product of the factors of stage $k$:")),
-    document$items(vapply(seq_len(K), function(k) paste0("$D_{", k, "}$: ", factor_list(sets[[k]], w)), character(1))),
+    document$items(vapply(seq_len(K), function(k) paste0("$D_{", k, "}$: ", if (w$smc && (k == K) && setequal(used, w$target_factors)) "$\\gamma_{t}$" else factor_list(sets[[k]], w)), character(1))),
+    if (w$smc) document$paragraph(paste0("The factors of the target in these products are as they are in $\\gamma_{t}$, with the same powers", if (length(surrogates) > 0) paste0(". ", screen_powers(surrogates, w, TRUE)) else ".")),
     document$display(c(paste0("R_{1} &= \\frac{", D(1, m$y), "}{", D(1, m$x), "}", q), paste0("R_{k} &= \\frac{", D("k", m$y), "}{", D("k", m$x), "} \\, \\frac{", D("k - 1", m$x), "}{", D("k - 1", m$y), "}, && k = ", if (K == 2) "2" else paste0("2, \\ldots, ", K)))),
     document$steps(list(paste0("For $k = 1, \\ldots, ", K, "$: find $R_{k}$, and with probability $1 - \\alpha_{k}$, $\\alpha_{k} = ", each("k"), "$, reject the proposal: $", m$x, "$ keeps its value, and no later stage is needed."), paste0("If every stage has been passed, $", m$x, " \\leftarrow ", m$y, "$."))),
     if (nzchar(q)) document$paragraph("$q$ is the density of the proposal."),
     if (length(estimated) > 0) document$paragraph(paste0("The value of ", factor_list(estimated, w), " is an estimate, made for the proposed point at its stage, and kept with the point if that is accepted.")),
+    if (w$smc && (length(estimated) > 0)) document$paragraph(paste0("Each of the first particles is given an estimate too, which stays with the particle when that is resampled", if (length(refreshed) == 0) ", and is not made again until a proposal is accepted" else "", ".")),
+    if (length(fitted) > 0) fitted_surrogate_text(fitted, w),
+    if (!is.null(entry$screen_pass)) screen_pass_text(entry$screen_pass, m, w, q),
     if (length(refreshed) > 0) document$paragraph(paste0("At the start of every iteration of the chain, before its first move, the value of ", factor_list(refreshed, w), " at the current point is ", if (all(refreshed %in% estimated)) "estimated again, with new random numbers." else "found again (with new random numbers, for an estimate).")))
+}
+
+# --- delayed acceptance inside SMC ------------------------------------------------------
+
+# how the surrogates among the factors enter at a target of an annealing sequence
+screen_powers <- function(numbers, w, sentence = FALSE)
+{
+  surrogates = setdiff(numbers, w$target_factors)
+  if (length(surrogates) == 0)
+    return(if (sentence) "" else ", each as it is in $\\gamma_{t}$")
+  text = unlist(lapply(surrogates, function(k)
+  {
+    f = paste0("$", factor_symbol(w$factor_names[k]), "$")
+    lik = w$factors[[k]]$surrogate_for
+    powers = isTRUE(w$sequence$name %in% c("annealing", "tempering"))
+    if (powers && !is.null(lik) && (lik %in% w$sequence$raised))
+      paste0(f, " is raised to the same power as $", factor_symbol(w$factor_names[lik]), "$")
+    else if (powers)
+      paste0(f, " is not raised to a power")
+    else if (identical(w$sequence$name, "data"))
+      paste0(f, " does not change along the sequence")
+  }))
+  if (length(text) == 0)
+    return(if (sentence) "" else ", each as it is in $\\gamma_{t}$")
+  if (sentence) paste0(paste(text, collapse = ", and "), ".") else paste0(" (those of the target as they are in $\\gamma_{t}$; ", paste(text, collapse = ", and "), ")")
+}
+
+# surrogate s = fitted(lik, variables = [...])
+fitted_surrogate_text <- function(fitted, w)
+  unlist(lapply(fitted, function(k)
+  {
+    f = factor_symbol(w$factor_names[k])
+    lik = factor_symbol(w$factor_names[w$factors[[k]]$surrogate_for])
+    symbols = vapply(w$factors[[k]]$fitted_surrogate$variables, symbol_of, character(1), w = w)
+    c(w$document$paragraph(paste0("$", f, "$ is fitted to the values of $\\log ", lik, "$ (without its power) at the particles at each target, before they are resampled. Every particle counts once, whatever its weight. With $z$ the $d$ elements of $", paste(symbols, collapse = "$, $"), "$ in one vector, it is")),
+      w$document$display(c(paste0("\\log ", f, "\\left(X\\right) &= \\phi\\left(z\\right)^{\\top} c"),
+                           "\\phi\\left(z\\right) &= \\left(1, z_{1}, \\ldots, z_{d}, z_{1} z_{1}, z_{1} z_{2}, \\ldots, z_{d} z_{d}\\right)^{\\top}",
+                           "c &= \\left(F^{\\top} F + \\delta \\mathbf{I}\\right)^{-1} F^{\\top} l",
+                           "\\delta &= 10^{-8} \\max\\left\\{1, \\frac{1}{p} \\sum_{j} \\left(F^{\\top} F\\right)_{jj}\\right\\}")),
+      w$document$paragraph(paste0("with a row $\\phi\\left(z_{i}\\right)^{\\top}$ of $F$ and an element $l_{i} = \\log ", lik, "\\left(X_{i}\\right)$ of $l$ for each particle where this is finite, and $p = 1 + d + d \\left(d + 1\\right) / 2$ columns. If there are fewer than $2 p$ rows $c$ is not changed, and $", f, " = 1$ until the first fit.")))
+  }))
+
+# smc_adapt = pass(eps, A): the tolerance of the first stage, chosen from the particles
+screen_pass_text <- function(pass, m, w, q)
+{
+  document = w$document
+  A = number_tex(pass$passing)
+  code = document$code(pass$variable)
+  c(document$paragraph(paste0("The tolerance $\\epsilon$ of the first stage, the value of ", code, ", is chosen from the particles at each target, after they are resampled and before the moves:")),
+    document$steps(Filter(Negate(is.null), list(
+      paste0("For each particle $i$, independently: draw $Y_{i}$ from the proposal of this move at $X_{i}$, and simulate the data of the first stage there."),
+      paste0("Let $\\alpha_{1, i}\\left(\\epsilon\\right) = \\min\\left\\{1, R_{1}\\right\\}$ for the proposal $Y_{i}$ from $X_{i}$, with the simulations of both compared with the data at the tolerance $\\epsilon$ (no new ones are made)."),
+      paste0("Set $\\epsilon$ to the smallest value with $\\sum_{i} \\alpha_{1, i}\\left(\\epsilon\\right) \\ge ", A, "$, the expected number of particles that pass, found like this: double $1$ until the sum is at least $", A, "$ (or $\\epsilon \\ge 10^{12}$), and then halve the interval from $0$ to that value 60 times, keeping the upper end."),
+      if (isTRUE(pass$reuse)) "Use $Y_{i}$ as the first proposal of particle $i$: accept or reject it by the stages above. The iterations of the moves follow."
+      else "The $Y_{i}$ are not used again."))),
+    if (isTRUE(pass$reuse)) document$paragraph("As $\\epsilon$ depends on the proposals that are decided with it, this first use of the move does not leave $\\gamma_{t}$ exactly invariant."))
+}
+
+# the steps of the sampler that prepare the screens: which = "fit" (before the resampling) or "pass" (after it)
+screen_step <- function(recipe, which)
+{
+  entries = unlist(recipe[move_kinds], recursive = FALSE)
+  if (which == "pass")
+    return(if (any(vapply(entries, function(e) is.list(e) && !is.null(e$screen_pass), logical(1)))) "Choose the tolerance of the first stage of the moves with delayed acceptance, as described with each." else NULL)
+  read = unlist(lapply(entries, function(e) if (is.list(e)) unlist(e$screen)))
+  if (any(vapply(as.integer(read), function(k) !is.null(recipe$factor[[k]]$fitted_surrogate), logical(1)))) "Fit the surrogates of the moves with delayed acceptance, as described with each." else NULL
 }

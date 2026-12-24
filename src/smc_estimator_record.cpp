@@ -122,11 +122,12 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
   const size_t N = generation.size();
   if (N == 0)
     return;
+  const bool at_start = this->first_step;
+  this->first_step = false;
   // the weights before and after the reweighting
-  const arma::colvec log_old = generation.previous_normalised_log_weights - log_sum_exp(generation.previous_normalised_log_weights);
+  arma::colvec log_old = generation.previous_normalised_log_weights - log_sum_exp(generation.previous_normalised_log_weights);
   arma::colvec log_new = generation.previous_normalised_log_weights + generation.incremental_log_weights;
   log_new = log_new - log_sum_exp(log_new);
-  const arma::colvec w_old = arma::exp(log_old), w_new = arma::exp(log_new);
   // the annealed factors: their positions and powers (read at the first
   // particle's parameters with the targets' schedules)
   const Particle &first = generation[0]->back();
@@ -134,7 +135,7 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
   if (first_factors == NULL)
     Rcpp::stop("estimator = path: the particles have no factors.");
   std::vector<size_t> positions;
-  std::vector<double> dp;
+  std::vector<double> dp, p_old;
   // (merge keeps its own values first: the schedules' must win)
   const Parameters at_old = previous_schedule.merge(first.parameters), at_new = schedule.merge(first.parameters);
   for (size_t f = 0; f < first_factors->number_of_outputs(); ++f)
@@ -148,6 +149,7 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
     {
       positions.push_back(f);
       dp.push_back(change);
+      p_old.push_back(estimator->power_at(at_old));
     }
   }
   if (positions.empty())
@@ -167,6 +169,53 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
       l(i, k) = output->get_inner_output()->log_likelihood;
     }
   }
+  if (at_start)
+  {
+    // the log weight of gamma_0 (the target at the schedule's first value)
+    // over the proposal: the first incremental weight, gamma_1/q, without
+    // the change of the powers. A factor at log value -inf counts by its
+    // power at the start only (0 if it has none there).
+    arma::colvec log_start(N, arma::fill::zeros);
+    double largest = 0.0;
+    for (size_t i = 0; i < N; ++i)
+    {
+      double value = generation.incremental_log_weights(i);
+      bool finite = true;
+      for (size_t k = 0; k < positions.size(); ++k)
+      {
+        if (std::isfinite(l(i, k)))
+          value -= dp[k]*l(i, k);
+        else
+        {
+          finite = false;
+          if (p_old[k] > 0.0)
+            log_start(i) = -arma::datum::inf;
+        }
+      }
+      if (finite)
+        log_start(i) = value;
+      if (std::isfinite(log_start(i)))
+        largest = std::max(largest, std::abs(log_start(i)));
+      else
+        largest = arma::datum::inf;
+    }
+    // (0 up to rounding when the draws are from gamma_0 itself, normalised:
+    // from the prior, or from a proposal whose own power falls from 1)
+    if (largest > 1e-9)
+    {
+      log_old = log_old + log_start;
+      const double log_z0 = log_sum_exp(log_old);
+      if (std::isfinite(log_z0))
+      {
+        this->log_z += log_z0;
+        this->log_z_start = log_z0;
+        log_old = log_old - log_z0;
+      }
+      else
+        Rcpp::stop("estimator = path: every first particle has density zero under the target at the first value of the schedule.");
+    }
+  }
+  const arma::colvec w_old = arma::exp(log_old), w_new = arma::exp(log_new);
   // expectations over the particles with positive weight
   auto expectation = [&](const arma::colvec &w, const arma::colvec &values) {
     double total = 0.0;

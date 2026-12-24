@@ -616,6 +616,11 @@ bool HMCProposalKernel::bounce_step(const Particle &particle, const Parameters &
 
 void HMCProposalKernel::check_size(arma::uword n) const
 {
+  if (this->info.get_diagonal() != NULL)
+  {
+    check_proposal_size(this->variable, n, this->info.get_diagonal()->n_elem, "mass (covariance)");
+    return;
+  }
   const arma::mat &covariance = this->info.get_covariance();
   if (covariance.n_rows != 1)
     check_proposal_size(this->variable, n, covariance.n_rows, "mass (covariance)");
@@ -624,8 +629,15 @@ void HMCProposalKernel::check_size(arma::uword n) const
 // r ~ N(0, C^-1): r = L^-T z with C = L L' (c^-1/2 z for C = c I)
 arma::colvec HMCProposalKernel::draw_momentum(RandomNumberGenerator &rng, arma::uword n, const arma::uvec* inactive) const
 {
-  const arma::mat &covariance = this->info.get_covariance();
   arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
+  if (const arma::colvec* variances = this->info.get_diagonal())
+  {
+    arma::colvec r = z/arma::sqrt(*variances);
+    if (inactive != NULL)
+      r.elem(*inactive).zeros();
+    return r;
+  }
+  const arma::mat &covariance = this->info.get_covariance();
   if (covariance.n_rows == 1)
   {
     arma::colvec r = z/std::sqrt(covariance(0, 0));
@@ -647,6 +659,13 @@ arma::colvec HMCProposalKernel::draw_momentum(RandomNumberGenerator &rng, arma::
 
 arma::colvec HMCProposalKernel::velocity(const arma::colvec &r, const arma::uvec* inactive) const
 {
+  if (const arma::colvec* variances = this->info.get_diagonal())
+  {
+    arma::colvec v = (*variances) % r;
+    if (inactive != NULL)
+      v.elem(*inactive).zeros();
+    return v;
+  }
   const arma::mat &covariance = this->info.get_covariance();
   if (covariance.n_rows == 1)
   {

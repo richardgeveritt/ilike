@@ -56,6 +56,7 @@ SMCPath::SMCPath(const SMCPath &another)
   this->normaliser = another.normaliser;
   this->kept = another.kept;
   this->geometric = another.geometric;
+  this->held_variables = another.held_variables;
 }
 
 void SMCPath::set_base(IndependentProposalKernel* base_in)
@@ -258,10 +259,15 @@ double SMCPath::single_state(RandomNumberGenerator &rng, Parameters &state,
   for (auto v = state.vector_begin(); v != state.vector_end(); ++v)
     if (!v->second.second && (std::find(names.begin(), names.end(), v->first) == names.end()))
       point[v->first] = *v->second.first;
+  // (C3410) and those of the sequence outside, which the SMC's own do not have
+  for (const std::string &name : this->held_variables)
+    if (const arma::mat* value = static_cast<const Parameters&>(state).find_vector(name))
+      point[name] = *value;
   std::vector<Parameters> points(1, point);
   double log_ratio = this->run_from(rng, points, names, start, end, tuning, chain, estimated, end_particle, redrawn, jump_templates);
   for (auto v = points[0].vector_begin(); v != points[0].vector_end(); ++v)
-    state.overwrite_variable(v->first, *v->second.first);
+    if (std::find(this->held_variables.begin(), this->held_variables.end(), v->first) == this->held_variables.end())
+      state.overwrite_variable(v->first, *v->second.first);
   for (const std::string &name : names)
     state.overwrite_variable(name, end[name]);
   return log_ratio;

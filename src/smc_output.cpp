@@ -1122,6 +1122,10 @@ void SMCOutput::write_compact_nested(const std::string &dir_name,
       h5_set_sizet_attr(root, "variable_sizes", vsizes);
       h5_set_sizet_attr(root, "nested_external_points", {1});
     }
+    this->estimator->nested_schedule_parameters.clear();
+    this->estimator->nested_runs_written = 0;
+    if (this->estimator->h5_file->exist("log_likelihood"))
+      this->estimator->nested_runs_written = this->estimator->h5_file->getDataSet("log_likelihood").getDimensions()[0];
   }
   HighFive::File &hf = *this->estimator->h5_file;
   // (C367) the appends held in the estimator's buffer and written in blocks
@@ -1131,6 +1135,14 @@ void SMCOutput::write_compact_nested(const std::string &dir_name,
   H5AppendBuffer &buffer = this->estimator->h5_buffer;
   buffer.value("log_likelihood", log_likelihood_in);
   buffer.value("time", time_in);
+  // (C3320) the iterations this run has: with adaptive targets, or a run that
+  // ends early, the runs differ in them, and a group holds only the runs that
+  // reached it (load_smc_output finds from these which ones; a run's first
+  // stored iteration has no ancestors)
+  buffer.integer("nested_first_iteration", generations.empty() ? 0 : static_cast<int>(generations.front().iteration + 1));
+  buffer.integer("nested_last_iteration", generations.empty() ? -1 : static_cast<int>(generations.back().iteration + 1));
+  const size_t run = this->estimator->nested_runs_written;
+  this->estimator->nested_runs_written = run + 1;
   for (auto &generation : generations)
   {
     std::string group = "iteration/" + std::to_string(generation.iteration + 1);
@@ -1150,8 +1162,24 @@ void SMCOutput::write_compact_nested(const std::string &dir_name,
     if (this->estimator->is_pareto_smoothing()) // (P7 stage 3)
       buffer.value(group + "/pareto_k_raw", generation.raw_pareto_k);
     buffer.integer(group + "/resampled", generation.resampled);
-    if (!grp.exist("schedule_parameters"))
-      h5_write_string(grp, "schedule_parameters", generation.schedule_parameters);
+    // (C3320) the group's schedule parameters are its first run's; those of a
+    // run with others (adaptive targets) are written beside them, with the run
+    // (counted from 0), so a fixed sequence writes nothing more
+    auto found = this->estimator->nested_schedule_parameters.find(generation.iteration);
+    if (found == this->estimator->nested_schedule_parameters.end())
+    {
+      std::string of_group = generation.schedule_parameters;
+      if (grp.exist("schedule_parameters"))
+        grp.getDataSet("schedule_parameters").read(of_group);
+      else
+        h5_write_string(grp, "schedule_parameters", of_group);
+      found = this->estimator->nested_schedule_parameters.emplace(generation.iteration, of_group).first;
+    }
+    if (found->second != generation.schedule_parameters)
+    {
+      buffer.integer(group + "/other_schedule_runs", static_cast<int>(run));
+      buffer.string(group + "/other_schedule_parameters", generation.schedule_parameters);
+    }
   }
   if (buffer.full())
     buffer.flush(hf);

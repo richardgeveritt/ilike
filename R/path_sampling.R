@@ -127,7 +127,9 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
     # one annealing SMC run, its path-sampling estimate (Zhou, Johansen and
     # Aston: the trapezoidal rule over its schedule)
     value = do.call(SMC_with_MCMC, c(list(recipe, estimator = "path", seed = seed, algorithm = algorithm), extra))
-    result = data.frame(Estimate = as.numeric(value), StandardError = NA_real_, Lower = NA_real_, Upper = NA_real_, Pairs = NA_integer_)
+    # (of the ratio of the path's two ends, as the other methods: without the
+    # evidence of its start)
+    result = data.frame(Estimate = as.numeric(value) - attr(value, "log_evidence_start"), StandardError = NA_real_, Lower = NA_real_, Upper = NA_real_, Pairs = NA_integer_)
     attr(result, "method") = "smc"
     return(result)
   }
