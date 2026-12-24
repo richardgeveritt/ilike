@@ -6,7 +6,9 @@ adapted parameters of its proposal: at every stored iteration, the
 scales and the running estimate of the target's mean (the trace); and at
 the end of the chain, also the estimated covariance (its upper triangle)
 and, for principal-components moves, the eigenvalues and directions (the
-final state). Parameter names are prefixed with "moveK." when the MCMC
+final state). With score_fit they are the coefficients of the mass and,
+when the step size is adapted, its square (the parameter ending in
+".scale"). Parameter names are prefixed with "moveK." when the MCMC
 consists of several moves. A move has nothing to record until it is
 first used, so with moves drawn at random (weights) its values are NaN
 at the iterations stored before that, and for the whole of a chain that

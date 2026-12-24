@@ -19,7 +19,7 @@ choose one."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.13</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.32</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -127,9 +127,11 @@ cannot read are changed, and listed at the top of the file. A Deterministic
 that no distribution reads is left out, with a warning.</p>
 <p>Anything else stops with a message naming the variable: among others,
 variables with more than two dimensions, Wishart, LKJCorr,
-mixtures, Censored, time series distributions, Gaussian
+Censored, time series distributions, Gaussian
 processes, CustomDist, pm.logp of a distribution with random parameters,
-minibatches, and transforms other than PyMC's own.</p>
+minibatches, mixtures of different distributions of vectors or with a
+covariance matrix for each component, and transforms other than PyMC's own and
+ordered (increasing).</p>
 <p>An algorithm section is added with a NUTS move on all the parameters (with
 dual averaging of the step and a diagonal mass matrix learnt over the first 1000 iterations), unless nuts
 cannot move them: when some are discrete, when a matrix has Dirichlet rows,

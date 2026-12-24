@@ -111,13 +111,25 @@ are random walks (`norm_rw`, `mvnorm_rw`, `unif_rw`, `mvunif_rw`,
 `barker`, `hmc`, `nuts`, the built-in distributions, or functions of the
 file; moves on elements; `gibbs`; the piecewise-deterministic moves
 `zig_zag`, `bps`, `boomerang` and `local_bps`, and `bouncy`; `slice` and
-`elliptical`; the moves on latent variables `conditional_smc`,
-`conditional_is`, `sample_path`, `ffbs` and `pimh`; the adaptation
-methods `am`, `rb_am`, `scaled_am`, `scale`, `componentwise_am`,
-`pc_am`, `online_pc_am`, `dual_averaging`, `control_variate` and
-`precondition` (one, or several together), and in SMC
-`smc_adapt = gaussian()`; and changes of variable by logarithms and
-logits.
+`elliptical`; the thermostats `adaptive_langevin` and `sghmc`; `hug`,
+`hop` and `pcn_mala`; for discrete variables, `gibbs_with_gradients`,
+`discrete_langevin`, `grid` and `grid_rw`; `multiple_try`,
+`delayed_rejection`, and delayed acceptance (`screen`, not yet in SMC);
+the reversible jumps `birth_death` and `rj`, with their averages
+(`points`) and bridges; `exchange` for the parameters of a distribution
+with an unknown normalising constant (not yet in SMC); the split-merge
+sampler `conditional_smc(z, sequence = split_merge())`; `involution`;
+`annealed` and `averaged` (over candidates, or over the paths of a
+filter; neither yet in SMC); the moves on latent variables
+`conditional_smc`, `conditional_is`, `sample_path`, `ffbs` and `pimh`;
+the adaptation methods `am`, `rb_am`, `scaled_am`, `scale`,
+`componentwise_am`, `pc_am`, `online_pc_am`, `dual_averaging`,
+`control_variate`, `precondition`, `score_fit` (with
+`metric = hierarchical` of `hmc`, `nuts` and `langevin`), `spsa` and
+`acceptance_rate` (one, or several together), and adaptation by a
+function of the file, and in SMC `smc_adapt` with `gaussian`, `esjd`,
+`pretune` and `score_fit` (one, or several together); and changes of
+variable by logarithms and logits.
 
 For `SMC`, all three weightings are described, with the sequences
 `annealing`, `parameter`, `level_set` and `data` (the data points of
