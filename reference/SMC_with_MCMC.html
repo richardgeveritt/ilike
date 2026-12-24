@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.270.32</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.271.3</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -100,7 +100,7 @@
 
 
 <dt id="arg-store">store<a class="anchor" aria-label="anchor" href="#arg-store"></a></dt>
-<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = theta, beta).</p></dd>
+<dd><p>(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (<code>store = [theta, beta]</code>).</p></dd>
 
 
 <dt id="arg-number-of-particles">number_of_particles<a class="anchor" aria-label="anchor" href="#arg-number-of-particles"></a></dt>
@@ -188,7 +188,7 @@
 
 
 <dt id="arg-proposal">proposal<a class="anchor" aria-label="anchor" href="#arg-proposal"></a></dt>
-<dd><p>(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture(norm(theta, -4, 1), norm(theta, 4, 1))". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of <code><a href="fit_proposal.html">fit_proposal</a></code>, a proposal fitted to another run (the recipe may then be compiled).</p></dd>
+<dd><p>(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. <code>"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"</code>. It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of <code><a href="fit_proposal.html">fit_proposal</a></code>, a proposal fitted to another run (the recipe may then be compiled).</p></dd>
 
 
 <dt id="arg-record-schedule">record_schedule<a class="anchor" aria-label="anchor" href="#arg-record-schedule"></a></dt>

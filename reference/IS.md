@@ -61,7 +61,7 @@ IS(
   (optional) The names of the variables to write to the results, e.g.
   c("theta", "beta") (default NULL: every variable). Weights and
   likelihoods are always written. Also settable in an algorithm section
-  (store = theta, beta).
+  (`store = [theta, beta]`).
 
 - number_of_importance_points:
 
@@ -140,7 +140,7 @@ IS(
 - proposal:
 
   (optional) The importance proposal, written as in an algorithm
-  section, e.g. "mixture(norm(theta, -4, 1), norm(theta, 4, 1))" or
+  section, e.g. `"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"` or
   "norm(theta, 0, 5)". It replaces the section's proposal. Needs the
   recipe given as its file(s), not compiled. Or the object of
   [`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md),

@@ -93,6 +93,6 @@ and transforms other than PyMC's own and ordered (increasing).
 An algorithm section is added with a NUTS move on all the parameters
 (with dual averaging of the step and a diagonal mass matrix learnt over
 the first 1000 iterations), unless nuts cannot move them: when some are
-discrete, when a matrix has Dirichlet rows, or when the degrees of
-freedom of an MvStudentT or the parameter eta of an LKJCholeskyCov are
-random. A comment at the end of the file then says why.
+discrete, or when the degrees of freedom of an MvStudentT or the
+parameter eta of an LKJCholeskyCov are random. A comment at the end of
+the file then says why.

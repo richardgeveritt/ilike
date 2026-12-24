@@ -128,21 +128,23 @@ the adaptation methods `am`, `rb_am`, `scaled_am`, `scale`,
 `metric = hierarchical` of `hmc`, `nuts` and `langevin`), `spsa` and
 `acceptance_rate` (one, or several together), and adaptation by a
 function of the file, and in SMC `smc_adapt` with `gaussian`, `esjd`,
-`pretune` and `score_fit` (one, or several together); and changes of
-variable by logarithms and logits.
+`pretune`, `score_fit` and `low_rank` (one, or several together); and
+changes of variable by logarithms and logits.
 
 For `SMC`, all three weightings are described, with the sequences
 `annealing`, `parameter`, `level_set` and `data` (the data points of
 statements, of a filter as in SMC squared, or of a scoring rule), fixed
 schedules and the adaptive targets `ess`, `cess` and `unique`. Its steps
 are not yet written for the other sequences (`nested_sampling`,
-`models`), waste-free chains, rounds, active subspaces and Pareto
-smoothing. A twisted kernel (`twisting = controlled(...)`) is described.
-Divide-and-conquer SMC (`tree = ...`) is described: the tree with the
-settings of its nodes, their targets, how the children are joined, and
-the steps of a node with each weighting. For `IS`, the proposal can be
-the prior, a built-in distribution, functions of the file, a mixture or
-a proposal made by
+`models`), waste-free chains, rounds and Pareto smoothing. Active
+subspaces are described, with the moves on their two blocks, for a
+vector and for the points of `integrate ... with is(..., as = T)` with
+their reprojection. A twisted kernel (`twisting = controlled(...)`) is
+described. Divide-and-conquer SMC (`tree = ...`) is described: the tree
+with the settings of its nodes, their targets, how the children are
+joined, and the steps of a node with each weighting. For `IS`, the
+proposal can be the prior, a built-in distribution, functions of the
+file, a mixture or a proposal made by
 [`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md);
 adaptive importance sampling (`iterations` above 1) is not yet written.
 

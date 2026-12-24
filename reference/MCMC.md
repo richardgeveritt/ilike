@@ -63,7 +63,7 @@ MCMC(
   (optional) The names of the variables to write to the results, e.g.
   c("theta", "beta") (default NULL: every variable). Weights and
   likelihoods are always written. Also settable in an algorithm section
-  (store = theta, beta).
+  (`store = [theta, beta]`).
 
 - number_of_chains:
 
