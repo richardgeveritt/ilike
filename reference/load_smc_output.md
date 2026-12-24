@@ -103,3 +103,10 @@ with its LogWeight; the weights of a target's rows are normalised to sum
 to 1. With nesting_level = 1 and a Kalman filter as the factor, each
 point is the mean of the filter's state, and the columns whose names
 start with Covariance hold its covariance matrix.
+
+With nesting_level = 1 and an inner SMC that chooses its own targets (or
+stops early), the inner runs may have different numbers of targets:
+Target counts each run's own, TargetParameters gives the value each run
+had there, and the rows of a target are those of the outer points
+(ExternalIndex) whose run reached it and stored it. A run's last target
+is the largest Target of its ExternalIndex.

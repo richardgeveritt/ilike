@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.271.3</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.278.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -123,6 +123,7 @@
   particle), with its LogWeight; the weights of a target's rows are
   normalised to sum to 1.
 With nesting_level = 1 and a Kalman filter as the factor, each point is the mean of the filter's state, and the columns whose names start with Covariance hold its covariance matrix.</p>
+<p>With nesting_level = 1 and an inner SMC that chooses its own targets (or stops early), the inner runs may have different numbers of targets: Target counts each run's own, TargetParameters gives the value each run had there, and the rows of a target are those of the outer points (ExternalIndex) whose run reached it and stored it. A run's last target is the largest Target of its ExternalIndex.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

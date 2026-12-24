@@ -114,15 +114,15 @@ file; moves on elements; `gibbs`; the piecewise-deterministic moves
 `elliptical`; the thermostats `adaptive_langevin` and `sghmc`; `hug`,
 `hop` and `pcn_mala`; for discrete variables, `gibbs_with_gradients`,
 `discrete_langevin`, `grid` and `grid_rw`; `multiple_try`,
-`delayed_rejection`, and delayed acceptance (`screen`, not yet in SMC);
-the reversible jumps `birth_death` and `rj`, with their averages
-(`points`) and bridges; `exchange` for the parameters of a distribution
-with an unknown normalising constant (not yet in SMC); the split-merge
-sampler `conditional_smc(z, sequence = split_merge())`; `involution`;
-`annealed` and `averaged` (over candidates, or over the paths of a
-filter; neither yet in SMC); the moves on latent variables
-`conditional_smc`, `conditional_is`, `sample_path`, `ffbs` and `pimh`;
-the adaptation methods `am`, `rb_am`, `scaled_am`, `scale`,
+`delayed_rejection`, and delayed acceptance (`screen`); the reversible
+jumps `birth_death` and `rj`, with their averages (`points`) and
+bridges; `exchange` for the parameters of a distribution with an unknown
+normalising constant (not yet in SMC); the split-merge sampler
+`conditional_smc(z, sequence = split_merge())`; `involution`; `annealed`
+and `averaged` (over candidates, or over the paths of a filter; not yet
+the latter, nor `annealed` with bridges, in SMC); the moves on latent
+variables `conditional_smc`, `conditional_is`, `sample_path`, `ffbs` and
+`pimh`; the adaptation methods `am`, `rb_am`, `scaled_am`, `scale`,
 `componentwise_am`, `pc_am`, `online_pc_am`, `dual_averaging`,
 `control_variate`, `precondition`, `score_fit` (with
 `metric = hierarchical` of `hmc`, `nuts` and `langevin`), `spsa` and
@@ -132,21 +132,26 @@ function of the file, and in SMC `smc_adapt` with `gaussian`, `esjd`,
 changes of variable by logarithms and logits.
 
 For `SMC`, all three weightings are described, with the sequences
-`annealing`, `parameter`, `level_set` and `data` (the data points of
+`annealing`, `parameter`, `level_set`, `nested_sampling` (the particles
+that are kept, the estimate of the evidence, and the second run of
+`unbiased = TRUE`), `models` (the jumps between the models, the bridges
+and the estimate for each model) and `data` (the data points of
 statements, of a filter as in SMC squared, or of a scoring rule), fixed
-schedules and the adaptive targets `ess`, `cess` and `unique`. Its steps
-are not yet written for the other sequences (`nested_sampling`,
-`models`), waste-free chains, rounds and Pareto smoothing. Active
-subspaces are described, with the moves on their two blocks, for a
-vector and for the points of `integrate ... with is(..., as = T)` with
-their reprojection. A twisted kernel (`twisting = controlled(...)`) is
-described. Divide-and-conquer SMC (`tree = ...`) is described: the tree
-with the settings of its nodes, their targets, how the children are
-joined, and the steps of a node with each weighting. For `IS`, the
-proposal can be the prior, a built-in distribution, functions of the
-file, a mixture or a proposal made by
+schedules and the adaptive targets `cess` and `unique`. Waste-free
+chains, copies of fewer first points, rounds, Pareto smoothing of the
+weights and the estimates of the evidence by path sampling are
+described. Active subspaces are described, with the moves on their two
+blocks, for a vector and for the points of
+`integrate ... with is(..., as = T)` with their reprojection. A twisted
+kernel (`twisting = controlled(...)`) is described. Divide-and-conquer
+SMC (`tree = ...`) is described: the tree with the settings of its
+nodes, their targets, how the children are joined, and the steps of a
+node with each weighting. For `IS`, the proposal can be the prior, a
+built-in distribution, functions of the file, a mixture or a proposal
+made by
 [`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md);
-adaptive importance sampling (`iterations` above 1) is not yet written.
+adaptive importance sampling (`iterations` above 1, with `adapt` `means`
+or `amis`) and Pareto smoothing are described.
 
 For the filters (`PF`, `KF`, `EnKF`), the state-space model is written
 with the state \\x_t\\ and the data \\y_t\\: Gaussian transitions and
@@ -159,7 +164,7 @@ three updates (`stochastic`, `sqrt` and `adjustment`) and all the
 estimators are. A likelihood that is computed by a filter on another
 file's model (`pf(inner)`, `kf(inner)`, `enkf(inner)`) is described in a
 section of its own, and so is one that integrates a variable out:
-`integrate x with laplace()`, `is(points = N)`, `forward` or
+`integrate x with laplace()`, `is(points = N)`, `smc(...)`, `forward` or
 `enumeration`, and `forward(inner)`. So are the likelihoods estimated
 from simulated data by `sbi(...)`: the ABC methods, synthetic likelihood
 and the scoring rules.

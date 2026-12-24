@@ -81,7 +81,8 @@ not written out.
 Every statement is either written exactly or listed, with its source, in
 a section "Not described", so that nothing is left out without saying
 so. Written out now are the distributions of model statements (section
-"Model statements" of the book), loops, deterministic nodes, terms
+"Model statements" of the book), loops, deterministic nodes,
+differential equations (`ode`, and `sde` for a state), terms
 `factor name += ...` and losses, learning rates, the priors `iid`,
 `rw1`, `rw2` and `ar1`, and priors and likelihoods given by functions,
 which are named with their source in the file. Not yet written out are

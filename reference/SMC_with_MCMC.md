@@ -218,8 +218,11 @@ SMC_with_MCMC(
   (the same with its variance correction). The names are shared with
   [`IENKI`](https://richardgeveritt.github.io/ilike/reference/IENKI.md).
   With a path estimator the value is its estimate, with the product
-  estimate as the attribute "log_evidence_product". Set in a section
-  with estimator = path.
+  estimate as the attribute "log_evidence_product", and as
+  "log_evidence_start" the part of it that is the evidence of the path's
+  start, the target at the first value of the schedule (0 when that is
+  the prior; not 0 with a likelihood factor that is not annealed). Set
+  in a section with estimator = path.
 
 - weighting:
 
