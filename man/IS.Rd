@@ -39,7 +39,7 @@ IS(
 
 \item{write_factor_output}{(optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.}
 
-\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = \link{theta, beta}).}
+\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (\code{store = [theta, beta]}).}
 
 \item{number_of_importance_points}{The number of importance points.}
 
@@ -65,7 +65,7 @@ IS(
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
 
-\item{proposal}{(optional) The importance proposal, written as in an algorithm section, e.g. "mixture(\link{norm(theta, -4, 1), norm(theta, 4, 1)})" or "norm(theta, 0, 5)". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).}
+\item{proposal}{(optional) The importance proposal, written as in an algorithm section, e.g. \code{"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"} or "norm(theta, 0, 5)". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).}
 
 \item{iterations}{(optional) The number of runs of adaptive importance sampling (default 1: ordinary importance sampling), with adapt. Also settable in an algorithm section (iterations = 5).}
 

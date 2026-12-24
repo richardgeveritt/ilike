@@ -154,10 +154,12 @@ public:
   // coordinates i = B'(x - c) kept and its active ones drawn from the prior's
   // a | i, without B (O(dk) for a diagonal prior): precision P = A'QA (Q the
   // prior's precision), mean -P^-1 A'Q r, r = x - AA'(x - c) - mu; the result
-  // x + A(a' - a). need_active_conditional: made from then on whenever the
+  // x + A(a' - a). With rho > 0 the pCN step for that distribution, as in
+  // conditional_draw: a' = m + rho (a - m) + sqrt(1 - rho^2) R z, m its mean and
+  // R R' its covariance. need_active_conditional: made from then on whenever the
   // basis changes (only the moves that use it pay for it)
   void need_active_conditional();
-  arma::colvec active_conditional_draw(RandomNumberGenerator &rng, const arma::colvec &x) const;
+  arma::colvec active_conditional_draw(RandomNumberGenerator &rng, const arma::colvec &x, double rho = 0.0) const;
 
 private:
   arma::mat gradient_outer_products(size_t m_points,

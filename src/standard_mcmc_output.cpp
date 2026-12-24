@@ -347,6 +347,29 @@ void StandardMCMCOutput::set_current(Particle &&particle_in)
   this->current = std::move(particle_in);
 }
 
+void StandardMCMCOutput::replace_current(Particle &&particle_in)
+{
+  this->current = std::move(particle_in);
+  const size_t n = this->length();
+  if (!this->last_iteration_stored || (n == 0))
+    return;
+  if (this->rich_storage)
+    this->output.back() = this->current;
+  else
+  {
+    std::vector<double> extras(this->store.get_number_of_extra_columns(), 0.0);
+    if (!extras.empty() && (this->current.factor_variables != NULL))
+    {
+      if (this->current.factor_variables->number_of_compact_values() != extras.size())
+        Rcpp::stop("SMC: a particle's factors changed their number of stored values when it was transformed.");
+      this->current.factor_variables->compact_values(extras.data());
+    }
+    this->store.set_point(n - 1, this->current.parameters, extras.empty() ? NULL : extras.data());
+  }
+  if (this->signs_recorded && (this->signs.size() == n) && (this->current.factor_variables != NULL))
+    this->signs.back() = this->current.factor_variables->sign();
+}
+
 void StandardMCMCOutput::set_burn_in(size_t burn_in_in)
 {
   this->burn_in = burn_in_in;

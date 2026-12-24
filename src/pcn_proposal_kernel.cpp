@@ -21,8 +21,7 @@ PCNProposalKernel::PCNProposalKernel(const std::string &variable_in, const arma:
   this->set_gaussian(mean_in, covariance_in);
 }
 
-void PCNProposalKernel::set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in,
-                                     const std::string &conditioning_variable_in, const arma::mat &gain_in)
+void PCNProposalKernel::set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in)
 {
   if ((covariance_in.n_rows != mean_in.n_elem) || (covariance_in.n_cols != mean_in.n_elem))
     Rcpp::stop("ilike::pcn: the covariance must be a square matrix with as many rows as the mean has elements.");
@@ -32,8 +31,6 @@ void PCNProposalKernel::set_gaussian(const arma::colvec &mean_in, const arma::ma
   arma::mat step_cov = (1.0 - this->rho*this->rho)*covariance_in;
   this->inverse_step_cov = arma::inv_sympd(step_cov);
   this->log_det_step_cov = arma::log_det_sympd(step_cov);
-  this->conditioning_variable = conditioning_variable_in;
-  this->gain = gain_in;
 }
 
 double PCNProposalKernel::rho_at(const Particle &particle) const
@@ -46,18 +43,19 @@ double PCNProposalKernel::rho_at(const Particle &particle) const
   return this->rho;
 }
 
-arma::colvec PCNProposalKernel::mean_at(const Parameters &current) const
-{
-  if (this->conditioning_variable.empty() || (this->gain.n_elem == 0))
-    return this->mean;
-  return this->mean + this->gain*current.get_colvec(this->conditioning_variable);
-}
-
-void PCNProposalKernel::set_subspace(std::shared_ptr<SubspaceBasis> basis_in)
+void PCNProposalKernel::set_subspace(std::shared_ptr<SubspaceBasis> basis_in, const std::string &block)
 {
   if (!basis_in->has_gaussian_prior())
     Rcpp::stop("subspace " + basis_in->get_name() + ": pcn and prior on a block need " + basis_in->get_variable() +
                "'s prior to be a Gaussian known when compiling.");
+  this->on_active_block = (block == "active");
+  if (this->on_active_block)
+  {
+    if (basis_in->points() > 0)
+      Rcpp::stop("subspace " + basis_in->get_name() + ": pcn and prior on the active block of a points variable are not available "
+                 "(a given every point is not one row's conditional); move a with another proposal.");
+    basis_in->need_active_conditional();
+  }
   this->on_subspace = basis_in;
   this->variable = basis_in->get_variable();
 }
@@ -82,12 +80,15 @@ static arma::colvec laplace_step(RandomNumberGenerator &rng, const LaplaceApprox
 }
 
 // (AS8) theta (a vector, or a points variable's rows) with each row's
-// inactive part drawn by pCN from the prior given the row's active part
-static arma::mat subspace_step(RandomNumberGenerator &rng, const SubspaceBasis &basis, const arma::mat &current, double rho)
+// inactive part drawn by pCN from the prior given the row's active part; or a
+// vector's active part drawn by pCN from the prior given its inactive part
+static arma::mat subspace_step(RandomNumberGenerator &rng, const SubspaceBasis &basis, bool active, const arma::mat &current, double rho)
 {
   if (!basis.is_estimated())
     Rcpp::stop("subspace " + basis.get_name() + ": a move on the subspace ran before the subspace was estimated "
                "(moves on a subspace are for the moves of an SMC algorithm, or of MCMC with estimate = prior).");
+  if (active)
+    return arma::reshape(arma::mat(basis.active_conditional_draw(rng, arma::vectorise(current), rho)), current.n_rows, current.n_cols);
   if (basis.points() > 0)
   {
     arma::mat out(arma::size(current));
@@ -126,13 +127,12 @@ void PCNProposalKernel::make_copy(const PCNProposalKernel &another)
 {
   this->variable = another.variable;
   this->mean = another.mean;
-  this->conditioning_variable = another.conditioning_variable;
-  this->gain = another.gain;
   this->rho = another.rho;
   this->lower_chol = another.lower_chol;
   this->inverse_step_cov = another.inverse_step_cov;
   this->log_det_step_cov = another.log_det_step_cov;
   this->on_subspace = another.on_subspace;
+  this->on_active_block = another.on_active_block;
   this->laplace = another.laplace;
   this->laplace_rows = another.laplace_rows;
   this->laplace_cols = another.laplace_cols;
@@ -149,8 +149,8 @@ bool PCNProposalKernel::set_active_indicator(const std::string &variable, const 
 double PCNProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                                          const Particle &old_particle) const
 {
-  // (AS8) on a subspace's inactive block the kernel is reversible for theta's
-  // prior given the active coordinates, which it leaves alone, so
+  // (AS8) on a block of a subspace the kernel is reversible for theta's prior
+  // given the coordinates of the other block, which it leaves alone, so
   // q(old | new) / q(new | old) = p(old) / p(new): the prior's log density at
   // the proposed point serves as log q (it cancels the prior's ratio exactly)
   // (A) log N(x'; xhat + rho (u - xhat), (1 - rho^2) Sigma) up to a constant,
@@ -181,8 +181,7 @@ double PCNProposalKernel::specific_evaluate_kernel(const Particle &proposed_part
   const Parameters &old_transformed = old_particle.get_transformed_parameters(this);
   arma::colvec x = proposed_particle.get_transformed_parameters(this).get_colvec(this->variable);
   arma::colvec u = old_transformed.get_colvec(this->variable);
-  // (the other block is the same in both: the mean given it)
-  arma::colvec m = this->mean_at(old_transformed);
+  const arma::colvec &m = this->mean;
   if ((x.n_elem != m.n_elem) || (u.n_elem != m.n_elem))
     Rcpp::stop("ilike::pcn: the variable has " + std::to_string(x.n_elem) + " element(s), the mean " +
                std::to_string(m.n_elem) + ".");
@@ -234,11 +233,11 @@ Parameters PCNProposalKernel::simulate(RandomNumberGenerator &rng,
   if (this->on_subspace)
   {
     Parameters output;
-    output[this->variable] = subspace_step(rng, *this->on_subspace, particle.parameters[this->variable], this->rho_at(particle));
+    output[this->variable] = subspace_step(rng, *this->on_subspace, this->on_active_block, particle.parameters[this->variable], this->rho_at(particle));
     return output;
   }
   const Parameters &current = particle.get_transformed_parameters(this);
-  arma::colvec x = pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho_at(particle));
+  arma::colvec x = pcn_step(rng, current, this->variable, this->mean, this->lower_chol, this->rho_at(particle));
   this->keep_inactive(particle, this->variable, x, current.get_colvec(this->variable)); // (C1768)
   Parameters output;
   output.set_stacked(this->variable, x, current);
@@ -259,11 +258,11 @@ void PCNProposalKernel::simulate_into(RandomNumberGenerator &rng,
   if (this->on_subspace)
   {
     const arma::mat &current = particle.parameters[this->variable];
-    target.write(this->variable, arma::vectorise(subspace_step(rng, *this->on_subspace, current, this->rho_at(particle))), particle.parameters);
+    target.write(this->variable, arma::vectorise(subspace_step(rng, *this->on_subspace, this->on_active_block, current, this->rho_at(particle))), particle.parameters);
     return;
   }
   const Parameters &current = particle.get_transformed_parameters(this);
-  arma::colvec x = pcn_step(rng, current, this->variable, this->mean_at(current), this->lower_chol, this->rho_at(particle));
+  arma::colvec x = pcn_step(rng, current, this->variable, this->mean, this->lower_chol, this->rho_at(particle));
   this->keep_inactive(particle, this->variable, x, current.get_colvec(this->variable)); // (C1768)
   target.write(this->variable, x, current);
 }
@@ -339,7 +338,7 @@ bool PCNProposalKernel::gaussian_moments(const Particle &from, std::vector<std::
     return false;
   const Parameters &current = from.get_transformed_parameters(this);
   const arma::colvec u = current.get_colvec(this->variable);
-  const arma::colvec m = this->mean_at(current);
+  const arma::colvec &m = this->mean;
   if (u.n_elem != m.n_elem)
     return false;
   const double r = this->rho_at(from);

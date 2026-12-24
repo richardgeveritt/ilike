@@ -6,7 +6,6 @@
 #include "subspace_basis.h"
 #include "subspace_transform_component.h"
 #include "pcn_proposal_kernel.h"
-#include "subspace_prior_smc_adaptor.h"
 #include "transform.h"
 #include <algorithm>
 #include "recipe_internal.h"
@@ -1337,19 +1336,15 @@ static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposa
   if (found == building_subspaces->end())
     stop("subspace " + name + " was not found among the algorithm's subspaces.");
   const bool prior_moments = on.contains("prior_moments") && on["prior_moments"].as_bool();
-  // (C460) pcn on the inactive block may have its rho tuned by esjd (the
-  // builtin refuses the other adaptors); on the active block its moments
-  // are set by SubspacePriorSMCAdaptor, so no other adaptor
-  if (prior_moments && (block != "inactive") && proposal_info.contains("smc_adaptor"))
-    stop("subspace " + name + ": pcn and prior on a subspace take their moments from theta's prior; smc_adapt is not available with them.");
-  // (AS8) pcn and prior on the inactive block move theta itself: its prior
-  // given the active coordinates, from the basis (no transform)
-  if (prior_moments && (block == "inactive"))
+  // (AS8) pcn and prior on a block move theta itself: its prior given the
+  // coordinates of the other block, from the basis (no transform). (C460) rho
+  // may be tuned by esjd (the builtin refuses the other adaptors)
+  if (prior_moments)
   {
     PCNProposalKernel* pcn = dynamic_cast<PCNProposalKernel*>(proposal);
     if (pcn == NULL)
       stop("subspace " + name + ": the prior's moments are for a pcn proposal.");
-    pcn->set_subspace(found->second);
+    pcn->set_subspace(found->second, block);
     return;
   }
   proposal->set_transform(new Transform(new SubspaceTransformComponent(found->second, block)));
@@ -1361,8 +1356,6 @@ static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposa
       stop("subspace " + name + ": the reference from the basis is for a pcn_mala proposal.");
     pcn_mala->set_subspace_reference(found->second, block);
   }
-  if (prior_moments)
-    proposal->set_smc_adaptor(new SubspacePriorSMCAdaptor(found->second, block));
   // (AS12) fresh = s.inactive: the pseudo-marginal step on the points
   if (on.contains("fresh") && on["fresh"].as_bool())
   {

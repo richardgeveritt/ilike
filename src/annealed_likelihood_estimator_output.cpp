@@ -526,7 +526,12 @@ int AnnealedLikelihoodEstimatorOutput::adaptive_summary_size() const
     return -1;
   if (this->estimator->smcfixed_flag)
     return 1;
-  return this->estimator_output->adaptive_summary_size();
+  // (C3240) an inner factor that is evaluated again at each target stores no
+  // number (size 0). Under a power it has no summary either: the particles
+  // themselves are weighted. (Passing on the 0 made the weighting read a
+  // number that was never stored.)
+  const int size = this->estimator_output->adaptive_summary_size();
+  return (size == 0) ? -1 : size;
 }
 
 void AnnealedLikelihoodEstimatorOutput::adaptive_summary(double *values) const

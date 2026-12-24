@@ -39,7 +39,7 @@ SMC_marginal(
 
 \item{write_factor_output}{(optional) If TRUE (default), write each point's factor outputs. FALSE writes only the points, weights and evidence.}
 
-\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Also settable in an algorithm section (store = \link{theta, beta}).}
+\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Also settable in an algorithm section (\code{store = [theta, beta]}).}
 
 \item{number_of_particles}{The number of particles.}
 
@@ -69,7 +69,7 @@ SMC_marginal(
 
 \item{weighting}{(optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).}
 
-\item{proposal}{(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture(\link{norm(theta, -4, 1), norm(theta, 4, 1)})". It replaces the section's proposal (with weighting = marginal). Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).}
+\item{proposal}{(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. \code{"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"}. It replaces the section's proposal (with weighting = marginal). Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).}
 
 \item{grain_size}{(optional) The number of particles whose rejuvenation moves (moves beside the kernel, with weighting = "backward") are run together (default 64). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so with such moves results depend on the seed and on grain_size when there are more particles than grain_size (and not on whether the run is parallel). Without them it changes nothing.}
 

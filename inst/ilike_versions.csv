@@ -570,3 +570,8 @@ version,date,note
 0.0.270.30,2026-12-24,"load_mcmc_adaptation() also gives the step size (its square) of score_fit(step_rule = kesten)"
 0.0.270.31,2026-12-24,"write_algorithm() describes the adaptations to the particles in SMC: esjd, pretune and score_fit, and several together"
 0.0.270.32,2026-12-24,"faster models with one mvnorm or mvt statement whose covariance matrix depends on parameters, such as a Gaussian process: its inverse is kept while it is the same"
+0.0.270.33,2026-12-24,"write_algorithm() describes active subspaces (of a vector, and of points with their reprojection), the moves on them, low_rank, and likelihoods averaged over points that are a variable (as = T)"
+0.0.271.0,2026-12-24,"nuts and hmc move a matrix whose rows are Dirichlet, by a simplex transform for each row (automatic, or transform = [simplex(q)]); the converters from Stan and PyMC use it, and Stan's log_sum_exp of a long vector is translated"
+0.0.271.1,2026-12-24,"help pages of IS, MCMC, SMC_marginal and SMC_with_MCMC: the square brackets in the examples of store and proposal are shown"
+0.0.271.2,2026-12-24,"fixed: birth_death and rj with bridges, and conditional_smc(u, kernel = ...), read past the end of an array when their particles were weighted (results unchanged)"
+0.0.271.3,2026-12-24,"fixed: with reproject(T, s) the points T in the output of SMC are those the reprojection made, which the weights beside them belong to; pcn and prior on the active block of a subspace run (they always stopped), and esjd(beta = ...) tunes pcn there"

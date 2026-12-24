@@ -43,6 +43,11 @@ public:
   // Set the current state, taking it over.
   void set_current(Particle &&particle_in);
 
+  // Replace the current state and, if it was stored, its stored record (the
+  // last one). If it was not (thinning), the stored states are those of
+  // earlier iterations and stay.
+  void replace_current(Particle &&particle_in);
+
   void set_thin(size_t thin_in);
   // (IF3, C420) iterations 1..burn_in are run but not stored; thinning counts after them
   void set_burn_in(size_t burn_in_in);

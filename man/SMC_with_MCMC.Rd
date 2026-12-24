@@ -49,7 +49,7 @@ SMC_with_MCMC(
 
 \item{write_factor_output}{(optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.}
 
-\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (store = \link{theta, beta}).}
+\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (\code{store = [theta, beta]}).}
 
 \item{number_of_particles}{The number of particles.}
 
@@ -93,7 +93,7 @@ SMC_with_MCMC(
 
 \item{weighting}{(optional) Only "invariant" (the default): SMC with MCMC moves weights each particle at its point before the move, assuming the moves leave the current target invariant. \code{\link{SMC}} runs the other weightings. Set in a section with weighting = invariant.}
 
-\item{proposal}{(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. "mixture(\link{norm(theta, -4, 1), norm(theta, 4, 1)})". It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).}
+\item{proposal}{(optional) The importance proposal of the first generation, written as in an algorithm section, e.g. \code{"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"}. It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).}
 
 \item{record_schedule}{(optional) If TRUE, the result has the attributes "schedule" (the sequence variable's value at the start and after each step: with an adaptive target, the values chosen, which another run can use as a fixed schedule, e.g. sequence = annealing(power, betas) with betas given in constants), "cess" (each step's conditional ESS) and "barrier" (an estimate of the global barrier, the sum over steps of sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm section (record_schedule = true).}
 

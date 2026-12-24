@@ -189,7 +189,7 @@ subspace_section <- function(s, w)
     C = c("\\Gamma &= \\sum_{i} W_{i} \\, h_{i} h_{i}^{\\top}", text = paste0("Here ", gradient, ", and the $X_{i}$ with their weights $W_{i}$ are the particles after the reweighting."))
   else
     C = c("\\Gamma &= \\frac{1}{P} \\sum_{i} h_{i} h_{i}^{\\top}", text = paste0("Here ", gradient, ", and the $X_{i}$ are the particles as they were first drawn."))
-  out = c(out, document$paragraph(paste0("The subspace is estimated ", if (subspace_adaptive(s)) "again each time" else "once", ". The columns of $", s$Q, "$ are the eigenvectors with the $", s$k, "$ largest eigenvalues, and those of $", s$B, "$ the other eigenvectors, of")),
+  out = c(out, document$paragraph(paste0("The subspace is estimated ", if (subspace_adaptive(s)) "again at every target" else "once", ". The columns of $", s$Q, "$ are the eigenvectors with the $", s$k, "$ largest eigenvalues, and those of $", s$B, "$ the other eigenvectors, of")),
     document$display(C[[1]]), document$paragraph(paste0(C[["text"]], " A gradient that is not finite counts as 0.", if (!subspace_adaptive(s) && ((length(node$k) > 1) || (length(node$k_ess) > 0))) paste0(" (The eigenvectors stay the same, and $", s$k, "$ changes.)") else "")),
     if (length(node$k_ess) == 0) document$paragraph(subspace_dimension_text(s, w)))
   if (length(node$k_ess) > 0)
@@ -225,14 +225,15 @@ subspace_block <- function(entry, node, w)
     not_described("it is on a subspace and has another setting that changes its scale or its acceptance step")
   s = subspace_symbols(on$name, w)
   active = on$block == "active"
-  whole = isTRUE(on$prior_moments) && !active
+  # (pcn and prior move the variable itself, also when it is the active block)
+  whole = isTRUE(on$prior_moments)
   if ((s$points > 0) && !active && !whole)
     not_described("a move on the inactive coordinates of points other than pcn or prior")
   if ((s$points > 0) && active && (isTRUE(on$prior_moments) || isTRUE(on$pcn_mala_reference)))
     stop("write_algorithm: ", node$type, " on the active block of points is not available, so the run would stop.", call. = FALSE)
   x = if (whole) s$theta else if (active) s$active else s$inactive
   other = if (active) s$inactive else s$active
-  kept = if (whole) paste0("The move changes the inactive coordinates $", s$inactive, "$ of $", s$theta, "$ in its active subspace, described above, and keeps the active ones", if (s$points > 0) ", in every row" else "", ".")
+  kept = if (whole) paste0("The move changes the ", if (active) "active" else "inactive", " coordinates $", if (active) s$active else s$inactive, "$ of $", s$theta, "$ in its active subspace, described above, and keeps the ", if (active) paste0("others, $", s$inactive, "$") else "active ones", if (s$points > 0) ", in every row" else "", ".")
          else if (isTRUE(on$fresh)) paste0("The move changes the active coordinates $", s$active, "$ of the rows of $", s$theta, "$ in the active subspace described above, and draws the inactive ones of every row again.")
          else paste0("The move changes the ", if (active) "active" else "inactive", " coordinates $", x, "$ of $", s$theta, "$ in its active subspace, described above, and keeps the others, $", other, "$",
                      if (s$points > 0) paste0(", of every row: the proposal is $", s$theta, "_{n}' = ", s$theta, "_{n} + ", s$Q, " \\left(", x, "' - ", x, "\\right)$ for all $n$.")
@@ -260,16 +261,28 @@ subspace_proposal <- function(a, m, w, template)
     new = if (s$points > 0) paste0(s$theta, "'_{n}") else paste0(s$theta, "'")
     xi = if (s$points > 0) "\\xi_{n}" else "\\xi"
     terms = subspace_draw(s, at, rho, xi)
+    density = paste0(" In $R$ below, $p$ is the density of the prior $\\mathcal{N}\\left(", s$c, ", ", s$Sigma, "\\right)$: the proposal is reversible for it.")
+    ratio = function(p) paste0("\\frac{", m$target, bracketed(m$y), " \\, ", p(at), "}{", m$target, bracketed(m$x), " \\, ", p(new), "}")
+    if (b$active)
+    {
+      # Sigma between two blocks
+      between = function(A, B) paste0(A, "^{\\top} ", s$Sigma, " ", B)
+      gain = paste0(between(s$Q, s$B), " \\left(", between(s$B, s$B), "\\right)^{-1}")
+      return(list(lines = c(paste0("m &= ", gain, " ", s$inactive, ", \\quad S = ", between(s$Q, s$Q), " - ", gain, " ", between(s$B, s$Q)),
+                            paste0(s$active, "' &", if (drawn) "\\sim \\mathcal{N}\\left(m, S\\right)" else paste0("\\sim \\mathcal{N}\\left(m + \\rho \\left(", s$active, " - m\\right), \\left(1 - \\rho^{2}\\right) S\\right)")),
+                            paste0(new, " &= ", at, " + ", s$Q, " \\left(", s$active, "' - ", s$active, "\\right)")),
+                  where = if (!drawn) where_item("\\rho", rho, w),
+                  text = paste0("Here $\\mathcal{N}\\left(m, S\\right)$ is the distribution of $", s$active, "$ in the prior given $", s$inactive, "$", if (drawn) ", from which the proposal is a draw" else "", ".", density),
+                  ratio = ratio(function(v) paste0("p\\left(", v, "\\right)"))))
+    }
     p = function(v) if (s$points > 0) paste0("\\prod_{n} p\\left(", v, "\\right)") else paste0("p\\left(", v, "\\right)")
     return(list(lines = c(paste0("m", if (s$points > 0) "_{n}" else "", " &= ", terms$mean, ", \\quad ", xi, " \\sim \\mathcal{N}\\left(0, ", s$Sigma, "\\right)"),
                           paste0(new, " &= m", if (s$points > 0) "_{n}" else "", if (drawn) "" else paste0(" + \\rho \\left(", at, " - m", if (s$points > 0) "_{n}" else "", "\\right)"), " + ", if (drawn) terms$noise else paste0("\\sqrt{1 - \\rho^{2}} \\left(", terms$noise, "\\right)"))),
                 where = if (!drawn) where_item("\\rho", rho, w),
                 text = paste0(if (s$points > 0) "This is done for each row $n$, independently. " else "", "Here $", subspace_gain(s), "$, and $m$ is the mean of ", if (s$points > 0) "the row" else paste0("$", s$theta, "$"), " in the prior given its active coordinates",
-                              if (drawn) ", from which distribution the proposal is a draw" else "", ". In $R$ below, $p$ is the density of the prior $\\mathcal{N}\\left(", s$c, ", ", s$Sigma, "\\right)$: the proposal is reversible for it."),
-                ratio = paste0("\\frac{", m$target, bracketed(m$y), " \\, ", p(at), "}{", m$target, bracketed(m$x), " \\, ", p(new), "}")))
+                              if (drawn) ", from which distribution the proposal is a draw" else "", ".", density),
+                ratio = ratio(p)))
   }
-  if (b$moments)
-    not_described("the prior on the active block of a subspace, which this version of ilike cannot run")
   p = template(a, m, w)
   if (b$reference)
   {

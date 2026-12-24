@@ -26,13 +26,13 @@ class ProposalKernel;
 // current power, T_u is kept, a = A'(T_u - c) in the new basis, and the other
 // rows are drawn from the prior of the inactive coordinates given a. Its
 // weight is 1 (log increment 0); the particle is made again at its new T.
-class Particle;
+class MoveOutput;
 
 // (AS7, AS13) a particle's points T remade from its kept point u: the other
 // rows drawn from theta's prior given u's active part in the basis (Matheron's
 // rule, without B), and the particle evaluated again. Used by the
 // reprojection and (AS13) by the initial particles of a prior points subspace.
-void redraw_from_kept_point(Particle &particle, size_t u, const SubspaceBasis &basis, RandomNumberGenerator &rng,
+void redraw_from_kept_point(MoveOutput &state, size_t u, const SubspaceBasis &basis, RandomNumberGenerator &rng,
                             Factors* factors, const Index* index,
                             const std::vector<const ProposalKernel*>* proposals_to_transform_for,
                             const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for);

@@ -1073,7 +1073,7 @@ void SMCMCMCMove::share_initial_active_parts(SMCOutput* current_state)
     if (!entry.first->is_estimated())
       estimate_prior_points_subspace(current_state, *entry.first, *entry.second, this->subspace_annealing_variable);
     for (size_t m = 0; m < generation.particles.size(); ++m)
-      redraw_from_kept_point(generation.particles[m]->back(), 0, *entry.first, *this->rng, this->factors.get(), this->index.get(),
+      redraw_from_kept_point(*generation.particles[m], 0, *entry.first, *this->rng, this->factors.get(), this->index.get(),
                              &this->proposals_to_transform_for, &this->proposals_to_find_gradient_for);
   }
 }

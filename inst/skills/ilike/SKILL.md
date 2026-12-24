@@ -163,7 +163,8 @@ compile and see.
   or integrate the lower level out (independent random effects with a continuous distribution: `integrate u with is(points = 64,
   by = element, random_numbers = rqmc)`, quasi-random points, far less variable; `lang_random_effects_rqmc.ilike`), or give `nuts`/`hmc`/`langevin` `metric = hierarchical(upper = [v],
   lower = [x], features = [1, v])` with `adapt = score_fit()` (langevin: Riemannian MALA, or SGLD under unadjusted);
-  a probability vector with gradients: `theta[k] ~ gamma(alpha[k], 1)`, `p = theta / sum(theta)`, and
+  `nuts` also moves a Dirichlet vector, or a matrix with Dirichlet rows (`q[k, ] ~ dirichlet(a)`, the length of `a` known when compiling), on
+  an unconstrained scale; another way for a probability vector with gradients: `theta[k] ~ gamma(alpha[k], 1)`, `p = theta / sum(theta)`, and
   `langevin(theta, 1, s, metric = expanded_mean)` (SGRLD under unadjusted with subsample); several modes or the evidence: `SMC()`
   (`weighting = invariant`: MCMC moves, as `SMC_with_MCMC`; `weighting = backward` with `kernel = langevin(…)` or a random walk:
   Del Moral–Doucet–Jasra weights, unbiased for any kernel with a density (priors with bounded support and likelihoods that are zero in places included, at the cost of extra draws in those runs), and MH moves beside the kernel rejuvenate

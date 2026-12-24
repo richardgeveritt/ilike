@@ -708,6 +708,31 @@ test_that("moves on a subspace have the exact posterior and evidence: prior draw
   check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(hmc(theta, step = 0.3, steps = 3, subspace = s.active), smc_adapt = gaussian(step_scale = 1.2))"), "mi, ma", iterations = 2), 6)
   # (AS9) k chosen by the inactive ESS (1, then 2 at the last targets)
   check(as_lg_file(c(as_lg_inactive, as_lg_rw), "mi, ma", k = "ess(0.9)", iterations = 7), 7)
+  # pcn on the active block (theta's prior given the inactive coordinates), its step tuned
+  check(as_lg_file(c(as_lg_inactive, "move ma = metropolis_hastings(pcn(theta, rho = 0.5, subspace = s.active), smc_adapt = esjd(beta = [0.02, 1]))"), "mi, ma", iterations = 5), 8)
+})
+
+test_that("the points T in the output are those of the particles, as the reprojection left them", {
+  # (the points of T are also the inner points of theta, written from the particles: the two must be the same)
+  f = tempfile(fileext = ".ilike"); name = "as_points_stored"
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  for (order in c("", ", order = after_weighting"))
+    for (iterations in 1:2)
+    {
+      writeLines(c("constants { vector h1 = [1, 1, 0.5]; vector m0 = [0.3, -0.2, 0.5]; matrix I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; matrix one = [[1]] }",
+                   "data { y1 = 1.5 }", "model {", "  theta ~ mvnorm(m0, I3)", "  integrate theta with is(points = 4, anneal = inside, keep = true, as = T)",
+                   "  g1 <- t(h1) %*% theta", "  y1 ~ norm(g1[1], 0.3)", "}",
+                   "algorithm g {", "  subspace s = active_subspace(T, k = 1, estimate = adaptive)", "  move m = metropolis(mvnorm_rw(T, cov = one, subspace = s.active))",
+                   paste0("  transformation = reproject(T, s", order, ")"), paste0("  termination = iterations(", iterations, ")"),
+                   "  sequence = annealing(power, [0, 0.05, 0.3, 1])", "}"), f)
+      suppressMessages(ilike::SMC(f, number_of_particles = 20, seed = 1, results_name = name, progress = FALSE))
+      o = ilike::load_smc_output(name, wide = TRUE)
+      n = ilike::load_smc_output(name, nesting_level = 1, factor = 2, wide = TRUE)
+      T_rows = do.call(rbind, lapply(seq_len(nrow(o)), function(i) matrix(as.numeric(o[i, paste0("T_", 1:12)]), 4)))
+      expect_equal(nrow(o), 60)
+      expect_equal(T_rows, as.matrix(n[paste0("theta_", 1:3)]), tolerance = 1e-12, ignore_attr = TRUE)
+      unlink(name, recursive = TRUE)
+    }
 })
 
 # AS9: k = ess(floor = 0.2, particles, draws, grid, from): k_t the smallest k on

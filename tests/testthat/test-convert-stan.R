@@ -260,12 +260,18 @@ model {
   expect_identical(at(c(1.2, 1)), -Inf)
 })
 
-test_that("negative_infinity(), and the longest log_sum_exp written out", {
+test_that("negative_infinity(), and log_sum_exp, short and long (by its partial sums)", {
   program = 'data { int n; } parameters { real<lower=0, upper=1> p; } transformed parameters { vector[n] l;
     for (i in 1:n) { if (i < 3) l[i] = negative_infinity(); else l[i] = binomial_lpmf(3 | i, p); } } model { target += log_sum_exp(l); }'
   recipe = stan_compile(program, list(n = 6))
   expect_equal(ilike::evaluate_log(recipe, parameters = list(p = 0.4)), log(sum(dbinom(3, 3:6, 0.4))), tolerance = 1e-12)
-  expect_error(ilike::convert_stan_model(program, list(n = 60)), "log_sum_exp of 60 elements is too long to write out", fixed = TRUE)
+  # (C3160) the first terms are log(0)
+  recipe = stan_compile(program, list(n = 300))
+  for (p in c(0.02, 0.4)) expect_equal(ilike::evaluate_log(recipe, parameters = list(p = p)), log(sum(dbinom(3, 3:300, p))), tolerance = 1e-12)
+  expect_lt(max(abs(ilike::check_gradient(recipe, list(p = 0.1))$error)), 1e-5)
+  # of an expression
+  recipe = stan_compile(sub("log_sum_exp(l)", "log_sum_exp(2 * l) + log_sum_exp(l)", program, fixed = TRUE), list(n = 60))
+  expect_equal(ilike::evaluate_log(recipe, parameters = list(p = 0.4)), log(sum(dbinom(3, 3:60, 0.4)^2)) + log(sum(dbinom(3, 3:60, 0.4))), tolerance = 1e-12)
 })
 
 # (C2740) Stan's target has no normalising constant for bounds, which matters when they, or the normal's mean and sd, are parameters
@@ -537,6 +543,11 @@ test_that("a series defined from its own earlier elements is one node: GARCH and
     list(T = 6, y = y), list(list(mu = 0.2, phi = 0.5, theta = -0.4, sigma = 1.3)), function(mu, phi, theta, sigma)
     { e = y[1] - mu - phi*mu; for (t in 2:6) e[t] = y[t] - mu - phi*y[t - 1] - theta*e[t - 1]
       sum(dnorm(c(mu, phi, theta), 0, c(10, 2, 2), log = TRUE)) + log(2) + dcauchy(sigma, 0, 2.5, log = TRUE) + sum(dnorm(e, 0, sigma, log = TRUE)) })
+})
+
+test_that("nuts is given for an array of simplexes", { # (C3160)
+  text = suppressWarnings(ilike::convert_stan_model("data { int n; int y[n]; int g[n]; } parameters { simplex[3] q[2]; } model { for (i in 1:n) y[i] ~ categorical(q[g[i]]); }", list(n = 4, y = c(1, 3, 2, 3), g = c(1, 1, 2, 2))))
+  expect_match(paste(text, collapse = "\n"), "nuts([q]", fixed = TRUE)
 })
 
 test_that("a series that reads several of its earlier elements: a hidden Markov model's forward algorithm", {

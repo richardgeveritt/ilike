@@ -55,18 +55,17 @@ public:
   bool can_be_evaluated() const;
   void set_data(Data* data_in);
 
-  // (dev/algorithms/active-subspaces.md R2a) the Gaussian it is reversible
-  // for: N(mean + gain * conditioning, covariance), conditioning another
-  // variable on its scale (a subspace's other block: the prior of one block
-  // given the other), or none
-  void set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in,
-                    const std::string &conditioning_variable_in = "", const arma::mat &gain_in = arma::mat());
+  // the Gaussian it is reversible for
+  void set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in);
 
-  // (AS8) the inactive block of a subspace, on theta's own scale: theta's
-  // prior given its active coordinates (Matheron's rule, the basis's
-  // conditional_draw), O(dk) per draw beyond a draw from the prior; for a
-  // points variable, each row given the common active part
-  void set_subspace(std::shared_ptr<SubspaceBasis> basis_in);
+  // (AS8) a block of a subspace, on theta's own scale: theta's prior given
+  // its coordinates in the other block. The inactive block: the basis's
+  // conditional_draw (Matheron's rule), O(dk) per draw beyond a draw from the
+  // prior; for a points variable, each row given the common active part. The
+  // active block: active_conditional_draw, which does not form the inactive
+  // coordinates either (not for a points variable, whose active part given
+  // every row is not one row's conditional)
+  void set_subspace(std::shared_ptr<SubspaceBasis> basis_in, const std::string &block);
   // (A, dev/algorithms/optimisation.md) pCN about a Laplace approximation's
   // Gaussian N(xhat, Sigma) of a variable (rows x cols): xi drawn through it
   // (its sparse factor above the dense limit, a constraint kept), log q by its
@@ -99,12 +98,8 @@ protected:
                                                const Particle &old_particle);
 
   void make_copy(const PCNProposalKernel &another);
-  // the mean at a point (on the proposal's scale)
-  arma::colvec mean_at(const Parameters &current) const;
   std::string variable;
   arma::colvec mean;
-  std::string conditioning_variable;
-  arma::mat gain;
   double rho;
   arma::mat lower_chol;        // L, cov = L L^T
   arma::mat inverse_step_cov;  // ((1 - rho^2) cov)^-1
@@ -127,7 +122,8 @@ public:
   }
   const std::string &get_moved_variable() const { return this->variable; }
 protected:
-  std::shared_ptr<SubspaceBasis> on_subspace;   // (AS8) the inactive block of this subspace
+  std::shared_ptr<SubspaceBasis> on_subspace;   // (AS8) a block of this subspace
+  bool on_active_block = false;                 // (that block: the active or the inactive one)
   std::shared_ptr<const LaplaceApproximation> laplace; // (A)
   arma::uword laplace_rows = 0, laplace_cols = 0;
 };

@@ -91,7 +91,7 @@ void SubspaceBasis::make_active_conditional()
   this->active_given_gain = L_inverse.t()*(L_inverse*QA.t()); // P^-1 A'Q
 }
 
-arma::colvec SubspaceBasis::active_conditional_draw(RandomNumberGenerator &rng, const arma::colvec &x) const
+arma::colvec SubspaceBasis::active_conditional_draw(RandomNumberGenerator &rng, const arma::colvec &x, double rho) const
 {
   if (!this->active_conditional_needed || (this->active_given_root.n_rows != this->k))
     Rcpp::stop("subspace " + this->name + ": the draw of the active part given the inactive one was not prepared.");
@@ -100,7 +100,11 @@ arma::colvec SubspaceBasis::active_conditional_draw(RandomNumberGenerator &rng, 
   arma::colvec z(this->k);
   for (arma::uword j = 0; j < this->k; ++j)
     z[j] = rnorm(rng, 0.0, 1.0);
-  arma::colvec a_new = -this->active_given_gain*r + this->active_given_root*z;
+  arma::colvec a_new = -this->active_given_gain*r;
+  if (rho == 0.0)
+    a_new += this->active_given_root*z;
+  else
+    a_new += rho*(a - a_new) + std::sqrt(1.0 - rho*rho)*(this->active_given_root*z);
   return x + this->A*(a_new - a);
 }
 

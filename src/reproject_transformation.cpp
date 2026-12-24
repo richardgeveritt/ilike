@@ -191,16 +191,17 @@ void ReprojectTransformation::transform(SMCOutput* current_state, arma::colvec &
   this->basis->estimate_from(arma::mat(G.t()*G), this->basis->uses_ess_rule() ? &population : NULL, initial);
 
   for (size_t m = 0; m < M; ++m)
-    redraw_from_kept_point(generation.particles[m]->back(), kept_index[m], *this->basis, rng, this->factors, this->index,
+    redraw_from_kept_point(*generation.particles[m], kept_index[m], *this->basis, rng, this->factors, this->index,
                            this->proposals_to_transform_for, this->proposals_to_find_gradient_for);
   (void)log_weight_increments; // (weight 1: the conditional IS step)
 }
 
-void redraw_from_kept_point(Particle &particle, size_t u, const SubspaceBasis &basis, RandomNumberGenerator &rng,
+void redraw_from_kept_point(MoveOutput &state, size_t u, const SubspaceBasis &basis, RandomNumberGenerator &rng,
                             Factors* factors, const Index* index,
                             const std::vector<const ProposalKernel*>* proposals_to_transform_for,
                             const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for)
 {
+  const Particle &particle = state.back();
   const std::string &T_name = basis.get_variable();
   const arma::mat &T = particle.parameters[T_name];
   const size_t N = T.n_rows;
@@ -218,7 +219,8 @@ void redraw_from_kept_point(Particle &particle, size_t u, const SubspaceBasis &b
   new_parameters.overwrite_variable(T_name, new_T);
   Particle remade(new_parameters, factors, proposals_to_transform_for, proposals_to_find_gradient_for);
   remade.evaluate_likelihoods(index);
-  particle = std::move(remade);
+  // (and the stored record of the state: the output is written from it)
+  state.replace_current(std::move(remade));
 }
 
 }

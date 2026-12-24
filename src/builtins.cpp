@@ -1858,7 +1858,7 @@ static std::vector<Builtin> make_registry()
         upper = {r[1]};
         integer = {false};
         maximum = {1.0};
-        // on a subspace's inactive block pcn moves theta itself (no
+        // on a block of a subspace pcn moves theta itself (no
         // transform): the jump is theta's
         if (pcn->is_on_subspace())
           variable = pcn->get_moved_variable();

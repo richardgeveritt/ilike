@@ -196,3 +196,38 @@ test_that("nuts moves a covariance matrix: the inverse Wishart posterior of norm
     expect_lt(abs(mean(x) - Psi[k]/(nu - 3))/sd_k, 0.1, label = k)
   }
 })
+
+# (C3160) a probability vector in each row of a matrix
+test_that("nuts moves a matrix whose rows are Dirichlet, by a simplex for each row", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "transforms_rows"), recursive = TRUE), add = TRUE)
+  y = c(1, 3, 2, 3, 3, 1, 1, 2); g = rep(1:2, each = 4)
+  model = function(prior, moves) writeLines(c("data { y = [1, 3, 2, 3, 3, 1, 1, 2]; g = [1, 1, 1, 1, 2, 2, 2, 2]; a = [1, 2, 3] }", "model {", prior,
+                                              "  for (i in 1:8) y[i] ~ categorical(q[g[i], ])", "}", "algorithm mcmc {", paste0("  move m = ", moves), "  termination = iterations(4000)", "}"), f)
+  rows = "  for (k in 1:2) q[k, ] ~ dirichlet(a)"
+  start = list(q = rbind(c(0.2, 0.3, 0.5), c(0.6, 0.1, 0.3)))
+  model(rows, "nuts(q, step = 0.4)")
+  recipe = suppressMessages(ilike::compile(f))
+  ilike::MCMC(recipe, results_name = "transforms_rows", seed = 1, initial_values = list(start))
+  o = ilike::load_mcmc_output("transforms_rows")
+  x = sapply(1:6, function(k) o$Value[o$Dimension == k])
+  expect_true(all(x >= 0) && all(abs(x[, 1] + x[, 3] + x[, 5] - 1) < 1e-12) && all(abs(x[, 2] + x[, 4] + x[, 6] - 1) < 1e-12))
+  a = t(sapply(1:2, function(k) 1:3 + tabulate(y[g == k], 3)))
+  sds = sqrt(a*(rowSums(a) - a)/(rowSums(a)^2*(rowSums(a) + 1)))
+  expect_lt(max(abs(colMeans(x) - as.vector(a/rowSums(a)))/as.vector(sds)), 0.15)
+  expect_equal(apply(x, 2, sd), as.vector(sds), tolerance = 0.1)
+  text = as.character(ilike::write_algorithm(MCMC(recipe, initial_values = list(start)), format = "markdown", code = FALSE))
+  expect_match(paste(text, collapse = "\n"), "\\log\\left(3 - k\\right), \\quad k = 1, \\ldots, 2 \\text{ and each row } r", fixed = TRUE)
+  # by name, and parameters of the prior whose number is known from their own statement
+  model(c("  for (j in 1:3) b[j] ~ gamma(2, 1)", "  for (k in 1:2) q[k, ] ~ dirichlet(b)"), "nuts([q, b], step = 0.3, transform = [simplex(q), log(b)])")
+  recipe = suppressMessages(ilike::compile(f))
+  expect_length(ilike:::evaluate_gradient_log(recipe, c(start, list(b = c(1, 2, 3))), "q"), 6)
+  unlink("transforms_rows", recursive = TRUE)
+  ilike::MCMC(recipe, results_name = "transforms_rows", seed = 1, initial_values = list(c(start, list(b = c(1, 2, 3)))))
+  o = ilike::load_mcmc_output("transforms_rows")
+  b = sapply(1:3, function(k) o$Value[o$ParameterName == "b" & o$Dimension == k])
+  q = sapply(1:6, function(k) o$Value[o$ParameterName == "q" & o$Dimension == k])
+  # Stein's identity for each b, whose score is not that of q
+  score = sapply(1:3, function(k) 1 + b[, k]*(-1 + 2*(digamma(rowSums(b)) - digamma(b[, k])) + log(q[, 2*k - 1]) + log(q[, 2*k])) + 1)
+  expect_lt(max(abs(colMeans(score))/apply(score, 2, sd)), 0.12)
+})

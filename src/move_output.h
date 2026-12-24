@@ -36,6 +36,12 @@ public:
   
   virtual Particle& back()=0;
   virtual Particle back() const=0;
+
+  // The current state replaced from outside a chain (an SMC's transformation
+  // of its particles between two steps), and with it the stored record of
+  // that state, which is what the output is written from. (A caller that only
+  // changes back() leaves an output that stores its states with the old one.)
+  virtual void replace_current(Particle &&particle_in) { this->back() = std::move(particle_in); }
   
   virtual std::vector<Parameters> get_vector_of_parameters() const=0;
   
