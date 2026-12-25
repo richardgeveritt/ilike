@@ -87,7 +87,10 @@ void ControlVariateAdaptor::set_centre(SubsamplingKernel* kernel, const Particle
 {
   // (copied, so that no later move changes it), and each subsampling
   // factor's gradient there
-  const std::vector<std::string> variables = kernel->moved_variables();
+  std::vector<std::string> variables; // (one by one: a move on several together has them joined)
+  for (const std::string &moved : kernel->moved_variables())
+    for (const std::string &v : split_stacked_name(moved))
+      variables.push_back(v);
   std::shared_ptr<ControlVariate> control = std::make_shared<ControlVariate>();
   control->centre = centre.deep_copy();
   const Particle* step_current = &particle;
@@ -99,13 +102,10 @@ void ControlVariateAdaptor::set_centre(SubsamplingKernel* kernel, const Particle
   control->for_bounds = control->centre.deep_copy();
   RandomNumberGenerator local;
   local.seed(1);
-  for (const std::string &v : variables)
-  {
-    const arma::mat g = step_current->factor_variables->direct_get_control_variate_gradient_of_log(kernel->gradient_index(), v, m, local,
-                                                                                                   control->centre, control->centre,
-                                                                                                   control->full[v]);
-    control->for_bounds[gradient_state_prefix() + v] = g;
-  }
+  const std::vector<arma::mat> at_centre = step_current->factor_variables->direct_get_control_variate_gradients_of_log(
+    kernel->gradient_index(), variables, m, local, control->centre, control->centre, control->full);
+  for (size_t k = 0; k < variables.size(); ++k)
+    control->for_bounds[gradient_state_prefix() + variables[k]] = at_centre[k];
   kernel->set_control_variate(control);
 }
 

@@ -1895,7 +1895,7 @@ class Translator:
             texts = ["[" + ", ".join(texts[r * shape[1]:(r + 1) * shape[1]]) + "]" for r in range(shape[0])]
         return f"  {name} = [{', '.join(texts)}]"
 
-    def translate(self, ilike_version=None):
+    def translate(self, ilike_version=None, data_apart=None):
         used, notes, model = self.used(), [], []
         left_out = [n for n in self.description["order"] if n in self.deterministics and n not in used and n not in self.same]
         for name in self.description["order"]:
@@ -1966,7 +1966,11 @@ class Translator:
         if renamed:
             out.append("// renamed: " + "; ".join(renamed).replace("\n", " "))
         if self.data:
-            out += ["data {"] + [self.data_text(n, *d) for n, d in self.data.items()] + ["}"]
+            if data_apart is not None:      # (given back, for the caller to write in a file)
+                data_apart.update(self.data)
+                out.append("//@data@//")
+            else:
+                out += ["data {"] + [self.data_text(n, *d) for n, d in self.data.items()] + ["}"]
         out += ["model {"] + ["  " + line for line in model] + ["}"]
         reason = self.without_nuts(parameters)
         if reason:
@@ -1978,10 +1982,14 @@ class Translator:
         return "\n".join(out), notes
 
 
-def translate(description, ilike_version=None):
-    """The text in the ilike language, and notes on what was left out."""
+def translate(description, ilike_version=None, data_apart=None):
+    """The text in the ilike language, and notes on what was left out.
+
+    With a dictionary for data_apart, the data go there (name -> (shape, values, last index fastest)), and a mark in
+    the text says where their section goes.
+    """
     try:
-        return Translator(description).translate(ilike_version)
+        return Translator(description).translate(ilike_version, data_apart)
     except RecursionError:
         raise ConversionError("an expression of the model is nested too deeply to be written out.") from None
 

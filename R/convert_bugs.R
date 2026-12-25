@@ -35,9 +35,10 @@
 #'   parameterisations of the distributions (JAGS and BUGS share them).
 #' @param output (optional) The file to write.
 #' @param overwrite (optional) If TRUE, an existing output file is replaced.
+#' @param data_file (optional) A file to write the data to (as an RDS file), for data too large to write as text. The vectors and matrices go there, and the converted file reads them when it is run; the numbers become constants of the file.
 #' @return Invisibly, the converted text.
 #' @export
-convert_bugs_model <- function(model, data = list(), dialect = c("jags", "bugs", "nimble"), output = NULL, overwrite = FALSE)
+convert_bugs_model <- function(model, data = list(), dialect = c("jags", "bugs", "nimble"), output = NULL, overwrite = FALSE, data_file = NULL)
 {
   dialect = match.arg(dialect)
   if (is.language(model))
@@ -51,11 +52,11 @@ convert_bugs_model <- function(model, data = list(), dialect = c("jags", "bugs",
     code = bugs_parse(text)
   }
   if (is.call(code) && identical(code[[1]], as.name("quote"))) code = code[[2]]
-  lines = bugs_translate(code, data, dialect)
+  if (!is.null(output) && file.exists(output) && !overwrite)
+    stop("convert_bugs_model: ", output, " exists (use overwrite = TRUE to replace it).")
+  lines = bugs_translate(code, data, dialect, data_file, overwrite)
   if (!is.null(output))
   {
-    if (file.exists(output) && !overwrite)
-      stop("convert_bugs_model: ", output, " exists (use overwrite = TRUE to replace it).")
     writeLines(lines, output)
   }
   invisible(paste(lines, collapse = "\n"))
@@ -83,7 +84,7 @@ bugs_range_at <- function(indices) vapply(seq_along(indices), function(j) {
   if (identical(indices[[j]], quote(expr = ))) return(FALSE)
   i = indices[[j]]; is.call(i) && identical(i[[1]], as.name(":")) }, logical(1))
 
-bugs_translate <- function(code, data, dialect)
+bugs_translate <- function(code, data, dialect, data_file = NULL, overwrite = FALSE)
 {
   tr = new.env()
   tr$data = data
@@ -100,9 +101,12 @@ bugs_translate <- function(code, data, dialect)
       stop("convert_bugs_model: the data ", name, " has missing values (partly observed variables cannot be translated).")
   bugs_statement(tr, code)
   all_data = c(data, tr$extra_data)
-  items = vapply(names(all_data), function(name) paste0(name, " = ", bugs_data_value(all_data[[name]], name)), character(1))
+  if (!is.null(data_file)) # (C3580)
+    section = data_file_sections(lapply(all_data, function(x) if (is.logical(x)) x + 0 else x), data_file, overwrite, "convert_bugs_model", converted_number)
+  else items = vapply(names(all_data), function(name) paste0(name, " = ", bugs_data_value(all_data[[name]], name)), character(1))
   out = c(paste0("// ilike-version: ", current_ilike_version()), paste0("// converted from ", toupper(dialect), " by convert_bugs_model()"))
-  if (length(items) > 0)
+  if (!is.null(data_file)) out = c(out, section)
+  else if (length(items) > 0)
     out = c(out, paste0("data { ", paste(items, collapse = "; "), " }"))
   out = c(out, "model {", tr$statements, "}")
   parameters = unique(tr$parameters)
@@ -119,7 +123,7 @@ bugs_data_value <- function(x, name)
 {
   if (is.logical(x)) x = as.numeric(x)
   if (!is.numeric(x)) stop("convert_bugs_model: the data ", name, " is not numeric.")
-  number = function(v) vapply(v, function(u) { t = format(u, digits = 15); if (as.numeric(t) == u) t else sprintf("%.17g", u) }, character(1))
+  number = converted_number
   if (is.matrix(x))
     return(paste0("[", paste(apply(x, 1, function(r) paste0("[", paste(number(r), collapse = ", "), "]")), collapse = ", "), "]"))
   if (!is.null(dim(x)) && length(dim(x)) > 2)

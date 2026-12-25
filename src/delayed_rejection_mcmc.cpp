@@ -1,4 +1,6 @@
 #include "delayed_rejection_mcmc.h"
+#include "vector_factor_variables.h"
+#include "likelihood_estimator_output.h"
 #include "proposal_kernel.h"
 #include "distributions.h"
 #include "zero_target.h"
@@ -162,6 +164,13 @@ Particle DelayedRejectionMCMC::run_stages(RandomNumberGenerator &rng, const Part
   for (size_t stage = 1; stage <= q.size(); ++stage)
   {
     points.push_back(q[stage - 1]->move(rng, particle, new_outputs));
+    // (C3600) correlated estimates: with numbers made from the current
+    // point's, u_i ~ K(. | u), the ratio of stage 2 would need
+    // K(u_1 | u_2)/K(u_1 | u), which is not 1 and can be 0. So every stage's
+    // estimate has fresh numbers, whose density cancels
+    VectorFactorVariables* outputs = dynamic_cast<VectorFactorVariables*>(points.back().factor_variables.get());
+    if (outputs != NULL)
+      outputs->renew_random_numbers(new_outputs, points.back().parameters);
     log_pi.push_back(nan_as_zero_target(points.back().evaluate_likelihoods(index))); // (C572)
     path.push_back(stage);
     double l;

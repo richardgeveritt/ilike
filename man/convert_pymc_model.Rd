@@ -4,7 +4,7 @@
 \alias{convert_pymc_model}
 \title{Convert a PyMC model to the ilike language}
 \usage{
-convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL)
+convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL, data_file = NULL)
 }
 \arguments{
 \item{model}{The PyMC model: the name of a Python script that builds it, or the model itself, as an object of the reticulate package.}
@@ -14,6 +14,8 @@ convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL)
 \item{overwrite}{(optional) If TRUE, an existing output file is replaced.}
 
 \item{name}{(optional) When \code{model} is a script: the Python variable that holds the model, needed when the script builds more than one.}
+
+\item{data_file}{(optional) A file to write the data to (as an RDS file), for data too large to write as text. The vectors and matrices go there, and the converted file reads them when it is run; the numbers become constants of the file.}
 }
 \value{
 Invisibly, the converted text.

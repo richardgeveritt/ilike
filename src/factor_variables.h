@@ -90,23 +90,25 @@ public:
   // (C532, mcmc-kernels.md Q4 T2) the gradient over the index's factors with
   // each likelihood plate's from a minibatch of m terms (exact for the others)
   // (C535) at the point x (a particle's parameters, or a point of a PDMP's path)
-  virtual arma::mat direct_get_subsampled_gradient_of_log(const Index* index,
-                                                          const std::string &variable,
-                                                          size_t m,
-                                                          RandomNumberGenerator &rng,
-                                                          const Parameters &x) const
+  // (C3560) several variables: one minibatch for all of them
+  virtual std::vector<arma::mat> direct_get_subsampled_gradients_of_log(const Index* index,
+                                                                        const std::vector<std::string> &variables,
+                                                                        size_t m,
+                                                                        RandomNumberGenerator &rng,
+                                                                        const Parameters &x) const
   {
     Rcpp::stop("Minibatch gradients (subsample = m) are not available for these factors.");
   }
   // (C533, Q4 T3) with control variates: each subsampling factor k's estimate
   // centred at centre, with full[k] its gradient there; and those gradients
-  virtual arma::mat direct_get_control_variate_gradient_of_log(const Index* index,
-                                                               const std::string &variable,
-                                                               size_t m,
-                                                               RandomNumberGenerator &rng,
-                                                               const Parameters &x,
-                                                               const Parameters &centre,
-                                                               const std::map<size_t, arma::mat> &full) const
+  // (full: by variable, then by factor)
+  virtual std::vector<arma::mat> direct_get_control_variate_gradients_of_log(const Index* index,
+                                                                             const std::vector<std::string> &variables,
+                                                                             size_t m,
+                                                                             RandomNumberGenerator &rng,
+                                                                             const Parameters &x,
+                                                                             const Parameters &centre,
+                                                                             const std::map<std::string, std::map<size_t, arma::mat>> &full) const
   {
     Rcpp::stop("Control variates are not available for these factors.");
   }

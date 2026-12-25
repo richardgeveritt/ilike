@@ -25,7 +25,8 @@ dc_nodes <- function(run)
   recipe = run$recipe
   entries = recipe$dc_tree
   # (a stream of its own, so that nothing of the session's is used)
-  table = suppressMessages(do_dc_tree(recipe, run$constants, if (is.null(run$seed)) 1 else run$seed))
+  table = suppressMessages(if (!is.null(run$given_values)) do_dc_tree_given(c(recipe[setdiff(names(recipe), "data")], run$outer_data), run$constants, run$given_values, 1)
+                           else do_dc_tree(recipe, run$constants, if (is.null(run$seed)) 1 else run$seed))
   K = nrow(table)
   elements = lapply(as.character(table$elements), node_elements)
   names_of = function(labels) sub("\\[.*$", "", labels)
@@ -131,6 +132,9 @@ describe_dc <- function(run, w)
   recipe = run$recipe
   out = character(0)
   add = function(x) out <<- c(out, x)
+  # (inside a factor: a sampler over the variable that is integrated out, given the others)
+  inside = !is.null(run$given_values)
+  head = function(text) document$heading(paste0(text, if (inside) paste0(" (the sampler for $", run$symbol, "$)") else ""))
   refuse = function(why) stop("write_algorithm: SMC() stops for this algorithm: with tree = ..., ", why, ".", call. = FALSE)
   if (!is.null(run$weights$func))
     refuse("weights for a random sweep of the moves are not available")
@@ -168,15 +172,23 @@ describe_dc <- function(run, w)
   if (adaptive && any(vapply(mixed, length_of, numeric(1)) > 2))
     w$whole = c(w$whole, "a mixture merge with both a schedule and an adaptive target")
 
-  add(document$heading("Target"))
-  add(document$paragraph("Divide-and-conquer sequential Monte Carlo is used for the distribution of the parameters $X$ whose density is proportional to"))
-  add(document$display(paste0("\\gamma\\left(X\\right) &= ", factor_product(w$target_factors, w))))
-  add(factor_items(w))
-  add(fixed_items(run, w))
+  if (inside)
+    add(document$paragraph("It is divide-and-conquer sequential Monte Carlo, for the density $\\gamma\\left(X\\right) = p\\left(X \\mid OUTER\\right) \\, g\\left(X, OUTER\\right)$."))
+  else
+  {
+    add(head("Target"))
+    add(document$paragraph("Divide-and-conquer sequential Monte Carlo is used for the distribution of the parameters $X$ whose density is proportional to"))
+    add(document$display(paste0("\\gamma\\left(X\\right) &= ", factor_product(w$target_factors, w))))
+    add(factor_items(w))
+    add(fixed_items(run, w))
+  }
 
   # the tree, with like leaves together
-  add(document$heading("The tree"))
+  add(head("The tree"))
   add(document$paragraph("The parameters are divided between the nodes of a tree. Each node has a sampler of its own, for the parameters that it and the nodes below it hold. A statement of the model gives one term of $\\gamma$, or one for each value of its loops. A term belongs to the lowest node that, with the nodes below it, holds every parameter that the term reads. Terms that read no parameters, and factors that are not written as statements, belong to the root."))
+  # (a prior that is one function, as inside a factor, is not divided into terms)
+  if (inside && is.null(recipe$factor[[1]]$plate))
+    add(document$paragraph("$p\\left(X \\mid OUTER\\right)$ is an exception: the whole of it is a term of the root, beside those counted here, so the nodes below have only terms of $g$."))
   if (identical(recipe$dc_tree[[1]]$kind, "automatic"))
     add(document$paragraph("The tree is made from the model (tree = automatic). The root holds the parameters whose priors read no other parameter. The rest fall into parts that no term links, and each part is a subtree made in the same way. If the parameters are in such parts from the start, the node above them holds nothing."))
   groups = list()
@@ -190,7 +202,7 @@ describe_dc <- function(run, w)
   add(document$items(c(items, if (length(groups) > most) paste0("The other nodes, up to node ", length(nodes), ", are given by ", document$code("dc_tree()"), "."))))
 
   # the targets
-  add(document$heading("The targets of a node"))
+  add(head("The targets of a node"))
   add(document$paragraph("For node $\\nu$, let $X_{\\nu}$ be the parameters that it holds and $\\tau_{\\nu}\\left(X\\right)$ the product of its terms. $j < \\nu$ marks the nodes below $\\nu$, and $c \\to \\nu$ its children. While node $\\nu$ is run its targets are $\\gamma_{0}, \\gamma_{1}, \\ldots$, with"))
   add(document$display(c("\\gamma_{t}\\left(X\\right) &= \\tau_{\\nu}\\left(X\\right)^{\\lambda_{t}} \\, \\prod_{j < \\nu} \\tau_{j}\\left(X\\right) \\, \\left(q\\left(X_{\\nu}\\right) \\prod_{c \\to \\nu} a_{c}\\left(X_{c}\\right)\\right)^{1 - \\lambda_{t}}, && \\text{at the root}",
                          if (any(!setting("proposal")[-1])) "\\gamma_{t}\\left(X\\right) &= a_{\\nu}\\left(X_{\\nu}\\right) \\, \\tau_{\\nu}\\left(X\\right)^{\\lambda_{t}} \\, \\prod_{j < \\nu} \\tau_{j}\\left(X\\right) \\, \\left(\\prod_{c \\to \\nu} a_{c}\\left(X_{c}\\right)\\right)^{1 - \\lambda_{t}}, && \\text{below it}",
@@ -198,14 +210,15 @@ describe_dc <- function(run, w)
   add(document$paragraph(paste0("$\\lambda_{t}$ goes from 0 to 1, so the last target of the root is $\\gamma$. $a_{\\nu}$ is an artificial prior: it stands in for the terms of the nodes above, and is taken out again by the parent. $q$ is the distribution from which the root", if (proposing) ", or a node with a proposal in the list," else "", " draws its own parameters.")))
   fitted = any(!setting("prior")[-1] & (vapply(nodes[-1], function(n) length(n$elements), numeric(1)) > 0)) || (is.null(root$settings$proposal) && (length(root$elements) > 0))
   if (fitted)
-    add(document$paragraph("Unless the list of nodes gives them, $a_{\\nu}$ and $q$ are fitted before the first node is run, to 1000 draws from the prior of the model. They are products over the single elements. If every draw of an element is positive it has a lognormal density, with the mean and the standard deviation of the logarithms of its draws; if not, a normal density with those of the draws."))
+    add(document$paragraph(paste0("Unless the list of nodes gives them, $a_{\\nu}$ and $q$ are fitted before the first node is run, to ", if (inside) "200 draws from $p\\left(\\cdot \\mid OUTER\\right)$, new ones for each value of $OUTER$" else "1000 draws from the prior of the model", ". They are products over the single elements. If every draw of an element is positive it has a lognormal density, with the mean and the standard deviation of the logarithms of its draws; if not, a normal density with those of the draws.")))
   if (any(vapply(nodes, function(n) length(n$elements) == 0, logical(1))))
     add(document$paragraph("For a node that holds no parameters, $a_{\\nu}$ (or $q$) is 1."))
-  add(notation_sentence(w))
+  if (!inside)
+    add(notation_sentence(w))
 
   kernels = Filter(function(n) !is.null(n$kernel), nodes)
   order = recipe$order_of_mcmc
-  add(document$heading("Settings"))
+  add(head("Settings"))
   add(document$items(c(
     paste0("Number of particles of a node: $P = ", number_tex(run$number_of_particles), "$", if (any(setting("particles"))) ", unless the list of nodes gives it" else ""),
     if (!is.null(choice)) paste0(sub("\\.$", "", sub(" The first value of the schedule.*$", "", sub(" None is added.*$", "", choice$setting))), if (any(setting("schedule"))) ", unless the list of nodes gives them" else "", if (!adaptive && is.null(get_method(recipe, "adaptive_target"))) ". None is added between them (default)" else ""),
@@ -222,7 +235,7 @@ describe_dc <- function(run, w)
     refuse("a node's kernel is a move of the form metropolis_hastings(...)")
   described_kernels = lapply(kernel_moves, function(k) try_move(recipe$mh_proposal[[position_in_kind(k)]], "mh_proposal", paste("the kernel, move", k), w, kernel = TRUE))
 
-  add(document$heading("Algorithm"))
+  add(head("Algorithm"))
   if (length(w$whole) > 0)
     add(whole_not_described(w))
   else
@@ -230,7 +243,8 @@ describe_dc <- function(run, w)
     add(document$steps(c(
       if (fitted) list("Fit the $a_{\\nu}$ and $q$ that are not given."),
       list(if (length(nodes) > 1) "Run the nodes one by one, each after its children, by the steps below. Each gives weighted particles and an estimate $\\hat{Z}_{\\nu}$ of the normalising constant of its last target." else "Run the only node, by the steps below."),
-      list("The result is $\\log \\hat{Z}$ of the root, an estimate of the normalising constant of $\\gamma$, and the root's weighted particles."))))
+      list(if (inside) paste0("The value of $", run$symbol, "\\left(OUTER\\right)$ is $\\hat{Z}$ of the root. ", unbiased_text(run, list(adaptive = adaptive), NULL, run$symbol), ", and it is used wherever $", run$symbol, "\\left(OUTER\\right)$ is written. Each new value of $OUTER$ has a new run.")
+           else "The result is $\\log \\hat{Z}$ of the root, an estimate of the normalising constant of $\\gamma$, and the root's weighted particles."))))
     if (length(nodes) > 1)
       add(document$paragraph("Nodes that are not above or below each other do not depend on each other's random numbers, so the order in which they are run changes nothing."))
     # the start of every node
@@ -242,7 +256,7 @@ describe_dc <- function(run, w)
       moving = Filter(function(n) length(n$moves) > 0, members)
       sweep = if (length(moving) == 0) NULL else if (several || (length(order) > 1)) list("Make each move that the list of nodes gives for the node, in that order.") else list("Make move 1.")
       inner = within_run(run, weighting = weighting)
-      add(document$heading(title))
+      add(head(title))
       first = list(start = if (weighting == "invariant") start else sub("$\\hat{Z} = ", "$\\tilde{Z}_{0} = ", start, fixed = TRUE))
       add(if (weighting == "invariant") moves_sampler_steps(inner, w, first, choice, resampling, iterations, "", sweep, recipe) else kernel_sampler_steps(inner, w, first, sequence, choice, resampling, iterations, "", sweep, kernel))
       if ((length(moving) > 0) && (length(moving) < length(members)))
@@ -267,16 +281,16 @@ describe_dc <- function(run, w)
 
   for (j in seq_along(kernel_moves))
   {
-    add(document$heading(paste0("The kernel $K$ of move ", kernel_moves[j], ": ", described_kernels[[j]]$title, move_name(described_kernels[[j]], w))))
+    add(head(paste0("The kernel $K$ of move ", kernel_moves[j], ": ", described_kernels[[j]]$title, move_name(described_kernels[[j]], w))))
     add(document$paragraph("$K\\left(\\cdot \\mid X\\right)$ changes the parameters below and keeps the others."))
     add(described_kernels[[j]]$body)
   }
   for (k in seq_along(moves))
     if ((k %in% used) || !(k %in% kernel_moves))
-      add(c(document$heading(paste0("Move ", k, ": ", moves[[k]]$title, move_name(moves[[k]], w), if (k %in% used) "" else " (no node uses it)")), moves[[k]]$body))
+      add(c(head(paste0("Move ", k, ": ", moves[[k]]$title, move_name(moves[[k]], w), if (k %in% used) "" else " (no node uses it)")), moves[[k]]$body))
 
   run$recipe = recipe
-  list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "dc_tree", "smc_estimator", "record_schedule", "ilike_pass_allowed", "move_only_after_resampling", "waste_free_chains", "waste_free_chunk_size", "tsmc", "subspaces", "saem", "pgd", "twisting", "annealing_objective", "annealing_from", "initial_points"),
+  list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "dc_tree", "smc_estimator", "record_schedule", "ilike_pass_allowed", "move_only_after_resampling", "waste_free_chains", "waste_free_chunk_size", "tsmc", "subspaces", "saem", "pgd", "twisting", "annealing_objective", "annealing_from", "initial_points", "prior_supports"),
                     c("mcmc_termination", "mcmc_weights", "smc_sequence", "enk_sequence", "adaptive_target", "adaptive_resampling", "resampling_scheme", "smoothing", "smoothing_above", "dc_tree"), "SMC")
   out
 }

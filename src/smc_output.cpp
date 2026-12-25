@@ -146,6 +146,7 @@ void SMCOutput::make_copy(const SMCOutput &another)
   this->cn_normals = another.cn_normals;
   this->cn_resampling = another.cn_resampling;
   this->cn_move_pending = another.cn_move_pending;
+  this->rqmc_key = another.rqmc_key;
   this->fitted_policy = another.fitted_policy;
   this->mean_sign_found = another.mean_sign_found;
   this->mean_sign_signed = another.mean_sign_signed;

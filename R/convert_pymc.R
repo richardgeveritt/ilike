@@ -90,9 +90,10 @@
 #' @param output (optional) The file to write.
 #' @param overwrite (optional) If TRUE, an existing output file is replaced.
 #' @param name (optional) When \code{model} is a script: the Python variable that holds the model, needed when the script builds more than one.
+#' @param data_file (optional) A file to write the data to (as an RDS file), for data too large to write as text. The vectors and matrices go there, and the converted file reads them when it is run; the numbers become constants of the file.
 #' @return Invisibly, the converted text.
 #' @export
-convert_pymc_model <- function(model, output = NULL, overwrite = FALSE, name = NULL)
+convert_pymc_model <- function(model, output = NULL, overwrite = FALSE, name = NULL, data_file = NULL)
 {
   script = is.character(model)
   if (script && ((length(model) != 1) || !file.exists(model)))
@@ -107,11 +108,16 @@ convert_pymc_model <- function(model, output = NULL, overwrite = FALSE, name = N
          "before Python starts.")
   converter = pymc_converter()
   if (script) model = normalizePath(model)
-  result = reticulate::py_to_r(converter$`_convert_for_r`(model, name, as.character(current_ilike_version())))
+  result = reticulate::py_to_r(converter$`_convert_for_r`(model, name, as.character(current_ilike_version()), !is.null(data_file)))
   if (nzchar(result$error))
     stop("convert_pymc_model: ", result$error)
   for (note in unlist(result$notes))
     warning("convert_pymc_model: ", note)
+  if (!is.null(data_file)) # (C3580)
+  {
+    section = data_file_sections(lapply(result$data, function(x) if (length(dim(x)) == 2) x else as.numeric(x)), data_file, overwrite, "convert_pymc_model", converted_number)
+    result$text = sub("//@data@//", paste(section, collapse = "\n"), result$text, fixed = TRUE)
+  }
   if (!is.null(output))
   {
     connection = file(output, "wb")

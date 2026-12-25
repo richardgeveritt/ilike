@@ -224,7 +224,13 @@ public:
   // labelled groups and J those with a member: the number of labellings of a
   // partition, so that a target on labelled allocations becomes the
   // partition's (the split–merge sampler's targets)
-  void set_count_labellings(bool count_in) { this->count_labellings = count_in; }
+  // alone: that number alone, without the factor's value (a target in which
+  // the factor is raised to a power, and the number of labellings is not)
+  void set_count_labellings(bool count_in, bool alone_in = false)
+  {
+    this->count_labellings = count_in;
+    this->count_alone = alone_in;
+  }
 
 protected:
   AbcSummaryPtr summary_function = NULL;
@@ -309,6 +315,7 @@ protected:
   size_t entering_count(const Parameters &parameters) const;
   std::vector<uint64_t> entering_keys(const Parameters &parameters) const;
   bool count_labellings = false;
+  bool count_alone = false;
   // (GB9, dev/algorithms/generalised-bayes.md GB-9) a learning rate on a
   // likelihood written with ~ (rate y = w): every value, gradient and second
   // derivative of the generated functions is multiplied by it; 1 otherwise

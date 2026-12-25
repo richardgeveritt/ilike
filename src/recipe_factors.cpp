@@ -214,6 +214,31 @@ static BuildingCoins *building_coins = NULL;
 void set_building_coins(BuildingCoins *coins) { building_coins = coins; }
 BuildingCoins *get_building_coins() { return building_coins; }
 
+// (C3600) stops when a move of the model is an exchange step for x's constant,
+// whose estimate the sequence raises to a power
+static void refuse_exchange_with_annealed_constant(const RecipeValue &model, const std::string &x)
+{
+  for (const char *kind : {"m_proposal", "mh_proposal"})
+  {
+    if (!model.contains(kind))
+      continue;
+    const RecipeValue &moves = model[kind];
+    for (size_t j = 0; j < moves.size(); ++j)
+    {
+      if (!moves[j].is_list() || !moves[j].contains("exchange"))
+        continue;
+      const RecipeValue &fields = moves[j]["exchange"];
+      for (size_t f = 0; f < fields.size(); ++f)
+        if (fields[f]["variable"].as_string() == x)
+          stop("sequence = annealing(…) raises " + x + "_normaliser, the estimate of the normalising constant of " + x +
+               "'s distribution, to a power, and an exchange move changes the constant's parameters: the exchange step is for the "
+               "constant itself, not for a power of it, so the moves would not leave the targets before the last invariant. Leave the "
+               "distribution of " + x + " out of the annealing (factors = [...] without " + x + ", " + x + "_potential and " + x +
+               "_normaliser), or move the parameters with metropolis(…) or metropolis_hastings(…) in place of exchange(…).");
+    }
+  }
+}
+
 // (DA4, abc.md DA4a) a tolerance chosen by pass(eps, A) before each step's
 // moves: its factor is built with a varying tolerance, as for a sequence's
 static bool passes_tolerance(const RecipeValue &model, const std::string &tolerance_variable)
@@ -316,6 +341,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           stop("smc_sequence data tempering with normaliser = sav(…): the field has no replicates (x ~ ising(…, replicates = R)), "
                "so there is nothing to add one at a time.");
       }
+      // (C3600) the exchange step estimates Z(b)/Z(b') to the power 1, so it is
+      // not for a target in which the estimated constant has another power
+      if (factor_is_annealed && (factors[i]).is_list() && factors[i].contains("unnormalised_normaliser"))
+        refuse_exchange_with_annealed_constant(model, factors[i]["unnormalised_normaliser"]["variable"].as_string());
       if (factor_plan.data_tempered && (factors[i]).is_list() && factors[i].contains("unnormalised_gradient"))
         stop("smc_sequence data tempering with gradient = estimate(…): not written yet.");
       // (GB4) and a prequential scoring rule's terms
@@ -4109,6 +4138,20 @@ RecipeValue with_held_sequence(const RecipeValue &model, const CancellationPlan 
   }
   output.set("ilike_held_sequence", held);
   return output;
+}
+
+// whether at_held_power() raises factor number to a power
+bool has_held_power(const RecipeValue &model, size_t number)
+{
+  if (!model.contains("ilike_held_sequence") || model["ilike_held_sequence"].is_null())
+    return false;
+  for (const char* which : {"up", "down"})
+    if (model["ilike_held_sequence"].contains(which)) {
+      std::vector<double> numbers = model["ilike_held_sequence"][which];
+      if (std::find(numbers.begin(), numbers.end(), double(number)) != numbers.end())
+        return true;
+    }
+  return false;
 }
 
 LikelihoodEstimator *at_held_power(const RecipeValue &model, size_t number, LikelihoodEstimator *estimator, RandomNumberGenerator *rng, size_t *seed, Data *data)

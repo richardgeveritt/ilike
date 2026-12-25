@@ -61,6 +61,7 @@ public:
   // (GB6) debias = block_poisson(…): the blocks' seeds carried to a proposed
   // particle's output (correlated), one block refreshed
   bool carries_over() const;
+  bool carries_random_numbers() const { return this->carries_over(); }
   void carry_over_from(const LikelihoodEstimatorOutput &previous,
                        const Parameters &previous_parameters,
                        const Parameters &new_parameters,

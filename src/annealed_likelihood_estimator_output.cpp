@@ -262,28 +262,42 @@ arma::mat AnnealedLikelihoodEstimatorOutput::get_gradient_of_log(const std::stri
   return gradient;
 }
 
-arma::mat AnnealedLikelihoodEstimatorOutput::get_subsampled_gradient_of_log(const std::string &variable,
-                                                                            const Parameters &x,
-                                                                            size_t m,
-                                                                            RandomNumberGenerator &rng)
+static std::vector<arma::mat> zero_gradients(const std::vector<std::string> &variables, const Parameters &x)
 {
-  const double current_power = this->power(x);
-  if (current_power == 0.0)
-    return zero_gradient(variable, x);
-  return current_power*this->estimator_output->get_subsampled_gradient_of_log(variable, x, m, rng);
+  std::vector<arma::mat> zeros;
+  for (const std::string &v : variables)
+    zeros.push_back(zero_gradient(v, x));
+  return zeros;
 }
 
-arma::mat AnnealedLikelihoodEstimatorOutput::get_control_variate_gradient_of_log(const std::string &variable,
-                                                                                 const Parameters &x,
-                                                                                 size_t m,
-                                                                                 RandomNumberGenerator &rng,
-                                                                                 const Parameters &centre,
-                                                                                 const arma::mat &full_at_centre)
+std::vector<arma::mat> AnnealedLikelihoodEstimatorOutput::get_subsampled_gradients_of_log(const std::vector<std::string> &variables,
+                                                                                          const Parameters &x,
+                                                                                          size_t m,
+                                                                                          RandomNumberGenerator &rng)
 {
   const double current_power = this->power(x);
   if (current_power == 0.0)
-    return zero_gradient(variable, x);
-  return current_power*this->estimator_output->get_control_variate_gradient_of_log(variable, x, m, rng, centre, full_at_centre);
+    return zero_gradients(variables, x);
+  std::vector<arma::mat> gradients = this->estimator_output->get_subsampled_gradients_of_log(variables, x, m, rng);
+  for (arma::mat &g : gradients)
+    g = current_power*g;
+  return gradients;
+}
+
+std::vector<arma::mat> AnnealedLikelihoodEstimatorOutput::get_control_variate_gradients_of_log(const std::vector<std::string> &variables,
+                                                                                               const Parameters &x,
+                                                                                               size_t m,
+                                                                                               RandomNumberGenerator &rng,
+                                                                                               const Parameters &centre,
+                                                                                               const std::vector<const arma::mat*> &full_at_centre)
+{
+  const double current_power = this->power(x);
+  if (current_power == 0.0)
+    return zero_gradients(variables, x);
+  std::vector<arma::mat> gradients = this->estimator_output->get_control_variate_gradients_of_log(variables, x, m, rng, centre, full_at_centre);
+  for (arma::mat &g : gradients)
+    g = current_power*g;
+  return gradients;
 }
 
 arma::mat AnnealedLikelihoodEstimatorOutput::get_control_variate_centre_gradient(const std::string &variable,

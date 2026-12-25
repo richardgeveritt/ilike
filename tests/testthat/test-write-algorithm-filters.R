@@ -124,13 +124,10 @@ test_that("PF(): the weights in the text are the engine's, with a proposal and w
                 log_eta = function(x, t) dnorm(y[t + 1], 0.9 * x, sqrt(1.5), log = TRUE), log_q = function(x, from, t) dnorm(x, v * (0.9 * from / 0.5 + y[t]), sqrt(v), log = TRUE))
 })
 
-test_that("PF(): what changes its steps is not written out", {
+test_that("PF(): the steps with quasi-random points are written out", {
   skip_on_cran()
   file = system.file("extdata", "lang_ssm_apf.ilike", package = "ilike")
-  text = ilike::write_algorithm(PF(file, algorithm = "bootstrap", random_numbers = "rqmc"), format = "markdown")
-  expect_equal(attr(text, "not_described"), "the steps of the algorithm")
-  expect_match(text, "because the run has random_numbers = rqmc.", fixed = TRUE)
-  expect_error(ilike::write_algorithm(PF(file, algorithm = "bootstrap", random_numbers = "rqmc"), strict = TRUE), "random_numbers = rqmc")
+  described(ilike::write_algorithm(PF(file, algorithm = "bootstrap", random_numbers = "rqmc"), format = "markdown", strict = TRUE), "sequential quasi-Monte Carlo", "nested uniform scrambling")
 })
 
 # --- ensembles --------------------------------------------------------------------------
@@ -382,12 +379,7 @@ test_that("a likelihood computed by a filter is described in a section of its ow
   check("pf(inner, particles = 40)", "Number of particles: $P = 40$", "are estimates. The estimate at the current point is kept", "the value of the function `transition_matrix`")
   check("kf(inner)", "$\\log L$ is the log likelihood of the data, exactly")
   check("enkf(inner, ensemble_members = 30, shifter = sqrt)", "Number of ensemble members: $N = 30$", "\\tilde{K}")
-  in_folder(outer("pf(inner, particles = 40, random_numbers = rqmc)"), function(file)
-  {
-    text = ilike::write_algorithm(MCMC(file), format = "markdown")
-    expect_equal(attr(text, "not_described"), "factor f")
-    expect_match(text, "random_numbers = rqmc", fixed = TRUE)
-  })
+  check("pf(inner, particles = 40, random_numbers = rqmc)", "the first $P$ points of the Sobol' sequence")
 })
 
 test_that("the LaTeX of the filters compiles", {

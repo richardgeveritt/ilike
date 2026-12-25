@@ -140,6 +140,7 @@ describe_sequence <- function(run, w)
   {
     letter = "s"
     changed = if (is.null(listed)) setdiff(target, priors) else as.integer(listed)
+    w$parameter_changed = changed
     lines = paste0("\\gamma_{t}\\left(X\\right) &= ", factor_product(target, w), " \\quad \\text{with } s = s_{t}")
     text = paste0("Here $s$ is ", w$document$code(a$values$variable), ", which the factor", if (length(changed) == 1) " " else "s ", factor_list(changed, w), if (is.null(listed)) " may read." else if (length(changed) == 1) " reads." else " read.")
   }

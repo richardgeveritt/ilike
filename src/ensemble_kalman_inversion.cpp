@@ -572,9 +572,19 @@ namespace ilike
 
     arma::colvec abc_scale;
     arma::colvec simulation_scale;
+
+    // (C3600) the spread of what is compared with the data: the members'
+    // predicted measurements, which are the members themselves unless the
+    // state is the simulated data and the data are summaries (on_summary =
+    // false; the members' own spread was used there, and stopped the run when
+    // the sizes differed)
+    arma::mat predicted;
+    for (const arma::mat &states : current_state->back().packed_measurement_states)
+      predicted = arma::join_rows(predicted, states);
+    const arma::colvec spread = arma::stddev(predicted, 0, 0).as_col();
     if (this->sequencer.find_scale == true)
     {
-      abc_scale = arma::stddev(current_state->back().packed_members, 0, 0);
+      abc_scale = spread;
       this->sequencer.schedule_parameters[this->sequencer.scale_variable] = abc_scale;
       simulation_scale = abc_scale;
     }
@@ -583,7 +593,7 @@ namespace ilike
       abc_scale = this->sequencer.schedule_parameters[this->sequencer.scale_variable];
 
       // Scale found from simulations from the prior - different depending on the parameter we look at.
-      simulation_scale = arma::stddev(current_state->back().packed_members, 0, 0).as_col();
+      simulation_scale = spread;
     }
 
     double epsilon = dummy_schedule.back();

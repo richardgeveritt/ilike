@@ -563,42 +563,53 @@ arma::mat VectorFactorVariables::direct_get_gradient_of_log(const Index* index,
 
 // (C532) as direct_get_gradient_of_log, each likelihood plate's gradient a
 // minibatch estimate
-arma::mat VectorFactorVariables::direct_get_subsampled_gradient_of_log(const Index* index,
-                                                                       const std::string &variable,
-                                                                       size_t m,
-                                                                       RandomNumberGenerator &rng,
-                                                                       const Parameters &x) const
+std::vector<arma::mat> VectorFactorVariables::direct_get_subsampled_gradients_of_log(const Index* index,
+                                                                                     const std::vector<std::string> &variables,
+                                                                                     size_t m,
+                                                                                     RandomNumberGenerator &rng,
+                                                                                     const Parameters &x) const
 {
-  arma::mat current_parameter = x[variable];
-  arma::mat result(current_parameter.n_rows, current_parameter.n_cols, arma::fill::zeros);
-  for (auto i=index->begin(); i!=index->end(); ++i)
-    if (this->likelihood_estimator_outputs[*i]!=NULL)
-      result = result + this->likelihood_estimator_outputs[*i]->get_subsampled_gradient_of_log(variable, x, m, rng);
-  return result;
+  return this->direct_get_control_variate_gradients_of_log(index, variables, m, rng, x, x, {});
 }
 
 // (C533) with control variates: a factor with a gradient at the centre gives
 // its centred estimate, the others as without
-arma::mat VectorFactorVariables::direct_get_control_variate_gradient_of_log(const Index* index,
-                                                                            const std::string &variable,
-                                                                            size_t m,
-                                                                            RandomNumberGenerator &rng,
-                                                                            const Parameters &x,
-                                                                            const Parameters &centre,
-                                                                            const std::map<size_t, arma::mat> &full) const
+std::vector<arma::mat> VectorFactorVariables::direct_get_control_variate_gradients_of_log(const Index* index,
+                                                                                          const std::vector<std::string> &variables,
+                                                                                          size_t m,
+                                                                                          RandomNumberGenerator &rng,
+                                                                                          const Parameters &x,
+                                                                                          const Parameters &centre,
+                                                                                          const std::map<std::string, std::map<size_t, arma::mat>> &full) const
 {
-  arma::mat current_parameter = x[variable];
-  arma::mat result(current_parameter.n_rows, current_parameter.n_cols, arma::fill::zeros);
+  std::vector<arma::mat> result(variables.size());
+  std::vector<const std::map<size_t, arma::mat>*> centred(variables.size(), NULL);
+  for (size_t k = 0; k < variables.size(); ++k)
+  {
+    const arma::mat &current_parameter = x[variables[k]];
+    result[k].zeros(current_parameter.n_rows, current_parameter.n_cols);
+    auto found = full.find(variables[k]);
+    if (found != full.end())
+      centred[k] = &found->second;
+  }
+  std::vector<const arma::mat*> full_at_centre(variables.size());
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
     LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
     if (output == NULL)
       continue;
-    auto found = full.find(*i);
-    if (found != full.end())
-      result = result + output->get_control_variate_gradient_of_log(variable, x, m, rng, centre, found->second);
-    else
-      result = result + output->get_subsampled_gradient_of_log(variable, x, m, rng);
+    // (a factor has a gradient at the centre for every variable, or for none)
+    bool all = !variables.empty();
+    for (size_t k = 0; all && (k < variables.size()); ++k)
+    {
+      all = (centred[k] != NULL) && (centred[k]->count(*i) > 0);
+      if (all)
+        full_at_centre[k] = &centred[k]->at(*i);
+    }
+    const std::vector<arma::mat> gradients = all ? output->get_control_variate_gradients_of_log(variables, x, m, rng, centre, full_at_centre)
+                                                 : output->get_subsampled_gradients_of_log(variables, x, m, rng);
+    for (size_t k = 0; k < variables.size(); ++k)
+      result[k] = result[k] + gradients[k];
   }
   return result;
 }
@@ -1262,6 +1273,15 @@ void VectorFactorVariables::close_ofstreams()
 LikelihoodEstimatorOutput* VectorFactorVariables::get_output(size_t i) const
 {
   return this->likelihood_estimator_outputs[i].get();
+}
+
+void VectorFactorVariables::renew_random_numbers(const Index* index, const Parameters &parameters)
+{
+  if (index == NULL)
+    return;
+  for (auto i = index->begin(); i != index->end(); ++i)
+    if ((this->likelihood_estimator_outputs[*i] != NULL) && this->likelihood_estimator_outputs[*i]->carries_random_numbers())
+      this->replace_with_new_output(*i, parameters);
 }
 
 std::unique_ptr<LikelihoodEstimatorOutput> VectorFactorVariables::replace_with_new_output(size_t i,

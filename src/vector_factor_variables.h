@@ -86,18 +86,11 @@ public:
   
   arma::mat direct_subsample_get_gradient_of_log(const Index* index,
                                                  const std::string &variable) const;
-  arma::mat direct_get_subsampled_gradient_of_log(const Index* index,
-                                                  const std::string &variable,
-                                                  size_t m,
-                                                  RandomNumberGenerator &rng,
-                                                  const Parameters &x) const; // (C532; x, C535)
-  arma::mat direct_get_control_variate_gradient_of_log(const Index* index,
-                                                       const std::string &variable,
-                                                       size_t m,
-                                                       RandomNumberGenerator &rng,
-                                                       const Parameters &x,
-                                                       const Parameters &centre,
-                                                       const std::map<size_t, arma::mat> &full) const; // (C533; x, C535)
+  std::vector<arma::mat> direct_get_subsampled_gradients_of_log(const Index* index, const std::vector<std::string> &variables, size_t m,
+                                                                RandomNumberGenerator &rng, const Parameters &x) const; // (C532; x, C535)
+  std::vector<arma::mat> direct_get_control_variate_gradients_of_log(const Index* index, const std::vector<std::string> &variables, size_t m,
+                                                                     RandomNumberGenerator &rng, const Parameters &x, const Parameters &centre,
+                                                                     const std::map<std::string, std::map<size_t, arma::mat>> &full) const; // (C533; x, C535)
   std::map<size_t, arma::mat> subsampled_gradients_at(const Index* index,
                                                       const std::string &variable,
                                                       size_t m,
@@ -183,6 +176,9 @@ public:
     this->redraw_variables = variables;
     this->redraw_who = who;
   }
+  // (C3600) the outputs of index that carry random numbers over from the point
+  // that this one was made from: new ones in their place, with fresh numbers
+  void renew_random_numbers(const Index* index, const Parameters &parameters);
   std::unique_ptr<LikelihoodEstimatorOutput> replace_with_new_output(size_t i, const Parameters &parameters);
   void put_back_output(size_t i, std::unique_ptr<LikelihoodEstimatorOutput> output);
 

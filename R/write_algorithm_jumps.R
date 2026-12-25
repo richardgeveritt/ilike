@@ -76,8 +76,6 @@ describe_jump <- function(entry, kind, w)
                               "vjp", "gradient_log_auxiliary", "gradient_log_jacobian"))
   if (length(extra) > 0)
     not_described(paste(type, "has the setting", extra[1]))
-  if (!is.null(s$shared_streams))
-    not_described("its estimates share their random numbers across the jump (streams = shared)")
   used = factor_numbers(entry, "mh_factor_index")
   if (is.null(used))
     used = w$target_factors
@@ -104,7 +102,12 @@ describe_jump <- function(entry, kind, w)
   {
     bridges_in_sequence(w)
     if (length(estimated) > 0)
-      not_described("it has bridges, and a factor that it changes is an estimate")
+    {
+      if (!is.null(s$shared_streams))
+        stop("write_algorithm: streams = shared is for jumps without bridges, so the run would stop.", call. = FALSE)
+      if (length(setdiff(intersect(w$target_factors, w$estimated_factors), estimated)) > 0)
+        not_described("it has bridges, and a factor that it does not change is an estimate")
+    }
     order = w$recipe$order_of_mcmc
     also = character(0)
     for (j in path$kernel + 1)
@@ -160,6 +163,12 @@ describe_jump <- function(entry, kind, w)
              document$paragraph(paste0("where ", parts$meaning, ". ", begins, " Then:")),
              document$steps(list(list(paste0("Set $r = 1$. For $m = 1, \\ldots, ", levels, "$:"), "$r \\leftarrow r \\, \\rho_{s_{m}}\\left(z\\right) / \\rho_{s_{m - 1}}\\left(z\\right)$.",
                                            paste0("If $m < ", levels, "$, move $z$ by ", if (path$sweeps == 1) "one use" else paste(path$sweeps, "uses"), " of ", sweep, ", with $\\rho_{s_{m}}$ as the target.")), ends_text)),
+             if (length(estimated) > 0) c(
+               document$paragraph(paste0("The values of ", factor_list(estimated, w), " are estimates, and the random numbers behind them are part of the state. In $\\rho_{s}$:")),
+               document$items(c(
+                 paste0("The part for the larger model has an estimate made at $z$. ", if (type == "birth_death") "For a birth" else "For a jump up", " the first one is new, made at the $", xn, "$ above with new random numbers; ", if (type == "birth_death") "for a death" else "for a jump down", " it is the one kept with the current point. A move of $z$ makes a new one at the point that it proposes, with new random numbers, and the two are accepted or rejected together."),
+                 paste0("The part for the smaller model has an estimate made again at every $z$, always with the same random numbers: ", if (type == "birth_death") "for a birth" else "for a jump up", " those behind the estimate at the current point, and ", if (type == "birth_death") "for a death" else "for a jump down", " new ones, drawn once for the jump."))),
+               document$paragraph(paste0("The estimate that goes with the result $", xn, "$ is the last one of the model that the jump goes to."))),
              if (length(also) > 0) document$paragraph(paste0("These moves also change ", paste0("$", vapply(also, symbol_of, character(1), w = w), "$", collapse = ", "), ": every density above is taken at the latest value, and is part of the jump's result, with its last value.", if (N > 1) " So a jump back, below, starts from the value that the first jump ended with.")))
   }
 
@@ -181,7 +190,12 @@ describe_jump <- function(entry, kind, w)
              document$paragraph("If every $r_{i}$ of the first case is 0, or $r_{1}$ of the second, nothing changes."))
   }
   sentences = factors_sentence(entry, "mh", w, "$r$")
-  if (length(estimated) > 0)
-    sentences = sub("The estimate at the current point is kept, not made again, until a proposal is accepted.", "A jump makes new ones for the point it goes to, with new random numbers. Those at the current point are kept until a jump is accepted.", sentences, fixed = TRUE)
+  if ((length(estimated) > 0) && (K > 0))
+    sentences = sub("The estimate at the current point is kept, not made again, until a proposal is accepted.", "Those at the current point are kept until a jump is accepted.", sentences, fixed = TRUE)
+  else if (length(estimated) > 0)
+    sentences = sub("The estimate at the current point is kept, not made again, until a proposal is accepted.",
+                    if (is.null(s$shared_streams)) "A jump makes new ones for the point it goes to, with new random numbers. Those at the current point are kept until a jump is accepted."
+                    else "A jump makes new ones for the point it goes to, with the random numbers that those at the current point were made with (streams = shared). So the random numbers are part of the state of the chain, and this move does not change them: another move that uses these factors has to, or the run stops.",
+                    sentences, fixed = TRUE)
   list(title = paste0("$", paste(c(k, symbols), collapse = "$, $"), "$"), name = type, body = c(body, unlist(lapply(sentences, document$paragraph))))
 }

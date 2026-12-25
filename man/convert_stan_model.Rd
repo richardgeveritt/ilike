@@ -4,7 +4,7 @@
 \alias{convert_stan_model}
 \title{Convert a Stan program to the ilike language}
 \usage{
-convert_stan_model(model, data = list(), output = NULL, overwrite = FALSE)
+convert_stan_model(model, data = list(), output = NULL, overwrite = FALSE, data_file = NULL)
 }
 \arguments{
 \item{model}{The Stan program: a file name, or the program as a character string.}
@@ -14,6 +14,8 @@ convert_stan_model(model, data = list(), output = NULL, overwrite = FALSE)
 \item{output}{(optional) The file to write.}
 
 \item{overwrite}{(optional) If TRUE, an existing output file is replaced.}
+
+\item{data_file}{(optional) A file to write the data to (as an RDS file), for data too large to write as text. The vectors and matrices go there, and the converted file reads them when it is run; the numbers become constants of the file.}
 }
 \value{
 Invisibly, the converted text.

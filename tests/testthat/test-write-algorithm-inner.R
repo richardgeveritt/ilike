@@ -248,7 +248,7 @@ test_that("inner samplers: what is not written out, and what stops", {
   smc = c(section, "sequence = annealing(p, [0, 1])")
   expect_error(written(paste0(walk, ", anneal = inside)"), smc, quote(ilike::write_algorithm(SMC(file, number_of_particles = 10)))), "takes no sequence of its own")
   text = written("is(points = 10, random_numbers = rqmc)", section, mcmc)
-  expect_equal(attr(text, "not_described"), "factor u")
+  expect_length(attr(text, "not_described"), 0)
 })
 
 test_that("the LaTeX of inner samplers compiles", {
@@ -262,4 +262,76 @@ test_that("the LaTeX of inner samplers compiles", {
     })
   compiles("smc(particles = 10, move = metropolis(norm_rw(u, 1), smc_adapt = gaussian(2.38)))", c("move m = metropolis(norm_rw(w, 1))", "sequence = parameter(epsilon, [Inf, 1])", "target = cess(0.9)"), TRUE)
   compiles("smc(particles = 10, weighting = marginal, kernel = norm_rw(u, 1), sequence = annealing(q, [0, 0.5, 1]))", c("move m = metropolis(norm_rw(w, 1))", "sequence = annealing(p, [0, 1])"))
+})
+
+test_that("integrate mu with smc(..., tree = ...): the nodes in the text give the same distribution of estimates", {
+  skip_on_cran()
+  y = c(0.5, 1.4, -0.3)
+  lines = function(tree, section = "seed = 1", m = "unif(0.1999999, 0.2000001)")
+    c("data { y = [0.5, 1.4, -0.3] }", "model {", paste0("  m ~ ", m), paste0("  integrate mu with smc(particles = 6, tree = ", tree, ", sequence = annealing(p, [0, 1]))"),
+      "  for (j in 1:3) mu[j] ~ norm(m, 1)", "  for (j in 1:3) y[j] ~ norm(mu[j], 0.7)", "}", "algorithm g {", paste0("  ", section), "}")
+  P = 6
+  # (at_root: the prior is a term of the root, as the text says)
+  estimate = function(at_root)
+  {
+    Z = 1; root = rep(1, P)
+    for (j in 1:3)
+    {
+      # the leaf: a_j fitted to 200 draws given m, and its term p(y_j | mu_j)
+      fit = rnorm(200, 0.2, 1)
+      a = c(mean(fit), sd(fit))
+      x = rnorm(P, a[1], a[2])
+      prior = dnorm(x, 0.2, 1)
+      w = dnorm(y[j], x, 0.7) * (if (at_root) 1 else prior)
+      Z = Z * mean(w)
+      # the root takes a_j out again, and has the prior of mu_j
+      k = sample(P, P, replace = TRUE, prob = w)
+      root = root * (if (at_root) prior[k] else 1) / dnorm(x[k], a[1], a[2])
+    }
+    log(Z * mean(root))
+  }
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  for (tree in c("node(nodes(mu))", "automatic"))
+  {
+    file = paste0(substr(tree, 1, 4), ".ilike")
+    writeLines(lines(tree), file)
+    text = suppressMessages(ilike::write_algorithm(IS(file, number_of_importance_points = 6000), format = "markdown"))
+    expect_length(attr(text, "not_described"), 0)
+    for (part in c("Nodes 2 to 4 hold one each of $\\mu_{1}, \\mu_{2}, \\mu_{3}$", "to 200 draws from $p\\left(\\cdot \\mid X\\right)$", "is $\\hat{Z}$ of the root. It is an unbiased estimate", "the whole of it is a term of the root"))
+      expect_match(text, part, fixed = TRUE)
+    suppressMessages(ilike::IS(file, number_of_importance_points = 20000, seed = 1, results_name = paste0("r_", substr(tree, 1, 4)), progress = FALSE))
+    o = ilike::load_smc_output(paste0("r_", substr(tree, 1, 4)))
+    set.seed(3)
+    seen = o$LogWeight + o$NormalisingConstant[1] + log(nrow(o))
+    expect_gt(suppressWarnings(ks.test(seen, replicate(20000, estimate(TRUE))))$p.value, 1e-3)
+    expect_lt(suppressWarnings(ks.test(seen, replicate(20000, estimate(FALSE))))$p.value, 1e-4)
+  }
+  # the example with data that say which group a row is in
+  text = suppressMessages(ilike::write_algorithm(MCMC(system.file("extdata", "lang_dc_pmmh.ilike", package = "ilike"), initial_values = list(list(tau = 1, mu0 = 0))), format = "markdown"))
+  expect_length(attr(text, "not_described"), 0)
+  expect_match(text, "Nodes 2 to 5 hold one each", fixed = TRUE)
+  # in a chain, whose starting value is used to find the tree
+  writeLines(lines("automatic", c("move a = metropolis(norm_rw(m, 0.5))", "  termination = iterations(10)"), "norm(0, 1)"), "chain.ilike")
+  expect_length(attr(suppressMessages(ilike::write_algorithm(MCMC("chain.ilike", initial_values = list(list(m = 0.3))))), "not_described"), 0)
+})
+
+test_that("integrate ... with smc(...) and a sequence of its own: the text stops where the run does", {
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  lines = function(own, factors) c("data { y = [0.4, 1.1]; z = [0.2] }", "model {", "  mu ~ norm(0, 1)", paste0("  integrate u with smc(particles = 10", own, ", kernel = norm_rw(u, 0.5))"), "  for (i in 1:2) u[i] ~ norm(mu, 1)",
+                                   "  for (i in 1:2) y[i] ~ norm(u[i], 1)", "  z ~ norm(mu, s)", "}", "algorithm g {", "  move m = metropolis(norm_rw(mu, 0.5))", paste0("  sequence = parameter(s, [2, 1]", factors, ")"), "  termination = iterations(1)", "}")
+  own = ", sequence = annealing(p, [0, 1])"
+  # (without factors = [...] the sequence outside is taken to change every factor)
+  writeLines(lines(own, ""), "m.ilike")
+  expect_error(suppressMessages(ilike::write_algorithm(SMC("m.ilike", number_of_particles = 10))), "takes no sequence of its own", fixed = TRUE)
+  expect_error(suppressMessages(ilike::SMC("m.ilike", number_of_particles = 10, results_name = "r")), "remove sequence", fixed = TRUE)
+  writeLines(lines("", ", factors = [z]"), "m.ilike")
+  expect_error(suppressMessages(ilike::write_algorithm(SMC("m.ilike", number_of_particles = 10))), "needs a sequence", fixed = TRUE)
+  writeLines(lines(own, ", factors = [z]"), "m.ilike")
+  expect_length(attr(suppressMessages(ilike::write_algorithm(SMC("m.ilike", number_of_particles = 10))), "not_described"), 0)
 })

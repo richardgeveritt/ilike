@@ -147,7 +147,125 @@ test_that("a generator with covariates, epsilon = 0 in ienki_abc, and what is li
   sim_folder(sim_model(methods), function(file)
   {
     text = ilike::write_algorithm(IS(file, number_of_importance_points = 10), format = "markdown")
-    expect_equal(attr(text, "not_described"), "factor run")
+    expect_length(attr(text, "not_described"), 0)
     expect_match(text, "Take the summaries to be normal", fixed = TRUE)
+    expect_match(text, "a run of ensemble Kalman inversion over $s$", fixed = TRUE)
   })
+})
+
+test_that("ienki_abc with a tolerance: the run of the ensemble in the text gives the same distribution of estimates", {
+  skip_on_cran()
+  y = c(0.6, -0.4)
+  model = function(method) c("data { y = [0.6, -0.4] }", "cpp {", "Data draw(RandomNumberGenerator &rng, const Parameters &p) { arma::colvec x(2); x[0] = rnorm(rng, p[\"theta\"][0], 1.0); x[1] = 0.5*x[0] + rnorm(rng, 0.0, 0.8); return Data(\"y\", x); }", "}",
+                             "model {", "  theta ~ unif(0.2999999, 0.3000001)", paste0("  factor f = sbi(ienki_abc(number_of_points = 12, tolerance_variable = e, ", method, "), simulate = cpp::draw, data = y)"), "}", "algorithm g { seed = 1 }")
+  root = function(A) { e = eigen(A, symmetric = TRUE); e$vectors %*% (sqrt(e$values) * t(e$vectors)) }
+  log_normal = function(y, m, V) -0.5 * (length(y) * log(2 * pi) + as.numeric(determinant(V)$modulus) + sum((y - m) * solve(V, y - m)))
+  # the p-value of Henze and Zirkler's test
+  normality = function(s)
+  {
+    N = nrow(s); m = ncol(s)
+    b2 = ((2 * m + 1) * N / 4)^(2 / (m + 4)) / 2
+    C = solve(cov(s) * (N - 1) / N)
+    D = mahalanobis(s, colMeans(s), C, inverted = TRUE)
+    pairs = vapply(1:N, function(l) mahalanobis(s, s[l, ], C, inverted = TRUE), D)
+    H = sum(exp(-b2 / 2 * pairs)) / N - 2 * (1 + b2)^(-m / 2) * sum(exp(-b2 / (2 * (1 + b2)) * D)) + N * (1 + 2 * b2)^(-m / 2)
+    a = 1 + 2 * b2; c = (1 + b2) * (1 + 3 * b2)
+    mu = 1 - a^(-m / 2) * (1 + m * b2 / a + m * (m + 2) * b2^2 / (2 * a^2))
+    v = 2 * (1 + 4 * b2)^(-m / 2) + 2 * a^(-m) * (1 + 2 * m * b2^2 / a^2 + 3 * m * (m + 2) * b2^4 / (4 * a^4)) - 4 * c^(-m / 2) * (1 + 3 * m * b2^2 / (2 * c) + m * (m + 2) * b2^4 / (2 * c^2))
+    1 - plnorm(H, log(mu^2 / sqrt(v + mu^2)), sqrt(log(1 + v / mu^2)))
+  }
+  run = function(epsilon, T, scale, shifter, estimator, level = 1)
+  {
+    N = 12; d = 2
+    a = rnorm(N, 0.3, 1)
+    s = cbind(a, 0.5 * a + rnorm(N, 0, 0.8))
+    R = diag((epsilon * scale)^2)
+    kappa = mean(apply(s, 2, sd) / scale)
+    lambda = if (kappa < epsilon) 1 else c(epsilon^2 / (kappa^2 - epsilon^2) * ((kappa / epsilon)^(2 * seq_len(T - 1) / T) - 1), 1)
+    log_Z = 0; before = 0
+    log_L = function(s) apply(s, 1, function(v) log_normal(y, v, R))
+    old = log_L(s)
+    for (l in lambda)
+    {
+      if ((level < 1) && (normality(s) > level)) l = 1
+      D = l - before; before = l
+      V = R / D
+      C = cov(s); S = C + V; K = C %*% solve(S); m = colMeans(s)
+      if (estimator == "product") { v = D * log_L(s); log_Z = log_Z + max(v) + log(mean(exp(v - max(v)))) }
+      if (estimator == "gaussian") log_Z = log_Z + d * (1 - D) / 2 * log(2 * pi) + (1 - D) / 2 * log(det(R)) - d / 2 * log(D) + log_normal(y, m, S)
+      s = if (shifter == "stochastic") s + t(K %*% (y - t(s) - t(chol(V)) %*% matrix(rnorm(2 * N), 2)))
+          else t(m + as.vector(K %*% (y - m)) + (diag(2) - C %*% solve(root(S)) %*% solve(root(S) + root(V))) %*% (t(s) - m))
+      if (estimator %in% c("path", "corrected_path"))
+      {
+        new = log_L(s)
+        log_Z = log_Z + D / 2 * (mean(old) + mean(new)) - if (estimator == "corrected_path") D^2 / 12 * (var(new) - var(old)) else 0
+        old = new
+      }
+      if (l == 1) break
+    }
+    log_Z
+  }
+  cases = list(list("epsilon = 0.4, shifter = sqrt, number_of_targets = 3, estimator = gaussian", 0.4, 3, c(1, 1), "sqrt", "gaussian"),
+               list("epsilon = 0.3, shifter = stochastic, number_of_targets = 4, estimator = product, scale_variable = v, scale = [1, 1.5]", 0.3, 4, c(1, 1.5), "stochastic", "product"),
+               list("epsilon = 1.1, shifter = stochastic, number_of_targets = 2, estimator = gaussian", 1.1, 2, c(1, 1), "stochastic", "gaussian"),
+               list("epsilon = 0.2, shifter = stochastic, number_of_targets = 4, estimator = product, significance_level = 0.6", 0.2, 4, c(1, 1), "stochastic", "product", 0.6),
+               list("epsilon = 0.4, shifter = sqrt, number_of_targets = 3, estimator = corrected_path", 0.4, 3, c(1, 1), "sqrt", "corrected_path"))
+  for (case in cases)
+    sim_folder(model(case[[1]]), function(file)
+    {
+      text = ilike::write_algorithm(IS(file, number_of_importance_points = 4000), format = "markdown")
+      expect_length(attr(text, "not_described"), 0)
+      expect_match(text, "If $\\kappa < \\epsilon$ there is one step", fixed = TRUE)
+      level = if (length(case) > 6) case[[7]] else 1
+      if (level < 1)
+        expect_match(text, "If $q > 0.6$, take $\\lambda_{t} = 1$, so that this step is the last. If not, take", fixed = TRUE)
+      ilike::IS(file, number_of_importance_points = 4000, seed = 1, results_name = "r", progress = FALSE)
+      o = ilike::load_smc_output("r")
+      set.seed(2)
+      expect_gt(suppressWarnings(ks.test(o$LogWeight + o$NormalisingConstant[1] + log(nrow(o)), replicate(4000, run(case[[2]], case[[3]], case[[4]], case[[5]], case[[6]], level))))$p.value, 1e-3)
+    })
+})
+
+test_that("ienki_abc over the simulated data (on_summary = false): the text's run gives the same distribution of estimates", {
+  skip_on_cran()
+  # three numbers, and two summaries that are not linear in them
+  S = function(z) cbind((z[, 1] + z[, 2] + z[, 3]) / 3, z[, 1] * z[, 2])
+  y = c(0.6, -0.4, 1.1)
+  target = as.vector(S(rbind(y)))
+  lines = function(settings) c("data { y = [0.6, -0.4, 1.1] }", "cpp {", "Data draw(RandomNumberGenerator &rng, const Parameters &p) { arma::colvec x(3); for (int i = 0; i < 3; ++i) x[i] = rnorm(rng, p[\"theta\"][0], 1.0); return Data(\"y\", x); }",
+                               "Data reduce(const Data &d) { arma::colvec s(2); s[0] = arma::accu(d[\"y\"])/3.0; s[1] = d[\"y\"][0]*d[\"y\"][1]; return Data(\"y\", s); }", "}",
+                               "model {", "  theta ~ unif(0.2999999, 0.3000001)", paste0("  factor f = sbi(ienki_abc(number_of_points = 12, tolerance_variable = e, on_summary = false, ", settings, "), simulate = cpp::draw, data = y, summaries = cpp::reduce)"), "}", "algorithm g { seed = 1 }")
+  run = function(epsilon, T, scale, by_data = FALSE)
+  {
+    N = 12
+    z = matrix(rnorm(3 * N, 0.3), N)
+    R = diag((epsilon * scale)^2)
+    kappa = if (by_data) mean(apply(z, 2, sd)) else mean(apply(S(z), 2, sd) / scale)
+    lambda = if (kappa < epsilon) 1 else c(epsilon^2 / (kappa^2 - epsilon^2) * ((kappa / epsilon)^(2 * seq_len(T - 1) / T) - 1), 1)
+    log_Z = 0; before = 0
+    for (l in lambda)
+    {
+      D = l - before; before = l
+      h = S(z)
+      v = D * colSums(dnorm(target, t(h), epsilon * scale, log = TRUE))
+      log_Z = log_Z + max(v) + log(mean(exp(v - max(v))))
+      K = cov(z, h) %*% solve(cov(h) + R / D)
+      z = z + t(K %*% (target - t(h) - epsilon * scale / sqrt(D) * matrix(rnorm(2 * N), 2)))
+    }
+    log_Z
+  }
+  for (case in list(list("epsilon = 0.3, shifter = stochastic, number_of_targets = 4, estimator = product", 0.3, 4, c(1, 1)),
+                    list("epsilon = 0.3, shifter = stochastic, number_of_targets = 3, estimator = product, scale_variable = v, scale = [0.5, 2]", 0.3, 3, c(0.5, 2))))
+    sim_folder(lines(case[[1]]), function(file)
+    {
+      text = ilike::write_algorithm(IS(file, number_of_importance_points = 6000), format = "markdown")
+      expect_length(attr(text, "not_described"), 0)
+      for (part in c("find $h_{j} = S\\left(z_{j}\\right)$", "standard deviation of the $h_{j, i}$", "a run of ensemble Kalman inversion over $z$"))
+        expect_match(text, part, fixed = TRUE)
+      ilike::IS(file, number_of_importance_points = 6000, seed = 1, results_name = "r", progress = FALSE)
+      o = ilike::load_smc_output("r")
+      set.seed(2)
+      seen = o$LogWeight + o$NormalisingConstant[1] + log(nrow(o))
+      expect_gt(suppressWarnings(ks.test(seen, replicate(6000, run(case[[2]], case[[3]], case[[4]]))))$p.value, 1e-3)
+    })
 })

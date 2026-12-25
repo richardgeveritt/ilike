@@ -1,0 +1,72 @@
+// Exact sampling with many observations, one observation at a time: a logistic regression with 100,000
+// observations. The bouncy particle sampler estimates the gradient at each proposed event from one
+// observation (subsample = 1), centred at a point near the mode (control_variate), so an event costs the
+// same however many observations there are. The samples are exact as long as rate_bound is a true bound on
+// the event rate, for every observation (load_mcmc_diagnostics() counts violations; there should be none).
+// It suits many more observations than coefficients. First find the mode, then start there:
+//   recipe = compile(system.file("extdata", "lang_pdmp_subsample.ilike", package = "ilike"))
+//   m = maximise(recipe, algorithm = "find", initial_values = list(list(b = c(0, 0, 0))))
+//   MCMC(recipe, algorithm = "subsample", initial_values = m$average)
+// The section full is the same posterior by nuts, which reads all the data at each step.
+// The data may as well be read from a file, by a function such as function() readRDS("data.rds").
+
+constants {
+  int n = 100000
+}
+
+r {
+simulate_regression = function(n) {
+  set.seed(1)
+  X = cbind(1, rnorm(n), rnorm(n))
+  y = rbinom(n, 1, plogis(drop(X %*% c(-1, 0.5, 0.3))))
+  # for the bound: W'W = X'X, and n/4 times the largest x' (X'X)^-1 x
+  W = chol(crossprod(X))
+  list(X = X, y = y, W = W, c = matrix(n / 4 * max(rowSums((X %*% solve(crossprod(X))) * X))))
+}
+}
+
+data {
+  matrix X
+  vector y
+  matrix W
+  matrix c
+  data = r::simulate_regression(n)
+}
+
+model {
+  for (k in 1:3) b[k] ~ norm(0, 3)
+  for (i in 1:n) y[i] ~ bern(inv_logit(X[i, ] %*% b))
+}
+
+cpp {
+// The rate at time s of the segment is at most ab(0, 0) + ab(0, 1) s. An observation's gradient,
+// (y - p(x'b)) x, changes between the centre and b by at most |x'(b - centre)| |x| / 4, so along v by
+// |x'v| |x'(b - centre)| / 4, and |x'u| <= sqrt(x' (X'X)^-1 x) |W u| for any u. The prior's part is exact.
+arma::mat rate_bound(const Parameters &p, const arma::colvec &v, double t_max, const Data &d, const Parameters &centre) {
+  const arma::mat &W = d["W"];
+  const double c = d["c"](0), speed = arma::norm(W * v), prior = 1.0 / 9.0;
+  const arma::colvec b = arma::vectorise(p["b"]);
+  if (centre.is_empty()) // (the first iteration, before the centre is set: the gradients themselves, |x'v| each)
+    return arma::mat{{std::sqrt(4.0 * c * d["y"].n_elem) * speed + prior * std::fabs(arma::dot(v, b)), prior * arma::dot(v, v)}};
+  const arma::colvec moved = b - arma::vectorise(centre["b"]);
+  const arma::colvec g = arma::vectorise(centre["ilike_gradient:b"]); // (the full gradient at the centre)
+  return arma::mat{{std::max(0.0, -arma::dot(v, g)) + c * speed * arma::norm(W * moved) + prior * std::fabs(arma::dot(v, moved)),
+                    c * speed * speed + prior * arma::dot(v, v)}};
+}
+}
+
+algorithm find {
+  move f = lbfgs(b)
+  termination = iterations(50)
+}
+
+algorithm subsample {
+  move m = bps(b, time = 0.05, t_max = 0.005, refresh = 100, subsample = 1,
+               bound = user(cpp::rate_bound), adapt = control_variate(centre = start))
+  termination = iterations(2000)
+}
+
+algorithm full {
+  move m = nuts(b, step = 0.01, adapt = dual_averaging(until = iterations(500), mass = diagonal))
+  termination = iterations(1500)
+}

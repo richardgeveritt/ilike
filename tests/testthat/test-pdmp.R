@@ -677,3 +677,42 @@ test_that("subsampling with a transform, and local BPS with a transform or a bou
     expect_lt(max(abs(apply(x, 2, sd)/s - 1)), 0.1, label = move)
   }
 })
+
+# (C3560) subsample on several variables moved together: one minibatch for all of them (it stopped, asking for
+# the joined variable's gradient)
+pd_joint = function(n)
+{
+  lr = pd_logistic(n)
+  lr$lines = gsub("b[2]", "b2", gsub("b[1]", "b1", sub("  for (k in 1:2) b[k] ~ norm(0, 5)", "  b1 ~ norm(0, 5)\n  b2 ~ norm(0, 5)", lr$lines, fixed = TRUE), fixed = TRUE), fixed = TRUE)
+  lr
+}
+pd_joint_values = function(o) sapply(c("b1", "b2"), function(k) o$Value[o$ParameterName == k])
+test_that("subsample on several variables together: m >= n is the exact gradient's chain; the centre and its gradient by variable", {
+  lr = pd_joint(100); start = list(b1 = lr$coef[1], b2 = lr$coef[2])
+  for (process in c("zig_zag", "bps"))
+    expect_equal(pd_joint_values(pd_run(paste0(process, "([b1, b2], time = 0.5, subsample = 100)"), "pd_joint_all", 60, lr$lines, start)),
+                 pd_joint_values(pd_run(paste0(process, "([b1, b2], time = 0.5)"), "pd_joint_exact", 60, lr$lines, start)), tolerance = 1e-10)
+  # (the bound stops, deliberately, once it has checked what the centre holds)
+  check = c("cpp {", "double joint_check(const Parameters &p, const arma::colvec &v, double t_max, const Data &d, const Parameters &centre) {",
+            "  if (centre.is_empty()) return 2000.0;",
+            "  arma::colvec x = arma::vectorise(d[\"x\"]), y = arma::vectorise(d[\"y\"]); double b1 = centre[\"b1\"](0), b2 = centre[\"b2\"](0);",
+            "  arma::colvec r = y - 1.0/(1.0 + arma::exp(-(b1 + b2*x)));",
+            "  double e = std::fabs(arma::accu(r) - b1/25.0 - centre[\"ilike_gradient:b1\"](0)) + std::fabs(arma::accu(r % x) - b2/25.0 - centre[\"ilike_gradient:b2\"](0));",
+            "  Rcpp::stop(e < 1e-8 ? \"both gradients\" : \"wrong\"); }", "}")
+  expect_error(pd_run("bps([b1, b2], subsample = 1, bound = user(cpp::joint_check), adapt = control_variate(centre = start))", "pd_joint_centre", 10,
+                      c(lr$lines, check), start), "both gradients")
+})
+
+test_that("subsampled zig-zag and BPS on several variables together have the posterior", {
+  skip_on_cran()
+  lr = pd_joint(200); start = list(b1 = lr$coef[1], b2 = lr$coef[2])
+  reference = pd_joint_values(pd_run("nuts([b1, b2], step = 0.3)", "pd_joint_ref", 20000, lr$lines, start))
+  m = colMeans(reference); s = apply(reference, 2, sd)
+  for (move in c("zig_zag([b1, b2], time = 0.5, subsample = 5", "bps([b1, b2], time = 0.5, subsample = 5"))
+    for (adapt in c(", safety = 2)", ", safety = 2, adapt = control_variate(until = iterations(500)))"))
+    {
+      z = suppressWarnings(pd_joint_values(pd_run(paste0(move, adapt), "pd_joint_long", 15000, lr$lines, start)))[-(1:500), ]
+      expect_lt(max(abs(colMeans(z) - m)/s), 0.1, label = paste0(move, adapt))
+      expect_lt(max(abs(apply(z, 2, sd)/s - 1)), 0.1, label = paste0(move, adapt))
+    }
+})

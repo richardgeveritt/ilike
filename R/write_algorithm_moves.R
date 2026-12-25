@@ -41,6 +41,11 @@ sampler_gradient <- function(a, m, w)
   }
   if (!is_given(a, "spsa_c"))
     return(list(symbol = grad(m), text = gradient_note(m)))
+  if (!identical(m$unadjusted, TRUE) && (a$name == "langevin"))
+  {
+    estimate_gradient(a, m, w)
+    return(list(symbol = grad(m), where = m$estimated_gradient$where, text = gradient_note(m)))
+  }
   if (!is.null(argument(a, "spsa_decay")))
     not_described("the perturbation of its zeroth-order gradient has a decay")
   sampler = list2env(list(x = m$x, target = paste0("\\log ", m$target)))
@@ -282,8 +287,8 @@ screen_text <- function(entry, prefix, m, w, ratio, rule)
   sets = c(sets, list(used))
   surrogates = setdiff(unlist(sets), w$target_factors)
   fitted = Filter(function(k) !is.null(w$factors[[k]]$fitted_surrogate), surrogates)
-  if ((length(fitted) > 0) && !w$smc)
-    not_described("a surrogate that is fitted along the chain")
+  if ((length(fitted) > 0) && !w$smc && !identical(w$run_name, "MCMC"))
+    stop("write_algorithm: fitted(...) surrogates are for MCMC() and SMC(), so the run would stop.", call. = FALSE)
   if (w$smc && !identical(w$sequence$objective, "likelihood"))
     not_described("delayed acceptance, with annealing for optimisation")
   K = length(sets)
@@ -341,12 +346,16 @@ fitted_surrogate_text <- function(fitted, w)
     f = factor_symbol(w$factor_names[k])
     lik = factor_symbol(w$factor_names[w$factors[[k]]$surrogate_for])
     symbols = vapply(w$factors[[k]]$fitted_surrogate$variables, symbol_of, character(1), w = w)
-    c(w$document$paragraph(paste0("$", f, "$ is fitted to the values of $\\log ", lik, "$ (without its power) at the particles at each target, before they are resampled. Every particle counts once, whatever its weight. With $z$ the $d$ elements of $", paste(symbols, collapse = "$, $"), "$ in one vector, it is")),
+    B = if (is.null(w$recipe$mcmc_burn_in)) 0 else w$recipe$mcmc_burn_in
+    c(w$document$paragraph(paste0(if (w$smc) paste0("$", f, "$ is fitted to the values of $\\log ", lik, "$ (without its power) at the particles at each target, before they are resampled. Every particle counts once, whatever its weight. With")
+                                  else paste0("$", f, "$ is fitted along the chain. After each iteration $n", if (B > 0) " \\le B" else "", "$ the state of the chain, $X_{n}$, is put on a list. When $n$ is a power of 2 ($n = 1, 2, 4, 8, \\ldots$), $", f, "$ is then fitted to the values of $\\log ", lik, "$ at all the states on the list. With"), " $z$ the $d$ elements of $", paste(symbols, collapse = "$, $"), "$ in one vector, it is")),
       w$document$display(c(paste0("\\log ", f, "\\left(X\\right) &= \\phi\\left(z\\right)^{\\top} c"),
                            "\\phi\\left(z\\right) &= \\left(1, z_{1}, \\ldots, z_{d}, z_{1} z_{1}, z_{1} z_{2}, \\ldots, z_{d} z_{d}\\right)^{\\top}",
                            "c &= \\left(F^{\\top} F + \\delta \\mathbf{I}\\right)^{-1} F^{\\top} l",
                            "\\delta &= 10^{-8} \\max\\left\\{1, \\frac{1}{p} \\sum_{j} \\left(F^{\\top} F\\right)_{jj}\\right\\}")),
-      w$document$paragraph(paste0("with a row $\\phi\\left(z_{i}\\right)^{\\top}$ of $F$ and an element $l_{i} = \\log ", lik, "\\left(X_{i}\\right)$ of $l$ for each particle where this is finite, and $p = 1 + d + d \\left(d + 1\\right) / 2$ columns. If there are fewer than $2 p$ rows $c$ is not changed, and $", f, " = 1$ until the first fit.")))
+      w$document$paragraph(paste0("with a row $\\phi\\left(z_{i}\\right)^{\\top}$ of $F$ and an element $l_{i} = \\log ", lik, "\\left(X_{i}\\right)$ of $l$ for each ", if (w$smc) "particle" else "state", " where this is finite, and $p = 1 + d + d \\left(d + 1\\right) / 2$ columns. If there are fewer than $2 p$ rows $c$ is not changed, and $", f, " = 1$ until the first fit.", if (w$smc) "" else " After each fit the value at the current state is found again.")),
+      if (!w$smc) w$document$paragraph(paste0(if (B > 0) "After the burn-in the fit stays as it is, so each iteration that is stored leaves the target invariant." else "As there is no burn-in, the fits go on, ever more rarely, and the chain has the target as its limit, as an adaptive chain does.",
+                                              if (isTRUE(w$chains > 1)) paste0(" The chains are run one after another, each with a list of its own, but a chain starts with the $c$ that the one before it left. The value of $", f, "$ at its starting point is 1 until a proposal is accepted or $", f, "$ is fitted.") else "")))
   }))
 
 # smc_adapt = pass(eps, A): the tolerance of the first stage, chosen from the particles

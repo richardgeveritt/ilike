@@ -156,6 +156,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_dc_tree_given
+Rcpp::DataFrame do_dc_tree_given(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& given_R, size_t seed);
+RcppExport SEXP _ilike_do_dc_tree_given(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP given_RSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type given_R(given_RSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_dc_tree_given(model_R, parameters_R, given_R, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
 // do_smc_marginal
 Rcpp::NumericVector do_smc_marginal(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_particles, const Rcpp::List& smc_sequencer_method_R, const Rcpp::List& adaptive_target_method_R, const Rcpp::List& smc_termination_method_R, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, const std::string& results_name_in, size_t seed, const std::string& weighting, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R);
 RcppExport SEXP _ilike_do_smc_marginal(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_particlesSEXP, SEXP smc_sequencer_method_RSEXP, SEXP adaptive_target_method_RSEXP, SEXP smc_termination_method_RSEXP, SEXP smc_iterations_to_storeSEXP, SEXP write_to_file_at_each_iterationSEXP, SEXP results_name_inSEXP, SEXP seedSEXP, SEXP weightingSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP) {
@@ -1025,6 +1039,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_smc_mcmc_move", (DL_FUNC) &_ilike_do_smc_mcmc_move, 15},
     {"_ilike_do_dc_smc", (DL_FUNC) &_ilike_do_dc_smc, 13},
     {"_ilike_do_dc_tree", (DL_FUNC) &_ilike_do_dc_tree, 3},
+    {"_ilike_do_dc_tree_given", (DL_FUNC) &_ilike_do_dc_tree_given, 4},
     {"_ilike_do_smc_marginal", (DL_FUNC) &_ilike_do_smc_marginal, 14},
     {"_ilike_do_enki", (DL_FUNC) &_ilike_do_enki, 15},
     {"_ilike_do_enkmfds", (DL_FUNC) &_ilike_do_enkmfds, 13},

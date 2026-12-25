@@ -29,6 +29,10 @@ do_dc_tree <- function(model_R, parameters_R, seed) {
     .Call(`_ilike_do_dc_tree`, model_R, parameters_R, seed)
 }
 
+do_dc_tree_given <- function(model_R, parameters_R, given_R, seed) {
+    .Call(`_ilike_do_dc_tree_given`, model_R, parameters_R, given_R, seed)
+}
+
 do_smc_marginal <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R) {
     .Call(`_ilike_do_smc_marginal`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R)
 }

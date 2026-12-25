@@ -118,6 +118,13 @@ INLA = function(recipe,
   if (length(variables) == 0)
     stop("INLA: the model has no hyperparameters (parameters other than the variable integrated out).")
 
+  # (write_algorithm() stops here, before the mode is found, and describes that part from the call given)
+  prepared_run("INLA", algorithm = algorithm, settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants, algorithm_parameters = list(),
+               initial_values = if (missing(initial_values)) NULL else initial_values, design = design, step = step, cut = cut, f0 = f0, draws = draws, latent = latent, elements = elements,
+               check = check, check_joint = check_joint, check_method = check_method, check_moves = check_moves, check_rho = check_rho, simplified_cutoff = simplified_cutoff, seed = seed,
+               inner_calls = list(list(name = "Laplace", call = c(list(Laplace, recipe = recipe, draws = 0, transform = transform, constants = constants, seed = seed, derivatives = theta_derivatives),
+                                                                  if (!is.null(algorithm)) list(algorithm = algorithm), if (!missing(initial_values)) list(initial_values = initial_values)))))
+
   # 1. theta's mode and Hessian (Laplace on theta, its likelihood integrated over x by Laplace)
   L = Laplace(recipe, initial_values = initial_values, draws = 0, transform = transform, algorithm = algorithm,
               constants = constants, seed = seed,

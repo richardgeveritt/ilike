@@ -101,10 +101,8 @@ public:
   arma::mat subsample_get_gradient_of_log(const std::string &variable,
                                           const Parameters &x);
   // (C532) (n/m) times the gradient of m terms drawn uniformly without replacement
-  arma::mat get_subsampled_gradient_of_log(const std::string &variable,
-                                           const Parameters &x,
-                                           size_t m,
-                                           RandomNumberGenerator &rng);
+  std::vector<arma::mat> get_subsampled_gradients_of_log(const std::vector<std::string> &variables, const Parameters &x, size_t m,
+                                                         RandomNumberGenerator &rng);
   // (C533) with a control variate at centre
   bool subsamples(size_t m) const;
   // (C541, pdmp.md W1-11 (c)) local BPS's factors: for each term, the
@@ -115,12 +113,9 @@ public:
                    std::vector<std::vector<arma::uword>> &elements);
   // term t's gradient with respect to variable at x
   arma::mat term_gradient(const std::string &variable, const Parameters &x, size_t t) const;
-  arma::mat get_control_variate_gradient_of_log(const std::string &variable,
-                                                const Parameters &x,
-                                                size_t m,
-                                                RandomNumberGenerator &rng,
-                                                const Parameters &centre,
-                                                const arma::mat &full_at_centre);
+  std::vector<arma::mat> get_control_variate_gradients_of_log(const std::vector<std::string> &variables, const Parameters &x, size_t m,
+                                                              RandomNumberGenerator &rng, const Parameters &centre,
+                                                              const std::vector<const arma::mat*> &full_at_centre);
   std::vector<arma::mat> get_gradients_of_log(const std::vector<std::string> &variables,
                                               const Parameters &x);
   // (C222) the value by one pass over the terms with the gradients: the

@@ -169,8 +169,6 @@ test_that("hug, hop and pcn_mala: one use of the move, from one point", {
     list("metropolis_hastings(hop(v, 1.5, 0.8, [[0.8, 0.2], [0.2, 0.4]]))", 1, function() normal_move(start, function(z) list(mean = z, C = hop_covariance(z, 1.5, 0.8, C)))$x, "This is the Hop proposal"),
     list("metropolis_hastings(hop(v, 1.5, 0.8, [[0.8, 0.2], [0.2, 0.4]]), adapt = scale(target = 0.6, C = 1.4))", 5, function() adapted_hop(0.6), "Here $s = \\lambda^{2}$."),
     list("metropolis_hastings(pcn_mala(v, [0.2, -0.1], [[1, 0.3], [0.3, 0.5]], 0.7))", 1, function() normal_move(start, pcn)$x, "\\frac{\\sqrt{8 \\delta}}{2 + \\delta}")), start)
-  in_new_folder(c(model, "algorithm g {", "  move m = metropolis_hastings(langevin(v, cov = [[1, 0], [0, 1]], scale = 0.1, gradient = zeroth_order(mu = 0.01)))", "  termination = iterations(3)", "}"), function(file)
-    expect_equal(attr(ilike::write_algorithm(MCMC(file)), "not_described"), "move 1, langevin(v)"))
 })
 
 # the same table of values, for a discrete variable
@@ -545,4 +543,52 @@ test_that("nuts: which states adapt it, for the two variants", {
   for (variant in c("stan", "paper"))
     in_new_folder(c(model, "algorithm g {", paste0("  move m = nuts(v, step = 0.3, variant = ", variant, ", adapt = scale())"), "  termination = iterations(3)", "}"), function(file)
       all_written(ilike::write_algorithm(MCMC(file), format = "markdown"), if (variant == "paper") "over the states that its last doubling built" else "over all the states that the move built"))
+})
+
+test_that("gradients from values of the target, under an acceptance step: one use, from one point", {
+  skip_on_cran()
+  # one draw of the directions (columns), and the estimate with them
+  rademacher = function(q) matrix(sample(c(-1, 1), 2 * q, replace = TRUE), 2)
+  estimate = function(x, U, c, kind, factor = 1)
+    rowMeans(apply(U, 2, function(u) factor * u * switch(kind, central = (log_f(x + c * u) - log_f(x - c * u)) / (2 * c), forward = (log_f(x + c * u) - log_f(x)) / c)))
+  L = t(chol(C))
+  mala = function(s, U, c, kind, factor = 1)
+  {
+    U = U()
+    mean = function(x) x + s / 2 * as.vector(C %*% estimate(x, U, c, kind, factor))
+    y = mean(far) + normal(s * C)
+    if (log(runif(1)) < log_f(y) - log_f(far) + log_normal(far, mean(y), s * C) - log_normal(y, mean(far), s * C)) y else far
+  }
+  barker = function(s, U, c, kind)
+  {
+    U = U()
+    g = function(x) sqrt(s) * as.vector(t(L) %*% estimate(x, U, c, kind))
+    xi = rnorm(2)
+    b = ifelse(runif(2) < 1 / (1 + exp(-xi * g(far))), 1, -1)
+    y = far + sqrt(s) * as.vector(L %*% (b * xi))
+    zeta = as.vector(solve(L, y - far)) / sqrt(s)
+    if (log(runif(1)) < log_f(y) - log_f(far) - sum(log1p(exp(zeta * g(y)))) + sum(log1p(exp(-zeta * g(far))))) y else far
+  }
+  hmc = function(h, steps, U, c, kind)
+  {
+    U = U()
+    s = begin_state(far)
+    first = energy(s)
+    for (l in seq_len(steps))
+    {
+      r = s$r + h / 2 * estimate(s$x, U, c, kind)
+      x = s$x + h * as.vector(C %*% r)
+      s = list(x = x, r = r + h / 2 * estimate(x, U, c, kind))
+    }
+    if (log(runif(1)) < first - energy(s)) s$x else far
+  }
+  cov = "cov = [[0.8, 0.2], [0.2, 0.4]]"
+  one = "$u$ is drawn once for each use of the move"
+  compare_moves(model, list(
+    list(paste0("metropolis_hastings(langevin(v, ", cov, ", scale = 0.7, gradient = spsa(factors = all, c = 0.4)))"), 1, function() mala(0.7, function() rademacher(1), 0.4, "central"), c(one, "each $1$ or $-1$ with probability $1/2$")),
+    list(paste0("metropolis_hastings(langevin(v, ", cov, ", scale = 0.7, gradient = zeroth_order(factors = all, mu = 0.4, directions = gaussian, repeats = 2, difference = forward)))"), 1,
+         function() mala(0.7, function() matrix(rnorm(4), 2), 0.4, "forward"), "The $u_{r}$ are drawn once for each use of the move"),
+    list(paste0("metropolis_hastings(langevin(v, ", cov, ", scale = 0.7, gradient = zeroth_order(factors = all, mu = 0.4, directions = coordinates)))"), 1, function() mala(0.7, function() diag(2), 0.4, "central", 2), "unit vectors"),
+    list(paste0("metropolis_hastings(barker(v, ", cov, ", scale = 0.9, gradient = spsa(factors = all, c = 0.4)))"), 1, function() barker(0.9, function() rademacher(1), 0.4, "central"), one),
+    list(paste0("metropolis_hastings(hmc(v, step = 0.5, steps = 2, ", mass_text, ", gradient = zeroth_order(factors = all, mu = 0.4)))"), 1, function() hmc(0.5, 2, function() matrix(rnorm(2), 2), 0.4, "central"), c(one, "$u \\sim \\mathcal{N}\\left(0, \\mathbf{I}\\right)$", "the proposal is rejected"))), far)
 })

@@ -161,3 +161,61 @@ test_that("screens in SMC: estimated surrogates, other sequences, and the LaTeX"
     expect_match(paste(attr(ilike::write_algorithm(SMC(file, number_of_particles = 10)), "not_described"), collapse = " "), "move", fixed = TRUE))
 })
 
+
+test_that("a surrogate fitted along the chains of MCMC(): its fits, and what a chain leaves for the next", {
+  skip_on_cran()
+  # a likelihood that is not quadratic, so that the fit matters
+  log_lik = function(x) -0.5 * (x - 1)^2 - 0.4 * x^4
+  lines = c("cpp {", "double l(const Parameters &p, const Data &d) { double x = p[\"theta\"][0]; return -0.5*std::pow(x - 1.0, 2.0) - 0.4*std::pow(x, 4.0); }", "}",
+            "model {", "  theta ~ norm(0, 1)", "  factor lik = density(log = cpp::l)", "  surrogate s = fitted(lik, variables = [theta])", "}",
+            "algorithm g {", "  move m = metropolis(norm_rw(theta, 1.5), screen = [s])", "  termination = iterations(12)", "}")
+  n = 5000
+  chains = function(fresh)
+  {
+    last = numeric(0)
+    t(vapply(seq_len(n), function(chain) {
+      kept = if (fresh) numeric(0) else last
+      s = function(x) if (length(kept) == 0) 0 else sum(c(1, x, x^2) * kept)
+      x = 1.5; here = 0; rows = NULL; out = numeric(12)
+      for (i in 1:12)
+      {
+        y = x + 1.5 * rnorm(1)
+        prior = dnorm(y, log = TRUE) - dnorm(x, log = TRUE)
+        there = s(y)
+        if ((log(runif(1)) < prior + there - here) && (log(runif(1)) < log_lik(y) - log_lik(x) - there + here)) { x = y; here = there }
+        rows = c(rows, x)
+        if ((i %in% c(1, 2, 4, 8)) && (i >= 6))
+        {
+          F = cbind(1, rows, rows^2)
+          G = crossprod(F)
+          kept = last <<- solve(G + 1e-8 * max(1, sum(diag(G)) / 3) * diag(3), crossprod(F, log_lik(rows)))
+          here = s(x)
+        }
+        out[i] = x
+      }
+      out
+    }, numeric(12)))
+  }
+  in_screen_folder(lines, function(file)
+  {
+    text = ilike::write_algorithm(MCMC(file, number_of_chains = 3, initial_values = rep(list(list(theta = 1.5)), 3)), format = "markdown")
+    expect_length(attr(text, "not_described"), 0)
+    for (part in c("is fitted along the chain", "When $n$ is a power of 2", "a chain starts with the $c$ that the one before it left"))
+      expect_match(text, part, fixed = TRUE)
+    expect_match(ilike::write_algorithm(MCMC(file, burn_in = 5, initial_values = list(list(theta = 1.5))), format = "markdown"), "After each iteration $n \\le B$", fixed = TRUE)
+    ilike::MCMC(file, number_of_chains = n, initial_values = rep(list(list(theta = 1.5)), n), seed = 2, results_name = "r", progress = FALSE)
+    o = ilike::load_mcmc_output("r")
+    seen = matrix(o$Value[order(o$Iteration, o$Chain)], n)
+    set.seed(5)
+    simulated = chains(FALSE)
+    set.seed(6)
+    apart = chains(TRUE)
+    changes = function(x, last) rowSums(cbind(x[, 1] != 1.5, x[, 2:last] != x[, 1:(last - 1)]))
+    p = function(a, b, last) { t = cbind(tabulate(changes(a, last) + 1, 13), tabulate(changes(b, last) + 1, 13)); suppressWarnings(chisq.test(t[rowSums(t) > 20, ]))$p.value }
+    expect_gt(p(seen, simulated, 7), 1e-3)
+    expect_gt(p(seen, simulated, 12), 1e-3)
+    expect_gt(suppressWarnings(ks.test(seen[, 12], simulated[, 12]))$p.value, 1e-3)
+    # chains that each start without a fit are different ones
+    expect_lt(p(seen, apart, 7), 1e-6)
+  })
+})

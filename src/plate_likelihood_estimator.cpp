@@ -111,6 +111,7 @@ void PlateLikelihoodEstimator::make_copy(const PlateLikelihoodEstimator &another
   this->entering_v = another.entering_v;
   this->item_element = another.item_element;
   this->count_labellings = another.count_labellings;
+  this->count_alone = another.count_alone;
   this->label_terms = another.label_terms;
   this->count_term = another.count_term;
   // (C960) these were not copied, so a duplicated plate (a parallel group's

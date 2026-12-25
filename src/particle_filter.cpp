@@ -1538,7 +1538,10 @@ void ParticleFilter::correlated_simulate_smc(SMCOutput* current_state, const Par
       // that the next run's differs; at the first step slot i takes point i
       size_t* seed = this->get_seed_pointer();
       const uint64_t base = (seed != NULL) ? uint64_t(*seed) : uint64_t((*this->rng)());
-      this->rqmc_points.key = base * 0xd1b54a32d192ed03ULL + 0x8cb92ba72f3d8dd7ULL;
+      // (kept with the run: an importance sampler starts the runs of all its
+      // points before it goes on with the first)
+      current_state->rqmc_key = base * 0xd1b54a32d192ed03ULL + 0x8cb92ba72f3d8dd7ULL;
+      this->rqmc_points.key = current_state->rqmc_key;
       if (seed != NULL)
         *seed = *seed + 1;
       this->rqmc_order.resize(N);
@@ -1557,6 +1560,7 @@ void ParticleFilter::correlated_simulate_smc(SMCOutput* current_state, const Par
     current_state->back().initialise_weights();
     return;
   }
+  this->rqmc_points.key = current_state->rqmc_key;
   this->transition_proposal->smc_adapt(current_state);
   current_state->normalise_and_resample_weights();
   Particles* current_particles = &current_state->back();
@@ -1594,6 +1598,7 @@ void ParticleFilter::correlated_simulate_smc(SMCOutput* current_state, const Par
 // of the cumulative weight (i + Phi(z))/N falls.
 void ParticleFilter::correlated_resample(SMCOutput* current_state)
 {
+  this->rqmc_points.key = current_state->rqmc_key;
   Particles &particles = current_state->back();
   const size_t N = particles.size();
   // the state: the variables that differ between the particles (found at

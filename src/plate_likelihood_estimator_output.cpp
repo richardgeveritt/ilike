@@ -222,6 +222,8 @@ double PlateLikelihoodEstimatorOutput::grouped_value() const
 {
   if (this->outside > 0)
     return -arma::datum::inf;
+  if (this->plate->count_alone)
+    return this->labellings_term();
   return this->plate->count_labellings ? this->tree_sum() + this->labellings_term() : this->tree_sum();
 }
 
@@ -634,33 +636,10 @@ arma::mat PlateLikelihoodEstimatorOutput::get_gradient_of_log(const std::string 
   return this->plate->scale*this->plate->gradient_function(variable, x, this->plate->plate_data());
 }
 
-// (C532, mcmc-kernels.md Q4 T2) the minibatch estimate: m of the n terms
-// drawn uniformly without replacement (Floyd's algorithm: m draws, whatever
-// n), their gradients summed and scaled by n/m, an unbiased estimate of the
-// factor's gradient; the exact gradient when m >= n or the plate cannot
-// differentiate chosen terms (a grouped plate)
-arma::mat PlateLikelihoodEstimatorOutput::get_subsampled_gradient_of_log(const std::string &variable,
-                                                                         const Parameters &x,
-                                                                         size_t m,
-                                                                         RandomNumberGenerator &rng)
+// m of n terms, drawn uniformly without replacement, in their order (the
+// same sum whatever the set's iteration order)
+static arma::uvec draw_terms(size_t n, size_t m, RandomNumberGenerator &rng)
 {
-  size_t n = this->plate->terms.n_rows;
-  // (C545, mcmc-kernels.md F1) under data tempering: m of the k whole terms,
-  // scaled by k/m, plus r times term k's exact gradient (an unbiased estimate
-  // of the tempered gradient; the exact one when m >= k)
-  double partial = 0.0;
-  if (this->plate->tempered && (this->plate->rows_gradients_function != NULL))
-  {
-    size_t k;
-    double r;
-    this->plate->tempering_point(x, k, r);
-    if ((k >= n) || (m >= k))
-      return this->get_gradient_of_log(variable, x);
-    n = k;
-    partial = r;
-  }
-  if ((m >= n) || (this->plate->rows_gradients_function == NULL))
-    return this->get_gradient_of_log(variable, x);
   std::unordered_set<arma::uword> chosen;
   chosen.reserve(2*m);
   for (size_t j = n - m; j < n; ++j)
@@ -675,18 +654,50 @@ arma::mat PlateLikelihoodEstimatorOutput::get_subsampled_gradient_of_log(const s
   size_t k = 0;
   for (arma::uword t : chosen)
     rows(k++) = t;
-  rows = arma::sort(rows); // (in the terms' order: the same sum whatever the set's iteration order)
-  std::vector<std::string> variables(1, variable);
+  rows = arma::sort(rows);
+  return rows;
+}
+
+// (C532, mcmc-kernels.md Q4 T2) the minibatch estimate: m of the n terms
+// drawn uniformly without replacement (Floyd's algorithm: m draws, whatever
+// n), their gradients summed and scaled by n/m, an unbiased estimate of the
+// factor's gradient; the exact gradient when m >= n or the plate cannot
+// differentiate chosen terms (a grouped plate)
+std::vector<arma::mat> PlateLikelihoodEstimatorOutput::get_subsampled_gradients_of_log(const std::vector<std::string> &variables,
+                                                                                       const Parameters &x,
+                                                                                       size_t m,
+                                                                                       RandomNumberGenerator &rng)
+{
+  size_t n = this->plate->terms.n_rows;
+  // (C545, mcmc-kernels.md F1) under data tempering: m of the k whole terms,
+  // scaled by k/m, plus r times term k's exact gradient (an unbiased estimate
+  // of the tempered gradient; the exact one when m >= k)
+  double partial = 0.0;
+  if (this->plate->tempered && (this->plate->rows_gradients_function != NULL))
+  {
+    size_t k;
+    double r;
+    this->plate->tempering_point(x, k, r);
+    if ((k >= n) || (m >= k))
+      return this->get_gradients_of_log(variables, x);
+    n = k;
+    partial = r;
+  }
+  if ((m >= n) || (this->plate->rows_gradients_function == NULL))
+    return this->get_gradients_of_log(variables, x);
+  const arma::uvec rows = draw_terms(n, m, rng);
   std::vector<arma::mat> gradients;
   this->plate->rows_gradients_function(variables, gradients, x, this->plate->plate_data(), this->plate->terms, rows);
-  arma::mat estimate = gradients[0]*(this->plate->scale*double(n)/double(m));
+  for (arma::mat &g : gradients)
+    g = g*(this->plate->scale*double(n)/double(m));
   if (partial > 0.0)
   {
     std::vector<arma::mat> last;
     this->plate->rows_gradients_function(variables, last, x, this->plate->plate_data(), this->plate->terms, arma::uvec({arma::uword(n)}));
-    estimate = estimate + (this->plate->scale*partial)*last[0];
+    for (size_t i = 0; i < gradients.size(); ++i)
+      gradients[i] = gradients[i] + (this->plate->scale*partial)*last[i];
   }
-  return estimate;
+  return gradients;
 }
 
 // (C541, pdmp.md W1-11 (c)) the factor graph of the plate's terms over the
@@ -744,38 +755,25 @@ bool PlateLikelihoodEstimatorOutput::subsamples(size_t m) const
 // minibatch at x and at the centre: full_at_centre + (n/m) sum over it of
 // [grad_i(x) - grad_i(centre)], unbiased for any centre, with a variance that
 // grows with the distance from the centre rather than with n
-arma::mat PlateLikelihoodEstimatorOutput::get_control_variate_gradient_of_log(const std::string &variable,
-                                                                              const Parameters &x,
-                                                                              size_t m,
-                                                                              RandomNumberGenerator &rng,
-                                                                              const Parameters &centre,
-                                                                              const arma::mat &full_at_centre)
+std::vector<arma::mat> PlateLikelihoodEstimatorOutput::get_control_variate_gradients_of_log(const std::vector<std::string> &variables,
+                                                                                            const Parameters &x,
+                                                                                            size_t m,
+                                                                                            RandomNumberGenerator &rng,
+                                                                                            const Parameters &centre,
+                                                                                            const std::vector<const arma::mat*> &full_at_centre)
 {
   if (this->plate->tempered && (m < this->plate->terms.n_rows))
     refuse_tempered_subsample(this->plate->name);
   if (!this->subsamples(m))
-    return this->get_gradient_of_log(variable, x);
+    return this->get_gradients_of_log(variables, x);
   const size_t n = this->plate->terms.n_rows;
-  std::unordered_set<arma::uword> chosen;
-  chosen.reserve(2*m);
-  for (size_t j = n - m; j < n; ++j)
-  {
-    arma::uword t = arma::uword(std::floor(runif(rng)*double(j + 1)));
-    if (t > j)
-      t = j;
-    if (!chosen.insert(t).second)
-      chosen.insert(j);
-  }
-  arma::uvec rows(m);
-  size_t k = 0;
-  for (arma::uword t : chosen)
-    rows(k++) = t;
-  rows = arma::sort(rows);
-  std::vector<std::string> variables(1, variable);
+  const arma::uvec rows = draw_terms(n, m, rng);
   std::vector<arma::mat> at_x, at_centre;
   this->plate->rows_gradients_function(variables, at_x, x, this->plate->plate_data(), this->plate->terms, rows);
   this->plate->rows_gradients_function(variables, at_centre, centre, this->plate->plate_data(), this->plate->terms, rows);
-  return full_at_centre + (at_x[0] - at_centre[0])*(this->plate->scale*double(n)/double(m));
+  for (size_t i = 0; i < at_x.size(); ++i)
+    at_x[i] = *full_at_centre[i] + (at_x[i] - at_centre[i])*(this->plate->scale*double(n)/double(m));
+  return at_x;
 }
 
 // (C503) the second derivatives generated from its terms

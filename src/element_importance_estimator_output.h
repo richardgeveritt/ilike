@@ -41,6 +41,7 @@ public:
   bool simulation_pending() const { return !this->made; }
   void simulate_when_needed(const Parameters &parameters);
   bool carries_over() const;
+  bool carries_random_numbers() const { return this->carries_over(); }
   void carry_over_from(const LikelihoodEstimatorOutput &previous, const Parameters &previous_parameters,
                        const Parameters &new_parameters, const std::vector<std::string>* changed = NULL);
 

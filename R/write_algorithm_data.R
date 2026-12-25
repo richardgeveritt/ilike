@@ -17,7 +17,7 @@ data_factor_kind <- function(k, w)
   if (is.list(f$sbi_likelihood) && (f$sbi_likelihood$type %in% scoring_rules))
     return("rule")
   if (!is.null(f$unnormalised_normaliser))
-    not_described("replicates of a field, with an estimated normalising constant, that enter one at a time")
+    return("constant")
   if (is.null(f$evaluate_log_likelihood) || is.null(f$plate) || !is.null(type))
     stop("write_algorithm: the data points of the factor ", w$factor_names[k], " cannot be taken in one at a time by sequence = data(...), because it is not written as statements, a filter or a scoring rule; so the run would stop.", call. = FALSE)
   "statements"
@@ -40,7 +40,15 @@ data_sequence <- function(a, run, w, changed, target)
   if (adaptive && !anneal)
     stop("write_algorithm: data(..., anneal = false) adds whole data points, between which an adaptive target cannot choose, so the run would stop.", call. = FALSE)
   kinds = vapply(changed, data_factor_kind, character(1), w = w)
+  if (any(kinds == "constant") && (anneal || (order != "given")))
+    stop("write_algorithm: with an estimated normalising constant the replicates are added whole and in the given order (order = given, anneal = false), so the run would stop.", call. = FALSE)
   steps = NULL
+  for (k in changed[kinds == "constant"])
+  {
+    replicates = w$factors[[k]]$unnormalised_normaliser$replicates
+    if (is.null(replicates) || any(abs(schedule * replicates - round(schedule * replicates)) > 1e-8))
+      stop("write_algorithm: with an estimated normalising constant the schedule of the data adds whole replicates, so the run would stop.", call. = FALSE)
+  }
   for (k in changed[kinds == "filter"])
   {
     node = w$factors[[k]]$algorithmic_likelihood
@@ -67,6 +75,7 @@ data_sequence <- function(a, run, w, changed, target)
            if (statements) paste0("The second line is for ", named, ". Such a factor is a product $f = \\prod_{j = 1}^{n} f_{j}$ of its $n$ data points, one for each value of the indices of its statements, and ", data_point_text("n", anneal),
              ". ", if (order == "given") "They enter in the order of the statements' loops, $\\pi\\left(j\\right) = j$." else "They enter in a random order $\\pi$, a permutation drawn uniformly from the seed before the run starts, and kept."),
            if (any(kinds == "filter")) paste0("The observations of ", factor_list(changed[kinds == "filter"], w), " enter in the order of time, as described with the filter below."),
+           if (any(kinds == "constant")) paste0(factor_list(changed[kinds == "constant"], w), " has an estimate for each replicate. At every target whole replicates have entered, with all their data points, and the estimates in the target are those of these replicates."),
            if (any(kinds == "rule")) paste0("The observations of ", factor_list(changed[kinds == "rule"], w), " enter as described with the simulations below."))
   list(name = "data", letter = "\\varphi", lines = lines, text = paste(text, collapse = " "), schedule = schedule, raised = integer(0))
 }

@@ -1773,8 +1773,19 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
         // (C3410) inside an annealing SMC, each closed form at the power it
         // has in the current target
         refuse_held_sequence(model, who);
+        // the number of labellings of a partition is no part of the target, so
+        // it is never raised to the power: when the factor of the allocations
+        // is, that number is a factor of its own, beside it
+        std::vector<std::pair<size_t, bool>> closed_forms;
         for (double f : numbers) {
-          const size_t n = size_t(f);
+          closed_forms.push_back(std::make_pair(size_t(f), false));
+          if ((size_t(f) == prior_factor) && has_held_power(model, prior_factor))
+            closed_forms.push_back(std::make_pair(size_t(f), true));
+        }
+        for (const std::pair<size_t, bool> &form : closed_forms) {
+          const size_t n = form.first;
+          const bool count_alone = form.second;
+          const bool counts = (n == prior_factor) && (count_alone || !has_held_power(model, n));
           if (!model.contains("factor") || (n == 0) || (n > model["factor"].size()) || !model["factor"][n - 1].is_list() ||
               !model["factor"][n - 1].contains("plate") || !model["factor"][n - 1]["plate"].contains("item")) {
             for (LikelihoodEstimator* e : estimators) delete e;
@@ -1784,10 +1795,10 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           PlateLikelihoodEstimator* plate = static_cast<PlateLikelihoodEstimator*>(
               make_model_statement_estimator(model["factor"][n - 1], model, &placeholder_rng, &placeholder_seed, data, false));
           plate->set_entering(variable, SplitMergeMCMC::order_variable(variable), SplitMergeMCMC::count_variable(variable));
-          if (n == prior_factor)
-            plate->set_count_labellings(true);
+          if (counts)
+            plate->set_count_labellings(true, count_alone);
           positions.push_back(estimators.size());
-          estimators.push_back(at_held_power(model, n, plate, &placeholder_rng, &placeholder_seed, data));
+          estimators.push_back(count_alone ? plate : at_held_power(model, n, plate, &placeholder_rng, &placeholder_seed, data));
           if (anneal) {
             // (T1 stage c) the target γ_t γ_{min(t, A)}^{ζ_t − 1}: a second
             // copy with only the anchors present once they have entered, at
@@ -1795,12 +1806,12 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             PlateLikelihoodEstimator* anchors_only = static_cast<PlateLikelihoodEstimator*>(
                 make_model_statement_estimator(model["factor"][n - 1], model, &placeholder_rng, &placeholder_seed, data, false));
             anchors_only->set_entering(variable, SplitMergeMCMC::order_variable(variable), SplitMergeMCMC::anchor_count_variable(variable));
-            if (n == prior_factor)
-              anchors_only->set_count_labellings(true);
+            if (counts)
+              anchors_only->set_count_labellings(true, count_alone);
             positions.push_back(estimators.size());
             AnnealedLikelihoodEstimator* raised = new AnnealedLikelihoodEstimator(&placeholder_rng, &placeholder_seed, data, anchors_only,
                                                                                   annealing_power, SplitMergeMCMC::power_variable(variable), false);
-            estimators.push_back(at_held_power(model, n, raised, &placeholder_rng, &placeholder_seed, data));
+            estimators.push_back(count_alone ? raised : at_held_power(model, n, raised, &placeholder_rng, &placeholder_seed, data));
           }
         }
         VectorFactors* factors = new VectorFactors(estimators);

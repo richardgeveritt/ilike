@@ -89,3 +89,18 @@ test_that("what cannot be translated is refused with a message", {
   refuse("model { y ~ dnorm(mu, 1); mu ~ dgamma(1, 1) T(0, 2) }", list(y = 1), "truncation T(,) is translated for dnorm only")
   refuse("model { y ~ dnorm(phi(mu), 1); mu ~ dnorm(0, 1) }", list(y = 1), "the function phi cannot be translated")
 })
+
+# (C3580) data_file: the data beside the converted file
+test_that("the data can be written to a file, which the converted model reads", {
+  d = list(N = 4, X = matrix(c(1.5, 2, 0.1, 1/3, -1, 0, 2, 7), 4, 2), y = c(0.5, 1, -1, 2))
+  model = "model { for (i in 1:N) { y[i] ~ dnorm(a + b * X[i, 1] + X[i, 2], 1) }\n a ~ dnorm(0, 1)\n b ~ dnorm(0, 1) }"
+  f = tempfile(fileext = ".ilike"); data = tempfile(fileext = ".rds")
+  on.exit(unlink(c(f, data)))
+  text = ilike::convert_bugs_model(model, d, output = f, data_file = data)
+  expect_match(text, "constants {\n  N = 4\n}", fixed = TRUE)
+  expect_equal(readRDS(data), d[c("X", "y")])
+  expect_equal(ilike::evaluate_log(ilike::compile(f), parameters = list(a = 0.3, b = -0.2)),
+               sum(dnorm(c(0.3, -0.2), log = TRUE)) + sum(dnorm(d$y, 0.3 - 0.2*d$X[, 1] + d$X[, 2], 1, log = TRUE)), tolerance = 1e-12)
+  expect_error(ilike::convert_bugs_model(model, d, data_file = data), "exists (use overwrite = TRUE to replace it)", fixed = TRUE)
+  expect_error(ilike::convert_bugs_model(model, d, data_file = 3), "data_file is the name of a file", fixed = TRUE)
+})

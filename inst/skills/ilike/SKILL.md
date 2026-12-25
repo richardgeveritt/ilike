@@ -101,7 +101,9 @@ compile and see.
   the number of times from the data at run time.
 - A model that exists in Stan, PyMC or BUGS/JAGS/NIMBLE: convert it with `convert_stan_model()`,
   `convert_pymc_model()` (a script or a model; needs a Python with PyMC) or `convert_bugs_model()`
-  rather than by hand; they stop, naming what they cannot translate.
+  rather than by hand; they stop, naming what they cannot translate. `data_file = "x.rds"` writes large data beside the file.
+- Data from a file: one function gives all of them, `data = r::read_all()` with `read_all = function() readRDS("x.rds")` (a named
+  list) in the `r` section, and the names declared in the data section (`matrix X`, `vector y`).
 - Distributions are named as in R without the `d`/`r` prefix and use R's
   parameterisation: `norm(mean, sd)` takes a **standard deviation** (not a
   precision as in BUGS), `gamma(shape, rate)`, `mvnorm(mean, covariance)`.
@@ -287,7 +289,9 @@ compile and see.
   `unadjusted(sghmc(…, friction = C, noise = B))`, SGHMC, with `noise = estimate` to estimate B from half-minibatches;
   minibatches and zeroth-order gradients also work on a transformed scale, `unadjusted(langevin(s, 1, h, subsample = m),
   transform = [log(s)])`, with the built-in transforms, and in SMC sections with annealing, with
-  `adapt = control_variate(…)` too); latent Gaussian field: `integrate x with laplace()` and `INLA`.
+  `adapt = control_variate(…)` too); exact, for very many observations and few parameters:
+  `bps(theta, subsample = 1, bound = user(cpp::f), adapt = control_variate(centre = start))` with a bound that
+  holds for every observation (`lang_pdmp_subsample.ilike`); latent Gaussian field: `integrate x with laplace()` and `INLA`.
   ilike has no parallel tempering.
 - Several importance proposals (multiple importance sampling): `proposal = mixture([norm(theta, -4, 1),
   norm(theta, 4, 1)])` or `mixture(k in 1:K, mvnorm(theta, centres[k, ], S))` (K known when compiling),

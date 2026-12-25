@@ -72,22 +72,24 @@ public:
   // (C532, mcmc-kernels.md Q4 T2) an unbiased estimate of the gradient from a
   // minibatch of m of the factor's terms; the exact gradient unless the factor
   // can subsample (a likelihood plate: PlateLikelihoodEstimatorOutput)
-  virtual arma::mat get_subsampled_gradient_of_log(const std::string &variable,
-                                                   const Parameters &x,
-                                                   size_t m,
-                                                   RandomNumberGenerator &rng) { return this->get_gradient_of_log(variable, x); }
+  // (C3560) of several variables, from one minibatch
+  virtual std::vector<arma::mat> get_subsampled_gradients_of_log(const std::vector<std::string> &variables,
+                                                                 const Parameters &x,
+                                                                 size_t m,
+                                                                 RandomNumberGenerator &rng) { return this->get_gradients_of_log(variables, x); }
   // (C533, Q4 T3) whether the factor subsamples with minibatches of m terms
   // (a likelihood plate with more than m), and its control-variate estimate:
   // full_at_centre + (n/m) sum over a minibatch of [grad_i(x) - grad_i(centre)]
   // (Baker, Fearnhead, Fox & Nemeth 2019); the exact gradient by default
   virtual bool subsamples(size_t m) const { return false; }
-  virtual arma::mat get_control_variate_gradient_of_log(const std::string &variable,
-                                                        const Parameters &x,
-                                                        size_t m,
-                                                        RandomNumberGenerator &rng,
-                                                        const Parameters &centre,
-                                                        const arma::mat &full_at_centre) { return this->get_gradient_of_log(variable, x); }
-  // (C895) the full gradient at the centre that get_control_variate_gradient_of_log
+  // (full_at_centre: one for each variable)
+  virtual std::vector<arma::mat> get_control_variate_gradients_of_log(const std::vector<std::string> &variables,
+                                                                      const Parameters &x,
+                                                                      size_t m,
+                                                                      RandomNumberGenerator &rng,
+                                                                      const Parameters &centre,
+                                                                      const std::vector<const arma::mat*> &full_at_centre) { return this->get_gradients_of_log(variables, x); }
+  // (C895) the full gradient at the centre that get_control_variate_gradients_of_log
   // takes as full_at_centre, computed once when the centre is set: the
   // factor's own gradient by default. A wrapper that scales its factor
   // (annealing) gives its factor's, unscaled, and scales the whole centred
@@ -308,6 +310,10 @@ protected:
   // of one): the caller finds the changed variables only then (C211: finding
   // them on every move cost the other factors ~25% of an MCMC iteration)
   virtual bool carries_over() const { return false; }
+  // (C3600) whether what is carried over is the estimate's random numbers
+  // (correlated = …), not work saved for a value that does not depend on it
+  // (a plate's terms, a mode to start from)
+  virtual bool carries_random_numbers() const { return false; }
 
   // Early rejection in Metropolis-Hastings (dev/plan.md 3.21): an output
   // whose estimator draws random numbers may defer its draws from simulate()

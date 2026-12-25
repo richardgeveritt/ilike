@@ -476,3 +476,65 @@ test_that("the cdf along a parameter matches the exact posterior cdf under a fla
   exact = cumsum(density)/sum(density)
   expect_lt(max(abs(cdf$Probability - stats::approx(fine, exact, cdf$Value)$y)), 0.02)
 })
+
+# (C3610) a normalising constant that is not known, or is estimated: the evidence was wrong, with a small standard error
+test_that("bridge_sampling refuses an unknown or an estimated normalising constant, except where it cancels", {
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  model = function(normaliser, factors = NULL)
+    writeLines(c("data { x = [1, 1, 0, 1]; y = [0.4]; nb = [[2, 3, 4], [1, 3, 4], [1, 2, 4], [1, 2, 3]]; nn = [3, 3, 3, 3] }", "model {", "  beta ~ unif(0, 1)",
+                 paste0("  x ~ ising(beta, nb, nn", normaliser, ")"), "  y ~ norm(beta, 1)", "}", "algorithm g {", "  move m = exchange(norm_rw(beta, 0.5))",
+                 if (!is.null(factors)) paste0("  sequence = annealing(p, [0, 0.5, 1], factors = [", factors, "])"), "  termination = iterations(1500)", "}"), "m.ilike")
+  sav = ", normaliser = sav(at = 0.3)"
+  run = function(...) suppressWarnings(suppressMessages(ilike::bridge_sampling("m.ilike", ..., initial_values = if (list(...)$bridge == "path") list(list(beta = 0.5)) else NULL)))
+  model("")
+  expect_error(run(bridge = "normal"), "is not known", fixed = TRUE)
+  expect_error(suppressMessages(ilike::write_algorithm(bridge_sampling("m.ilike"))), "is not known", fixed = TRUE)
+  model(sav)
+  expect_error(run(bridge = "normal"), "is estimated", fixed = TRUE)
+  model("", "x, x_potential")
+  expect_error(run(bridge = "path"), "is not known", fixed = TRUE)
+  model(sav, "x, x_potential")
+  expect_error(run(bridge = "path"), "is estimated", fixed = TRUE)
+  # (the same kind of distribution written as a block)
+  for (normaliser in c("", ", normaliser = sav(at = 0.3)"))
+  {
+    writeLines(c("data { x = [1, 1, 0, 1] }", "model {", "  beta ~ unif(0, 1)", paste0("  x ~ unnormalised(simulate = sweeps(10)", normaliser, ") {"), "    for (i in 1:4) x[i] ~ bern(0.5)",
+                 "    for (i in 1:3) log += beta * (2 * x[i] - 1) * (2 * x[i + 1] - 1)", "  }", "}", "algorithm g {", "  move m = exchange(norm_rw(beta, 0.5))", "  termination = iterations(50)", "}"), "m.ilike")
+    expect_error(run(bridge = "normal"), if (nzchar(normaliser)) "is estimated" else "is not known", fixed = TRUE)
+  }
+  # a path that changes only y's factor: log p(y | x), with p(beta | x) proportional to 1 / Z(beta) (x's statistic is 0)
+  b = seq(0.0005, 0.9995, by = 0.001)
+  s = 2 * as.matrix(expand.grid(rep(list(0:1), 4))) - 1
+  Z = colMeans(exp(outer((rowSums(s)^2 - 4) / 2, b)))
+  exact = log(sum(dnorm(0.4, b, 1) / Z) / sum(1 / Z))
+  model("", "y")
+  expect_equal(run(bridge = "path")$Estimate, exact, tolerance = 0.01)
+})
+
+# (C3620) likelihoods that are estimates: -9.0 against -7.1, with a standard error of 0.02, in one example
+test_that("bridge_sampling refuses likelihoods that are estimates, and takes exact ones", {
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  shipped = function(name) system.file("extdata", paste0(name, ".ilike"), package = "ilike")
+  for (name in c("lang_algorithmic_pf", "lang_algorithmic_enkf", "lang_sbi_sl", "test_sbi_gaussian_abc", "lang_energy_score", "lang_abc_smc"))
+    expect_error(suppressWarnings(suppressMessages(ilike::bridge_sampling(shipped(name), algorithm = if (name %in% c("lang_abc_smc", "lang_energy_score")) "mcmc" else NULL))), "is an estimate, whose value changes", fixed = TRUE, label = name)
+  model = function(method) writeLines(c("data { y = [0.3, 1.4, -0.6, 2.0] }", "model {", "  mu ~ norm(0, 2)", "  for (i in 1:4) u[i] ~ norm(mu, 1)", "  for (i in 1:4) y[i] ~ norm(u[i], 0.5)",
+                                        paste0("  integrate u with ", method), "}", "algorithm g {", "  move m = metropolis(norm_rw(mu, 1))", "  termination = iterations(3000)", "}"), "m.ilike")
+  for (method in c("is(points = 10)", "is(points = 10, by = element)", "smc(particles = 10, kernel = norm_rw(u, 0.5), sequence = annealing(p, [0, 1]))"))
+  {
+    model(method)
+    expect_error(suppressMessages(ilike::bridge_sampling("m.ilike")), "is an estimate, whose value changes", fixed = TRUE, label = method)
+  }
+  expect_error(suppressMessages(ilike::write_algorithm(bridge_sampling("m.ilike"))), "is an estimate", fixed = TRUE)
+  # (here the Laplace approximation is exact)
+  model("laplace()")
+  y = c(0.3, 1.4, -0.6, 2)
+  V = diag(1.25, 4) + 4
+  exact = -2 * log(2 * pi) - 0.5 * as.numeric(determinant(V)$modulus) - 0.5 * sum(y * solve(V, y))
+  expect_equal(suppressMessages(ilike::bridge_sampling("m.ilike"))$Estimate, exact, tolerance = 0.005)
+})

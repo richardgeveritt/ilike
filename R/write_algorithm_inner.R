@@ -26,18 +26,20 @@ smc_factor_section <- function(k, node, w)
   particles = argument(a, "particles")
   inside = argument(a, "anneal") != "outside"
   unused_arguments(a)
-  if (!is.null(recipe$dc_tree))
-    not_described("its sampler is divide-and-conquer SMC (tree = ...)")
+  tree = !is.null(recipe$dc_tree)
+  if (tree && (inside || !identical(methods$weighting, "invariant") || isTRUE(as.logical(node$parameters$keep))))
+    stop("write_algorithm: integrate ", node$model_file, " with smc(..., tree = ...) takes no anneal = inside, weighting or keep = true, so the run would stop.", call. = FALSE)
   own = length(methods$smc_sequence$sequences) > 0
-  outer = unlist(lapply(w$recipe$method, function(m) m$smc_sequence$type))
+  # (a sequence of a parameter, outside, that changes this factor)
+  outer = w$smc && (k %in% w$parameter_changed)
   if (inside && !(k %in% w$inside))
     not_described("anneal = inside without an annealing sequence that has this factor")
   if (own && inside)
     stop("write_algorithm: integrate ", node$model_file, " with smc(..., anneal = inside) follows the annealing outside it, so it takes no sequence of its own, and the run would stop.", call. = FALSE)
-  if (!own && !inside && !(w$smc && identical(outer, "parameter")))
+  if (!own && !inside && !outer)
     stop("write_algorithm: integrate ", node$model_file, " with smc(...) needs a sequence, unless the sequence of an SMC sampler outside it changes this factor, so the run would stop.", call. = FALSE)
-  if (own && w$smc && identical(outer, "parameter") && (get_method(w$recipe, "smc_sequence", "variables") %in% methods$smc_sequence$sequences[[1]]$arguments[[1]]))
-    stop("write_algorithm: integrate ", node$model_file, " with smc(...) follows the sequence outside it, which changes the same variable, so it takes no sequence of its own, and the run would stop.", call. = FALSE)
+  if (own && outer)
+    stop("write_algorithm: integrate ", node$model_file, " with smc(...) follows the sequence outside it, which changes this factor, so it takes no sequence of its own, and the run would stop.", call. = FALSE)
 
   terms = integrand(k, list(model = list(factor = recipe$factor), model_file = node$model_file, rank_one_factor = node$rank_one_factor, extra_soft_factors = node$extra_soft_factors), w)
   x = terms$x
@@ -62,7 +64,17 @@ smc_factor_section <- function(k, node, w)
              termination = methods$mcmc_termination, weights = methods$mcmc_weights, sequence = methods$smc_sequence, target = methods$adaptive_target,
              smc_termination = methods$smc_termination, estimator = "product")
   prepare_description(run, inner)
-  if (inside || !own)
+  if (tree && !own)
+    stop("write_algorithm: integrate ", node$model_file, " with smc(..., tree = ...) does not follow the sequence outside it, so the run would stop.", call. = FALSE)
+  if (tree)
+  {
+    run$given_values = outer_values(w)
+    run$outer_data = w$recipe["data"]
+    run$symbol = f
+    run$seed_elsewhere = TRUE
+    lines = c(inner_opening(k, w, x, z, f, terms), inner_letters(describe_dc(run, inner), z))
+  }
+  else if (inside || !own)
     lines = following_sampler_lines(k, run, inner, w, x, z, f, terms, inside)
   else
     lines = own_sampler_lines(k, run, inner, x, z, f, terms)
@@ -251,3 +263,16 @@ following_sampler_lines <- function(k, run, inner, w, x, z, f, terms, inside)
 following_step <- function(w)
   if (length(w$following) > 0)
     paste0("Advance the inner particles of each $X_{i}$, for ", factor_list(w$following, w), ", to target $t$, as in ", if (length(w$following) == 1) "its section" else "their sections", ".")
+
+# values of the parameters outside a factor, for the tree of a sampler inside it: those given for the run, or else a
+# draw from the prior (which node holds what does not depend on them)
+outer_values <- function(w)
+{
+  if (is.null(w$outer_values))
+  {
+    given = w$initial_values
+    w$outer_values = if (length(given) > 0) given[[1]] else
+      tryCatch(rate_prior_draws(path_sampling_prior_recipe(w$recipe), 1, 1, w$constants)[[1]], error = function(e) not_described("its tree is not known, as no values for the other parameters could be drawn from the prior"))
+  }
+  w$outer_values
+}

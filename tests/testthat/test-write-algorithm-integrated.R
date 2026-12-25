@@ -76,9 +76,6 @@ test_that("integrate u with is(): the distribution of the estimates, whole and b
       simulated = replicate(4000, { g = matrix(dnorm(rep(y, 3), rnorm(6, rnorm(1), 1), 0.5, log = TRUE), 2); if (by) log_mean(g[1, ]) + log_mean(g[2, ]) else log_mean(colSums(g)) })
       expect_gt(suppressWarnings(ks.test(seen, simulated))$p.value, 1e-4)
     })
-  # what is not written is listed
-  in_new_folder(c("data { y = [0.4, 1.9] }", "model {", "  mu ~ norm(0, 1)", "  for (i in 1:2) u[i] ~ norm(mu, 1)", "  for (i in 1:2) y[i] ~ norm(u[i], 0.5)", "  integrate u with is(points = 4, random_numbers = rqmc)", "}", random_walk("mu")), function(file)
-    expect_match(ilike::write_algorithm(MCMC(file), format = "markdown"), "random_numbers = rqmc", fixed = TRUE))
 })
 
 test_that("forward(inner), integrate x with forward and integrate z with enumeration: the sums", {

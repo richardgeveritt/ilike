@@ -846,3 +846,15 @@ test_that("a Kronecker density written with eigenvectors becomes matnorm(), and 
   # (the determinant's part with the wrong factor)
   expect_error(suppressWarnings(ilike::convert_stan_model(program(sub("- 0.5 * sum(log", "- 0.4 * sum(log", good, fixed = TRUE)), data)), "is not that density")
 })
+
+# (C3580) data_file: the data beside the converted file (as for BUGS, whose test is fuller)
+test_that("a Stan program's data can be written to a file", {
+  program = "data { int N; vector[N] y; array[N] int g; }\nparameters { vector[2] a; }\nmodel { a ~ normal(0, 1); for (i in 1:N) y[i] ~ normal(a[g[i]], 2); }"
+  d = list(N = 3, y = c(0.5, 1, -1), g = c(1, 2, 2))
+  f = tempfile(fileext = ".ilike"); data = tempfile(fileext = ".rds")
+  on.exit(unlink(c(f, data)))
+  ilike::convert_stan_model(program, d, output = f, data_file = data)
+  expect_equal(readRDS(data), d[c("y", "g")])
+  expect_equal(ilike::evaluate_log(ilike::compile(f), parameters = list(a = c(0.3, -0.2))),
+               sum(dnorm(c(0.3, -0.2), log = TRUE)) + sum(dnorm(d$y, c(0.3, -0.2, -0.2), 2, log = TRUE)), tolerance = 1e-12)
+})

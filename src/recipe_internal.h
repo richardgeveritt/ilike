@@ -334,6 +334,7 @@ RecipeValue with_held_sequence(const RecipeValue &model, const CancellationPlan 
 void refuse_held_sequence(const RecipeValue &model, const std::string &who);
 std::vector<std::string> held_sequence_variables(const RecipeValue &model);
 // the model's factor `number` (from 1), or a part of it, at the power it has in that sequence (takes the estimator)
+bool has_held_power(const RecipeValue &model, size_t number);
 LikelihoodEstimator *at_held_power(const RecipeValue &model, size_t number, LikelihoodEstimator *estimator, RandomNumberGenerator *rng, size_t *seed, Data *data);
 // (dev/algorithms/conditional-smc.md B3) the names of a latent path of several
 // state variables, joined by commas in the recipe ("x,v"; one name as it is)

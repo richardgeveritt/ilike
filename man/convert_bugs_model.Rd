@@ -9,7 +9,8 @@ convert_bugs_model(
   data = list(),
   dialect = c("jags", "bugs", "nimble"),
   output = NULL,
-  overwrite = FALSE
+  overwrite = FALSE,
+  data_file = NULL
 )
 }
 \arguments{
@@ -24,6 +25,8 @@ parameterisations of the distributions (JAGS and BUGS share them).}
 \item{output}{(optional) The file to write.}
 
 \item{overwrite}{(optional) If TRUE, an existing output file is replaced.}
+
+\item{data_file}{(optional) A file to write the data to (as an RDS file), for data too large to write as text. The vectors and matrices go there, and the converted file reads them when it is run; the numbers become constants of the file.}
 }
 \value{
 Invisibly, the converted text.

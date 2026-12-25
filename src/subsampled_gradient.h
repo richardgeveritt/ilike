@@ -46,14 +46,26 @@ struct SubsampledGradient
   {
     if (factor_variables == NULL)
       Rcpp::stop("subsample = m needs the model's factors.");
-    if (this->control_variate != NULL)
+    // (C3560) variable may be several joined ("a;b", a move on them together):
+    // one minibatch for all, their gradients stacked in its order
+    const std::vector<std::string> names = split_stacked_name(variable);
+    const std::vector<arma::mat> gradients = (this->control_variate != NULL)
+      ? factor_variables->direct_get_control_variate_gradients_of_log(index, names, this->subsample, rng, x, this->control_variate->centre,
+                                                                      this->control_variate->full)
+      : factor_variables->direct_get_subsampled_gradients_of_log(index, names, this->subsample, rng, x);
+    if (gradients.size() == 1)
+      return arma::vectorise(gradients[0]);
+    arma::uword total = 0;
+    for (const arma::mat &g : gradients)
+      total += g.n_elem;
+    arma::colvec stacked(total);
+    arma::uword offset = 0;
+    for (const arma::mat &g : gradients)
     {
-      auto found = this->control_variate->full.find(variable);
-      if (found != this->control_variate->full.end())
-        return arma::vectorise(factor_variables->direct_get_control_variate_gradient_of_log(index, variable, this->subsample, rng, x,
-                                                                                            this->control_variate->centre, found->second));
+      std::copy(g.begin(), g.end(), stacked.begin() + offset);
+      offset += g.n_elem;
     }
-    return arma::vectorise(factor_variables->direct_get_subsampled_gradient_of_log(index, variable, this->subsample, rng, x));
+    return stacked;
   }
   // (TE, C546) on a transformed scale: the estimate on the model's scale (at
   // model, the point transformed is the image of), then to the transformed

@@ -98,13 +98,21 @@ describe_unbiased_mcmc <- function(run, w)
   estimator = run$settings$estimator
   mark_estimator = function(key) if (!is.null(estimator[[key]]) || (key %in% w$given)) "" else " (default)"
   k = run$burn_in; m = run$length; L = run$lag
+  # (some factors at a power that each pair holds: path_sampling() says which, or it is in the initial values)
+  alone = is.null(w$held) && !is.null(recipe$ilike_held_annealing)
+  if (alone)
+  {
+    w$held = held_powers(recipe$ilike_held_annealing, recipe, w)
+    w$pi = "\\pi_{\\lambda}"
+    w$pi_tilde = "\\tilde{\\pi}_{\\lambda}"
+  }
 
   add(document$heading("Target"))
   add(document$paragraph("Pairs of coupled Markov chains are run on the distribution of the parameters $X$ whose density is proportional to"))
-  add(document$display(paste0("\\pi\\left(X\\right) &\\propto ", factor_product(w$target_factors, w))))
+  add(document$display(paste0(w$pi, "\\left(X\\right) &\\propto ", target_product(w))))
   add(factor_items(w))
-  if (!is.null(recipe$ilike_held_annealing))
-    w$add_missing("the annealing sequence", "some factors are raised to the power held at the start of each pair, which is not written in the target above")
+  if (alone)
+    add(document$paragraph("$\\lambda$ is the power given in the initial values of the pair, and stays the same."))
   add(notation_sentence(w))
 
   add(document$heading("Settings"))
@@ -141,7 +149,7 @@ describe_unbiased_mcmc <- function(run, w)
   sweep = sweep_steps(length(moves), setdiff(seq_along(moves), skipped), run$weights)
   random = (length(moves) > 1) && !is.null(run$weights$func)
 
-  start = if (run$tau_one)
+  start = if (!is.null(w$start_text)) w$start_text else if (run$tau_one)
     "Draw $X_{0}$ and $Y_{0}$ independently from the proposal of move 1, which does not depend on the current value (parameters that it does not draw are as at the start of a chain)."
   else if ((length(run$initial_values) > 0) && (length(unique(run$initial_values)) > 1))
     "Start $X$ and $Y$ at the initial values given for the two chains of the pair: $X_{0}$ and $Y_{0}$."
@@ -176,7 +184,7 @@ describe_unbiased_mcmc <- function(run, w)
   add(document$paragraph("For a function $h$ of the parameters, one pair gives"))
   add(document$display(c("H &= \\frac{1}{m - k + 1} \\left(\\sum_{t = k}^{m} h\\left(X_{t}\\right) + \\sum_{t = k + L}^{\\tau - 1} v_{t} \\left(h\\left(X_{t}\\right) - h\\left(Y_{t - L}\\right)\\right)\\right)",
                          "v_{t} &= \\left\\lfloor \\frac{t - k}{L} \\right\\rfloor - \\left\\lceil \\frac{\\max\\left\\{L, t - m\\right\\}}{L} \\right\\rceil + 1")))
-  add(document$paragraph(paste0("The second sum is 0 if $\\tau \\le k + L$. The expected value of $H$ is that of $h\\left(X\\right)$ under $\\pi$, whatever the starting points, provided that $X_{0}$ and $Y_{0}$ have the same distribution",
+  add(document$paragraph(paste0("The second sum is 0 if $\\tau \\le k + L$. The expected value of $H$ is that of $h\\left(X\\right)$ under $", w$pi, "$, whatever the starting points, provided that $X_{0}$ and $Y_{0}$ have the same distribution",
                                 if (budgeted) "." else ". The estimate is the average of $H$ over the pairs, and its standard error comes from their spread.")))
   if (budgeted)
     add(document$paragraph("Each worker runs pairs one after another. The cost of a pair is $L + 2 \\left(\\tau - L\\right) + \\max\\left\\{0, m - \\tau\\right\\}$. The worker's first pair is always kept; a later one is kept if the total cost up to and including it is at most $B$, and the first that is not ends the worker's run, as does having too little left for the cheapest pair ($\\tau = L$). The estimate is the average over the workers of the average of $H$ over each one's kept pairs (not the average over all the pairs together, which would be biased)."))
@@ -184,7 +192,7 @@ describe_unbiased_mcmc <- function(run, w)
     add(document$paragraph("If any pair stops unmet there is no unbiased estimate. (Treating such a pair as met at $T$ gives a biased one.)"))
 
   add(move_sections(moves, w, skipped))
-  list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "mcmc_thin", "mcmc_burn_in", "kernel_only_moves", "ilike_tau_one", "ilike_held_annealing"),
+  list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "mcmc_thin", "mcmc_burn_in", "kernel_only_moves", "ilike_tau_one", "ilike_held_annealing", "ilike_starts_are_draws", "annealing_from"),
                     c("mcmc_weights", "smc_sequence", "enk_sequence", "adaptive_target"), "unbiased_MCMC")
   out
 }

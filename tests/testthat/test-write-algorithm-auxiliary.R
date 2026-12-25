@@ -175,12 +175,12 @@ test_that("exchange with a Langevin proposal: two uses from one point, with the 
   compare_exchange("x ~ ising(beta, nb, nn, gradient = estimate(points = 2))", "exchange(langevin(beta, 1, 0.2))", list(beta = 0.3), simulate, c("They are drawn once for each point, and kept with it", "equal to 1; it is there only to give moves an estimate"), uses = 2)
 })
 
-test_that("exchange: what is not written out", {
+test_that("exchange beside an estimated constant, and the starting value", {
   described = function(statement, move)
     in_new_folder(c(paste0("data { ", sites, "; x = [1, 1, 0, 1] }"), "model {", "  beta ~ unif(0, 2)", paste0("  ", statement), "}", "algorithm g {", paste0("  move m = ", move), "  termination = iterations(3)", "}"),
                   function(file) ilike::write_algorithm(MCMC(file), format = "markdown"))
   text = described("x ~ ising(beta, nb, nn, normaliser = sav(at = 0.3))", "exchange(norm_rw(beta, 0.5))")
-  expect_match(text, "the constant that it cancels is also estimated", fixed = TRUE)
+  expect_match(text, "in this move $e$ is in its place", fixed = TRUE)
   text = described("x ~ ising(beta, nb, nn)", "exchange(norm_rw(beta, 0.5))")
   expect_false(grepl("The starting value of $x$", text, fixed = TRUE))
 })
@@ -282,4 +282,85 @@ test_that("split_merge: one use from one point, against the text", {
       expect_gt(chisq.test(counts)$p.value, 1e-3)
     })
   }
+})
+
+test_that("split_merge inside SMC: the sampler in the text leaves a target of the annealing as it is, as the run's does", {
+  skip_on_cran()
+  y = c(-1.2, -0.9, 0.3, 1.1)
+  K = 4
+  likelihood = function(z) sum(vapply(unique(z[z > 0]), function(k) { v = y[which(z == k)]; V = 0.25 * diag(length(v)) + 4; -0.5 * (length(v) * log(2 * pi) + as.numeric(determinant(V)$modulus) + sum(v * solve(V, v))) }, 1))
+  prior = function(z) { m = tabulate(z, K); lgamma(K) - lgamma(K + sum(m)) + sum(lgamma(1 + m)) }
+  all = as.matrix(expand.grid(rep(list(1:K), 4)))
+  # eta_h, with the likelihood to the power 0.4, for each vector of labels (0: absent)
+  known = new.env()
+  eta = function(z)
+  {
+    key = paste(z, collapse = "")
+    if (is.null(known[[key]])) known[[key]] = lfactorial(K) - lfactorial(K - length(unique(z[z > 0]))) + prior(z) + 0.4 * likelihood(z)
+    known[[key]]
+  }
+  use = function(z, P = 3)
+  {
+    a = sample(4, 2)
+    S = which(z %in% z[a])
+    free = setdiff(1:K, z[-S])
+    B = min(2, length(free))
+    if (B == 1) return(z)
+    rest = setdiff(S, a)
+    s = c(a, rest[sample.int(length(rest))])
+    outside = replace(z, S, 0)
+    value = function(blocks) eta(replace(outside, s[seq_along(blocks)], free[blocks]))
+    kept = match(z[s], unique(z[s]))
+    X = rep(list(1), P)
+    W = rep(1 / P, P)
+    for (h in 2:length(s))
+    {
+      if (1 / sum(W^2) < P / 2)
+      {
+        # (conditional multinomial resampling has the same invariant distribution)
+        X = X[c(1, sample.int(P, P - 1, replace = TRUE, prob = W))]
+        W = rep(1 / P, P)
+      }
+      for (i in seq_len(P))
+      {
+        n = max(X[[i]])
+        choices = seq_len(n + ((h <= 2) && (n < B)))
+        l = vapply(choices, function(c) value(c(X[[i]], c)), 1) - value(X[[i]])
+        W[i] = W[i] * sum(exp(l))
+        X[[i]] = c(X[[i]], if (i == 1) kept[h] else choices[sample.int(length(choices), 1, prob = exp(l - max(l)))])
+      }
+      W = W / sum(W)
+    }
+    blocks = X[[sample.int(P, 1, prob = W)]]
+    replace(z, s, free[sample.int(length(free))][blocks])
+  }
+  p = exp(apply(all, 1, function(z) prior(z) + 0.4 * likelihood(z)))
+  counts = function(z) factor(apply(z, 1, function(v) paste(match(v, unique(v)), collapse = "")), unique(apply(all, 1, function(v) paste(match(v, unique(v)), collapse = ""))))
+  exact = tapply(p, counts(all), sum) / sum(p)
+  set.seed(4)
+  after = t(apply(all[sample(nrow(all), 6000, replace = TRUE, prob = p), ], 1, use))
+  expect_gt(chisq.test(table(counts(after)), p = exact)$p.value, 1e-3)
+  in_new_folder(c("data { y = [-1.2, -0.9, 0.3, 1.1] }", "model {", "  p ~ dirichlet([1, 1, 1, 1])", "  for (i in 1:4) z[i] ~ categorical(p)", "  for (k in 1:4) mu[k] ~ norm(0, 2)", "  for (i in 1:4) y[i] ~ norm(mu[z[i]], 0.5)",
+                  "  integrate p with conjugate", "  integrate mu with conjugate", "}", "algorithm g {", "  move s = conditional_smc(z, particles = 3, sequence = split_merge())", "  sequence = annealing(q, [0, 0.4, 1])", "}"), function(file)
+    all_written(ilike::write_algorithm(SMC(file, number_of_particles = 10), format = "markdown"), "For $h = 2, \\ldots, m$:", "\\eta_{h} &= \\frac{4!}{", "raised to the power that it has in $\\gamma_{t}$"))
+})
+
+test_that("exchange in SMC: the text stops where the run does", {
+  lines = function(statement) c("data { x = [1, 1, 0, 1]; y = [0.4]; nb = [[2, 3, 4], [1, 3, 4], [1, 2, 4], [1, 2, 3]]; nn = [3, 3, 3, 3] }", "model {", "  beta ~ unif(0, 2)", paste0("  ", statement), "  y ~ norm(beta, 1)", "}",
+                                "algorithm g {", "  move m = exchange(norm_rw(beta, 0.5))", "  sequence = annealing(p, [0, 0.3, 1], factors = [y])", "  termination = iterations(3)", "}")
+  in_new_folder(lines("x ~ ising(beta, nb, nn)"), function(file)
+  {
+    expect_error(ilike::write_algorithm(SMC(file, number_of_particles = 10)), "normalising constant is not known")
+    expect_error(ilike::SMC(file, number_of_particles = 10, results_name = "r"), "the constant is not known")
+  })
+  in_new_folder(lines("x ~ ising(beta, nb, nn, normaliser = sav(at = 0.3))"), function(file)
+    all_written(ilike::write_algorithm(SMC(file, number_of_particles = 10), format = "markdown"), "in this move $e$ is in its place"))
+  # (the constant raised to a power: the exchange step is not for such a target)
+  in_new_folder(sub(", factors = [y]", "", lines("x ~ ising(beta, nb, nn, normaliser = sav(at = 0.3))"), fixed = TRUE), function(file)
+  {
+    expect_error(ilike::write_algorithm(SMC(file, number_of_particles = 10)), "is not for such a target", fixed = TRUE)
+    expect_error(ilike::SMC(file, number_of_particles = 10, results_name = "r"), "not for a power of it", fixed = TRUE)
+    # (MCMC() does not use the sequence)
+    ilike::MCMC(file, initial_values = list(list(beta = 0.3)), results_name = "m")
+  })
 })

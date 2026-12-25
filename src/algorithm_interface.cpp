@@ -11,6 +11,7 @@
 #include "importance_sampler.h"
 #include "nan_weights.h"
 #include <algorithm>
+#include <sstream>
 #include <set>
 #include "vector_factor_variables.h"
 #include "recipe_internal.h"
@@ -684,6 +685,61 @@ static std::map<std::string, std::shared_ptr<SubspaceBasis>> make_mcmc_subspaces
   return make_subspaces(model);
 }
 
+// (C3480) a starting value where the scale of its moves is infinite (a scale
+// parameter at 0, moved by its log): no move could leave it, and an adaptor
+// would stop on it later with an error about variances. The variables are
+// those that every move changes on a transformed scale (moved_on_scale, from
+// the compiler).
+static void check_starts_on_scale(const RecipeValue &model, const std::vector<Parameters> &points)
+{
+  if (!model.contains("moved_on_scale") || model["moved_on_scale"].is_null())
+    return;
+  const RecipeValue &specs = model["moved_on_scale"];
+  auto number = [](double x) { std::ostringstream text; text << x; return text.str(); };
+  for (size_t s = 0; s < specs.size(); ++s)
+  {
+    const std::string v = specs[s]["variable"].as_string(), kind = specs[s]["kind"].as_string();
+    const double lower = specs[s]["lower"].as_double(), upper = specs[s]["upper"].as_double();
+    RecipeValue one = RecipeValue::list();
+    one.push_back(specs[s]);
+    std::unique_ptr<Transform> transform(transform_from_recipe(one));
+    for (size_t chain = 0; chain < points.size(); ++chain)
+    {
+      const arma::mat* found = points[chain].find_vector(v);
+      if (found == NULL)
+        continue;
+      Parameters point;
+      point[v] = *found;
+      const Parameters scaled = transform->transform(point);
+      const arma::mat* z = scaled.find_vector(v);
+      if ((z == NULL) || z->is_finite())
+        continue;
+      const bool each = (kind == "log") || (kind == "lower") || (kind == "upper") || (kind == "logit");
+      std::string where = v, value;
+      if (each)
+      {
+        arma::uword k = 0;
+        while (std::isfinite((*z)[k]))
+          k = k + 1;
+        if (found->n_elem > 1)
+          where += (found->n_cols > 1) ? "[" + std::to_string(k % found->n_rows + 1) + ", " + std::to_string(k / found->n_rows + 1) + "]"
+                                       : "[" + std::to_string(k + 1) + "]";
+        value = " = " + number((*found)[k]);
+      }
+      const std::string inside = (kind == "log") ? "above 0"
+                               : (kind == "lower") ? "above " + number(lower)
+                               : (kind == "upper") ? "below " + number(upper)
+                               : (kind == "logit") ? "between " + number(lower) + " and " + number(upper)
+                               : (kind == "simplex") ? "positive numbers that sum to 1"
+                               : (kind == "simplex_rows") ? "rows of positive numbers that sum to 1"
+                               : (kind == "ordered") ? "increasing values, strictly within any limits"
+                               : (kind == "corr") ? "a positive definite correlation matrix" : "a positive definite matrix";
+      stop("initial_values (chain " + std::to_string(chain + 1) + "): " + where + value + ", but it has to start strictly inside its limits (" +
+           inside + "). Its moves work on a transformed scale, which is infinite or undefined there, so the chain could never leave this point.");
+    }
+  }
+}
+
 // [[Rcpp::export]]
 void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
              const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_values,
@@ -805,6 +861,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   } else {
     std::vector<Parameters> initial_points =
         make_initial_points(initial_values);
+    check_starts_on_scale(model, initial_points);
 
     arma::colvec log_probabilities_of_initial_values(initial_points.size());
 
@@ -964,6 +1021,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
     std::vector<Parameters> initial_points = make_initial_points(initial_values);
     if (initial_points.size() != number_of_chains)
       stop("unbiased_MCMC: the initial values are one per chain (two per pair).");
+    check_starts_on_scale(model, initial_points);
     arma::colvec log_probabilities_of_initial_values(initial_points.size());
     alg = new SMCMCMCMove(&rng, &seed, &the_data, algorithm_parameters, 2, 2,
                           the_mcmc, likelihood_estimators, initial_points,
@@ -1957,6 +2015,24 @@ Rcpp::DataFrame do_dc_tree(const Rcpp::List &model_R, const Rcpp::List &paramete
   DCSMC tree(&rng, &seed, &the_data, model, parameters, Parameters(), 1, RecipeValue::list(), RecipeValue::list(),
              RecipeValue::list(), RecipeValue::list());
   tree.prepare();
+  return tree.nodes_table(NA_REAL);
+}
+
+// for write_algorithm(): the same table for a tree inside a factor (integrate
+// u with smc(..., tree = ...)), whose terms read the outer parameters: given
+// are values of them (the tree does not depend on which)
+// [[Rcpp::export]]
+Rcpp::DataFrame do_dc_tree_given(const Rcpp::List &model_R, const Rcpp::List &parameters_R, const Rcpp::List &given_R, size_t seed) {
+  RecipeValue model = recipe_from_R(model_R);
+  RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters given = list_to_parameters(given_R);
+  RandomNumberGenerator rng;
+  rng.seed(seed);
+  Data the_data = get_data(model);
+  DCSMC tree(&rng, &seed, &the_data, model, parameters, Parameters(), 1, RecipeValue::list(), RecipeValue::list(),
+             RecipeValue::list(), RecipeValue::list());
+  tree.set_fit_draws(2);
+  tree.prepare(&given);
   return tree.nodes_table(NA_REAL);
 }
 

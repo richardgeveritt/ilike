@@ -119,8 +119,8 @@ importance_factor_section <- function(k, node, w)
   for (option in c("model", "parallel", "grain_size", "keep"))
     argument(a, option)
   points = argument(a, "points")
-  if (argument(a, "random_numbers") != "independent")
-    not_described(paste("random_numbers =", argument(a, "random_numbers")))
+  draws = random_draws(argument(a, "random_numbers"), argument(a, "rqmc_scramble"))
+  rqmc = draws$kind == "rqmc"
   smoothed = argument(a, "smoothing") != "none"
   as = if (is_given(a, "as")) argument(a, "as")
   inside = argument(a, "anneal") != "outside"
@@ -138,8 +138,7 @@ importance_factor_section <- function(k, node, w)
   by_element = !is.null(node$element)
   if (by_element && smoothed)
     stop("write_algorithm: is(..., by = element) has no Pareto smoothing, so the run would stop.", call. = FALSE)
-  if (by_element && (isTRUE(node$element$correlated) || (node$element$blocks > 1)))
-    not_described("blocks of its random numbers are kept from one estimate to the next (correlated)")
+  blocks = if (by_element && isTRUE(as.logical(node$element$correlated))) node$element$blocks else 0
   # (its points are then kept, and weighted again at each target)
   sequences = unlist(lapply(w$recipe$method, function(m) m$smc_sequence$type))
   kept = inside || (w$smc && identical(sequences, "parameter"))
@@ -159,17 +158,20 @@ importance_factor_section <- function(k, node, w)
     document$display(integral_tex(k, x, w, changed)),
     if (by_element) c(
       document$paragraph(paste0("The elements of $", x, "$ are independent given $X$, and each density in $g$ reads at most one of them. So $g$ is a product $g_{0}\\left(X\\right) \\prod_{j} g_{j}\\left(", x, "_{j}, X\\right)$, and the integral of each element is estimated on its own:")),
-      document$steps(list(paste0("For $n = 1, \\ldots, ", N, "$, independently: draw $", x, "^{(n)} \\sim p\\left(\\cdot \\mid X\\right)$."),
+      document$steps(list(paste0("For $n = 1, \\ldots, ", N, "$", if (rqmc) "" else ", independently", ": draw $", x, "^{(n)} \\sim p\\left(\\cdot \\mid X\\right)$", if (rqmc) " with the quasi-random point $n$, below" else "", "."),
                           "Estimate the integral from these points by")),
       document$display(paste0("\\hat{", f, "}\\left(X\\right) &= g_{0}\\left(X\\right) \\prod_{j} \\frac{1}{", N, "} \\sum_{n = 1}^{", N, "} g_{j}\\left(", x, "_{j}^{(n)}, X\\right)")))
     else c(
-      document$steps(Filter(Negate(is.null), list(paste0("For $n = 1, \\ldots, ", N, "$, independently: draw $", x, "^{(n)} \\sim p\\left(\\cdot \\mid X\\right)$", if (smoothed) paste0(", and let $g_{n} = ", at_point, "$") else "", "."),
+      document$steps(Filter(Negate(is.null), list(paste0("For $n = 1, \\ldots, ", N, "$", if (rqmc) "" else ", independently", ": draw $", x, "^{(n)} \\sim p\\left(\\cdot \\mid X\\right)$", if (rqmc) " with the quasi-random point $n$, below" else "", if (smoothed) paste0(", and let $g_{n} = ", at_point, "$") else "", "."),
                           if (smoothed) paste0("Smooth $g_{1}, \\ldots, g_{", N, "}$ by the Pareto smoothing below.") else NULL,
                           "Estimate the integral from these points by"))),
       document$display(paste0("\\hat{", f, "}\\left(X", changed[1], "\\right) &= \\frac{1}{", N, "} \\sum_{n = 1}^{", N, "} ", if (smoothed) "g_{n}" else at_point))),
+    if (rqmc) c(document$paragraph(paste0("The draw is made with the standard normal numbers $\\Phi^{-1}\\left(u\\right)$, where $u$ has the coordinates of point $n$ and $\\Phi$ is the distribution function of $\\mathcal{N}\\left(0, 1\\right)$: one coordinate for each number that the draw takes, in the order of the elements of $", x, "$. (A draw from $\\mathcal{N}\\left(m, V\\right)$ is $m + L z$ with these numbers $z$, and $V = L L^{\\top}$.)")),
+                document$paragraph(rqmc_text(N, draws$scramble, ""))),
     if (kept) document$paragraph(paste0("Here $", if (inside) "\\lambda" else "s", "$ is its value at the target. The points of a value of $X$ are drawn once and kept from one target to the next, with that $X$ when it is copied in a resampling: only the weights change, so no random numbers are drawn while the next target is chosen.")),
-    document$paragraph(paste0("The estimate is ", if (smoothed) "biased (by the smoothing)" else "unbiased", ", and it is used wherever $", f, "\\left(X\\right)$ is written. Each new $X$ has new points",
+    document$paragraph(paste0("The estimate is ", if (smoothed) "biased (by the smoothing)" else "unbiased", ", and it is used wherever $", f, "\\left(X\\right)$ is written. Each new $X$ has new points", if (blocks > 0) ", from random numbers that are partly kept, as described next" else "",
                               if (by_element) "." else paste0("; the weight of point $n$ among them is $", if (smoothed) "g_{n}" else at_point, "$ divided by the sum over the points."))),
+    if (blocks > 0) element_blocks_text(blocks, x, f, w),
     if (smoothed) smoothing_section(w))
   list(lines = lines, what = "a likelihood with a variable integrated out, estimated by importance sampling as described below")
 }

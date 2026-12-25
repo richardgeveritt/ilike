@@ -119,3 +119,33 @@ test_that("annealed, averaged and birth-death moves started at a point of zero t
     expect_false(is.na(r$moved), info = move)
   }
 })
+
+# (C3480) a start on the limit of a parameter that is moved on a transformed
+# scale (log(0) is infinite): no move could leave it, and nuts stopped later
+# with an error about variances
+test_that("a start on a limit that no move could leave is refused, naming the parameter", {
+  f = tempfile(fileext = ".ilike")
+  results = basename(tempfile("limit_start"))
+  on.exit(unlink(c(f, results), recursive = TRUE), add = TRUE)
+  run = function(prior, moves, init)
+  {
+    unlink(results, recursive = TRUE)
+    writeLines(c("data { y = 0.7 }", "model {", prior, "}", "algorithm mcmc {", moves, "  termination = iterations(60)", "}"), f)
+    suppressMessages(suppressWarnings(ilike::MCMC(ilike::compile(f), results_name = results, seed = 1, initial_values = init)))
+    ilike::load_mcmc_output(results)
+  }
+  scale = "  tau ~ halft(3, 36)\n  y ~ norm(0, tau)"
+  nuts = "  move m = nuts(tau, step = 0.1, adapt = dual_averaging(until = iterations(40), mass = diagonal))"
+  expect_error(run(scale, nuts, list(list(tau = 1), list(tau = 0))),
+               "initial_values (chain 2): tau = 0, but it has to start strictly inside its limits (above 0)", fixed = TRUE)
+  expect_gt(length(unique(run(scale, nuts, list(list(tau = 0.01)))$Value)), 5)
+  # an element of a vector, with two limits
+  expect_error(run("  for (i in 1:3) p[i] ~ unif(0, 2)\n  y ~ norm(p[1] + p[2] + p[3], 1)", "  move m = nuts(p, step = 0.1)", list(list(p = c(1, 2, 0.5)))),
+               "p[2] = 2, but it has to start strictly inside its limits (between 0 and 2)", fixed = TRUE)
+  expect_error(run("  p ~ dirichlet([1, 1, 1])\n  y ~ norm(p[1], 1)", "  move m = nuts(p, step = 0.1)", list(list(p = c(0.5, 0.5, 0)))),
+               "initial_values (chain 1): p, but it has to start strictly inside its limits (positive numbers that sum to 1)", fixed = TRUE)
+  # a move on the parameter's own scale can leave the limit, alone or beside another
+  walk = "  move w = metropolis(norm_rw(tau, 0.5))"
+  for (moves in list(walk, c(nuts, walk)))
+    expect_gt(length(unique(run(scale, moves, list(list(tau = 0)))$Value)), 5)
+})

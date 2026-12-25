@@ -17,6 +17,35 @@ listed_tex <- function(a, n, first = 1)
 
 constant_symbol <- function(x) paste0("Z_{", x, "}")
 potential_symbol <- function(name, w) factor_symbol(paste0(name, "_potential"))
+# (written as a block, x ~ unnormalised(...) { ... }: its inner model, with the moves of a sweep)
+block_of <- function(name, w) w$recipe[["unnormalised_engines"]][[name]]
+block_symbol <- function(name, w) paste0("g_{", symbol_of(name, w), "}")
+# every distribution known up to a constant, those written as a block too
+unknown_constants <- function(w)
+{
+  engines = w$recipe[["unnormalised_engines"]]
+  c(w$recipe[["unnormalised"]], lapply(names(engines), function(x) list(variable = x, normaliser = engines[[x]]$normaliser)))
+}
+# the factor of x's distribution that depends on the parameters, at x = u, and what it is
+density_symbol <- function(name, w) if (is.null(block_of(name, w))) potential_symbol(name, w) else block_symbol(name, w)
+density_meaning <- function(name, u, given, R, w)
+{
+  x = symbol_of(name, w)
+  f = density_symbol(name, w)
+  value = paste0("$", f, bracketed(paste0(u, " \\mid ", given)), "$")
+  if (is.null(block_of(name, w)))
+    return(paste0(value, " is the factor $", f, "$ at $", x, " = ", u, "$", if (R > 1) ", for one replicate" else ""))
+  paste0(value, " is the product of the densities that the statements of ", w$document$code(name), "'s block give to $", u, "$ in the place of $", x, "$, times the exponential of the terms that the block adds to the log density")
+}
+# the moves of a sweep of a block: only those written by the engine, each element in turn from its full conditional
+check_block_sweep <- function(name, w)
+{
+  model = block_of(name, w)$model
+  moves = model$m_proposal
+  element = lapply(moves, function(m) m$m_elements)
+  if (!all(model$order_of_mcmc == 3) || !all(vapply(element, function(e) identical(e$type, "gibbs") && identical(e$variable, name), logical(1))) || is.unsorted(unlist(lapply(element, function(e) e$rows)), strictly = TRUE))
+    not_described(paste0("the moves of the block of ", name, " are not one draw of each element in turn"))
+}
 parameters_tex <- function(names, w) paste(vapply(names, symbol_of, character(1), w = w), collapse = ", ")
 
 # how one draw of x given its parameters is made, as list(text, exact)
@@ -26,17 +55,18 @@ field_draw <- function(field, w, reverse = FALSE)
   own = function(f) { name = function_name_of(f); is.null(name) || startsWith(name, "ilike_") }
   if (!is.null(field$exact))
     return(list(exact = TRUE, text = if (own(field$exact)) "an exact draw (by coupling from the past)" else paste0("a draw made by ", function_text(field$exact, w))))
-  if (is.null(field$sweep))
-    not_described(paste0("the distribution of ", field$variable, " is written as a block, with moves of its own"))
+  block = is.null(field[["sweep"]])
+  if (block)
+    check_block_sweep(field$variable, w)
   latent = !(field$variable %in% recipe_data_names(w$recipe))
   m = field$sweeps
-  start = if (latent) paste0("from the current $", x, "$") else if (own(field$sweep)) "from elements drawn independently, with equal probabilities for their values" else "from an empty value, which the function fills"
+  start = if (latent) paste0("from the current $", x, "$") else if (block) "from a draw made by the statements of its block alone, without the terms added to the log density" else if (own(field[["sweep"]])) "from elements drawn independently, with equal probabilities for their values" else "from an empty value, which the function fills"
   list(exact = FALSE, text = paste0("the result of $", number_tex(m), "$ ", if (m == 1) "sweep" else "sweeps", " ", start, ". ", sweep_text(field, w)))
 }
 sweep_text <- function(field, w)
 {
   x = symbol_of(field$variable, w)
-  name = function_name_of(field$sweep)
+  name = function_name_of(field[["sweep"]])
   if (is.null(name) || startsWith(name, "ilike_")) paste0("A sweep draws each element of $", x, "$ in turn, in their order, from its distribution given the others")
   else paste0("A sweep is made by ", function_text(field$sweep, w))
 }
@@ -45,11 +75,13 @@ sweep_text <- function(field, w)
 unnormalised_note <- function(run, w)
 {
   document = w$document
-  fields = w$recipe$unnormalised
-  estimated = vapply(w$factors, function(f) !is.null(f$unnormalised_normaliser), logical(1))
-  if ((length(fields) == 0) || any(estimated) || !is.null(w$recipe$unnormalised_engines))
+  fields = unknown_constants(w)
+  # (an estimated constant is a factor, with a section of its own)
+  estimated = unlist(lapply(w$factors, function(f) f$unnormalised_normaliser$variable))
+  fields = Filter(function(f) !(f$variable %in% estimated), fields)
+  if (length(fields) == 0)
     return(character(0))
-  w$unnormalised_written = TRUE
+  w$constants_written = c(w$constants_written, vapply(fields, function(f) f$variable, character(1)))
   given = if (length(run$initial_values) > 0) names(run$initial_values[[1]]) else character(0)
   data = recipe_data_names(w$recipe)
   constants = vapply(fields, function(f) paste0(constant_symbol(symbol_of(f$variable, w)), bracketed(parameters_tex(f$normaliser, w))), character(1))
@@ -58,7 +90,7 @@ unnormalised_note <- function(run, w)
     f = fields[[k]]
     x = symbol_of(f$variable, w)
     paste0("The distribution of $", x, "$ given $", parameters_tex(f$normaliser, w), "$ is known only up to a constant. The factors above, as a function of $", x, "$, have to be divided by $", constants[k], "$, their sum (or integral) over all values of $", x, "$, which is not known.",
-           if (!(f$variable %in% data) && !(f$variable %in% given)) paste0(" The starting value of $", x, "$ is not from the prior: given the other starting values it is ", field_draw(f, w)$text, "."))
+           if (!(f$variable %in% data) && !(f$variable %in% given) && is.null(block_of(f$variable, w))) paste0(" The starting value of $", x, "$ is not from the prior: given the other starting values it is ", field_draw(f, w)$text, "."))
   }, character(1))
   c(unlist(lapply(text, document$paragraph)),
     document$paragraph(paste0("So the distribution that the chain is run for is $\\pi\\left(X\\right) / ", if (length(constants) == 1) constants else bracketed(paste(constants, collapse = " \\, ")), "$, and $\\pi$ below is without the ", if (length(constants) == 1) "constant" else "constants",
@@ -94,9 +126,11 @@ constant_gradient_note <- function(entry, prefix, m, w)
 exchange_text <- function(entry, m, w, ratio, rule)
 {
   document = w$document
-  if (is.null(w$unnormalised_written))
-    not_described("the constant that it cancels is also estimated, or its distribution is written as a block")
   fields = entry$exchange
+  # (the factors that estimate these constants: the move has them left out of its own factors)
+  estimates = which(vapply(w$factors, function(f) !is.null(f$unnormalised_normaliser) && (f$unnormalised_normaliser$variable %in% vapply(fields, function(g) g$variable, character(1))), logical(1)))
+  if ((w$smc && isTRUE(w$sequence$name %in% c("annealing", "tempering")) && (length(intersect(estimates, w$sequence$raised)) > 0)) || (!is.null(w$held) && (length(intersect(estimates, w$held$raised)) > 0)))
+    stop("write_algorithm: the annealing raises the estimated constant to a power, and the exchange step is not for such a target, so the run would stop.", call. = FALSE)
   N = if (is.null(entry$exchange_points)) 1 else entry$exchange_points
   noisy = isTRUE(entry$exchange_noisy)
   many = length(fields) > 1
@@ -104,10 +138,12 @@ exchange_text <- function(entry, m, w, ratio, rule)
   one = lapply(seq_along(fields), function(k)
   {
     field = fields[[k]]
-    known_settings(field, c("variable", "potential", "sweep", "exact", "sweeps", "replicates", "bridges", "bridge_sweeps", "reverse_sweep", "normaliser"), "exchange")
+    known_settings(field, c("variable", "potential", "sweep", "exact", "sweeps", "replicates", "bridges", "bridge_sweeps", "reverse_sweep", "normaliser", "engine"), "exchange")
     x = symbol_of(field$variable, w)
-    f = potential_symbol(field$variable, w)
+    f = density_symbol(field$variable, w)
     R = field$replicates
+    if (!is.null(field$engine) && (R > 1))
+      not_described("replicates of a distribution that is written as a block")
     K = if (is.null(field$bridges)) 0 else field$bridges
     draw = field_draw(field, w)
     at = function(u, b) paste0(f, bracketed(paste0(u, " \\mid ", b)))
@@ -125,7 +161,7 @@ exchange_text <- function(entry, m, w, ratio, rule)
     }
     name = function_name_of(field$reverse_sweep)
     list(steps = c(list(text), term, if (R > 1) list(paste0("Do this $", number_tex(R), "$ times, once for each replicate, and let $e", if (many) paste0("_{", x, "}") else "", "$ be the product of the $", number_tex(R), "$ values."))),
-         note = paste0("$", at("u", parameters_tex(field$normaliser, w)), "$ is the factor $", f, "$ at $", x, " = u$", if (R > 1) ", for one replicate" else "", "."),
+         note = paste0(density_meaning(field$variable, "u", parameters_tex(field$normaliser, w), R, w), "."),
          reverse = if ((K > 0) && !is.null(name) && !startsWith(name, "ilike_")) paste0("The sweep in the reverse order is made by ", function_text(field$reverse_sweep, w), "."), exact = draw$exact, term = paste0("e_{", x, "}"), constant = constant_symbol(x), from = from, to = to)
   })
   Zs = function(which) paste(vapply(one, function(o) paste0(o$constant, bracketed(o[[which]])), character(1)), collapse = " \\, ")
@@ -153,6 +189,7 @@ exchange_text <- function(entry, m, w, ratio, rule)
     document$display(c(paste0("R &= ", R), paste0("\\alpha &= ", rule$tex))),
     document$paragraph(paste0("With probability $\\alpha$, $", m$x, " \\leftarrow ", m$y, "$; otherwise $", m$x, "$ keeps its value.", if (ratio == "symmetric") "" else " $q$ is the density of the proposal.",
                               if (built_in) " The exact draws can be made only where the first parameter of the distribution is not negative; elsewhere the proposal is rejected." else "")),
+    if (length(estimates) > 0) document$paragraph(paste0("$", m$target, "$ is here without ", factor_list(estimates, w), ": in this move $e$ is in ", if (length(estimates) == 1) "its" else "their", " place. So the distribution that the move leaves invariant is the one with the exact value of $1 / ", if (many) bracketed(Zs("from")) else Zs("from"), "$, whatever the estimate is. The estimate that is kept with the point is not used by this move, nor made again.")),
     if (!all(vapply(one, function(o) o$exact, logical(1)))) document$paragraph("Because the draws are approximate, so is the distribution that this move leaves invariant. It would be exact with exact draws, or nearly so with many sweeps."))
 }
 
@@ -166,7 +203,7 @@ describe_split_merge <- function(entry, w)
   if (length(extra) > 0)
     not_described(paste("it has the setting", extra[1]))
   if (w$smc)
-    not_described("the split-merge sampler inside SMC")
+    bridges_in_sequence(w)
   known_settings(s, c("variable", "particles", "labels", "factors", "prior_factor", "anchors", "anneal", "resampling_scheme"), "split_merge")
   numbers = as.integer(s$factors)
   if (length(intersect(numbers, w$estimated_factors)) > 0)
@@ -197,6 +234,16 @@ describe_split_merge <- function(entry, w)
     body = c(body, document$paragraph("The sampler uses a sequence that brings in the target of the anchors gradually:"),
              document$display(paste0("\\rho_{t} &= \\begin{cases} 1 & \\text{if } t \\le ", A, " \\text{ and } m > ", A, " \\\\ \\gamma_{t} \\, \\gamma_{", A, "}^{\\zeta_{t} - 1} & \\text{otherwise} \\end{cases}, \\quad \\zeta_{t} = \\frac{t - ", A, "}{m - ", A, "} \\quad \\left(\\zeta_{t} = 1 \\text{ if } m = ", A, "\\right)")),
              document$paragraph(paste0("$\\gamma_{", A, "}$ is found for the particle's own division of the anchors.")))
+  if (w$smc)
+  {
+    # (t numbers the targets of SMC here, and gamma_t is one of them)
+    body = gsub("\\gamma", "\\eta", gsub("\\left(t\\right)", "\\left(h\\right)", gsub("_{t - 1}", "_{h - 1}", gsub("_{t}", "_{h}", body, fixed = TRUE), fixed = TRUE), fixed = TRUE), fixed = TRUE)
+    for (change in list(c("$t = ", "$h = "), c("for $t = 1, 2", "for $h = 1, 2"), c("$t \\le ", "$h \\le "), c("$t - 1$", "$h - 1$"), c("{t - ", "{h - "), c("if } t ", "if } h ")))
+      body = gsub(change[1], change[2], body, fixed = TRUE)
+    raised = if (isTRUE(w$sequence$name %in% c("annealing", "tempering"))) intersect(numbers, w$sequence$raised) else integer(0)
+    body = c(body, document$paragraph(if (length(raised) > 0) paste0("In $\\eta_{h}$ the value of ", factor_list(raised, w), " is raised to the power that it has in $\\gamma_{t}$, the current target of the SMC sampler.")
+                                      else if (isTRUE(w$sequence$name %in% c("annealing", "tempering"))) "None of these factors is raised to a power by the annealing." else "The factors are those of $\\gamma_{t}$, the current target of the SMC sampler."))
+  }
   body = c(body, document$paragraph(no_acceptance(w)))
   list(title = paste0("$", z, "$"), name = "split_merge", body = body)
 }

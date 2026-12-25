@@ -110,6 +110,16 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
   model_parameters = if (is.null(extra$constants)) list() else extra$constants
   prepared = prepare_recipe(recipe, algorithm, model_parameters)
   sequences = get_smc_sequences(prepared$recipe, prepared$constants)
+  # (write_algorithm() stops here)
+  if (base::length(sequences$sequences) == 1)
+  {
+    rounds = if (is.null(extra$rounds)) 1 else extra$rounds
+    prepared_run("path_sampling", algorithm = algorithm, settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants, algorithm_parameters = list(),
+                 sequences = sequences, method = method, pairs = pairs, powers = powers, pilot_pairs = pilot_pairs, discard = discard, initial_values = initial_values, level = level,
+                 seed = seed, pilot = pilot, rounds = rounds,
+                 grid = if (is.null(grid) && identical(as.character(sequences$sequences[[1]]$builtin) == "parameter", FALSE)) (if (method == "unbiased") seq(0, 1, by = 0.1) else (0:20/20)^5) else grid,
+                 inner_calls = path_inner_calls(recipe, sequences, method, algorithm, seed, initial_values, pairs, extra[setdiff(names(extra), "rounds")], method == "smc"))
+  }
   # (PS-12) one joint chain over theta and the point of the path
   if (method == "tempering")
     return(path_sampling_tempering(recipe, prepared, sequences, grid, pilot, discard, initial_values, seed, algorithm,
@@ -715,4 +725,29 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
   result = run_joint(recipe, c_k, seed)
   attr(result, "rounds") = rounds
   result
+}
+
+# for write_algorithm(): the call of the sampler that path_sampling() or bridge_sampling() runs, at one point of the
+# path. sampler: "mcmc" or "tempering" (a chain with the point held), "unbiased" (pairs) or "smc"; by_path: the
+# estimate of the evidence that an annealing SMC run returns is the one by path sampling
+path_inner_calls <- function(recipe, sequences, sampler, algorithm, seed, initial_values, pairs, extra, by_path)
+{
+  sequence = sequences$sequences[[1]]
+  annealed = !identical(as.character(sequence$builtin), "parameter")
+  common = c(list(recipe = recipe, seed = seed), if (!is.null(algorithm)) list(algorithm = algorithm), extra)
+  if (sampler == "smc")
+    return(list(list(name = "SMC_with_MCMC", call = c(list(SMC_with_MCMC), common, if (annealed && by_path) list(estimator = "path")))))
+  if (sampler == "unbiased")
+  {
+    common$recipe$ilike_starts_are_draws = TRUE
+    start = if (base::length(initial_values) > 0) initial_values[[1]] else list()
+    start[[as.character(sequence$arguments[[1]])]] = if (annealed) 1 else as.numeric(sequence$arguments[[2]])[1]
+    return(list(list(name = "unbiased_MCMC", call = c(list(unbiased_MCMC), common, list(pairs = pairs, initial_values = rep(list(start), 2*pairs))))))
+  }
+  if (annealed)
+  {
+    common$recipe$ilike_held_annealing = sequences
+    common$recipe$ilike_held_constant_power = 1
+  }
+  list(list(name = "MCMC", call = c(list(MCMC), common, list(number_of_chains = 1))))
 }

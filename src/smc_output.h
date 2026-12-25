@@ -335,12 +335,15 @@ public:
   std::vector<arma::mat> cn_normals;
   std::vector<double> cn_resampling;
   bool cn_move_pending = false;
+  // random_numbers = rqmc in a particle filter: the key of this run's points
+  uint64_t rqmc_key = 0;
   // (C2220) twisting in a sampler used as a factor (SMCGeneric): the policy
   // this run's pilot runs fitted, from its first generation to its
   // evaluation, since a chunk of outer points simulates every first
   // generation before it evaluates any (NULL otherwise)
   std::shared_ptr<const QuadraticPolicy> fitted_policy;
   bool carries_over() const;
+  bool carries_random_numbers() const { return this->carries_over(); }
   void carry_over_from(const LikelihoodEstimatorOutput &previous,
                        const Parameters &previous_parameters,
                        const Parameters &new_parameters,

@@ -47,20 +47,20 @@ test_that("nothing is run: the random numbers are as they were, and the call's o
 
 test_that("what is not described is listed, and strict = TRUE refuses it", {
   skip_on_cran()
-  file = algorithm_file(c("move m1 = metropolis_hastings(langevin([a, b], cov = diag(2), scale = 0.1, gradient = zeroth_order(mu = 0.01)))", "move m2 = metropolis(norm_rw(a, 0.5))",
+  file = algorithm_file(c("move m1 = slice(a, width = 1, transform = [log(a)])", "move m2 = metropolis(norm_rw(a, 0.5))",
                           "termination = iterations(100)"))
   on.exit(unlink(file))
   text = ilike::write_algorithm(MCMC(file), format = "latex")
-  expect_equal(attr(text, "not_described"), "move 1, langevin(a, b)")
+  expect_equal(attr(text, "not_described"), "move 1, slice(a)")
   expect_match(text, "\\subsection*{Not described}", fixed = TRUE)
-  expect_match(text, "its gradient is estimated from values of the target, under an acceptance step", fixed = TRUE)
+  expect_match(text, "slice on a transformed scale", fixed = TRUE)
   expect_match(text, "a' &\\sim", fixed = TRUE)
-  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "its gradient is estimated")
+  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "slice on a transformed scale")
 })
 
 test_that("only calls that can be described are taken", {
   expect_error(ilike::write_algorithm("model.ilike"), "give a call to MCMC")
-  expect_error(ilike::write_algorithm(INLA("model.ilike")), "INLA\\(\\) is not described yet")
+  expect_error(ilike::write_algorithm(evaluate_log("model.ilike")), "evaluate_log\\(\\) is not described yet")
   expect_error(ilike::write_algorithm(MCMC(number_of_chains = 2)), "no recipe")
   expect_error(ilike::write_algorithm(MCMC(system.file("extdata", "test_m_proposal_norm_rw.ilike", package = "ilike"))), "has no model")
   expect_error(ilike::write_algorithm(MCMC("model.ilike"), symbols = list("x")), "symbols is a named list")

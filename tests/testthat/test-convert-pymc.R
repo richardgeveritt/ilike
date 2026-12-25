@@ -98,6 +98,12 @@ test_that("a script is run and its model converted, written to a file and sample
   text = convert_script(script, output = f)
   expect_identical(paste(readLines(f), collapse = "\n"), text)
   expect_error(convert_script(script, output = f), "exists (use overwrite = TRUE to replace it)", fixed = TRUE)
+  # (C3580) the data in a file of their own
+  data = tempfile(fileext = ".rds"); g = tempfile(fileext = ".ilike")
+  convert_script(script, output = g, data_file = data)
+  expect_equal(readRDS(data)$y, c(28, 8, -3, 7, -1, 1, 18, 12))
+  point = list(mu = 1, tau = 2, eta = 1:8/10)
+  expect_equal(ilike::evaluate_log(ilike::compile(g), parameters = point), ilike::evaluate_log(ilike::compile(f), parameters = point), tolerance = 1e-12)
   expect_error(convert_script(c(script, "with pm.Model() as other:", "    pm.Normal('x')")), "several PyMC models (other, schools)", fixed = TRUE)
   expect_match(convert_script(c(script, "with pm.Model() as other:", "    pm.Normal('x')"), name = "other"), "x ~ norm(0, 1)", fixed = TRUE)
   expect_error(convert_script("x = 1"), "builds no PyMC model", fixed = TRUE)

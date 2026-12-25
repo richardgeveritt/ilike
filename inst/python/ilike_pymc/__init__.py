@@ -74,12 +74,17 @@ def convert_pymc_model(model, output=None, overwrite=False, name=None, ilike_ver
     return text
 
 
-def _convert_for_r(model, name=None, ilike_version=None):
+def _convert_for_r(model, name=None, ilike_version=None, data_apart=False):
     # R raises the error and the warnings itself, in its own words
     try:
         if isinstance(model, str):
             model = load_pymc_model(model, name)
-        text, notes = translate(export_pymc_model(model), ilike_version=ilike_version)
+        data = {} if data_apart else None
+        text, notes = translate(export_pymc_model(model), ilike_version=ilike_version, data_apart=data)
     except ConversionError as e:
         return {"error": str(e), "text": "", "notes": []}
-    return {"error": "", "text": text, "notes": list(notes)}
+    # (R writes the data to a file, and the sections that read them, at the mark left in the text)
+    if data:
+        import numpy as np
+        data = {k: np.array(values, dtype=float).reshape(shape) for k, (shape, values) in data.items()}
+    return {"error": "", "text": text, "notes": list(notes), "data": data or {}}

@@ -81,3 +81,28 @@ test_that("a state's prior stays built-in beside a data statement, so SQMC runs 
   expect_true(is.finite(a))
   expect_identical(ilike::evaluate_log(r, parameters = list(a = 0.5), seed = 1), a)
 })
+
+test_that("the estimates of different points have different quasi-random numbers, in IS()", {
+  skip_on_cran()
+  y = c(0.5, 1.0, 0.2, -0.3, 0.8)
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  writeLines(c(paste0("import \"", system.file("extdata", "lang_algorithmic_inner.ilike", package = "ilike"), "\" as inner"), "data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }", "model {", "  a ~ unif(0.6999999, 0.7000001)",
+               "  factor f = pf(inner, particles = 4, random_numbers = rqmc)", "}", "algorithm g { seed = 1 }"), "m.ilike")
+  # the exact likelihood at a = 0.7, which the average of many independent estimates has to approach
+  S = matrix(0, 5, 5)
+  v = 1
+  for (t in 1:5) { if (t > 1) v = 0.49 * v + 0.5; for (s in t:5) S[t, s] = S[s, t] = 0.7^(s - t) * v }
+  S = S + diag(5)
+  exact = -0.5 * (5 * log(2 * pi) + as.numeric(determinant(S)$modulus) + sum(y * solve(S, y)))
+  for (seed in 1:3)
+  {
+    suppressMessages(ilike::IS("m.ilike", number_of_importance_points = 5000, seed = seed, results_name = paste0("r", seed), progress = FALSE))
+    o = ilike::load_smc_output(paste0("r", seed))
+    s = o$LogWeight
+    expect_lt(max(abs(acf(s, plot = FALSE, lag.max = 3)$acf[2:4])), 5 / sqrt(5000))
+    expect_lt(abs(o$NormalisingConstant[1] - exact), 5 * sd(exp(s)) / mean(exp(s)) / sqrt(5000))
+  }
+})

@@ -290,6 +290,53 @@ test_that("jumps that are not written out, and an estimated factor", {
   described = function(move, model = estimate)
     in_new_folder(c(model, "algorithm a {", walk, paste0("  move b = ", move), "  termination = iterations(3)", "}"), function(file) ilike::write_algorithm(MCMC(file), format = "markdown"))
   all_written(described("birth_death(k, [mu])"), "A jump makes new ones for the point it goes to, with new random numbers.")
-  expect_equal(attr(described("birth_death(k, [mu], bridges = 2, kernel = w)"), "not_described"), "move 2, dimension_jump(k)")
-  expect_match(described("birth_death(k, [mu], streams = shared)"), "share their random numbers across the jump", fixed = TRUE)
+  all_written(described("birth_death(k, [mu], bridges = 2, kernel = w)"), "always with the same random numbers: for a birth those behind the estimate at the current point", "The estimate that goes with the result")
+  all_written(described("birth_death(k, [mu], streams = shared)"), "with the random numbers that those at the current point were made with (streams = shared)")
+})
+
+test_that("birth_death with bridges beside an estimated factor: one iteration from one point", {
+  skip_on_cran()
+  # y[i, j] ~ N(v[i, j], 0.5), v[i, j] ~ N(mu[j], 1.2): the integral over v is estimated by 2 draws made from the
+  # numbers e, a vector for each draw
+  numbers = function(k) matrix(rnorm(4 * k), 2)
+  estimate = function(x, e) log(mean(vapply(1:2, function(p) exp(sum(dnorm(Y[, seq_len(nrow(x))], rep(x[, 1], each = 2) + 1.2 * e[p, ], 0.5, log = TRUE))), 1)))
+  prior = function(x) log(prior_k[nrow(x)]) + sum(dnorm(x, 0, 1.5, log = TRUE))
+  # a walk on each element, whose proposals have new numbers
+  walk = function(state, other, backwards = FALSE)
+  {
+    for (i in (if (backwards) rev else identity)(seq_len(nrow(state$x))))
+    {
+      y = list(x = state$x, e = numbers(nrow(state$x)))
+      y$x[i, 1] = y$x[i, 1] + 0.7 * rnorm(1)
+      if (log(runif(1)) < other(y) - other(state)) state = y
+    }
+    state
+  }
+  whole = function(state) prior(state$x) + estimate(state$x, state$e)
+  jump = function(x, bridges = 2, same = TRUE)
+  {
+    current = walk(list(x = x, e = numbers(nrow(x))), whole)
+    k = nrow(current$x)
+    up = if (k == 1) TRUE else if (k == 3) FALSE else runif(1) < 0.5
+    j = sample.int(k + up, 1)
+    larger = if (up) list(x = rbind(current$x[seq_len(j - 1), , drop = FALSE], rnorm(1, 0, 1.5), current$x[seq_len(k)[seq_len(k) >= j], , drop = FALSE]), e = numbers(k + 1)) else current
+    held = if (up) current$e else numbers(k - 1)
+    small = function(state) { y = without(state$x, j); prior(y) + estimate(y, if (same) held else numbers(nrow(y))) + dnorm(state$x[j, 1], 0, 1.5, log = TRUE) }
+    s = (0:(bridges + 1)) / (bridges + 1)
+    if (!up) s = 1 - s
+    rho = function(s) function(state) (if (s > 0) s * whole(state) else 0) + (if (s < 1) (1 - s) * small(state) else 0)
+    log_r = 0
+    z = larger
+    for (m in 1:(bridges + 1))
+    {
+      log_r = log_r + rho(s[m + 1])(z) - rho(s[m])(z)
+      if (m <= bridges) z = walk(walk(z, rho(s[m + 1])), rho(s[m + 1]), TRUE)
+    }
+    h = function(k) if (k == 2) 0.5 else 1
+    new = if (up) z$x else without(z$x, j)
+    if (log(runif(1)) < log_r + log(h(nrow(new))) - log(h(k))) new else current$x
+  }
+  model = c(pairs[1:3], "  for (j in 1:k) mu[j] ~ norm(0, 1.5)", "  for (j in 1:k) for (i in 1:2) v[i, j] ~ norm(mu[j], 1.2)", "  for (j in 1:k) for (i in 1:2) y[i, j] ~ norm(v[i, j], 0.5)", "  integrate v with is(points = 2)", "}")
+  compare_jumps(model, "mu", list(k = 2, mu = c(0.9, -0.6, 0)), list(
+    list("for (j in 1:3) move w = metropolis(norm_rw(mu[j], 0.7))\n  move b = birth_death(k, [mu], bridges = 2, kernel = w)", jump, "always with the same random numbers")))
 })

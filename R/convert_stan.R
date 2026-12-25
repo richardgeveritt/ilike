@@ -89,9 +89,10 @@
 #' @param data A list with the data, named as in the data block.
 #' @param output (optional) The file to write.
 #' @param overwrite (optional) If TRUE, an existing output file is replaced.
+#' @param data_file (optional) A file to write the data to (as an RDS file), for data too large to write as text. The vectors and matrices go there, and the converted file reads them when it is run; the numbers become constants of the file.
 #' @return Invisibly, the converted text.
 #' @export
-convert_stan_model <- function(model, data = list(), output = NULL, overwrite = FALSE)
+convert_stan_model <- function(model, data = list(), output = NULL, overwrite = FALSE, data_file = NULL)
 {
   if ((length(model) == 1) && file.exists(model))
     text = paste(readLines(model, warn = FALSE), collapse = "\n")
@@ -99,11 +100,12 @@ convert_stan_model <- function(model, data = list(), output = NULL, overwrite = 
     text = paste(model, collapse = "\n")
   tokens = stan_tokens(text)
   program = stan_parse_program(tokens)
-  lines = stan_translate(program, data)
+  # (before the data file is written)
+  if (!is.null(output) && file.exists(output) && !overwrite)
+    stop("convert_stan_model: ", output, " exists (use overwrite = TRUE to replace it).")
+  lines = stan_translate(program, data, data_file, overwrite)
   if (!is.null(output))
   {
-    if (file.exists(output) && !overwrite)
-      stop("convert_stan_model: ", output, " exists (use overwrite = TRUE to replace it).")
     writeLines(lines, output)
   }
   invisible(paste(lines, collapse = "\n"))
@@ -432,7 +434,7 @@ stan_parse_primary <- function(s)
 
 # --- translation ----------------------------------------------------------------
 
-stan_translate <- function(program, data)
+stan_translate <- function(program, data, data_file = NULL, overwrite = FALSE)
 {
   if (!is.null(program[["generated quantities"]]))
     warning("convert_stan_model: the generated quantities block is left out.")
@@ -517,10 +519,14 @@ stan_translate <- function(program, data)
   read = unique(unlist(regmatches(c(tr$statements, defaults), gregexpr("[A-Za-z_][A-Za-z0-9_]*", c(tr$statements, defaults)))))
   data_names = data_names[(data_names %in% read) | !((data_names %in% tr$computed) |
                           vapply(data_names, function(name) (length(tr$computed) > 0) && (length(dim(tr$data[[name]])) > 2), logical(1)))]
-  data_items = vapply(data_names, function(name) paste0(name, " = ", stan_data_value(tr$data[[name]], name)), character(1))
+  if (!is.null(data_file)) # (C3580)
+    data_section = data_file_sections(lapply(tr$data[data_names], function(x) if (is.logical(x)) x + 0 else if (length(dim(x)) == 3) stan_stack(x) else x),
+                                      data_file, overwrite, "convert_stan_model", converted_number)
+  else data_items = vapply(data_names, function(name) paste0(name, " = ", stan_data_value(tr$data[[name]], name)), character(1))
   parameters = names(tr$declarations)[vapply(tr$declarations, function(d) d$role == "parameter", logical(1))]
   out = c(paste0("// ilike-version: ", current_ilike_version()), "// converted from Stan by convert_stan_model()")
-  if (length(data_items) > 0)
+  if (!is.null(data_file)) out = c(out, data_section)
+  else if (length(data_items) > 0)
     out = c(out, paste0("data { ", paste(data_items, collapse = "; "), " }"))
   out = c(out, "model {", if (length(defaults) > 0) c("  // priors from the parameters' constraints (none in the program)", defaults),
           tr$statements, "}")
@@ -542,7 +548,7 @@ stan_data_value <- function(x, name)
   if (!is.numeric(x)) stop("convert_stan_model: the data ", name, " is not numeric.")
   if (any(is.na(x))) stop("convert_stan_model: the data ", name, " has missing values.")
   # the shortest text that reads back as the same number
-  number = function(v) vapply(v, function(u) { t = format(u, digits = 15); if (as.numeric(t) == u) t else sprintf("%.17g", u) }, character(1))
+  number = converted_number
   if (is.matrix(x))
     return(paste0("[", paste(apply(x, 1, function(r) paste0("[", paste(number(r), collapse = ", "), "]")), collapse = ", "), "]"))
   if (length(dim(x)) == 3) return(stan_data_value(stan_stack(x), name)) # (C2980)

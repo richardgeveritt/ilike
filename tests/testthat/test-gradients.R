@@ -243,3 +243,97 @@ test_that("mvnorm and mvt in one statement: two fixed covariances, and one that 
   p$s = 3
   expect_equal(ilike::evaluate_log(r, parameters = p), value(p), tolerance = 1e-12)
 })
+
+# (C3530) a node read whole by a statement in a loop is computed once in an
+# evaluation, and what it passes back in a gradient gathered: a vector, and a
+# matrix (kept by rows, read by columns)
+test_that("nodes read whole in loops give the exact density and gradient", {
+  X = matrix(c(0.5, -1, 0.3, 1.2, 0.7, -0.4, 0.1, 0.9, -0.6, 0.2, 1.1, -0.8), 4, 3)
+  y = c(0.3, -0.2, 0.9, 1.4); u = c(-0.5, 0.8, 0.1, 0.6)
+  rows = function(m) paste0("[", paste(apply(m, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data {", paste0("  X = ", rows(X)), paste0("  y = [", paste(y, collapse = ", "), "]"), paste0("  u = [", paste(u, collapse = ", "), "]"),
+               "  b = [1, -2]", "}", "model {", "  tau ~ halfnorm(1)", "  for (k in 1:3) z[k] ~ norm(0, 1)", "  for (k in 1:3) for (j in 1:2) w[k, j] ~ norm(0, 1)",
+               "  for (k in 1:3) s[k] <- tau * z[k]", "  for (k in 1:3) for (j in 1:2) M[k, j] <- tau * w[k, j] + z[k]^2 * j",
+               "  for (i in 1:4) mu[i] <- X[i, ] %*% s", "  for (i in 1:4) y[i] ~ norm(mu[i], exp(0.1 * mu[i]))", "  for (i in 1:4) u[i] ~ norm((X[i, ] %*% M) %*% b, 1)", "}",
+               "algorithm mcmc {", "  for (k in 1:3) move m = metropolis(norm_rw(z[k], 0.5))", "  termination = iterations(50)", "}"), f)
+  recipe = ilike::compile(f)
+  P = list(tau = 0.8, z = c(0.4, -1.1, 0.6), w = matrix(c(0.2, 0.5, -0.3, 1, -0.7, 0.9), 3, 2))
+  mu = as.numeric(X %*% (P$tau * P$z)); M = P$tau * P$w + outer(P$z^2, 1:2)
+  expect_equal(ilike::evaluate_log(recipe, parameters = P),
+               log(2) + dnorm(P$tau, log = TRUE) + sum(dnorm(c(P$z, P$w), log = TRUE)) + sum(dnorm(y, mu, exp(0.1 * mu), log = TRUE)) +
+                 sum(dnorm(u, as.numeric(X %*% M %*% c(1, -2)), 1, log = TRUE)), tolerance = 1e-12)
+  g = ilike::check_gradient(recipe, P)
+  expect_lt(max(g$error / pmax(1, abs(g$gradient))), 1e-5)
+  # an element moved alone: the terms that do not read it are left out, and checked
+  results = basename(tempfile("whole_nodes"))
+  on.exit(unlink(c(f, results), recursive = TRUE))
+  expect_no_error(ilike::MCMC(recipe, results_name = results, seed = 1, initial_values = list(P), check_factor_index = TRUE))
+})
+
+# (C3540) a row times a vector is a dot product, in the density and the
+# gradient: a vector of parameters, a row of a matrix of parameters (whose own
+# gradient takes the general product), a row chosen by a parameter, and sizes
+# that do not fit
+test_that("a row times a vector gives the exact density and gradient", {
+  f = tempfile(fileext = ".ilike")
+  model = function(extra) writeLines(c("data {", "  X = [[0.5, 0.7, -0.6], [-1, -0.4, 0.2], [0.3, 0.1, 1.1], [1.2, 0.9, -0.8]]", "  y = [0.3, -0.2, 0.9, 1.4]", "  c = [1, -2, 0.5]", "}",
+                                       "model {", extra, "}"), f)
+  X = matrix(c(0.5, -1, 0.3, 1.2, 0.7, -0.4, 0.1, 0.9, -0.6, 0.2, 1.1, -0.8), 4, 3)
+  y = c(0.3, -0.2, 0.9, 1.4)
+  model(c("  for (k in 1:3) beta[k] ~ norm(0, 1)", "  for (r in 1:2) for (k in 1:3) W[r, k] ~ norm(0, 1)",
+          "  for (i in 1:4) y[i] ~ norm(X[i, ] %*% beta, exp(0.2 * (X[i, ] %*% c)))", "  factor both += -(W[2, ] %*% beta - 1)^2 + W[1, ] %*% c"))
+  recipe = ilike::compile(f)
+  P = list(beta = c(0.4, -1.1, 0.6), W = matrix(c(0.2, 0.5, -0.3, 1, -0.7, 0.9), 2, 3))
+  expect_equal(ilike::evaluate_log(recipe, parameters = P),
+               sum(dnorm(c(P$beta, P$W), log = TRUE)) + sum(dnorm(y, as.numeric(X %*% P$beta), exp(0.2 * as.numeric(X %*% c(1, -2, 0.5))), log = TRUE)) -
+                 (sum(P$W[2, ] * P$beta) - 1)^2 + sum(P$W[1, ] * c(1, -2, 0.5)), tolerance = 1e-12)
+  g = ilike::check_gradient(recipe, P)
+  expect_lt(max(g$error / pmax(1, abs(g$gradient))), 1e-6)
+  # a row chosen by a discrete parameter
+  model(c("  for (k in 1:3) beta[k] ~ norm(0, 1)", "  z ~ categorical([0.2, 0.3, 0.1, 0.4])", "  y[1] ~ norm(X[z, ] %*% beta, 1)"))
+  expect_equal(ilike::evaluate_log(ilike::compile(f), parameters = list(beta = P$beta, z = 3)),
+               sum(dnorm(P$beta, log = TRUE)) + log(0.1) + dnorm(y[1], sum(X[3, ] * P$beta), 1, log = TRUE), tolerance = 1e-12)
+  # two elements for three columns
+  model(c("  for (k in 1:2) beta[k] ~ norm(0, 1)", "  for (i in 1:4) y[i] ~ norm(X[i, ] %*% beta, 1)"))
+  expect_error(ilike::evaluate_log(ilike::compile(f), parameters = list(beta = c(1, 2))), "is used as one number|do not conform")
+})
+
+# (C3570) terms that read every element of a large parameter are listed as reading it whole, and what a node
+# keeps in an evaluation is stored between evaluations: moves of one element, and evaluations after one that
+# stopped, still see the right terms and values
+test_that("terms that read all of a large parameter: the density, its gradient and moves of single elements", {
+  set.seed(2)
+  X = matrix(round(rnorm(6*40), 2), 6, 40); y = c(1, 0, 0, 1, 1, 0)
+  rows = function(m) paste0("[", paste(apply(m, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data {", paste0("  X = ", rows(X)), paste0("  y = [", paste(y, collapse = ", "), "]"), "}", "model {",
+               "  for (m in 1:40) for (j in 1:2) W[m, j] ~ norm(0, 0.5)", "  for (j in 1:2) a[j] ~ norm(0, 1)",
+               "  for (i in 1:6) for (j in 1:2) h[i, j] <- tanh(sum(m in 1:40, X[i, m] * W[m, j]))",
+               "  for (i in 1:6) y[i] ~ bern(inv_logit(sum(j in 1:2, h[i, j] * a[j])))", "}",
+               "algorithm mcmc {", "  for (m in 1:40) for (j in 1:2) move w = metropolis(norm_rw(W[m, j], 0.3))", "  for (j in 1:2) move b = metropolis(norm_rw(a[j], 0.5))",
+               "  termination = iterations(20)", "}"), f)
+  recipe = ilike::compile(f)
+  P = list(W = matrix(round(rnorm(80, 0, 0.2), 3), 40, 2), a = c(0.7, -0.4))
+  exact = function(P) sum(dnorm(P$W, 0, 0.5, log = TRUE)) + sum(dnorm(P$a, log = TRUE)) + sum(dbinom(y, 1, plogis(as.numeric(tanh(X %*% P$W) %*% P$a)), log = TRUE))
+  expect_equal(ilike::evaluate_log(recipe, parameters = P), exact(P), tolerance = 1e-12)
+  g = ilike::check_gradient(recipe, P)
+  expect_lt(max(g$error / pmax(1, abs(g$gradient))), 1e-5)
+  results = basename(tempfile("whole_reads"))
+  on.exit(unlink(c(f, results), recursive = TRUE))
+  # (each move's changed factors are checked against a full evaluation)
+  expect_no_error(ilike::MCMC(recipe, results_name = results, seed = 1, initial_values = list(P), check_factor_index = TRUE))
+})
+
+test_that("a node's kept values are cleared after an evaluation that stopped", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f))
+  writeLines(c("data { x = [0.5, 1.5, -1]; y = [0.2, 1.1, -0.3] }", "model {", "  for (k in 1:3) b[k] ~ norm(0, 1)", "  z ~ categorical([0.3, 0.7])",
+               "  for (i in 1:3) s[i] <- sum(k in 1:3, x[i] * b[k])", "  for (i in 1:3) y[i] ~ norm(sum(j in 1:3, s[j]) * x[z + i - 1], 1)", "}"), f)
+  recipe = ilike::compile(f)
+  value = function(b, z) ilike::evaluate_log(recipe, parameters = list(b = b, z = z))
+  exact = function(b) sum(dnorm(b, log = TRUE)) + log(0.3) + sum(dnorm(c(0.2, 1.1, -0.3), sum(b)*c(0.5, 1.5, -1), 1, log = TRUE))
+  expect_equal(value(c(0.1, 0.2, 0.3), 1), exact(c(0.1, 0.2, 0.3)), tolerance = 1e-12)
+  expect_equal(value(c(0.1, 0.2, 0.3), 2), -Inf) # (x[4]: outside, after s was computed)
+  expect_equal(value(c(-1, 0.2, 0.9), 1), exact(c(-1, 0.2, 0.9)), tolerance = 1e-12)
+})

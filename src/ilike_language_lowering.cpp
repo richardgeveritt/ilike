@@ -9008,7 +9008,24 @@ private:
   {
     if (!this->is_deterministic(name) || this->is_cpp_node(name) || this->is_whole_node(name) || this->is_row_node(name))
       return false;
-    const ModelStatement &st = this->deterministic_statement(name);
+    return this->looped_extent(this->deterministic_statement(name), rows, columns);
+  }
+  // (C3570) the size of a parameter drawn element by element, by one statement,
+  // in loops from 1 to numbers known when compiling
+  bool drawn_extent(const std::string &name, arma::uword &rows, arma::uword &columns) const
+  {
+    const ModelStatement *drawn = nullptr;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "~") && !st.observed && (st.variable == name))
+      {
+        if (drawn != nullptr)
+          return false;
+        drawn = &st;
+      }
+    return (drawn != nullptr) && this->looped_extent(*drawn, rows, columns);
+  }
+  bool looped_extent(const ModelStatement &st, arma::uword &rows, arma::uword &columns) const
+  {
     const size_t n = st.indices.size();
     if ((n < 1) || (n > 2))
       return false;
@@ -9137,6 +9154,8 @@ private:
       if (this->looped_node(name, rows, columns))
       {
         this->dual_refuse(node, "the node " + name + " read whole");
+        if (this->series.count(name)) // (C3530: kept, so put together once in an evaluation)
+          return "ilike_model_node_whole_" + name + "(parameters, " + this->node_data(context) + ")";
         const bool two = (this->deterministic_statement(name).indices.size() == 2);
         return "ilike_model_looped_node(" + std::to_string(rows) + ", " + std::to_string(columns) + ", [&](int ilike_i, int ilike_j) { return (double)(" +
                "ilike_model_node_" + name + "(parameters, " + this->node_data(context) + ", ilike_i" + (two ? ", ilike_j" : "") + ")); })";
@@ -9547,6 +9566,9 @@ private:
     if (kind == "binary")
     {
       std::string op = expression["operator"].as_string();
+      const std::string row = (op == "%*%") ? this->row_times(expression, context) : std::string();
+      if (!row.empty())
+        return "ilike_model_row_times(" + row + ", " + quoted(this->expression_description(expression)) + ")";
       if (op == "%*%")
         return "ilike_model_scalar(" + this->matrix_code(expression, context) + ", " + quoted(this->expression_description(expression)) + ")";
       std::string a = this->scalar_code(expression["left"], context), b = this->scalar_code(expression["right"], context);
@@ -9634,6 +9656,57 @@ private:
   }
 
   // a whole vector or matrix (mvnorm's arguments)
+  // (C3540) X[e, ] %*% b used as a number, with X and b variables (or a node read
+  // whole): the arguments of ilike_model_row_times, a dot product that makes no
+  // matrices, or "" for any other product
+  std::string row_times(const RecipeValue &e, const CodeContext &context)
+  {
+    const RecipeValue &x = e["left"], &b = e["right"];
+    if (this->dual_mode || !is_row(x) || (kind_of(x["target"]) != "name") || !x["target"]["namespace"].as_string().empty() ||
+        (kind_of(b) != "name") || !b["namespace"].as_string().empty() || context.indices.count(b["name"].as_string()))
+      return "";
+    const std::string name = x["target"]["name"].as_string(), vector = b["name"].as_string();
+    if (this->is_row_node(name) || this->is_deterministic(name) || (this->is_deterministic(vector) && (!this->kept_whole(vector) || (this->deterministic_statement(vector).indices.size() != 1))))
+      return "";
+    return this->row_of(x, context) + ", " +
+           (this->is_deterministic(vector) ? "ilike_model_node_held_" + vector + "(parameters, " + this->node_data(context) + ")"
+                                           : this->variable_matrix(vector, b, context));
+  }
+  // a row's matrix, index and description, as the helpers take them
+  std::string row_of(const RecipeValue &x, const CodeContext &context)
+  {
+    const std::string name = x["target"]["name"].as_string();
+    const bool stochastic = !this->parameters_read(x["indices"][0], context).empty();
+    return this->variable_matrix(name, x["target"], context) + ", " + this->index_code(x["indices"][0], context) + ", " +
+           (stochastic ? "true" : "false") + ", " + quoted(this->element_description(name, x));
+  }
+  // (C3530) a node kept within an evaluation, with the functions of all its elements
+  bool kept_whole(const std::string &name) const
+  {
+    arma::uword rows = 0, columns = 0;
+    return (this->series.count(name) > 0) && this->looped_node(name, rows, columns);
+  }
+  // (C3540) the gradient of such a product with a row of data (or a constant),
+  // given its adjoint's name: the row times it, added to the vector's gradient
+  // where it is; "" if the general code is needed
+  std::string row_times_gradient(const RecipeValue &e, const std::string &adjoint, const CodeContext &context)
+  {
+    if (this->row_times(e, context).empty())
+      return "";
+    const RecipeValue &x = e["left"], &b = e["right"];
+    const std::string row = x["target"]["name"].as_string(), vector = b["name"].as_string();
+    if ((!this->data_names.count(row) && !this->constant_names.count(row)) || this->data_names.count(vector) || this->constant_names.count(vector))
+      return "";
+    const std::string rest = this->row_of(x, context) + ", " + adjoint + ", " + quoted(this->expression_description(e));
+    if (this->is_deterministic(vector))
+    {
+      this->node_gradient_call_checked(vector);
+      return "ilike_model_node_gradient_row_times_" + vector + "(ilike_G, " + rest + ", parameters, " + this->node_data(context) + ");\n";
+    }
+    return "if (arma::mat *ilike_gv = " + this->hoisted("ilike_G.find(" + quoted(vector) + ")", "arma::mat *const", context) +
+           ") ilike_model_add_row_times(*ilike_gv, " + rest + ");\n";
+  }
+
   std::string matrix_code(const RecipeValue &expression, const CodeContext &context)
   {
     this->dual_refuse(expression, "a vector or matrix expression");
@@ -11282,6 +11355,8 @@ private:
       {
         this->node_gradient_call_checked(name);
         const bool two = (this->deterministic_statement(name).indices.size() == 2);
+        if (this->series.count(name) && !this->dual_mode)
+          return "ilike_model_node_gradient_whole_" + name + "(ilike_G, " + adjoint + ", parameters, " + this->node_data(context) + ");\n";
         return "{\n  const arma::mat ilike_lg" + n + " = " + adjoint + ";\n"
                "  for (int ilike_j = 1; ilike_j <= " + std::to_string(columns) + "; ++ilike_j)\n"
                "    for (int ilike_i = 1; ilike_i <= " + std::to_string(rows) + "; ++ilike_i)\n"
@@ -11464,6 +11539,9 @@ private:
       std::string a = "ilike_l" + std::to_string(++this->gradient_temporaries);
       std::string b = "ilike_r" + std::to_string(this->gradient_temporaries);
       std::string inner;
+      const std::string row_product = (op == "%*%") ? this->row_times_gradient(expression, t, context) : std::string();
+      if (!row_product.empty())
+        return open + indented_code(row_product) + "}\n";
       if (op == "%*%") // (C407: an inner product used as a number)
         return open + indented_code(this->matrix_adjoint_code(expression, "ilike_model_number(" + t + ")", context)) + "}\n";
       if (op == "+")
@@ -12927,6 +13005,35 @@ private:
       if (often)
         this->series[st.variable] = false;
     }
+    // (C3530) and nodes read whole by a statement in a loop (s[k] <- tau*z[k], read
+    // in B[i, ] %*% s for every i): without this each of its elements, and what it
+    // passes back in a gradient, would be computed again for every i
+    for (const ModelStatement &st : this->model_statements)
+    {
+      arma::uword rows = 0, columns = 0;
+      if ((st.op != "<-") || this->series.count(st.variable) || ode_call(st.value) || !this->looped_node(st.variable, rows, columns))
+        continue;
+      for (const ModelStatement &other : this->model_statements)
+        if ((other.variable != st.variable) && !other.loops.empty() && reads_whole(other.value, st.variable))
+        {
+          this->series[st.variable] = false;
+          break;
+        }
+    }
+  }
+  // whether an expression reads a variable without an index
+  static bool reads_whole(const RecipeValue &e, const std::string &name)
+  {
+    if (!e.is_list())
+      return false;
+    if (kind_of(e) == "name")
+      return e["namespace"].as_string().empty() && (e["name"].as_string() == name);
+    const bool indexed = (kind_of(e) == "index") && (kind_of(e["target"]) == "name");
+    const std::vector<std::string> parts = e.names();
+    for (size_t k = 0; k < e.size(); ++k)
+      if (e[k].is_list() && !(indexed && (k < parts.size()) && (parts[k] == "target")) && reads_whole(e[k], name))
+        return true;
+    return false;
   }
   static bool has_sum(const RecipeValue &e)
   {
@@ -12983,21 +13090,39 @@ private:
   {
     if (this->series.empty() && !this->has_ode_nodes())
       return "";
-    std::string code =
+    // (C3570) the storage is the thread's, one for each evaluation inside
+    // another, and only the elements used are cleared after an evaluation: one
+    // term of many (a minibatch) then costs that term, whatever its place
+    std::string store = "struct ilike_model_series_store\n{\n", clean;
+    for (const auto &item : this->series)
+    {
+      const std::string &x = item.first;
+      store += "  std::vector<double> value_" + x + ", adjoint_" + x + ";\n  std::vector<char> known_" + x + ", waits_" + x +
+               ";\n  std::vector<size_t> used_" + x + ";\n  arma::mat whole_" + x + ";\n";
+      clean += "    if (8*used_" + x + ".size() > known_" + x + ".size())\n      std::fill(known_" + x + ".begin(), known_" + x + ".end(), 0);\n"
+               "    else\n      for (size_t k : used_" + x + ")\n        known_" + x + "[k] = 0;\n    used_" + x + ".clear();\n    whole_" + x + ".reset();\n"
+               "    if (waiting) // (an evaluation that stopped on an error)\n    {\n      std::fill(waits_" + x + ".begin(), waits_" + x + ".end(), 0);\n"
+               "      std::fill(adjoint_" + x + ".begin(), adjoint_" + x + ".end(), 0.0);\n    }\n";
+    }
+    store += "  void clean(bool waiting)\n  {\n    (void)waiting;\n" + clean + "  }\n"
+             "  static size_t &depth() { thread_local size_t d = 0; return d; }\n"
+             "  static ilike_model_series_store &next()\n  {\n    thread_local std::vector<std::unique_ptr<ilike_model_series_store>> all;\n"
+             "    if (depth() == all.size())\n      all.emplace_back(new ilike_model_series_store());\n    return *all[depth()++];\n  }\n};\n";
+    std::string code = store +
       "// (C2740) the elements of nodes that read their own elements, kept within one\n"
       "// evaluation (of the parameters and data given), and their adjoints, gathered\n"
-      "// until every term has added to them. Each evaluation has its own, on its stack\n"
+      "// until every term has added to them. Each evaluation has its own\n"
       "struct ilike_model_series_scope\n{\n"
-      "  const Parameters *parameters;\n  const Data *data;\n  const bool gradient;\n  ilike_model_series_scope *before;\n  long waiting = 0;\n";
-    for (const auto &item : this->series)
-      code += "  std::vector<double> value_" + item.first + ", adjoint_" + item.first + ";\n  std::vector<char> known_" + item.first + ", waits_" + item.first + ";\n";
+      "  const Parameters *parameters;\n  const Data *data;\n  const bool gradient;\n  ilike_model_series_scope *before;\n  long waiting = 0, first = std::numeric_limits<long>::max(), last = 0; // (the elements waiting are in [first, last))\n"
+      "  void wait_from(long from, long to) { this->first = std::min(this->first, from); this->last = std::max(this->last, to); }\n"
+      "  ilike_model_series_store &kept;\n";
     for (const std::string &z : this->ode_nodes()) // (OD2)
       code += "  std::map<int, ilike::OdeKept::Pointer> solution_" + z + ";\n  std::map<int, std::vector<double>> adjoints_" + z + ";\n";
     code +=
       "  static ilike_model_series_scope* &current() { thread_local ilike_model_series_scope *now = NULL; return now; }\n"
       "  ilike_model_series_scope(const Parameters &parameters_in, const Data *data_in, bool gradient_in)\n"
-      "  : parameters(&parameters_in), data(data_in), gradient(gradient_in), before(current()) { current() = this; }\n"
-      "  ~ilike_model_series_scope() { current() = this->before; }\n"
+      "  : parameters(&parameters_in), data(data_in), gradient(gradient_in), before(current()), kept(ilike_model_series_store::next()) { current() = this; }\n"
+      "  ~ilike_model_series_scope()\n  {\n    current() = this->before;\n    this->kept.clean(this->waiting > 0);\n    --ilike_model_series_store::depth();\n  }\n"
       "  ilike_model_series_scope(const ilike_model_series_scope &) = delete;\n"
       "  ilike_model_series_scope& operator=(const ilike_model_series_scope &) = delete;\n"
       "  static ilike_model_series_scope* of(const Parameters &p, const Data *d)\n"
@@ -13016,10 +13141,9 @@ private:
       "void ilike_model_series_scope::pass_back(ilike_model_gradients &ilike_G)\n{\n"
       "  const Parameters &parameters = *this->parameters;\n  const Data *data = this->data;\n" +
       std::string(odes ? "  while (true) // (the series, then one differential equation, until nothing waits)\n  {\n" : "") +
-      "  for (bool down = true; this->waiting > 0; down = !down)\n  {\n    long n = 0;\n";
-    for (const auto &item : this->series)
-      code += "    n = std::max(n, (long)this->waits_" + item.first + ".size());\n";
-    code += "    for (long m = 0; (m < n) && (this->waiting > 0); ++m)\n    {\n      const long k = down ? (n - 1 - m) : m;\n"
+      "  for (bool down = true; this->waiting > 0; down = !down)\n  {\n    // (what starts to wait behind this pass is in the next one's range)\n"
+      "    const long from = this->first, to = this->last;\n    this->first = std::numeric_limits<long>::max();\n    this->last = 0;\n"
+      "    for (long m = 0; (m < to - from) && (this->waiting > 0); ++m)\n    {\n      const long k = down ? (to - 1 - m) : (from + m);\n"
             "      for (bool again = true; again; )\n      {\n        again = false;\n";
     for (const auto &item : this->series)
     {
@@ -13029,9 +13153,9 @@ private:
       if (two)
         this->looped_node(name, rows, columns);
       const std::string at = two ? "(int)(k/" + std::to_string(columns) + ") + 1, (int)(k%" + std::to_string(columns) + ") + 1" : "(int)k";
-      code += "        if ((k < (long)this->waits_" + name + ".size()) && this->waits_" + name + "[k])\n        {\n"
-              "          const double adjoint = this->adjoint_" + name + "[k];\n"
-              "          this->adjoint_" + name + "[k] = 0.0;\n          this->waits_" + name + "[k] = 0;\n          --this->waiting;\n"
+      code += "        if ((k < (long)this->kept.waits_" + name + ".size()) && this->kept.waits_" + name + "[k])\n        {\n"
+              "          const double adjoint = this->kept.adjoint_" + name + "[k];\n"
+              "          this->kept.adjoint_" + name + "[k] = 0.0;\n          this->kept.waits_" + name + "[k] = 0;\n          --this->waiting;\n"
               "          ilike_model_node_gradient_now_" + name + "(ilike_G, adjoint, parameters, data, " + at + ");\n          again = true;\n        }\n";
     }
     return code + "      }\n    }\n  }\n" + (odes ? indented_code(this->ode_pass_code(false)) + "  break;\n  }\n" : std::string()) + "}\n\n";
@@ -13250,6 +13374,23 @@ private:
                        "(const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term)\n{\n"
                        "  try\n  {\n"
                        "  switch ((int)terms(term, 0))\n  {\n";
+    // (C3570) the large parameters these terms read whose sizes are known: a
+    // term that reads every element of one (a network's weights) is listed as
+    // reading it whole, once, and not by its elements
+    this->find_series();
+    std::string sizes;
+    size_t sized = 0;
+    if (!prior)
+      for (const std::string &name : this->statements_read(statements))
+      {
+        arma::uword rows = 0, columns = 0;
+        if (!this->drawn_extent(name, rows, columns) || (rows*columns < 64))
+          continue;
+        sizes += (sized > 0 ? ", " : "") + ("{" + std::to_string(this->plate_variable_id(name)) + ", ") + std::to_string(rows) + ", " + std::to_string(columns) + "}";
+        sized = sized + 1;
+      }
+    if (sized > 0)
+      structure += "  const double ilike_sizes[][3] = {" + sizes + "}; // (variable, rows, columns)\n";
     for (size_t s = 0; s < statements.size(); ++s)
     {
       const ModelStatement &st = *statements[s];
@@ -13259,7 +13400,12 @@ private:
       std::string body = "terms.push_back(" + std::to_string(s) + ");\n";
       for (const ModelLoop &loop : st.loops) body += "terms.push_back((double)" + loop.index + ");\n";
       for (size_t k = st.loops.size() + 1; k < width; ++k) body += "terms.push_back(0.0);\n";
-      body += this->statement_reads_code(st, context);
+      if (sized > 0)
+        body += "{\n" + std::string(this->series.empty() ? "" : "  ilike_model_series_reads ilike_once; // (each element of a kept node once in the term)\n") +
+                "  const size_t ilike_from = reads.size();\n" + indented_code(this->statement_reads_code(st, context)) +
+                "  ilike_model_whole_reads(reads, ilike_from, ilike_sizes, " + std::to_string(sized) + ");\n}\n";
+      else
+        body += this->statement_reads_code(st, context);
       body += "term += 1.0;\n";
       CodeContext fresh;
       fresh.prior = prior;
@@ -14440,6 +14586,35 @@ inline double ilike_model_scalar(const arma::mat &m, const char *what)
                std::to_string(m.n_cols) + " column(s).");
   return m(0);
 }
+// (C3540) row i of x times the vector b, as a number (x[e, ] %*% b), and its
+// gradient in b given the adjoint a, added to g. Sizes that do not make a
+// number go to the general product, which says what is wrong
+inline double ilike_model_row_times(const arma::mat &x, int i, bool stochastic, const char *row, const arma::mat &b, const char *what)
+{
+  const arma::uword r = ilike_model_row_index(x, i, stochastic, row);
+  if ((b.n_cols != 1) || (b.n_rows != x.n_cols))
+    return ilike_model_scalar(ilike_model_matmul(arma::mat(x.row(r).t()), b, what), what);
+  const double *from = x.memptr() + r, *by = b.memptr();
+  const arma::uword n = x.n_cols, step = x.n_rows;
+  double total = 0.0;
+  for (arma::uword j = 0; j < n; ++j)
+    total += from[j*step]*by[j];
+  return total;
+}
+inline void ilike_model_add_row_times(arma::mat &g, const arma::mat &x, int i, bool stochastic, const char *row, double a, const char *what)
+{
+  const arma::uword r = ilike_model_row_index(x, i, stochastic, row);
+  if ((g.n_cols != 1) || (g.n_rows != x.n_cols))
+  {
+    ilike_model_scalar(ilike_model_matmul(arma::mat(x.row(r).t()), g, what), what);
+    return;
+  }
+  const double *from = x.memptr() + r;
+  double *to = g.memptr();
+  const arma::uword n = x.n_cols, step = x.n_rows;
+  for (arma::uword j = 0; j < n; ++j)
+    to[j] += a*from[j*step];
+}
 // (IF1 (d)) a drawn variable against its declaration in the parameters
 // section: its kind, sizes (-1: not stated) and range
 const double ilike_model_inf = std::numeric_limits<double>::infinity();
@@ -15384,6 +15559,50 @@ inline void ilike_model_read(std::vector<double> &reads, double term, double var
 {
   reads.push_back(term); reads.push_back(variable); reads.push_back(row); reads.push_back(col);
 }
+// (C3570) the reads of one term, from position from on: where they have every
+// element of a variable of known size, they are replaced by one of the whole
+inline void ilike_model_whole_reads(std::vector<double> &reads, size_t from, const double (*sizes)[3], size_t n)
+{
+  static thread_local std::vector<char> seen;
+  for (size_t s = 0; s < n; ++s)
+  {
+    const size_t rows = (size_t)sizes[s][1], size = rows*(size_t)sizes[s][2];
+    if ((reads.size() - from)/4 < size)
+      continue;
+    seen.assign(size, 0);
+    size_t found = 0;
+    double term = 0.0;
+    bool whole = false;
+    for (size_t r = from; r < reads.size(); r += 4)
+    {
+      if (reads[r + 1] != sizes[s][0])
+        continue;
+      term = reads[r];
+      if ((reads[r + 2] < 0.0) || (reads[r + 3] < 0.0))
+        whole = true;
+      else
+      {
+        const size_t e = (size_t)reads[r + 2] + (size_t)reads[r + 3]*rows;
+        if ((e < size) && !seen[e])
+        {
+          seen[e] = 1;
+          ++found;
+        }
+      }
+    }
+    if (!whole && (found < size))
+      continue;
+    size_t to = from;
+    for (size_t r = from; r < reads.size(); r += 4)
+      if (reads[r + 1] != sizes[s][0])
+      {
+        std::copy(reads.begin() + r, reads.begin() + r + 4, reads.begin() + to);
+        to += 4;
+      }
+    reads.resize(to);
+    ilike_model_read(reads, term, sizes[s][0], -1.0, -1.0);
+  }
+}
 inline arma::mat ilike_model_table(const std::vector<double> &values, size_t width)
 {
   arma::mat table(values.size()/width, width);
@@ -16176,11 +16395,30 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                (this->series.at(v) ? "    ilike_model_series_scope ilike_own(parameters, data, false);\n    return ilike_model_node_" + v + "(parameters, data" + passed + ");\n"
                                    : "    return " + now + "(parameters, data" + passed + ");\n") +
                "  }\n  const long ilike_k = " + this->series_place(v) + ";\n  if (ilike_k < 0) return " + now + "(parameters, data" + passed + ");\n"
-               "  if ((ilike_k < (long)ilike_s->known_" + v + ".size()) && ilike_s->known_" + v + "[ilike_k]) return ilike_s->value_" + v + "[ilike_k];\n"
+               "  if ((ilike_k < (long)ilike_s->kept.known_" + v + ".size()) && ilike_s->kept.known_" + v + "[ilike_k]) return ilike_s->kept.value_" + v + "[ilike_k];\n"
                "  const double ilike_x = " + now + "(parameters, data" + passed + ");\n"
-               "  if (ilike_k >= (long)ilike_s->known_" + v + ".size())\n  {\n    const size_t ilike_size = std::max((size_t)ilike_k + 1, 2*ilike_s->known_" + v + ".size());\n"
-               "    ilike_s->known_" + v + ".resize(ilike_size, 0);\n    ilike_s->value_" + v + ".resize(ilike_size, 0.0);\n  }\n"
-               "  ilike_s->value_" + v + "[ilike_k] = ilike_x;\n  ilike_s->known_" + v + "[ilike_k] = 1;\n  return ilike_x;\n}\n\n";
+               "  if (ilike_k >= (long)ilike_s->kept.known_" + v + ".size())\n  {\n    const size_t ilike_size = std::max((size_t)ilike_k + 1, 2*ilike_s->kept.known_" + v + ".size());\n"
+               "    ilike_s->kept.known_" + v + ".resize(ilike_size, 0);\n    ilike_s->kept.value_" + v + ".resize(ilike_size, 0.0);\n  }\n"
+               "  ilike_s->kept.value_" + v + "[ilike_k] = ilike_x;\n  ilike_s->kept.known_" + v + "[ilike_k] = 1;\n  ilike_s->kept.used_" + v + ".push_back((size_t)ilike_k);\n  return ilike_x;\n}\n\n";
+        // (C3530) all its elements, for a statement that reads it whole
+        arma::uword rows = 0, columns = 0;
+        if (this->looped_node(v, rows, columns))
+        {
+          const std::string whole = "arma::mat ilike_model_node_whole_" + v + "(const Parameters &parameters, const Data *data)";
+          const std::string elements = "ilike_model_looped_node(" + std::to_string(rows) + ", " + std::to_string(columns) +
+                                       ", [&](int ilike_i, int ilike_j) { return (double)(ilike_model_node_" + v + "(parameters, data, ilike_i" +
+                                       (st.indices.size() == 2 ? ", ilike_j" : "") + ")); })";
+          // (C3540) the same without a copy, for use within one expression (held keeps
+          // them there when no evaluation does)
+          const std::string held = "const arma::mat &ilike_model_node_held_" + v + "(const Parameters &parameters, const Data *data, arma::mat &&held";
+          node_code += "inline " + whole + ";\ninline " + held + " = arma::mat());\n";
+          body += "inline " + whole + "\n{\n  ilike_model_series_scope *ilike_s = ilike_model_series_scope::of(parameters, data);\n"
+                  "  if (ilike_s == NULL) return " + elements + ";\n"
+                  "  if (ilike_s->kept.whole_" + v + ".is_empty()) ilike_s->kept.whole_" + v + " = " + elements + ";\n  return ilike_s->kept.whole_" + v + ";\n}\n\n"
+                  "inline " + held + ")\n{\n  ilike_model_series_scope *ilike_s = ilike_model_series_scope::of(parameters, data);\n"
+                  "  if (ilike_s == NULL)\n  {\n    held = ilike_model_node_whole_" + v + "(parameters, data);\n    return held;\n  }\n"
+                  "  if (ilike_s->kept.whole_" + v + ".is_empty()) ilike_model_node_whole_" + v + "(parameters, data);\n  return ilike_s->kept.whole_" + v + ";\n}\n\n";
+        }
       }
       this->deferred_node_code += body;
       // what the node reads (I4b), with the same arguments
@@ -16189,8 +16427,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       for (size_t k = 0; k < st.indices.size(); ++k)
         reads_signature += ", int " + st.indices[k]["name"].as_string();
       node_code += reads_signature + ");\n";
-      std::string once; // (C2740: each element of a series that reads several once in a term)
-      if (kept && this->series.at(st.variable))
+      std::string once; // (C2740: each element of a series that reads several once in a term; C3570: of any kept node)
+      if (kept)
         once = "  ilike_model_series_reads ilike_once;\n  const long ilike_k = " + this->series_place(st.variable) + ";\n"
                "  if ((ilike_k >= 0) && !ilike_once.first(\"" + st.variable + "\", ilike_k)) return;\n";
       this->deferred_node_code += reads_signature + ")\n{\n  Parameters parameters; // (no index read here depends on the parameters)\n" + once +
@@ -16226,11 +16464,41 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                         "  ilike_model_series_scope ilike_own(parameters, data, true);\n  ilike_model_node_gradient_" + v + "(ilike_G, ilike_adjoint, parameters, data" + passed + ");\n"
                         "  ilike_own.pass_back(ilike_G);\n  return;\n}\nconst long ilike_k = " + this->series_place(v) + ";\nif (ilike_k < 0)\n{\n"
                         "  ilike_model_node_gradient_now_" + v + "(ilike_G, ilike_adjoint, parameters, data" + passed + ");\n  return;\n}\n"
-                        "if (ilike_k >= (long)ilike_s->waits_" + v + ".size())\n{\n  const size_t ilike_size = std::max((size_t)ilike_k + 1, 2*ilike_s->waits_" + v + ".size());\n"
-                        "  ilike_s->waits_" + v + ".resize(ilike_size, 0);\n  ilike_s->adjoint_" + v + ".resize(ilike_size, 0.0);\n}\n"
-                        "if (!ilike_s->waits_" + v + "[ilike_k])\n{\n  ilike_s->waits_" + v + "[ilike_k] = 1;\n  ++ilike_s->waiting;\n}\nilike_s->adjoint_" + v + "[ilike_k] += ilike_adjoint;\n";
+                        "if (ilike_k >= (long)ilike_s->kept.waits_" + v + ".size())\n{\n  const size_t ilike_size = std::max((size_t)ilike_k + 1, 2*ilike_s->kept.waits_" + v + ".size());\n"
+                        "  ilike_s->kept.waits_" + v + ".resize(ilike_size, 0);\n  ilike_s->kept.adjoint_" + v + ".resize(ilike_size, 0.0);\n}\n"
+                        "if (!ilike_s->kept.waits_" + v + "[ilike_k])\n{\n  ilike_s->kept.waits_" + v + "[ilike_k] = 1;\n  ++ilike_s->waiting;\n  ilike_s->wait_from(ilike_k, ilike_k + 1);\n}\nilike_s->kept.adjoint_" + v + "[ilike_k] += ilike_adjoint;\n";
       }
       this->deferred_node_code += gradient_signature + "\n{\n" + indented_code(gradient_body) + "}\n\n";
+      arma::uword all_rows = 0, all_columns = 0;
+      if (kept && this->looped_node(st.variable, all_rows, all_columns))
+      {
+        // (C3530) the adjoints of all its elements (a matrix's are kept by rows, series_place)
+        const std::string &v = st.variable;
+        const bool two = (st.indices.size() == 2);
+        const std::string given = ", const Parameters &parameters, const Data *data)";
+        const std::string each = "template <class F> inline void ilike_model_node_gradient_each_" + v + "(ilike_model_gradients &ilike_G, const F &ilike_from" + given;
+        const std::string whole = "inline void ilike_model_node_gradient_whole_" + v + "(ilike_model_gradients &ilike_G, const arma::mat &ilike_adjoints" + given;
+        const std::string row = "inline void ilike_model_node_gradient_row_times_" + v + "(ilike_model_gradients &ilike_G, const arma::mat &x, int i, bool stochastic, "
+                                "const char *row, double a, const char *what" + given;
+        const std::string size = std::to_string(two ? all_rows*all_columns : all_rows + 1);
+        node_code += whole + ";\n" + (two ? std::string() : row + ";\n");
+        this->deferred_node_code += each + "\n{\n  ilike_model_series_scope *ilike_s = ilike_model_series_scope::of(parameters, data);\n"
+          "  if ((ilike_s == NULL) || !ilike_s->gradient)\n  {\n    ilike_model_series_scope ilike_own(parameters, data, true);\n"
+          "    ilike_model_node_gradient_each_" + v + "(ilike_G, ilike_from, parameters, data);\n    ilike_own.pass_back(ilike_G);\n    return;\n  }\n"
+          "  if (ilike_s->kept.waits_" + v + ".size() < " + size + ")\n  {\n    ilike_s->kept.waits_" + v + ".resize(" + size + ", 0);\n    ilike_s->kept.adjoint_" + v + ".resize(" + size + ", 0.0);\n  }\n"
+          "  char *ilike_w = ilike_s->kept.waits_" + v + ".data();\n  double *ilike_x = ilike_s->kept.adjoint_" + v + ".data();\n  size_t ilike_e = 0; // (by columns, as a matrix is held)\n  ilike_s->wait_from(0, (long)" + size + ");\n" +
+          (two ? "  for (long ilike_j = 0; ilike_j < " + std::to_string(all_columns) + "; ++ilike_j)\n    for (long ilike_i = 0; ilike_i < " + std::to_string(all_rows) +
+                 "; ++ilike_i)\n    {\n      const long ilike_k = ilike_i*" + std::to_string(all_columns) + " + ilike_j;\n"
+               : "  {\n    for (long ilike_k = 1; ilike_k <= " + std::to_string(all_rows) + "; ++ilike_k)\n    {\n") +
+          "      ilike_s->waiting += (ilike_w[ilike_k] == 0);\n      ilike_w[ilike_k] = 1;\n      ilike_x[ilike_k] += ilike_from(ilike_e++);\n    }\n" + (two ? "" : "  }\n") + "}\n\n" +
+          whole + "\n{\n  const double *ilike_p = ilike_adjoints.memptr();\n  ilike_model_node_gradient_each_" + v +
+          "(ilike_G, [ilike_p](size_t e) { return ilike_p[e]; }, parameters, data);\n}\n\n" +
+          (two ? std::string()
+               : row + "\n{\n  const arma::uword ilike_r = ilike_model_row_index(x, i, stochastic, row);\n  if (x.n_cols != " + std::to_string(all_rows) +
+                 ") // (says what is wrong)\n    ilike_model_scalar(ilike_model_matmul(arma::mat(x.row(ilike_r).t()), arma::mat(" + std::to_string(all_rows) +
+                 ", 1), what), what);\n  const double *ilike_p = x.memptr() + ilike_r;\n  const size_t ilike_n = x.n_rows;\n  ilike_model_node_gradient_each_" + v +
+                 "(ilike_G, [=](size_t e) { return a*ilike_p[e*ilike_n]; }, parameters, data);\n}\n\n");
+      }
       // (C503) its dual value and gradient, for second derivatives: the same
       // code on Dual numbers, seeded as the caller is
       {
@@ -21802,7 +22070,20 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                                  const std::string &role)
   {
     if (this->is_function_value(expression))
+    {
+      // (C3490) a function without arguments beside one that takes the
+      // parameters: called by a generated function that takes them, so that
+      // the recipe's "type" is true of both
+      if (with_parameters && this->is_function_reference(expression) && this->takes_no_arguments(expression))
+      {
+        const std::string f = this->cpp_function(expression, what);
+        const std::string name = "ilike_with_parameters_" + f; // (known to function_name_of() in R)
+        if (this->generated_code.find("arma::mat " + name + "(") == std::string::npos)
+          this->generated_code += "arma::mat " + name + "(const Parameters &parameters)\n{\n  return ::" + f + "();\n}\n\n";
+        return this->placeholder(name, role);
+      }
       return this->function_placeholder(expression, role, what);
+    }
     arma::mat value;
     if (!this->numeric(expression, value))
       this->error(expression, what + " is a matrix (numbers) or a function (cpp::f).");
@@ -21813,24 +22094,32 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return this->placeholder(name, role);
   }
 
-  // TRUE if a function (cpp::f) among these takes no arguments: the
+  // whether a function (cpp::f) of the file is written without arguments
+  bool takes_no_arguments(const RecipeValue &reference)
+  {
+    std::string signature = find_cpp_function_signature(this->user_code, reference["name"].as_string());
+    size_t open = signature.find('('), close = signature.rfind(')');
+    if ((open == std::string::npos) || (close == std::string::npos))
+      return false;
+    return signature.substr(open + 1, close - open - 1).find_first_not_of(" \t\r\n") == std::string::npos;
+  }
+
+  // FALSE if the functions (cpp::f) among these take no arguments: the
   // generated matrix functions then take none either, so that the recipe's
-  // "type" (with or without parameters) is the same for all of them
+  // "type" (with or without parameters) is the same for all of them. When
+  // only some of them take none, TRUE (matrix_placeholder makes the others
+  // take the parameters): with FALSE the others were called without them
   bool functions_take_parameters(const std::vector<RecipeValue> &expressions)
   {
+    bool some_take_none = false;
     for (const RecipeValue &e : expressions)
-      if (this->is_function_reference(e))
+      if (this->is_function_value(e))
       {
-        std::string signature = find_cpp_function_signature(this->user_code, e["name"].as_string());
-        size_t open = signature.find('('), close = signature.rfind(')');
-        if (open != std::string::npos && close != std::string::npos)
-        {
-          std::string inside = signature.substr(open + 1, close - open - 1);
-          if (inside.find_first_not_of(" \t\r\n") == std::string::npos)
-            return false;
-        }
+        if (!this->is_function_reference(e) || !this->takes_no_arguments(e))
+          return true;
+        some_take_none = true;
       }
-    return true;
+    return !some_take_none;
   }
 
   // linear_gaussian(data = y, state = x, matrix = …, covariance = …) or
@@ -32136,6 +32425,38 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             unmoved.push_back(st.variable);
       if (!unmoved.empty())
         algorithm.push_back(RecipeValue(unmoved), "unmoved_variables");
+      // (C3480) the variables that every move changing them moves on a
+      // transformed scale, with the transform: a chain started where it is
+      // infinite could never leave (MCMC refuses such a start). Not when a
+      // move does not say what it changes, or has a kernel of other moves
+      bool all_known = known;
+      for (const Move *m : ordered)
+        all_known = all_known && m->annealed.is_null() && m->kernel_names.empty();
+      RecipeValue moved_on_scale = RecipeValue::list();
+      if (all_known)
+        for (const std::string &v : changed)
+        {
+          RecipeValue transform;
+          bool always = true;
+          for (const Move *m : ordered)
+          {
+            if (!m->moved.count(v))
+              continue;
+            bool here = false;
+            if (m->entry.is_list() && m->entry.contains("transform"))
+              for (size_t k = 0; k < m->entry["transform"].size(); ++k)
+                if (m->entry["transform"][k]["variable"].as_string() == v)
+                {
+                  transform = m->entry["transform"][k];
+                  here = true;
+                }
+            always = always && here;
+          }
+          if (always && !transform.is_null())
+            moved_on_scale.push_back(transform);
+        }
+      if (moved_on_scale.size() > 0)
+        algorithm.push_back(moved_on_scale, "moved_on_scale");
     }
     algorithm.push_back(settings, "settings");
     return algorithm;

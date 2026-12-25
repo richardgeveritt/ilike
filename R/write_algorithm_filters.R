@@ -31,7 +31,7 @@ with_numbers <- function(entry)
 }
 # the settings of a transition or measurement that do not change a run's steps:
 # derivatives, and notes for the engine about what an argument reads
-is_note <- function(keys) grepl("(_vjp|_hvp|gradient|hessian|_numeric$|_parameters_only$)", keys)
+is_note <- function(keys) grepl("(_vjp|_hvp|gradient|hessian|_numeric$|_parameters_only$|_reads$|_reads_automatic$)", keys)
 
 # "A: 0.9" for a number or matrix of the file, "A: the value of the function f" for a function
 matrix_item <- function(symbol, value, w, meaning = NULL, covariance = FALSE)
@@ -44,7 +44,8 @@ matrix_item <- function(symbol, value, w, meaning = NULL, covariance = FALSE)
 }
 
 # x_t given x_{t - 1}, as list(text, where, linear, gaussian); to and from: the symbols
-state_equation <- function(entry, w, to = "x_{t}", from = "x_{t - 1}")
+# (mark: added to the letters, for one of several transitions; reads: what a function of the file is given)
+state_equation <- function(entry, w, to = "x_{t}", from = "x_{t - 1}", mark = "", reads = from)
 {
   kernel = entry$linear_gaussian_transition_model
   if (is.list(kernel))
@@ -59,11 +60,11 @@ state_equation <- function(entry, w, to = "x_{t}", from = "x_{t - 1}")
   if (is.list(entry$sde))
     return(sde_equation(entry$sde, w, to, from))
   if (!is.null(entry$linear_gaussian_transition_matrix))
-    return(list(text = paste0(to, " \\sim ", normal_tex(paste0("A \\, ", from), "Q")), linear = TRUE,
-                where = c(matrix_item("A", entry$linear_gaussian_transition_matrix, w), matrix_item("Q", entry$linear_gaussian_transition_covariance, w, covariance = TRUE))))
+    return(list(text = paste0(to, " \\sim ", normal_tex(paste0("A", mark, " \\, ", from), paste0("Q", mark))), linear = TRUE,
+                where = c(matrix_item(paste0("A", mark), entry$linear_gaussian_transition_matrix, w), matrix_item(paste0("Q", mark), entry$linear_gaussian_transition_covariance, w, covariance = TRUE))))
   if (!is.null(entry$nonlinear_gaussian_transition_function))
-    return(list(text = paste0(to, " \\sim ", normal_tex(paste0("a", bracketed(from)), "Q")), linear = FALSE,
-                where = c(matrix_item("a", entry$nonlinear_gaussian_transition_function, w), matrix_item("Q", entry$nonlinear_gaussian_transition_covariance, w, covariance = TRUE))))
+    return(list(text = paste0(to, " \\sim ", normal_tex(paste0("a", mark, bracketed(reads)), paste0("Q", mark))), linear = FALSE,
+                where = c(matrix_item(paste0("a", mark), entry$nonlinear_gaussian_transition_function, w), matrix_item(paste0("Q", mark), entry$nonlinear_gaussian_transition_covariance, w, covariance = TRUE))))
   if (!is.null(entry$categorical_transition_matrix))
     return(list(text = paste0("\\Pr\\left(", to, " = k \\mid ", from, " = j\\right) = P_{jk}"), linear = FALSE, where = matrix_item("P", entry$categorical_transition_matrix, w)))
   built_in = if (is.list(entry$transition_model)) entry$transition_model else entry$transition_proposal
@@ -92,6 +93,8 @@ state_equation <- function(entry, w, to = "x_{t}", from = "x_{t - 1}")
 describe_transition <- function(recipe, w)
 {
   entries = recipe$transition_model
+  if (length(entries) > 1)
+    return(describe_transitions(recipe, w))
   known = c("linear_gaussian_transition_model", "linear_gaussian_transition_variable", "linear_gaussian_transition_matrix", "linear_gaussian_transition_covariance", "linear_gaussian_transition_matrix_numeric",
             "linear_gaussian_transition_covariance_constant", "nonlinear_gaussian_transition_variable", "nonlinear_gaussian_transition_function", "nonlinear_gaussian_transition_covariance",
             "nonlinear_gaussian_transition_covariance_constant", "transition_model", "simulate_transition_model", "evaluate_log_transition_model", "categorical_transition_matrix", "transition_variable", "type", "sde")
@@ -113,13 +116,65 @@ describe_transition <- function(recipe, w)
       not_described(paste("its transition has the setting", extra[1]))
     e
   })
-  if (length(parts) != 1)
-    not_described("its state has several transitions")
   part = parts[[1]]
   list(linear = part$linear, density = !is.null(part$text) || !is.null(entries[[1]]$evaluate_log_transition_model),
        scheme = part$scheme, nonlinear = part$nonlinear, observed = part$observed, latent = part$latent, state = part$variables,
        item = paste0("Transition, $f\\left(x_{", s, "} \\mid x_{", s, " - 1}\\right)$", if (bridges > 1) ", one step of the filter" else "", ": ", if (is.null(part$text)) "" else paste0("$", part$text, "$, with "), paste(part$where, collapse = "; ")))
 }
+
+# a state of several variables, each with a transition of its own (in the recipe's order, where each comes after those
+# whose new values it reads): x_t^{(1)}, x_t^{(2)}, ... Written from DirectTransitions' order and make_stacked_kalman() (src/)
+state_part <- function(j, time) paste0("x_{", time, "}^{\\left(", j, "\\right)}")
+stacked_parts <- function(parts) if (length(parts) == 1) parts else paste0("\\begin{pmatrix} ", paste(parts, collapse = " \\\\ "), " \\end{pmatrix}")
+describe_transitions <- function(recipe, w)
+{
+  entries = lapply(recipe$transition_model, with_numbers)
+  if (!is.null(recipe$twisting))
+    not_described("twisting of a state with several transitions")
+  names = lapply(entries, function(entry) unique(transition_names(entry)))
+  if (any(lengths(names) != 1))
+    not_described("one of its transitions changes several variables")
+  names = unlist(names)
+  w$state_parts = names
+  known = c("linear_gaussian_transition_model", "linear_gaussian_transition_variable", "linear_gaussian_transition_matrix", "linear_gaussian_transition_covariance", "linear_gaussian_transition_matrix_numeric",
+            "linear_gaussian_transition_covariance_constant", "nonlinear_gaussian_transition_variable", "nonlinear_gaussian_transition_function", "nonlinear_gaussian_transition_covariance",
+            "nonlinear_gaussian_transition_covariance_constant", "transition_model", "simulate_transition_model", "evaluate_log_transition_model", "transition_variable", "transition_given", "transition_state", "type")
+  s = if (is.null(recipe$bridges) || (as.numeric(recipe$bridges) == 1)) "t" else "s"
+  before = paste0(s, " - 1")
+  parts = lapply(seq_along(entries), function(j)
+  {
+    entry = entries[[j]]
+    extra = Filter(function(key) !is_note(key), setdiff(names(entry), known))
+    if (length(extra) > 0)
+      not_described(paste("one of its transitions has the setting", extra[1]))
+    given = as.character(unlist(entry$transition_given))
+    symbol = function(v) state_part(match(v, names), if (v %in% given) s else before)
+    state = if (is.null(entry$transition_state)) names[j] else as.character(unlist(entry$transition_state))
+    if (anyNA(match(c(state, given), names)))
+      not_described("a transition reads a variable that has none")
+    reads = paste(c(paste0("x_{", before, "}"), vapply(given, symbol, character(1))), collapse = ", ")
+    e = state_equation(entry, w, state_part(j, s), stacked_parts(vapply(state, symbol, character(1))), paste0("_{", j, "}"), reads)
+    e$item = paste0(w$document$code(names[j]), ", $", state_part(j, s), "$: ", if (is.null(e$text)) "" else paste0("$", e$text, "$, with "), paste(e$where, collapse = "; "),
+                    if (is.null(e$text) || !is.null(entry$nonlinear_gaussian_transition_function)) paste0(". What the functions read of the state is $", reads, "$") else "")
+    e$density = !is.null(e$text) || !is.null(entry$evaluate_log_transition_model)
+    e
+  })
+  every = function(name) all(vapply(parts, function(e) isTRUE(e[[name]]), logical(1)))
+  list(linear = every("linear"), density = every("density"), several = names,
+       item = c(paste0("Transition, $f\\left(x_{", s, "} \\mid x_{", before, "}\\right)$", if (s == "s") ", one step of the filter" else "", ": the product of the densities below. A draw from it is made in their order, each given the draws before it"),
+                vapply(parts, function(e) paste0("Transition of ", e$item), character(1))))
+}
+# the matrices of the whole state, for the filters that use them
+stacked_matrices_text <- function(recipe, w)
+{
+  n = length(w$state_parts)
+  if (n == 0)
+    return(NULL)
+  c(w$document$paragraph(paste0("$x_{t}$ is here the vector of all the variables of the state, in the order above. Write the transition of each as $x_{t}^{\\left(j\\right)} \\sim \\mathcal{N}\\left(M_{j} \\, x_{t - 1} + L_{j} \\, x_{t}, Q_{j}\\right)$, where $M_{j}$ has the columns of $A_{j}$ for the values at step $t - 1$, $L_{j}$ those for the new values, and both have columns of zeros elsewhere. With $M$ and $L$ made of these, one below the other, and $D$ the block diagonal matrix of the $Q_{j}$,")),
+    w$document$display("A &= \\left(\\mathbf{I} - L\\right)^{-1} M, \\quad Q = \\left(\\mathbf{I} - L\\right)^{-1} D \\left(\\mathbf{I} - L\\right)^{-\\top}"))
+}
+measurement_columns_text <- function(w)
+  if (length(w$state_parts) == 0) NULL else w$document$paragraph("$H$ multiplies the whole state: it is the matrix of the measurement with its columns in the places of the variables that they are for, and columns of zeros for the others.")
 
 # the measurements: list(number, item, kind, H) for each factor that is not the state's prior
 describe_measurements <- function(w, numbers = NULL, inversion = FALSE)
@@ -143,10 +198,11 @@ describe_measurements <- function(w, numbers = NULL, inversion = FALSE)
     index = if (several) paste0("^{(", j, ")}") else ""
     y = paste0("y_{t}", index)
     label = paste0(w$document$code(name), ", $", y, "$: ")
+    state = f$linear_gaussian_data_state_variable
     if (is.list(f$linear_gaussian_data_model))
     {
       a = bound_arguments(f$linear_gaussian_data_model, "linear_gaussian_data_model", w$constants)
-      argument(a, "state_variables")
+      state = argument(a, "state_variables")
       f$linear_gaussian_data_matrix = argument(a, "matrix")
       f$linear_gaussian_data_covariance = argument(a, "covariance")
       unused_arguments(a)
@@ -155,7 +211,7 @@ describe_measurements <- function(w, numbers = NULL, inversion = FALSE)
     R = paste0("R", if (several) paste0("_{", j, "}") else "")
     if (!is.null(f$linear_gaussian_data_matrix))
       return(list(number = k, kind = "linear", label = label, y = y, H = H, R = R,
-                  text = paste0("$", y, " \\sim ", normal_tex(paste0(H, " \\, x_{t}"), R), "$, with ",
+                  text = paste0("$", y, " \\sim ", normal_tex(paste0(H, " \\, ", state_read(state, w)), R), "$, with ",
                                 paste(c(matrix_item(H, f$linear_gaussian_data_matrix, w), matrix_item(R, f$linear_gaussian_data_covariance, w, covariance = TRUE)), collapse = "; "))))
     if (!is.null(f$nonlinear_gaussian_data_function))
     {
@@ -177,6 +233,18 @@ describe_measurements <- function(w, numbers = NULL, inversion = FALSE)
       m$item = paste0(m$label, m$text)
     m
   })
+}
+
+# what a measurement's matrix multiplies: x_t, or some of its variables
+state_read <- function(state, w)
+{
+  names = w$state_parts
+  if (length(names) == 0)
+    return("x_{t}")
+  read = match(unlist(strsplit(as.character(unlist(state)), ";", fixed = TRUE)), names)
+  if ((length(read) == 0) || anyNA(read))
+    not_described("what a measurement reads of the state is not known")
+  stacked_parts(vapply(read, state_part, character(1), time = "t"))
 }
 
 time_index_item <- function(index, w)
@@ -226,7 +294,7 @@ gaussian_likelihood <- function(k, w)
 }
 
 model_items <- function(recipe, w, transition, measurements, index)
-  w$document$items(c(paste0("State $x_{t}$: ", paste(vapply(if (is.null(transition$state)) unique(unlist(lapply(recipe$transition_model, transition_names))) else transition$state, w$document$code, character(1)), collapse = ", "), " in the file"),
+  w$document$items(c(if (length(transition$several) > 0) paste0("State $x_{t} = \\left(", paste(vapply(seq_along(transition$several), state_part, character(1), time = "t"), collapse = ", "), "\\right)$: ", paste(vapply(transition$several, w$document$code, character(1)), collapse = ", "), " in the file, in this order") else paste0("State $x_{t}$: ", paste(vapply(if (is.null(transition$state)) unique(unlist(lapply(recipe$transition_model, transition_names))) else transition$state, w$document$code, character(1)), collapse = ", "), " in the file"),
                      first_state_item(w, transition$observed), transition$item, if (length(measurements) > 0) paste0("Measurement ", vapply(measurements, function(m) m$item, character(1))), time_index_item(index, w)))
 
 # "k times" for several transitions between two steps
@@ -244,19 +312,25 @@ filter_options_not_described <- function(recipe, w, steered = FALSE)
 }
 
 # list(settings, steps): a particle filter on the model of recipe (P particles)
-particle_filter_parts <- function(recipe, w, particles, random_numbers, steps_of = "\\hat{Z}")
+particle_filter_parts <- function(recipe, w, particles, draws = random_draws(), steps_of = "\\hat{Z}")
 {
   document = w$document
   filter_options_not_described(recipe, w, TRUE)
-  if (!identical(as.character(random_numbers), "independent"))
-    w$whole = c(w$whole, paste("random_numbers =", random_numbers))
+  sorted = draws$kind != "independent"
+  sorting = if (draws$kind == "rqmc") "random_numbers = rqmc" else "correlated = crank_nicolson(...)"
+  if (sorted && (!is.null(recipe$is_proposal) || !is.null(recipe$transition_proposal) || !is.null(recipe$lookahead)))
+    stop("write_algorithm: ", sorting, " needs a filter whose particles move by the transition, with no proposal or look-ahead, so the run would stop.", call. = FALSE)
+  if (sorted && any(vapply(recipe$method, function(x) !is.null(x$resampling_scheme), logical(1))))
+    stop("write_algorithm: ", sorting, " resamples sorted particles at every step, so resampling_scheme cannot be chosen, and the run would stop.", call. = FALSE)
   part = function(expression) tryCatch(expression, ilike_not_described = function(e) { w$whole = c(w$whole, conditionMessage(e)); NULL })
   index = ssm_time_index(recipe, w$constants)
   transition = part(describe_transition(recipe, w))
   measurements = part(describe_measurements(w))
   if (!is.null(measurements) && any(vapply(measurements, function(m) m$kind == "simulator", logical(1))))
     w$whole = c(w$whole, "a measurement given by a simulator alone")
-  resampling = part(describe_resampling(list(recipe = recipe), w))
+  resampling = if (sorted) NULL else part(describe_resampling(list(recipe = recipe), w))
+  if (sorted && !is.null(transition) && ((length(transition$observed) > 0) || !is.null(recipe$twisting) || !is.null(recipe$bridges)))
+    w$whole = c(w$whole, paste0(sorting, " with twisting, bridges or exact observations"))
   if (!is.null(transition) && ((length(transition$observed) > 0) || !is.null(recipe$twisting)))
   {
     steered = if (is.null(measurements)) NULL else part(twisted_filter_parts(recipe, w, particles, index, transition, measurements, resampling))
@@ -302,13 +376,14 @@ particle_filter_parts <- function(recipe, w, particles, random_numbers, steps_of
                paste0("First particles: ", if (is.null(first)) "drawn from $p$ (default)" else paste0("drawn from $q_{1}$: ", first)),
                paste0("Later particles: ", if (is.null(recipe$transition_proposal)) "drawn from the transition $f$ (default: the bootstrap filter)" else paste0("drawn from a proposal $q\\left(x_{t} \\mid x_{t - 1}\\right)$: ", move)),
                if (!is.null(lookahead)) paste0("Look-ahead (an auxiliary particle filter): $\\eta_{t}\\left(x_{t}\\right)$ is ", lookahead, "; $\\eta_{t} = 1$ at the last step"),
-               if (!is.null(resampling)) paste0("Resampling: ", resampling$rule, ". Scheme: ", resampling$scheme))
+               if (!is.null(resampling)) paste0("Resampling: ", resampling$rule, ". Scheme: ", resampling$scheme),
+               if (sorted) paste0("Resampling: at every step, of the sorted particles. Random numbers: ", if (draws$kind == "rqmc") "quasi-random points" else "standard normal numbers that are kept from one estimate to the next"))
   g = if (bridged) "g_{s}\\left(X_{i}\\right)" else paste0("g", bracketed("y_{t} \\mid X_{i}"))
   weight_first = paste0("w_{i} &= ", g, if (is.null(first)) "" else " \\, \\frac{p\\left(X_{i}\\right)}{q_{1}\\left(X_{i}\\right)}", if (is.null(lookahead)) "" else " \\, \\eta_{1}\\left(X_{i}\\right)", ", && ", s, " = 1")
   weight_later = paste0("w_{i} &= ", g, if (is.null(move)) "" else " \\, \\frac{f\\left(X_{i} \\mid X_{i}^{-}\\right)}{q\\left(X_{i} \\mid X_{i}^{-}\\right)}",
                         if (is.null(lookahead)) "" else " \\, \\frac{\\eta_{t}\\left(X_{i}\\right)}{\\eta_{t - 1}\\left(X_{i}^{-}\\right)}", ", && ", s, " > 1")
   same = is.null(first) && is.null(move) && is.null(lookahead)
-  steps = c(
+  steps = if (sorted) c(sorted_filter_steps(draws, w, particles, s, g, index), sorted_filter_text(draws, w, particles, s)) else c(
     document$steps(list(
       paste0("For $i = 1, \\ldots, P$, independently: draw $X_{i} \\sim ", if (is.null(first)) "p" else "q_{1}", "$ and set $W_{i} = 1 / P$. Set $\\hat{Z} = 1$."),
       list(paste0("For $", s, " = 1, 2, \\ldots$:"),
@@ -319,6 +394,8 @@ particle_filter_parts <- function(recipe, w, particles, random_numbers, steps_of
            paste0("Move each particle, independently: ", if (same) "" else "keep $X_{i}^{-} = X_{i}$, then ", "draw $X_{i} \\sim ", if (is.null(recipe$transition_proposal)) "f" else "q", "\\left(\\cdot \\mid X_{i}\\right)$", several_times(index), ".")))),
     if (!same) c(document$paragraph("The weights are"), document$display(c(weight_first, weight_later))),
     if (!bridged) document$paragraph(paste0("Here $", g, "$ is the density of the data at step $t$", if (length(measurements) > 1) ", the product over the measurements" else "", ".")))
+  if (sorted)
+    steps = c(steps, document$paragraph(paste0("Here $", g, "$ is the density of the data at step $t$", if (length(measurements) > 1) ", the product over the measurements" else "", ".")))
   list(index = index, transition = transition, measurements = measurements, settings = settings, steps = steps,
        result = if (is.null(lookahead)) "$\\hat{Z}$ estimates the likelihood of the data, and the weighted particles $\\left(X_{i}, W_{i}\\right)$ after the last weighting approximate the distribution of the last state given all the data"
                 else "$\\hat{Z}$ estimates the likelihood of the data, and the weighted particles $\\left(X_{i}, W_{i}\\right)$ at the last step approximate the distribution of the last state given all the data")
@@ -340,6 +417,7 @@ kalman_filter_parts <- function(recipe, w, steady_state)
   several = length(measurements) > 1
   update = "$v = y_{t} - H m$, $S = H P H^{\\top} + R$ and $K = P H^{\\top} S^{-1}$; then $\\log L \\leftarrow \\log L + \\log \\mathcal{N}\\left(y_{t}; H m, S\\right)$, $m \\leftarrow m + K v$ and $P \\leftarrow P - K S K^{\\top}$"
   steps = c(
+    stacked_matrices_text(recipe, w), measurement_columns_text(w),
     document$steps(list(
       "Set $m = m_{1}$ and $P = P_{1}$, the mean and covariance matrix of $x_{1}$, and $\\log L = 0$.",
       Filter(Negate(is.null), list("For $t = 1, 2, \\ldots$ to the last step:",
@@ -410,11 +488,11 @@ enk_measurements <- function(recipe, w, inversion = FALSE)
 
 # --- the ensemble Kalman filter -----------------------------------------------------------
 
-ensemble_filter_parts <- function(recipe, w, members, shifter, estimator, random_numbers, smoother, lag)
+ensemble_filter_parts <- function(recipe, w, members, shifter, estimator, draws, smoother, lag)
 {
   document = w$document
-  if (!identical(as.character(random_numbers), "independent"))
-    w$whole = c(w$whole, paste("random_numbers =", random_numbers))
+  if ((draws$kind == "rqmc") && identical(estimator, "unbiased_gaussian"))
+    stop("write_algorithm: random_numbers = rqmc is not available with estimator = unbiased_gaussian, so the run would stop.", call. = FALSE)
   if (any(vapply(recipe$factor, function(f) !is.null(f$latent_measurement), logical(1))))
     w$whole = c(w$whole, "data that read a latent Gaussian observation")
   part = function(expression) tryCatch(expression, ilike_not_described = function(e) { w$whole = c(w$whole, conditionMessage(e)); NULL })
@@ -434,14 +512,16 @@ ensemble_filter_parts <- function(recipe, w, members, shifter, estimator, random
   density = if (unbiased) "\\hat{\\mathcal{N}}\\left(y_{t}\\right)" else "\\mathcal{N}\\left(y_{t}; \\bar{h}, S\\right)"
   h = if (length(kinds) > 0 && all(kinds == "linear")) "H X_{j}" else if (all(kinds == "nonlinear")) "h\\left(X_{j}\\right)" else "\\text{the mean of } y_{t} \\text{ given } x_{t} = X_{j}"
   steps = if (length(w$whole) > 0) NULL else c(
+    if (any(kinds == "linear")) measurement_columns_text(w),
     document$steps(list(
-      "For $j = 1, \\ldots, N$, independently: draw $X_{j} \\sim p$. Set $\\log \\hat{L} = 0$.",
+      paste0("For $j = 1, \\ldots, N$", if (draws$kind == "rqmc") "" else ", independently", ": draw $X_{j} \\sim p$. Set $\\log \\hat{L} = 0$."),
       Filter(Negate(is.null), list("For $t = 1, 2, \\ldots$ to the last step:",
-        paste0("Predict, if $t > 1$: for each member, independently, draw $X_{j} \\sim f\\left(\\cdot \\mid X_{j}\\right)$", several_times(index), "."),
+        paste0("Predict, if $t > 1$: for each member", if (draws$kind == "rqmc") "" else ", independently", ", draw $X_{j} \\sim f\\left(\\cdot \\mid X_{j}\\right)$", several_times(index), "."),
         paste0(if (several) "For each measurement in turn (with its own $y_{t}$, $H$ and $R$, from the members that the one before left): f" else "F", "ind the predicted measurements $h_{j} = ", h, "$ and $S$, below, and add $\\log ", density, "$ to $\\log \\hat{L}$. Then update the members, as below."),
         if (smoother) "Update the smoothed past, below.")))),
     document$paragraph("The update is"), document$display(update$lines), unlist(lapply(update$text, document$paragraph)),
     if (unbiased) unbiased_density_text(w, "y_{t}"),
+    ensemble_draws_text(draws, identical(shifter$name, "stochastic"), w),
     if (smoother) c(document$paragraph(paste0("The smoothed past: member $j$ also keeps a value $X_{j}^{(l)}$ of the state at every step $l$ up to $t$. With $F_{j}$ and $X_{j}$ the member before and after the update at step $t$, ",
                                               if (lag > 0) paste0("for the last $", number_tex(lag), "$ steps $l$ before $t$") else "for every step $l$ before $t$")),
                       document$display("X_{j}^{(l)} &\\leftarrow X_{j}^{(l)} + C_{l} \\, C_{F}^{+} \\left(X_{j} - F_{j}\\right)"),
@@ -462,9 +542,9 @@ describe_filter <- function(run, w)
   recipe = run$recipe
   w$own_filter = TRUE
   parts = switch(run$name,
-                 PF = particle_filter_parts(recipe, w, run$number_of_particles, run$random_numbers),
+                 PF = particle_filter_parts(recipe, w, run$number_of_particles, random_draws(run$random_numbers, recipe$pf_scramble)),
                  KF = kalman_filter_parts(recipe, w, run$steady_state),
-                 EnKF = ensemble_filter_parts(recipe, w, run$number_of_particles, shifter_of(recipe, w), as.character(run$estimator), run$random_numbers, isTRUE(run$smoother), run$lag))
+                 EnKF = ensemble_filter_parts(recipe, w, run$number_of_particles, shifter_of(recipe, w), as.character(run$estimator), random_draws(run$random_numbers, recipe$enk_scramble), isTRUE(run$smoother), run$lag))
   out = c(document$heading("Model"),
           document$paragraph(paste0(c(PF = "A particle filter", KF = "The Kalman filter", EnKF = "An ensemble Kalman filter")[[run$name]], " is run on the state-space model")))
   out = c(out, if (is.null(parts$transition) || is.null(parts$measurements)) factor_items(w) else tryCatch(model_items(recipe, w, parts$transition, parts$measurements, parts$index),
@@ -646,12 +726,15 @@ inner_filter_section <- function(k, w)
     for (option in c("model", "iterations_to_store", "parallel", "grain_size", "path"))
       argument(a, option)
     prepare_description(list(recipe = node$model), inner)
+    draws = if (node$type == "kf") random_draws() else filter_draws(a, node$type)
+    if ((draws$kind != "independent") && enters_with_data(k, w))
+      stop("write_algorithm: ", if (draws$kind == "rqmc") "random_numbers = rqmc" else "correlated = ...", " is not available for a filter whose observations enter one at a time (sequence = data(...)), so the run would stop.", call. = FALSE)
     parts = switch(node$type,
-      pf = particle_filter_parts(node$model, inner, argument(a, "particles"), argument(a, "random_numbers")),
+      pf = particle_filter_parts(node$model, inner, argument(a, "particles"), draws),
       kf = kalman_filter_parts(node$model, inner, argument(a, "steady_state")),
       enkf = {
         argument(a, "lag")
-        ensemble_filter_parts(node$model, inner, argument(a, "ensemble_members"), list(name = argument(a, "shifter"), default = ""), argument(a, "estimator"), argument(a, "random_numbers"), FALSE, 0)
+        ensemble_filter_parts(node$model, inner, argument(a, "ensemble_members"), list(name = argument(a, "shifter"), default = ""), argument(a, "estimator"), draws, FALSE, 0)
       })
     exchange = NULL
     if (!is.null(node$parameters$exchange_below))
@@ -672,7 +755,7 @@ inner_filter_section <- function(k, w)
       document$paragraph(paste0("The value of $", factor_symbol(name), "\\left(X\\right)$ is $", if (node$type == "kf") "L" else if (node$type == "pf") "\\hat{Z}" else "\\hat{L}",
                                 "$ below, from ", c(pf = "a particle filter", kf = "the Kalman filter", enkf = "an ensemble Kalman filter")[[node$type]], " on the model of ", if (is.character(node$import_path)) document$code(basename(node$import_path)) else "another file",
                                 " with the parameters $X$ held at their values, which its functions may read. The letters in this section are its own.")),
-      items, if (length(parts$settings) > 0) document$items(parts$settings), parts$steps, document$paragraph(paste0("Here ", parts$result, ".")), if (enters_with_data(k, w)) following_text(k, node$type, w, exchange))
+      items, if (length(parts$settings) > 0) document$items(parts$settings), parts$steps, document$paragraph(paste0("Here ", parts$result, ".")), filter_correlated_text(draws, node$type, factor_symbol(name), w), if (enters_with_data(k, w)) following_text(k, node$type, w, exchange))
   }, ilike_not_described = function(e) e)
   if (inherits(text, "condition"))
     return(list(reason = conditionMessage(text)))

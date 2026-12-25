@@ -143,6 +143,7 @@ public:
   // threshold (EnsembleKalmanFilter::run_with_threshold)
   double evaluate_with_threshold(const Parameters &parameters, double threshold, bool &below);
   bool carries_over() const;
+  bool carries_random_numbers() const { return this->carries_over(); }
   void carry_over_from(const LikelihoodEstimatorOutput &previous,
                        const Parameters &previous_parameters,
                        const Parameters &new_parameters,

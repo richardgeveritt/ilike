@@ -29,7 +29,14 @@
 #' far better than the bounded ones. Set transform = FALSE to work on the
 #' parameters' own scale (the normal then puts some draws outside the support,
 #' which only lowers the estimate's precision). Simplex, covariance and
-#' correlation parameters are refused.
+#' correlation parameters are refused. So is a model in which the parameters
+#' change a normalising constant that is not known, or is estimated
+#' (normaliser = sav(...)): the density of each draw needs its exact value. (A
+#' path, below, is refused only if it changes the factors of that distribution.)
+#' For the same reason a likelihood that is an estimate is refused: by a
+#' particle or ensemble Kalman filter, from simulated data (sbi), or an
+#' integral by is(...) or smc(...). Along a path only the factors that it
+#' changes have to be exact.
 #'
 #' The standard error is that of the estimate of log Z from Fruhwirth-Schnatter
 #' (2004), with the variance of the posterior draws' term from batch means (the
@@ -118,6 +125,20 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
   warn_flat_evidence(recipe, "bridge_sampling")
   if (!(is.character(bridge) && (base::length(bridge) == 1) && (bridge %in% c("normal", "path"))))
     stop("bridge_sampling: bridge is \"normal\" or \"path\".", call. = FALSE)
+  # (write_algorithm() stops here)
+  described = prepare_recipe(recipe, algorithm, constants)
+  path = if (bridge == "path") get_smc_sequences(described$recipe, described$constants) else NULL
+  bridge_refuse_constants(described$recipe, if (bridge == "path") path$sequences else NULL)
+  if (bridge == "normal")
+    bridge_refuse_estimates(described$recipe)
+  if ((bridge == "normal") || (base::length(path$sequences) == 1))
+    prepared_run("bridge_sampling", algorithm = algorithm, settings = described$settings, recipe = described$recipe, constants = described$constants, algorithm_parameters = list(),
+                 sequences = path, bridge = bridge, sampler = sampler, samples_given = !is.null(samples), burn_in = burn_in, seed = seed, tolerance = tolerance,
+                 max_iterations = max_iterations, transform = transform, grid = grid, discard = discard, initial_values = initial_values, pilot = pilot,
+                 rounds = if (is.null(list(...)$rounds)) 1 else list(...)$rounds,
+                 inner_calls = if (bridge == "path") path_inner_calls(recipe, path, sampler, algorithm, seed, initial_values, 0, c(list(...)[setdiff(names(list(...)), "rounds")], list(constants = constants)), FALSE)
+                               else if (is.null(samples)) list(list(name = "MCMC", call = c(list(MCMC, recipe = recipe, constants = constants, seed = seed), if (!is.null(algorithm)) list(algorithm = algorithm),
+                                                                                             if (!is.null(initial_values)) list(initial_values = initial_values)))))
   if (bridge == "path")
   {
     if (identical(grid, "tuned"))
@@ -427,7 +448,13 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
   if (is.null(log_weights))
     log_weights = lapply(draws, function(n) rep(0, n))
   normalised = function(lw) { w = exp(lw - max(lw)); w/sum(w) }
-  log_mean = function(lw, x) { m = max(x); log(sum(normalised(lw)*exp(x - m))) + m }
+  # (the logs added before their exponentials: a weight can underflow where exp(x) is large)
+  log_mean = function(lw, x)
+  {
+    used = lw > -Inf
+    log_sum = function(v) max(v) + log(sum(exp(v - max(v))))
+    log_sum(lw[used] + x[used]) - log_sum(lw[used])
+  }
   # the effective size of a run's draws for a log ratio: the weights' (SMC);
   # for an MCMC run's correlated draws, from batch means of the values
   effective = function(l, x)
@@ -605,6 +632,70 @@ bridge_log_density <- function(recipe, algorithm, constants, seed, index = matri
   prepared = prepare_recipe(recipe, algorithm, constants)
   function(point)
     as.numeric(suppressMessages(do_evaluate_log(prepared$recipe, prepared$constants, list(), point, index, "", seed)))
+}
+
+# whether a factor's value is an estimate, made with random numbers: from
+# simulated data, a particle or ensemble Kalman filter, points or an SMC
+# sampler for an integral (not with as = ..., where the points are
+# parameters), a coin, or for a normalising constant
+factor_is_estimated <- function(f)
+{
+  if (!is.list(f))
+    return(FALSE)
+  inner = f$algorithmic_likelihood
+  (!is.null(f$sbi_likelihood) && is.null(f$bernoulli_factory)) || !is.null(f$bernoulli_factory$points) || !is.null(f$unnormalised_normaliser) ||
+    (!is.null(inner) && !(inner$type %in% c("kf", "ssm", "forward", "laplace")) && is.null(inner$parameters$as))
+}
+
+# (C3620) the normal bridge evaluates the whole target at each draw: a factor
+# that is an estimate would be made again there, and the bridge's identity is
+# for a function of the point. (Along a path only the annealed factors are
+# evaluated, and those have to be exact already.)
+bridge_refuse_estimates <- function(recipe)
+{
+  estimated = which(vapply(recipe$factor, function(f) factor_is_estimated(f) && is.null(f$surrogate), logical(1)))
+  if (base::length(estimated) > 0)
+    stop("bridge_sampling: the factor", if (base::length(estimated) > 1) "s " else " ", paste(recipe$factor_names[estimated], collapse = ", "),
+         if (base::length(estimated) > 1) " are estimates, whose values change" else " is an estimate, whose value changes",
+         " with the random numbers, and the bridge needs the exact density of each draw, so the estimate of the evidence would be wrong. ",
+         "IS() and SMC() estimate the evidence with such factors.", call. = FALSE)
+  invisible(NULL)
+}
+
+# (C3610) the bridges evaluate the target at the draws. Where a parameter of an
+# unnormalised distribution's constant varies, the target has 1/Z, which is not
+# known (its value would be left out) or is an estimate, made again at each
+# evaluation (the bridge's identity is for a function of the point). A path is
+# refused only if it changes that distribution's factors: elsewhere the
+# constant is the same in both densities of a bridge, at any draw.
+bridge_refuse_constants <- function(recipe, sequences = NULL)
+{
+  estimated = unlist(lapply(recipe$factor, function(f) if (is.list(f)) f$unnormalised_normaliser$variable))
+  varying = as.character(unlist(recipe$unnormalised_parameters))
+  # (those written as a block have an inner model instead of an entry; [[ ]]: $ would take a longer name)
+  engines = recipe[["unnormalised_engines"]]
+  for (field in c(recipe[["unnormalised"]], lapply(names(engines), function(x) list(variable = x, normaliser = engines[[x]]$normaliser))))
+  {
+    x = as.character(field$variable)
+    parameters = as.character(unlist(field$normaliser))
+    is_estimated = x %in% estimated
+    if (base::length(sequences) == 0)
+      affected = is_estimated || any(parameters %in% varying)
+    else
+      affected = any(vapply(sequences, function(s)
+      {
+        moved = identical(as.character(s$builtin), "parameter") && (as.character(s$arguments[[1]]) %in% parameters)
+        listed = if (is.null(s$arguments$factors)) seq_along(recipe$factor) else as.integer(s$arguments$factors)
+        own = recipe$factor_names[listed] %in% c(x, paste0(x, c("_potential", "_normaliser")))
+        any(own) && (moved || is_estimated || any(parameters %in% varying))
+      }, logical(1)))
+    if (affected)
+      stop("bridge_sampling: the normalising constant of the distribution of ", x, ", which depends on ", paste(parameters, collapse = ", "), ", is ",
+           if (is_estimated) "estimated (normaliser = ...), and the bridge needs the exact density of each draw" else "not known, and the density of each draw needs it",
+           ", so the estimate of the evidence would be wrong. ", if (is_estimated) "IS() and SMC() estimate the evidence with it."
+           else paste0("Estimate the constant, ", x, " ~ ...(..., normaliser = sav(points = M, at = ..., normalise = smc())), and use IS() or SMC()."), call. = FALSE)
+  }
+  invisible(NULL)
 }
 
 # (path-sampling.md PS-11) the factors that read s must be exact along a

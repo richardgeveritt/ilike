@@ -161,3 +161,27 @@ test_that("path sampling by MCMC at fixed powers with bridges; and annealing wit
   expect_lt(abs(e$Estimate - exact)/e$StandardError, 4)
   expect_error(estimate("annealing(p, [0, 1])", grid = c(0, 0.5, 1)), "list the factors to anneal")
 })
+
+test_that("the split-merge sampler where the factor of the allocations is itself raised to a power", {
+  skip_on_cran()
+  # the first particles have uniform labels; the target is p(z)^0.3 times the likelihood, or its power 0.3
+  y = c(-1.2, -0.9, 0.3, 1.1, 1.4)
+  Z = as.matrix(expand.grid(rep(list(1:5), 5)))
+  log_prior = apply(Z, 1, function(z) sum(lgamma(1 + tabulate(z, 5))))
+  log_lik = apply(Z, 1, function(z) sum(vapply(unique(z), function(k) { v = y[z == k]; V = 0.25*diag(length(v)) + 4; -0.5*(length(v)*log(2*pi) + determinant(V)$modulus[1] + sum(v*solve(V, v))) }, 1)))
+  clusters = function(z) apply(z, 1, function(v) length(unique(v)))
+  for (case in list(list("[p]", 1, ""), list("[p, mu]", 0.3, "anneal = true")))
+  {
+    P = exp(0.3*log_prior + case[[2]]*log_lik)
+    exact = vapply(1:5, function(k) sum(P[clusters(Z) == k]), 1)/sum(P)
+    n = 40000
+    run = mis_run(c("data { y = [-1.2, -0.9, 0.3, 1.1, 1.4] }", "model {", "  p ~ dirichlet([1, 1, 1, 1, 1])", "  for (i in 1:5) z[i] ~ categorical(p)", "  for (k in 1:5) mu[k] ~ norm(0, 2)",
+                    "  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)", "  integrate p with conjugate", "  integrate mu with conjugate", "}", "algorithm s {",
+                    paste0("  move s = conditional_smc(z, particles = 3, sequence = split_merge(", case[[3]], "))"), "  proposal = density(simulate = cpp::draw_z, log = cpp::log_z)", "  termination = iterations(3)",
+                    paste0("  sequence = annealing(q, [0, 0.1, 0.3, 1], factors = ", case[[1]], ")"), "}", "cpp {",
+                    "Parameters draw_z(RandomNumberGenerator &rng) { Parameters out; arma::mat z(5, 1); for (int i = 0; i < 5; ++i) z(i) = std::min(5.0, std::floor(5.0*runif(rng)) + 1.0); out[\"z\"] = z; return out; }",
+                    "double log_z(const Parameters &p) { return -5.0*std::log(5.0); }", "}"), n)
+    x = as.matrix(run$o[run$o$Target == 3, paste0("z_", 1:5)])
+    expect_lt(max(abs(tabulate(clusters(x), 5)/n - exact)), 0.012)
+  }
+})
