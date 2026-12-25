@@ -6621,7 +6621,9 @@ source_generated_cpp <- function(model_for_compilation_name, filenames)
     cache_dir  <- tools::R_user_dir("ilike", "cache")
     header_files <- sort(list.files(system.file("include", package = "ilike"), full.names = TRUE))
     header_list  <- tempfile()
-    writeLines(unname(tools::md5sum(header_files)), header_list)
+    # (and the flags of model_compile_flags(), where there are any: a model built
+    # without them must not be used again)
+    writeLines(c(unname(tools::md5sum(header_files)), if (Sys.info()[["sysname"]] == "Linux") "-fno-gnu-unique"), header_list)
     header_hash  <- substr(tools::md5sum(header_list)[[1]], 1, 8)
     unlink(header_list)
     ver_dir    <- file.path(cache_dir, paste0("h-", header_hash))
@@ -6658,7 +6660,7 @@ source_generated_cpp <- function(model_for_compilation_name, filenames)
     # when sourceCpp compiles from the cache directory.
     ilike_dirs = unique(normalizePath(dirname(filenames), mustWork = FALSE))
     ilike_dir_flags = paste0("-I", shQuote(ilike_dirs))
-    new_cppflags = paste(c(include_flags, ilike_dir_flags), collapse = " ")
+    new_cppflags = paste(c(include_flags, ilike_dir_flags, model_compile_flags()), collapse = " ")
     if (nchar(old_cppflags) > 0) new_cppflags = paste(new_cppflags, old_cppflags)
     new_libs = paste(lib_flags, collapse = " ")
     if (nchar(old_libs) > 0) new_libs = paste(new_libs, old_libs)
@@ -6676,6 +6678,29 @@ source_generated_cpp <- function(model_for_compilation_name, filenames)
     # compile() does not ask for a version line: no version explains it.
     tryCatch(Rcpp::sourceCpp(cache_file, echo = FALSE, cacheDir = build_dir),
              error = function(e) stop(as_ilike_load_error(e)))
+}
+
+# Extra flags for compiling a model. On Linux, g++ marks the static and
+# thread_local variables of inline functions and templates as "unique", and the
+# dynamic linker then gives every loaded library the same one, also libraries
+# loaded separately, as R loads models. The generated code keeps values within
+# an evaluation in such variables, under the same names in every model but laid
+# out for that model's own variables, so a second model used the first one's
+# storage and crashed (or could find values that the first had kept). With
+# -fno-gnu-unique each model has its own, as on macOS and Windows. clang makes
+# no such symbols and does not know the flag, so the compiler is asked once.
+model_compile_flags = function(sysname = Sys.info()[["sysname"]], compiler = NULL)
+{
+  if (sysname != "Linux")
+    return(character(0))
+  if (is.null(compiler) && !is.null(.ilike_env$model_compile_flags))
+    return(.ilike_env$model_compile_flags)
+  cxx = if (is.null(compiler)) system2(file.path(R.home("bin"), "R"), c("CMD", "config", "CXX"), stdout = TRUE) else compiler
+  takes = system(paste(paste(cxx, collapse = " "), "-fno-gnu-unique -fsyntax-only -x c++ /dev/null"), ignore.stdout = TRUE, ignore.stderr = TRUE) == 0
+  flags = if (takes) "-fno-gnu-unique" else character(0)
+  if (is.null(compiler))
+    .ilike_env$model_compile_flags = flags
+  flags
 }
 
 # A lock for compiling one model: a directory, since creating one is atomic on
