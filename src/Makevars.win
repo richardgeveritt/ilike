@@ -13,7 +13,10 @@ PKG_CPPFLAGS += -DHIGHFIVE_USE_BOOST=0
 # HDF5 from Rtools' toolchain (static: --static adds the libraries it needs)
 PKG_CPPFLAGS += $(shell pkg-config --cflags hdf5 2>/dev/null)
 PKG_LIBS += $(shell pkg-config --static --libs hdf5 2>/dev/null || echo "-lhdf5 -lsz -laec -lz")
-MAKEFLAGS += -j$(NUMBER_OF_PROCESSORS)
+# As many jobs as there are cores, unless the caller limits them, as with
+# MAKEFLAGS="-j4" R CMD INSTALL (the last -j given is the one make uses, so
+# adding one here would override it).
+MAKEFLAGS += $(shell echo " $$MAKEFLAGS" | grep -Eq ' (-[A-Za-z]*j|--jobs)' || echo "-j$(NUMBER_OF_PROCESSORS)")
 
 # R passes the object list to make on the command line, which Windows cuts
 # at about 8,191 characters: with 315 sources the last 13 objects were

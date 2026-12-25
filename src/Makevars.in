@@ -5,7 +5,10 @@ PKG_CPPFLAGS += -I@HIGHFIVE_INC@
 PKG_CPPFLAGS += -DHIGHFIVE_USE_EIGEN=0
 PKG_LIBS += $(shell ${R_HOME}/bin/Rscript -e "RcppParallel::RcppParallelLibs()") $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 PKG_LIBS += @HDF5_LIBS@
-MAKEFLAGS += -j$(shell nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1)
+# As many jobs as there are cores, unless the caller limits them, as with
+# MAKEFLAGS="-j4" R CMD INSTALL (the last -j given is the one make uses, so
+# adding one here would override it).
+MAKEFLAGS += $(shell echo " $$MAKEFLAGS" | grep -Eq ' (-[A-Za-z]*j|--jobs)' || echo "-j$$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1)")
 
 .PHONY: all
 all: $(SHLIB)
