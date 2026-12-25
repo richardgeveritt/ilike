@@ -41,7 +41,7 @@ other constraints) stops with a message naming the statement.
 ## Usage
 
 ``` r
-convert_stan_model(model, data = list(), output = NULL, overwrite = FALSE)
+convert_stan_model(model, data = list(), output = NULL, overwrite = FALSE, data_file = NULL)
 ```
 
 ## Arguments
@@ -61,6 +61,13 @@ convert_stan_model(model, data = list(), output = NULL, overwrite = FALSE)
 - overwrite:
 
   (optional) If TRUE, an existing output file is replaced.
+
+- data_file:
+
+  (optional) A file to write the data to (as an RDS file), for data too
+  large to write as text. The vectors and matrices go there, and the
+  converted file reads them when it is run; the numbers become constants
+  of the file.
 
 ## Value
 

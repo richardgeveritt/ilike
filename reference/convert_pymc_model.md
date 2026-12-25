@@ -11,7 +11,7 @@ RETICULATE_PYTHON to choose one.
 ## Usage
 
 ``` r
-convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL)
+convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL, data_file = NULL)
 ```
 
 ## Arguments
@@ -33,6 +33,13 @@ convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL)
 
   (optional) When `model` is a script: the Python variable that holds
   the model, needed when the script builds more than one.
+
+- data_file:
+
+  (optional) A file to write the data to (as an RDS file), for data too
+  large to write as text. The vectors and matrices go there, and the
+  converted file reads them when it is run; the numbers become constants
+  of the file.
 
 ## Value
 

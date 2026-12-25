@@ -215,7 +215,14 @@ constant is the same Z (Gronau et al. 2017, section 4). A normal fits
 the mapped draws far better than the bounded ones. Set transform = FALSE
 to work on the parameters' own scale (the normal then puts some draws
 outside the support, which only lowers the estimate's precision).
-Simplex, covariance and correlation parameters are refused.
+Simplex, covariance and correlation parameters are refused. So is a
+model in which the parameters change a normalising constant that is not
+known, or is estimated (normaliser = sav(...)): the density of each draw
+needs its exact value. (A path, below, is refused only if it changes the
+factors of that distribution.) For the same reason a likelihood that is
+an estimate is refused: by a particle or ensemble Kalman filter, from
+simulated data (sbi), or an integral by is(...) or smc(...). Along a
+path only the factors that it changes have to be exact.
 
 The standard error is that of the estimate of log Z from
 Fruhwirth-Schnatter (2004), with the variance of the posterior draws'

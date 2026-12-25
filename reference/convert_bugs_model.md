@@ -27,7 +27,8 @@ convert_bugs_model(
   data = list(),
   dialect = c("jags", "bugs", "nimble"),
   output = NULL,
-  overwrite = FALSE
+  overwrite = FALSE,
+  data_file = NULL
 )
 ```
 
@@ -54,6 +55,13 @@ convert_bugs_model(
 - overwrite:
 
   (optional) If TRUE, an existing output file is replaced.
+
+- data_file:
+
+  (optional) A file to write the data to (as an RDS file), for data too
+  large to write as text. The vectors and matrices go there, and the
+  converted file reads them when it is run; the numbers become constants
+  of the file.
 
 ## Value
 

@@ -74,7 +74,9 @@ MCMC(
   (optional) A list of lists containing the initial values for the
   chains. If not given, each of the number_of_chains chains starts at an
   independent draw from the recipe's is_proposal, or from the prior if
-  the recipe has no is_proposal.
+  the recipe has no is_proposal. A value has to be strictly inside the
+  parameter's limits (above 0 for a standard deviation) if all the moves
+  that change it work on a transformed scale, as nuts does.
 
 - parallel:
 

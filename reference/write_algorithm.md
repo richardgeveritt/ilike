@@ -9,9 +9,13 @@ Writes, in LaTeX or markdown, the algorithm that a call to
 [`EnKF`](https://richardgeveritt.github.io/ilike/reference/EnKF.md),
 [`IENKI`](https://richardgeveritt.github.io/ilike/reference/IENKI.md),
 [`MFDS`](https://richardgeveritt.github.io/ilike/reference/MFDS.md),
-[`maximise`](https://richardgeveritt.github.io/ilike/reference/maximise.md)
+[`maximise`](https://richardgeveritt.github.io/ilike/reference/maximise.md),
+[`Laplace`](https://richardgeveritt.github.io/ilike/reference/Laplace.md),
+[`INLA`](https://richardgeveritt.github.io/ilike/reference/INLA.md),
+[`unbiased_MCMC`](https://richardgeveritt.github.io/ilike/reference/unbiased_MCMC.md),
+[`path_sampling`](https://richardgeveritt.github.io/ilike/reference/path_sampling.md)
 or
-[`unbiased_MCMC`](https://richardgeveritt.github.io/ilike/reference/unbiased_MCMC.md)
+[`bridge_sampling`](https://richardgeveritt.github.io/ilike/reference/bridge_sampling.md)
 would run: its target or sequence of targets, its settings, its steps,
 and for each move the proposal, the acceptance probability and the
 adaptation as formulas. Put the function around the call, exactly as you
@@ -38,9 +42,10 @@ write_algorithm(
 - call:
 
   A call to `MCMC`, `SMC` (or `SMC_with_MCMC` or `SMC_marginal`), `IS`,
-  `PF`, `KF`, `EnKF`, `IENKI`, `MFDS`, `maximise` or `unbiased_MCMC`,
-  e.g. `MCMC("model.ilike", number_of_chains = 4)`. Its `results_name`
-  is ignored.
+  `PF`, `KF`, `EnKF`, `IENKI`, `MFDS`, `maximise`, `find_root`,
+  `Laplace`, `INLA`, `unbiased_MCMC`, `path_sampling` or
+  `bridge_sampling`, e.g. `MCMC("model.ilike", number_of_chains = 4)`.
+  Its `results_name` is ignored.
 
 - format:
 
@@ -117,19 +122,19 @@ file; moves on elements; `gibbs`; the piecewise-deterministic moves
 `delayed_rejection`, and delayed acceptance (`screen`); the reversible
 jumps `birth_death` and `rj`, with their averages (`points`) and
 bridges; `exchange` for the parameters of a distribution with an unknown
-normalising constant (not yet in SMC); the split-merge sampler
+normalising constant; the split-merge sampler
 `conditional_smc(z, sequence = split_merge())`; `involution`; `annealed`
 and `averaged` (over candidates, or over the paths of a filter; not yet
-the latter, nor `annealed` with bridges, in SMC); the moves on latent
-variables `conditional_smc`, `conditional_is`, `sample_path`, `ffbs` and
-`pimh`; the adaptation methods `am`, `rb_am`, `scaled_am`, `scale`,
-`componentwise_am`, `pc_am`, `online_pc_am`, `dual_averaging`,
-`control_variate`, `precondition`, `score_fit` (with
-`metric = hierarchical` of `hmc`, `nuts` and `langevin`), `spsa` and
-`acceptance_rate` (one, or several together), and adaptation by a
-function of the file, and in SMC `smc_adapt` with `gaussian`, `esjd`,
-`pretune`, `score_fit` and `low_rank` (one, or several together); and
-changes of variable by logarithms and logits.
+the latter in SMC); the moves on latent variables `conditional_smc`,
+`conditional_is`, `sample_path`, `ffbs` and `pimh`; the adaptation
+methods `am`, `rb_am`, `scaled_am`, `scale`, `componentwise_am`,
+`pc_am`, `online_pc_am`, `dual_averaging`, `control_variate`,
+`precondition`, `score_fit` (with `metric = hierarchical` of `hmc`,
+`nuts` and `langevin`), `spsa` and `acceptance_rate` (one, or several
+together), and adaptation by a function of the file, and in SMC
+`smc_adapt` with `gaussian`, `esjd`, `pretune`, `score_fit` and
+`low_rank` (one, or several together); and changes of variable by
+logarithms and logits.
 
 For `SMC`, all three weightings are described, with the sequences
 `annealing`, `parameter`, `level_set`, `nested_sampling` (the particles
@@ -151,7 +156,17 @@ built-in distribution, functions of the file, a mixture or a proposal
 made by
 [`fit_proposal`](https://richardgeveritt.github.io/ilike/reference/fit_proposal.md);
 adaptive importance sampling (`iterations` above 1, with `adapt` `means`
-or `amis`) and Pareto smoothing are described.
+or `amis`) and Pareto smoothing are described. Estimates whose random
+numbers are kept from one to the next (`correlated = ...`) or are
+quasi-random points (`random_numbers = rqmc`) are described for the
+particle filter, the ensemble Kalman filter and importance sampling. For
+`INLA`, the text adds to that of `Laplace` the points and their weights,
+the evidence, the distribution of each element of the variable that is
+integrated out, the joint draws and the checks (not
+`check_method = "annealed"`). For `path_sampling` and `bridge_sampling`
+it has the path, how the estimate and its standard error are made from
+the draws, and the chains, pairs of chains or SMC sampler that they come
+from.
 
 For the filters (`PF`, `KF`, `EnKF`), the state-space model is written
 with the state \\x_t\\ and the data \\y_t\\: Gaussian transitions and
@@ -159,15 +174,21 @@ measurements, random walks and functions of the file. A state that
 follows a stochastic differential equation is written with its numerical
 scheme. For `PF`, proposals, look-aheads, bridges, exact observations
 and twisting (`controlled` and `iapf`, with the fits of the policy) are
-described; quasi-random numbers are not yet. For `EnKF` and `IENKI`, all
-three updates (`stochastic`, `sqrt` and `adjustment`) and all the
-estimators are. A likelihood that is computed by a filter on another
-file's model (`pf(inner)`, `kf(inner)`, `enkf(inner)`) is described in a
-section of its own, and so is one that integrates a variable out:
-`integrate x with laplace()`, `is(points = N)`, `smc(...)`, `forward` or
-`enumeration`, and `forward(inner)`. So are the likelihoods estimated
-from simulated data by `sbi(...)`: the ABC methods, synthetic likelihood
-and the scoring rules.
+described, and so are quasi-random numbers. A state of several
+variables, each with a transition of its own, is written out for all
+three filters. For `EnKF` and `IENKI`, all three updates (`stochastic`,
+`sqrt` and `adjustment`) and all the estimators are. A likelihood that
+is computed by a filter on another file's model (`pf(inner)`,
+`kf(inner)`, `enkf(inner)`) is described in a section of its own, and so
+is one that integrates a variable out: `integrate x with laplace()`,
+`is(points = N)`, `smc(...)`, `forward` or `enumeration`, and
+`forward(inner)`. So are the likelihoods estimated from simulated data
+by `sbi(...)`: the ABC methods, synthetic likelihood and the scoring
+rules, debiased (`debias`) or over copies of the parameters (`pro`). So
+are the estimates of an unknown normalising constant
+(`normaliser = sav(...)` or `estimate(smc(...))`, with each form of
+`debias`), and the likelihoods known only through a coin
+(`bernoulli_factory`), with the decisions that are made by flipping it.
 
 For `MFDS`, the iterations, both updates, the known and the estimated
 noise and the rule for stopping are described, the two stages for a
