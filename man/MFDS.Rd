@@ -63,7 +63,7 @@ MFDS(
 
 \item{seed}{(optional) The seed of the random number generator.}
 
-\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.}
 
 \item{parallel}{(optional) TRUE: the members' own work (simulating each member's data and its perturbation) runs in parallel threads, in chunks of grain_size members. The results are those of parallel = FALSE with the same seed and grain_size. Needs a model written in C++ (or with ilike:: built-in functions).}
 

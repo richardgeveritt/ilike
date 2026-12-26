@@ -1064,8 +1064,8 @@ static std::vector<Builtin> make_registry()
                    optional("offset", T::Real, RecipeValue(0.0), "A in the gain a/(k+1+A)^decay").at_least(0.0),
                    optional("decay", T::Real, RecipeValue(0.602), "the gain is a/(k+1+A)^decay (Spall's 0.602 for noisy h; 0 constant, "
                                                                   "for an exact h)").at_least(0.0),
-                   optional("scale", T::Matrix, "C: x <- x + a_k C h(x), so that C h points towards the root (-1 for an increasing h; "
-                                                "default 1)"),
+                   optional("scale", T::Matrix, "C: x <- x + a_k C h(x), a symmetric positive definite matrix (default 1); h must point towards the "
+                                                "root (for an increasing h, return -h)"),
                    optional("jacobian_c", T::Real, "internal: written jacobian = spsa(c = ...)").above(0.0),
                    optional("jacobian_decay", T::Real, "internal: jacobian = spsa(decay = ...)").at_least(0.0),
                    optional("jacobian_repeats", T::Integer, "internal: jacobian = spsa(repeats = ...)").at_least(1.0),
@@ -1079,6 +1079,13 @@ static std::vector<Builtin> make_registry()
       const std::string name = "ilike::robbins_monro";
       SimultaneousPerturbation jacobian = read_perturbation(a, "jacobian", name);
       arma::mat scale = a.given("scale") ? a.matrix("scale") : arma::mat(1, 1, arma::fill::ones);
+      // (C is kept as a covariance is: made symmetric, and needing positive
+      // eigenvalues. A negative or non-symmetric C stopped with a message about
+      // a random walk's covariance, or was used as (C + C')/2 without a word.)
+      if (a.given("scale") && (!scale.is_square() || !arma::approx_equal(scale, scale.t(), "absdiff", 1e-12*(1.0 + arma::abs(scale).max())) ||
+                               !scale.is_sympd()))
+        Rcpp::stop(name + ": scale is a symmetric positive definite matrix (or a positive number). For a function h that increases "
+                   "through its root, return -h instead of giving a negative scale.");
       OptimiserProposalKernel *kernel = new OptimiserProposalKernel(
           a.variable("variable"), jacobian.active() ? OptimiserProposalKernel::Method::newton : OptimiserProposalKernel::Method::sgd,
           scale, a.real("rate"), a.real("decay"), a.real("offset"), 0.9, 0.999, 1e-8, new DirectGradientEstimator());
@@ -1703,7 +1710,7 @@ static std::vector<Builtin> make_registry()
     // simultaneous perturbation, for the squared jump per unit of cost
     Builtin b;
     b.name = "spsa";
-    b.description = "tunes a proposal's settings (scale of norm_rw, mvnorm_rw, langevin; step and steps of hmc; step of nuts) "
+    b.description = "tunes a proposal's settings (scale of norm_rw, mvnorm_rw, componentwise_rw, pc_rw, langevin and hop; step and steps of hmc; step of nuts) "
                     "for the expected squared jump per unit of cost, by simultaneous perturbation with the chain's own "
                     "iterations as measurements (Spall 1992); no extra evaluations";
     b.arguments = {the_variable(),

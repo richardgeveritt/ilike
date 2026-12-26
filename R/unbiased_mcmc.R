@@ -26,7 +26,7 @@
 #' two, as in Cost), so the run is reproducible from its seed.
 #'
 #' The moves are metropolis, metropolis_hastings, independent_mh, nuts,
-#' exchange and averaged moves, gibbs moves and moves on elements,
+#' exchange moves, gibbs moves and moves on elements,
 #' conditional_smc on a state-space path, or sweeps of them, with proposals
 #' that can be coupled: random walks
 #' (reflection-maximal coupling by default), Langevin (MALA) proposals,
@@ -84,7 +84,7 @@
 #' conditional particle filter in its own right).
 #' Moves that adapt, unadjusted moves, gibbs moves with free labels, locally
 #' balanced moves, moves on elements limited by a model indicator, moves whose
-#' step makes a new state (multiple try, latent variables, jumps), other kinds
+#' step makes a new state (multiple try, averaged and other latent-variable moves, jumps), other kinds
 #' of moves, proposals on a
 #' transformed scale (except with coupling = common) and estimates whose
 #' random numbers the coupling cannot reach are refused, with the reason.
@@ -118,7 +118,7 @@
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
 #' @param verify_cpp_function_types (optional) If TRUE, check the types of the parameters of user-defined .cpp functions.
-#' @param keep_temporary_recipe_code (optional) If TRUE, the .cpp file generated for compilation is left in the working directory.
+#' @param keep_temporary_recipe_code (optional) If TRUE, the .cpp file generated for compilation is kept, in R's temporary folder (tempdir()), and a message gives its path.
 #' @param seed (optional) The seed for the random number generator.
 #' @param progress (optional) If TRUE, show a progress bar while the algorithm runs.
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run.
@@ -259,7 +259,7 @@ unbiased_MCMC = function(recipe,
     if ((base::length(initial_values) == 0) || any(vapply(initial_values, function(v) is.null(v[[power_name]]), logical(1))))
       stop("unbiased_MCMC: the section anneals its factors (sequence = annealing(", power_name, ", ...)): give the power each chain ",
            "holds them at in initial_values (", power_name, " = ...; both chains of a pair at the same power), or use ",
-           "unbiased_log_evidence.", call. = FALSE)
+           "path_sampling(), which estimates the evidence from pairs at random powers.", call. = FALSE)
     for (v in initial_values)
       if ((base::length(v[[power_name]]) != 1) || !is.numeric(v[[power_name]]) || !is.finite(v[[power_name]]) || (v[[power_name]] < 0))
         stop("unbiased_MCMC: ", power_name, " in initial_values is a power, a number 0 or more.", call. = FALSE)

@@ -183,6 +183,9 @@ struct MoveFactors {
 };
 
 void inform_once(const std::string &note);
+// Just before an algorithm's run: the entries that the chosen algorithm
+// section set and that building this algorithm never looked up.
+void check_section_keys(const RecipeValue &model, const std::string &who);
 // (FS1) no notes while one of these exists (a filter built only as a model)
 int& quiet_notes();
 struct QuietNotes
@@ -247,6 +250,7 @@ std::vector<MeasurementCovarianceEstimator *> get_measurement_covariance_estimat
 IndependentProposalKernel * get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data *data);
 IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
 IndependentProposalKernel * get_prior_as_simulate_only_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
+void refuse_intrinsic_prior_draws(const RecipeValue &model, IndependentProposalKernel *prior, const std::string &who, bool takes_proposal);
 // (TW-S1, TW-S4) the move → reweight → resample sampler (algorithm_interface.cpp):
 // weighting "marginal" (SMCMarginal) or "backward" (SMCGeneric)
 SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model,

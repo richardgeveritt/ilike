@@ -85,7 +85,7 @@ SMC_with_MCMC(
 
 \item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
 
-\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.}
 
 \item{unbiased}{(optional) With sequence = nested_sampling(...): run the adaptive nested sampler, then nested sampling on its levels (fixed), whose estimate of the evidence is unbiased (Salomone et al.); the adaptive run's estimate is the attribute "log_evidence_adaptive". Default FALSE.}
 

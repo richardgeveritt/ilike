@@ -630,3 +630,99 @@ get_linear_gaussian_transition_model(const RecipeValue &current_factor,
   spec.state_variables = std::vector<std::string>(1, spec.variable);
   return spec;
 }
+
+
+// A line of an algorithm section becomes an entry of the recipe, or an entry
+// of its list of methods (sequence, termination, target, ...). Each algorithm
+// reads the entries it knows while it is built, and passed over the rest
+// without a word (bridges in KF, a proposal with a tree). The recipe notes the
+// names looked up in it (RecipeValue::track_lookups), and the R functions
+// note what they read themselves. So, once the algorithm is built and before
+// it runs, an entry the section set that nobody looked up is one this
+// algorithm does not use.
+void check_section_keys(const RecipeValue &model, const std::string &who)
+{
+  if (!model.is_list() || !model.contains("ilike_section_keys"))
+    return;
+  // what the compiler notes for itself in a section: not lines of the user's
+  static const std::set<std::string> notes = {"unmoved_variables", "unknown_changes", "moved_on_scale", "method",
+                                              "prior_supports", "likelihood_supports"};
+  // the words a user writes
+  static const std::map<std::string, std::string> words = {
+    {"smc_sequence", "sequence"}, {"enk_sequence", "sequence"}, {"mcmc_termination", "termination"}, {"smc_termination", "termination"},
+    {"adaptive_target", "target"}, {"adaptive_resampling", "resampling"}, {"enk_shifter", "shifter"}, {"mcmc_weights", "weights"},
+    {"is_proposal", "proposal"}, {"order_of_mcmc", "move"}, {"m_proposal", "move"}, {"mh_proposal", "move"}, {"imh_proposal", "move"},
+    {"unadjusted_proposal", "move"}, {"smc_kernel", "kernel"}, {"ode_solver", "solver"}, {"dc_tree", "tree"},
+    {"enk_likelihood_index", "likelihood"}};
+  auto word = [&](const std::string &key) { auto found = words.find(key); return (found == words.end()) ? key : found->second; };
+  std::vector<std::string> in_r;
+  {
+    Rcpp::Environment package = Rcpp::Environment::namespace_env("ilike");
+    Rcpp::Function read = package["section_entries_read_in_r"];
+    in_r = Rcpp::as<std::vector<std::string>>(read());
+  }
+  auto read_in_r = [&](const std::string &key) { return std::find(in_r.begin(), in_r.end(), key) != in_r.end(); };
+  std::set<std::string> unread;
+  if (!model["ilike_section_keys"].is_null())
+    for (const std::string &key : model["ilike_section_keys"].as_strings())
+    {
+      if (notes.count(key) || (key.rfind("ilike_", 0) == 0) || model.was_looked_up(key) || read_in_r(key))
+        continue;
+      // (an entry with nothing in it, such as the order of no moves, is not a line)
+      if (!model.contains(key) || model[key].is_null() || (model[key].is_vector() && (model[key].size() == 0)))
+        continue;
+      unread.insert(key);
+    }
+  if (model.contains("ilike_section_methods") && !model["ilike_section_methods"].is_null() && model.contains("method") &&
+      model["method"].is_list())
+  {
+    const std::vector<std::string> set = model["ilike_section_methods"].as_strings();
+    std::set<std::string> read;
+    const RecipeValue &methods = model["method"];
+    for (size_t i = 0; i < methods.size(); ++i)
+      for (const std::string &key : set)
+        if (methods[i].is_list() && methods[i].was_looked_up(key))
+          read.insert(key);
+    // (a sequence line is kept twice, for SMC and for ensemble Kalman inversion: one reader is enough)
+    // (a chain holds an annealing at one power: the compiler writes that as an entry of its own, which MCMC reads)
+    const bool sequence_read = read.count("smc_sequence") || read.count("enk_sequence") || read_in_r("smc_sequence") || read_in_r("enk_sequence") ||
+                               model.was_looked_up("ilike_held_annealing");
+    for (const std::string &key : set)
+    {
+      if (read.count(key) || read_in_r(key) || notes.count(key))
+        continue;
+      if (((key == "smc_sequence") || (key == "enk_sequence")) && (sequence_read || unread.count("smc_sequence")))
+        continue;
+      unread.insert(key);
+    }
+  }
+  // One section may hold the lines that several algorithms need, and be run
+  // by each of them (owner, 2026-12-26): an algorithm passes over a line that
+  // is another's, such as the moves and the sequence of SMC when importance
+  // sampling runs the section. So a line is refused only when it is not one
+  // of the entries below, each of which some algorithm reads: that is, an
+  // entry that nothing is known to read. A new line of the language needs
+  // its entry added here, with the algorithm that reads it.
+  // (A line that an algorithm ought to use and cannot, such as bridges in the
+  // Kalman filter, has a refusal of its own where that algorithm starts.)
+  static const std::set<std::string> read_by_some_algorithm = {
+    // chains and the moves of SMC
+    "order_of_mcmc", "m_proposal", "mh_proposal", "imh_proposal", "unadjusted_proposal", "mcmc_termination", "mcmc_weights",
+    "transformations", "subspaces", "subspace_points", "saem", "pgd", "ode_solver",
+    // importance sampling and SMC
+    "is_proposal", "smc_sequence", "smc_termination", "smc_kernel", "adaptive_target", "adaptive_resampling", "resampling_scheme",
+    "smoothing", "smoothing_above", "annealing_from", "annealing_objective", "level_set_objective", "scheme", "tsmc", "dc_tree",
+    // filters and ensemble Kalman methods
+    "bridges", "lookahead", "transition_proposal", "twisting", "enk_sequence", "enk_shifter", "enk_likelihood_index"};
+  std::set<std::string> said;
+  for (const std::string &key : unread)
+  {
+    if (read_by_some_algorithm.count(key))
+      continue;
+    const std::string line = word(key);
+    if (!said.insert(line).second)
+      continue;
+    setting_not_read(who + ": the entry \"" + line + "\" of the algorithm section is not read by this algorithm, or by any other "
+                     "(it would have no effect). Remove it.");
+  }
+}

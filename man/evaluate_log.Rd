@@ -49,7 +49,7 @@ evaluate_log(
 
 \item{seed}{(optional) The seed for the random number generator.}
 
-\item{grain_size}{(optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).}
+\item{grain_size}{(optional) Has no effect, and gives a warning if given: the evaluation is of one point, on one thread. (A factor that runs in parallel takes its chunk size from its own arguments.) Kept so that calls written for the algorithm functions still run.}
 
 \item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to use (needed when the recipe has several). Of its settings, evaluation takes those it has, such as seed, and ignores those of the algorithm itself, such as particles.}
 

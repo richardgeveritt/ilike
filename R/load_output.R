@@ -79,8 +79,13 @@ ilike_pivot_longer <- function(output)
                   "NormalisingConstant", "ISESS", "ParetoK", "TargetParameters", "Iteration", "Particle",
                   "Chain", "AncestorIndex", "LogWeight", "FilteringLogWeight", "Sign")
   output = as.data.frame(output)
-  is_index = names(output) %in% index_names
+  # (the columns of an SMC run with subspaces, SubspaceK_<name> and SubspaceESS_<name>, belong to the step, not to a variable)
+  is_index = (names(output) %in% index_names) | grepl("^Subspace(K|ESS)_", names(output))
   value_names = names(output)[!is_index]
+  # (a Kalman filter's covariances, Covariance_<variable>_<i>_<variable>_<j>, would pass for variables called Covariance_...)
+  if (any(grepl("^Covariance_", value_names)))
+    stop("ilike_pivot_longer: the output has the covariance columns of a Kalman filter (", value_names[grepl("^Covariance_", value_names)][1],
+         ", ...), which the long format keeps beside each element: load the output in the long format directly (wide = FALSE).")
   if (length(value_names) == 0)
     stop("ilike_pivot_longer: no value columns (named variable_dimension, e.g. theta_1) found.")
   parts = regmatches(value_names, regexec("^(.*)_([0-9]+)$", value_names))

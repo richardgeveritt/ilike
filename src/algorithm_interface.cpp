@@ -1,3 +1,4 @@
+#include "esjd_adaptor.h"
 #include "annealed_likelihood_estimator.h"
 #include "transport_plan.h"
 #include "pro_factors.h"
@@ -214,6 +215,7 @@ ImportanceSampler *get_importance_sampler(
       inform_once("No importance sampling proposal specified; using prior.");
 
     proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+    refuse_intrinsic_prior_draws(model, proposal_in, "importance sampling", true);
 
     likelihood_estimators = get_likelihood_estimators(
         rng, seed, the_data, model, parameters, algorithm_parameters, prior_as_proposal(),
@@ -547,6 +549,7 @@ Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp:
     warn_if_parallel_refused(alg);
     return iterated;
   }
+  check_section_keys(model, "IS");
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -641,6 +644,7 @@ Rcpp::NumericVector do_importance_sampler_with_fixed_params(
   reset_nan_weight_count();
   const Parameters held = list_to_parameters(fixed_parameter_list);
   refuse_drawn_held_variables(alg, held, "IS");
+  check_section_keys(model, "IS");
   SMCOutput *output = alg->run(held);
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -946,6 +950,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
   reset_nan_weight_count();
+  check_section_keys(model, "MCMC");
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -1069,6 +1074,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
     the_mcmc->set_tau_one(true);
 
   reset_nan_weight_count();
+  check_section_keys(model, "unbiased_MCMC");
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -1261,8 +1267,10 @@ SMCMCMCMove *get_smc_mcmc_move(
     if (tsmc)
       proposal_in = new CustomDistributionProposalKernel(
           model["tsmc"]["simulate_prior"].function_pointer<SimulateDistributionPtr>());
-    else
+    else {
       proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+      refuse_intrinsic_prior_draws(model, proposal_in, "SMC", true);
+    }
 
     likelihood_estimators = get_likelihood_estimators(
         rng, seed, the_data, model, parameters, algorithm_parameters,
@@ -1881,6 +1889,7 @@ Rcpp::NumericVector do_smc_mcmc_move(
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
   reset_nan_weight_count();
+  check_section_keys(model, "SMC_with_MCMC");
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -2022,6 +2031,7 @@ Rcpp::NumericVector do_dc_smc(
   DCSMC::set_starting_log_evidence(root, tree.root_starting_log_evidence());
   apply_output_options(model, root, results_name_in);
   reset_nan_weight_count();
+  check_section_keys(model, "SMC with tree = ...");
   SMCOutput *output = root->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -2134,6 +2144,31 @@ static std::pair<bool, bool> kernel_known_to_leave(const RecipeValue &model, con
 // (SMCMarginal, the mixture over the previous generation) or "backward"
 // (SMCGeneric, the backward kernel L = reverse); the same factors, sequence
 // and kernel = … either way
+// smc_adapt = esjd(…) tunes a move's settings particle by particle, from the
+// squared jumps of trial moves: SMC with MCMC moves does that work (it calls
+// the adaptor's update and gives each particle its values). The samplers with
+// weighting = backward or marginal never do, so there the adaptor was taken
+// and then did nothing: the run was the run without it. Refused, on the
+// kernel and on the moves that rejuvenate after resampling.
+static void refuse_esjd_outside_mcmc_moves(const std::vector<const ProposalKernel *> &kernels, const std::string &who)
+{
+  for (const ProposalKernel *kernel : kernels)
+  {
+    if (kernel == NULL)
+      continue;
+    SMCAdaptor *adaptor = kernel->get_smc_adaptor();
+    std::vector<SMCAdaptor *> adaptors;
+    if (CompositeSMCAdaptor *composite = dynamic_cast<CompositeSMCAdaptor *>(adaptor))
+      adaptors = composite->get_parts();
+    else if (adaptor != NULL)
+      adaptors.push_back(adaptor);
+    for (SMCAdaptor *a : adaptors)
+      if (dynamic_cast<ESJDAdaptor *>(a) != NULL)
+        stop(who + ": smc_adapt = esjd(…) is for SMC with MCMC moves (weighting = invariant), which tunes each particle's move from trial "
+             "moves; with weighting = backward or marginal it would have no effect. Use smc_adapt = gaussian(…), or leave it out.");
+  }
+}
+
 SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model,
                                      const RecipeValue &parameters, const Parameters &algorithm_parameters,
                                      size_t number_of_particles, const RecipeValue &smc_sequencer_method,
@@ -2198,6 +2233,8 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   const bool from_proposal = model.contains("is_proposal");
   IndependentProposalKernel *proposal_in = from_proposal ? get_proposal(model, parameters, the_data)
                                                          : get_prior_as_simulate_only_proposal(model, parameters);
+  if (!from_proposal)
+    refuse_intrinsic_prior_draws(model, proposal_in, "SMC", true);
   std::vector<LikelihoodEstimator *> likelihood_estimators = get_likelihood_estimators(
       rng, seed, the_data, model, parameters, algorithm_parameters,
       from_proposal ? KernelDeclaration() : prior_as_proposal(),
@@ -2211,6 +2248,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   const RecipeValue &info = model["mh_proposal"][model["mh_proposal"].size() - 1];
   ProposalKernel *kernel = get_mh_proposal(info, parameters, the_data);
   attach_smc_adaptor(kernel, info, parameters);
+  refuse_esjd_outside_mcmc_moves({kernel}, who);
   // (TW-S1) a gradient-based kernel (langevin) differentiates the whole
   // current target, as a move does by default: its factors' index (a move
   // sets it; here there is no move, and without it the gradient had none)
@@ -2265,6 +2303,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
         continue;
       if (key == "order_of_mcmc")
       {
+        (void)model.contains(key);
         std::vector<double> order(order_of_moves.begin(), order_of_moves.end() - 1);
         moves_only.push_back(RecipeValue(order), key);
       }
@@ -2279,9 +2318,18 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
         }
       }
       else
+      {
         moves_only.push_back(model[k], key);
+        // (the moves are read from this copy: note them as read in the recipe itself, for check_section_keys)
+        if (key.find("proposal") != std::string::npos)
+          (void)model.contains(key);
+      }
     }
-    alg->set_rejuvenation(make_mcmc(with_held_sequence(moves_only, plan, sequencer_types, sequencer_variables), parameters, the_data, mcmc_termination_method, mcmc_weights_method, full_index, likelihood_estimators));
+    {
+      MCMC *rejuvenation = make_mcmc(with_held_sequence(moves_only, plan, sequencer_types, sequencer_variables), parameters, the_data, mcmc_termination_method, mcmc_weights_method, full_index, likelihood_estimators);
+      refuse_esjd_outside_mcmc_moves(rejuvenation->get_proposals(), who);
+      alg->set_rejuvenation(rejuvenation);
+    }
   }
   if (twisting)
   {
@@ -2358,6 +2406,7 @@ Rcpp::NumericVector do_smc_marginal(
   // owned here, so that an interrupt (or an error) frees them (dev/plan.md 3.11)
   std::unique_ptr<SMC> alg_owner(alg);
   reset_nan_weight_count();
+  check_section_keys(model, "SMC");
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
@@ -2425,6 +2474,7 @@ EnsembleKalmanInversion *get_enki(
   CancellationPlan plan;
 
   proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+  refuse_intrinsic_prior_draws(model, proposal_in, "an ensemble Kalman method", false);
 
   // the scale the ensemble moves on: transform = … in the algorithm section
   // (C209; the ensemble starts from the transformed prior sample, the
@@ -2530,6 +2580,7 @@ do_enki(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   // (C1761) the ensembles' weight updates count NaN weights (C570), but this
   // entry point never reset or reported the count
   reset_nan_weight_count();
+  check_section_keys(model, "IENKI");
   EnsembleKalmanOutput *output = alg->run();
   warn_if_nan_weights();
 
@@ -2848,6 +2899,7 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     alg->set_number_of_threads(size_t((model["number_of_threads"]).as_double()));
   alg->set_tolerance(tolerance);
 
+  check_section_keys(model, "MFDS");
   std::unique_ptr<EnsembleKalmanOutput> output(alg->run());
   if (tolerance > 0.0) {
     if (alg->has_settled())
@@ -2978,6 +3030,7 @@ double do_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_
   if (steady_state > 0.0)
     alg->set_steady_state_tolerance(steady_state); // (C276)
 
+  check_section_keys(model, "KF");
   KalmanFilterOutput *output = alg->run();
 
   if (!write_to_file_at_each_iteration) {
@@ -3008,6 +3061,7 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
 
   IndependentProposalKernel *proposal_in;
   proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+  refuse_intrinsic_prior_draws(model, proposal_in, "the ensemble Kalman filter", false);
 
   std::vector<size_t> enk_likelihood_indices =
       get_enk_likelihood_indices(model, parameters);
@@ -3152,6 +3206,7 @@ Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const R
                       model.contains("enk_smoother_lag") ? size_t(model["enk_smoother_lag"].as_double()) : 0);
 
   reset_nan_weight_count(); // (C1761)
+  check_section_keys(model, "EnKF");
   EnsembleKalmanOutput *output = alg->run();
   warn_if_nan_weights();
 
@@ -3244,6 +3299,7 @@ ParticleFilter *get_particle_filter(
     else {
       inform_once("No importance sampling proposal specified; using prior.");
       proposal_in = get_prior_as_simulate_only_proposal(model, parameters);
+      refuse_intrinsic_prior_draws(model, proposal_in, "the particle filter", true);
     }
 
     likelihood_estimators = get_likelihood_estimators(
@@ -3485,6 +3541,7 @@ double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::Lis
     stop("do_particle_filter_with_policy: one A, b and c for each of the " + std::to_string(policy->number_of_steps()) + " times.");
   for (size_t k = 0; k < policy->number_of_steps(); ++k)
     policy->set_step(k, Rcpp::as<arma::mat>(A_R[k]), Rcpp::as<arma::colvec>(b_R[k]), c_R[k]);
+  check_section_keys(model, "PF");
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   return output->log_likelihood;
@@ -3536,6 +3593,7 @@ Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::Li
   std::unique_ptr<SMC> alg_owner(alg);
   set_pf_random_numbers(model, alg, parallel_in); // (QM-S)
   reset_nan_weight_count();
+  check_section_keys(model, "PF");
   SMCOutput *output = alg->run();
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();

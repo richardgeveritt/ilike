@@ -128,6 +128,10 @@ compile and see.
   `u[j, n]` (`lang_ode_subjects.ilike`). If the rates jump at a known time, include it in `times`. A state with noise is `~ sde(...)`, for a filter.
 - A matrix whose rows and columns are both correlated (multi-output Gaussian processes) is `Y ~ matnorm(M, U, V, v)`: U the covariance of the
   rows, V of the columns, v optional noise. Much faster than `mvnorm` on the stacked vector.
+- A discrete parameter (its prior is `bern`, `binom`, `categorical`, `pois`, `geom`, `negbinom` or `multinom`) is moved by `gibbs(z)` or
+  `gibbs(n, values = [...])`, `metropolis(flip(z[j]))` on elements that are 0 or 1, `metropolis(grid_rw(n, [...]))`, `locally_balanced`,
+  `gibbs_with_gradients`, `discrete_langevin`, or a proposal of your own. Random walks and gradient-based moves (`norm_rw`, `langevin`,
+  `hmc`, `nuts`, ...) on it are refused when the file is compiled.
 - Indices start at 1, as in R. Vectors are `[1, 2, 3]`, matrices are written
   row by row: `[[1, 0.5], [0.5, 2]]`. Names may not contain `.`.
 - Functions in other languages need their prefix: `cpp::f`, `r::f`, `py::f`,
@@ -362,7 +366,7 @@ compile and see.
   each worker runs pairs until its cost reaches B, and unbiased_estimate averages per worker,
   which is unbiased; never pool the kept pairs yourself),
   and NO `termination`, run with `unbiased_MCMC()` (`MCMC()` refuses it). Moves: `metropolis`,
-  `metropolis_hastings`, `independent_mh`, `nuts`, `exchange`, `averaged`, `gibbs`, moves on elements
+  `metropolis_hastings`, `independent_mh`, `nuts`, `exchange`, `gibbs` (not `averaged`: refused), moves on elements
   (`for (j in 1:n) move …`, coupled element by element: maximally by default, or `coupling = common` /
   `maximal_then_common` on the move, e.g. `gibbs(theta[j], coupling = maximal_then_common)`; `gibbs(beta)` on a whole
   vector with a normal conditional couples automatically; Dirichlet and normal-inverse-gamma blocks are refused;
@@ -564,6 +568,11 @@ compile and see.
   `folds = K`) predictive accuracy; `sample` is an output folder or loaded output. Trust a case only
   if `reliable` (k-hat below about 0.7 and ESS at least 100); otherwise run the sampler for it.
   `smoothing = "pareto"` is optional and rarely changes the answer.
+- One algorithm section may hold the lines of several algorithms (`move`, `termination`, `sequence`,
+  `resampling`, `proposal`, `shifter`, `bridges`, ...) and be run by each: an algorithm passes over the
+  lines that are another's, with no message, so check that the function called is the one the lines
+  are for (`IS` on an SMC section does not anneal). Run-time settings are passed over in the same way
+  (`particles = N` in a section run by `MCMC`); only a name no algorithm has, such as a misspelling, stops.
 - MCMC needs at least one `move` and a `termination` in its algorithm section;
   `MCMC` also needs `initial_values` unless the prior can be simulated from.
 - To find a mode or a maximum likelihood, use an optimiser move, which is a

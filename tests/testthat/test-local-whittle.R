@@ -259,6 +259,13 @@ test_that("time_frequency: the weighted mean of the particles' spectra at each t
   }
   # the data frame from load_smc_output() works too
   expect_equal(ilike::time_frequency(o, function(p) ilike::ar_spectrum(p$phi, 1), frequencies = w), tf)
+  # a results folder that is not in the working directory: results_path says where it is
+  elsewhere = tempfile("lw_elsewhere")
+  dir.create(elsewhere)
+  on.exit(unlink(elsewhere, recursive = TRUE), add = TRUE)
+  file.copy("lw_tf", elsewhere, recursive = TRUE)
+  file.rename(file.path(elsewhere, "lw_tf"), file.path(elsewhere, "lw_tf_moved"))
+  expect_equal(ilike::time_frequency("lw_tf_moved", function(p) ilike::ar_spectrum(p$phi, 1), frequencies = w, results_path = elsewhere), tf)
   expect_error(ilike::time_frequency("lw_tf", 0.5), "function of a particle")
   # a spectrum given directly, not as a function of the particle
   expect_error(ilike::time_frequency("lw_tf", function(p) 1), "returns a function of the frequency")

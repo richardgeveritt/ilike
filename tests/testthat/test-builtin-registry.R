@@ -156,7 +156,7 @@ test_that("every built-in is in the table", {
   expect_equal(length(unique(tab$builtin)), 114) # (unique: DA4, C1047) (grid, grid_rw: path sampling, C1780) (khat: C921 stage 2) (wasserstein_abc, mmd_abc: GB7) (energy_score, kernel_score, mmd: C660) (forward: FS1) (euler_maruyama, lie_trotter, strang: SD1) (controlled, iapf: TW5) (predictive_mean: TW2) (sghmc: C588) (nested_sampling, remaining: C580) (level_set: C579) (robbins_monro: C573) (precondition: C571) (lbfgs: C567) (laplace: C553) (converged: C551) (spsa adaptor: C549) (sgd, adam, newton: optimisation O1, O3) (boomerang, local_bps: C541) (gibbs_with_gradients, discrete_langevin: C540) (control_variate: C533) (adaptive_langevin: C531) (zig_zag, bps: C521) (bouncy: C520) (score_fit: C509) (elliptical: C507) (hug, hop: C498, C499) (low_rank: C437) (dimension_jump: C313) (hmc, nuts, esjd, normal_block, tnorm, tnorm_rw, dual_averaging, pretune, dirichlet_block, normal_invgamma_block, data, is, smc, pcn, adaptive_iterations, slice and pcn_mala added, C208, C210, C211, C216, C217, C219, C223, C228, C241, C249, C250, C252) (rk45, rk4: C3350) (linear_noise: C3360) (implicit: C3390)
 })
 
-test_that("EnKI reads enk_sequence blocks, which allow only ilike::annealing", {
+test_that("EnKI reads enk_sequence blocks: ilike::annealing, or ilike::tempering, its other name", {
   skip_on_cran()
   model = c("/***prior,ilike::norm(theta,0,1)***/", "",
             "/***data***/", "Data set_data() { return Data(\"y\", 1.0); }", "",
@@ -172,6 +172,7 @@ test_that("EnKI reads enk_sequence blocks, which allow only ilike::annealing", {
   expect_equal(run(character(0))$targets, "power=1;")
   expect_equal(run("/***enk_sequence,ilike::annealing(power,c(0,0.25,0.5,1))***/")$targets,
                c("power=0.25;", "power=0.5;", "power=1;"))
-  expect_error(run("/***enk_sequence,ilike::tempering(power,c(0,1))***/"),
-               "ilike::tempering cannot be used as an EnK sequence")
+  # tempering is another name of annealing (it used to be refused here)
+  expect_equal(run("/***enk_sequence,ilike::tempering(power,c(0,0.25,0.5,1))***/")$targets,
+               c("power=0.25;", "power=0.5;", "power=1;"))
 })

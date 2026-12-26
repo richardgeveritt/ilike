@@ -50,13 +50,12 @@ DensityLikelihoodEstimator::DensityLikelihoodEstimator(RandomNumberGenerator* rn
   
   this->store_output = store_output_in;
   
+  // (there is no parallel worker for these estimators: parallel = true left
+  // the worker unset, and the first simulation crashed R)
   if (parallel_in==TRUE)
-  {
-  }
-  else
-  {
-    this->the_worker.reset(new SequentialDensityLikelihoodEstimatorWorker(this));
-  }
+    Rcpp::stop("parallel = true is not available for sl(…) or the scoring rules (energy_score, kernel_score, mmd): their simulations "
+               "run one after another. Leave it out.");
+  this->the_worker.reset(new SequentialDensityLikelihoodEstimatorWorker(this));
 }
 
 DensityLikelihoodEstimator::~DensityLikelihoodEstimator()

@@ -5,6 +5,7 @@
 
 #include <initializer_list>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,14 @@ struct FunctionReference
   std::string name;
   const void *pointer = nullptr;
 };
+
+// Something the user gave that nothing reads (a line of an algorithm section
+// that the algorithm run does not use, an argument of a built-in that its
+// constructor never looked at): stops with the message. The environment
+// variable ILIKE_UNREAD_SETTINGS changes that, for surveys and in case a
+// refusal is wrong: "off" (say nothing), "warn" (an R warning), or
+// "report:<file>" (append the message to the file and go on).
+void setting_not_read(const std::string &message);
 
 // The intermediate representation of a recipe (dev/plan.md 3.14, I1): a tree
 // of values, independent of the language that produced it. A value is one
@@ -91,6 +100,12 @@ public:
 
   // replace the element with this name, or append it
   void set(const std::string &name, const RecipeValue &value);
+  // From now on, note the names looked up in this list (by contains and by
+  // name; copies share the note). For the check that every line of an
+  // algorithm section is read by the algorithm that runs: nothing is noted,
+  // and nothing costs anything, unless this was called.
+  void track_lookups();
+  bool was_looked_up(const std::string &name) const;
   std::vector<std::string> names() const;
 
   // conversions (with R's rules: the first element of a vector; a vector as
@@ -151,6 +166,7 @@ private:
     std::vector<std::string> keys;
     FunctionReference function;
     std::string description;      // Other
+    std::shared_ptr<std::set<std::string>> looked_up; // (track_lookups; null otherwise)
   };
 
   std::shared_ptr<Node> node;

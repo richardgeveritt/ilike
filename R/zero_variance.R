@@ -32,10 +32,11 @@
 #' @param variables (optional) The variables whose gradients make the control variates (default: every parameter, with exact gradients; the recorded variable, with stored ones).
 #' @param burn_in (optional) The number of stored iterations of each chain to leave out (default 0).
 #' @param sampler (optional) "mcmc" (default), or "smc" for the final generation of an SMC run: its particles with their weights, the coefficients fitted by weighted least squares, the estimates and variances weighted (exact gradients only).
+#' @param algorithm (optional) For a recipe with several algorithm sections: the name of the one to use.
 #' @return A data frame with one row per element of f's value: Element, Mean (the plain average, weighted for SMC), ZeroVariance (the zero-variance estimate) and Reduction (the residual variance of the corrected values over that of the plain ones); for SMC also ESS, the generation's effective sample size.
 #' @export
 zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "exact", recipe = NULL,
-                         variables = NULL, burn_in = 0, sampler = "mcmc")
+                         variables = NULL, burn_in = 0, sampler = "mcmc", algorithm = NULL)
 {
   if (!(sampler %in% c("mcmc", "smc")))
     stop("zero_variance: sampler is \"mcmc\" or \"smc\".")
@@ -90,7 +91,7 @@ zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "e
       w = exp(lw - max(lw))
       w = w/sum(w)
     }
-    prepared = prepare_recipe(recipe, NULL, list())
+    prepared = prepare_recipe(recipe, algorithm, list())
     G = do_gradients_at_stored_points(prepared$recipe, prepared$constants, unname(points), variables, 1)
     theta = t(sapply(points, function(p) unlist(p[variables], use.names = FALSE)))
     if (length(variables) == 1 && length(points[[1]][[variables]]) == 1)

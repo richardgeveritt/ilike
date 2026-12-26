@@ -117,7 +117,7 @@ void SPSAAdaptor::set_proposal(ProposalKernel* proposal_in)
       }
     }
     else
-      Rcpp::stop("adapt = spsa(…) is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::langevin, ilike::hmc and ilike::nuts.");
+      Rcpp::stop("adapt = spsa(…) is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::componentwise_rw, ilike::pc_rw, ilike::langevin, ilike::hop, ilike::hmc and ilike::nuts.");
     for (size_t i = 0; i < this->slots.size(); ++i)
       for (size_t j = 0; j < i; ++j)
         if (this->slots[i] == this->slots[j])

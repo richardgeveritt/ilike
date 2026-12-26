@@ -22,7 +22,7 @@
 #' @param seed (optional) The seed for the random number generator.
 #' @param progress (optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.
 #' @param grain_size (optional) The number of particles moved together (default 64). With waste_free_chains, the number of chains moved together; when grain_size is not given, that is 64 divided by the length of the chains (number_of_particles/waste_free_chains), rounded up, so that a chunk is still about 64 particles (before version 0.0.243.2 it was 64 chains, which ran up to 64 chains in one chunk and so on one thread). Each chunk of particles has its own random-number stream, determined by the seed and the chunk's position, so results depend on the seed and on grain_size when there are more particles than grain_size (and will not depend on whether the run is parallel).
-#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.
 #' @param record_schedule (optional) If TRUE, the result has the attributes "schedule" (the sequence variable's value at the start and after each step: with an adaptive target, the values chosen, which another run can use as a fixed schedule, e.g. sequence = annealing(power, betas) with betas given in constants), "cess" (each step's conditional ESS) and "barrier" (an estimate of the global barrier, the sum over steps of sqrt(log N - log CESS)). Default FALSE. Also settable in an algorithm section (record_schedule = true).
 #' @param proposal (optional) The importance proposal of the first generation, written as in an algorithm section, e.g. `"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"`. It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).
 #' @param weighting (optional) Only "invariant" (the default): SMC with MCMC moves weights each particle at its point before the move, assuming the moves leave the current target invariant. \code{\link{SMC}} runs the other weightings. Set in a section with weighting = invariant.
@@ -106,6 +106,7 @@ SMC_with_MCMC = function(recipe,
   # (divide-and-conquer SMC) tree = node(…) in the section: each node an SMC
   # with MCMC moves, run from its children's populations
   recipe$dc_tree = dc_tree_of(recipe)
+  note_section_entry_read("dc_tree") # (read here, for check_section_keys)
   if (!is.null(recipe$dc_tree))
   {
     if (isTRUE(unbiased) || !identical(as.character(estimator), "product"))
@@ -116,6 +117,10 @@ SMC_with_MCMC = function(recipe,
       stop("SMC with tree = ...: move_only_after_resampling is not available with a tree yet.", call. = FALSE)
     if (!is.null(get_method(recipe, "smc_termination")))
       stop("SMC with tree = ...: each node runs its annealing to the end; termination = ... is not available.", call. = FALSE)
+    # (an importance proposal of the section, or the proposal argument, was taken and then not used:
+    # each node starts from its own prior or its own proposal)
+    if (!is.null(recipe$is_proposal))
+      stop("SMC with tree = ...: a proposal belongs to a node, node(..., proposal = ...); the section's proposal (or the proposal argument) is not used with a tree.", call. = FALSE)
   }
 
   # parallel = TRUE: refuse models that call R; pass the number of threads
@@ -548,6 +553,7 @@ dc_tree = function(recipe,
   warn_flat_evidence(prepared$recipe, "SMC_with_MCMC")
   recipe = prepared$recipe
   recipe$dc_tree = dc_tree_of(recipe)
+  note_section_entry_read("dc_tree") # (read here, for check_section_keys)
   if (is.null(recipe$dc_tree))
     stop("dc_tree: the algorithm section has no tree = ....", call. = FALSE)
   table = do_dc_tree(recipe, prepared$constants, seed)

@@ -32,7 +32,7 @@ test_that("reweight: refusals, and no change gives the sample back", {
   expect_error(ilike::reweight(sample, f, list(rate = 0.5)), "needs the factor")
   expect_error(ilike::reweight(sample, f, list(rate = -1), factor = "y"), "positive")
   expect_error(ilike::reweight(sample, f, list(power = 2)), "change is")
-  expect_error(ilike::reweight(sample, f, list(rate = 0.5), factor = "nope"), "no factor called")
+  expect_error(ilike::reweight(sample, f, list(rate = 0.5), factor = "nope"), "reweight: no factor called")
   expect_error(ilike::reweight(data.frame(a = 1), f, list(prior_power = 2)), "long format")
   same = ilike::reweight(sample, f, list(rate = 1), factor = "y")
   expect_true(is.na(same$cases$khat))

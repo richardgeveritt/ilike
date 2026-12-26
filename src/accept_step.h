@@ -12,6 +12,7 @@
 #include <vector>
 #include "acceptance_test.h"
 #include "bernoulli_factory.h"
+#include "chunk_parallel.h"
 
 namespace ilike
 {
@@ -46,7 +47,12 @@ public:
     if (this->position < this->shared->size())
       return (*this->shared)[this->position++];
     const double u = runif(*this->rng);
-    this->shared->push_back(u);
+    // only the first uniforms of a decision are kept for the other chain: a
+    // Bernoulli factory's decision asks for one at each loop, without limit
+    // (a decision that did not end grew this list by gigabytes). Beyond them
+    // each chain draws its own, which leaves each chain's law as it was.
+    if (this->shared->size() < 4096)
+      this->shared->push_back(u);
     this->position = this->position + 1;
     return u;
   }
@@ -138,6 +144,24 @@ struct AcceptOutcome
 // the product coin is always heads. Early rejection is not used with it, and
 // the outcome is the indicator (ratio_known false): its probability is not
 // known.
+// The Bernoulli factory's loops that the run in hand may still use, in
+// decisions of 65536 loops or more (limit 0: no limit). Set by a coupled
+// pair with a cap (MCMC::run_coupled_pair); one per thread, as a pair's
+// decisions are made on the thread that runs it. Once it is used up every
+// decision by the factory is a rejection, made at once, and the pair is
+// given up as one that did not meet.
+struct FactoryLoopBudget
+{
+  size_t limit = 0;
+  size_t used = 0;
+  bool exhausted = false;
+};
+inline FactoryLoopBudget& factory_loop_budget()
+{
+  thread_local FactoryLoopBudget budget;
+  return budget;
+}
+
 inline bool factory_decides(const AcceptanceTest &test, AcceptUniforms &uniforms, double threshold, double log_ratio,
                             const BernoulliFactory* factory, const Particle &current, const Particle &proposed,
                             size_t &loops)
@@ -145,6 +169,12 @@ inline bool factory_decides(const AcceptanceTest &test, AcceptUniforms &uniforms
   RandomNumberGenerator &rng = uniforms.generator();
   const bool lower = (factory != NULL) && factory->lower_bounds();
   const double beta = test.is_portkey() ? test.get_beta() : 1.0;
+  FactoryLoopBudget &budget = factory_loop_budget();
+  if (budget.exhausted)
+  {
+    loops = 0;
+    return false;
+  }
   for (loops = 1; ; ++loops)
   {
     if (loops > 1)
@@ -158,7 +188,18 @@ inline bool factory_decides(const AcceptanceTest &test, AcceptUniforms &uniforms
     if (factory->all_heads(rng, at.parameters))
       return first;
     if ((loops % 65536) == 0)
-      Rcpp::checkUserInterrupt();
+    {
+      check_interrupt(); // (asks R only from the main thread, outside a parallel region)
+      if (budget.limit > 0)
+      {
+        budget.used = budget.used + 65536;
+        if (budget.used >= budget.limit)
+        {
+          budget.exhausted = true;
+          return false;
+        }
+      }
+    }
   }
 }
 

@@ -37,6 +37,16 @@
 #include "dc_likelihood_estimator.h"
 #include <set>
 
+// u is kept by its factor (integrate u with is(..., keep = true) or smc(...)),
+// but no move of the algorithm draws it (the lowering lists such variables)
+static bool kept_undrawn(const RecipeValue &model, const std::string &u)
+{
+  if (!model.contains("ilike_kept_undrawn") || model["ilike_kept_undrawn"].is_null())
+    return false;
+  const std::vector<std::string> names = model["ilike_kept_undrawn"].as_strings();
+  return std::find(names.begin(), names.end(), u) != names.end();
+}
+
 // The target of an algorithm, from the recipe's factors and its SMC sequence
 // (dev/plan.md 3.20, S1): each factor's kind, whether the sequence names it,
 // and whether the sequence is annealing. plan_cancellations
@@ -972,6 +982,11 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               enki_lag = info[7];
               std::string scale_variable_in = info[8];
               arma::colvec scale_in = info[9];
+              // a scale given without a variable's name: kept under a name of its
+              // own, as for the other ABC kernels above (here it was still
+              // ignored: the summaries were then compared unscaled)
+              if (scale_variable_in.empty() && (scale_in.n_elem > 0))
+                scale_variable_in = "ilike_abc_scale";
               enki_on_summary = info[10];
               parallel = info[11];
               grain_size = info[12];
@@ -2001,7 +2016,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   inner_is->set_written_while_following(true);
                 else
                 {
-                  inner_is->set_hidden_variable(llhd_details["model_file"].as_string());
+                  // (with no move that draws u, the caller's u, if given, is still
+                  // removed from what the sampler reads, but none is drawn for the state)
+                  if (kept_undrawn(model, llhd_details["model_file"].as_string()))
+                    inner_is->set_inner_states({llhd_details["model_file"].as_string()});
+                  else
+                    inner_is->set_hidden_variable(llhd_details["model_file"].as_string());
                   // (dev/algorithms/active-subspaces.md AS3) nested: the kept
                   // generation stored compactly and written concatenated over the
                   // outer points, as a nested filter's (C100) and an inner SMC's:
@@ -2151,7 +2171,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   }
                   SMCMCMCMove* kept = static_cast<SMCMCMCMove*>(new_likelihood_estimator);
                   kept->set_lag(SMC::all_generations);
-                  kept->set_hidden_variable(u_name);
+                  if (kept_undrawn(model, u_name))
+                    kept->set_inner_states({u_name});
+                  else
+                    kept->set_hidden_variable(u_name);
                 }
               }
               } // (TW-S4: SMC with MCMC moves)

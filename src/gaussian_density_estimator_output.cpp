@@ -88,6 +88,14 @@ bool GaussianDensityEstimatorOutput::repoint_estimator(DensityEstimator* estimat
 double GaussianDensityEstimatorOutput::evaluate(const Data &point) const
 {
   size_t d = this->mean_estimator->estimated.n_rows;
+  // The unbiased estimate of a normal density from n simulations (Ghurye and
+  // Olkin; Price et al., 2018) exists only for n > d + 3. With fewer, the
+  // ordinary estimate (the normal density at the estimated mean and
+  // covariance) used to be returned in its place, without a message: a
+  // different, biased estimator from the one asked for. Now refused.
+  if ( (this->estimator->get_unbiased()==true) && !(this->n>d+3) )
+    Rcpp::stop("sl(M, unbiased = true): the unbiased estimate needs more than d + 3 simulations, d the number of summary statistics (here d = " +
+               std::to_string(d) + " and M = " + std::to_string(this->n) + "): use more simulations, or leave out unbiased = true for the ordinary estimate.");
   if ( (this->estimator->get_unbiased()==true) && (this->n>d+3) )
   {
     return(dmvnorm_estimated_params(point.get_colvec(this->estimator->get_variables()),

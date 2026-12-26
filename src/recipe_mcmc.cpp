@@ -347,6 +347,49 @@ IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model,
   }
 }
 
+
+// The prior of an intrinsic field (x ~ besag(...), or gmrf(Q, s) with a
+// singular Q) is improper and cannot be drawn from. Its simulator returns
+// zeros, by design: an MCMC chain then has a place to start, and Laplace the
+// shape of x. An algorithm whose first points are meant to be draws of the
+// prior would take those zeros as the draws: every particle at 0 with equal
+// weights in importance sampling, an SMC sampler started from a point mass.
+// So such an algorithm calls this on the prior it is about to draw from. The
+// lowering names the variables with a besag or gmrf prior (intrinsic_priors);
+// one of them whose two draws are both all zeros is intrinsic (a proper gmrf
+// gives two different draws).
+void refuse_intrinsic_prior_draws(const RecipeValue &model, IndependentProposalKernel *prior, const std::string &who, bool takes_proposal)
+{
+  if ((prior == NULL) || !model.contains("intrinsic_priors") || model["intrinsic_priors"].is_null())
+    return;
+  const std::vector<std::string> names = model["intrinsic_priors"].as_strings();
+  if (names.empty())
+    return;
+  Parameters first, second;
+  try
+  {
+    RandomNumberGenerator rng;
+    rng.seed(1);
+    first = prior->independent_simulate(rng).deep_copy();
+    second = prior->independent_simulate(rng);
+  }
+  catch (...)
+  {
+    return; // (a prior that cannot be drawn here says so itself when the run draws from it)
+  }
+  for (const std::string &name : names)
+  {
+    if ((first.find_vector(name) == NULL) || (second.find_vector(name) == NULL))
+      continue;
+    const arma::mat &a = first[name];
+    const arma::mat &b = second[name];
+    if ((a.n_elem > 0) && !arma::any(arma::vectorise(a) != 0.0) && !arma::any(arma::vectorise(b) != 0.0))
+      stop(who + ": the prior of " + name + " is an intrinsic field (besag, or gmrf with a singular precision matrix), which is improper "
+           "and cannot be drawn from, so the first points cannot be draws of the prior: use MCMC with initial values" +
+           std::string(takes_proposal ? ", or give a proposal distribution (proposal = ..., e.g. from fit_proposal(..., prior_weight = 0))." : "."));
+  }
+}
+
 IndependentProposalKernel *
 get_prior_as_simulate_only_proposal(const RecipeValue &model,
                                     const RecipeValue &model_parameters) {
@@ -1229,6 +1272,21 @@ static void attach_transform(ProposalKernel *proposal, const RecipeValue &propos
   if (!proposal_info.contains("transform"))
     return;
   Transform *transform = transform_from_recipe(proposal_info["transform"]);
+  // choose(…): the transform goes to each proposal inside, not to the wrapper.
+  // Each component then proposes on the transformed scale and adds the
+  // Jacobian in its own evaluate_kernel, as it does alone; the wrapper returns
+  // the chosen component's density. (With the transform on the wrapper only,
+  // as it was, the components moved on the model's scale under the
+  // transformed acceptance ratio, and the particles followed the target times
+  // the Jacobian; on both, the Jacobian would be counted twice.)
+  if (transform != NULL) {
+    if (ChoiceProposalKernel *choice = dynamic_cast<ChoiceProposalKernel *>(proposal)) {
+      for (size_t k = 0; k < choice->number_of_components(); ++k)
+        choice->component(k)->set_transform(transform->duplicate());
+      delete transform;
+      return;
+    }
+  }
   if (transform != NULL)
     proposal->set_transform(transform);
 }

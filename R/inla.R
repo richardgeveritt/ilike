@@ -98,13 +98,6 @@ INLA = function(recipe,
                 algorithm_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  # (C557, C560) theta's Hessian is made by differences (of the exact gradient
-  # through the inner mode), which are asked for explicitly (owner: "Keep it required")
-  if (!identical(theta_derivatives, "differences"))
-    stop("INLA: theta's Hessian needs derivatives of the integrated likelihood that are not available exactly (fourth derivatives): ",
-         "give theta_derivatives = \"differences\" (central differences of its exact gradient).", call. = FALSE)
-  if (!(latent %in% c("auto", "simplified", "gaussian")))
-    stop("INLA: latent is \"auto\", \"simplified\" or \"gaussian\".", call. = FALSE)
   reset_informs()
   if (is.character(recipe))
     recipe = compile(filenames = recipe, constants = constants)
@@ -114,6 +107,14 @@ INLA = function(recipe,
   prepared = if (length(recipe$algorithms) > 0) prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE) else
     list(recipe = recipe, constants = constants, settings = list())
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  # (checked after the section's settings are read, so that either may be given there)
+  # (C557, C560) theta's Hessian is made by differences (of the exact gradient
+  # through the inner mode), which are asked for explicitly (owner: "Keep it required")
+  if (!identical(theta_derivatives, "differences"))
+    stop("INLA: theta's Hessian needs derivatives of the integrated likelihood that are not available exactly (fourth derivatives): ",
+         "give theta_derivatives = \"differences\" (central differences of its exact gradient).", call. = FALSE)
+  if (!(latent %in% c("auto", "simplified", "gaussian")))
+    stop("INLA: latent is \"auto\", \"simplified\" or \"gaussian\".", call. = FALSE)
   variables = as.character(recipe$laplace$variables)
   if (length(variables) == 0)
     stop("INLA: the model has no hyperparameters (parameters other than the variable integrated out).")
@@ -126,6 +127,10 @@ INLA = function(recipe,
                                                                   if (!is.null(algorithm)) list(algorithm = algorithm), if (!missing(initial_values)) list(initial_values = initial_values)))))
 
   # 1. theta's mode and Hessian (Laplace on theta, its likelihood integrated over x by Laplace)
+  # (Laplace reads the same algorithm section: INLA's own settings there, design, check, ...,
+  # which INLA has taken above, are not Laplace's, and Laplace must not stop on them)
+  .ilike_env$laplace_for_inla = TRUE
+  on.exit(.ilike_env$laplace_for_inla <- NULL, add = TRUE)
   L = Laplace(recipe, initial_values = initial_values, draws = 0, transform = transform, algorithm = algorithm,
               constants = constants, seed = seed,
               derivatives = theta_derivatives)

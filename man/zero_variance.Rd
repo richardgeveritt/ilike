@@ -12,7 +12,8 @@ zero_variance(
   recipe = NULL,
   variables = NULL,
   burn_in = 0,
-  sampler = "mcmc"
+  sampler = "mcmc",
+  algorithm = NULL
 )
 }
 \arguments{
@@ -31,6 +32,8 @@ zero_variance(
 \item{burn_in}{(optional) The number of stored iterations of each chain to leave out (default 0).}
 
 \item{sampler}{(optional) "mcmc" (default), or "smc" for the final generation of an SMC run: its particles with their weights, the coefficients fitted by weighted least squares, the estimates and variances weighted (exact gradients only).}
+
+\item{algorithm}{(optional) For a recipe with several algorithm sections: the name of the one to use.}
 }
 \value{
 A data frame with one row per element of f's value: Element, Mean (the plain average, weighted for SMC), ZeroVariance (the zero-variance estimate) and Reduction (the residual variance of the corrected values over that of the plain ones); for SMC also ESS, the generation's effective sample size.

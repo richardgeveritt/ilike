@@ -206,7 +206,8 @@ test_that("the noise of an enkf() likelihood does not repeat the members' random
   writeLines(c("data { y = [1.5] }", "model {", "  x ~ norm(0, 1)", "  transition x = linear_gaussian(matrix = 1, covariance = 0.5)",
                "  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = 1)",
                "  time = ssm(index = i, first_index = 0, last_index = 0, time = t, initial_time = 0, time_difference = dt, time_step = 1, predictions_per_update = 1)", "}"), inner)
-  writeLines(c(paste0("import \"", inner, "\" as inner"), "data { y = [1.5] }", "model {", "  b ~ unif(0, 1)",
+  # (forward slashes: in a quoted path a backslash starts an escape, so a Windows path as tempfile() gives it is misread)
+  writeLines(c(paste0("import \"", gsub("\\", "/", inner, fixed = TRUE), "\" as inner"), "data { y = [1.5] }", "model {", "  b ~ unif(0, 1)",
                "  factor f = enkf(inner, ensemble_members = 6, shifter = stochastic, estimator = unbiased_gaussian)", "}",
                "algorithm m {", "  move k = metropolis(norm_rw(b, 0.1))", "  termination = iterations(1)", "}"), outer)
   r = suppressMessages(ilike::compile(outer))

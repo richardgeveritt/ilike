@@ -12,7 +12,7 @@
 #' @param verify_cpp_function_types (optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,
 #' @param seed (optional) The seed for the random number generator.
-#' @param grain_size (optional) Sets a minimum chunk size for parallelisation (see https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
+#' @param grain_size (optional) Has no effect, and gives a warning if given: the evaluation is of one point, on one thread. (A factor that runs in parallel takes its chunk size from its own arguments.) Kept so that calls written for the algorithm functions still run.
 #' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to use (needed when the recipe has several). Of its settings, evaluation takes those it has, such as seed, and ignores those of the algorithm itself, such as particles.
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
@@ -40,6 +40,11 @@ evaluate_log = function(recipe,
   refuse_old_parameter_lists(names(match.call()))
   # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
   reset_informs()
+  # grain_size was never passed to the engine (one point is evaluated, on one
+  # thread): say so when it is given in the call. In an algorithm section it
+  # is the algorithm's, and is left to it without a message.
+  if (!missing(grain_size))
+    warning("evaluate_log: grain_size has no effect (one point is evaluated, on one thread).", call. = FALSE)
 
   if (is.character(recipe))
     recipe = compile(filenames = recipe,

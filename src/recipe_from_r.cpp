@@ -96,7 +96,21 @@ static RecipeValue convert(SEXP x, const std::string &name)
 
 RecipeValue recipe_from_R(SEXP x)
 {
-  return convert(x, "");
+  RecipeValue recipe = convert(x, "");
+  // (a recipe prepared for a run says which entries its algorithm section
+  // set: the names looked up in it are noted, for check_section_keys)
+  if (recipe.is_list() && recipe.contains("ilike_section_keys"))
+  {
+    recipe.track_lookups();
+    // (and in each method entry: {smc_sequence: ...}, {mcmc_termination: ...}, ...)
+    if (recipe.contains("method") && recipe["method"].is_list())
+      for (size_t i = 0; i < recipe["method"].size(); ++i)
+      {
+        RecipeValue entry = recipe["method"][i];
+        entry.track_lookups();
+      }
+  }
+  return recipe;
 }
 
 SEXP recipe_to_R(const RecipeValue &x)

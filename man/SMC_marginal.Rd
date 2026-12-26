@@ -65,7 +65,7 @@ SMC_marginal(
 
 \item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()).}
 
-\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.}
 
 \item{weighting}{(optional) "marginal" (the default: the mixture over the previous generation) or "backward" (the backward-kernel weight of Del Moral, Doucet and Jasra, with the kernel evaluated backwards as the backward kernel). \code{\link{SMC}} chooses between all the weightings. Set in a section with weighting = marginal or weighting = backward(reverse).}
 

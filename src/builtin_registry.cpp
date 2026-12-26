@@ -173,11 +173,13 @@ std::string BuiltinArguments::where() const
 
 bool BuiltinArguments::given(const std::string &name) const
 {
+  this->read_names.insert(name);
   return this->given_names.count(name) > 0;
 }
 
 bool BuiltinArguments::has(const std::string &name) const
 {
+  this->read_names.insert(name);
   return this->values.count(name) > 0;
 }
 
@@ -188,8 +190,24 @@ void BuiltinArguments::set(const std::string &name, const RecipeValue &value, bo
     this->given_names.insert(name);
 }
 
+void BuiltinArguments::check_all_read() const
+{
+  for (const std::string &name : this->given_names)
+    if (!this->read_names.count(name))
+      setting_not_read(this->where() + ": the argument " + name + " is given, but is not used here (it would have no effect).");
+}
+
+// (the object a constructor made, once its arguments are checked)
+template <class Made>
+static Made checked(const BuiltinArguments &arguments, Made made)
+{
+  arguments.check_all_read();
+  return made;
+}
+
 const RecipeValue &BuiltinArguments::get(const std::string &name) const
 {
+  this->read_names.insert(name);
   auto found = this->values.find(name);
   if (found == this->values.end())
     Rcpp::stop(this->where() + ": the argument " + name + " has no value.");
@@ -697,7 +715,7 @@ DistributionFactor *make_builtin_prior(const RecipeValue &node, const RecipeValu
   const Builtin &entry = find_builtin(arguments.builtin(), BuiltinRole::Prior);
   if (!entry.prior)
     missing_constructor(entry, BuiltinRole::Prior);
-  return entry.prior(arguments);
+  return checked(arguments, entry.prior(arguments));
 }
 
 IndependentProposalKernel *make_builtin_independent_proposal(const RecipeValue &node, BuiltinRole role,
@@ -707,7 +725,7 @@ IndependentProposalKernel *make_builtin_independent_proposal(const RecipeValue &
   const Builtin &entry = find_builtin(arguments.builtin(), role);
   if (!entry.independent_proposal)
     missing_constructor(entry, role);
-  return entry.independent_proposal(arguments);
+  return checked(arguments, entry.independent_proposal(arguments));
 }
 
 ProposalKernel *make_builtin_proposal(const RecipeValue &node, BuiltinRole role,
@@ -716,9 +734,9 @@ ProposalKernel *make_builtin_proposal(const RecipeValue &node, BuiltinRole role,
   BuiltinArguments arguments = bind_builtin(node, role, constants);
   const Builtin &entry = find_builtin(arguments.builtin(), role);
   if (entry.proposal)
-    return entry.proposal(arguments);
+    return checked(arguments, entry.proposal(arguments));
   if (entry.symmetric_proposal)
-    return static_cast<ProposalKernel*>(entry.symmetric_proposal(arguments));
+    return checked(arguments, static_cast<ProposalKernel*>(entry.symmetric_proposal(arguments)));
   missing_constructor(entry, role);
   return nullptr;
 }
@@ -730,7 +748,7 @@ SymmetricProposalKernel *make_builtin_symmetric_proposal(const RecipeValue &node
   const Builtin &entry = find_builtin(arguments.builtin(), role);
   if (!entry.symmetric_proposal)
     missing_constructor(entry, role);
-  return entry.symmetric_proposal(arguments);
+  return checked(arguments, entry.symmetric_proposal(arguments));
 }
 
 MCMCAdaptor *make_builtin_mcmc_adaptor(const RecipeValue &node, const MCMCAdaptorContext &context,
@@ -740,7 +758,7 @@ MCMCAdaptor *make_builtin_mcmc_adaptor(const RecipeValue &node, const MCMCAdapto
   const Builtin &entry = find_builtin(arguments.builtin(), BuiltinRole::MCMCAdaptor);
   if (!entry.mcmc_adaptor)
     missing_constructor(entry, BuiltinRole::MCMCAdaptor);
-  return entry.mcmc_adaptor(arguments, context);
+  return checked(arguments, entry.mcmc_adaptor(arguments, context));
 }
 
 SMCAdaptor *make_builtin_smc_adaptor(const RecipeValue &node, ProposalKernel *proposal,
@@ -750,7 +768,7 @@ SMCAdaptor *make_builtin_smc_adaptor(const RecipeValue &node, ProposalKernel *pr
   const Builtin &entry = find_builtin(arguments.builtin(), BuiltinRole::SMCAdaptor);
   if (!entry.smc_adaptor)
     missing_constructor(entry, BuiltinRole::SMCAdaptor);
-  return entry.smc_adaptor(arguments, proposal);
+  return checked(arguments, entry.smc_adaptor(arguments, proposal));
 }
 
 MCMCTermination *make_builtin_mcmc_termination(const RecipeValue &node, const RecipeValue &constants)
@@ -759,7 +777,7 @@ MCMCTermination *make_builtin_mcmc_termination(const RecipeValue &node, const Re
   const Builtin &entry = find_builtin(arguments.builtin(), BuiltinRole::MCMCTermination);
   if (!entry.mcmc_termination)
     missing_constructor(entry, BuiltinRole::MCMCTermination);
-  return entry.mcmc_termination(arguments);
+  return checked(arguments, entry.mcmc_termination(arguments));
 }
 
 SMCCriterion *make_builtin_smc_criterion(const RecipeValue &node, BuiltinRole role,
@@ -783,7 +801,7 @@ SMCCriterion *make_builtin_smc_criterion(const RecipeValue &node, BuiltinRole ro
   const Builtin &entry = find_builtin(arguments.builtin(), role);
   if (!entry.smc_criterion)
     missing_constructor(entry, role);
-  return entry.smc_criterion(arguments, number_of_particles);
+  return checked(arguments, entry.smc_criterion(arguments, number_of_particles));
 }
 
 SMCTermination *make_builtin_smc_termination(const RecipeValue &node, const RecipeValue &constants)
@@ -792,7 +810,7 @@ SMCTermination *make_builtin_smc_termination(const RecipeValue &node, const Reci
   const Builtin &entry = find_builtin(arguments.builtin(), BuiltinRole::SMCTermination);
   if (!entry.smc_termination)
     missing_constructor(entry, BuiltinRole::SMCTermination);
-  return entry.smc_termination(arguments);
+  return checked(arguments, entry.smc_termination(arguments));
 }
 
 EnsembleShifter *make_builtin_enk_shifter(const RecipeValue &node, const RecipeValue &constants)
@@ -801,7 +819,7 @@ EnsembleShifter *make_builtin_enk_shifter(const RecipeValue &node, const RecipeV
   const Builtin &entry = find_builtin(arguments.builtin(), BuiltinRole::EnKShifter);
   if (!entry.enk_shifter)
     missing_constructor(entry, BuiltinRole::EnKShifter);
-  return entry.enk_shifter(arguments);
+  return checked(arguments, entry.enk_shifter(arguments));
 }
 
 EnsembleShifter *make_builtin_enk_shifter(const std::string &name)

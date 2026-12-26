@@ -12,7 +12,7 @@
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia packge that will be installed and loaded.
 #' @param verify_cpp_function_types (optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.
 #' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE,
-#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return Estimate of the marginal likelihood.
@@ -53,6 +53,11 @@ KF = function(recipe,
   recipe = prepared$recipe
   constants = prepared$constants
   apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  # bridges = B (steps of the state between observations) is the particle
+  # filter's: the Kalman filter takes one step per observation interval and never read
+  # it, so a section with it ran as if it were not there
+  if (!is.null(recipe$bridges))
+    stop("KF: bridges is a setting of the particle filter (PF) only; the Kalman filter takes one step of the transition per observation interval (ssm(..., predictions_per_update = ...) sets how many predictions it makes between updates).", call. = FALSE)
 
   if (!results_name == "")
     results_directory = make_results_directory(results_name,results_path)

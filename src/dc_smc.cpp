@@ -299,6 +299,7 @@ void DCSMC::prepare(const Parameters *given)
   RandomNumberGenerator fit_rng(*this->rng);
   fit_rng.seed(dc_mix(this->base_seed ^ size_t(0xD1B54A32D192ED03ULL)));
   std::unique_ptr<IndependentProposalKernel> prior(get_prior_as_simulate_only_proposal(this->model, this->parameters));
+  refuse_intrinsic_prior_draws(this->model, prior.get(), "SMC with tree = ...", false);
   std::vector<Parameters> draws;
   draws.reserve(this->fit_draws);
   // (DC-d) inside a factor, u's prior given the outer parameters

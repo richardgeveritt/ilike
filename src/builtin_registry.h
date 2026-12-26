@@ -134,12 +134,18 @@ public:
 
   void set(const std::string &name, const RecipeValue &value, bool given_in);
 
+  // After the constructor has run: an argument that was given in the call and
+  // that the constructor never looked at (by given, has or its value) is not
+  // used in this role, and the user is told (setting_not_read).
+  void check_all_read() const;
+
 private:
 
   std::string builtin_name;
   BuiltinRole builtin_role;
   std::map<std::string, RecipeValue> values;
   std::set<std::string> given_names;
+  mutable std::set<std::string> read_names;
 
   const RecipeValue &get(const std::string &name) const;
 

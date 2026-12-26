@@ -604,13 +604,17 @@ inline arma::mat rtnorm(RandomNumberGenerator &rng,
  the truncated normal distribution with mean `mean` and standard deviation `sd`,
  with bounds given by `min` and `max`.
 */
+inline double rtnorm(RandomNumberGenerator &rng, double mean, double sd,
+                     double min, double max); // (defined below)
 inline arma::mat rtnorm(RandomNumberGenerator &rng,
                         std::pair<size_t, size_t> dimensions, double mean,
                         double sd, double min, double max) {
+  // (each element by the scalar form, which standardises the limits: min and
+  // max are limits of the variable itself, not of the standard normal)
   arma::mat output(dimensions.first, dimensions.second);
   for (size_t j = 0; j < dimensions.second; ++j) {
     for (size_t i = 0; i < dimensions.first; ++i) {
-      output(i, j) = mean + rtnorm(rng, min, max) * sd;
+      output(i, j) = rtnorm(rng, mean, sd, min, max);
     }
   }
   return output;
@@ -1054,6 +1058,11 @@ inline double dlnorm(double x, double meanlog, double sdlog) {
     else
       return -arma::datum::inf;
   }
+  // (outside the support: -log(x) and the square are both infinite there, and
+  // their difference would be NaN)
+  if (!(x > 0.0)) {
+    return (x != x) ? NAN : -arma::datum::inf;
+  }
   return -log(x) - log(sdlog) - 0.5 * log(2.0 * M_PI) -
          0.5 * std::pow((log(x) - meanlog) / sdlog, 2.0);
 }
@@ -1109,6 +1118,9 @@ inline double dmvlnorm_using_precomp(const arma::colvec &x,
                                      const arma::colvec &mulog,
                                      const arma::mat &inv_Sigmalog,
                                      double log_det) {
+  if (!arma::all(x > 0.0)) {
+    return x.has_nan() ? NAN : -arma::datum::inf;
+  }
   arma::colvec x_minus_mean = log(x) - mulog;
   double result =
       -((arma::size(inv_Sigmalog)[0] / 2.0) * log(2.0 * M_PI)) - 0.5 * log_det;
@@ -1124,7 +1136,11 @@ the point `x`.
 inline double dmvlnorm(const arma::colvec &x, const arma::colvec &mulog,
                        const arma::mat &Sigmalog) {
   double result;
-  arma::colvec x_minus_mean = x - mulog;
+  if (!arma::all(x > 0.0)) {
+    return x.has_nan() ? NAN : -arma::datum::inf;
+  }
+  // (the normal density is of log(x); the Jacobian, sum(log(1/x)), is below)
+  arma::colvec x_minus_mean = log(x) - mulog;
   result = -((arma::size(Sigmalog)[0] / 2.0) * log(2.0 * M_PI)) -
            0.5 * arma::log_det_sympd(Sigmalog);
   arma::mat b = x_minus_mean.t() * arma::inv_sympd(Sigmalog) * x_minus_mean;

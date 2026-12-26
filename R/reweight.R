@@ -108,7 +108,7 @@ reweight = function(sample,
     {
       if (is.null(factor))
         stop(paste("reweight: change = list(", kind, " = ...) needs the factor (factor = \"name\").", sep = ""), call. = FALSE)
-      number = rate_factor_number(recipe, factor, "factor")
+      number = rate_factor_number(recipe, factor, "factor", "reweight")
       if (kind == "rate")
       {
         rates = change$rate
@@ -222,7 +222,7 @@ leave_out = function(sample,
          call. = FALSE)
   if (is.character(recipe))
     recipe = compile(filenames = recipe, constants = constants)
-  number = rate_factor_number(recipe, factor, "factor")
+  number = rate_factor_number(recipe, factor, "factor", "leave_out")
   drawn = reweight_points(sample, burn_in, "leave_out")
   prepared = reweight_prepare(recipe, constants)
   w0 = reweight_current_rate(recipe, number, current_rate)

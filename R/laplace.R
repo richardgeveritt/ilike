@@ -74,7 +74,10 @@ Laplace = function(recipe,
   has_section = length(recipe$algorithms) > 0
   prepared = if (has_section) prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE) else
     list(recipe = recipe, constants = constants, settings = list())
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  # (called by INLA, the section may hold INLA's settings, which INLA has checked: taken if Laplace has them, else left)
+  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())),
+                           unknown = if (isTRUE(.ilike_env$laplace_for_inla)) "ignore" else "refuse")
+  .ilike_env$laplace_for_inla = NULL
   transform = as.character(transform)
   if (!(transform %in% c("auto", "none")))
     stop("Laplace: transform is \"auto\" or \"none\".")

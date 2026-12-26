@@ -12,7 +12,8 @@ forward_backward(
   factor = NULL,
   pairwise = FALSE,
   constants = list(),
-  model_parameter_list
+  model_parameter_list,
+  algorithm = NULL
 )
 }
 \arguments{
@@ -31,6 +32,8 @@ forward_backward(
 \item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
 \item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
+
+\item{algorithm}{(optional) For a recipe with several algorithm sections: the name of the one to use.}
 }
 \value{
 At one point, a list: \code{log_likelihood}; \code{filtering} and \code{smoothing}, T x K matrices (row t, column k: the probability that x_t = k); \code{viterbi}, the most probable path (values 1 to K); and with \code{pairwise = TRUE}, \code{pairwise}, a K x K x (T - 1) array whose slice t is the joint distribution of (x_t, x_(t+1)). For an MCMC run, a list with \code{smoothing} (and \code{pairwise}) averaged over its points, and \code{points}, the number of points used.

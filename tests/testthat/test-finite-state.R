@@ -949,6 +949,45 @@ test_that("forward(inner) on a state of two variables: likelihood, gradient, smo
   }
 })
 
+# given = [x] on a categorical transition: v's matrix reads the new value of x
+# (it was refused: "no argument called given"). Checked against the sum over
+# all paths, which differs from the one where P reads the previous x.
+test_that("categorical(matrix = cpp::P, given = [x]): the matrix reads the other variable's new value", {
+  dir = tempfile("finite_state_given")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  inner = function(given) c("model {", "  x ~ categorical([0.6, 0.4])", "  v ~ categorical([0.5, 0.5])",
+               "  transition x = categorical(matrix = [[1 - a, a], [a, 1 - a]])",
+               paste0("  transition v = categorical(matrix = cpp::Pv", given, ")"),
+               "  factor obs = density(log = cpp::log_emission, gradient = autodiff)",
+               "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}", "cpp {",
+               "arma::mat Pv(const Parameters &parameters)", "{", "  double x = parameters[\"x\"][0];", "  arma::mat P(2, 2);",
+               "  P(0, 0) = 0.9 - 0.4*(x - 1.0); P(0, 1) = 0.1 + 0.4*(x - 1.0); P(1, 0) = 0.3; P(1, 1) = 0.7;", "  return P;", "}",
+               "template <class T> T log_emission(const ParametersT<T> &parameters, const Data &data)",
+               "{", "  const double m[2] = {-1.0, 1.0}, c[2] = {0.0, 1.5};",
+               "  const int x = int(value_of(parameters[\"x\"][0])), v = int(value_of(parameters[\"v\"][0]));",
+               "  return dnorm(data[\"y\"][0], T(m[x - 1] + c[v - 1]), 1.0);", "}", "}")
+  writeLines(inner(", given = [x]"), file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  writeLines(c('import "inner.ilike" as inner', paste0("data { y = [", paste(two_y, collapse = ", "), "] }"), "model {",
+               "  a ~ unif(0, 1)", "  factor lik = forward(inner)", "}"), f)
+  brute = function(a, new) {
+    X = as.matrix(expand.grid(rep(list(1:2), 5)))
+    ix = rep(seq_len(nrow(X)), each = nrow(X)); iv = rep(seq_len(nrow(X)), times = nrow(X))
+    Px = matrix(c(1 - a, a, a, 1 - a), 2, 2, byrow = TRUE)
+    m = c(-1, 1); cc = c(0, 1.5)
+    l = sapply(seq_along(ix), function(k) {
+      x = X[ix[k], ]; v = X[iv[k], ]
+      read = if (new) x[-1] else x[-5]
+      pv = ifelse(v[-5] == 1, ifelse(v[-1] == 1, 0.9 - 0.4*(read - 1), 0.1 + 0.4*(read - 1)), ifelse(v[-1] == 1, 0.3, 0.7))
+      log(c(0.6, 0.4)[x[1]]) + log(0.5) + sum(log(Px[cbind(x[-5], x[-1])])) + sum(log(pv)) + sum(dnorm(two_y, m[x] + cc[v], 1, log = TRUE))
+    })
+    max(l) + log(sum(exp(l - max(l))))
+  }
+  expect_gt(abs(brute(0.2, TRUE) - brute(0.2, FALSE)), 0.1)
+  expect_equal(suppressMessages(ilike::evaluate_log(suppressMessages(ilike::compile(f)), parameters = list(a = 0.2))), brute(0.2, TRUE), tolerance = 1e-10)
+})
+
 # (FS14) the Hessian for a state of several variables (inner file, one categorical transition each)
 test_that("forward(inner) on two state variables: the exact second derivatives", {
   r = suppressMessages(ilike::compile(two_files(second = TRUE)))

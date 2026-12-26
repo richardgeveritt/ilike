@@ -65,7 +65,7 @@ PF(
 
 \item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
 
-\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.}
 
 \item{random_numbers}{(optional) Where the particles' random numbers come from: "independent" (default) or "rqmc" (sequential quasi-Monte Carlo, Gerber and Chopin 2015: at each step the particles are sorted along a Hilbert curve, and their resampling and moves take the points of a scrambled Sobol' point set, which usually makes the estimate much less variable for the same number of particles; best with a power of 2 particles). Needs the bootstrap filter (no proposal of its own, no look-ahead or twisting) and every random draw of the particles to be a built-in Gaussian (a norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions); the particles are resampled at every step, so no resampling scheme may be given; not available with parallel = TRUE. Set in a section with random_numbers = rqmc.}
 

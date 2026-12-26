@@ -200,7 +200,11 @@ test_that("hug's step stops growing where its trajectories turn back, as the tex
   {
     r = run(4, metric)
     # (the trace has the square of the step)
-    expect_lt(abs(stays(sqrt(r$step), 4) - 0.7), 0.06)
+    # The step where the adaptation stops varies from run to run: over 12 seeds this difference had mean -0.006 and
+    # standard deviation 0.043 (0.065 with the Hessian metric), so 0.06 held only for the one chain of seed 1, and a
+    # platform whose rounding gives another chain failed (0.062 on Windows). 0.2 is three standard deviations; a step
+    # that the turning did not limit would grow until the trajectories nearly always turn back, far outside it.
+    expect_lt(abs(stays(sqrt(r$step), 4) - 0.7), 0.2)
     # and the chain moves: with four bounces of a very long step it came back to where it was
     expect_lt(abs(acf(r$x[, 1], 2, plot = FALSE)$acf[2]), 0.6)
     expect_equal(sd(r$x), 1, tolerance = 0.06)

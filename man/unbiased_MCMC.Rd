@@ -75,7 +75,7 @@ unbiased_MCMC(
 
 \item{verify_cpp_function_types}{(optional) If TRUE, check the types of the parameters of user-defined .cpp functions.}
 
-\item{keep_temporary_recipe_code}{(optional) If TRUE, the .cpp file generated for compilation is left in the working directory.}
+\item{keep_temporary_recipe_code}{(optional) If TRUE, the .cpp file generated for compilation is kept, in R's temporary folder (tempdir()), and a message gives its path.}
 
 \item{seed}{(optional) The seed for the random number generator.}
 
@@ -120,7 +120,7 @@ is a cost (the steps of one chain's kernel, a coupled step counting as
 two, as in Cost), so the run is reproducible from its seed.
 
 The moves are metropolis, metropolis_hastings, independent_mh, nuts,
-exchange and averaged moves, gibbs moves and moves on elements,
+exchange moves, gibbs moves and moves on elements,
 conditional_smc on a state-space path, or sweeps of them, with proposals
 that can be coupled: random walks
 (reflection-maximal coupling by default), Langevin (MALA) proposals,
@@ -178,7 +178,7 @@ reference are put in one random order shared by the two chains (a valid
 conditional particle filter in its own right).
 Moves that adapt, unadjusted moves, gibbs moves with free labels, locally
 balanced moves, moves on elements limited by a model indicator, moves whose
-step makes a new state (multiple try, latent variables, jumps), other kinds
+step makes a new state (multiple try, averaged and other latent-variable moves, jumps), other kinds
 of moves, proposals on a
 transformed scale (except with coupling = common) and estimates whose
 random numbers the coupling cannot reach are refused, with the reason.

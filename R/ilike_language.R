@@ -386,6 +386,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   recipe$fixed_sizes = lowered$fixed_sizes # (S2-a) the data whose size the model fixes when compiling
   recipe$loop_sizes = lowered$loop_sizes # (state-space.md RS) the data read to their end by loops over a number
   recipe$flat_priors = lowered$flat_priors # (C2600) the parameters with an improper flat prior
+  recipe$intrinsic_priors = lowered$intrinsic_priors # the parameters with a besag or gmrf prior (improper when intrinsic: its draws are zeros)
   recipe$variable_supports = lowered$variable_supports # (path-sampling.md PS-4) the parameters' supports, for bridge_sampling
   recipe$constant_types = lowered$constant_types
   recipe$language = "ilike"
@@ -668,6 +669,11 @@ prepare_recipe <- function(recipe, algorithm, given_values, transform_allowed = 
     if (is.null(settings))
       settings = list()
     chosen$settings = NULL
+    # what the section set, for the check that the algorithm run reads every line of it
+    # (check_section_methods here, check_section_keys in the engine)
+    prepared$ilike_section_keys = setdiff(names(chosen), "method")
+    prepared$ilike_section_methods = unique(unlist(lapply(chosen$method, names)))
+    .ilike_env$methods_read = character(0)
     for (key in names(chosen))
     {
       # the model's settings (the time index of a state-space model) and the
@@ -896,6 +902,7 @@ ode_solver_settings <- function(node, constants)
 }
 set_ode_solvers <- function(x, constants)
 {
+  note_section_entry_read("ode_solver") # (the section's solver = ... is read here, for check_section_keys)
   if (!is.list(x))
     return(invisible(NULL))
   if (!is.null(names(x)) && !is.null(x[["ode_setter"]]))
@@ -1086,6 +1093,15 @@ settable_arguments <- function(formal_names)
                           "verify_cpp_function_types", "keep_temporary_recipe_code", "algorithm"))
 }
 
+# The names a section may give to a run-time setting of any algorithm function
+# (those that take their settings from a section). A new such function is added here.
+settings_of_some_algorithm <- function()
+{
+  runners = c("MCMC", "unbiased_MCMC", "IS", "SMC_with_MCMC", "SMC_marginal", "PF", "KF", "EnKF", "IENKI", "MFDS", "Laplace", "INLA", "evaluate_log")
+  namespace = asNamespace("ilike")
+  unique(unlist(lapply(runners, function(f) lapply(settable_arguments(names(formals(get(f, namespace)))), setting_aliases))))
+}
+
 # Run-time settings from the chosen algorithm section: each sets the
 # argument of the same name (or short name), unless it was given in the call
 # (dev/ilike-language.md 4.7). given: the names of the arguments in the call;
@@ -1109,8 +1125,13 @@ apply_algorithm_settings <- function(settings, given, env, formal_names, unknown
         target = f
     if (is.null(target) && (unknown == "ignore"))
       next
+    # One section may hold what several algorithms need (owner, 2026-12-26):
+    # a setting that this function does not have, and another algorithm
+    # function does, is passed over. A name that no function has is a typo.
+    if (is.null(target) && (key %in% settings_of_some_algorithm()))
+      next
     if (is.null(target))
-      stop(paste("The setting ", key, " in the algorithm section is not a setting of this algorithm (settings: ",
+      stop(paste("The setting ", key, " in the algorithm section is not a setting of this algorithm, or of any other (settings of this one: ",
                  paste(sapply(settable, function(f) setting_aliases(f)[length(setting_aliases(f))]), collapse = ", "),
                  ").", sep = ""), call. = FALSE)
     if (!(target %in% given))

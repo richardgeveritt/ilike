@@ -1,3 +1,5 @@
+#include <fstream>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -256,10 +258,43 @@ size_t RecipeValue::size() const
   }
 }
 
+void setting_not_read(const std::string &message)
+{
+  const char *mode_text = std::getenv("ILIKE_UNREAD_SETTINGS");
+  const std::string mode = (mode_text == NULL) ? "" : mode_text;
+  if (mode == "off")
+    return;
+  if (mode == "warn")
+  {
+    Rcpp::warning(message);
+    return;
+  }
+  if (mode.rfind("report:", 0) == 0)
+  {
+    std::ofstream file(mode.substr(7), std::ios::app);
+    file << message << "\n";
+    return;
+  }
+  Rcpp::stop(message);
+}
+
+void RecipeValue::track_lookups()
+{
+  if ((this->node->kind == Kind::List) && !this->node->looked_up)
+    this->node->looked_up = std::make_shared<std::set<std::string>>();
+}
+
+bool RecipeValue::was_looked_up(const std::string &name) const
+{
+  return this->node->looked_up && (this->node->looked_up->count(name) > 0);
+}
+
 bool RecipeValue::contains(const std::string &name) const
 {
   if (this->node->kind != Kind::List)
     return false;
+  if (this->node->looked_up)
+    this->node->looked_up->insert(name);
   for (const std::string &key : this->node->keys)
   {
     if (key == name)
@@ -271,6 +306,8 @@ bool RecipeValue::contains(const std::string &name) const
 const RecipeValue &RecipeValue::operator[](const std::string &name) const
 {
   this->require(this->node->kind == Kind::List, "a list (looking up \"" + name + "\")");
+  if (this->node->looked_up)
+    this->node->looked_up->insert(name);
   for (size_t i = 0; i < this->node->keys.size(); ++i)
   {
     if (this->node->keys[i] == name)

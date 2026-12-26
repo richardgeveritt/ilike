@@ -24,10 +24,11 @@
 #' @param pairwise (optional) TRUE to compute the pairwise distributions too (K x K x (T - 1) numbers; default FALSE).
 #' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
+#' @param algorithm (optional) For a recipe with several algorithm sections: the name of the one to use.
 #' @return At one point, a list: \code{log_likelihood}; \code{filtering} and \code{smoothing}, T x K matrices (row t, column k: the probability that x_t = k); \code{viterbi}, the most probable path (values 1 to K); and with \code{pairwise = TRUE}, \code{pairwise}, a K x K x (T - 1) array whose slice t is the joint distribution of (x_t, x_(t+1)). For an MCMC run, a list with \code{smoothing} (and \code{pairwise}) averaged over its points, and \code{points}, the number of points used.
 #' @export
 forward_backward = function(recipe, parameters = NULL, results_directory = NULL, burn_in = 0, factor = NULL,
-                            pairwise = FALSE, constants = list(), model_parameter_list)
+                            pairwise = FALSE, constants = list(), model_parameter_list, algorithm = NULL)
 {
   refuse_old_parameter_lists(names(match.call()))
   reset_informs()
@@ -37,7 +38,7 @@ forward_backward = function(recipe, parameters = NULL, results_directory = NULL,
     stop("forward_backward: recipe is a compiled model (the output of compile()) or the name of its file.")
   if (is.null(parameters) == is.null(results_directory))
     stop("forward_backward: give either parameters (one point) or results_directory (an MCMC run).")
-  prepared = prepare_recipe(recipe, NULL, constants)
+  prepared = prepare_recipe(recipe, algorithm, constants)
   factor_number = if (is.null(factor)) 0L else as.integer(factor)
   if (!is.null(parameters))
   {

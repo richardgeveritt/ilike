@@ -33,7 +33,7 @@ compile(
 
 \item{verify_cpp_function_types}{(optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.}
 
-\item{keep_temporary_recipe_code}{(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is left in the working directory.}
+\item{keep_temporary_recipe_code}{(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is kept, in R's temporary folder (tempdir()), and a message gives its path.}
 
 \item{nesting_level}{(optional) The level of nesting of the current call to compile. A user should always use the default of 1.}
 

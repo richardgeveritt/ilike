@@ -777,6 +777,22 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   if ((cap > 0) && ((cap < length) || (cap <= lag)))
     Rcpp::stop("unbiased MCMC: the cap is at least the length and more than the lag.");
   met = true;
+  // A cap also bounds the Bernoulli factory's loops of the pair's decisions
+  // (65536 loops for each step of the cap): a decision between two points
+  // whose coins are nearly always tails takes about 1/p loops, which may never
+  // end, and the cap is tested only between steps. The budget is this pair's
+  // alone and is put back when the pair ends, however it ends.
+  struct FactoryBudgetOfPair
+  {
+    FactoryLoopBudget before;
+    explicit FactoryBudgetOfPair(size_t cap_in) : before(factory_loop_budget())
+    {
+      FactoryLoopBudget fresh;
+      fresh.limit = cap_in*65536;
+      factory_loop_budget() = fresh;
+    }
+    ~FactoryBudgetOfPair() { factory_loop_budget() = this->before; }
+  } factory_budget_of_pair(cap);
   if (!x.parameters.get_nonfixed_any_variables().empty())
     Rcpp::stop("unbiased MCMC: the model has variables that are not numbers (matrices), whose equality the pair cannot check yet.");
   std::unique_ptr<StandardMCMCOutput> x_chain(this->initialise_mcmc_output());
@@ -820,7 +836,10 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
       check_interrupt();
   }
   // coupled steps of (X_t, Y_{t - lag}) until X_t = Y_{t - lag}
-  while (!(chains_have_met(x, y) && move->kept_states_equal(x, y)))
+  // (a pair whose budget of factory loops is used up goes on to the cap, its
+  // decisions rejections, and is not met, even if its chains are equal: two
+  // chains from one starting value that never moved)
+  while (factory_loop_budget().exhausted || !(chains_have_met(x, y) && move->kept_states_equal(x, y)))
   {
     // (UM-12) the cap: the pair stops unmet (X has run to cap >= length)
     if ((cap > 0) && (t >= cap))

@@ -59,7 +59,7 @@ MCMC(
 
 \item{verify_cpp_function_types}{(optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.}
 
-\item{keep_temporary_recipe_code}{(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is left in the working directory.}
+\item{keep_temporary_recipe_code}{(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is kept, in R's temporary folder (tempdir()), and a message gives its path.}
 
 \item{seed}{(optional) The seed for the random number generator.}
 
@@ -73,7 +73,7 @@ MCMC(
 
 \item{progress}{(optional) If TRUE, show a progress bar (cli) while the algorithm runs. Default getOption("ilike.progress", interactive()): shown in interactive sessions only.}
 
-\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).}
+\item{algorithm}{(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.}
 
 \item{check_chains}{(optional) If TRUE, compare the chains when the run ends, and warn if they disagree: the results are read back, and the R-hat of every parameter (rank-normalised and split, Vehtari et al. 2021) computed from the second half of each chain's stored iterations; it is near 1 when they agree, and the warning is given above 1.05. With one chain, its two parts are compared. Needs results_name. Default FALSE. Also settable in an algorithm section (check_chains = true).}
 

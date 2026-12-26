@@ -12,7 +12,7 @@
 #'
 #' @param recipe A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.
 #' @param weighting (optional) "invariant", "backward" or "marginal"; overrides the section's weighting = ….
-#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).
+#' @param algorithm (optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.
 #' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
 #' @param ... The other arguments of \code{\link{SMC_with_MCMC}} or \code{\link{SMC_marginal}} (number_of_particles, results_name, seed, …).
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.

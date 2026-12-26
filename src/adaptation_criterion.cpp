@@ -128,6 +128,13 @@ bool AdaptationCriterion::met(const MCMCAdaptor &adaptor, double acceptance_prob
         }
         now.insert(now.end(), values.begin(), values.end());
       }
+      // an adaptor with nothing to watch (it has no quantity that settles, or
+      // none of the kind asked for): with no numbers to compare, every window
+      // would count as stable and the adaptation would stop as soon as the
+      // window was full
+      if (now.empty())
+        Rcpp::stop("until = stable(…): the adaptor of " + adaptor.state_label() + " has nothing that stable(…) can watch, so it cannot "
+                   "tell when the adaptation has settled: use until = iterations(n).");
       if (!this->history.empty() && (this->history.back().size() != now.size()))
         this->history.clear();
       this->history.push_back(now);

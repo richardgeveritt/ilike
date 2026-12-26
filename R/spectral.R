@@ -208,7 +208,7 @@ lorentzian = function(a, mu, v, c = 0)
 #' @param frequencies The frequencies, in radians per time step (by default
 #'   the grid \eqn{\pi k/64}{pi k/64}, k = 1..64, that `local_whittle` uses).
 #' @param index The name of the time index in `ssm(index = ...)`, read from the stored output for the column `Index`.
-#' @param results_path Where the results folder is.
+#' @param results_path Where the results folder is, when `results` is its name (default: the working directory).
 #' @return A data frame with one row per time and frequency: `Target` (the
 #'   filter's step), `Index` (the time index of `ssm(...)`, when recorded),
 #'   `Frequency` and `Mean` (the posterior mean of the spectral density). For a
@@ -225,7 +225,8 @@ time_frequency = function(results, spectrum, frequencies = pi*(1:64)/64, index =
   if (!is.function(spectrum))
     stop("time_frequency: spectrum is a function of a particle (a named list of its variables) returning a spectral density, ",
          "e.g. function(p) ar_spectrum(p$a, 1).")
-  o = if (is.character(results)) load_smc_output(results, results_path) else results
+  # (the folder as given if it is there, else under results_path, as thompson_sampling() reads its results)
+  o = if (is.character(results)) load_smc_output(if (dir.exists(results)) results else file.path(results_path, results)) else results
   needed = c("Target", "Particle", "LogWeight", "ParameterName", "Dimension", "Value")
   if (!is.data.frame(o) || !all(needed %in% names(o)))
     stop("time_frequency: results is the name of a particle filter's results folder, or the data frame load_smc_output() gives.")

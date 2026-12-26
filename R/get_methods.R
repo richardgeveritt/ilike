@@ -48,6 +48,8 @@ method_parse <- function(input,
 get_method = function(model,method_name)
 {
   output_method = NULL
+  # (noted for check_section_methods: the algorithm that runs asked for this entry)
+  .ilike_env$methods_read = union(.ilike_env$methods_read, method_name)
 
   if ("method" %in% names(model))
   {
@@ -107,6 +109,7 @@ get_smc_sequences = function(model,model_parameters,method_name="smc_sequence")
   {
     if (!(method_name %in% names(method)))
       next
+    .ilike_env$methods_read = union(.ilike_env$methods_read, method_name) # (for check_section_keys)
     block = method[[method_name]]
     if (!all(c("type","variables","parameters") %in% names(block)))
       next
@@ -202,3 +205,26 @@ prepare_parallel = function(recipe, parallel)
     stop("parallel = TRUE needs a model written in C++ (or with ilike:: built-in functions): this model has functions written in R, Python or Julia, or R expressions, which cannot be called from parallel threads.")
   recipe
 }
+
+
+# Something the user gave that nothing reads: stops with the message. As the
+# engine's setting_not_read(): the environment variable ILIKE_UNREAD_SETTINGS
+# changes that ("off", "warn", or "report:<file>" to append the message to a
+# file and go on).
+setting_not_read = function(message)
+{
+  mode = Sys.getenv("ILIKE_UNREAD_SETTINGS")
+  if (mode == "off")
+    return(invisible(NULL))
+  if (mode == "warn")
+    return(warning(message, call. = FALSE))
+  if (startsWith(mode, "report:"))
+    return(cat(message, "\n", sep = "", file = substring(mode, 8), append = TRUE))
+  stop(message, call. = FALSE)
+}
+
+# What the R side of the algorithm functions read of the chosen section (the
+# engine notes its own lookups): asked for by the engine's check_section_keys.
+section_entries_read_in_r = function() as.character(.ilike_env$methods_read)
+# (an entry of the recipe that an R function reads itself, such as the tree of divide-and-conquer SMC)
+note_section_entry_read = function(key) .ilike_env$methods_read = union(.ilike_env$methods_read, key)

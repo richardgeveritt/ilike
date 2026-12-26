@@ -6745,7 +6745,7 @@ as_ilike_load_error = function(e)
 #' @param julia_bin_dir (optional) The directory containing the Julia bin file - only needed if Julia functions are used.
 #' @param julia_required_libraries (optional) Vector of strings, each of which is a Julia package that will be installed and loaded.
 #' @param verify_cpp_function_types (optional) If TRUE, check the types of the parameters of user-defined .cpp functions. If FALSE (default), types are not checked.
-#' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is left in the working directory.
+#' @param keep_temporary_recipe_code (optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is kept, in R's temporary folder (tempdir()), and a message gives its path.
 #' @param nesting_level (optional) The level of nesting of the current call to compile. A user should always use the default of 1.
 #' @param print_block_ends (optional) If TRUE, print the end of each block of code. If FALSE (default), do not print the end of each block of code.
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.

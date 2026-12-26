@@ -441,6 +441,9 @@ public:
     const std::vector<std::string> flat = this->flat_priors(); // (C2600)
     if (!flat.empty())
       output.push_back(RecipeValue(flat), "flat_priors");
+    const std::vector<std::string> intrinsic = this->intrinsic_priors();
+    if (!intrinsic.empty())
+      output.push_back(RecipeValue(intrinsic), "intrinsic_priors");
     // (C2650) for a file that imports: its variables, which an imported file's
     // constants of the same names take their values from; and, for one
     // imported, which of its constants do
@@ -1982,6 +1985,28 @@ private:
           this->error(st.value, "flat: the lower limit is not below the upper limit.");
       }
       names.insert(st.variable);
+    }
+    return std::vector<std::string>(names.begin(), names.end());
+  }
+
+  // The parameters with a besag or gmrf prior. besag is always intrinsic (its
+  // precision has a zero eigenvalue for each connected part of the graph), and
+  // gmrf is when its Q is singular, which is known only at the run. Such a
+  // prior is improper and cannot be drawn from: its simulator returns zeros,
+  // so that an MCMC chain has a place to start and Laplace a shape. An
+  // algorithm whose first points are draws of the prior (importance sampling,
+  // SMC, a filter's first state, an ensemble) must not take them: it checks
+  // these names before its run (refuse_intrinsic_prior_draws).
+  std::vector<std::string> intrinsic_priors()
+  {
+    std::set<std::string> names;
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.op != "~") || (kind_of(st.value) != "call") || st.observed)
+        continue;
+      const std::string f = st.value["function"].as_string();
+      if (((f == "besag") || (f == "gmrf")) && st.value["namespace"].as_string().empty())
+        names.insert(st.variable);
     }
     return std::vector<std::string>(names.begin(), names.end());
   }
@@ -7505,9 +7530,8 @@ private:
       if ((kind_of(*simulate) == "name") && ((*simulate)["name"].as_string() == "exact"))
       {
         if (record.exact.empty())
-          this->error(*simulate, (record.kind == "potts")
-                                 ? std::string("simulate = exact: exact simulation is available for ising(…) fields so far; use sweeps(m).")
-                                 : "simulate = exact: " + record.variable + "'s distribution has no exact draw (give simulate = exact(cpp::draw) in its statement); use sweeps(m).");
+          // (ising and potts fields both have exact draws, by coupling from the past)
+          this->error(*simulate, "simulate = exact: " + record.variable + "'s distribution has no exact draw (give simulate = exact(cpp::draw) in its statement); use sweeps(m).");
         d.exact = true;
       }
       else if ((kind_of(*simulate) == "call") && ((*simulate)["function"].as_string() == "sweeps") && ((*simulate)["arguments"].size() == 1) &&
@@ -7598,8 +7622,8 @@ private:
   std::vector<double> annealing_schedule(const RecipeValue &value, const std::string &who, bool symmetric)
   {
     const std::string form = who + ": sequence = annealing([0, b1, …, 1]), the path's points, increasing from 0 to 1 with at least one between.";
-    if ((kind_of(value) != "call") || (value["function"].as_string() != "annealing") || !value["namespace"].as_string().empty() ||
-        (value["arguments"].size() != 1))
+    if ((kind_of(value) != "call") || ((value["function"].as_string() != "annealing") && (value["function"].as_string() != "tempering")) ||
+        !value["namespace"].as_string().empty() || (value["arguments"].size() != 1))
       this->error(value, form);
     arma::mat numbers;
     if (!this->numeric(value["arguments"][0], numbers) || (numbers.n_elem < 3))
@@ -8226,7 +8250,7 @@ private:
     if (at_adaptive)
     {
       this->notes.push_back("sav(…, at = adaptive): the auxiliary distribution of " + x + "'s draws is taken at the weighted mean of " +
-                            joined(record.normaliser, ", ") + " over the particles at each step, so the model runs with SMC_marginal only" +
+                            joined(record.normaliser, ", ") + " over the particles at each step, so the model runs with SMC_marginal (or, with path = nodes(…), SMC_with_MCMC) only" +
                             (given.count("normalise") ? std::string(".")
                                                       : std::string("; without normalise = smc(…) its evidence is off by log Z at the last step's mean.")));
     }
@@ -8242,7 +8266,7 @@ private:
           all_named = false;
       if (!all_named)
         this->error(at_node, "sav(…): at gives the value of each parameter of the normalising constant by name, at = " + named_example +
-                             " (numbers known when compiling), or is at = adaptive (the particles' weighted mean, SMC_marginal).");
+                             " (numbers known when compiling), or is at = adaptive (the particles' weighted mean: SMC_marginal, or SMC_with_MCMC with path = nodes(…)).");
       std::set<std::string> seen;
       for (size_t k = 0; k < names.size(); ++k)
       {
@@ -8374,7 +8398,7 @@ private:
       if ((kind_of(path_node) != "call") || (path_node["function"].as_string() != "nodes"))
         this->error(path_node, "sav(…, path = nodes(neighbours = k, generations = L)): the estimate along a path through the draws of earlier steps.");
       if (!at_adaptive)
-        this->error(path_node, "sav(…, path = …) ends its paths at the particles' weighted mean, so it needs at = adaptive (and SMC_marginal).");
+        this->error(path_node, "sav(…, path = …) ends its paths at the particles' weighted mean, so it needs at = adaptive (and SMC_marginal or SMC_with_MCMC).");
       if ((points != 1.0) || (bridges > 0.0) || given.count("resampling") || given.count("waste_free") || (kind == "block") ||
           (this->unnormalised.back().replicates > 1.0))
         this->error(path_node, "sav(…, path = …) is written for one draw per point (points = 1), no bridges, one field (no replicates) "
@@ -10472,7 +10496,15 @@ private:
              this->scalar_code(arguments[1]["arguments"][0], context) + ")";
     auto found = densities.find(f);
     if (found == densities.end())
+    {
+      // grid is a prior of the simple form only (a model whose statements are
+      // all priors with fixed arguments): say so, instead of "unknown"
+      if (f == "grid")
+        this->error(call, "grid is available only in a model whose statements are all priors with fixed arguments: not with a statement "
+                    "for data, a loop, or a prior that reads another parameter, as here. Write the likelihood as a function "
+                    "(factor f = density(log = cpp::f)), or give an index k ~ categorical(w) and read the value as values[k].");
       this->error(call, "unknown distribution " + f + " in a model statement (norm, lnorm, gamma, invgamma, unif, exp, pois, tnorm, beta, t, cauchy, halfnorm, halfcauchy, halft, vonmises, chisq, weibull, laplace, logis, bern, binom, negbinom, geom, categorical, mvnorm, mvt, multinom, dirichlet, wishart, invwishart, lkj, matnorm, besag, gmrf, pc_bym2_phi, whittle, flat).");
+    }
     if (arguments.size() != found->second.first)
       this->error(call, f + " takes " + std::to_string(found->second.first) + " argument(s).");
     std::string code = found->second.second + "(" + x;
@@ -12471,6 +12503,7 @@ private:
       }
     return code + "}\n";
   }
+
 
   std::string term_gradient_code(const ModelStatement &st, const CodeContext &context)
   {
@@ -22581,7 +22614,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     // matrix P (numbers, cpp::P of the parameters, or an expression of them)
     if (function == "categorical")
     {
-      this->allow_only(value, arguments, {"matrix"}, 1);
+      // (given = [v], read above: P may read the new value of another state
+      // variable, as the other transitions' may)
+      this->allow_only(value, arguments, {"matrix", "given"}, 1);
       if (!arguments.positional.empty())
         arguments.named["matrix"] = arguments.positional[0];
       if (!arguments.has("matrix"))
@@ -22591,6 +22626,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (this->is_function_reference(P) && !this->functions_take_parameters({P}))
         this->error(P, "categorical(matrix = cpp::P): P takes the parameters, arma::mat P(const Parameters &parameters).");
       std::set<std::string> own_state = {variable};
+      own_state.insert(statement.given.begin(), statement.given.end());
       this->push_gaussian_matrix(entry, P, "categorical(matrix = …)", true, "categorical_transition_matrix", own_state);
       return finish(entry);
     }
@@ -25769,6 +25805,89 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     names(arguments[0]);
   }
 
+  // whether a parameter is discrete: every distribution it is given in
+  // the model statements is one on whole numbers. A variable with a
+  // continuous distribution for some of its elements, or with none in the
+  // statements (a prior written in C++), is not decided here.
+  bool discrete_parameter(const std::string &name, std::string &family)
+  {
+    static const std::set<std::string> families = {"bern", "binom", "categorical", "pois", "geom", "negbinom", "multinom",
+                                                   "dirichlet_process", "pitman_yor"};
+    bool any = false;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "~") && !st.observed && (st.variable == name))
+      {
+        if ((kind_of(st.value) != "call") || !st.value["namespace"].as_string().empty() ||
+            !families.count(st.value["function"].as_string()))
+          return false;
+        if (!any)
+          family = st.value["function"].as_string();
+        any = true;
+      }
+    return any;
+  }
+
+  // a proposal made for continuous variables on a discrete parameter:
+  // refused. With pois the chain held values that are not whole numbers (its
+  // density is defined between them); with the others every proposal was
+  // rejected, without a message. Walks a move as moved_variables does.
+  void refuse_continuous_on_discrete(const RecipeValue &call)
+  {
+    if (kind_of(call) != "call")
+      return;
+    static const std::set<std::string> wrappers = {"metropolis", "metropolis_hastings", "independent_mh", "unadjusted"};
+    static const std::set<std::string> around = {"multiple_try", "delayed_rejection", "averaged", "exchange", "annealed"};
+    static const std::set<std::string> continuous = {"norm_rw", "mvnorm_rw", "unif_rw", "mvunif_rw", "tnorm_rw", "componentwise_rw",
+                                                     "pc_rw", "langevin", "adaptive_langevin", "barker", "mirror", "hmc", "nuts",
+                                                     "hamiltonian", "hug", "hop", "sghmc", "pcn", "pcn_mala", "slice", "elliptical",
+                                                     "bouncy", "local_bps"};
+    if (!call["namespace"].as_string().empty() && (call["namespace"].as_string() != "ilike"))
+      return; // (a proposal written by the user)
+    const std::string f = call["function"].as_string();
+    const RecipeValue &arguments = call["arguments"];
+    if (arguments.size() == 0)
+      return;
+    std::vector<std::string> keys = arguments.names();
+    if (wrappers.count(f))
+    {
+      for (size_t k = 0; k < arguments.size(); ++k)
+        if ((k < keys.size()) && (keys[k] == "proposal"))
+          return this->refuse_continuous_on_discrete(arguments[k]);
+      return this->refuse_continuous_on_discrete(arguments[0]);
+    }
+    if ((f == "choose") && (kind_of(arguments[0]) == "vector"))
+    {
+      const RecipeValue &choices = arguments[0]["elements"];
+      for (size_t k = 0; k < choices.size(); ++k)
+        this->refuse_continuous_on_discrete(choices[k]);
+      return;
+    }
+    if (around.count(f))
+    {
+      for (size_t k = 0; k < arguments.size(); ++k)
+      {
+        const std::string key = (k < keys.size()) ? keys[k] : "";
+        if ((key == "proposal") || (key.empty() && ((k == 0) || (f == "delayed_rejection"))))
+          this->refuse_continuous_on_discrete(arguments[k]);
+      }
+      return;
+    }
+    if (!continuous.count(f))
+      return;
+    std::set<std::string> moved;
+    this->moved_variables(call, moved);
+    for (const std::string &name : moved)
+    {
+      std::string family;
+      if (this->discrete_parameter(name, family))
+        this->error(call, f + " is a proposal for continuous variables, and " + name + " is discrete (" + name + " ~ " + family +
+                          "(...)): its values would not stay whole numbers, or no proposal would be accepted. Use gibbs(" + name +
+                          ") or gibbs(" + name + ", values = [...]), metropolis(flip(" + name + "[j])) on elements that are 0 or 1, "
+                          "metropolis(grid_rw(" + name + ", [...])), locally_balanced, gibbs_with_gradients or discrete_langevin, "
+                          "or a proposal of your own (cpp::).");
+    }
+  }
+
   // move b = exchange(norm_rw(beta, 0.2), simulate = exact | sweeps(m))
   // (dev/plan.md 3.22 U1): the exchange algorithm of Murray, Ghahramani &
   // MacKay (2006). Lowered as metropolis(proposal, …) with, in its entry, the
@@ -27453,7 +27572,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     std::string sequence_variable;
     std::vector<double> schedule, sequence_factors, power_schedule;
     const bool by_powers = arguments.has("sequence") && (kind_of(arguments.named["sequence"]) == "call") &&
-                           (arguments.named["sequence"]["function"].as_string() == "annealing");
+                           ((arguments.named["sequence"]["function"].as_string() == "annealing") ||
+                            (arguments.named["sequence"]["function"].as_string() == "tempering"));
     if (by_powers)
     {
       // (B1) sequence = annealing([0, b1, …, 1]): the powers of the terms
@@ -28899,6 +29019,98 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return gradient_kinds.count(kind) > 0;
   }
 
+  // The parameters read by an argument of a distribution in which the
+  // generated gradient has no term: the number of trials of binom (a whole
+  // number), and the tolerance and the scale of abc_gaussian. Such a
+  // parameter's gradient leaves that statement out (it is taken as zero
+  // there). Each with the words for a message.
+  std::map<std::string, std::string> parameters_without_derivative()
+  {
+    std::map<std::string, std::string> found;
+    for (const ModelStatement &st : this->model_statements)
+    {
+      if ((st.op != "~") || (kind_of(st.value) != "call") || !st.value["namespace"].as_string().empty())
+        continue;
+      const std::string f = st.value["function"].as_string();
+      if ((f != "binom") && (f != "abc_gaussian"))
+        continue;
+      CodeContext context;
+      for (const ModelLoop &loop : st.loops) context.indices.insert(loop.index);
+      const Arguments given = this->split_arguments(st.value);
+      auto add = [&](const RecipeValue &argument, const std::string &what) {
+        for (const std::string &name : this->parameters_read(argument, context))
+          found.emplace(name, what);
+      };
+      if ((f == "binom") && (given.positional.size() >= 1))
+        add(given.positional[0], "the number of trials of binom");
+      if ((f == "abc_gaussian") && (given.positional.size() >= 2))
+        add(given.positional[1], "the tolerance of abc_gaussian");
+      if ((f == "abc_gaussian") && given.named.count("scale"))
+        add(given.named.at("scale"), "the scale of abc_gaussian");
+    }
+    return found;
+  }
+
+  // A gradient-based move on such a parameter. With a Metropolis-Hastings
+  // acceptance (metropolis_hastings(langevin | hmc | barker | ...), nuts) the
+  // move is still exact: the gradient only steers the proposal, and the
+  // acceptance ratio uses the density itself, so a term missing from the
+  // gradient costs efficiency, not correctness. A warning. Without one
+  // (unadjusted(...), the piecewise-deterministic samplers, stochastic
+  // gradient moves) the gradient is the dynamics: the parameter would be
+  // sampled as if the statement were not there. Refused.
+  std::set<std::string> gradient_warned;
+  void check_gradient_arguments(const RecipeValue &call, const std::string &move_name)
+  {
+    if ((kind_of(call) != "call") || !call["namespace"].as_string().empty() || !call.contains("arguments"))
+      return;
+    Arguments arguments = this->split_arguments(call);
+    const std::string outer = call["function"].as_string();
+    std::string kind = outer;
+    RecipeValue moved = !arguments.positional.empty() ? arguments.positional[0] : RecipeValue();
+    if (!uses_gradient(kind))
+    {
+      const RecipeValue proposal = !arguments.positional.empty() ? arguments.positional[0]
+                                 : (arguments.has("proposal") ? arguments.named["proposal"] : RecipeValue());
+      if ((kind_of(proposal) != "call") || this->is_function_value(proposal))
+        return;
+      kind = this->builtin_name(proposal);
+      if (!uses_gradient(kind))
+        return;
+      Arguments inner = this->split_arguments(proposal);
+      moved = !inner.positional.empty() ? inner.positional[0] : RecipeValue();
+    }
+    if (moved.is_null())
+      return;
+    const std::map<std::string, std::string> without = this->parameters_without_derivative();
+    if (without.empty())
+      return;
+    std::set<std::string> names;
+    this->read_parameters(moved, names);
+    static const std::set<std::string> corrected_kinds = {"langevin", "hmc", "barker", "pcn_mala", "hug", "hop", "nuts"};
+    const bool corrected = ((outer == "metropolis_hastings") || (outer == "nuts")) && corrected_kinds.count(kind);
+    for (const std::string &name : names)
+    {
+      auto entry = without.find(name);
+      if (entry == without.end())
+        continue;
+      if (!corrected)
+        this->error(call, outer + "(…) uses the gradient of the log density (" + kind + "), but " + name + " is read by " + entry->second +
+                    ", in which the density has no derivative here: the gradient with respect to " + name + " would leave that statement "
+                    "out, and without a Metropolis-Hastings acceptance the move would sample the wrong distribution. Move " + name +
+                    " with a move that needs no gradient (for example metropolis(norm_rw(" + name + ", …))), or put the proposal in "
+                    "metropolis_hastings(…).");
+      // (a move such as nuts is lowered again inside its own wrapper: one warning a move and parameter)
+      const std::string key = move_name + "/" + name + "/" + (call.contains("line") ? std::to_string(call["line"].as_double()) : std::string());
+      if (!this->gradient_warned.insert(key).second)
+        continue;
+      this->warnings.push_back("move " + move_name + ": " + outer + "(…) uses the gradient of the "
+                               "log density (" + kind + "), and " + name + " is read by " + entry->second + ", in which the density has no "
+                               "derivative here: the gradient with respect to " + name + " leaves that statement out (it is taken as zero "
+                               "there). The move is still exact, since its acceptance uses the density itself, but it may mix slowly.");
+    }
+  }
+
   // (mcmc-kernels.md BA-2, BA-4) a bernoulli_factory factor (a coin, or an
   // estimate with points = m) has no gradient: a move that uses gradients is
   // refused here if its factors include one (all of the model's when the move
@@ -28961,6 +29173,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   Move lower_move(const RecipeValue &statement, const std::string &name, const RecipeValue &call)
   {
     this->refuse_gradient_with_coins(call);
+    this->check_gradient_arguments(call, name);
     if ((kind_of(call) != "call") || !call.contains("arguments"))
       return this->lower_move_kind(statement, name, call);
     {
@@ -31721,6 +31934,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     bool has_ode_solver = false;
     double bridges = 1.0; // (SD2)
     bool has_bridges = false;
+    bool has_sequence = false;
     RecipeValue settings = RecipeValue::list();
     RecipeValue mfds_transform;
     RecipeValue algorithm_transform;
@@ -31782,6 +31996,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             inside = &(*inside)["body"][0];
           if (inside->contains("value"))
             this->moved_variables((*inside)["value"], move.moved);
+            this->refuse_continuous_on_discrete((*inside)["value"]);
         }
         moves.push_back(move);
         continue;
@@ -31829,6 +32044,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           moves.push_back(this->lower_move(statement, move_name, value));
         if (moves.back().moved.empty())
           this->moved_variables(value, moves.back().moved);
+        this->refuse_continuous_on_discrete(value);
         continue;
       }
       if (!keyword.empty())
@@ -31864,6 +32080,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             outer.push_back(arguments[k], "smc_adapt");
         moves.push_back(this->lower_move(statement, "kernel", call_with(value, "metropolis_hastings", outer)));
         this->moved_variables(value, moves.back().moved);
+        this->refuse_continuous_on_discrete(value);
         has_kernel = true;
         continue;
       }
@@ -31903,8 +32120,23 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       }
       else if (target == "sequence")
       {
+        // One sequence a section. Two were taken without a message, and the
+        // sampler then stepped through the pairs of their values two at a
+        // time: with most pairs of schedules the run never ended (writing
+        // output all the while), and with others it ended at the wrong targets
+        // with a wrong evidence. Refused until a path in two variables is designed.
+        if (has_sequence)
+          this->error(statement, "sequence is set more than once: a section follows one sequence. (A path that changes two things, "
+                      "such as a power and a tolerance, is not available: run them one after the other, or change one.)");
+        has_sequence = true;
         // factors = [names]: the factors' numbers, as the engine reads them
         RecipeValue call = value;
+        // tempering(…) is another name of annealing(…): lowered as annealing,
+        // so that everything that asks for an annealing sequence (backward and
+        // marginal weighting, tree = …, rounds, subspaces, path estimators,
+        // ensemble Kalman inversion) takes either word
+        if ((kind_of(call) == "call") && (call["function"].as_string() == "tempering") && call["namespace"].as_string().empty())
+          call.set("function", RecipeValue(std::string("annealing")));
         // (dev/algorithms/smc.md MIS-5, P1) sequence = repeat(T): T
         // generations at the target itself (population Monte Carlo, with
         // marginal weighting), the schedule annealing(power, [1, …, 1]) of
@@ -32684,6 +32916,37 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       algorithm.push_back(scheme, "scheme");
     if (has_bridges)
       algorithm.push_back(RecipeValue(bridges), "bridges");
+    // bridges = B makes B steps of the state per observation interval, each
+    // with the time difference divided by B. A transition that follows an
+    // SDE, or is a function, reads that step. One written with numbers or
+    // expressions of the parameters (linear_gaussian(0.9, 0.5), a built-in
+    // random walk) cannot, so it is simply applied B times: the model of
+    // predictions_per_update = B, not the model without bridges. A note says
+    // so. Left out for categorical(matrix = P), where B steps of the chain
+    // (P to the power B) is the meaning in use and is what one would expect of
+    // a transition matrix.
+    if (has_bridges && (bridges > 1.0))
+      for (const TransitionStatement &t : this->transition_statements)
+      {
+        if ((kind_of(t.node) != "call") || !t.node["namespace"].as_string().empty())
+          continue; // (a function of the user's)
+        const std::string function = t.node["function"].as_string();
+        if ((function == "nonlinear_gaussian") || (function == "categorical") || (function == "density") || (function == "sde"))
+          continue;
+        bool reads_function = false;
+        const RecipeValue &given = t.node["arguments"];
+        for (size_t k = 0; k < given.size(); ++k)
+          if (this->is_function_reference(given[k]))
+            reads_function = true;
+        if (reads_function)
+          continue;
+        const std::string B = number_text(bridges);
+        this->notes.push_back("bridges = " + B + ": the transition of " + t.variable + " (" + function + ") is not written in terms of the time "
+                              "step, so each of the " + B + " steps between observations applies it once. The model is then the one with the "
+                              "transition applied " + B + " times per observation interval (as predictions_per_update = " + B + "), not "
+                              "the model without bridges. For steps of a shorter length, write the transition as a function of the time "
+                              "difference, or as an sde(…).");
+      }
     // (ML2) saem: its sequence of steps, and its entry; the section's moves are
     // on the other variables, and the sequence and the target are its own
     if (!saem.is_null())
@@ -32937,6 +33200,34 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             unmoved.push_back(st.variable);
       if (!unmoved.empty())
         algorithm.push_back(RecipeValue(unmoved), "unmoved_variables");
+      // A variable integrated out with keep = true that no move of this
+      // section draws (sample_path, pimh, conditional_smc). The factor keeps
+      // its points at every iteration, which is what keep is for. But the
+      // chain's state was also given one draw of the variable at the start,
+      // which nothing then changed: the output held a column that read like
+      // draws and was one value. Such a variable is named here, and its factor
+      // then gives the state none (recipe_factors.cpp). Not for a section with
+      // no moves (IS, SMC without moves), whose starting points each get their
+      // own draw, a valid joint sample.
+      if (!ordered.empty() && !this->lowering_inner_algorithm)
+      {
+        std::vector<std::string> undrawn;
+        for (const Integration &integration : this->integrations)
+        {
+          if (kind_of(integration.method) != "call")
+            continue;
+          bool keep = false;
+          const RecipeValue &settings = integration.method["arguments"];
+          std::vector<std::string> keys = settings.names();
+          for (size_t k = 0; k < settings.size(); ++k)
+            if ((k < keys.size()) && (keys[k] == "keep") && (kind_of(settings[k]) == "logical"))
+              keep = settings[k]["value"].as_bool();
+          if (keep && !changed.count(integration.variable))
+            undrawn.push_back(integration.variable);
+        }
+        if (!undrawn.empty())
+          algorithm.push_back(RecipeValue(undrawn), "ilike_kept_undrawn");
+      }
       // (C3480) the variables that every move changing them moves on a
       // transformed scale, with the transform: a chain started where it is
       // infinite could never leave (MCMC refuses such a start). Not when a

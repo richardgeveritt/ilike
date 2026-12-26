@@ -1319,8 +1319,8 @@ symbol_of <- function(name, w)
 
 # the parts of a recipe that are the model, or notes of the compilation, and say
 # nothing about how MCMC() runs
-recipe_parts_not_algorithm <- c("prior_supports", "likelihood_supports", "record_adaptation", "padded_variables", "padded_indicators", "jump_paths", "conditional_own", "ilike_rich_factors", 
-  "data", "data_override", "factor", "mfds", "laplace", "constants", "declared_constants", "compiled_constants", "cpp_constants", "outer_constants", "source", "declarations", "factor_names", "fixed_sizes", "loop_sizes", "flat_priors", "variable_supports",
+recipe_parts_not_algorithm <- c("prior_supports", "likelihood_supports", "record_adaptation", "padded_variables", "padded_indicators", "jump_paths", "conditional_own", "ilike_rich_factors", "ilike_kept_undrawn", "ilike_section_keys", "ilike_section_methods", 
+  "data", "data_override", "factor", "mfds", "laplace", "constants", "declared_constants", "compiled_constants", "cpp_constants", "outer_constants", "source", "declarations", "factor_names", "fixed_sizes", "loop_sizes", "flat_priors", "intrinsic_priors", "variable_supports",
   "constant_types", "language", "uses_r_functions", "algorithms", "transition_model", "model_variables", "unknown_changes", "moved_on_scale", "write_factor_output", "check_factor_index",
   "number_of_threads", "show_progress", "progress_counts_iterations", "stored_variables", "ilike_bernoulli_factory_allowed", "ilike_surrogates_allowed", "ilike_pass_variables", "ilike_fit_along_chain",
   "ilike_refresh_by_default", "reparameterisation", "active_subspace", "force_rich_generations", "store_variables", "track_best_variable", "held_values", "mixture_gaussian", "in_place_moves", "integrations", "imports", "file", "parallel", "ode_setter", "ode_solver")

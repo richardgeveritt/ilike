@@ -51,8 +51,9 @@ jobs:
       # the test files now run in parallel: TESTTHAT_CPUS below, with the
       # compile cache made safe for concurrent compiles)
       _R_CHECK_ELAPSED_TIMEOUT_: 16200
-      # test files run in parallel (Config/testthat/parallel in DESCRIPTION),
-      # each worker its own R process: one per core (GitHub's ubuntu and
+      # test files run in parallel, TESTTHAT_CPUS at a time (since
+      # 2026-12-26 each file in a process of its own, see below; before that
+      # testthat's workers, each running many files): one per core (GitHub's ubuntu and
       # Windows runners have 4, its macOS runners 3). Ubuntu now uses 3: on
       # 2026-12-15 (logs_134252019440) both ubuntu jobs were stopped by the
       # runner at the same point of the tests, most likely out of its 16 GB.
@@ -71,6 +72,15 @@ jobs:
       # its open-file soft limit to match. The next step, when the suite
       # outgrows this, is one R process per test file (dev/build.md).
       R_MAX_NUM_DLLS: 1000
+      # Each test file runs in an R process of its own, TESTTHAT_CPUS at a
+      # time (tests/testthat.R). On 2026-12-26 (logs_140365641421) the full
+      # runs on Ubuntu, with 2 workers, reached the limit above: a worker
+      # loaded about half of the suite's models, more than 1000. A process
+      # per file loads only its own file's models, and gives its memory back
+      # when the file ends. The log of each file is in tests/per-file of the
+      # check's folder, uploaded below. (If the memory log shows room, Ubuntu's
+      # full runs can go back to 3 at a time.)
+      ILIKE_TESTS_PER_FILE: true
       # the slow tests marked skip_on_cran(): in the nightly and on-demand runs
       NOT_CRAN: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
 

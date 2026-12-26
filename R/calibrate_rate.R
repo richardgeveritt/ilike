@@ -388,21 +388,22 @@ rate_covariates_given = function(recipe, number, data, who, what)
   invisible(NULL)
 }
 
-rate_factor_number = function(recipe, factor, what)
+# who: the function the user called, for the messages
+rate_factor_number = function(recipe, factor, what, who = "calibrate_rate")
 {
   names = recipe$factor_names
   if (is.numeric(factor))
   {
     if (length(factor) != 1 || factor < 1 || factor > length(recipe$factor))
-      stop(paste("calibrate_rate: ", what, " is a factor's number, from 1 to ", length(recipe$factor), ".", sep = ""), call. = FALSE)
+      stop(paste(who, ": ", what, " is a factor's number, from 1 to ", length(recipe$factor), ".", sep = ""), call. = FALSE)
     return(as.integer(factor))
   }
   if (is.null(names))
-    stop(paste("calibrate_rate: this recipe has no factor names (compile it again with this version of ilike), ",
+    stop(paste(who, ": this recipe has no factor names (compile it again with this version of ilike), ",
                "so give the ", what, " by its number.", sep = ""), call. = FALSE)
   number = match(factor, names)
   if (is.na(number))
-    stop(paste("calibrate_rate: no factor called ", factor, " (the factors are ",
+    stop(paste(who, ": no factor called ", factor, " (the factors are ",
                paste(names[names != ""], collapse = ", "), ").", sep = ""), call. = FALSE)
   number
 }
@@ -575,7 +576,7 @@ tune_rate = function(recipe,
     n = NROW(data[[1]])
     if (any(sapply(data, NROW) != n))
       stop("tune_rate: the variables of data have different numbers of rows.", call. = FALSE)
-    rate_covariates_given(recipe, rate_factor_number(recipe, factor, "factor"), data, "tune_rate", "data")
+    rate_covariates_given(recipe, rate_factor_number(recipe, factor, "factor", "tune_rate"), data, "tune_rate", "data")
     if (!is.numeric(folds) || (length(folds) != 1) || (folds < 2) || (folds > n) || (folds != round(folds)))
       stop(paste("tune_rate: folds is a whole number from 2 to the number of observations (", n, ").", sep = ""), call. = FALSE)
     assignment = rate_fold_assignment(n, folds, split, seed)
@@ -600,7 +601,7 @@ tune_rate = function(recipe,
   if (!is.list(test) || is.null(names(test)) || any(names(test) == ""))
     stop("tune_rate: test is a named list of the test data's variables (e.g. test = list(y = c(...))).", call. = FALSE)
   rates = sort(unique(rates))
-  number = rate_factor_number(recipe, factor, "factor")
+  number = rate_factor_number(recipe, factor, "factor", "tune_rate")
   rate_covariates_given(recipe, number, test, "tune_rate", "test")
   rate_covariates_given(recipe, number, train, "tune_rate", "train")
   # (GB13) a pro(…) factor's own rate is the recipe's (its default, copies, is not 1)
