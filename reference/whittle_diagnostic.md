@@ -4,12 +4,12 @@ Maybank, Bojak and Everitt's check: the Whittle likelihood drops the
 covariances between the Fourier coefficients of the series, which are
 bounded by \\\phi/n\\, with \\\phi = \sum_h \|h\|\\\|\gamma(h)\|\\ and
 \\\gamma\\ the autocovariance; they found the Whittle and exact
-posteriors close when this is below 1\\ spectrum (in the convention
-without \\2\pi\\). The ratio is large for processes whose autocovariance
-decays slowly (near a unit root, or long memory) or for short series. It
-checks the frequency-domain approximation only: for a nonlinear SDE
-described by its linearisation, the linearisation is a separate
-approximation.
+posteriors close when this is below 1% of the largest value of the
+spectrum (in the convention without \\2\pi\\). The ratio is large for
+processes whose autocovariance decays slowly (near a unit root, or long
+memory) or for short series. It checks the frequency-domain
+approximation only: for a nonlinear SDE described by its linearisation,
+the linearisation is a separate approximation.
 
 ## Usage
 

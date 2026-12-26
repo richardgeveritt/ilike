@@ -10,17 +10,6 @@ which the adaptors drive towards their target). Many divergences after
 warm-up mean the chain may miss part of the target; a tree depth often
 at max_depth means the step is too small or the target poorly scaled.
 
-A move with `bernoulli_factory` factors, or with
-`accept = portkey(...)`, records `factory_loops`: the number of loops of
-the Bernoulli factory that made each accept decision (each loop flips
-the factors' coins once). A long tail of loops means the bounds are
-loose; `portkey` with `beta` below 1 limits it.
-
-A move with `screen = [...]` (delayed acceptance) records
-`stages_passed`: the number of stages each proposal passed, from 0
-(rejected by the first screen) to the number of screens plus one
-(accepted).
-
 ## Usage
 
 ``` r
@@ -45,3 +34,16 @@ A data frame with one row per stored iteration: Chain, Iteration
 diagnostics (for nuts tree_depth, leapfrog_steps, divergent (logical)
 and accept_stat; for a Bernoulli factory factory_loops; with screens
 stages_passed).
+
+## Details
+
+A move with `bernoulli_factory` factors, or with
+`accept = portkey(...)`, records `factory_loops`: the number of loops of
+the Bernoulli factory that made each accept decision (each loop flips
+the factors' coins once). A long tail of loops means the bounds are
+loose; `portkey` with `beta` below 1 limits it.
+
+A move with `screen = [...]` (delayed acceptance) records
+`stages_passed`: the number of stages each proposal passed, from 0
+(rejected by the first screen) to the number of screens plus one
+(accepted).

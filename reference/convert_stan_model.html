@@ -73,7 +73,7 @@ naming the statement."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.19</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.20</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -112,10 +112,10 @@ data (with loops, if, and Stan's common functions of numbers, vectors and
 matrices), and those of its variables that the model uses are written as data.
 In the other blocks: declarations of int,
 real, vector, row_vector, matrix, simplex, cov_matrix and corr_matrix
-variables, arrays of them (array[N] real and the older real y[N]), with
+variables, arrays of them (<code>array[N] real</code> and the older <code>real y[N]</code>), with
 lower and upper bounds; for loops; assignments (as deterministic nodes);
 sampling statements, vectorised ones included (as loops over the elements),
-with truncation T[a, b] for normal; target += with a log density function
+with truncation <code>T[a, b]</code> for normal; target += with a log density function
 (y ~ dist(...) written as target += dist_lpdf(y | ...)) or an expression;
 arithmetic, comparisons, !, &amp;&amp; and ||, and choices a ? b : c (as ifelse),
 element-wise functions (exp, log, sqrt, square, inv_logit,
@@ -141,7 +141,13 @@ naming the statement.</p>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">convert_stan_model</span><span class="op">(</span><span class="va">model</span>, data <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>, output <span class="op">=</span> <span class="cn">NULL</span>, overwrite <span class="op">=</span> <span class="cn">FALSE</span>, data_file <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">convert_stan_model</span><span class="op">(</span></span>
+<span>  <span class="va">model</span>,</span>
+<span>  data <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  output <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  overwrite <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  data_file <span class="op">=</span> <span class="cn">NULL</span></span>
+<span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -184,26 +190,26 @@ loops depend on the data only). Functions f_lpdf and f_lpmf can be used with
 ~ or target +=. Not translated: functions that change the target (_lp).</p>
 <p>Differential equations solved by ode_rk45, ode_ckrk, ode_adams or ode_bdf,
 their _tol forms, or the older integrate_ode_rk45, integrate_ode_adams and
-integrate_ode_bdf, become z &lt;- ode(drift = [...], ...), and the tolerances
+integrate_ode_bdf, become z &lt;- ode(drift = <a href="https://rdrr.io/r/base/dots.html" class="external-link">...</a>, ...), and the tolerances
 given go to the algorithm section, in solver = rk45(...), or implicit(...) for
 bdf, Stan's method for stiff equations. The times must be data. One solved in a
-loop, for each subject, becomes [u[j], v[j]] &lt;- ode(...) in a loop.</p>
+loop, for each subject, becomes <code>[u[j], v[j]] &lt;- ode(...)</code> in a loop.</p>
 <p>A product of large matrices is written as sums, with a node for each part that
 is itself a sum. A term of the target written with eigenvectors_sym() and
 eigenvalues_sym() of two matrices becomes y ~ matnorm(0, U, V, v) if it is that
 density, which is checked by running the program at random values.</p>
-<p>A parameter cholesky_factor_corr[K] L is written as its correlation matrix,
+<p>A parameter <code>cholesky_factor_corr[K] L</code> is written as its correlation matrix,
 L_corr ~ lkj(eta, K) for L ~ lkj_corr_cholesky(eta), which is the same model:
 initial values and results are of L_corr. L, and cholesky_decompose(S), are
 deterministic nodes where the program reads their elements.</p>
 <p>A variable of the transformed parameters or model block that is assigned in
-parts (s[1] = a; and a loop from 2), or changed after it is assigned, becomes
+parts (<code>s[1] = a;</code> and a loop from 2), or changed after it is assigned, becomes
 one deterministic node, with ifelse for its parts; a series may be defined
 from its own earlier elements. One used within a pass of a loop
 is written into the statements that read it, and one that depends on the data
 only is computed. A variable that is read before it is changed again is
-refused, as a node has one value. Data of three dimensions, x[a, b, c],
-become one matrix, the matrices x[1, , ], x[2, , ], ... one below the other. if statements choose between terms of the target.</p>
+refused, as a node has one value. Data of three dimensions, <code>x[a, b, c]</code>,
+become one matrix, the matrices <code>x[1, , ]</code>, <code>x[2, , ]</code>, ... one below the other. if statements choose between terms of the target.</p>
 <p>The ilike model has normalised densities, so its evidence is that of the
 model, unless it has flat priors, which are improper; Stan's target drops
 constants, which does not change the posterior. An algorithm section is added with a NUTS move on

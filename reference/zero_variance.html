@@ -5,13 +5,19 @@ the posterior made from the gradient g of the log posterior (Mira, Solgi &amp;am
 Imparato 2013; Baker, Fearnhead, Fox &amp;amp; Nemeth 2019, section 4). With
 degree = 1, z = g; with degree = 2, also theta_j g_k +
 theta_k g_j for j &amp;lt; k and theta_j g_j + 1. The coefficients a are fitted by
-least squares over the chain's points."><meta property="og:description" content="Replaces the plain average of f(theta) over a chain by the average of
+least squares over the chain's points. The estimate is unbiased whatever a
+is (in the limit of a long chain); fitted, it can be far less variable:
+degree 1 gives the mean of a Gaussian posterior exactly, degree 2 its second
+moments."><meta property="og:description" content="Replaces the plain average of f(theta) over a chain by the average of
 f(theta) + a'z(theta), where z are control variates of expectation zero under
 the posterior made from the gradient g of the log posterior (Mira, Solgi &amp;amp;
 Imparato 2013; Baker, Fearnhead, Fox &amp;amp; Nemeth 2019, section 4). With
 degree = 1, z = g; with degree = 2, also theta_j g_k +
 theta_k g_j for j &amp;lt; k and theta_j g_j + 1. The coefficients a are fitted by
-least squares over the chain's points."></head><body>
+least squares over the chain's points. The estimate is unbiased whatever a
+is (in the limit of a long chain); fitted, it can be far less variable:
+degree 1 gives the mean of a Gaussian posterior exactly, degree 2 its second
+moments."></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -19,7 +25,7 @@ least squares over the chain's points."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.19</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.20</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -55,13 +61,24 @@ the posterior made from the gradient g of the log posterior (Mira, Solgi &amp;
 Imparato 2013; Baker, Fearnhead, Fox &amp; Nemeth 2019, section 4). With
 <code>degree = 1</code>, z = g; with <code>degree = 2</code>, also theta_j g_k +
 theta_k g_j for j &lt; k and theta_j g_j + 1. The coefficients a are fitted by
-least squares over the chain's points.</p>
+least squares over the chain's points. The estimate is unbiased whatever a
+is (in the limit of a long chain); fitted, it can be far less variable:
+degree 1 gives the mean of a Gaussian posterior exactly, degree 2 its second
+moments.</p>
     </div>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">zero_variance</span><span class="op">(</span><span class="va">results_directory</span>, f <span class="op">=</span> <span class="cn">NULL</span>, degree <span class="op">=</span> <span class="fl">1</span>, gradients <span class="op">=</span> <span class="st">"exact"</span>,</span>
-<span>  recipe <span class="op">=</span> <span class="cn">NULL</span>, variables <span class="op">=</span> <span class="cn">NULL</span>, burn_in <span class="op">=</span> <span class="fl">0</span>, sampler <span class="op">=</span> <span class="st">"mcmc"</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">zero_variance</span><span class="op">(</span></span>
+<span>  <span class="va">results_directory</span>,</span>
+<span>  f <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  degree <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>  gradients <span class="op">=</span> <span class="st">"exact"</span>,</span>
+<span>  recipe <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  variables <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  burn_in <span class="op">=</span> <span class="fl">0</span>,</span>
+<span>  sampler <span class="op">=</span> <span class="st">"mcmc"</span></span>
+<span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -107,16 +124,17 @@ least squares over the chain's points.</p>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>The gradients at the points are either computed exactly after the run
-(<code>gradients = "exact"</code>, the default, for any MCMC run; give the compiled
-model as <code>recipe</code>), or those a Langevin move recorded during the run
-(<code>gradients = "stored"</code>: the move given <code>zero_variance = true</code>
-records the point each step started from and the gradient it used there,
-minibatch or control-variate estimates included). With stored gradients the
-points are those start points, and f is a function of the move's variable only.
-When the move has a transform (<code>transform = [log(s)]</code>, say), the control
-variates are made on the move's scale, where the chain samples and the target's
-tails vanish, from the gradient it used there, while f is evaluated at the
-variable itself.</p>
+(<code>gradients = "exact"</code>, the default: one full gradient per stored point,
+for any MCMC run; give the compiled model as <code>recipe</code>), or those a
+Langevin move recorded during the run (<code>gradients = "stored"</code>: the move
+given <code>zero_variance = true</code> records the point each step started from
+and the gradient it used there, minibatch or control-variate estimates
+included; free, and what stochastic gradient methods need for large data).
+With stored gradients the points are those start points, and f is a function
+of the move's variable only. When the move has a transform (<code>transform =
+[log(s)]</code>, say), the control variates are made on the move's scale, where
+the chain samples and the target's tails vanish, from the gradient it used
+there, while f is evaluated at the variable itself.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

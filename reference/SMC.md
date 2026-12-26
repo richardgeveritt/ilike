@@ -39,14 +39,6 @@ on its part of the model, started from its children's populations; the
 root's target is the posterior. Its result has an attribute nodes, a
 data frame with each node's parent, variables and log evidence.
 
-Without `weighting` (here or in the section), a section with kernel = …
-is run with "marginal" weighting and one with moves with "invariant"
-weighting. The other arguments are those of
-[`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)
-(invariant) or
-[`SMC_marginal`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)
-(backward, marginal), given through `...`.
-
 ## Usage
 
 ``` r
@@ -100,3 +92,13 @@ SMC(
 
 Estimate of the log marginal likelihood (the evidence), as the function
 run returns it.
+
+## Details
+
+Without `weighting` (here or in the section), a section with kernel = …
+is run with "marginal" weighting and one with moves with "invariant"
+weighting. The other arguments are those of
+[`SMC_with_MCMC`](https://richardgeveritt.github.io/ilike/reference/SMC_with_MCMC.md)
+(invariant) or
+[`SMC_marginal`](https://richardgeveritt.github.io/ilike/reference/SMC_marginal.md)
+(backward, marginal), given through `...`.

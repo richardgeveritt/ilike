@@ -11,7 +11,13 @@ RETICULATE_PYTHON to choose one.
 ## Usage
 
 ``` r
-convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL, data_file = NULL)
+convert_pymc_model(
+  model,
+  output = NULL,
+  overwrite = FALSE,
+  name = NULL,
+  data_file = NULL
+)
 ```
 
 ## Arguments

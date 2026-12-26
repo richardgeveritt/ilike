@@ -10,7 +10,13 @@ root's is the posterior.
 ## Usage
 
 ``` r
-dc_tree(recipe, algorithm = NULL, constants = list(), seed = 1, model_parameter_list)
+dc_tree(
+  recipe,
+  algorithm = NULL,
+  constants = list(),
+  seed = 1,
+  model_parameter_list
+)
 ```
 
 ## Arguments

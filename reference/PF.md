@@ -117,12 +117,6 @@ PF(
 
   (optional) The seed for the random number generator.
 
-- progress:
-
-  (optional) If TRUE, show a progress bar (cli) while the algorithm
-  runs. Default getOption("ilike.progress", interactive()): shown in
-  interactive sessions only.
-
 - grain_size:
 
   (optional) The number of particles moved and weighted together
@@ -130,6 +124,12 @@ PF(
   stream, determined by the seed and the chunk's position, so results
   depend on the seed and on grain_size when there are more particles
   than grain_size (and not on whether the run is parallel).
+
+- progress:
+
+  (optional) If TRUE, show a progress bar (cli) while the algorithm
+  runs. Default getOption("ilike.progress", interactive()): shown in
+  interactive sessions only.
 
 - algorithm:
 

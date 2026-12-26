@@ -6,13 +6,24 @@ under the posterior made from the gradient g of the log posterior (Mira,
 Solgi & Imparato 2013; Baker, Fearnhead, Fox & Nemeth 2019, section 4).
 With `degree = 1`, z = g; with `degree = 2`, also theta_j g_k + theta_k
 g_j for j \< k and theta_j g_j + 1. The coefficients a are fitted by
-least squares over the chain's points.
+least squares over the chain's points. The estimate is unbiased whatever
+a is (in the limit of a long chain); fitted, it can be far less
+variable: degree 1 gives the mean of a Gaussian posterior exactly,
+degree 2 its second moments.
 
 ## Usage
 
 ``` r
-zero_variance(results_directory, f = NULL, degree = 1, gradients = "exact",
-  recipe = NULL, variables = NULL, burn_in = 0, sampler = "mcmc")
+zero_variance(
+  results_directory,
+  f = NULL,
+  degree = 1,
+  gradients = "exact",
+  recipe = NULL,
+  variables = NULL,
+  burn_in = 0,
+  sampler = "mcmc"
+)
 ```
 
 ## Arguments
@@ -71,13 +82,15 @@ effective sample size.
 ## Details
 
 The gradients at the points are either computed exactly after the run
-(`gradients = "exact"`, the default, for any MCMC run; give the compiled
-model as `recipe`), or those a Langevin move recorded during the run
-(`gradients = "stored"`: the move given `zero_variance = true` records
-the point each step started from and the gradient it used there,
-minibatch or control-variate estimates included). With stored gradients
-the points are those start points, and f is a function of the move's
-variable only. When the move has a transform (`transform = [log(s)]`,
-say), the control variates are made on the move's scale, where the chain
-samples and the target's tails vanish, from the gradient it used there,
-while f is evaluated at the variable itself.
+(`gradients = "exact"`, the default: one full gradient per stored point,
+for any MCMC run; give the compiled model as `recipe`), or those a
+Langevin move recorded during the run (`gradients = "stored"`: the move
+given `zero_variance = true` records the point each step started from
+and the gradient it used there, minibatch or control-variate estimates
+included; free, and what stochastic gradient methods need for large
+data). With stored gradients the points are those start points, and f is
+a function of the move's variable only. When the move has a transform
+(`transform = [log(s)]`, say), the control variates are made on the
+move's scale, where the chain samples and the target's tails vanish,
+from the gradient it used there, while f is evaluated at the variable
+itself.

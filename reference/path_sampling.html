@@ -13,7 +13,7 @@ log p(y | theta) under the tempered posterior. Three ways to estimate it:"></hea
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.19</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.20</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -155,8 +155,7 @@ factors raised to the power (its schedule is not used). They must be exact
 (not estimates: the expectation of the log of an estimate is not the log
 likelihood). The section's estimator = unbiased(burn_in = k, length = l,
 lag = L) gives the settings of each pair, as for unbiased_MCMC.</p>
-<p>Along a model parameter that the factors read (<code>sequence = parameter(s,
-[...], factors = [...])</code>, e.g. the noise s of <code>y[i] ~ norm(mu, s)</code>), the
+<p>Along a model parameter that the factors read (<code>sequence = parameter(s, [...], factors = [...])</code>, e.g. the noise s of <code>y[i] ~ norm(mu, s)</code>), the
 estimate is log z(s_K) - log z(s_1), z(s) the evidence with s held at that
 value: the integral over s of the expectation of the derivative in s of the
 factors that read s (from the gradient), by the trapezoidal rule, with draws

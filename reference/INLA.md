@@ -139,6 +139,18 @@ INLA(
   elements add up): a low effective sample size there need not mean a
   poor approximation.
 
+- check_joint:
+
+  (optional) The number of draws of theta for a joint check of the whole
+  approximation (default 0: none), which also sees the design's error in
+  theta. theta is drawn from a t distribution with 5 degrees of freedom
+  at INLA's posterior mean and covariance (on the standardised scale),
+  and x from the inner Gaussian refitted at each draw (`check` draws of
+  x, or one). Each draw's weight is the Laplace density of theta over
+  the t's (the continuous Laplace posterior, with no design) times the
+  inner correction of `check`. Each draw costs an inner fit, as a design
+  point does.
+
 - check_method:
 
   (optional) "importance" (default: `check`'s draws from each point's
@@ -158,6 +170,13 @@ INLA(
   (optional) The number of pCN moves per tempering step of the annealed
   check (default 5).
 
+- check_rho:
+
+  (optional) For the annealed check: NULL (default) tunes the pCN moves'
+  rho for each particle from the population's expected squared jumps
+  (esjd; beta = sqrt(1 - rho^2) in `[0.05, 1]`); a number in `[0, 1)`
+  fixes rho.
+
 - simplified_cutoff:
 
   (optional) The simplified Laplace terms' sums over the latent field
@@ -168,25 +187,6 @@ INLA(
   (exact; elements still share passes where they are exactly
   uncorrelated, e.g. an iid field). The result's simplified_passes gives
   the passes per point.
-
-- check_rho:
-
-  (optional) For the annealed check: NULL (default) tunes the pCN moves'
-  rho for each particle from the population's expected squared jumps
-  (esjd; beta = sqrt(1 - rho^2) in \[0.05, 1\]); a number in \[0, 1)
-  fixes rho.
-
-- check_joint:
-
-  (optional) The number of draws of theta for a joint check of the whole
-  approximation (default 0: none), which also sees the design's error in
-  theta. theta is drawn from a t distribution with 5 degrees of freedom
-  at INLA's posterior mean and covariance (on the standardised scale),
-  and x from the inner Gaussian refitted at each draw (`check` draws of
-  x, or one). Each draw's weight is the Laplace density of theta over
-  the t's (the continuous Laplace posterior, with no design) times the
-  inner correction of `check`. Each draw costs an inner fit, as a design
-  point does.
 
 - model_parameter_list:
 

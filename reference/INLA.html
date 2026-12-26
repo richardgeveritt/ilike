@@ -31,7 +31,7 @@ shift of the mean and a skewness to each element's marginal."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.19</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.20</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -179,6 +179,15 @@ estimates. For a large field the weights can degenerate even when the marginals 
 elements add up): a low effective sample size there need not mean a poor approximation.</p></dd>
 
 
+<dt id="arg-check-joint">check_joint<a class="anchor" aria-label="anchor" href="#arg-check-joint"></a></dt>
+<dd><p>(optional) The number of draws of theta for a joint check of the whole
+approximation (default 0: none), which also sees the design's error in theta. theta is drawn from a t distribution
+with 5 degrees of freedom at INLA's posterior mean and covariance (on the standardised scale), and x from the inner
+Gaussian refitted at each draw (<code>check</code> draws of x, or one). Each draw's weight is the Laplace density of theta
+over the t's (the continuous Laplace posterior, with no design) times the inner correction of <code>check</code>. Each
+draw costs an inner fit, as a design point does.</p></dd>
+
+
 <dt id="arg-check-method">check_method<a class="anchor" aria-label="anchor" href="#arg-check-method"></a></dt>
 <dd><p>(optional) "importance" (default: <code>check</code>'s draws from each point's Gaussian, weighted by the
 inner density) or "annealed": an SMC sampler of <code>check</code> particles at each point from the Gaussian to the inner
@@ -193,22 +202,13 @@ the number of tempering steps, in place of the effective sample size.</p></dd>
 <dd><p>(optional) The number of pCN moves per tempering step of the annealed check (default 5).</p></dd>
 
 
-<dt id="arg-simplified-cutoff">simplified_cutoff<a class="anchor" aria-label="anchor" href="#arg-simplified-cutoff"></a></dt>
-<dd><p>(optional) The simplified Laplace terms' sums over the latent field are truncated where an element's correlation with the element being corrected is below this (as R-INLA does), and elements whose truncated sums no term of the model links share one pass of the third derivatives: faster for large fields. 0 (default) truncates nothing (exact; elements still share passes where they are exactly uncorrelated, e.g. an iid field). The result's simplified_passes gives the passes per point.</p></dd>
-
-
 <dt id="arg-check-rho">check_rho<a class="anchor" aria-label="anchor" href="#arg-check-rho"></a></dt>
 <dd><p>(optional) For the annealed check: NULL (default) tunes the pCN moves' rho for each particle from
-the population's expected squared jumps (esjd; beta = sqrt(1 - rho^2) in [0.05, 1]); a number in [0, 1) fixes rho.</p></dd>
+the population's expected squared jumps (esjd; beta = sqrt(1 - rho^2) in <code>[0.05, 1]</code>); a number in <code>[0, 1)</code> fixes rho.</p></dd>
 
 
-<dt id="arg-check-joint">check_joint<a class="anchor" aria-label="anchor" href="#arg-check-joint"></a></dt>
-<dd><p>(optional) The number of draws of theta for a joint check of the whole
-approximation (default 0: none), which also sees the design's error in theta. theta is drawn from a t distribution
-with 5 degrees of freedom at INLA's posterior mean and covariance (on the standardised scale), and x from the inner
-Gaussian refitted at each draw (<code>check</code> draws of x, or one). Each draw's weight is the Laplace density of theta
-over the t's (the continuous Laplace posterior, with no design) times the inner correction of <code>check</code>. Each
-draw costs an inner fit, as a design point does.</p></dd>
+<dt id="arg-simplified-cutoff">simplified_cutoff<a class="anchor" aria-label="anchor" href="#arg-simplified-cutoff"></a></dt>
+<dd><p>(optional) The simplified Laplace terms' sums over the latent field are truncated where an element's correlation with the element being corrected is below this (as R-INLA does), and elements whose truncated sums no term of the model links share one pass of the third derivatives: faster for large fields. 0 (default) truncates nothing (exact; elements still share passes where they are exactly uncorrelated, e.g. an iid field). The result's simplified_passes gives the passes per point.</p></dd>
 
 
 <dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>
