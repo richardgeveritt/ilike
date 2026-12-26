@@ -85,11 +85,20 @@ so. Written out now are the distributions of model statements (section
 differential equations (`ode`, and `sde` for a state), terms
 `factor name += ...` and losses, learning rates, the priors `iid`,
 `rw1`, `rw2` and `ar1`, and priors and likelihoods given by functions,
-which are named with their source in the file. Not yet written out are
-state-space models (`transition`, `time`), simulation-based and
-algorithmic likelihoods (`sbi`, `pf`, ...), `integrate`, and
-unnormalised distributions. The algorithm sections are not part of the
-model.
+which are named with their source in the file. State-space models are
+written with their times (`time = ssm(...)`), transitions and
+measurements, and so are the Gaussian data models. For a likelihood made
+by simulation (`sbi`) the text says what it is an expectation or a
+density of, and for one computed by a filter (`pf(inner)`, ...) the
+imported model is written too. Variables that are integrated out
+(`integrate`), `reparameterise`, surrogates, `pro`, spectral
+likelihoods, the priors `besag` and `bym2`, partitions, and Ising and
+Potts fields are written as well, and so are distributions known up to a
+constant (`unnormalised(...)`, by a function or by a block of
+statements), `multifidelity`, and the points of an integral that are
+kept as a variable (`as = T`). How an estimate is computed is for
+[`write_algorithm`](https://richardgeveritt.github.io/ilike/reference/write_algorithm.md).
+The algorithm sections are not part of the model.
 
 Normal distributions are written with their variance, although `norm`
 takes a standard deviation in the file; the notation of each

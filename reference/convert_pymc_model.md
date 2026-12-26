@@ -63,11 +63,11 @@ variables, Geometric, and the distributions on vectors (or on each row
 of a matrix) MvNormal, MvStudentT, Dirichlet and Multinomial;
 LKJCholeskyCov; arithmetic and the functions exp, log, sqrt, abs,
 invlogit (sigmoid), log1p, expm1, sin, cos, tanh, gammaln, minimum,
-maximum and softmax; comparisons and switch; indexing by numbers,
-slices, data and discrete variables; matrix products, transposes,
-diagonals, sums, stack and concatenate, and, in the mean and covariance
-of MvNormal and MvStudentT, inverses and solutions of linear systems;
-Cholesky factors; series built by pytensor.scan; pm.logp; Data,
+maximum, softmax and log_softmax; comparisons and switch; indexing by
+numbers, slices, data and discrete variables; matrix products,
+transposes, diagonals, sums, stack and concatenate, and, in the mean and
+covariance of MvNormal and MvStudentT, inverses and solutions of linear
+systems; Cholesky factors; series built by pytensor.scan; pm.logp; Data,
 Deterministic and Potential. Indices and the values of a Categorical
 variable, which count from 0 in PyMC, count from 1 in the converted
 file, as do those of a DiscreteUniform (a comment in the file says what

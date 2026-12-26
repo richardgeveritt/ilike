@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.279.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.19</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -101,7 +101,7 @@
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Every statement is either written exactly or listed, with its source, in a section "Not described", so that nothing is left out without saying so. Written out now are the distributions of model statements (section "Model statements" of the book), loops, deterministic nodes, differential equations (<code>ode</code>, and <code>sde</code> for a state), terms <code>factor name += ...</code> and losses, learning rates, the priors <code>iid</code>, <code>rw1</code>, <code>rw2</code> and <code>ar1</code>, and priors and likelihoods given by functions, which are named with their source in the file. Not yet written out are state-space models (<code>transition</code>, <code>time</code>), simulation-based and algorithmic likelihoods (<code>sbi</code>, <code>pf</code>, ...), <code>integrate</code>, and unnormalised distributions. The algorithm sections are not part of the model.</p>
+    <p>Every statement is either written exactly or listed, with its source, in a section "Not described", so that nothing is left out without saying so. Written out now are the distributions of model statements (section "Model statements" of the book), loops, deterministic nodes, differential equations (<code>ode</code>, and <code>sde</code> for a state), terms <code>factor name += ...</code> and losses, learning rates, the priors <code>iid</code>, <code>rw1</code>, <code>rw2</code> and <code>ar1</code>, and priors and likelihoods given by functions, which are named with their source in the file. State-space models are written with their times (<code>time = ssm(...)</code>), transitions and measurements, and so are the Gaussian data models. For a likelihood made by simulation (<code>sbi</code>) the text says what it is an expectation or a density of, and for one computed by a filter (<code>pf(inner)</code>, ...) the imported model is written too. Variables that are integrated out (<code>integrate</code>), <code>reparameterise</code>, surrogates, <code>pro</code>, spectral likelihoods, the priors <code>besag</code> and <code>bym2</code>, partitions, and Ising and Potts fields are written as well, and so are distributions known up to a constant (<code>unnormalised(...)</code>, by a function or by a block of statements), <code>multifidelity</code>, and the points of an integral that are kept as a variable (<code>as = T</code>). How an estimate is computed is for <code><a href="write_algorithm.html">write_algorithm</a></code>. The algorithm sections are not part of the model.</p>
 <p>Normal distributions are written with their variance, although <code>norm</code> takes a standard deviation in the file; the notation of each distribution used is explained in the output.</p>
     </div>
 
