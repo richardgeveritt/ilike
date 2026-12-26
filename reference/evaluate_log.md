@@ -90,8 +90,10 @@ evaluate_log(
 
 - grain_size:
 
-  (optional) Sets a minimum chunk size for parallelisation (see
-  https://oneapi-src.github.io/oneTBB/main/tbb_userguide/Controlling_Chunking_os.html).
+  (optional) Has no effect, and gives a warning if given: the evaluation
+  is of one point, on one thread. (A factor that runs in parallel takes
+  its chunk size from its own arguments.) Kept so that calls written for
+  the algorithm functions still run.
 
 - algorithm:
 

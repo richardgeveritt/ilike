@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.20</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.59</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -128,7 +128,7 @@
 
 
 <dt id="arg-keep-temporary-recipe-code">keep_temporary_recipe_code<a class="anchor" aria-label="anchor" href="#arg-keep-temporary-recipe-code"></a></dt>
-<dd><p>(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is left in the working directory.</p></dd>
+<dd><p>(optional) If FALSE (default), the .cpp file generated for compilation is deleted. If TRUE, this file is kept, in R's temporary folder (tempdir()), and a message gives its path.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -156,7 +156,7 @@
 
 
 <dt id="arg-algorithm">algorithm<a class="anchor" aria-label="anchor" href="#arg-algorithm"></a></dt>
-<dd><p>(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several).</p></dd>
+<dd><p>(optional) For a recipe in the ilike language: the name of the algorithm section to run (needed when the recipe has several). The section may also hold lines and run-time settings of other algorithms, which this one passes over; a setting that no algorithm has (a misspelt name) stops with a message.</p></dd>
 
 
 <dt id="arg-check-chains">check_chains<a class="anchor" aria-label="anchor" href="#arg-check-chains"></a></dt>

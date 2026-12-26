@@ -22,7 +22,8 @@ zero_variance(
   recipe = NULL,
   variables = NULL,
   burn_in = 0,
-  sampler = "mcmc"
+  sampler = "mcmc",
+  algorithm = NULL
 )
 ```
 
@@ -70,6 +71,11 @@ zero_variance(
   SMC run: its particles with their weights, the coefficients fitted by
   weighted least squares, the estimates and variances weighted (exact
   gradients only).
+
+- algorithm:
+
+  (optional) For a recipe with several algorithm sections: the name of
+  the one to use.
 
 ## Value
 

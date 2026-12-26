@@ -199,7 +199,10 @@ SMC_with_MCMC(
 - algorithm:
 
   (optional) For a recipe in the ilike language: the name of the
-  algorithm section to run (needed when the recipe has several).
+  algorithm section to run (needed when the recipe has several). The
+  section may also hold lines and run-time settings of other algorithms,
+  which this one passes over; a setting that no algorithm has (a
+  misspelt name) stops with a message.
 
 - unbiased:
 

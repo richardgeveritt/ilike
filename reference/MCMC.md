@@ -120,7 +120,8 @@ MCMC(
 - keep_temporary_recipe_code:
 
   (optional) If FALSE (default), the .cpp file generated for compilation
-  is deleted. If TRUE, this file is left in the working directory.
+  is deleted. If TRUE, this file is kept, in R's temporary folder
+  (tempdir()), and a message gives its path.
 
 - seed:
 
@@ -167,7 +168,10 @@ MCMC(
 - algorithm:
 
   (optional) For a recipe in the ilike language: the name of the
-  algorithm section to run (needed when the recipe has several).
+  algorithm section to run (needed when the recipe has several). The
+  section may also hold lines and run-time settings of other algorithms,
+  which this one passes over; a setting that no algorithm has (a
+  misspelt name) stops with a message.
 
 - check_chains:
 

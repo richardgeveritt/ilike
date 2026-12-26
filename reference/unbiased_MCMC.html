@@ -27,7 +27,7 @@ number of pairs grows, with a standard error from the pairs' spread."></head><bo
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.20</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.59</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -188,7 +188,7 @@ number of pairs grows, with a standard error from the pairs' spread.</p>
 
 
 <dt id="arg-keep-temporary-recipe-code">keep_temporary_recipe_code<a class="anchor" aria-label="anchor" href="#arg-keep-temporary-recipe-code"></a></dt>
-<dd><p>(optional) If TRUE, the .cpp file generated for compilation is left in the working directory.</p></dd>
+<dd><p>(optional) If TRUE, the .cpp file generated for compilation is kept, in R's temporary folder (tempdir()), and a message gives its path.</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
@@ -233,7 +233,7 @@ is unbiased; averaging all the kept pairs together would not be. The budget
 is a cost (the steps of one chain's kernel, a coupled step counting as
 two, as in Cost), so the run is reproducible from its seed.</p>
 <p>The moves are metropolis, metropolis_hastings, independent_mh, nuts,
-exchange and averaged moves, gibbs moves and moves on elements,
+exchange moves, gibbs moves and moves on elements,
 conditional_smc on a state-space path, or sweeps of them, with proposals
 that can be coupled: random walks
 (reflection-maximal coupling by default), Langevin (MALA) proposals,
@@ -291,7 +291,7 @@ reference are put in one random order shared by the two chains (a valid
 conditional particle filter in its own right).
 Moves that adapt, unadjusted moves, gibbs moves with free labels, locally
 balanced moves, moves on elements limited by a model indicator, moves whose
-step makes a new state (multiple try, latent variables, jumps), other kinds
+step makes a new state (multiple try, averaged and other latent-variable moves, jumps), other kinds
 of moves, proposals on a
 transformed scale (except with coupling = common) and estimates whose
 random numbers the coupling cannot reach are refused, with the reason.</p>

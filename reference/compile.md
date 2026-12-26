@@ -66,7 +66,8 @@ compile(
 - keep_temporary_recipe_code:
 
   (optional) If FALSE (default), the .cpp file generated for compilation
-  is deleted. If TRUE, this file is left in the working directory.
+  is deleted. If TRUE, this file is kept, in R's temporary folder
+  (tempdir()), and a message gives its path.
 
 - nesting_level:
 

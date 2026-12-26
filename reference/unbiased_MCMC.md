@@ -167,8 +167,8 @@ unbiased_MCMC(
 
 - keep_temporary_recipe_code:
 
-  (optional) If TRUE, the .cpp file generated for compilation is left in
-  the working directory.
+  (optional) If TRUE, the .cpp file generated for compilation is kept,
+  in R's temporary folder (tempdir()), and a message gives its path.
 
 - seed:
 
@@ -230,25 +230,25 @@ The budget is a cost (the steps of one chain's kernel, a coupled step
 counting as two, as in Cost), so the run is reproducible from its seed.
 
 The moves are metropolis, metropolis_hastings, independent_mh, nuts,
-exchange and averaged moves, gibbs moves and moves on elements,
-conditional_smc on a state-space path, or sweeps of them, with proposals
-that can be coupled: random walks (reflection-maximal coupling by
-default), Langevin (MALA) proposals, Barker, uniform and mirror
-proposals and proposals written with a density (maximal coupling),
-independent proposals (one draw for both chains), and hmc and nuts
-(common random numbers: a common momentum, Heng and Jacob 2019). Common
-random numbers bring the chains close but cannot make them meet, so with
-hmc or nuts the algorithm needs a move that can, such as a random walk
-with small steps in a random sweep (weights) or a sweep. The coupling of
-a move can be chosen with its coupling argument (coupling = reflection,
-maximal, maximal(eta = e) or common; reflection(accept = maximal) and
-maximal(accept = maximal) also couple the accept decisions so that the
-whole step's coupling is maximal, Wang, O'Leary and Jacob 2021; for
-hmc(..., sampling = multinomial), w2 couples its chosen point by optimal
-transport instead of maximally). For a Gaussian random walk (norm_rw,
-mvnorm_rw), coupling = gcrn or gcrefl (Papp and Sherlock 2024) couples
-the two proposals along the target's gradient at each chain's point, so
-that the chains tend to accept together and contract, which the default
+exchange moves, gibbs moves and moves on elements, conditional_smc on a
+state-space path, or sweeps of them, with proposals that can be coupled:
+random walks (reflection-maximal coupling by default), Langevin (MALA)
+proposals, Barker, uniform and mirror proposals and proposals written
+with a density (maximal coupling), independent proposals (one draw for
+both chains), and hmc and nuts (common random numbers: a common
+momentum, Heng and Jacob 2019). Common random numbers bring the chains
+close but cannot make them meet, so with hmc or nuts the algorithm needs
+a move that can, such as a random walk with small steps in a random
+sweep (weights) or a sweep. The coupling of a move can be chosen with
+its coupling argument (coupling = reflection, maximal, maximal(eta = e)
+or common; reflection(accept = maximal) and maximal(accept = maximal)
+also couple the accept decisions so that the whole step's coupling is
+maximal, Wang, O'Leary and Jacob 2021; for hmc(..., sampling =
+multinomial), w2 couples its chosen point by optimal transport instead
+of maximally). For a Gaussian random walk (norm_rw, mvnorm_rw), coupling
+= gcrn or gcrefl (Papp and Sherlock 2024) couples the two proposals
+along the target's gradient at each chain's point, so that the chains
+tend to accept together and contract, which the default
 reflection-maximal coupling does poorly for targets that are much longer
 in some directions than others, in many dimensions; once the chains are
 within a distance d of each other (in units of the proposal's standard
@@ -287,10 +287,10 @@ one random order shared by the two chains (a valid conditional particle
 filter in its own right). Moves that adapt, unadjusted moves, gibbs
 moves with free labels, locally balanced moves, moves on elements
 limited by a model indicator, moves whose step makes a new state
-(multiple try, latent variables, jumps), other kinds of moves, proposals
-on a transformed scale (except with coupling = common) and estimates
-whose random numbers the coupling cannot reach are refused, with the
-reason.
+(multiple try, averaged and other latent-variable moves, jumps), other
+kinds of moves, proposals on a transformed scale (except with coupling =
+common) and estimates whose random numbers the coupling cannot reach are
+refused, with the reason.
 
 Choosing the settings: run a few hundred pairs with lag = 1, burn_in = 0
 and length = 0 (meeting times only); then set burn_in to a large

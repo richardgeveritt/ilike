@@ -20,7 +20,8 @@ forward_backward(
   factor = NULL,
   pairwise = FALSE,
   constants = list(),
-  model_parameter_list
+  model_parameter_list,
+  algorithm = NULL
 )
 ```
 
@@ -66,6 +67,11 @@ forward_backward(
 - model_parameter_list:
 
   Replaced by `constants`: a call with it stops with a message.
+
+- algorithm:
+
+  (optional) For a recipe with several algorithm sections: the name of
+  the one to use.
 
 ## Value
 
