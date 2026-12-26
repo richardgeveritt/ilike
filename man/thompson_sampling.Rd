@@ -20,7 +20,7 @@ one value per action (named, if the actions have names).}
 }
 \value{
 A list: \code{action}, the index (or name) of the action with the largest average value; \code{values}, the
-  average values; \code{draws}, the points used.
+average values; \code{draws}, the points used.
 }
 \description{
 Takes \code{n} equal-weight draws from the final generation of an SMC run (\code{smc_draws}), calls \code{q} at each

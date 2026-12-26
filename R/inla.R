@@ -18,7 +18,7 @@
 #' @param initial_values A named list: where the search for theta's mode starts.
 #' @param design (optional) "auto" (default), "grid" or "ccd".
 #' @param step (optional) The grid's spacing, in standard deviations (default 1).
-#' @param cut (optional) The grid explores and keeps points whose log density is within cut^2/2 of the mode's (default 4: R-INLA's 2.5 left about 1\% error in the moments of a skewed hyperparameter in a test).
+#' @param cut (optional) The grid explores and keeps points whose log density is within cut^2/2 of the mode's (default 4: R-INLA's 2.5 left about 1% error in the moments of a skewed hyperparameter in a test).
 #' @param f0 (optional) The CCD's radius factor (default 1.1, as R-INLA).
 #' @param draws (optional) The number of joint draws of (theta, x) from the approximation (default 0). They are drawn
 #' from the Gaussians (the simplified correction is to the marginals only).
@@ -43,7 +43,7 @@
 #' @param check_moves (optional) The number of pCN moves per tempering step of the annealed check (default 5).
 #' @param simplified_cutoff (optional) The simplified Laplace terms' sums over the latent field are truncated where an element's correlation with the element being corrected is below this (as R-INLA does), and elements whose truncated sums no term of the model links share one pass of the third derivatives: faster for large fields. 0 (default) truncates nothing (exact; elements still share passes where they are exactly uncorrelated, e.g. an iid field). The result's simplified_passes gives the passes per point.
 #' @param check_rho (optional) For the annealed check: NULL (default) tunes the pCN moves' rho for each particle from
-#' the population's expected squared jumps (esjd; beta = sqrt(1 - rho^2) in [0.05, 1]); a number in [0, 1) fixes rho.
+#' the population's expected squared jumps (esjd; beta = sqrt(1 - rho^2) in `[0.05, 1]`); a number in `[0, 1)` fixes rho.
 #' @param check_joint (optional) The number of draws of theta for a joint check of the whole
 #' approximation (default 0: none), which also sees the design's error in theta. theta is drawn from a t distribution
 #' with 5 degrees of freedom at INLA's posterior mean and covariance (on the standardised scale), and x from the inner
@@ -61,8 +61,8 @@
 #' @param algorithm_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{theta}, a data frame of the design points (theta on the model's scale, the log density on the
 #' transformed scale and the normalised weight); \code{theta_summary} (each component of theta: mean and sd under the
-#' weights); \code{latent}, a data frame with one row per element of the latent field (mean, sd, and the 2.5\%, 50\%
-#' and 97.5\% quantiles of the mixture, and the method, "simplified" or "gaussian"); \code{latent_note} (why the
+#' weights); \code{latent}, a data frame with one row per element of the latent field (mean, sd, and the 2.5%, 50%
+#' and 97.5% quantiles of the mixture, and the method, "simplified" or "gaussian"); \code{latent_note} (why the
 #' simplified correction was not made, under latent = "auto"); with \code{check > 0}, \code{check} (one row per
 #' design point: theta, the effective sample size, the Laplace and importance values of log p(y | theta) and their
 #' difference), \code{check_theta_summary}, \code{check_log_evidence} and \code{check_latent} (each element's

@@ -5,7 +5,7 @@
 #' q1(theta)/Z, with q1 = p(theta) p(y | theta), and draws of a proposal density
 #' g with a known normalising constant, the ratio Z of the two normalising
 #' constants by Meng and Wong's optimal iterative estimator
-#' `r = [(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
+#' r = `[(1/n_g) sum_g l/(s_1 l + s_g r)] / [(1/n_1) sum_1 1/(s_1 l + s_g r)]`,
 #' l = q1/g, iterated to convergence from r = 1 (on the log scale). Each
 #' iterate is a consistent estimate; the limit has the smallest asymptotic
 #' error for independent draws. The proposal is a normal with the mean and

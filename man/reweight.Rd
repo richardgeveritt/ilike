@@ -48,9 +48,9 @@ with a rate; otherwise 1).}
 }
 \value{
 A list: \code{cases}, a data frame with a row per case (\code{case}, \code{khat}, \code{ess}, the effective
-  sample size of the new weights, \code{reliable}, and each parameter's weighted mean and standard deviation,
-  \code{mean_theta}, \code{sd_theta}, ...); \code{log_weights}, a matrix with a column per case of the new
-  normalised log weights (smoothed, with \code{smoothing = "pareto"}); and \code{points}, the sample's points.
+sample size of the new weights, \code{reliable}, and each parameter's weighted mean and standard deviation,
+\code{mean_theta}, \code{sd_theta}, ...); \code{log_weights}, a matrix with a column per case of the new
+normalised log weights (smoothed, with \code{smoothing = "pareto"}); and \code{points}, the sample's points.
 }
 \description{
 A sample of a posterior \eqn{\pi_0} (from \code{\link{MCMC}}, \code{\link{IS}} or an SMC) can stand for a nearby

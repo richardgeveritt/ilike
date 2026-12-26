@@ -24,7 +24,8 @@ large for the curvature of the target there), and the acceptance statistic
 adaptors drive towards their target). Many divergences after warm-up mean
 the chain may miss part of the target; a tree depth often at max_depth
 means the step is too small or the target poorly scaled.
-
+}
+\details{
 A move with \code{bernoulli_factory} factors, or with
 \code{accept = portkey(...)}, records \code{factory_loops}: the number of
 loops of the Bernoulli factory that made each accept decision (each loop

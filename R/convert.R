@@ -6,7 +6,7 @@
 
 #' Convert a recipe from the old .ilike format to the ilike language
 #'
-#' Rewrites the files of a recipe written in the old format (with /***...***/
+#' Rewrites the files of a recipe written in the old format (with `/***...***/`
 #' blocks) as one file in the ilike language (see the package's documentation of
 #' the language). The files are read as compile() reads them: blocks are grouped
 #' into factors, proposals and settings by the same rules, factors are named

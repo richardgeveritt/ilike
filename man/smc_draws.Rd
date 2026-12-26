@@ -15,7 +15,7 @@ smc_draws(results, n = 1, results_path = getwd())
 }
 \value{
 A list of \code{n} points, each a named list of the parameters' values (as \code{evaluate_log} and
-  \code{simulate_forecast} take them).
+\code{simulate_forecast} take them).
 }
 \description{
 Resamples the particles of the last target's last MCMC step (systematic resampling, with R's random number

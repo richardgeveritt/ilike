@@ -4,7 +4,13 @@
 \alias{dc_tree}
 \title{The tree of divide-and-conquer SMC}
 \usage{
-dc_tree(recipe, algorithm = NULL, constants = list(), seed = 1, model_parameter_list)
+dc_tree(
+  recipe,
+  algorithm = NULL,
+  constants = list(),
+  seed = 1,
+  model_parameter_list
+)
 }
 \arguments{
 \item{recipe}{A pre-compiled ilike recipe, or an ilike file, or a vector of ilike files.}

@@ -17,7 +17,7 @@ convert_ilike_file(filenames, output, overwrite = FALSE)
 Invisibly, the converted text.
 }
 \description{
-Rewrites the files of a recipe written in the old format (with /***...***/
+Rewrites the files of a recipe written in the old format (with \verb{/***...***/}
 blocks) as one file in the ilike language (see the package's documentation of
 the language). The files are read as compile() reads them: blocks are grouped
 into factors, proposals and settings by the same rules, factors are named

@@ -4,7 +4,13 @@
 \alias{convert_pymc_model}
 \title{Convert a PyMC model to the ilike language}
 \usage{
-convert_pymc_model(model, output = NULL, overwrite = FALSE, name = NULL, data_file = NULL)
+convert_pymc_model(
+  model,
+  output = NULL,
+  overwrite = FALSE,
+  name = NULL,
+  data_file = NULL
+)
 }
 \arguments{
 \item{model}{The PyMC model: the name of a Python script that builds it, or the model itself, as an object of the reticulate package.}

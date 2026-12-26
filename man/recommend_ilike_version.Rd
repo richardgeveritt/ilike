@@ -11,9 +11,9 @@ recommend_ilike_version(filename)
 }
 \value{
 A list with \code{version} (the suggestion), \code{versions} (every
-  version current while the file was written), \code{created} and
-  \code{modified} (times; \code{created} is NA where the system does not
-  record it) and \code{reason} (a sentence explaining the suggestion).
+version current while the file was written), \code{created} and
+\code{modified} (times; \code{created} is NA where the system does not
+record it) and \code{reason} (a sentence explaining the suggestion).
 }
 \description{
 For a file without a version line, suggests the version of ilike that was

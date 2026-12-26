@@ -54,8 +54,8 @@ posterior that has not seen the future: use \code{tune_rate(..., split = "forwar
 }
 \value{
 A list: \code{pointwise}, a data frame with a row per observation (or fold): \code{row} (or \code{fold}),
-  \code{elpd}, \code{khat}, \code{ess} and \code{reliable}; \code{elpd}, their sum; \code{unreliable}, the rows (or
-  folds) whose reweighting is unreliable; and, with \code{folds}, \code{assignment} (each row's fold).
+\code{elpd}, \code{khat}, \code{ess} and \code{reliable}; \code{elpd}, their sum; \code{unreliable}, the rows (or
+folds) whose reweighting is unreliable; and, with \code{folds}, \code{assignment} (each row's fold).
 }
 \description{
 How well the model predicts observations it has not seen, without refitting it: for each observation \eqn{i}, the

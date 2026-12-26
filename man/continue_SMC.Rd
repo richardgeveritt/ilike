@@ -56,8 +56,8 @@ continuation then draws new simulations at its restart, losing effective sample 
 }
 \value{
 The estimate of \eqn{\log p(y_{\mathrm{new}} \mid y_{\mathrm{old}})}, with attributes
-  \code{log_evidence} (the total, the stored run's plus the estimate), \code{start} (the old data's share) and
-  \code{continued} (the directory continued).
+\code{log_evidence} (the total, the stored run's plus the estimate), \code{start} (the old data's share) and
+\code{continued} (the directory continued).
 }
 \description{
 A run of \code{\link{SMC_with_MCMC}} whose sequence takes in the data in the given order

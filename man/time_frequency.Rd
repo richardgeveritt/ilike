@@ -36,7 +36,7 @@ filter's step), \code{Index} (the time index of \code{ssm(...)}, when recorded),
 \code{Frequency} and \code{Mean} (the posterior mean of the spectral density). For a
 picture, plot \code{log(Mean)} against \code{Index} and \code{Frequency}. For several
 series (a \code{spectrum} returning a p x p x (number of frequencies) array, as
-\code{\link[=spectra]{sde_spectrum()}} does with an \code{observe} of several rows), one row per time,
+\code{\link[=sde_spectrum]{sde_spectrum()}} does with an \code{observe} of several rows), one row per time,
 frequency and element of the cross-spectral matrix: \code{Row} and \code{Column}
 (which series), \code{Mean} its real part and \code{Imaginary} its imaginary part
 (the auto-spectra are the rows with \code{Row == Column}).

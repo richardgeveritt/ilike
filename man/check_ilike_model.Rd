@@ -22,7 +22,7 @@ imports or reads by relative paths are looked for there.}
 }
 \value{
 A character string: \code{"OK: ..."} or \code{"ERROR: ..."}, with
-  any warnings, and the attribute \code{ok} (\code{TRUE} or \code{FALSE}).
+any warnings, and the attribute \code{ok} (\code{TRUE} or \code{FALSE}).
 }
 \description{
 Compiles a model, given as files or as the text of one file, and reports

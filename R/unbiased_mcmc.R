@@ -91,7 +91,7 @@
 #'
 #' Choosing the settings: run a few hundred pairs with lag = 1, burn_in = 0
 #' and length = 0 (meeting times only); then set burn_in to a large quantile
-#' (e.g. 99\%) of tau - lag, lag = burn_in and length = 10 * burn_in.
+#' (e.g. 99%) of tau - lag, lag = burn_in and length = 10 * burn_in.
 #'
 #' In an algorithm section of a file in the ilike language, the setting
 #' \code{estimator = unbiased(burn_in = k, length = l, lag = L)} and

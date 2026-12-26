@@ -29,7 +29,7 @@ given, nothing is written.}
 }
 \value{
 Invisibly, a list with the converted lines of each file (with the
-  version line set to \code{to}).
+version line set to \code{to}).
 }
 \description{
 Rewrites .ilike files written for one version of the package in the form

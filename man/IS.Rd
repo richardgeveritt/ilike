@@ -39,7 +39,7 @@ IS(
 
 \item{write_factor_output}{(optional) If TRUE (default), write each point's factor outputs (the iterationK/factorJ_* files used to load nested output, e.g. the states of a particle filter inside particle marginal MH). FALSE writes only the points, weights and evidence.}
 
-\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (\code{store = [theta, beta]}).}
+\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Weights and likelihoods are always written. Also settable in an algorithm section (\verb{store = [theta, beta]}).}
 
 \item{number_of_importance_points}{The number of importance points.}
 

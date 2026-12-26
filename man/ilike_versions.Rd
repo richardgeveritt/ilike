@@ -8,7 +8,7 @@ ilike_versions()
 }
 \value{
 A data frame with columns \code{version} (character), \code{date}
-  (Date) and \code{note} (character), oldest first.
+(Date) and \code{note} (character), oldest first.
 }
 \description{
 The versions of the package, with the date each was first made and a note

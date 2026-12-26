@@ -71,6 +71,13 @@ against the Laplace value, and theta's weights, the evidence and the latent mean
 estimates. For a large field the weights can degenerate even when the marginals are good (the small errors of many
 elements add up): a low effective sample size there need not mean a poor approximation.}
 
+\item{check_joint}{(optional) The number of draws of theta for a joint check of the whole
+approximation (default 0: none), which also sees the design's error in theta. theta is drawn from a t distribution
+with 5 degrees of freedom at INLA's posterior mean and covariance (on the standardised scale), and x from the inner
+Gaussian refitted at each draw (\code{check} draws of x, or one). Each draw's weight is the Laplace density of theta
+over the t's (the continuous Laplace posterior, with no design) times the inner correction of \code{check}. Each
+draw costs an inner fit, as a design point does.}
+
 \item{check_method}{(optional) "importance" (default: \code{check}'s draws from each point's Gaussian, weighted by the
 inner density) or "annealed": an SMC sampler of \code{check} particles at each point from the Gaussian to the inner
 density, through the targets Gaussian^(1 - beta) times inner^beta (beta chosen by the conditional ESS, 0.9), with
@@ -81,17 +88,10 @@ the number of tempering steps, in place of the effective sample size.}
 
 \item{check_moves}{(optional) The number of pCN moves per tempering step of the annealed check (default 5).}
 
-\item{simplified_cutoff}{(optional) The simplified Laplace terms' sums over the latent field are truncated where an element's correlation with the element being corrected is below this (as R-INLA does), and elements whose truncated sums no term of the model links share one pass of the third derivatives: faster for large fields. 0 (default) truncates nothing (exact; elements still share passes where they are exactly uncorrelated, e.g. an iid field). The result's simplified_passes gives the passes per point.}
-
 \item{check_rho}{(optional) For the annealed check: NULL (default) tunes the pCN moves' rho for each particle from
-the population's expected squared jumps (esjd; beta = sqrt(1 - rho^2) in [0.05, 1]); a number in [0, 1) fixes rho.}
+the population's expected squared jumps (esjd; beta = sqrt(1 - rho^2) in \verb{[0.05, 1]}); a number in \verb{[0, 1)} fixes rho.}
 
-\item{check_joint}{(optional) The number of draws of theta for a joint check of the whole
-approximation (default 0: none), which also sees the design's error in theta. theta is drawn from a t distribution
-with 5 degrees of freedom at INLA's posterior mean and covariance (on the standardised scale), and x from the inner
-Gaussian refitted at each draw (\code{check} draws of x, or one). Each draw's weight is the Laplace density of theta
-over the t's (the continuous Laplace posterior, with no design) times the inner correction of \code{check}. Each
-draw costs an inner fit, as a design point does.}
+\item{simplified_cutoff}{(optional) The simplified Laplace terms' sums over the latent field are truncated where an element's correlation with the element being corrected is below this (as R-INLA does), and elements whose truncated sums no term of the model links share one pass of the third derivatives: faster for large fields. 0 (default) truncates nothing (exact; elements still share passes where they are exactly uncorrelated, e.g. an iid field). The result's simplified_passes gives the passes per point.}
 
 \item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 

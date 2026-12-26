@@ -53,7 +53,7 @@ test_that("what is not described is listed, and strict = TRUE refuses it", {
   testthat::local_mocked_bindings(proposal_templates = templates, .package = "ilike")
   file = algorithm_file(c("move m1 = metropolis(mirror(a, 0, [[1]], 0.5), adapt = scaled_am())", "move m2 = metropolis(norm_rw(a, 0.5))",
                           "termination = iterations(100)"))
-  on.exit(unlink(file))
+  on.exit(unlink(file), add = TRUE) # (local_mocked_bindings() puts the template back by on.exit() too)
   text = ilike::write_algorithm(MCMC(file), format = "latex")
   expect_equal(attr(text, "not_described"), "move 1, mirror(a)")
   expect_match(text, "\\subsection*{Not described}", fixed = TRUE)

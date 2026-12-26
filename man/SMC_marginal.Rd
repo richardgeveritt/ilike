@@ -39,7 +39,7 @@ SMC_marginal(
 
 \item{write_factor_output}{(optional) If TRUE (default), write each point's factor outputs. FALSE writes only the points, weights and evidence.}
 
-\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Also settable in an algorithm section (\code{store = [theta, beta]}).}
+\item{store}{(optional) The names of the variables to write to the results, e.g. c("theta", "beta") (default NULL: every variable). Also settable in an algorithm section (\verb{store = [theta, beta]}).}
 
 \item{number_of_particles}{The number of particles.}
 

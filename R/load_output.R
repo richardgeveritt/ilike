@@ -1186,18 +1186,18 @@ load_enk_output = function(results_directory,
                          factor = factor))
 }
 
-#' #' Change data to be in "wide" format, with one column per variable.
-#' #'
-#' #' @param output The output from a "load_output" function.
-#' #' @return The output in wide format.
-#' ilike_pivot_wider = function(output)
-#' {
-#'   new_variable_names = mapply(FUN = function(a,b) { paste(a,"_",b,sep="") },output$ParameterName,output$Dimension)
-#'   output = subset(output,select = -c(ParameterName,Dimension))
-#'   output$Parameter = new_variable_names
-#'   output = dplyr::distinct(output)
-#'   return(tidyr::pivot_wider(output,names_from=Parameter,values_from=Value))
-#' }
+# #' Change data to be in "wide" format, with one column per variable.
+# #'
+# #' @param output The output from a "load_output" function.
+# #' @return The output in wide format.
+# ilike_pivot_wider = function(output)
+# {
+#   new_variable_names = mapply(FUN = function(a,b) { paste(a,"_",b,sep="") },output$ParameterName,output$Dimension)
+#   output = subset(output,select = -c(ParameterName,Dimension))
+#   output$Parameter = new_variable_names
+#   output = dplyr::distinct(output)
+#   return(tidyr::pivot_wider(output,names_from=Parameter,values_from=Value))
+# }
 
 #' Loading the adaptation of adaptive MCMC moves into R memory.
 #'
