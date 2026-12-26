@@ -152,6 +152,31 @@ test_that("reparameterise theta = active_subspace(…) finds A and B when compil
   expect_equal(wide$theta_7, theta[, 7], tolerance = 1e-12)
 })
 
+test_that("a surrogate beside active_subspace(...) is left out of the gradients that find the subspace", {
+  skip_on_cran()
+  # (the surrogates vary along (1, -1), the likelihood along (1, 1))
+  model = function(surrogate, algorithm = character(0)) c("data { y = 0.4; z = 1 }", "model {", "  for (j in 1:2) theta[j] ~ norm(0, 2)",
+    "  reparameterise theta = active_subspace(active = a, inactive = i, k = 1, draws = 50)", "  y ~ norm(theta[1] + theta[2], 0.5)", surrogate, "}", algorithm,
+    "cpp {", "double cheap(const Parameters &p, const Data &d) { return dnorm(p[\"theta\"][0] - p[\"theta\"][1], 0.0, 0.1); }",
+    "Data draw(RandomNumberGenerator &rng, const Parameters &p) { return Data(\"z\", rnorm(rng, p[\"theta\"][0] - p[\"theta\"][1], 1.0)); }", "}")
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "as_surrogate"), recursive = TRUE), add = TRUE)
+  found = function(...) { writeLines(model(...), f); ilike::compile(f) }
+  alone = found(character(0))
+  expect_equal(abs(as.vector(alone$reparameterisation$A)), rep(sqrt(0.5), 2), tolerance = 1e-8)
+  for (surrogate in c("  surrogate s = cpp::cheap", "  surrogate s = fitted(y, variables = [a, i])"))
+    expect_identical(found(surrogate)$reparameterisation, alone$reparameterisation, label = surrogate)
+  # and the moves can use it: y | theta has the sum of theta, whose posterior is normal
+  recipe = found("  surrogate s = fitted(y, variables = [a, i])", c("algorithm mcmc {", "  move ma = metropolis(norm_rw(a, 1), screen = [s])", "  move mi = metropolis_hastings(prior(i))",
+                                                                    "  burn_in = 1000", "  termination = iterations(21000)", "}"))
+  suppressMessages(ilike::MCMC(recipe, results_name = "as_surrogate", seed = 1))
+  o = ilike::load_mcmc_output("as_surrogate")
+  o = o[o$ParameterName == "theta", ]
+  total = tapply(o$Value, o$Iteration, sum)
+  expect_equal(mean(total), 0.4 * 8 / 8.25, tolerance = 0.1)
+  expect_equal(sd(total), sqrt(8 * 0.25 / 8.25), tolerance = 0.1)
+})
+
 test_that("prior(u) draws u from its statements given the rest: the exact posterior when u's prior reads another variable", {
   skip_on_cran()
   f = tempfile(fileext = ".ilike")

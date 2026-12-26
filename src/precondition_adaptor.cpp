@@ -33,6 +33,12 @@ void PreconditionAdaptor::adapt(const AdaptationStep &step)
   LangevinProposalKernel* kernel = dynamic_cast<LangevinProposalKernel*>(this->proposal);
   if (kernel == NULL)
     Rcpp::stop("ilike::precondition goes with langevin (under unadjusted(…) or metropolis_hastings(…)) or adaptive_langevin.");
+  // (C3880) with a metric that depends on the position langevin does not use
+  // its covariance: the mass learnt was set and never read. (Checked here: the
+  // metric is given to the kernel after its adaptor.)
+  if (kernel->uses_local_metric())
+    Rcpp::stop("ilike::precondition: the proposal's metric is local (metric = hierarchical or expanded_mean), so it has no mass to set; "
+               "adapt its step with scale(), or learn a hierarchical metric with score_fit().");
   const size_t warm_up = this->warm_up_length();
   if (warm_up == 0)
     Rcpp::stop("ilike::precondition needs until = iterations(n): the mass is learnt over the first n iterations, then fixed.");

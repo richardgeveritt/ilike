@@ -5,6 +5,7 @@
 #include "index.h"
 #include "factor_variables.h"
 #include "factors.h"
+#include "transform.h"
 
 namespace ilike
 {
@@ -85,7 +86,14 @@ Particle SliceMCMC::move(RandomNumberGenerator &rng,
   if (!(log_target > -arma::datum::inf))
     return particle; // (no slice: the current point has density 0; (C570) NaN counts as 0, where no point could be on the slice)
   Particle current = particle;
-  arma::colvec x = arma::vectorise(arma::mat(current.parameters[point->get_variable()]));
+  // (C3760) with a transform the whole move is on the kernel's scale z: the
+  // current value, the points of the interval, and the target, whose density
+  // in z is pi(x) |dx/dz|
+  const Transform* transform = point->get_transform();
+  arma::colvec x = (transform == NULL) ? arma::colvec(arma::vectorise(arma::mat(current.parameters[point->get_variable()])))
+                                       : current.get_transformed_parameters(point).get_colvec(point->get_variable());
+  if (transform != NULL)
+    log_target = log_target - transform->log_abs_jacobian_determinant(current.parameters);
   bool moved = false;
 
   // (C507) elliptical slice sampling (Murray, Adams & MacKay 2010, Fig. 2):
@@ -136,7 +144,10 @@ Particle SliceMCMC::move(RandomNumberGenerator &rng,
       return -arma::datum::inf;
     point->set_point(k, v);
     candidate = point->move(rng, current, new_outputs_index);
-    return candidate.evaluate_likelihoods(this->index.get());
+    const double value = candidate.evaluate_likelihoods(this->index.get());
+    if ((transform == NULL) || (value == -arma::datum::inf))
+      return value;
+    return value - transform->log_abs_jacobian_determinant(candidate.parameters);
   };
 
   Particle candidate;

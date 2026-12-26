@@ -556,7 +556,7 @@ Particle ProposalKernel::subsample_move(RandomNumberGenerator &rng,
   else
   {
     Parameters proposed_parameters_in_transformed_space = this->subsample_simulate(rng,variable,particle);
-    proposed_particle.parameters.deep_overwrite_with_variables_in_argument(this->transform->inverse_transform(proposed_parameters_in_transformed_space));
+    proposed_particle.parameters.deep_overwrite_with_variables_in_argument(this->on_model_scale(particle, proposed_parameters_in_transformed_space));
   }
   
   // Outputs are created here, with memory managed by Particle hereafter.

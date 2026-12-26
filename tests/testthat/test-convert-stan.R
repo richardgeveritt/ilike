@@ -858,3 +858,64 @@ test_that("a Stan program's data can be written to a file", {
   expect_equal(ilike::evaluate_log(ilike::compile(f), parameters = list(a = c(0.3, -0.2))),
                sum(dnorm(c(0.3, -0.2), log = TRUE)) + sum(dnorm(d$y, c(0.3, -0.2, -0.2), 2, log = TRUE)), tolerance = 1e-12)
 })
+
+# (C3790) a matrix times a vector whose elements are computed: the vector is a node, and numbers
+# that differ between its elements become data
+test_that("a product with a computed vector keeps the vector as a node", {
+  set.seed(3)
+  X = matrix(round(rnorm(7*6), 2), 7, 6); d = list(N = 7, K = 6, X = X, L = c(1.5, 2.25, 0.7, 3.125, 4.4, 0.35), y = round(rnorm(7), 2))
+  program = 'functions { vector scaled(vector L, real s, real l) { int K = rows(L); vector[K] out; for (k in 1:K) out[k] = s^2 * exp(-0.5 * l^2 * L[k]); return out; }
+                         vector approx(matrix X, real s, real l, vector z, vector L) { vector[cols(X)] w = sqrt(scaled(L, s, l)); return X * (w .* z); } }
+             data { int N; int K; matrix[N, K] X; vector[K] L; vector[N] y; } parameters { real<lower=0> s; real<lower=0> l; vector[K] z; }
+             model { vector[N] mu = 0.5 + approx(X, s, l, z, L); for (n in 1:N) mu[n] = 2 * mu[n]; s ~ normal(0, 1); l ~ normal(0, 1); z ~ normal(0, 1); y ~ normal(mu, 1); }'
+  text = ilike::convert_stan_model(program, d)
+  expect_true(any(grepl("%*% weights1", text, fixed = TRUE)))
+  expect_equal(lengths(regmatches(paste(text, collapse = " "), gregexpr("exp(", paste(text, collapse = " "), fixed = TRUE))), 1)
+  P = list(s = 1.3, l = 0.6, z = c(0.4, -1, 0.2, 1.1, -0.3, 0.8))
+  recipe = stan_compile(program, d)
+  log_density = function(P) ilike::evaluate_log(recipe, parameters = P)
+  exact = function(P) sum(dnorm(unlist(P), log = TRUE)) + sum(dnorm(d$y, 1 + 2 * as.numeric(X %*% (sqrt(P$s^2 * exp(-0.5 * P$l^2 * d$L)) * P$z)), 1, log = TRUE))
+  Q = list(s = 0.4, l = 1.2, z = rev(P$z))
+  expect_equal(log_density(P) - log_density(Q), exact(P) - exact(Q), tolerance = 1e-10) # (the half-normal priors' constants apart)
+  g = ilike::check_gradient(recipe, P)
+  expect_lt(max(g$error / pmax(1, abs(g$gradient))), 1e-5)
+})
+
+# (C3820) softmax, log_softmax and categorical_logit do not overflow where the scores are large, as Stan's do not:
+# the density and its gradient against R's, with the largest score taken out
+test_that("softmax and categorical_logit are right at large scores", {
+  d = list(N = 5, x = c(-1.2, 0.3, 0.9, 2, -0.4), y = c(1, 2, 3, 4, 2))
+  recipe = stan_compile('data { int N; vector[N] x; array[N] int y; } parameters { vector[4] a; vector[4] b; }
+                         model { a ~ normal(0, 1); b ~ normal(0, 1); for (n in 1:N) y[n] ~ categorical_logit(a + b * x[n]); target += log_softmax(a)[2]; target += softmax(b)[3]; }', d)
+  l = function(v) { v = v - max(v); v - log(sum(exp(v))) }
+  exact = function(P) sum(dnorm(unlist(P), log = TRUE)) + sum(sapply(1:5, function(n) l(P$a + P$b * d$x[n])[d$y[n]])) + l(P$a)[2] + exp(l(P$b)[3])
+  slope = function(P) # (exact: e_y - softmax)
+  {
+    e = function(k) as.numeric(1:4 == k)
+    g = sapply(1:5, function(n) e(d$y[n]) - exp(l(P$a + P$b * d$x[n]))); s = exp(l(P$b))
+    c(-P$a + rowSums(g) + e(2) - exp(l(P$a)), -P$b + as.numeric(g %*% d$x) + s[3] * (e(3) - s))
+  }
+  base = list(a = c(0.3, -0.8, 1.1, 0.2), b = c(-0.5, 0.9, 0.1, 1.3))
+  for (scale in c(1, 100, 500, 1000, 5000)) for (sign in c(1, -1)) # (about 1, and beyond 700 both ways)
+  {
+    P = lapply(base, `*`, scale * sign)
+    expect_equal(ilike::evaluate_log(recipe, parameters = P), exact(P), tolerance = 1e-12)
+    g = unlist(lapply(c("a", "b"), function(v) as.vector(ilike:::evaluate_gradient_log(recipe, P, v))))
+    expect_lt(max(abs(g - slope(P))) / max(1, abs(slope(P))), 1e-12)
+  }
+  # all the scores moved together: the same probabilities
+  P = list(a = base$a + 800, b = base$b)
+  expect_equal(ilike::evaluate_log(recipe, parameters = P), exact(P), tolerance = 1e-12)
+})
+
+# (C3840) the log of an element of softmax: the gradient also where the element is between e^-355 and e^-700
+test_that("the gradient of the log of a small softmax probability is right", {
+  recipe = stan_compile('parameters { vector[3] a; } model { a ~ normal(0, 100); target += log(softmax(a)[2]); }', list())
+  for (gap in c(1, 340, 400, 600, 690))
+  {
+    a = c(gap, 0, -gap / 3)
+    p = exp(a - max(a)); p = p / sum(p)
+    expect_equal(ilike::evaluate_log(recipe, parameters = list(a = a)), sum(dnorm(a, 0, 100, log = TRUE)) - gap - log(sum(exp(a - gap))), tolerance = 1e-12)
+    expect_equal(as.vector(ilike:::evaluate_gradient_log(recipe, list(a = a), "a")), c(0, 1, 0) - p - a / 1e4, tolerance = 1e-12)
+  }
+})

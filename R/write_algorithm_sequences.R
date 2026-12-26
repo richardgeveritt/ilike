@@ -89,8 +89,10 @@ models_sequence <- function(run, w, schedule)
   if (length(run$recipe$subspaces) > 0)
     not_described("jumps between models, with an active subspace")
   target = w$target_factors
-  if (length(intersect(target, w$estimated_factors)) > 0)
-    not_described("jumps between models that have a factor that is estimated")
+  # (those that the jump changes, which both models of a transition have, and the others)
+  estimated = intersect(target, w$estimated_factors)
+  both = intersect(estimated, as.integer(unlist(spec$factors)))
+  carried = setdiff(estimated, both)
   extra = c(setdiff(names(spec), c("kind", "settings", "factors", "models", "log_prior", "variable", "simulate_prior", "routes")),
             setdiff(names(s), c("indicator", "maximum", "variables", "points", "simulate", "log", "gradient", "at_end", "auxiliary", "log_auxiliary", "map", "log_jacobian", "check",
                                 "vjp", "gradient_log_auxiliary", "gradient_log_jacobian", "route", "routes")))
@@ -129,7 +131,10 @@ models_sequence <- function(run, w, schedule)
                   if (down) paste0("In a transition ", if (up) "to a smaller model " else "", "the particles stay in the larger model until its end, so $n = ", k, " = m_{i}$. ") else "",
                   if (is.null(extended) || (marginal && (type == "birth_death"))) "" else paste0(extended, " is part of the particle: it is set by the jump, is not moved, and goes with the particle when it is resampled. ")),
            if (marginal) "The second bracket is an average over the ways of making the jump (routes = marginal)." else NULL,
-           "The other parameters, which are not written, are the same on both sides.")
+           "The other parameters, which are not written, are the same on both sides.",
+           if (length(estimated) > 0) paste0(" The ", if (length(estimated) == 1) "value" else "values", " of ", factor_list(estimated, w), " ", if (length(estimated) == 1) "is an estimate" else "are estimates", ", made from random numbers $\\omega$ that are part of the particle: a proposal of a move has an $\\omega$ of its own, which replaces the last if it is accepted."),
+           if (length(both) > 0) paste0(" In $\\rho_{\\sigma}$ the larger model's estimate of ", factor_list(both, w), ", in $", pi("n", "z"), "$, is made from $\\omega$. The smaller model's, in ", if (marginal) "every term of the average" else paste0("$", pi(if (type == "birth_death") "n - 1" else "n_{0}", "y"), "$"),
+             ", is made from a second set, $\\omega'$, that the particle has during a transition. Wherever $z$ moves, it is made again at the new $y$ from the same $\\omega'$: no move changes $\\omega'$, and it goes with the particle when that is resampled."))
   text = gsub(" +", " ", text)
 
   # the jump, and its place in the steps
@@ -142,19 +147,24 @@ models_sequence <- function(run, w, schedule)
              c(document$paragraph(paste0("A jump from $\\left(", k, ", ", x, "\\right)$ to $k'$ gives the new values $", xn, "$. It uses functions of the file, which read all the parameters, and $k'$ under the name ", document$code(paste0(s$indicator, "_proposed")), ":")),
                document$items(parts$functions), if (length(parts$notes) > 0) document$paragraph(parts$notes)))
   only = function(which, sentence) if ((which == "up") && down) paste0("If $m_{i + 1} > m_{i}$, ", sentence) else if ((which == "down") && up) paste0("If $m_{i + 1} < m_{i}$, ", sentence) else paste0(toupper(substr(sentence, 1, 1)), substring(sentence, 2))
+  two = length(both) > 0
+  up_numbers = if (two) paste0("$\\omega'$ is set to the $\\omega$ that the particle had, so that the smaller model keeps its estimate, and a new $\\omega$ is drawn for the larger model. ") else ""
+  down_numbers = if (two) "$\\omega'$ is drawn, for the smaller model, and the particle keeps its $\\omega$. " else ""
+  carry = if (length(carried) > 0) paste0("The estimate of ", factor_list(carried, w), ", which the jump does not change, is kept. ") else ""
   kept = if (type == "rj") ", and keep $v = u'$" else if (is.null(extended) || marginal) "" else ", and keep $j$"
   start = c("If $s_{t - 1} = i$, with ", sub("$i = ", if (length(models) == 2) "$i = " else "$i$ one of $", places, fixed = TRUE), ", a transition starts. Set $\\hat{Z}^{\\left(i\\right)} = \\hat{Z}$. ",
-            if (up) paste0(only("up", paste0("make a jump from each particle, independently, to $k' = m_{i + 1}$, and set $\\left(", k, ", ", x, "\\right) \\leftarrow \\left(k', ", xn, "\\right)$", kept, ". "))),
+            if (up) paste0(only("up", paste0("make a jump from each particle, independently, to $k' = m_{i + 1}$, and set $\\left(", k, ", ", x, "\\right) \\leftarrow \\left(k', ", xn, "\\right)$", kept, ". ", up_numbers))),
             if (down) only("down", if (type == "rj") "draw $u$ for each particle, independently, for a jump to $k' = m_{i + 1}$, and keep $v = u$. The jump is not made yet. "
                                    else if (marginal) "nothing changes yet. "
                                    else if (isTRUE(s$at_end)) paste0("the entry that will be removed is the last, $j = ", k, "$. It is not removed yet. ")
                                    else paste0("draw $j$ for each particle, independently and uniformly from $1, \\ldots, ", k, "$: the entry that will be removed. It is not removed yet. ")),
+            if (down && two) (if (up) paste0("In that case ", down_numbers) else down_numbers), carry,
             "No weight changes. In this step's weights $\\gamma_{t - 1}$ is the start of the transition, ", if (up) "$\\rho_{0}$", if (up && down) " or " else "", if (down) "$\\rho_{1}$", if (up && down) ", not the end of the one before" else "", ".")
   end = if (!down) NULL else
     paste0("If $s_{t} = i + 1$ is the end of a transition", if (up) " with $m_{i + 1} < m_{i}$" else "", ", make the jump for each particle: ",
            if (marginal) paste0("draw ", if (type == "rj") "$r$" else "$j$", " with probability proportional to its term in the average in $\\rho_{\\sigma}$, $", parts$term, "$ at $z = ", x, "$, then ") else "",
            if (type == "rj") paste0("set $\\left(", xn, ", u'\\right) = \\phi_{", k, ", k'}\\left(", x, ", ", if (marginal) "v_{r}" else "v", "\\right)$ with $k' = m_{i + 1}$") else paste0("remove entry $j$ of $", x, "$, which gives $", xn, "$"),
-           ", and set $\\left(", k, ", ", x, "\\right) \\leftarrow \\left(m_{i + 1}, ", xn, "\\right)$. No weight changes.")
+           ", and set $\\left(", k, ", ", x, "\\right) \\leftarrow \\left(m_{i + 1}, ", xn, "\\right)$. ", if (two) "The particle's $\\omega$ is now its $\\omega'$, so that its estimate is the one that the smaller model had in $\\rho_{\\sigma}$. " else "", "No weight changes.")
   w$result = paste0("The result is $\\log \\hat{Z}$, and the weighted particles $\\left(X_{i}, W_{i}\\right)$ at the last target, which are for the model $", k, " = m_{", K, "}$ (they are not moved after their last weighting). With $\\hat{Z}^{\\left(", K, "\\right)} = \\hat{Z}$, the estimates for the models are $\\log ",
                     if (has_prior) paste0("p\\left(\\text{data} \\mid ", k, " = m_{i}\\right) \\approx \\log \\hat{Z}^{\\left(i\\right)} + \\log ", first, " - \\log \\Pr\\left(", k, " = m_{i}\\right)$, and the posterior probabilities of the models in the list are proportional to $\\hat{Z}^{\\left(i\\right)}$. Here $\\Pr\\left(", k, "\\right)$ is the prior of $", k, "$, so $\\hat{Z}$ itself estimates $p\\left(\\text{data}, ", k, " = m_{", K, "}\\right) / ", first, "$.")
                     else paste0("p\\left(\\text{data} \\mid ", k, " = m_{i}\\right) \\approx \\log \\hat{Z}^{\\left(i\\right)}$."))

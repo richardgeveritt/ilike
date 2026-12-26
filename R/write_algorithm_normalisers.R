@@ -14,20 +14,13 @@ normaliser_section <- function(k, w)
 normaliser_factor_section <- function(k, s, w)
 {
   document = w$document
-  if (isTRUE(as.logical(s$at_adaptive)) || !is.null(s$path))
-    not_described("its fixed point follows the particles (at = adaptive)")
+  if (!is.null(s$path) && !w$smc)
+    stop("write_algorithm: normaliser = sav(at = adaptive) is for SMC, so the run would stop.", call. = FALSE)
+  if (isTRUE(as.logical(s$at_adaptive)) && is.null(s$path) && !(w$smc && identical(w$weighting, "marginal")))
+    stop("write_algorithm: normaliser = sav(at = adaptive) without a path is for SMC with weighting = marginal, so the run would stop.", call. = FALSE)
   block = !is.null(s$engine)
-  if (block)
-  {
-    check_block_sweep(s$variable, w)
-    schemes = c(s$resampling_scheme, s[["normalise"]]$resampling_scheme, s$plugin$resampling_scheme)
-    if (!is.null(s$replicates) && (s$replicates > 1))
-      not_described("replicates of a distribution that is written as a block")
-    if (any(schemes != "stratified"))
-      not_described("a resampling scheme for a distribution that is written as a block")
-  }
   known_settings(s, c("variable", "potential", "sweep", "exact", "sweeps", "points", "normaliser", "at", "at_adaptive", "bridges", "bridge_sweeps", "replicates", "resampling", "resampling_scheme",
-                      "normalise", "plugin", "roulette", "taylor", "block_poisson", "engine"), "the estimate")
+                      "normalise", "plugin", "roulette", "taylor", "block_poisson", "engine", "path", if (block) c("waste_free", "target")), "the estimate")
   x = symbol_of(s$variable, w)
   b = parameters_tex(s$normaliser, w)
   vector = length(s$normaliser) > 1
@@ -41,7 +34,8 @@ normaliser_factor_section <- function(k, s, w)
   E = if ((R > 1) && !joint) "E" else value
   own_fields = function(name) is.null(name) || startsWith(name, "ilike_")
   base = !block && own_fields(function_name_of(s[["sweep"]])) && (is.null(s$exact) || own_fields(function_name_of(s$exact)))
-  written = if (is.null(s$plugin)) sav_text(field, E, w)
+  written = if (!is.null(s$path)) path_of_nodes_text(field, E, w)
+            else if (is.null(s$plugin)) sav_text(field, E, w)
             else if (!is.null(s$block_poisson)) block_poisson_constant_text(field, s$block_poisson, E, name, w)
             else if (!is.null(s$taylor)) taylor_text(field, s$taylor, E, if (joint) R else 1, w)
             else if (!is.null(s$roulette)) roulette_text(field, s$roulette, E, w)
@@ -83,24 +77,66 @@ sav_text <- function(field, E, w)
   first = paste0(if (M == 1) "Draw $u_{1}$" else paste0("For $i = 1, \\ldots, ", M_tex, "$, independently: draw $u_{i}$"), " from the distribution of ", field$one, "$", field$x, "$ given $", field$b, "$: ", draw$text, ".")
   i = if (M == 1) "1" else "i"
   path = paste0("Let $b_{k} = ", brackets(field$b), " + \\frac{k}{", K + 1, "} \\left(", brackets(hats), " - ", brackets(field$b), "\\right)$ for $k = 0, \\ldots, ", K + 1, "$.")
-  steps = if (K == 0) list(first, paste0("$", E, " = ", below, sum, "\\frac{", gamma(paste0("u_{", i, "}"), hats), "}{", gamma(paste0("u_{", i, "}"), field$b), "}$."))
+  chosen = if (is.null(s$target)) NULL else path_target(s$target, w)
+  together = population && (!is.null(chosen) || !is.null(s$waste_free))
+  steps = if (together) c(list(first), path_population_steps(M, "E'", if (is.null(s$waste_free)) NULL else s$waste_free, s$resampling, s$bridge_sweeps, chosen, K + 1, field, w,
+      where = list(paste0("Let $b\\left(t\\right) = ", brackets(field$b), " + t \\left(", brackets(hats), " - ", brackets(field$b), "\\right)$.")),
+      weight = function(new, old) paste0("\\frac{", gamma("u_{i}", paste0("b\\left(", new, "\\right)")), "}{", gamma("u_{i}", paste0("b\\left(", old, "\\right)")), "}"),
+      move = function(new) paste0(" given $b\\left(", new, "\\right)$")),
+      list(paste0("$", E, " = ", if (is.null(normalise)) "E'" else paste0("E' / \\hat{Z}", bracketed(hats)), "$.")))
+    else if (K == 0) list(first, paste0("$", E, " = ", below, sum, "\\frac{", gamma(paste0("u_{", i, "}"), hats), "}{", gamma(paste0("u_{", i, "}"), field$b), "}$."))
     else if (!population) list(path, first, paste0("From $u_{", i, ", 0} = u_{", i, "}$, for $k = ", if (K <= 2) paste(1:K, collapse = ", ") else paste0("1, \\ldots, ", K), "$: make $u_{", i, ", k}$ from $u_{", i, ", k - 1}$ by ", sweeps_by(s$bridge_sweeps, field, w), " given $b_{k}$. ", sweep_text(s, w), "."),
       paste0("$", E, " = ", below, sum, "\\prod_{k = 0}^{", K, "} \\frac{", gamma(paste0("u_{", i, ", k}"), "b_{k + 1}"), "}{", gamma(paste0("u_{", i, ", k}"), "b_{k}"), "}$."))
     else list(path, first, paste0("Set $E' = 1$ and $W_{i} = 1 / ", M_tex, "$."),
       moved_together_steps("k", paste0("1, \\ldots, ", K + 1), K + 1, M_tex, "E'", s$resampling, s$bridge_sweeps, field, w),
       paste0("$", E, " = ", if (is.null(normalise)) "E'" else paste0("E' / \\hat{Z}", bracketed(hats)), "$."))
-  scheme = if (population) resampled_together(s$resampling_scheme, M_tex, w)
+  scheme = if (population) resampled_together(s$resampling_scheme, if (is.null(s$waste_free)) M_tex else number_tex(s$waste_free), w)
   exact = draw$exact
   own = !is.null(s$exact) && startsWith(paste0(function_name_of(s$exact), ""), "ilike_")
   constant = paste0(field$Z, bracketed(hats))
-  items = vapply(seq_along(s$normaliser), function(j) where_item(paste0("\\hat{", symbol_of(s$normaliser[[j]], w), "}"), s$at[[j]], w, "a fixed value"), character(1))
+  follows = isTRUE(as.logical(s$at_adaptive))
+  items = if (follows) paste0("$", if (field$vector) bracketed(hats) else hats, "$: the weighted mean of $", field$b, "$ over the particles. It is found before each step of the sampler, from the particles and weights of the last target before they are resampled, and at the start as the mean over the first particles. All the estimates of a step use the same one") else
+    vapply(seq_along(s$normaliser), function(j) where_item(paste0("\\hat{", symbol_of(s$normaliser[[j]], w), "}"), s$at[[j]], w, "a fixed value"), character(1))
   list(lines = c(document$paragraph(paste0(field$it, " made by the ", if (M == 1) "single" else "multiple", " auxiliary variable method (", if (M == 1) paste0(if (w$latex) "M{\\o}ller" else "M\u00f8ller", ", Pettitt, Reeves and Berthelsen, 2006") else "Murray, Ghahramani and MacKay, 2006", "):")),
     document$items(items), document$steps(steps), if (!is.null(scheme)) document$paragraph(scheme),
+    if (together && !is.null(s$waste_free)) document$paragraph(sweep_text(s, w)),
+    if (!is.null(chosen)) document$paragraph("The values of $t$ are chosen from the same draws, so this is not exactly an unbiased estimate, and the distribution of $X$ that the algorithm is for is approximate.") else
     document$paragraph(paste0(if (exact) "The expected value of $" else "With exact draws the expected value of $", E, "$ ", if (exact) "is" else "would be", " $", constant, " / ", field$Z, bracketed(field$b), "$", if (!is.null(normalise)) paste0(" divided by $\\hat{Z}", bracketed(hats), "$"),
       ", so ", if (exact) "the estimate changes nothing in the distribution of $X$ that the algorithm is for." else "the estimate would change nothing in the distribution of $X$ that the algorithm is for. The draws are approximate, and so is that distribution.",
       if (own) " The exact draws can be made only where the first parameter of the distribution is not negative; elsewhere the estimate is 0." else "",
       if (is.null(normalise) && (w$run_name != "MCMC")) paste0(" An estimate of the evidence has the factor $", constant, "$", if (field$one == "") "" else " for each replicate", " too much.") else "")),
-    if (!is.null(normalise)) c(document$paragraph(paste0("$\\hat{Z}", bracketed(hats), "$ is made once, before the run starts, and is the same number throughout. It is an estimate of $", constant, "$.")), constant_smc_text(field, normalise, w))))
+    if (!is.null(normalise)) c(document$paragraph(paste0("$\\hat{Z}", bracketed(hats), "$ is made ", if (follows) paste0("each time that $", hats, "$ is found") else "once, before the run starts, and is the same number throughout", ". It is an estimate of $", constant, "$.")), constant_smc_text(field, normalise, w))))
+}
+
+# at = adaptive, path = nodes(neighbours = k, generations = L, exact = ...): the fixed point is reached through the points of
+# earlier draws (PathTree, and path_log_estimate() of UnnormalisedNormaliserEstimator)
+path_of_nodes_text <- function(field, E, w)
+{
+  document = w$document
+  s = field$settings
+  hats = paste(vapply(s$normaliser, function(n) paste0("\\hat{", symbol_of(n, w), "}"), character(1)), collapse = ", ")
+  root = if (field$vector) bracketed(hats) else hats
+  b = if (field$vector) bracketed(field$b) else field$b
+  marginal = identical(w$weighting, "marginal")
+  exact = is.null(s$path$exact) || isTRUE(as.logical(s$path$exact))
+  normalise = s[["normalise"]]
+  draw = field_draw(s, w)
+  gamma = paste0(field$gamma, "\\left(u \\mid ", field$b, "\\right)")
+  below = if (is.null(normalise)) "" else paste0("\\frac{1}{\\hat{Z}", bracketed(hats), "} \\, ")
+  L = number_tex(s$path$generations)
+  list(lines = c(document$paragraph(paste0(field$it, " made by path estimation (Everitt, Prangle, Maybank and Bell, 2017). $", gamma, "$ has to be of the form $h\\left(u\\right) \\exp\\left(", b, "^{\\top} S\\left(u\\right)\\right)$, and $S\\left(u\\right)$ is found from its values.")),
+    document$items(c(paste0("$", root, "$: the weighted mean of $", field$b, "$ over the particles"), where_item("k", s$path$neighbours, w, "the number of neighbours"), where_item("L", s$path$generations, w, "the number of steps whose draws are kept"))),
+    document$paragraph(paste0("The points are the values $c_{1}, c_{2}, \\ldots$ of $", field$b, "$ for which draws were made in the last $L$ steps of the sampler", if (marginal) "" else " (the values that its moves propose included)", ", each with its $S_{j} = S\\left(u\\right)$. A hop from $c$ to $c'$ costs $\\left(c' - c\\right)^{\\top} V \\left(c' - c\\right)$, with $V$ the sample covariance matrix of the $S_{j}$ of the latest step (at first $\\mathbf{I}$). To make an estimate:")),
+    document$steps(list(
+      paste0("Draw $u$ from the distribution of $", field$x, "$ given $", field$b, "$: ", draw$text, "."),
+      paste0("Find the path $", b, " \\to c_{j_{1}} \\to \\cdots \\to c_{j_{q}} \\to ", root, "$ with the smallest cost, the sum of those of its hops. It may be the single hop from $", b, "$ to $", root, "$ ($q = 0$). The hops allowed are those to $", root, "$; those between a point and each of its $k$ nearest (among the other points and $", root, "$, by cost, and in either direction); and those between a point $c$ and the nearest $c'$ with $\\left(c' - c\\right)^{\\top} V \\left(", root, " - c'\\right) > 0$, if there is one. From $", b, "$ they are the hops to its own $k$ nearest, to its own nearest $c'$ of that kind, and to $", root, "$."),
+      paste0("With $c_{j_{q + 1}} = ", root, "$, $", E, " = ", below, "\\exp\\left(\\left(c_{j_{1}} - ", b, "\\right)^{\\top} S\\left(u\\right) + \\sum_{i = 1}^{q} \\left(c_{j_{i + 1}} - c_{j_{i}}\\right)^{\\top} S_{j_{i}}\\right)$."))),
+    document$paragraph(paste0(if (marginal) paste0("$", root, "$, the points and $V$ change before each step of the sampler, from the particles and weights of the last target before they are resampled; at the start $", root, "$ is the mean over the first particles, and there are no points. All the estimates of a step use the same ones.")
+      else paste0("At each target but the last, after the reweighting and before the resampling, $", root, "$, the points and $V$ are found again from the weighted particles and the draws made so far (at the start $", root, "$ is the mean over the first particles, and there are no points). The estimate of each particle is then made again from the $u$ that it has, its $W_{i}$ is multiplied by the ratio of the new estimate to the old one, raised to the power that the factor has at the target, and $\\hat{Z} \\leftarrow \\hat{Z} \\sum_{i} W_{i}$ before the $W_{i}$ are divided by their sum. The moves that follow use the new ones."))),
+    document$paragraph(if (exact) paste0("At the last target the draws of earlier steps are not used for the result. For each point that a path goes through, a new draw is made there, shared by all the particles, and takes the place of the $S_{j}$ in the sum. The paths and the $u$ stay. ", if (marginal) "The weights and the estimate of the evidence of the last step are then found again with these estimates." else "The weights of the particles are multiplied by the ratios of the new estimates to the old ones, and $\\hat{Z}$ changes as above.")
+      else "The draws of earlier steps are used at the last target too, so the result is approximate: they have been part of earlier weights."),
+    if (is.null(normalise)) document$paragraph(paste0("An estimate of the evidence has the factor $", field$Z, bracketed(hats), "$, at the last $", root, "$, too much."))
+    else c(document$paragraph(paste0("$\\hat{Z}", bracketed(hats), "$ is made each time that $", root, "$ is found. It is an estimate of $", field$Z, bracketed(hats), "$.")), constant_smc_text(field, normalise, w))))
 }
 
 # the steps of a population that is moved along b_0, ..., b_n with resampling: product takes in the mean weights
@@ -117,12 +153,46 @@ moved_together_steps <- function(k, range, last, P, product, threshold, sweeps, 
 resampled_together <- function(scheme, P, w)
   paste0("The resampling: ", scheme_text(if (is.null(scheme)) "stratified" else as.character(scheme), "A", "W", P), ".")
 
+# target = cess(p), on a path or in the sampler of a constant
+path_target <- function(node, w)
+{
+  a = bound_arguments(node, "adaptive_target", w$constants)
+  if (a$name != "cess")
+    not_described(paste("the next target is chosen by", a$name))
+  p = argument(a, "proportion")
+  unused_arguments(a)
+  p
+}
+# a population moved from t = 0 to t = 1 with waste-free chains (waste of them), or with values of t that are chosen (chosen:
+# the proportion of cess()): make_path_smc() (src/recipe_factors.cpp), whose schedule is j / T
+path_population_steps <- function(particles, product, waste, threshold, sweeps, chosen, T, field, w, where, weight, move)
+{
+  P = number_tex(particles)
+  one = is.null(chosen)
+  fixed = if (T == 1) "1" else paste0("the next of the values $", if (T == 2) "\\frac{1}{2}, 1" else paste0("\\frac{1}{", number_tex(T), "}, \\frac{2}{", number_tex(T), "}, \\ldots, 1"), "$")
+  next_t = if (one) paste0("Let $t'$ be ", fixed, ".") else
+    paste0("Choose $t'$, by $C = \\frac{", P, " \\left(\\sum_{i} W_{i} w_{i}\\right)^{2}}{\\sum_{i} W_{i} w_{i}^{2}}$, with the $w_{i}$ of the next step: $t'$ is ", fixed, " if $C \\ge ", number_tex(chosen), " \\times ", P, "$ there, and otherwise the value between $t$ and it at which $C$ is equal to that, found by 100 halvings of the interval.")
+  moves = if (is.null(waste)) list(
+      paste0(if (threshold < 1) paste0("If $\\left(\\sum_{i} W_{i}^{2}\\right)^{-1} < ", number_tex(threshold), " \\times ", P, "$, resample") else "Resample", ": $u_{i} \\leftarrow u_{A_{i}}$ for every $i$ at once, and $W_{i} = 1 / ", P, "$."),
+      paste0("Move each $u_{i}$ by ", sweeps_by(if (is.null(sweeps)) 1 else sweeps, field, w), move("t'"), ".")) else
+  {
+    L = number_tex(particles / waste)
+    list(paste0("Resample $", number_tex(waste), "$ of them: draw $A_{1}, \\ldots, A_{", number_tex(waste), "}$."),
+         paste0("For $m = 1, \\ldots, ", number_tex(waste), "$, independently: set $Y_{m, 1} = u_{A_{m}}$, and for $l = 2, \\ldots, ", L, "$ make $Y_{m, l}$ from $Y_{m, l - 1}$ by a sweep", move("t'"), "."),
+         paste0("Set $u_{\\left(m - 1\\right) ", L, " + l} = Y_{m, l}$ for every $m$ and $l$ at once, and $W_{i} = 1 / ", P, "$."))
+  }
+  c(where, list(paste0("Set $", product, " = 1$, $W_{i} = 1 / ", P, "$ and $t = 0$."),
+    c(list("Repeat:"), next_t,
+      paste0("Weight: $w_{i} = ", weight("t'", "t"), "$, then $", product, " \\leftarrow ", product, " \\sum_{i} W_{i} w_{i}$ and $W_{i} \\leftarrow W_{i} w_{i} / \\sum_{j} W_{j} w_{j}$."),
+      "If $t' = 1$, stop here.", moves, "$t \\leftarrow t'$.")))
+}
+
 # Zhat(b): an SMC sampler from the base measure, where the parameters are 0
 constant_smc_text <- function(field, settings, w)
 {
   document = w$document
-  known_settings(settings, c("particles", "steps", "sweeps", "resampling", "resampling_scheme"), "the sampler of the constant")
   s = field$settings
+  known_settings(settings, c("particles", "steps", "sweeps", "resampling", "resampling_scheme", if (!is.null(s$engine)) "target"), "the sampler of the constant")
   P = number_tex(max(settings$particles, 2))
   T = settings$steps
   threshold = if (is.null(settings$resampling)) 1 else settings$resampling
@@ -147,8 +217,17 @@ block_smc_text <- function(field, settings, w)
   T = settings$steps
   threshold = if (is.null(settings$resampling)) 1 else settings$resampling
   x = w$document$code(field$settings$variable)
+  waste = field$settings$waste_free
+  chosen = if (is.null(settings$target)) NULL else path_target(settings$target, w)
+  # (the default number of steps is not used when they are chosen)
+  if (!is.null(chosen))
+    T = 1
+  together = !is.null(waste) || !is.null(chosen)
   c(document$paragraph(paste0("$\\hat{Z}\\left(b\\right)$, an estimate of $", field$Z, "\\left(b\\right)$, is made by an SMC sampler of its own. Let $p\\left(u \\mid b\\right)$ be the density that the statements of ", x, "'s block give to $u$, without the terms added to the log density:")),
-    document$steps(list(
+    document$steps(if (together) c(list(paste0("For $i = 1, \\ldots, ", P, "$, independently: draw $u_{i} \\sim p\\left(\\cdot \\mid b\\right)$.")),
+      path_population_steps(settings$particles, "\\hat{Z}", waste, threshold, settings$sweeps, chosen, T, field, w, list(),
+        function(new, old) paste0("\\left(\\frac{", field$gamma, "\\left(u_{i} \\mid b\\right)}{p\\left(u_{i} \\mid b\\right)}\\right)^{", new, " - ", old, "}"),
+        function(new) paste0(" for the distribution proportional to $p\\left(u \\mid b\\right)^{1 - ", new, "} \\, ", field$gamma, "\\left(u \\mid b\\right)^{", new, "}$"))) else list(
       paste0("For $i = 1, \\ldots, ", P, "$, independently: draw $u_{i} \\sim p\\left(\\cdot \\mid b\\right)$."),
       paste0("Set $\\hat{Z} = 1$ and $W_{i} = 1 / ", P, "$."),
       list(paste0("For $t = ", if (T == 1) "1" else paste0("1, \\ldots, ", number_tex(T)), "$:"),
@@ -156,7 +235,7 @@ block_smc_text <- function(field, settings, w)
            paste0("If $t = ", number_tex(T), "$, stop here."),
            paste0(if (threshold < 1) paste0("If $\\left(\\sum_{i} W_{i}^{2}\\right)^{-1} < ", number_tex(threshold), " \\times ", P, "$, resample") else "Resample", ": $u_{i} \\leftarrow u_{A_{i}}$ for every $i$ at once, and $W_{i} = 1 / ", P, "$."),
            paste0("Move each $u_{i}$ by ", sweeps_by(settings$sweeps, field, w), " for the distribution proportional to $p\\left(u \\mid b\\right)^{1 - t / ", T, "} \\, ", field$gamma, "\\left(u \\mid b\\right)^{t / ", T, "}$.")))),
-    document$paragraph(paste0(sweep_text(field$settings, w), ". ", resampled_together(settings$resampling_scheme, P, w), " The expected value of $\\hat{Z}\\left(b\\right)$ is $", field$Z, "\\left(b\\right)$.")))
+    document$paragraph(paste0(sweep_text(field$settings, w), ". ", resampled_together(settings$resampling_scheme, if (is.null(waste)) P else number_tex(waste), w), if (is.null(chosen)) paste0(" The expected value of $\\hat{Z}\\left(b\\right)$ is $", field$Z, "\\left(b\\right)$.") else " The values of $t$ are chosen from the same draws, so this is not exactly an unbiased estimate.")))
 }
 
 roulette_text <- function(field, settings, E, w)

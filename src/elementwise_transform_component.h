@@ -4,6 +4,7 @@
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,22 @@ using namespace Rcpp;
 
 namespace ilike
 {
+
+// Limits that are not numbers (dev/engine.md TL): functions generated from the
+// variable's prior, or from the transform as written. The first gives each
+// element's limits at a point of the model (-Inf or Inf where it has none), in
+// two matrices of the variable's size. The second gives, for each variable
+// asked for, the sum over the elements of d_lower dlower/du + d_upper dupper/du
+typedef void (*TransformLimitsPtr)(const Parameters &parameters, arma::mat &lower, arma::mat &upper);
+typedef void (*TransformLimitsGradientPtr)(const std::vector<std::string> &variables, std::vector<arma::mat> &gradients,
+                                           const Parameters &parameters, const arma::mat &d_lower, const arma::mat &d_upper);
+
+struct MovingLimits
+{
+  TransformLimitsPtr values = NULL;
+  TransformLimitsGradientPtr gradient = NULL; // (NULL: not available)
+  std::vector<std::string> reads;             // the parameters the limits read (empty: they are data)
+};
 
 // The built-in constraining transforms (dev/plan.md 3.18 H2, C209), applied
 // element by element to named variables (the others are unchanged):
@@ -40,6 +57,12 @@ namespace ilike
 // gradient's chain rule uses dx/dz and the gradient of log |dx/dz| by
 // central differences (which affects only the efficiency of gradient-based
 // moves: their exactness rests on the density, not on the gradient).
+// With moving limits (TL) an element is on the logit, lower, upper or identity
+// scale of its own limits at the point. The variables are then taken in an order
+// in which each comes after those its limits read, so the Jacobian is triangular
+// and its determinant is still the product of the elements' dx/dz. A gradient
+// in several variables at once is taken back through the limits too
+// (gradients_to_transformed).
 // jacobian()/inverse_jacobian() are the diagonal matrices over the transformed
 // variables' elements, in the order of the specification.
 class ElementwiseTransformComponent : public TransformComponent
@@ -54,6 +77,7 @@ public:
     Kind kind;
     double lower;
     double upper;
+    std::shared_ptr<const MovingLimits> moving = NULL; // (NULL: lower and upper are the limits)
   };
 
   ElementwiseTransformComponent();
@@ -84,10 +108,22 @@ public:
                                const Parameters &transformed,
                                arma::mat &gradient) const;
 
+  // whether the limits of some variable here read one of names
+  bool limits_read(const std::vector<std::string> &names) const;
+  // the same as gradient_to_transformed for several variables together (their
+  // parts on the model's scale, each replaced), when the limits of one read
+  // another: what the target loses or gains by a limit moving is added to the
+  // gradient of the variable it reads
+  void gradients_to_transformed(const std::vector<std::string> &names, const Parameters &transformed,
+                                std::vector<arma::mat> &gradients) const;
+  bool needs_whole_point() const { return this->any_moving; }
+  // the limits of variable's element k at a point on the model's scale
+  std::pair<double, double> limits_at(const std::string &variable, const Parameters &model, arma::uword k) const;
+
   // (C504) per element of `variable` at the transformed point z: dx/dz, d^2x/dz^2
   // and d^2/dz^2 log |dx/dz| (identity elements: 1, 0, 0); false for the
   // whole-variable kinds (simplex, cov, corr), whose second order is not written
-  bool second_order(const std::string &variable, const arma::mat &z, arma::colvec &dx, arma::colvec &d2x,
+  bool second_order(const std::string &variable, const Parameters &transformed, arma::colvec &dx, arma::colvec &d2x,
                     arma::colvec &d2_log) const;
 
   const std::vector<Spec> &get_specs() const { return this->specs; }
@@ -113,7 +149,14 @@ private:
   static Spec one_simplex_row(const Spec &spec, arma::uword K);
   static arma::colvec ordered_gradient(const Spec &spec, const arma::colvec &z, const arma::colvec &gradient); // (C2790)
 
+  // (TL) a variable's limits at a point of the model, and its element k's own
+  // scale from them; false if the limits have crossed (the density is 0 there)
+  struct Limits { arma::mat lower, upper; };
+  static Limits limits_of(const Spec &spec, const Parameters &model, const arma::mat &shape);
+  static bool element_scale(const Limits &limits, arma::uword k, Spec &one, bool &identity);
+
   std::vector<Spec> specs;
+  bool any_moving = false;
 };
 
 }

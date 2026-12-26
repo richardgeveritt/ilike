@@ -106,7 +106,7 @@ describe_mfds <- function(run, w)
   if (run$correct)
     add(mfds_correction(run, variables, w, stops))
   if (length(recipe$order_of_mcmc) > 0)
-    w$add_missing("moves", "the section has moves, which MFDS() does not make")
+    w$unused = c(w$unused, "the moves of the section, which MFDS() does not make.")
   list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "kernel_only_moves", "mfds_transform"),
                     c("mcmc_termination", "mcmc_weights", "smc_sequence", "enk_sequence", "adaptive_target", "enk_shifter"), "MFDS")
   out

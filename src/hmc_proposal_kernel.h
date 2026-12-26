@@ -22,6 +22,37 @@ namespace ilike
 
 class Index;
 
+// (C3890) How far the contour turns between two bounces of hug: the angle
+// between the gradients at them, in the metric of the bounces. On a contour
+// that is a sphere in the metric, a bounce moves the point round it by this
+// angle, 2 atan(eps |u|/(2 |x|)) with u the velocity along the contour: small
+// for a short step, and nearing a half turn for a long one, where a second
+// bounce brings the point back. (The turn of the velocity itself would not do:
+// in few dimensions much of it is across the contour, and is reversed by a
+// bounce of any length.) Too far: more than a right angle, on average over the
+// pairs of neighbouring bounces; with a single bounce, more than half of that
+// from the start to the bounce, which is half way
+struct ContourTurn
+{
+  arma::colvec previous;   // the gradient at the bounce before (empty: none yet)
+  bool from_start = false; // the first pair is the start and the first bounce
+  double total = 0.0;
+  size_t pairs = 0;
+  // g the gradient, Sg the metric's matrix times it, S that matrix's product
+  template <class Times>
+  void add(const arma::colvec &g, const arma::colvec &Sg, const Times &S)
+  {
+    if (this->previous.n_elem == g.n_elem)
+    {
+      const double here = arma::dot(g, Sg), before = arma::dot(this->previous, S(this->previous));
+      this->total += ((here > 0.0) && (before > 0.0)) ? arma::dot(this->previous, Sg)/std::sqrt(here)/std::sqrt(before) : 1.0;
+      this->pairs += 1;
+    }
+    this->previous = g;
+  }
+  bool too_far() const { return (this->pairs > 0) && (this->total/double(this->pairs) < (this->from_start ? std::sqrt(0.5) : 0.0)); }
+};
+
 // Hamiltonian Monte Carlo (Neal 2011; Hoffman & Gelman, arXiv:1111.4246,
 // Algorithm 1), as a proposal (dev/plan.md 3.18, C208). On the block x (a
 // variable, or a stack of them), with C the "mass" argument (the inverse mass
@@ -197,12 +228,26 @@ public:
   // scale) at the block's value x, and the local metric from it
   arma::mat hessian_at(const Particle &particle, const Parameters &base, const arma::colvec &x) const;
   LocalMetric metric_at(const Particle &particle, const Parameters &base, const arma::colvec &x) const;
+  // (C504, C3880) number_of_steps bounce steps of size eps with the Hessian
+  // metric from x0, with the velocity made from z (drawn if empty): the end
+  // point, and log N(v_B; 0, Sigma(x_B)) - log N(v_0; 0, Sigma(x_0)); false if
+  // it reached a point where something is not finite
+  bool local_bounces(RandomNumberGenerator &rng, const Particle &particle, const Parameters &current, const arma::colvec &x0,
+                     const arma::uvec &inactive_entries, size_t number_of_steps, double eps,
+                     arma::colvec &z, arma::colvec &x_end, double &log_ratio, ContourTurn* turn = NULL) const;
   // one bounce step of size eps from (x, r), on the kernel's scale; false if
   // it reached a point that is not finite or whose gradient is not
   // ((C1769) inactive: the entries beyond a model indicator, as for
   // velocity; the gradient 0 there, so the reflection is in the active block)
   bool bounce_step(const Particle &particle, const Parameters &base,
-                   arma::colvec &x, arma::colvec &r, double eps, const arma::uvec* inactive = NULL) const;
+                   arma::colvec &x, arma::colvec &r, double eps, const arma::uvec* inactive = NULL, ContourTurn* turn = NULL) const;
+  // (C3890) hug, adapted towards an acceptance rate: the last trajectory went
+  // too far round the contour between bounces (ContourTurn), and counts as
+  // rejected, in the adaptation only. On a target near normal in the metric
+  // every proposal is accepted whatever the step, so the rate alone sets no
+  // limit: the step grew until rounding stopped it, and an even number of
+  // bounces then ended where it began
+  bool turned_back() const { return this->came_back; }
   // nuts's variant (C221): false, the paper's (slice sampling, the U-turn
   // criterion on the end points); true, Stan's (multinomial sampling, the
   // generalised criterion)
@@ -285,6 +330,7 @@ protected:
   bool bounce = false; // (hug, C498: bounce steps instead of leapfrog steps)
   bool hessian_metric = false; // (C504)
   double metric_epsilon = 1e-3;
+  mutable bool came_back = false; // (C3890) the last trajectory, while adapting (each chain has its own kernel then)
   bool hierarchical = false; // (C508)
   size_t chances = 0; // (C518)
   bool multinomial = false; // (UM-25)

@@ -4,22 +4,51 @@
 # ProposalKernel::coupled_proposals (src/proposal_kernel.cpp).
 
 # the coupling of each proposal when none is asked for (the kernels' natural_coupling())
-natural_couplings <- c(norm_rw = "reflection", mvnorm_rw = "reflection", langevin = "reflection", barker = "maximal", mirror = "maximal", unif_rw = "maximal", mvunif_rw = "maximal",
+natural_couplings <- c(norm_rw = "reflection", mvnorm_rw = "reflection", langevin = "reflection", barker = "maximal", mirror = "maximal", hop = "maximal", pcn = "reflection", pcn_mala = "reflection", unif_rw = "maximal", mvunif_rw = "maximal",
                        hmc = "common", nuts = "common", normal_block = "common", dirichlet_block = "common", normal_invgamma_block = "common")
 
 # how a move is coupled, as lines of the document
 coupling_section <- function(entry, kind, w)
 {
+  text = move_coupling(entry, kind, w)
+  # (the coupling of a proposal for a vector that is longer than the model uses: coupled_proposals())
+  node = entry[[kind]]
+  if (!is.list(node) || is.null(node$active_indicator))
+    return(text)
+  asked = if (is.null(entry$coupling)) "automatic" else entry$coupling$kind
+  used = if ((asked == "automatic") && (node$type %in% names(natural_couplings))) natural_couplings[[node$type]] else asked
+  k = symbol_of(node$active_indicator, w)
+  c(text, if (used %in% c("common", "w2")) NULL
+    else if (node$type == "hop") w$document$paragraph(paste0("The coupling is of the entries that are in the model. If $", k, "$ is not the same in the two chains, so that these are different entries, the two proposals are drawn independently of each other instead."))
+    else w$document$paragraph(paste0("The coupling is of proposals for all the entries, as if they were all in the model. Each chain then uses only the values for the entries that its own $", k, "$ puts in the model, and keeps the others."))) 
+}
+move_coupling <- function(entry, kind, w)
+{
   document = w$document
   if (any(particle_moves %in% names(entry)))
     return(particle_coupling(entry, w))
-  if (any(c("multiple_try", "delayed_rejection", "screen", "exchange", "split_merge", "annealed", "averaged", "involution") %in% names(entry)))
-    not_described("the coupling of its acceptance step")
+  refused = intersect(c("multiple_try", "delayed_rejection", "split_merge", "annealed", "averaged", "involution"), names(entry))
+  if (length(refused) > 0)
+    stop("write_algorithm: unbiased_MCMC() stops for this algorithm: a move with ", refused[1], " cannot be coupled.", call. = FALSE)
   given = entry$coupling
+  exchange = !is.null(entry$exchange)
+  screens = length(entry$screen)
+  if (exchange && (identical(given$accept, "maximal") || isTRUE(given$kind %in% c("gcrn", "gcrefl"))))
+    stop("write_algorithm: unbiased_MCMC() stops for this algorithm: this coupling is not for an exchange move.", call. = FALSE)
+  if ((screens > 0) && (length(setdiff(unlist(entry$screen), w$target_factors)) > 0))
+    stop("write_algorithm: unbiased_MCMC() stops for this algorithm: a screen with a surrogate, a factor that is not in the target, is not available for pairs of chains.", call. = FALSE)
+  if ((screens > 0) && identical(given$accept, "maximal"))
+    stop("write_algorithm: unbiased_MCMC() stops for this algorithm: a coupling with accept = maximal is not for a move with a screen.", call. = FALSE)
   asked = if (is.null(given)) "automatic" else given$kind
   mark = if (asked == "automatic") " (default)" else ""
   head = function(name) document$paragraph(paste0("Coupling of the two chains, ", name, mark, ":"))
-  accept = document$paragraph("Both chains use the same uniform number to accept or reject, each with its own $\\alpha$.")
+  # (decide_by_stages(): the uniforms are taken in order from a list that the two chains share)
+  metropolis = is.null(entry$acceptance) || identical(entry$acceptance$rule, "metropolis")
+  accept = document$paragraph(c(
+    if (exchange) "The draws for the estimate of the ratio are made with the same random numbers in both chains, each with its own current and proposed values: so they are equal where the chains and their proposals are.",
+    if (screens == 0) "Both chains use the same uniform number to accept or reject, each with its own $\\alpha$."
+    else if ((screens == 1) || !metropolis) "At each stage both chains use the same uniform number, each with its own $\\alpha_{k}$. One can be rejected at an earlier stage than the other."
+    else "The uniform numbers of the stages come from one list, which is the same for both chains. Each chain takes the next number of the list at its first stage, and at each later stage where its $R_{k}$ is below 1 (elsewhere the stage is passed without one). One can be rejected at an earlier stage than the other."))
   if (identical(given$accept, "maximal"))
     accept = c(document$paragraph("The decisions are coupled too, so that the coupling of the whole step is maximal. One uniform number $a \\sim \\mathcal{U}\\left(0, 1\\right)$ is drawn for both chains. The chain at $x$ accepts $x'$ if $a_{x} \\le \\alpha$, its own acceptance probability, with"),
                document$display(c("a_{x} &= \\begin{cases} a \\, r_{x} & \\text{if } x' = y' \\\\ a + \\left(1 - a\\right) r_{x} & \\text{if not} \\end{cases}", "r_{x} &= \\min\\left\\{1, \\frac{q\\left(x' \\mid y\\right)}{q\\left(x' \\mid x\\right)}\\right\\}")),
@@ -50,31 +79,34 @@ coupling_section <- function(entry, kind, w)
   natural = if (type == "function") "maximal" else if (type %in% names(natural_couplings)) natural_couplings[[type]] else not_described(paste("the coupling of", type))
   used = if (asked == "automatic") natural else asked
   x = if (length(entry$transform) > 0) "z" else "x"
+  if (used == "w2")
+    return(c(head(paste0("by ", document$code("w2"))),
+             document$paragraph("Both chains make their trajectory with the same random numbers. The point that each takes from its trajectory is then coupled by optimal transport (Xu, Fjelde, Sutton and Ge, 2021). Let $p_{i}$ and $q_{j}$ be the probabilities with which the chains take the points $x_{i}$ and $y_{j}$ of their trajectories, and find the matrix $P$ with"),
+             document$display("P &= \\arg \\min \\sum_{i, j} P_{ij} \\left\\|x_{i} - y_{j}\\right\\|^{2}, && P_{ij} \\ge 0, \\quad \\sum_{j} P_{ij} = p_{i}, \\quad \\sum_{i} P_{ij} = q_{j}"),
+             document$paragraph("If the first chain takes $x_{i}$, the second takes $y_{j}$ with probability $P_{ij} / p_{i}$.")))
   if (used == "common")
     return(c(head(paste0("by ", document$code("common"))),
              document$paragraph(paste0("Both chains make the move with the same random numbers", if (type == "nuts") ", all of them." else ", in the proposal and in the accept step.", " This brings the chains close, but does not make them meet."))))
   if (used == "maximal")
   {
     eta = if (is.null(given$eta)) 1 else given$eta
-    e = if (eta == 1) "" else "\\eta \\, "
     return(c(head(paste0("by ", document$code("maximal"))),
              document$paragraph(paste0("With $q\\left(\\cdot \\mid x\\right)$ and $q\\left(\\cdot \\mid y\\right)$ the densities of the proposals from the two chains' current values, $x$ and $y$", if (x == "z") " (on the transformed scale)" else "", if (eta == 1) "" else paste0(", and $\\eta = ", number_tex(eta), "$"), ":")),
-             document$steps(list(
-               "Draw $x' \\sim q\\left(\\cdot \\mid x\\right)$ and $u \\sim \\mathcal{U}\\left(0, 1\\right)$.",
-               if (eta == 1) "If $u \\le q\\left(x' \\mid y\\right) / q\\left(x' \\mid x\\right)$, propose $y' = x'$."
-               else "If $u \\le \\min\\left\\{\\eta, q\\left(x' \\mid y\\right) / q\\left(x' \\mid x\\right)\\right\\}$, propose $y' = x'$.",
-               paste0("Otherwise draw $y' \\sim q\\left(\\cdot \\mid y\\right)$ and $v \\sim \\mathcal{U}\\left(0, 1\\right)$ until $v > ", e, "q\\left(y' \\mid x\\right) / q\\left(y' \\mid y\\right)$, and propose the last $y'$."))),
+             maximal_coupling_steps(eta, document),
              accept))
   }
   if (!(used %in% c("reflection", "gcrn", "gcrefl")))
     not_described(paste("the coupling", used))
-  covariance = switch(type, norm_rw = "h^{2} \\, \\mathbf{I}", "s \\, C")
+  # (a covariance that depends on the point: hop's)
+  if (type == "hop")
+    return(gradient_coupling_of_hop(given, used, x, head, accept, w))
+  covariance = switch(type, norm_rw = "h^{2} \\, \\mathbf{I}", pcn = "\\left(1 - \\rho^{2}\\right) C", pcn_mala = "\\frac{8 \\delta}{\\left(2 + \\delta\\right)^{2}} \\, S_{0}", "s \\, C")
   reflection = list(
     paste0("Draw $\\xi \\sim \\mathcal{N}\\left(0, \\mathbf{I}\\right)$ and $u \\sim \\mathcal{U}\\left(0, 1\\right)$. Propose $x' = \\nu_{x} + L \\, \\xi$."),
     "If $\\Delta = 0$ or $u \\le \\exp\\left(\\frac{1}{2} \\left\\|\\xi\\right\\|^{2} - \\frac{1}{2} \\left\\|\\xi + \\Delta\\right\\|^{2}\\right)$, propose $y' = x'$.",
     "Otherwise propose $y' = \\nu_{y} + L \\left(\\xi - 2 \\, e \\, e^{\\top} \\xi\\right)$, with $e = \\Delta / \\left\\|\\Delta\\right\\|$.")
   setting = document$paragraph(paste0("The proposals from the two chains' current values are $\\mathcal{N}\\left(\\nu_{x}, S\\right)$ and $\\mathcal{N}\\left(\\nu_{y}, S\\right)$", if (x == "z") ", on the transformed scale" else "",
-                                      ", with $S = ", covariance, "$ and ", if (type == "langevin") "$\\nu$ the mean of the proposal above" else "$\\nu$ the current value", ". Let $S = L L^{\\top}$ (Cholesky) and $\\Delta = L^{-1} \\left(\\nu_{x} - \\nu_{y}\\right)$."))
+                                      ", with $S = ", covariance, "$ and ", if (type %in% c("langevin", "pcn", "pcn_mala")) "$\\nu$ the mean of the proposal above" else "$\\nu$ the current value", if (type == "pcn_mala") " ($S_{0}$ is the matrix that is called $S$ there)" else "", ". Let $S = L L^{\\top}$ (Cholesky) and $\\Delta = L^{-1} \\left(\\nu_{x} - \\nu_{y}\\right)$."))
   if (used == "reflection")
     return(c(head(paste0("by ", document$code("reflection"))), setting, document$steps(reflection), accept))
   distance = if (is.null(given$switch)) 1 else given$switch
@@ -85,6 +117,30 @@ coupling_section <- function(entry, kind, w)
     document$display(lines),
     document$paragraph(paste0("Here $n_{x}$ is $L^{\\top} \\nabla \\log \\pi$ at $x$, divided by its length, and $n_{y}$ the same at $y$", if (used == "gcrefl") ". $e = \\Delta / \\left\\|\\Delta\\right\\|$, and $e_{x}$ is the part of $n_{x}$ orthogonal to $e$, divided by its length ($e_{y}$ from $n_{y}$)" else "", ". (A vector of length 0 is left as 0.)")),
     document$paragraph("If the chains are closer than that, use the reflection coupling, which can make them meet:"), document$steps(reflection), accept)
+}
+
+# gradient_draw() with covariances that differ between the chains
+gradient_coupling_of_hop <- function(given, used, x, head, accept, w)
+{
+  document = w$document
+  if (used != "gcrn")
+    stop("write_algorithm: coupling = ", used, " is not for hop, so the run would stop.", call. = FALSE)
+  distance = if (is.null(given$switch)) 1 else given$switch
+  c(head(paste0("by ", document$code("gcrn"))),
+    document$paragraph(paste0("The proposals from the two chains' current values are $\\mathcal{N}\\left(x, S_{x}\\right)$ and $\\mathcal{N}\\left(y, S_{y}\\right)$", if (x == "z") ", on the transformed scale" else "", ", each with the covariance of the proposal above at its own point. Let $S_{x} = L_{x} L_{x}^{\\top}$ and $S_{y} = L_{y} L_{y}^{\\top}$ (Cholesky). If $\\min\\left\\{\\left\\|L_{x}^{-1} \\left(x - y\\right)\\right\\|, \\left\\|L_{y}^{-1} \\left(x - y\\right)\\right\\|\\right\\} > ", number_tex(distance), "$, draw $\\xi \\sim \\mathcal{N}\\left(0, \\mathbf{I}\\right)$ and $\\zeta \\sim \\mathcal{N}\\left(0, 1\\right)$, and propose")),
+    document$display(c("x' &= x + L_{x} \\left(\\xi - n_{x} n_{x}^{\\top} \\xi + \\zeta \\, n_{x}\\right)", "y' &= y + L_{y} \\left(\\xi - n_{y} n_{y}^{\\top} \\xi + \\zeta \\, n_{y}\\right)")),
+    document$paragraph("Here $n_{x}$ is $L_{x}^{\\top} \\nabla \\log \\pi$ at $x$, divided by its length, and $n_{y}$ is $L_{y}^{\\top} \\nabla \\log \\pi$ at $y$, divided by its length. (A vector of length 0 is left as 0.)"),
+    document$paragraph("If the chains are closer than that, use the maximal coupling, which can make them meet. With $q\\left(\\cdot \\mid x\\right)$ the density of the proposal from $x$:"),
+    maximal_coupling_steps(1, document), accept)
+}
+maximal_coupling_steps <- function(eta, document)
+{
+  e = if (eta == 1) "" else "\\eta \\, "
+  document$steps(list(
+    "Draw $x' \\sim q\\left(\\cdot \\mid x\\right)$ and $u \\sim \\mathcal{U}\\left(0, 1\\right)$.",
+    if (eta == 1) "If $u \\le q\\left(x' \\mid y\\right) / q\\left(x' \\mid x\\right)$, propose $y' = x'$."
+    else "If $u \\le \\min\\left\\{\\eta, q\\left(x' \\mid y\\right) / q\\left(x' \\mid x\\right)\\right\\}$, propose $y' = x'$.",
+    paste0("Otherwise draw $y' \\sim q\\left(\\cdot \\mid y\\right)$ and $v \\sim \\mathcal{U}\\left(0, 1\\right)$ until $v > ", e, "q\\left(y' \\mid x\\right) / q\\left(y' \\mid y\\right)$, and propose the last $y'$.")))
 }
 
 describe_unbiased_mcmc <- function(run, w)
@@ -177,6 +233,7 @@ describe_unbiased_mcmc <- function(run, w)
   unmoved = recipe$unmoved_variables
   if (length(unmoved) > 0)
     add(document$paragraph(paste0("No move changes $", paste(vapply(unmoved, symbol_of, character(1), w = w), collapse = "$, $"), "$: the two chains must start at the same value of it.")))
+  add(unnormalised_note(run, w))
   if (length(intersect(w$target_factors, w$estimated_factors)) > 0)
     add(document$paragraph(paste0("The likelihood ", factor_list(intersect(w$target_factors, w$estimated_factors), w), " is estimated. In a coupled step the two chains' estimates use the same random numbers, and the chains have met only when their estimates are equal too.")))
 

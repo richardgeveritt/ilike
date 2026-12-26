@@ -187,7 +187,7 @@ test_that("averaged over the paths of a filter: one use from one point", {
       w = w / sum(w)
       X[t, ] = now
       W[t, ] = w
-      if (t < 3) now = rnorm(M, a * now[conditional_ancestors(w, "stratified")], 0.7)
+      if (t < 3) now = rnorm(M, a * now[conditional_ancestors(w, "systematic")], 0.7)
     }
     back = function(t) vapply(1:M, function(k) { p = W[t, ] * dnorm(X[t + 1, k], a * X[t, ], 0.7); p / sum(p) }, numeric(M)) # (column k: the state at t + 1)
     B = lapply(1:2, back)
@@ -238,10 +238,10 @@ test_that("averaged over the paths of a filter: one use from one point", {
   compare(chain, "move m = averaged(norm_rw(a, 0.6), latent = x, points = 4, paths = 3)", start, function(a, x) averaged(a, x, 4, 3), c("Draw $x_{1}, \\ldots, x_{3}$ independently from $b$", "\\leftarrow \\hat{x}$"))
 })
 
-test_that("annealed and averaged: what is not written out", {
+test_that("an annealed move beside an estimate that its kernel changes is written out", {
   estimate = c("data { y = [1.9, 0.4, -0.7] }", "model {", "  theta ~ norm(0, 2)", "  for (t in 1:3) z[t] ~ norm(theta, 0.8)", "  for (t in 1:3) v[t] ~ norm(z[t], 0.7)", "  for (t in 1:3) y[t] ~ norm(v[t], 0.7)", "  integrate v with is(points = 3)", "}")
   in_new_folder(c(estimate, "algorithm g {", "  for (t in 1:3) move w = metropolis(norm_rw(z[t], 0.9))", "  move m = annealed(norm_rw(theta, 1), bridges = 2, kernel = w)", "  termination = iterations(3)", "}"),
-                function(file) expect_match(ilike::write_algorithm(MCMC(file), format = "markdown"), "it is annealed, in a model with a factor that is an estimate", fixed = TRUE))
+                function(file) expect_match(ilike::write_algorithm(MCMC(file), format = "markdown"), "the estimate is made again from the same $\\omega$", fixed = TRUE))
 })
 
 # one target of an SMC sampler, at power 0.4: the particles after the moves, against the same step made here

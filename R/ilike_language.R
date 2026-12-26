@@ -88,6 +88,9 @@ internal_roles <- list(
   metric_feature = c("double", "const Parameters &parameters, int i, const std::vector<std::string> &variables, std::vector<arma::mat> &gradients"),
   # (C545) gibbs_with_gradients / discrete_langevin on a categorical: its one-hot gradient, one row per element, one column per category
   onehot_gradient = c("arma::mat", "const Parameters &parameters, const Data &data, arma::uword K"),
+  # (engine.md TL) a transform's limits that are not numbers, for each element, and the gradient passed back through them
+  transform_limits = c("void", "const Parameters &parameters, arma::mat &lower, arma::mat &upper"),
+  transform_limits_gradient = c("void", "const std::vector<std::string> &variables, std::vector<arma::mat> &gradients, const Parameters &parameters, const arma::mat &d_lower, const arma::mat &d_upper"),
   robbins_monro_h = c("Parameters", "RandomNumberGenerator &rng, const Parameters &parameters"),
   # (BA-2) factor f = bernoulli_factory(flip = cpp::f, …): one flip of the factor's coin at the parameters (true: heads)
   bernoulli_factory_flip = c("bool", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),

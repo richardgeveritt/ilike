@@ -47,15 +47,19 @@ test_that("nothing is run: the random numbers are as they were, and the call's o
 
 test_that("what is not described is listed, and strict = TRUE refuses it", {
   skip_on_cran()
-  file = algorithm_file(c("move m1 = slice(a, width = 1, transform = [log(a)])", "move m2 = metropolis(norm_rw(a, 0.5))",
+  # (a move whose template is taken away, so that the test does not depend on what is not described yet)
+  templates = ilike:::proposal_templates
+  templates$mirror = NULL
+  testthat::local_mocked_bindings(proposal_templates = templates, .package = "ilike")
+  file = algorithm_file(c("move m1 = metropolis(mirror(a, 0, [[1]], 0.5), adapt = scaled_am())", "move m2 = metropolis(norm_rw(a, 0.5))",
                           "termination = iterations(100)"))
   on.exit(unlink(file))
   text = ilike::write_algorithm(MCMC(file), format = "latex")
-  expect_equal(attr(text, "not_described"), "move 1, slice(a)")
+  expect_equal(attr(text, "not_described"), "move 1, mirror(a)")
   expect_match(text, "\\subsection*{Not described}", fixed = TRUE)
-  expect_match(text, "slice on a transformed scale", fixed = TRUE)
+  expect_match(text, "it is the move or proposal mirror", fixed = TRUE)
   expect_match(text, "a' &\\sim", fixed = TRUE)
-  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "slice on a transformed scale")
+  expect_error(ilike::write_algorithm(MCMC(file), strict = TRUE), "it is the move or proposal mirror")
 })
 
 test_that("only calls that can be described are taken", {

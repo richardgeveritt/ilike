@@ -50,6 +50,8 @@ check_correlated_move <- function(entry, kind, w)
 {
   if (length(correlated_in_move(entry, kind, w)) == 0)
     return(invisible(NULL))
+  if (!is.null(entry$conditional_smc) && isTRUE(entry$conditional_smc$model_variable))
+    stop("write_algorithm: conditional_smc() on a variable of the model cannot carry a correlated estimate, so the run would stop.", call. = FALSE)
   simple = c("m_proposal", "mh_proposal", "imh_proposal")
   other = c("annealed", "averaged", "involution", "split_merge", "coupling", "subspace", jump_moves, particle_moves)
   node = entry[[kind]]

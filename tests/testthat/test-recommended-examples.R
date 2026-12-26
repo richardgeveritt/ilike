@@ -2,7 +2,7 @@
 # for NUTS, ABC-SMC and minibatch SGLD (C576): each compiles and each of its sections starts and runs briefly. Their
 # statistical behaviour is checked by the tests of the methods (test-nuts.R, test-abc-smc.R, test-thermostat.R).
 
-test_that("lang_nuts.ilike, lang_abc_smc.ilike, lang_sgld.ilike and lang_pdmp_subsample.ilike compile and their sections run", {
+test_that("lang_nuts.ilike, lang_abc_smc.ilike, lang_sgld.ilike, lang_pdmp_subsample.ilike and lang_moving_limits.ilike compile and their sections run", {
   skip_on_cran()
   d = tempfile("recommended_")
   dir.create(d)
@@ -45,4 +45,12 @@ test_that("lang_nuts.ilike, lang_abc_smc.ilike, lang_sgld.ilike and lang_pdmp_su
     c(tapply(o$Value, o$Dimension, mean), sd = min(tapply(o$Value, o$Dimension, sd))) })
   expect_equal(sum(ilike::load_mcmc_diagnostics(file.path(d, "pdmp_subsample"))$bound_violations), 0)
   expect_lt(max(abs(means[1:3, 1] - means[1:3, 2])), 0.3*means["sd", 2])
+
+  # (a limit that reads another parameter: always inside it, and no divergent transitions after the warm-up)
+  r = example("lang_moving_limits.ilike")
+  quiet(ilike::MCMC(r, algorithm = "mcmc", results_path = d, results_name = "limits", seed = 1, initial_values = list(list(s = 0, w = 0.5, a = 0.2, b = 0.3))))
+  o = ilike::load_mcmc_output(file.path(d, "limits"))
+  expect_lt(max(o$Value[o$ParameterName == "a"] + o$Value[o$ParameterName == "b"]), 1)
+  g = ilike::load_mcmc_diagnostics(file.path(d, "limits"))
+  expect_lt(mean(g$divergent[g$Iteration > 500]), 0.01)
 })

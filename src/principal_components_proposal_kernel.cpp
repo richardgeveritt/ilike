@@ -89,6 +89,9 @@ arma::colvec PrincipalComponentsProposalKernel::move_along_one_direction(RandomN
   if (l>=m)
     l = m-1;
   double sd = std::sqrt(this->components.scales[l]*this->components.eigenvalues[l]);
+  // (C3810) a particle's own multiplier of the step, tuned by esjd
+  if (const double* tuning = this->tuning_values(particle))
+    sd = sd*tuning[0];
   point = point + (sd*rnorm(rng))*this->components.directions.col(l);
   return point;
 }

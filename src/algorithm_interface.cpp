@@ -709,7 +709,19 @@ static void check_starts_on_scale(const RecipeValue &model, const std::vector<Pa
       if (found == NULL)
         continue;
       Parameters point;
-      point[v] = *found;
+      const bool moving = specs[s].contains("limits"); // (engine.md TL) limits that need the other parameters
+      if (moving)
+      {
+        bool all = true;
+        if (specs[s].contains("reads"))
+          for (const std::string &read : specs[s]["reads"].as_strings())
+            all = all && (points[chain].find_vector(read) != NULL);
+        if (!all)
+          continue;
+        point = points[chain];
+      }
+      else
+        point[v] = *found;
       const Parameters scaled = transform->transform(point);
       const arma::mat* z = scaled.find_vector(v);
       if ((z == NULL) || z->is_finite())
@@ -726,7 +738,23 @@ static void check_starts_on_scale(const RecipeValue &model, const std::vector<Pa
                                        : "[" + std::to_string(k + 1) + "]";
         value = " = " + number((*found)[k]);
       }
-      const std::string inside = (kind == "log") ? "above 0"
+      std::string here;
+      if (moving)
+      {
+        arma::uword k = 0;
+        while ((k + 1 < z->n_elem) && std::isfinite((*z)[k]))
+          k = k + 1;
+        if (!each)
+          value = "[" + std::to_string(k + 1) + "] = " + number((*found)[k]);
+        const std::pair<double, double> limits = transform->limits_at(v, point, k);
+        here = !(limits.first < limits.second) ? "its lower limit " + number(limits.first) + " is not below its upper limit " + number(limits.second) + " at this start"
+             : ((limits.second == arma::datum::inf) ? "above " + number(limits.first)
+                : ((limits.first == -arma::datum::inf) ? "below " + number(limits.second)
+                   : "between " + number(limits.first) + " and " + number(limits.second))) +
+               (specs[s].contains("reads") ? ", its limits at this start" : "");
+      }
+      const std::string inside = moving ? here
+                               : (kind == "log") ? "above 0"
                                : (kind == "lower") ? "above " + number(lower)
                                : (kind == "upper") ? "below " + number(upper)
                                : (kind == "logit") ? "between " + number(lower) + " and " + number(upper)
@@ -3274,6 +3302,12 @@ ParticleFilter *get_particle_filter(
     if (!transition_model->can_be_evaluated()) {
       stop("No method supplied for the evaluation of the transition model.");
     }
+    // (C3810) the particles went through the proposal once for each
+    // transition, but were weighted as if by one: the likelihood was wrong
+    if (predictions_per_update_in > 1)
+      stop("transition_proposal: a proposal for the state needs one transition between two observations (predictions_per_update = 1), not " +
+           std::to_string(predictions_per_update_in) + ": the weights would have to follow every transition, which is not written. Leave the "
+           "proposal out (the particles are then drawn from the transition).");
   }
 
   ParticleFilter *filter = NULL;

@@ -76,6 +76,24 @@ void LatentCandidates::remake_stores(Particle &particle)
   particle.simulate_proposal_variables(particle.proposals_to_transform_for_pointer, particle.proposals_to_find_gradient_for_pointer);
 }
 
+void LatentCandidates::make_new_estimates(Particle &particle, const Index* index, const std::string &who)
+{
+  if (particle.factor_variables == NULL)
+    return;
+  const VectorFactors* factors = dynamic_cast<const VectorFactors*>(particle.factor_variables->get_factors());
+  VectorFactorVariables* outputs = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
+  if ((factors == NULL) || (outputs == NULL))
+    return;
+  for (auto i = index->begin(); i != index->end(); ++i)
+  {
+    LikelihoodEstimator* estimator = factors->get_likelihood_estimator(*i);
+    if ((estimator == NULL) || !estimator->value_is_estimated())
+      continue;
+    check_estimate_kind(estimator, who + ": factor " + std::to_string(*i + 1) + ", which the move changes a parameter of, ");
+    outputs->replace_with_new_output(*i, particle.parameters);
+  }
+}
+
 std::vector<arma::mat> LatentCandidates::draw(RandomNumberGenerator &rng, const Parameters &at, const arma::mat &z) const
 {
   std::vector<arma::mat> candidates(this->points);

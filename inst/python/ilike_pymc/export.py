@@ -43,7 +43,7 @@ A node has a kind and a shape, and by kind:
               (a position that depends on random variables)
   product     inputs: two matrices
   sum         input, axes
-  softmax     input, axes
+  softmax     input, axes (log_softmax the same)
   inverse     input: a matrix
   solve       inputs: a matrix, and a vector or a matrix
   cholesky    input: a covariance matrix, of which this is the lower triangular factor
@@ -79,7 +79,7 @@ from pytensor.tensor.elemwise import DimShuffle, Elemwise
 from pytensor.tensor.math import All, Dot, Sum
 from pytensor.tensor.random.op import RandomVariable
 from pytensor.tensor.random.type import RandomType
-from pytensor.tensor.special import Softmax
+from pytensor.tensor.special import LogSoftmax, Softmax
 from pytensor.tensor.shape import Reshape, Shape, Shape_i, SpecifyShape
 from pytensor.tensor.subtensor import AdvancedIncSubtensor, AdvancedSubtensor, IncSubtensor, Subtensor
 
@@ -426,9 +426,9 @@ class Exporter:
         if isinstance(op, Sum):
             axes = range(inputs[0].type.ndim) if op.axis is None else op.axis
             return self.add(shape, kind="sum", input=self.node_of[inputs[0]], axes=[int(a) for a in axes])
-        if isinstance(op, Softmax):
+        if isinstance(op, (Softmax, LogSoftmax)):
             axes = range(inputs[0].type.ndim) if op.axis is None else op.axis
-            return self.add(shape, kind="softmax", input=self.node_of[inputs[0]], axes=[int(a) for a in axes])
+            return self.add(shape, kind="softmax" if isinstance(op, Softmax) else "log_softmax", input=self.node_of[inputs[0]], axes=[int(a) for a in axes])
         if name == "MatrixInverse" and inputs[0].type.ndim == 2:
             return self.add(shape, kind="inverse", input=self.node_of[inputs[0]])
         if name == "Cholesky" and inputs[0].type.ndim == 2:

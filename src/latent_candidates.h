@@ -89,6 +89,11 @@ public:
   static double log_sum_exp(const arma::rowvec &values);
   // the particle's proposal stores belong to its old values: made again, as a new particle's are
   static void remake_stores(Particle &particle);
+  // (C3760) new estimates, with random numbers of their own, for the factors
+  // of index that are estimates, at the particle's parameters: for a particle
+  // copied from the current one and given other parameters (the copy has the
+  // current one's estimates, which evaluate_likelihoods does not make again)
+  static void make_new_estimates(Particle &particle, const Index* index, const std::string &who);
   // (dev/algorithms/conditional-smc.md B3) a move's variable may be a path of
   // several state variables, its names joined by commas ("x,v"): the names,
   // and x or [x, v] for messages

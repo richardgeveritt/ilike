@@ -39,6 +39,8 @@ optimiser_gradient <- function(a, m, w)
 {
   x = m$x
   l = function(at) paste0(m$target, bracketed(at))
+  if (is_given(a, "subsample") && is_given(a, "spsa_c"))
+    stop("write_algorithm: a gradient estimated from values of the target does not go with subsample = m, so the run would stop.", call. = FALSE)
   if (is_given(a, "subsample"))
     return(list(lines = paste0("g_{n} &= \\hat{\\nabla} ", l(x)), text = minibatch_text(argument(a, "subsample"), paste0("$\\hat{\\nabla} ", l(x), "$"), "at each iteration"), perturbed = FALSE, minibatch = TRUE))
   if (!is_given(a, "spsa_c"))
@@ -135,7 +137,7 @@ optimiser_templates <- list(
       {
         own = is_given(a, "hessian_c")
         if (g$perturbed && (g$factors == "estimated"))
-          not_described("the Stein estimate of its Hessian, for a gradient that is partly exact")
+          stop("write_algorithm: newton(hessian = stein()) needs a gradient that is estimated for all its factors (factors = all), so the run would stop.", call. = FALSE)
         size = if (own) perturbation_size(a, "hessian", w, "b") else list(symbol = "c_{n}")
         repeats = if (own) { q = argument(a, "hessian_repeats"); if (is.null(q)) 1 else q } else g$repeats
         common = if (own) argument(a, "hessian_common") else g$common

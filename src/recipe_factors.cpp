@@ -21,6 +21,9 @@
 #include "sde_kernel.h"
 #include "recipe_internal.h"
 #include "smc_generic.h"
+#include "estimate_replay.h"
+#include "resampling_scheme.h"
+#include <map>
 #include "composite_proposal_kernel.h"
 #include "stacked_kalman_predictor.h"
 #include "exact_kalman_updater.h"
@@ -2395,6 +2398,37 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     }
   }
 
+  // (C3730) a factor whose current run conditional_smc runs again
+  // conditionally (pf(…, path = x), integrate u with smc(…, keep = true)):
+  // all its runs resample by one scheme, the move's if it gives one
+  if (model.contains("mh_proposal") && !model["mh_proposal"].is_null()) {
+    const RecipeValue &entries = model["mh_proposal"];
+    std::map<size_t, std::string> given;
+    for (size_t i = 0; i < entries.size(); ++i) {
+      if (!entries[i].is_list() || !entries[i].contains("conditional_smc"))
+        continue;
+      const RecipeValue &settings = entries[i]["conditional_smc"];
+      if (!settings.contains("factor") || (settings.contains("model_variable") && settings["model_variable"].as_bool()))
+        continue;
+      const size_t k = size_t(settings["factor"].as_double()) - 1;
+      if ((k >= likelihood_estimators.size()) || (likelihood_estimators.size() != model["factor"].size()) || (likelihood_estimators[k] == NULL))
+        continue;
+      SMC* run = dynamic_cast<SMC*>(estimator_of(likelihood_estimators[k]));
+      if (run == NULL) // (ssm(…, path = x): its conditional runs are the move's own, and no other move sees them)
+        continue;
+      run->set_run_conditionally_too(true);
+      if (settings.contains("resampling_scheme")) {
+        const std::string who = "conditional_smc(" + settings["variable"].as_string() + ", …)";
+        const std::string scheme = settings["resampling_scheme"].as_string();
+        if (given.count(k) && (given[k] != scheme))
+          stop(who + ": two moves run the same factor with different schemes (resampling_scheme = " + given[k] + " and " + scheme +
+               "): all the runs of a factor use one, so give the moves the same.");
+        given[k] = scheme;
+        run->set_resampling_scheme(resampling_scheme_from_name(scheme, who));
+      }
+    }
+  }
+
   // (C3410) in a sampler that a move of an annealing SMC builds from the model
   // (its bridges): each factor also has the power it has in that SMC's current
   // target, whose variable every particle holds. (Before the factors that are
@@ -3858,6 +3892,12 @@ SMCMCMCMove *make_path_smc(RandomNumberGenerator *rng, size_t *seed, Data *data,
   // (CS2b-4b) a schedule given as it is: a parameter sequence (e.g. decreasing tolerances)
   if (!schedule_in.empty())
     schedule = schedule_in;
+  // (L8) an adaptive schedule (the biased option): the SMC chooses each next
+  // point between the current one and the end, as for SMC's target = cess(p).
+  // (C3860) set before the sequence takes its copy: set after it, the run
+  // still stopped at each of the default steps
+  if (adaptive_target_in != NULL)
+    schedule = std::vector<double>{0.0, 1.0};
   RecipeValue sequence = RecipeValue::list();
   sequence.push_back(RecipeValue(mode == "path" ? std::string("parameter") : std::string("annealing")), "ilike_path_type");
   sequence.push_back(RecipeValue(variable), "ilike_path_variable");
@@ -3865,14 +3905,9 @@ SMCMCMCMove *make_path_smc(RandomNumberGenerator *rng, size_t *seed, Data *data,
   sequence.push_back(RecipeValue(path_factors), "ilike_path_factors");
   if (given_start)
     sequence.push_back(RecipeValue(true), "ilike_path_given_start");
-  // (L8) an adaptive schedule (the biased option): the SMC chooses each next
-  // point between the current one and the end, as for SMC's target = cess(p)
   RecipeValue adaptive_target = RecipeValue::list();
   if (adaptive_target_in != NULL)
-  {
     adaptive_target = *adaptive_target_in;
-    schedule = std::vector<double>{0.0, 1.0};
-  }
   else
     adaptive_target.push_back(RecipeValue("positive"), "method");
   NestedSequence nested; // (no message about the proposal)
@@ -4033,7 +4068,7 @@ SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data
                                   const RecipeValue &inner, const std::vector<double> &annealed_factors,
                                   size_t particles, size_t steps, size_t sweeps,
                                   const std::string &sequence_variable, const std::vector<double> &schedule,
-                                  size_t waste_free, const std::string &power_variable)
+                                  size_t waste_free, const std::string &power_variable, const std::vector<size_t> &start_leaves_out)
 {
   refuse_held_sequence(model, "conditional_smc(…, bridges = K)");
   RecipeValue run_model = model;
@@ -4054,6 +4089,7 @@ SMCPath *make_conditional_sampler(RandomNumberGenerator *rng, size_t *seed, Data
                     schedule) // ((B1) the powers given by sequence = annealing([…]); empty: equal steps)
     : make_path_smc(rng, seed, data, run_model, model_parameters, RecipeValue::list(), "path",
                     annealed_factors, true, particles, steps, sweeps, 1.0, waste_free, *data_a, *data_b, sequence_variable, schedule);
+  smc->set_start_leaves_out(start_leaves_out);
   SMCPath *path = new SMCPath(smc, NULL, NULL, NULL, std::vector<std::string>(), std::vector<std::string>());
   path->keep_data(data_a);
   path->keep_data(data_b);

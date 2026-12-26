@@ -154,6 +154,8 @@ public:
   // sqrt(s x) xi, mirrored at 0 (its density the reflected normal's)
   void set_expanded_mean(bool expanded_mean_in) { this->expanded_mean = expanded_mean_in; }
   bool get_hierarchical() const { return this->hierarchical; }
+  // (C3880) its covariance is then not used, so there is none to adapt
+  bool uses_local_metric() const { return this->position_metric(); }
   HierarchicalMetric &adapted_hierarchical_metric() { return this->hierarchical_metric; }
   HierarchicalMetric hierarchical_layout(const Parameters &base) const;
   const std::string &metric_block() const { return this->proposal_info.begin()->first; }

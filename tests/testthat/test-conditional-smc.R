@@ -1363,7 +1363,7 @@ test_that("conditional_smc's resampling_scheme: refusals", {
   expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 5, path = ancestor_sampling, resampling_scheme = systematic)"))),
                "path = ancestor_sampling needs resampling_scheme = multinomial", fixed = TRUE)
   expect_error(suppressMessages(ilike::compile(csmc_model("conditional_smc(x, particles = 5, resampling_scheme = random)"))),
-               "resampling_scheme = multinomial, stratified (the default), systematic or residual", fixed = TRUE)
+               "resampling_scheme = multinomial, stratified, systematic (the default) or residual", fixed = TRUE)
 })
 
 # (C385, dev/algorithms/conditional-smc.md D1) waste-free conditional chains
@@ -2783,4 +2783,97 @@ test_that("normal-inverse-gamma and gamma-Poisson mixtures: gibbs and split_merg
   w = weights(pois, all, dpp)
   check(dp_z(family_run(pois, c("move s = conditional_smc(z, particles = 5, sequence = split_merge(anneal = true))", "for (i in 1:5) move g = gibbs(z[i])"),
                         20000, start, prior = dpp)), all, w, "DP gamma-Poisson")
+})
+
+test_that("conditional_smc along a parameter is exact whatever its first value, and with data that do not read the parameter", {
+  skip_on_cran()
+  # (multinomial resampling: the stratified scheme has a small bias of its own in a conditional run, see dev/bugs.md)
+  # the first particles are draws from u's own distribution. They were weighted as draws from the target at the first value:
+  # wrong when some data have a say there (the variance was 0.249 for 0.2 in the first case, the mean 0.71 for 0.18 in the second)
+  d = tempfile()
+  dir.create(d)
+  old = setwd(d)
+  on.exit({ setwd(old); unlink(d, recursive = TRUE) })
+  run = function(name, data, lines, options)
+  {
+    writeLines(c(paste("data {", data, "}"), "model {", "  u ~ norm(0, 1)", lines, "}", "algorithm mcmc {", "  move g = metropolis(norm_rw(u, 0.05))",
+                 paste0("  move c = conditional_smc(u, particles = ", options, ", kernel = g)"), "  termination = iterations(20000)", "}"), "m.ilike")
+    ilike::MCMC(ilike::compile("m.ilike"), results_name = name, seed = 1, initial_values = list(list(u = 0.5, epsilon = 0.5)))
+    o = ilike::load_mcmc_output(name)
+    u = o$Value[o$ParameterName == "u"][-(1:200)]
+    batches = colMeans(matrix(u[1:19800], ncol = 50))
+    list(mean = mean(u), error = sd(batches) / sqrt(50), variance = var(u))
+  }
+  check = function(r, precision, weighted, label)
+  {
+    expect_lt(abs(r$mean - weighted / precision) / r$error, 4, label = label)
+    expect_equal(r$variance, 1 / precision, tolerance = 0.08, label = label)
+  }
+  kernel = "  y ~ abc_gaussian(u, epsilon)"
+  other = "  z ~ norm(u, 0.6)"
+  check(run("a", "y = 0.9", kernel, "3, resampling_scheme = multinomial, sequence = parameter(epsilon, [1, 0.7, 0.5])"), 1 + 4, 4 * 0.9, "finite first value")
+  both = c(1 + 4 + 1 / 0.36, 4 * 0.9 - 0.8 / 0.36)
+  check(run("b", "y = 0.9; z = -0.8", c(kernel, other), "3, resampling_scheme = multinomial, sequence = parameter(epsilon, [Inf, 1, 0.5])"), both[1], both[2], "other data")
+  check(run("c", "y = 0.9; z = -0.8", c(kernel, other), "6, waste_free = 2, sequence = parameter(epsilon, [2, 1, 0.5])"), both[1], both[2], "waste-free chains")
+  check(run("d", "y = 0.9", c("  v ~ norm(u, 0.4)", "  y ~ abc_gaussian(v, epsilon)", "  integrate v with is(points = 3)"), "3, resampling_scheme = multinomial, sequence = parameter(epsilon, [1, 0.5])"),
+        1 + 1 / 0.41, 0.9 / 0.41, "an estimated factor")
+})
+
+test_that("conditional runs resample systematically unless told, and stratified resampling on shuffled particles, exactly", {
+  skip_on_cran()
+  # with stratified resampling on unshuffled particles, the held one always first, this mean was 0.188 for 0.177 (5.5 standard errors)
+  d = tempfile()
+  dir.create(d)
+  old = setwd(d)
+  on.exit({ setwd(old); unlink(d, recursive = TRUE) })
+  precision = 1 + 4 + 1 / 0.36
+  chain = function(name, scheme)
+  {
+    writeLines(c("data { y = 0.9; z = -0.8 }", "model {", "  u ~ norm(0, 1)", "  y ~ abc_gaussian(u, epsilon)", "  z ~ norm(u, 0.6)", "}", "algorithm mcmc {",
+                 "  move g = metropolis(norm_rw(u, 0.05))", paste0("  move c = conditional_smc(u, particles = 3, kernel = g, sequence = parameter(epsilon, [Inf, 1, 0.5])", scheme, ")"),
+                 "  sweep = deterministic(c)", "  termination = iterations(150000)", "}"), "m.ilike")
+    ilike::MCMC(ilike::compile("m.ilike"), results_name = name, seed = 1, initial_values = list(list(u = 0.2, epsilon = 0.5)))
+    o = ilike::load_mcmc_output(name)
+    o$Value[o$ParameterName == "u"][-(1:200)]
+  }
+  runs = list(default = chain("a", ""), systematic = chain("b", ", resampling_scheme = systematic"), stratified = chain("c", ", resampling_scheme = stratified"))
+  expect_identical(runs$default, runs$systematic)
+  for (name in c("default", "stratified"))
+  {
+    u = runs[[name]]
+    batches = colMeans(matrix(u[1:149800], ncol = 100))
+    expect_lt(abs(mean(u) - (4 * 0.9 - 0.8 / 0.36) / precision) / (sd(batches) / 10), 3.5, label = name)
+    expect_equal(var(u), 1 / precision, tolerance = 0.03, label = name)
+  }
+})
+
+test_that("a run that conditional_smc runs again has one scheme in all its runs", {
+  skip_on_cran()
+  d = tempfile()
+  dir.create(d)
+  old = setwd(d)
+  on.exit({ setwd(old); unlink(d, recursive = TRUE) })
+  inner = function(scheme) writeLines(c("model {", "  x ~ norm(0, 1)", "  transition x = linear_gaussian(matrix = a, covariance = 0.5)", "  factor obs = linear_gaussian(y, x, 1, 0.3)",
+                                        "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}", "algorithm filter {", "  particles = 6", scheme, "}"), "inner.ilike")
+  chain = function(name, own = character(0), move = "", second = character(0))
+  {
+    inner(own)
+    writeLines(c("import \"inner.ilike\" as inner", "data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }", "model {", "  a ~ unif(-1, 1)", "  factor f = pf(inner, path = x)", "}", "algorithm mcmc {",
+                 "  move p = metropolis(norm_rw(a, 0.5))", paste0("  move c = conditional_smc(x", move, ")"), second, "  termination = iterations(300)", "}"), "outer.ilike")
+    ilike::MCMC(ilike::compile("outer.ilike"), results_name = name, seed = 2, initial_values = list(list(a = 0.3, x = matrix(0, 5, 1))))
+    o = ilike::load_mcmc_output(name)
+    o$Value
+  }
+  # the default is systematic, in the proposed runs as in the conditional ones
+  default = chain("a")
+  expect_identical(default, chain("b", "  resampling_scheme = systematic"))
+  # a scheme given to the move is that of the proposed runs too
+  for (scheme in c("multinomial", "stratified"))
+  {
+    given = paste("resampling_scheme =", scheme)
+    moved = chain(paste0("m_", scheme), move = paste(",", given))
+    expect_identical(moved, chain(paste0("i_", scheme), own = paste0("  ", given)))
+    expect_false(identical(moved, default))
+  }
+  expect_error(chain("z", move = ", resampling_scheme = multinomial", second = "  move e = conditional_smc(x, resampling_scheme = residual)"), "two moves run the same factor with different schemes")
 })

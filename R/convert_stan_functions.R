@@ -54,7 +54,7 @@ real poisson_log_lpmf(int y, real x) { return y .* x - exp(x) - lgamma(y + 1); }
 real neg_binomial_2_lpmf(int y, real m, real p) { return lgamma(y + p) - lgamma(p) - lgamma(y + 1) + p .* log(p ./ (m + p)) + y .* log(m ./ (m + p)); }
 real dirichlet_lpdf(vector p, vector a) { return lgamma(sum(a)) - sum(lgamma(a)) + sum((a - 1) .* log(p)); }
 real categorical_lpmf(int y, vector p) { return log(p[y]); }
-real categorical_logit_lpmf(int y, vector x) { return log(softmax(x)[y]); }
+real categorical_logit_lpmf(int y, vector x) { return log_softmax(x)[y]; }
 '
 
 # densities with a vector for a point or a parameter (the others are of numbers, summed over vectors)
@@ -357,6 +357,84 @@ stan_emit_sums <- function(tr)
     }
 }
 
+# (C3790) X*v, where the elements of v are computed, by functions: written inside
+# every element of the product they would be computed again for each of its rows.
+# Instead v is a node, and the product reads it whole. The name of the node for the
+# vector x of n elements, or NULL where it does not apply (short, depending on the
+# index of a loop around it, elements without a function, or without one expression
+# for all of them).
+# stan_emit_vectors writes the nodes that are read.
+stan_vector_node <- function(tr, x, n)
+{
+  if (is.null(tr$declarations) || n < 5) return(NULL)
+  text = tryCatch(vapply(seq_len(n), function(k) stan_expr(tr, list(kind = "index", target = x, indices = list(stan_number_node(k)))), character(1)), error = function(err) NULL)
+  if (is.null(text) || !any(grepl("[A-Za-z0-9_]\\(", text))) return(NULL)
+  if (any(unlist(regmatches(text, gregexpr("[A-Za-z_][A-Za-z0-9_]*", text))) %in% tr$indices)) return(NULL)
+  found = Filter(function(s) identical(s$text, text), tr$vectors)
+  if (length(found) > 0) return(found[[1]]$name)
+  one = stan_same_but_numbers(text)
+  if (is.null(one)) return(NULL)
+  name = stan_fresh_name(tr, paste0("weights", length(tr$vectors) + 1))
+  declare = function(name, role) list(kind = "declare", name = name, type = "vector", sizes = list(stan_number_node(n)), array_dims = list(), role = role)
+  tr$declarations[[name]] = declare(name, "node")
+  tr$assigned = c(tr$assigned, name)
+  # (numbers that differ between the elements become data)
+  data = character(0)
+  for (k in seq_along(one$numbers))
+  {
+    data[k] = stan_fresh_name(tr, paste0(name, "_x", k))
+    tr$declarations[[data[k]]] = declare(data[k], "data")
+    tr$data[[data[k]]] = one$numbers[[k]]
+    tr$computed = c(tr$computed, data[k])
+  }
+  tr$vectors = c(tr$vectors, list(list(name = name, text = text, n = n, parts = one$parts, filled = one$filled, data = data)))
+  name
+}
+
+# the one expression that texts are, with numbers in it that are the text's
+# position or change from text to text: its parts, what stands between them (the
+# number, "position", or which of the changing numbers) and the changing numbers
+stan_same_but_numbers <- function(text)
+{
+  number = "(?<![A-Za-z0-9_.])[0-9]+([.][0-9]*)?([eE][-+]?[0-9]+)?(?![A-Za-z0-9_.])"
+  at = gregexpr(number, text, perl = TRUE)
+  rest = vapply(regmatches(text, at, invert = TRUE), paste, character(1), collapse = "\1")
+  if (length(unique(rest)) > 1 || at[[1]][1] < 0) return(NULL)
+  numbers = do.call(rbind, regmatches(text, at))
+  filled = numbers[1, ]
+  changing = list()
+  for (k in seq_len(ncol(numbers)))
+  {
+    if (length(unique(numbers[, k])) == 1) next
+    if (all(numbers[, k] == as.character(seq_along(text)))) { filled[k] = "position"; next }
+    value = as.numeric(numbers[, k])
+    same = which(vapply(changing, identical, logical(1), value))
+    if (length(same) == 0) { changing = c(changing, list(value)); same = length(changing) }
+    filled[k] = paste0("number", same)
+  }
+  # (an index that changes some other way, z[g[k]] with g known: no whole number of the data does as one)
+  if (any(vapply(changing, function(v) all(v == round(v)), logical(1)))) return(NULL)
+  list(parts = regmatches(text[1], at[1], invert = TRUE)[[1]], filled = filled, numbers = changing)
+}
+
+stan_emit_vectors <- function(tr)
+{
+  tr$depth = 1
+  tr$indices = character(0)
+  for (k in rev(seq_along(tr$vectors)))
+  {
+    s = tr$vectors[[k]]
+    if (isTRUE(s$written) || !stan_reads_name(tr, s$name)) next
+    tr$vectors[[k]]$written = TRUE
+    i = stan_new_index(tr)
+    filled = s$filled
+    filled[filled == "position"] = i
+    for (d in seq_along(s$data)) filled[filled == paste0("number", d)] = paste0(s$data[d], "[", i, "]")
+    stan_line(tr, "// a vector that a product reads, computed once")
+    stan_line(tr, paste0("for (", i, " in 1:", s$n, ") ", s$name, "[", i, "] <- ", paste0(c(rbind(s$parts, c(filled, ""))), collapse = "")))
+  }
+}
+
 # whether an expression has a product of matrices of more than 5,000
 # multiplications, or a matrix of more than 5,000 elements joined from others
 stan_large_product <- function(tr, e)
@@ -379,7 +457,7 @@ stan_matrix_calls <- c("diag_pre_multiply", "diag_post_multiply", "quad_form_dia
 # --- 2. symbolically --------------------------------------------------------------
 
 # Stan's functions of whole vectors that a call of may be computed on its own
-stan_symbolic_functions <- c("softmax", "cumulative_sum", "append_row", "append_col", "rep_vector", "rep_row_vector", "head", "tail", "segment", "diag_matrix",
+stan_symbolic_functions <- c("softmax", "log_softmax", "cumulative_sum", "append_row", "append_col", "rep_vector", "rep_row_vector", "head", "tail", "segment", "diag_matrix",
                              "to_vector", "reverse", "gp_exp_quad_cov", "cov_exp_quad", "quad_form_diag", "prod")
 
 stan_number_text <- function(v)
@@ -454,7 +532,7 @@ stan_symbolic_function <- function(env, name, a)
     dot_product = if (length(a) == 2 && length(v(1)) == length(v(2))) number(stan_text_sum(stan_text_operate("*", v(1), v(2)))),
     dot_self = if (one) number(stan_text_sum(square(v(1)))),
     cumulative_sum = if (one) same(Reduce(function(x, y) stan_text_operate("+", x, y), v(1), accumulate = TRUE)),
-    softmax = if (one) { e = paste0("exp(", v(1), ")"); same(stan_text_operate("/", e, paste(e, collapse = " + "))) },
+    softmax = , log_softmax = if (one) same(stan_softmax_text(v(1), name == "log_softmax")),
     log_sum_exp = if (one) {
       # (each element is written with the maximum of all of them)
       if (length(a[[1]]$v) > 50) stan_compute_stop("log_sum_exp of ", length(a[[1]]$v), " elements is too long to write out (50 at most).")
@@ -466,6 +544,27 @@ stan_symbolic_function <- function(env, name, a)
       s = v(2); n = length(s)
       stan_make(stan_text_operate("*", stan_text_operate("*", rep(s, n), rep(s, each = n)), v(1)), "matrix", dims = c(n, n)) },
     NULL)
+}
+
+# (C3820) the elements of softmax(x), or their logs: exp(x[k]) / sum(exp(x)) while the
+# sum is far from overflow and from 0 (330: the ratio, and the sum's square, which the
+# gradient divides by, are then in range too). Beyond that the largest element is taken
+# out, as Stan does. (exp(-log(sum)) and not 1 / sum, whose gradient squares it.) The long forms are not the only ones because they
+# compute each x several times.
+stan_softmax_text <- function(x, log)
+{
+  e = paste0("exp(", x, ")")
+  total = paste(e, collapse = " + ")
+  largest = Reduce(function(a, b) paste0("max(", a, ", ", b, ")"), x)
+  from = function(at) paste(paste0("exp(", stan_bracket(x), " - ", stan_bracket(at), ")"), collapse = " + ")
+  vapply(seq_along(x), function(k)
+  {
+    at = stan_bracket(x[k])
+    far = if (log) paste0(at, " - ", largest, " - log(", from(largest), ")") else paste0("ifelse(", largest, " - ", at, " < 700, exp(-log(", from(x[k]), ")), 0)")
+    if (nchar(far) > 20000) return(paste0(if (log) "log", "(", e[k], " / (", total, "))")) # (too long to write out)
+    near = paste0("abs(log(", total, ")) < 330", if (log) paste0(" && ", at, " > -330"))
+    paste0("ifelse(", near, ", ", if (log) "log(", e[k], " / (", total, ")", if (log) ")", ", ", far, ")")
+  }, character(1))
 }
 
 # log_sum_exp of terms that are each a sum of logs, log(a) + log(b): the sum of

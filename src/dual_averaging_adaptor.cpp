@@ -1,3 +1,4 @@
+#include <functional>
 #include "dual_averaging_adaptor.h"
 #include "hmc_proposal_kernel.h"
 
@@ -88,6 +89,56 @@ double DualAveragingAdaptor::find_reasonable_epsilon(RandomNumberGenerator &rng,
 {
   const Parameters &base = particle.get_transformed_parameters(&kernel);
   arma::colvec x0 = base.get_colvec(kernel.block());
+  // (C3880) doubled or halved from eps by the log ratio of one step: while it
+  // is above log(1/2), or until it is not below it
+  auto search = [&](const std::function<double(double)> &log_ratio) {
+    double lr = log_ratio(eps);
+    // a = 1: double while the ratio is above 1/2; a = -1: halve while below
+    double a = (lr > std::log(0.5)) ? 1.0 : -1.0;
+    for (int k = 0; k < 100; ++k)
+    {
+      if (!(a*lr > -a*std::log(2.0)))
+        break;
+      eps = eps*std::pow(2.0, a);
+      lr = log_ratio(eps);
+    }
+    return eps; };
+  // (C3880) with a metric that depends on the position, the step of the move
+  // itself, under that metric (it was made with the kernel's fixed matrix)
+  if (kernel.uses_local_metric())
+  {
+    const double log_target = kernel.target_at(particle, base, x0);
+    if (!std::isfinite(log_target))
+      return eps;
+    const arma::uvec inactive = kernel.trajectory_inactive(particle);
+    auto difference = [](double value) { return std::isnan(value) ? -arma::datum::inf : value; };
+    if (kernel.get_bounce())
+    {
+      arma::colvec z;
+      return search([&](double e) {
+        arma::colvec x;
+        double log_q = 0.0;
+        // ((C3890) nor a step that goes too far round the contour: ContourTurn)
+        ContourTurn turn;
+        turn.from_start = true;
+        if (!kernel.local_bounces(rng, particle, base, x0, inactive, 1, e, z, x, log_q, &turn) || turn.too_far())
+          return -arma::datum::inf;
+        return difference(kernel.target_at(particle, base, x) - log_target + log_q); });
+    }
+    const arma::colvec g_start = kernel.gradient_at(particle, base, x0);
+    if (!g_start.is_finite())
+      return eps;
+    HierarchicalMetric metric = kernel.hierarchical_layout(base);
+    metric.set_inactive(x0.n_elem, inactive);
+    const arma::colvec p0 = metric.draw_momentum(rng, x0);
+    const double start = log_target - metric.kinetic(x0, p0);
+    return search([&](double e) {
+      arma::colvec x = x0, p = p0, g = g_start;
+      if (!kernel.hierarchical_step(particle, base, metric, x, p, g, e))
+        return -arma::datum::inf;
+      const double L = kernel.target_at(particle, base, x);
+      return std::isfinite(L) ? difference(L - metric.kinetic(x, p) - start) : -arma::datum::inf; });
+  }
   arma::colvec r0 = kernel.draw_momentum(rng, x0.n_elem);
   arma::colvec g0 = kernel.gradient_at(particle, base, x0);
   double joint0 = kernel.target_at(particle, base, x0) - kernel.kinetic(r0);
@@ -99,7 +150,10 @@ double DualAveragingAdaptor::find_reasonable_epsilon(RandomNumberGenerator &rng,
     if (kernel.get_bounce())
     {
       arma::colvec x = x0, r = r0;
-      if (!kernel.bounce_step(particle, base, x, r, e))
+      ContourTurn turn; // (C3890)
+      turn.from_start = true;
+      turn.previous = g0;
+      if (!kernel.bounce_step(particle, base, x, r, e, NULL, &turn) || turn.too_far())
         return -arma::datum::inf;
       double L = kernel.target_at(particle, base, x);
       double value = L - kernel.kinetic(r) - joint0;
@@ -117,17 +171,7 @@ double DualAveragingAdaptor::find_reasonable_epsilon(RandomNumberGenerator &rng,
     double value = L - kernel.kinetic(r) - joint0;
     return std::isnan(value) ? -arma::datum::inf : value;
   };
-  double lr = log_ratio(eps);
-  // a = 1: double while the ratio is above 1/2; a = -1: halve while below
-  double a = (lr > std::log(0.5)) ? 1.0 : -1.0;
-  for (int k = 0; k < 100; ++k)
-  {
-    if (!(a*lr > -a*std::log(2.0)))
-      break;
-    eps = eps*std::pow(2.0, a);
-    lr = log_ratio(eps);
-  }
-  return eps;
+  return search(log_ratio);
 }
 
 // Stan's schedule over a warm-up of W iterations (init_buffer 75, base

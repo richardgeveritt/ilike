@@ -609,6 +609,7 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
     moves$m_proposal[[base::length(moves$m_proposal) + 1]] = list(m_proposal = list(type = "grid_rw", variables = point,
                                                                                     parameters = list(as.numeric(grid))))
     moves$order_of_mcmc = c(moves$order_of_mcmc, 3)
+    moves$ilike_tempering_move = TRUE # (with weights = [...], the engine gives this move half of the iterations)
     joint$algorithms[[algorithm]] = moves
     # the start: theta from the prior (at the first point), k = 1
     if (is.null(initial_values))

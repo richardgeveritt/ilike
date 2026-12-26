@@ -1,3 +1,5 @@
+#include <algorithm>
+#include "vector_index.h"
 #include "annealed_likelihood_estimator_output.h"
 #include "density_likelihood_estimator_output.h"
 #include "coupled_draws.h"
@@ -285,6 +287,7 @@ void SMC::make_copy(const SMC &another)
   this->hidden_variables = another.hidden_variables;
   this->inner_states = another.inner_states;
   this->ancestor_sampling = another.ancestor_sampling;
+  this->run_conditionally_too = another.run_conditionally_too;
   this->resampling_scheme = another.resampling_scheme;
   this->resampling_scheme_given = another.resampling_scheme_given;
   this->pareto_smoothing = another.pareto_smoothing;
@@ -296,6 +299,7 @@ void SMC::make_copy(const SMC &another)
   this->initial_particles = another.initial_particles;
   this->initial_particles_once = another.initial_particles_once;
   this->initial_from_first_target = another.initial_from_first_target;
+  this->start_leaves_out = another.start_leaves_out;
   this->vector_variables = another.vector_variables;
   this->any_variables = another.any_variables;
   this->vector_variable_sizes = another.vector_variable_sizes;
@@ -977,6 +981,23 @@ void SMC::set_initial_particles(const std::vector<Parameters> &points, bool from
   this->initial_from_first_target = from_first_target;
 }
 
+// (every factor is evaluated, since later steps use the values; the ones left
+// out only stay out of the sum)
+double SMC::evaluate_start(Particle &particle, const Index* index) const
+{
+  const double whole = particle.evaluate_likelihoods(index);
+  if (this->start_leaves_out.empty())
+    return whole;
+  std::vector<size_t> kept;
+  for (auto i = index->begin(); i != index->end(); ++i)
+    if (std::find(this->start_leaves_out.begin(), this->start_leaves_out.end(), size_t(*i)) == this->start_leaves_out.end())
+      kept.push_back(size_t(*i));
+  if (kept.empty())
+    return 0.0;
+  VectorIndex start(kept);
+  return particle.get_cached_likelihoods(&start);
+}
+
 // (generalised-bayes.md GB-16) the factors are told when the final
 // generation is written (store_output = TRUE writes its simulations then)
 void SMC::set_factors_writing_final_generation(bool final_in)
@@ -1273,7 +1294,7 @@ void SMC::finish_initial_particles(Particles &particles)
     double next = this->sequencer.last_value();
     this->sequencer.set_last_value(this->sequencer.first_point());
     for (size_t i = 0; i < particles.size(); ++i)
-      particles[i]->back().previous_target_evaluated = particles[i]->back().evaluate_likelihoods(index);
+      particles[i]->back().previous_target_evaluated = this->evaluate_start(particles[i]->back(), index);
     // (generalised-bayes.md GB-19 S3b4, the SMC^2 exchange step) a scoring
     // rule with covariates has drawn new simulations s' of all the rows; the
     // stored s, of the old rows, is distributed as the stored run's last
@@ -1604,6 +1625,23 @@ bool SMC::wants_resampling(const Particles &generation) const
   return (*this->resampling_criterion.get())(generation) < 0.0;
 }
 
+namespace
+{
+// the particles in a uniformly random order, from a stream of its own seeded
+// from the run's generator
+std::vector<size_t> shuffled_rows(RandomNumberGenerator &rng, size_t N)
+{
+  RandomNumberGenerator rows;
+  rows.seed(size_t(rng()));
+  std::vector<size_t> order(N);
+  for (size_t i = 0; i < N; ++i)
+    order[i] = i;
+  for (size_t i = N; i > 1; --i)
+    std::swap(order[i - 1], order[std::min(size_t(runif(rows)*double(i)), i - 1)]);
+  return order;
+}
+}
+
 void SMC::resample(SMCOutput* current_state)
 {
   if (this->sorted_resampling())
@@ -1627,7 +1665,24 @@ void SMC::resample(SMCOutput* current_state)
     if (!this->reference.empty())
       this->conditional_resample(*current_particles_iterator, current_state->number_of_smc_iterations() - 1);
     else
-      current_particles_iterator->resample(this->resampling_scheme);
+    {
+      const ResamplingScheme scheme = this->run_conditionally_too ? this->conditional_scheme() : this->resampling_scheme;
+      if (this->run_conditionally_too && (scheme == ResamplingScheme::stratified))
+      {
+        // (C3730) on shuffled particles, as in the conditional runs
+        Particles &generation = *current_particles_iterator;
+        const std::vector<size_t> order = shuffled_rows(*this->rng, generation.size());
+        arma::colvec w = arma::exp(generation.normalised_log_weights - generation.normalised_log_weights.max());
+        arma::colvec shuffled(order.size());
+        for (size_t i = 0; i < order.size(); ++i)
+          shuffled[i] = w[order[i]];
+        generation.ancestor_variables = resample_ancestors(scheme, shuffled/arma::accu(shuffled), generation.resampling_variables, order.size());
+        for (size_t &a : generation.ancestor_variables)
+          a = order[a];
+      }
+      else
+        current_particles_iterator->resample(scheme);
+    }
   }
   else
   {
@@ -1651,7 +1706,10 @@ ResamplingScheme SMC::conditional_scheme() const
                  "resampling_scheme = " + resampling_scheme_name(this->resampling_scheme) + " was given.");
     return ResamplingScheme::multinomial;
   }
-  return this->resampling_scheme;
+  // (C3730) systematic unless given: valid with the reference in front,
+  // since its law is unchanged by a rotation of the particles' order.
+  // Stratified's is not, so it needs the particles shuffled (below)
+  return this->resampling_scheme_given ? this->resampling_scheme : ResamplingScheme::systematic;
 }
 
 void SMC::conditional_resample(Particles &generation, size_t g)
@@ -1661,6 +1719,28 @@ void SMC::conditional_resample(Particles &generation, size_t g)
   // (C366) the run's scheme, conditional on particle 0 keeping ancestor 0
   // (resampling_scheme.cpp; multinomial draws exactly as before)
   const ResamplingScheme scheme = this->conditional_scheme();
+  // (C3730) stratified resampling depends on the particles' order, and the
+  // reference is always particle 0: without a shuffle the scheme is not the
+  // unconditional one's law given the reference, and the move was biased (as
+  // waste-free chains' was, C385). r_at: where the shuffle puts it
+  std::vector<size_t> row_order;
+  size_t r_at = 0;
+  if (scheme == ResamplingScheme::stratified)
+  {
+    row_order = shuffled_rows(*this->rng, N);
+    arma::colvec shuffled(N);
+    for (size_t i = 0; i < N; ++i)
+    {
+      shuffled[i] = w[row_order[i]];
+      if (row_order[i] == 0)
+        r_at = i;
+    }
+    w = shuffled;
+  }
+  auto unshuffle = [&]() {
+    if (!row_order.empty())
+      for (size_t &a : generation.ancestor_variables)
+        a = row_order[a]; };
   if ((this->coupled_draws != NULL) && (scheme != ResamplingScheme::multinomial))
   {
     // (unbiased MCMC, UM-20) a coupled run with a scheme that draws its
@@ -1673,12 +1753,20 @@ void SMC::conditional_resample(Particles &generation, size_t g)
     common.seed(size_t((*this->rng)()));
     extra.seed(size_t((*this->rng)()));
     order.seed(size_t((*this->rng)()));
-    coupled_conditional_resample_ancestors(scheme, w / arma::accu(w), common, extra, generation.ancestor_variables);
+    if (row_order.empty())
+      coupled_conditional_resample_ancestors(scheme, w / arma::accu(w), common, extra, generation.ancestor_variables);
+    else
+      coupled_conditional_resample_ancestors_at(scheme, w / arma::accu(w), r_at, common, extra, generation.ancestor_variables);
+    unshuffle();
     this->coupled_draws->arrange("arrange " + std::to_string(g), generation.ancestor_variables, 1, order);
   }
   else
   {
-    conditional_resample_ancestors(scheme, w / arma::accu(w), *this->rng, generation.ancestor_variables);
+    if (row_order.empty())
+      conditional_resample_ancestors(scheme, w / arma::accu(w), *this->rng, generation.ancestor_variables);
+    else
+      conditional_resample_ancestors_at(scheme, w / arma::accu(w), r_at, *this->rng, generation.ancestor_variables);
+    unshuffle();
     // (unbiased MCMC, UM-8.6) a coupled run: the ancestors of particles 1, ...,
     // N - 1 recorded (chain X) or coupled maximally with X's (chain Y)
     if (this->coupled_draws != NULL)
@@ -1752,7 +1840,7 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
       const Index* index = this->get_weighting_index();
       double next = this->sequencer.last_value();
       this->sequencer.set_last_value(this->sequencer.first_point());
-      particle.previous_target_evaluated = particle.evaluate_likelihoods(index);
+      particle.previous_target_evaluated = this->evaluate_start(particle, index);
       this->sequencer.set_last_value(next);
     }
     else

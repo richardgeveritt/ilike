@@ -82,6 +82,7 @@ public:
   // draws from the first target, so the first weights are its ratio to the
   // next target (an annealed path from given states: exchange, SAV/MAV).
   void set_initial_particles(const std::vector<Parameters> &points, bool from_first_target);
+  void set_start_leaves_out(const std::vector<size_t> &factors_in) { this->start_leaves_out = factors_in; }
   // (RL2, continue_SMC) the stored run's prequential term losses of factor f
   // (from 0), one row per given particle, put back before the first evaluation
   void set_initial_terms(size_t factor, const arma::mat &terms) { this->initial_terms[factor] = terms; }
@@ -240,6 +241,12 @@ public:
   // (UM-8.6) record or follow the conditional run's ancestor draws (not owned; NULL: none)
   void set_coupled_draws(CoupledCategoricalDraws* draws_in) { this->coupled_draws = draws_in; }
   ResamplingScheme get_resampling_scheme() const { return this->resampling_scheme; }
+  // (C3730) this sampler's runs are held by a chain in which conditional_smc
+  // runs it conditionally too: its other runs (PMMH's proposals) then resample
+  // as the conditional ones do. The extended target that both moves share has
+  // the scheme in it, so with two schemes neither would keep the other's.
+  void set_run_conditionally_too(bool too_in) { this->run_conditionally_too = too_in; }
+  bool is_run_conditionally_too() const { return this->run_conditionally_too; }
   bool is_resampling_scheme_given() const { return this->resampling_scheme_given; }
   bool is_conditional() const { return !this->reference.empty(); }
   // the log density of moving from `current` (generation t) to `next`
@@ -605,6 +612,7 @@ protected:
   // record of its categorical draws (not owned; NULL for every other run)
   CoupledCategoricalDraws* coupled_draws = NULL;
   bool resampling_scheme_given = false;
+  bool run_conditionally_too = false;
   bool pareto_smoothing = false;
   int pareto_smoothing_when = 0;
   double pareto_smoothing_above = -arma::datum::inf;
@@ -644,6 +652,14 @@ protected:
   arma::colvec log_probabilities_of_initial_values;
   bool initial_particles_once = false;      // (U4: set_initial_particles, for the next run only)
   bool initial_from_first_target = false;
+  // (C3720) the factors that the
+  // distribution of given starting points leaves out: a conditional sampler
+  // along a parameter draws them from u's own distribution, not from the
+  // first target, whose other factors reading u these are
+  std::vector<size_t> start_leaves_out;
+  // the log density that a given starting point was drawn from (up to a
+  // constant), for its first weight, at the schedule's first point
+  double evaluate_start(Particle &particle, const Index* index) const;
   std::map<size_t, arma::mat> initial_terms; // (RL2)
   std::map<size_t, arma::mat> initial_row_seeds; // (GB4-R)
   std::map<size_t, arma::mat> initial_row_gradients; // (GB4-R)

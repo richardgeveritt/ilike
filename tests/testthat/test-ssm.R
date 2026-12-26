@@ -565,3 +565,14 @@ test_that("the EnKF's unbiased Gaussian estimate is unbiased when the forecast i
     expect_lt(abs(mean(r) - 1), 4*sd(r)/sqrt(length(r)))
   }
 })
+
+test_that("a proposal for the state with several transitions between two observations is refused", {
+  # (before, its weights followed one transition only: a log likelihood of -7.54 for -7.03)
+  lines = readLines(system.file("extdata", "test_pf_transition_proposal.ilike", package = "ilike"))
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "pf_two_transitions"), recursive = TRUE), add = TRUE)
+  writeLines(sub("time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "time = ssm(i, 0, 4, t, 0, dt, 1, 2)", lines, fixed = TRUE), f)
+  recipe = suppressMessages(ilike::compile(f))
+  expect_error(ilike::PF(recipe, number_of_particles = 20, results_name = "pf_two_transitions", seed = 1), "needs one transition between two observations", fixed = TRUE)
+  expect_error(ilike::write_algorithm(ilike::PF(recipe, number_of_particles = 20)), "one transition between two observations", fixed = TRUE)
+})

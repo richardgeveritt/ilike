@@ -78,6 +78,7 @@ test_that("the models are read from PyMC as stored", {
                                         else if (name == "truncated") "t_above, gamma_below, between: a prior that is flat between the limits"
                                         else if (name == "log_densities") "terms added by pm.Potential (normal, checked, each, student, binomial, logit, mixed)"
                                         else if (name == "factors") "terms added by pm.Potential (volume)"
+                                        else if (name == "softmaxes") "terms added by pm.Potential (log_m, logs)"
                                         else if (name == "switches") "terms added by pm.Potential (limit)"
                                         else if (name == "mixtures") "slab: a flat prior, with the mixture's density as a term of the model"
                                         else if (name == "ordered") "each, cut, own: a flat prior on the increasing vectors"
@@ -165,4 +166,23 @@ test_that("what cannot be translated is refused with a message naming the variab
   expect_error(ilike::convert_pymc_model("no_such_file.py"), "model is the name of a Python script", fixed = TRUE)
   expect_error(ilike::convert_pymc_model(list()), "model is the name of a Python script", fixed = TRUE)
   expect_error(ilike::convert_pymc_model(reticulate::r_to_py(1)), "not a PyMC model", fixed = TRUE)
+})
+
+# (C3840) softmax and its log at large scores: adding a number to every score changes no probability, so the
+# density and its gradient, the priors' apart, are those at moderate scores (which PyMC's density checks above)
+test_that("softmax converted from PyMC does not overflow", {
+  skip_on_cran()
+  case = pymc_cases()$softmaxes
+  f = tempfile(fileext = ".ilike")
+  writeLines(case$text, f)
+  recipe = ilike::compile(f)
+  P = lapply(case$points[[1]]$parameters, function(x) if (is.list(x[[1]])) do.call(rbind, lapply(x, unlist)) else as.numeric(unlist(x)))
+  rest = function(P) ilike::evaluate_log(recipe, parameters = P) - sum(dnorm(unlist(P), log = TRUE))
+  slope = function(P, v) as.vector(ilike:::evaluate_gradient_log(recipe, P, v)) + as.vector(P[[v]])
+  for (by in c(-2000, -800, -400, 400, 800, 2000))
+  {
+    Q = P; Q$a = P$a + by
+    expect_equal(rest(Q), rest(P), tolerance = 1e-9)
+    for (v in names(P)) expect_equal(slope(Q, v), slope(P, v), tolerance = 1e-8)
+  }
 })

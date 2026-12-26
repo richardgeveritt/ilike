@@ -104,30 +104,48 @@ test_that("spsa: the trace is the one that the formulas give, for a random walk"
   expect_gt(replay_spsa(low, cbind(c(1, low$trace[["x.scale"]])), 2, TRUE, alpha, a = 0.01, c = 0.3)$checked, 30)
 })
 
-test_that("spsa: the step and the number of steps of hmc", {
+test_that("spsa: the step and the number of steps of hmc and of hug", {
   skip_on_cran()
   flat = c("model {", "  for (j in 1:2) x[j] ~ unif(-1000, 1000)", "}")
-  one = adapted_chain(c(flat, algorithm("metropolis_hastings(hmc(x, step = 0.4, steps = 5), transform = none, adapt = spsa(settings = [step, steps], repeats = 2, c = 0.3))", 400)), list(x = c(0, 0)), c("which starts at the number of steps given", "\\frac{1}{L}"))
-  # (the trace has the number of steps rounded: tau_2 itself is followed from the formulas)
-  step = c(0.4, one$trace[["x.step"]])
-  steps = c(5, one$trace[["x.steps"]])
-  signs = as.matrix(expand.grid(c(1, -1), c(1, -1)))
-  log_tau = log(c(0.4, 5))
-  for (k in 0:99)
+  # (where the target is flat hug does not bounce, and moves by B steps of size delta)
+  for (type in c("hmc", "hug"))
   {
-    ck = 0.3 * (k + 1)^-0.101
-    n = 4 * k + 1:4
-    J = vapply(n, function(i) { V = apply(one$x[1 + 1:i, , drop = FALSE], 2, var); if (i <= 10) V = c(1, 1); sum((one$x[i + 1, ] - one$x[i, ])^2 / V) }, 1)
-    new = apply(signs, 1, function(d)
+    one = adapted_chain(c(flat, algorithm(paste0("metropolis_hastings(", type, "(x, step = 0.4, steps = 5), transform = none, adapt = spsa(settings = [step, steps], repeats = 2, c = 0.3))"), 400)), list(x = c(0, 0)),
+                        if (type == "hug") c("$\\delta = \\tau_{1}$", "$B = \\max", "\\frac{1}{B}", "per bounce") else c("which starts at the number of steps given", "\\frac{1}{L}"))
+    # (the trace has the number of steps rounded: tau_2 itself is followed from the formulas)
+    step = c(0.4, one$trace[["x.step"]])
+    steps = c(5, one$trace[["x.steps"]])
+    signs = as.matrix(expand.grid(c(1, -1), c(1, -1)))
+    log_tau = log(c(0.4, 5))
+    for (k in 0:99)
     {
-      L = function(side) max(1, round(exp(log_tau[2] + side * ck * d[2])))
-      slope = (log(mean(J[1:2]) / L(1)) - log(mean(J[3:4]) / L(-1))) / (2 * ck)
-      log_tau + pmin(pmax(0.05 * (k + 1)^-0.602 * slope * d, -0.5), 0.5)
-    })
-    close = which(abs(exp(new[1, ]) - step[4 * k + 5]) < 1e-9 & round(exp(new[2, ])) == steps[4 * k + 5])
-    expect_gt(length(close), 0)
-    log_tau = new[, close[1]]
+      ck = 0.3 * (k + 1)^-0.101
+      n = 4 * k + 1:4
+      J = vapply(n, function(i) { V = apply(one$x[1 + 1:i, , drop = FALSE], 2, var); if (i <= 10) V = c(1, 1); sum((one$x[i + 1, ] - one$x[i, ])^2 / V) }, 1)
+      new = apply(signs, 1, function(d)
+      {
+        L = function(side) max(1, round(exp(log_tau[2] + side * ck * d[2])))
+        slope = (log(mean(J[1:2]) / L(1)) - log(mean(J[3:4]) / L(-1))) / (2 * ck)
+        log_tau + pmin(pmax(0.05 * (k + 1)^-0.602 * slope * d, -0.5), 0.5)
+      })
+      close = which(abs(exp(new[1, ]) - step[4 * k + 5]) < 1e-9 & round(exp(new[2, ])) == steps[4 * k + 5])
+      expect_gt(length(close), 0)
+      log_tau = new[, close[1]]
+    }
   }
+})
+
+test_that("spsa: hop is tuned by a multiplier of lambda", {
+  skip_on_cran()
+  # (where the target is flat the step of hop is normal with variance lambda kappa)
+  flat = c("model {", "  for (j in 1:2) x[j] ~ unif(-1000, 1000)", "}")
+  one = adapted_chain(c(flat, algorithm("metropolis_hastings(hop(x, lambda = 2, kappa = 0.5), transform = none, adapt = spsa(repeats = 3, c = 0.4))", 1200)), list(x = c(0, 0)), "$\\tau \\, \\lambda$ in place of $\\lambda$")
+  tau = cbind(c(1, one$trace[["x.scale"]]))
+  signs = replay_spsa(one, tau, 3, TRUE, function(n) 1, c = 0.4)
+  expect_equal(signs$checked, 200)
+  k = (seq_len(1200) - 1) %/% 6
+  used = tau[1:1200, 1] * exp(rep(rep(c(1, -1), each = 3), 200) * 0.4 * (k + 1)^-0.101 * signs$signs[k + 1, 1])
+  expect_gt(ks.test(as.vector(diff(one$x) / sqrt(used * 2 * 0.5)), "pnorm")$p.value, 1e-3)
 })
 
 # --- the parameters of a user's proposal ---------------------------------------------------------

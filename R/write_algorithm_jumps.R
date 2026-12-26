@@ -24,15 +24,19 @@ padded_note <- function(w)
 }
 
 # the entries of a variable that a move changes, when an indicator sets their number
-active_note <- function(node, m, w)
+# (set_active_indicator() of the kernels and moves; the others move every entry)
+moves_active_entries <- c("norm_rw", "mvnorm_rw", "langevin", "pcn", "hmc", "nuts", "hug", "hop", "pcn_mala", "adaptive_langevin", "sghmc", "sgd", "adam", "newton", "lbfgs", "bouncy", "zig_zag", "bps", "boomerang", "local_bps")
+active_note <- function(node, m, w, adapted = FALSE)
 {
   if (is.null(node$active_indicator))
     return(NULL)
   k = symbol_of(node$active_indicator, w)
-  if (!(node$type %in% c("norm_rw", "mvnorm_rw", "langevin", "pcn")) || !is.null(m$adapted))
-    not_described(paste0("the number of elements of ", node$variables, " that it moves is set by ", node$active_indicator, if (is.null(m$adapted)) "" else ", and it is adapted"))
-  paste0("Only the entries of $", m$x, "$ that are in the model move, those in its first $", k, "$ ", if (node$active_dimension == 0) "rows (elements, for a vector)" else "columns", ". In this section $", m$x, "$ and $", m$y,
-         "$ stand for these entries, and a vector or matrix given below for its part that belongs to them. The other entries keep their values.")
+  entries = paste0("those in its first $", k, "$ ", if (node$active_dimension == 0) "rows (elements, for a vector)" else "columns")
+  if (!(node$type %in% moves_active_entries))
+    return(paste0("The entries of $", m$x, "$ that are in the model are ", entries, ". The move changes the others too: they play no part, as $", m$target, "$ does not depend on them."))
+  paste0("Only the entries of $", m$x, "$ that are in the model move, ", entries, ". In this section $", m$x, "$ and $", m$y,
+         "$ stand for these entries, and a vector or matrix given below for its part that belongs to them. The other entries keep their values.",
+         if (adapted) paste0(" The adaptation described below is for the whole of $", m$x, "$: there every vector and matrix has all the entries, and those that are not in the model count with the values that they keep.") else "")
 }
 
 # the moves of a kernel used inside another move, as one use of a scan that is reversible

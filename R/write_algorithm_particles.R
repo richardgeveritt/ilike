@@ -37,10 +37,10 @@ particle_factor_filter <- function(f, w, particles)
     not_described(paste("the filter for its path has", paste(inner$whole, collapse = ", ")))
   if (length(inner$missing) > 0)
     not_described(inner$missing[[1]]$reason)
-  if (length(parts$transition$several) > 0)
-    not_described("the filter for its path has a state with several transitions")
-  if (!is.null(f$node$model$twisting) || !is.null(f$node$model$bridges) || (length(parts$transition$observed) > 0))
-    not_described("the filter for its path has twisting, bridges or exact observations")
+  if (!is.null(f$node$model$twisting) || !is.null(f$node$model$bridges))
+    stop("write_algorithm: twisting and bridges are not available for a filter whose path is held (path = ...), so the run would stop.", call. = FALSE)
+  if (length(parts$transition$observed) > 0)
+    stop("write_algorithm: a path cannot be held for a state that the data observe exactly, so the run would stop.", call. = FALSE)
   if (parts$index$predictions != 1)
     stop("write_algorithm: a path needs a model with one transition between two steps, so the run would stop.", call. = FALSE)
   w$functions_used = inner$functions_used
@@ -92,23 +92,50 @@ path_filter_section <- function(f, w, filter)
   invisible(NULL)
 }
 
-# the resampling scheme that a filter's own file sets (or the default)
+# the resampling scheme of a filter's conditional runs: the one that its own file sets, or the default
 scheme_of <- function(recipe)
 {
   for (method in recipe$method)
     if (!is.null(method$resampling_scheme))
       return(as.character(method$resampling_scheme))
-  "stratified"
+  "systematic"
+}
+
+# the scheme of all the runs of a factor whose run the chain holds and conditional_smc() runs again (the move's, the
+# sampler's own, or the default of conditional runs), with where it comes from; NULL for other factors
+held_run_scheme <- function(k, inner, w)
+{
+  moves = Filter(function(e) is.list(e) && is.list(e$conditional_smc) && !isTRUE(e$conditional_smc$model_variable) && identical(as.integer(e$conditional_smc$factor), as.integer(k)), w$recipe$mh_proposal)
+  if (length(moves) == 0)
+    return(NULL)
+  asked = unlist(lapply(moves, function(e) e$conditional_smc$resampling_scheme))
+  if (length(unique(asked)) > 1)
+    stop("write_algorithm: two conditional_smc() moves run the same factor with different schemes, so the run would stop.", call. = FALSE)
+  if (length(asked) > 0)
+    return(list(name = asked[1], mark = paste0(" (given in ", w$document$code("conditional_smc()"), ", which runs it again)")))
+  own = inner_scheme(inner)
+  if (!is.null(own)) list(name = own, mark = "") else list(name = "systematic", mark = paste0(" (default for a sampler that ", w$document$code("conditional_smc()"), " runs again)"))
 }
 
 # A_2, ..., A_P given that A_1 = 1
-conditional_scheme_text <- function(scheme)
+# (n: how many are drawn; held: the particle that keeps a copy, which is put first)
+conditional_scheme_text <- function(scheme, n = "P", held = "1", all = n)
+{
+  text = conditional_scheme(scheme)
+  if ((n == "P") && (held == "1"))
+    return(text)
+  # (every P in the text is the number drawn, and particle 1 the one that keeps a copy)
+  text = gsub("\\bP\\b", n, text, perl = TRUE)
+  gsub("W_{1}", paste0("W_{", held, "}"), gsub("particle 1", paste0("particle $", held, "$"), text, fixed = TRUE), fixed = TRUE)
+}
+conditional_scheme <- function(scheme)
 {
   tilted = "Here, with $c = P W_{1}$, $b = \\lfloor c \\rfloor$ and $r = c - b$: if $c \\le 1$, $V$ is uniform on $\\left[0, c\\right]$; if not, $V$ is uniform on $\\left[0, r\\right]$ with probability $r \\left(b + 1\\right) / c$, and otherwise on $\\left[r, 1\\right]$."
-  sorted = function(points) paste0("conditional ", scheme, " resampling. ", points, " $A_{i}$ is the smallest $k$ with $\\sum_{j \\le k} W_{j} \\ge v_{i}$. The list is then rotated, so that one of its copies of particle 1, chosen with equal probabilities, is $A_{1}$. ", tilted)
+  # (stratified resampling depends on the order of the particles; systematic is not changed by a rotation)
+  sorted = function(points, shuffled = FALSE) paste0("conditional ", scheme, " resampling. ", if (shuffled) "First put the particles in a uniformly random order, in which $k$ and $j$ below count them, and let $W_{1}$ and particle 1 still mean the one that is held. " else "", points, " $A_{i}$ is the smallest $k$ with $\\sum_{j \\le k} W_{j} \\ge v_{i}$. The list is then rotated, so that one of its copies of particle 1, chosen with equal probabilities, is $A_{1}$. ", tilted)
   switch(scheme,
          multinomial = "conditional multinomial resampling. $A_{2}, \\ldots, A_{P}$ are independent draws, $\\Pr\\left(A_{i} = k\\right) = W_{k}$.",
-         stratified = sorted("Take the points $v_{i} = \\left(i - 1 + U_{i}\\right) / P$, with the $U_{i}$ independent and uniform on $\\left[0, 1\\right]$, except that $U_{b + 1}$ (or $U_{1}$, if $c \\le 1$) is the $V$ below."),
+         stratified = sorted("Take the points $v_{i} = \\left(i - 1 + U_{i}\\right) / P$, with the $U_{i}$ independent and uniform on $\\left[0, 1\\right]$, except that $U_{b + 1}$ (or $U_{1}$, if $c \\le 1$) is the $V$ below.", TRUE),
          systematic = sorted("Take the points $v_{i} = \\left(i - 1 + V\\right) / P$, with one $V$, given below."),
          residual = "conditional residual resampling. Each $k$ is taken $\\lfloor P W_{k} \\rfloor$ times, and the rest are drawn independently with probabilities proportional to $P W_{k} - \\lfloor P W_{k} \\rfloor$. $A_{1}$ is one of the fixed copies of particle 1 with probability $\\lfloor P W_{1} \\rfloor / \\left(P W_{1}\\right)$, and otherwise takes the place of one of those drawn; $A_{2}, \\ldots, A_{P}$ are the others.",
          not_described(paste("its resampling scheme is", scheme)))
@@ -134,7 +161,7 @@ describe_particle_move <- function(entry, kind, w)
     not_described(paste("it has the setting", extra[1]))
   s = entry[[which]]
   known = switch(which, conditional_is = c("variable", "points", "by_element", "latent_factors", "own_log", "simulate"), sample_path = c("variable", "factor", "backward", "independent", "states"),
-                 c("variable", "factor", "particles", "backward", "ancestor_sampling", "resampling_scheme", "model_variable", "latent_factors", "log_own", "simulate", "power_schedule", if (which == "conditional_smc") c("subspace", "annealed_factors")))
+                 c("variable", "factor", "particles", "backward", "ancestor_sampling", "resampling_scheme", "model_variable", "latent_factors", "log_own", "simulate", "power_schedule", if (which == "conditional_smc") c("waste_free", "sequence_variable", "schedule", "sequence_factors", "other_factors"), if (which == "conditional_smc") c("subspace", "annealed_factors")))
   extra = setdiff(names(s), known)
   if (length(extra) > 0)
     not_described(paste("it has the setting", extra[1]))
@@ -184,6 +211,8 @@ conditional_smc_text <- function(s, x, w)
 {
   document = w$document
   f = particle_factor(s$factor, w)
+  if (f$type == "smc")
+    return(conditional_inner_text(s, x, f, w))
   if (!(f$type %in% c("ssm", "pf")))
     not_described(paste("it runs again the sampler of a variable that is integrated out by", f$type))
   own = f$type == "pf"
@@ -211,8 +240,38 @@ conditional_smc_text <- function(s, x, w)
             list(c(list(paste0("Draw the new $", x, "$ from this run:")), as.list(path_draw(x, s$backward)))))
   c(document$paragraph(paste0("Conditional sequential Monte Carlo", if (own) ", on the run of the filter that the chain holds" else "", if (s$ancestor_sampling) ", with ancestor sampling" else if (s$backward) ", with backward sampling" else "", ":")),
     document$steps(lapply(Filter(Negate(is.null), steps), function(step) if (length(step) > 1) as.list(step) else step)),
-    document$paragraph(kept_particles),
+    document$paragraph(paste0(kept_particles, if (length(filter$parts$transition$several) > length(strsplit(paste(unlist(s$variable), collapse = ";"), "[;,]")[[1]])) paste0(" The paths are of the whole state $x_{t}$, and $", x, "$ is a part of it."))),
     document$paragraph(if (own) held_run_note(x, f) else no_acceptance(w)))
+}
+
+# conditional_smc(u) for integrate u with smc(..., keep = true): the inner sampler run again with one particle held
+# (ConditionalSMCMCMC::move_on_estimated_factor)
+conditional_inner_text <- function(s, x, f, w)
+{
+  document = w$document
+  stops = function(why) stop("write_algorithm: conditional_smc(", s$variable, ") ", why, ", so the run would stop.", call. = FALSE)
+  inner = f$node$parameters
+  P = inner$particles
+  if ((s$particles != 0) && !is.null(P) && (s$particles != P))
+    stops("runs with the number of particles of the sampler it runs again")
+  if (s$backward || s$ancestor_sampling)
+    stops("on a sampler takes path = ancestral")
+  scheme = if (!is.null(s$resampling_scheme)) s$resampling_scheme else { own = inner_scheme(f$node); if (is.null(own)) "systematic" else own }
+  held = "\\bar{u}"
+  steps = list(paste0("Draw one of the final particles of the run that gave the current value of ", f$symbol, ", each with probability equal to its weight, and follow its ancestors back through the resampling steps. Let $", held, "_{0}$ be its first ancestor, among the first particles, and $", held, "_{t}$ its ancestor among the particles just after the moves at target $t$, for each target at which there are moves."),
+               paste0("Run the sampler that computes ", f$symbol, " again (described below), at the current values of the other parameters. Particle 1 is held: it is set to $", held, "_{0}$ once the first particles are drawn, and to $", held, "_{t}$ once those of target $t$ have moved."),
+               paste0("Where the sampler resamples, use this in place of its scheme. $A_{1} = 1$, and the others are drawn given that: ", conditional_scheme_text(scheme)),
+               paste0("This run replaces the one that ", f$symbol, " holds, and its $\\hat{Z}$ is the new value of ", f$symbol, "."),
+               paste0("Set $", x, "$ to one of the final particles of the new run, each with probability equal to its weight."))
+  c(document$paragraph("Conditional sequential Monte Carlo, on the run of the sampler that the chain holds:"), document$steps(steps), document$paragraph(held_run_note(x, f)))
+}
+# the resampling scheme that an inner sampler is given, if any
+inner_scheme <- function(node)
+{
+  found = NULL
+  look = function(e) if (is.list(e)) { if (is.character(e[["resampling_scheme"]])) found <<- e[["resampling_scheme"]]; lapply(e, look) }
+  look(node[setdiff(names(node), c("factor", "data"))])
+  if (is.null(found)) NULL else found[1]
 }
 
 # conditional_smc(u, bridges = K, kernel = g) on a variable of the model
@@ -221,24 +280,36 @@ conditional_sampler_text <- function(s, x, entry, w)
   document = w$document
   # (inside SMC lambda_t is the power of the sequence)
   l = if (w$smc) "\\kappa" else "\\lambda"
-  if (length(intersect(as.integer(s$latent_factors), w$estimated_factors)) > 0)
-    not_described("a factor that its variable enters is estimated")
+  estimated = intersect(as.integer(s$latent_factors), w$estimated_factors)
+  if (w$smc && (length(estimated) > 0))
+    not_described("a factor that its variable enters is estimated, in SMC")
   bridges_in_sequence(w)
   path = entry$conditional_path
   K = path$bridges
   powers = if (is.null(s$power_schedule)) NULL else s$power_schedule
+  # (sequence = parameter(...): the model with the parameter at each value in turn)
+  values = if (is.null(s$sequence_variable)) NULL else as.vector(s$schedule)
+  if (!is.null(values))
+  {
+    if (w$smc)
+      not_described("it has a sequence of values of a parameter, in SMC")
+    powers = values
+  }
+  chains = s$waste_free
   levels = if (is.null(powers)) K + 1 else length(powers) - 1
   P = number_tex(s$particles)
   # (on the active coordinates of a subspace, the others are held)
   on = if (!is.null(s$subspace)) subspace_symbols(s$subspace, w)
   raised = as.integer(s$latent_factors)
-  if (!is.null(s$annealed_factors) && !setequal(s$annealed_factors, raised[!vapply(w$factors[raised], is_prior_factor, logical(1))]))
+  if (is.null(values) && !is.null(s$annealed_factors) && !setequal(s$annealed_factors, raised[!vapply(w$factors[raised], is_prior_factor, logical(1))]))
     not_described("the factors that its powers raise are not those of the likelihood")
   own = function(at) paste0("p\\left(", at, " \\mid ", if (is.null(on)) "\\text{the other parameters}" else on$inactive, "\\right)")
   moves = path$kernel + 1
   sweep = kernel_sweep(moves, w)
-  scheme = if (is.null(s$resampling_scheme)) "stratified" else s$resampling_scheme
+  scheme = if (is.null(s$resampling_scheme)) "systematic" else s$resampling_scheme
   last = levels - 1
+  if (!is.null(chains) && (last > 0))
+    return(waste_free_conditional_text(s, x, entry, w, list(l = l, P = P, own = own, sweep = sweep, last = last, levels = levels, powers = powers, values = values, estimated = estimated)))
   steps = list(paste0("Set $\\bar{u}_{", last, "}$ to the current $", x, "$.", if (last > 0) paste0(" For $k = ", if (last <= 2) paste(last:1, collapse = ", ") else paste0(last, ", \\ldots, 1"), "$, make $\\bar{u}_{k - 1}$ from $\\bar{u}_{k}$ by the kernel $M_{k}$.") else ""),
                paste0("Set $X_{1} = \\bar{u}_{0}$, draw $X_{2}, \\ldots, X_{", P, "}$ independently from $", own("\\cdot"), "$, and set $W_{i} = 1 / ", P, "$."),
                if (last > 0) list(paste0("For $k = ", if (last <= 2) paste(1:last, collapse = ", ") else paste0("1, \\ldots, ", last), "$:"),
@@ -249,10 +320,69 @@ conditional_sampler_text <- function(s, x, entry, w)
                paste0("Set $", x, " \\leftarrow X_{i}$ with probability $W_{i}$."))
   c(if (!is.null(on)) document$paragraph(paste0("The move changes the active coordinates $", on$active, "$ of $", x, "$ in its active subspace, described above. Every value of $", x, "$ in it has the current inactive coordinates $", on$inactive, "$: it is $", on$c, " + ", on$Q, " a + ", on$B, " \\, ", on$inactive, "$ for some $a$, and a draw from $", own("\\cdot"), "$ has $a \\sim \\mathcal{N}\\left(-H^{-1} ", on$Q, "^{\\top} ", on$Sigma, "^{-1} ", on$B, " \\, ", on$inactive, ", H^{-1}\\right)$, with $H = ", on$Q, "^{\\top} ", on$Sigma, "^{-1} ", on$Q, "$ (the prior given $", on$inactive, "$).")),
     document$paragraph(paste0("A conditional sequential Monte Carlo sampler with ", P, " particles goes from the distribution of $", x, "$ in the model to its distribution given everything else, through the targets")),
+    if (!is.null(values)) sequence_targets(s, x, values, levels, w) else
     document$display(paste0("\\rho_{k}\\left(", x, "\\right) &= ", own(x), "^{1 - ", l, "_{k}} \\, ", w$pi, "\\left(", x, "\\right)^{", l, "_{k}}, && ", if (is.null(powers)) paste0("", l, "_{k} = k / ", levels, ", \\quad k = 0, \\ldots, ", levels) else paste0("\\left(", l, "_{0}, \\ldots, ", l, "_{", levels, "}\\right) = \\left(", paste(vapply(powers, number_tex, character(1)), collapse = ", "), "\\right)"))),
     if (last > 0) document$paragraph(paste0("The kernel $M_{k}$ is ", if (path$sweeps == 1) "one use" else paste(path$sweeps, "uses"), " of ", sweep, ", with $\\rho_{k}$ as the target.")),
     document$steps(Filter(Negate(is.null), steps)),
-    unlist(lapply(c(no_acceptance(w), factors_sentence(entry, "mh", w, "the weights")), document$paragraph)))
+    unlist(lapply(c(estimates_in_sampler(estimated, x, last, !is.null(values), w), no_acceptance(w), sampler_factors(entry, estimated, w)), document$paragraph)))
+}
+
+# the targets with a parameter of the model at each of its values
+sequence_targets <- function(s, x, values, levels, w)
+{
+  document = w$document
+  c(document$display(c(paste0("\\rho_{0}\\left(", x, "\\right) &= p\\left(", x, " \\mid \\text{the other parameters}\\right)"),
+                       paste0("\\rho_{k}\\left(", x, "\\right) &= ", w$pi, "\\left(", x, "\\right) \\text{ with } s = s_{k}, && ", if (levels == 1) "s_{1} = " else paste0("\\left(s_{1}, \\ldots, s_{", levels, "}\\right) = \\left("), paste(vapply(values[-1], number_tex, character(1)), collapse = ", "), if (levels == 1) "" else "\\right)"))),
+    document$paragraph(paste0("Here $s$ is ", w$document$code(s$sequence_variable), ", which ", factor_list(as.integer(s$sequence_factors), w), if (length(s$sequence_factors) == 1) " reads." else " read.", " The last value is the one that it has in the chain. The first value of the sequence, $", number_tex(values[1]), "$, is where the first particles are taken to be, not a target.")))
+}
+
+# the sentence on the factors evaluated, without the one on kept estimates (which has its own paragraph here)
+sampler_factors <- function(entry, estimated, w)
+{
+  text = factors_sentence(entry, "mh", w, "the weights")
+  if (length(estimated) > 0) text[!grepl("are estimates. The estimate at the current point", text, fixed = TRUE)] else text
+}
+
+# each point of the sampler has its own estimate (ConditionalSMCMCMC::move_on_model_variable, reference_backwards)
+estimates_in_sampler <- function(estimated, x, last, weighted_again, w)
+{
+  if (length(estimated) == 0)
+    return(NULL)
+  paste0("The value of ", factor_list(estimated, w), " is an estimate, and each particle has its own. $\\bar{u}_{", last, "}$ has the one that the chain holds for the current $", x, "$, made from the same random numbers. The particles drawn from the distribution of $", x, "$ have new ones, and so has each point that a move of the kernel proposes; a point keeps its estimate while it is not moved, and copies have the same one.",
+         if (weighted_again) " When $s$ changes, the estimate is computed again from the same random numbers." else "",
+         " The estimate of the particle that is chosen at the end becomes the one that the chain holds.")
+}
+
+# waste_free = M: at each target M chains, all of whose states are particles, the held one with its point at a uniform
+# position (SMCMCMCMove::reference_backwards, plan_waste_free_chains, move_waste_free)
+waste_free_conditional_text <- function(s, x, entry, w, a)
+{
+  document = w$document
+  M = number_tex(s$waste_free)
+  L = number_tex(s$particles / s$waste_free)
+  k_down = if (a$last <= 2) paste(a$last:1, collapse = ", ") else paste0(a$last, ", \\ldots, 1")
+  k_up = if (a$last <= 2) paste(seq_len(a$last), collapse = ", ") else paste0("1, \\ldots, ", a$last)
+  scheme = if (is.null(s$resampling_scheme)) "multinomial" else s$resampling_scheme
+  steps = list(
+    paste0("Set $\\bar{u}_{", a$last, "}$ to the current $", x, "$."),
+    list(paste0("For $k = ", k_down, "$, make chain 1 of target $k$ from its end backwards:"),
+         paste0("Draw $p_{k}$ uniformly from $1, \\ldots, ", L, "$, and set $Y^{k}_{1, p_{k}} = \\bar{u}_{k}$."),
+         "For $l = p_{k} - 1, \\ldots, 1$, draw $Y^{k}_{1, l}$ from $Y^{k}_{1, l + 1}$ by the kernel $M_{k}$.",
+         "Set $\\bar{u}_{k - 1} = Y^{k}_{1, 1}$."),
+    paste0("Set $X_{1} = \\bar{u}_{0}$ and $p_{0} = 1$, draw $X_{2}, \\ldots, X_{", a$P, "}$ independently from $", a$own("\\cdot"), "$, and set $W_{i} = 1 / ", a$P, "$."),
+    list(paste0("For $k = ", k_up, "$:"),
+         "Weight: $W_{i} \\leftarrow W_{i} w_{i} / \\sum_{j} W_{j} w_{j}$, with $w_{i} = \\rho_{k}\\left(X_{i}\\right) / \\rho_{k - 1}\\left(X_{i}\\right)$.",
+         paste0("Resample $", M, "$ particles, to start the chains, with $A_{1} = p_{k - 1}$ and the others drawn given that: ", conditional_scheme_text(scheme, M, "p_{k - 1}")),
+         paste0("For $m = 2, \\ldots, ", M, "$, set $Y^{k}_{m, 1} = X_{A_{m}}$, and for $l = 2, \\ldots, ", L, "$ draw $Y^{k}_{m, l}$ from $Y^{k}_{m, l - 1}$ by $M_{k}$. In chain 1, do this for $l = p_{k} + 1, \\ldots, ", L, "$ only: the states before are those made above."),
+         paste0("Set $X_{", L, " \\left(m - 1\\right) + l} = Y^{k}_{m, l}$ for every $m$ and $l$, and $W_{i} = 1 / ", a$P, "$. So $\\bar{u}_{k}$ is particle $p_{k}$.")),
+    paste0("Weight once more in the same way, with $w_{i} = \\rho_{", a$levels, "}\\left(X_{i}\\right) / \\rho_{", a$last, "}\\left(X_{i}\\right)$."),
+    paste0("Set $", x, " \\leftarrow X_{i}$ with probability $W_{i}$."))
+  c(document$paragraph(paste0("A conditional sequential Monte Carlo sampler with ", a$P, " particles, in ", M, " waste-free chains of ", L, " states at each target, goes from the distribution of $", x, "$ in the model to its distribution given everything else, through the targets")),
+    if (!is.null(a$values)) sequence_targets(s, x, a$values, a$levels, w) else
+      document$display(paste0("\\rho_{k}\\left(", x, "\\right) &= ", a$own(x), "^{1 - ", a$l, "_{k}} \\, ", w$pi, "\\left(", x, "\\right)^{", a$l, "_{k}}, && ", if (is.null(a$powers)) paste0(a$l, "_{k} = k / ", a$levels, ", \\quad k = 0, \\ldots, ", a$levels) else paste0("\\left(", a$l, "_{0}, \\ldots, ", a$l, "_{", a$levels, "}\\right) = \\left(", paste(vapply(a$powers, number_tex, character(1)), collapse = ", "), "\\right)"))),
+    document$paragraph(paste0("The kernel $M_{k}$ is one use of ", a$sweep, ", with $\\rho_{k}$ as the target.")),
+    document$steps(steps),
+    unlist(lapply(c(estimates_in_sampler(a$estimated, x, a$last, !is.null(a$values), w), no_acceptance(w), sampler_factors(entry, a$estimated, w)), document$paragraph)))
 }
 
 sample_path_text <- function(s, x, w)
@@ -305,7 +435,7 @@ particle_coupling <- function(entry, w)
     return(document$paragraph(if (isTRUE(s$independent)) paste0("Coupling of the two chains: the new runs use the same random numbers, and so do the two decisions and the two draws of $", x, "$ from them. If the other parameters are the same in both chains and both accept, they hold the same run and the same $", x, "$: they have met.")
                               else paste0("Coupling of the two chains: both draw $", x, "$ with the same random numbers, so that equal runs give equal draws.")))
   if (isTRUE(s$model_variable))
-    return(c(document$paragraph(paste0("Coupling of the two chains: both use the same random numbers in every step, and the last choice of $", x, "$ is coupled maximally. ", coupled_resampling(if (is.null(s$resampling_scheme)) "stratified" else s$resampling_scheme))), document$paragraph(maximal)))
+    return(c(document$paragraph(paste0("Coupling of the two chains: both use the same random numbers in every step, and the last choice of $", x, "$ is coupled maximally. ", coupled_resampling(if (is.null(s$resampling_scheme)) (if (is.null(s$waste_free)) "systematic" else "multinomial") else s$resampling_scheme))), document$paragraph(maximal)))
   f = particle_factor(s$factor, w)
   scheme = if (!is.null(s$resampling_scheme)) s$resampling_scheme else if (s$ancestor_sampling) "multinomial" else scheme_of(f$node$model)
   c(document$paragraph(paste0("Coupling of the two chains: their filters draw and move the particles with the same random numbers. The index $k_{T}$", if (s$backward) ", and each $k_{t}$ of the backward sampling," else "", if (s$ancestor_sampling) ", and each $A_{1}$ of the ancestor sampling," else "", " is coupled maximally",

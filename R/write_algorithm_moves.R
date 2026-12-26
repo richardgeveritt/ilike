@@ -10,7 +10,7 @@
 thermostats <- c("adaptive_langevin", "sghmc")
 # which adaptations of these moves are written; and those from the particles of SMC,
 # whose c is for a scale that they do not have
-written_adaptors <- list(adaptive_langevin = c("precondition", "control_variate"), sghmc = c("precondition", "control_variate"), hop = "scale", hug = character(0), pcn_mala = character(0),
+written_adaptors <- list(adaptive_langevin = c("precondition", "control_variate"), sghmc = c("precondition", "control_variate"), hop = c("scale", "spsa", "am", "rb_am", "scaled_am"), hug = c("scale", "spsa", "am", "rb_am", "scaled_am", "dual_averaging"), pcn_mala = character(0),
                          gibbs_with_gradients = character(0), discrete_langevin = character(0), grid = character(0), grid_rw = character(0))
 check_written_adaptors <- function(type, adaptors, smc_adaptor)
 {
@@ -22,6 +22,8 @@ check_written_adaptors <- function(type, adaptors, smc_adaptor)
   for (node in smc_adaptation_nodes(smc_adaptor))
   {
     own = smc_adaptation_types(node)
+    if ((own == "esjd") && (type %in% thermostats))
+      stop("write_algorithm: esjd is not for ", type, ", so the run would stop.", call. = FALSE)
     if (!((own == "gaussian") && (type %in% c(thermostats, "hug", "hop")) && (length(node$parameters) == 0)) && !((own == "esjd") && (type %in% c("hug", "hop", "pcn_mala"))))
       not_described("its adaptation to the particles")
   }
@@ -51,7 +53,7 @@ sampler_gradient <- function(a, m, w)
   sampler = list2env(list(x = m$x, target = paste0("\\log ", m$target)))
   g = optimiser_gradient(a, sampler, w)
   fixed = function(text) gsub("$\\ell$", paste0("$\\log ", m$target, "$"), gsub("g_{n}", "g", gsub("c_{n}", "c", text, fixed = TRUE), fixed = TRUE), fixed = TRUE)
-  list(symbol = "g", lines = fixed(g$lines[length(g$lines)]), where = g$where[1], text = c(fixed(g$text), "It is made afresh for each step."))
+  list(symbol = "g", directions = g$directions, repeats = as.numeric(g$repeats), lines = fixed(g$lines[length(g$lines)]), where = g$where[1], text = c(fixed(g$text), "It is made afresh for each step."))
 }
 
 # --- moves with a momentum that is kept, and a friction ----------------------------------------
@@ -65,11 +67,16 @@ thermostat_template <- function(a, m, w)
   estimated = fixed && isTRUE(argument(a, "estimate_noise"))
   first_order = argument(a, "integrator") %in% c("pad", "euler")
   mass = argument(a, "mass")
-  if (estimated && (F$symbol == "g"))
-    not_described("the noise of a zeroth-order gradient is estimated")
+  # (Z6: the spread of the estimates of several random directions, or two estimates)
+  zeroth = estimated && (F$symbol == "g")
+  directions = if (zeroth && (F$directions != "coordinates")) F$repeats else 1
+  spread = zeroth && (directions >= 2) && !(extra > 0)
   noise = function(symbol) paste0(symbol, " \\sim \\mathcal{N}\\left(0, C^{-1}\\right)")
   force = if (extra > 0) paste0("F &= ", F$symbol, " + s \\, \\zeta, \\quad ", noise("\\zeta")) else paste0("F &= ", F$symbol)
-  if (estimated)
+  root = "\\quad \\sigma = \\sqrt{2 \\max\\left\\{\\xi - \\frac{1}{n} \\sum_{k = 1}^{n} b_{k}, 0\\right\\}}"
+  if (spread)
+    force = c("F &= g", paste0("b_{n} &= \\frac{h}{2 d} \\sum_{i} C_{ii} \\frac{S_{i}^{2}}{", number_tex(directions), "}, ", root))
+  else if (estimated)
     force = c("F &= \\frac{1}{2} \\left(F_{a} + F_{b}\\right)", "b_{n} &= \\frac{h}{8 d} \\sum_{i} C_{ii} \\left(F_{a} - F_{b}\\right)_{i}^{2}, \\quad \\sigma = \\sqrt{2 \\max\\left\\{\\xi - \\frac{1}{n} \\sum_{k = 1}^{n} b_{k}, 0\\right\\}}")
   heat = function(factor) if (fixed) NULL else paste0("\\xi &\\leftarrow \\xi + \\frac{h}{", factor, "\\mu} \\left(p^{\\top} C \\, p - d\\right)")
   move = function(size) paste0(x, " &\\leftarrow ", x, " + ", size, " \\, C \\, p")
@@ -88,7 +95,8 @@ thermostat_template <- function(a, m, w)
                  if (identical(m$adapted, "the particles")) "$C$, the inverse mass matrix, set from the particles as described below" else if (is.null(mass)) "$C$, the inverse mass matrix: $\\mathbf{I}$ (default)" else where_item("C", mass, w, "the inverse mass matrix", covariance = TRUE),
                  if (extra > 0) where_item("s", extra, w, if (estimated) "the scale of the artificial noise" else NULL)),
        text = c(F$text,
-                if (estimated) paste0("$F_{a}$ and $F_{b}$ are two independent estimates of the gradient, ", if (!is.null(m$batch)) paste0("each from a minibatch of ", max(1, m$batch %/% (if (m$batch >= 2) 2 else 1)), " terms") else paste0("each $", F$symbol, "$"),
+                if (spread) paste0("$g$ is the average of the estimates that its $", number_tex(directions), "$ directions $u_{r}$ give, each with any exact part of the gradient added, and $S_{i}^{2}$ is the sample variance of element $i$ of these estimates (divisor $", number_tex(directions - 1), "$). $n$ counts the uses of the move", if (w$smc) " by the particle" else "", ".")
+                else if (estimated) paste0("$F_{a}$ and $F_{b}$ are two independent estimates of the gradient, ", if (!is.null(m$batch)) paste0("each from a minibatch of ", max(1, m$batch %/% (if (m$batch >= 2) 2 else 1)), " terms") else if (zeroth) (if (F$directions == "coordinates") "each a $g$, made again from new values" else "each a $g$, with directions of its own") else paste0("each $", F$symbol, "$"),
                                       if (extra > 0) paste0(" plus $\\sqrt{2} \\, s \\, \\zeta$ with its own $", noise("\\zeta"), "$") else "", ". $n$ counts the uses of the move", if (w$smc) " by the particle" else "", "."),
                 if (!first_order) paste0("At the first use the first change is $p \\leftarrow p + \\frac{h}{2} F$. If $\\xi h = 0$, the root is $\\sqrt{h}$."),
                 paste0("$d$ is the number of elements of $", x, "$. Before the first use, $p$ is drawn from $\\mathcal{N}\\left(0, C^{-1}\\right)$", if (fixed) "" else " and $\\xi = \\sigma^{2} / 2$", ". After that ", if (fixed) "it is" else "both are", " kept from one use of the move to the next",
@@ -107,7 +115,16 @@ hug_template <- function(a, m, w)
   length = argument(a, "length")
   most = argument(a, "max_steps")
   steps = argument(a, "steps")
-  B = if (!is.null(steps)) steps else max(1, min(round(length / step), if (is.null(most)) Inf else most))
+  B = if (!is.null(steps)) steps else max(1, min(floor(length / step + 0.5), if (is.null(most)) Inf else most))
+  if (length(intersect(m$adapted, written_adaptors$hug)) > 0)
+  {
+    if (local && !all(m$adapted %in% c("scale", "dual_averaging")))
+      stop("write_algorithm: the metric of this move depends on the position, so it has no covariance matrix to adapt, and the run would stop.", call. = FALSE)
+    if (chances > 0)
+      not_described("it has extra chances, and is adapted")
+  }
+  at_start = if (is.null(m$adapted)) "the step size" else "the step size, at the start"
+  bounces = paste0("the number of bounces", if (!is.null(m$adapted) && is.null(steps)) ", from the step at the start (it does not change with the step)")
   jitter = argument(a, "jitter")
   mass = argument(a, "mass")
   x = m$x
@@ -116,13 +133,13 @@ hug_template <- function(a, m, w)
     return(list(head = paste0("The Hug proposal with a local metric (HugHess; Ludkin and Sherlock, 2023): $", x, "$ moves with a velocity $v$ that bounces off the gradient, close to a contour of the target. Start from $x_{0} = ", x, "$ and $v_{0} \\sim \\mathcal{N}\\left(0, \\Sigma\\left(x_{0}\\right)\\right)$. For $l = 1, \\ldots, B$:"),
        lines = c("\\bar{x}_{l} &= x_{l - 1} + \\frac{\\delta}{2} \\, v_{l - 1}, \\quad g_{l} = \\nabla \\log " %+% m$target %+% "\\left(\\bar{x}_{l}\\right)",
                  "v_{l} &= v_{l - 1} - \\frac{2 \\, g_{l}^{\\top} v_{l - 1}}{g_{l}^{\\top} \\Sigma\\left(\\bar{x}_{l}\\right) g_{l}} \\, \\Sigma\\left(\\bar{x}_{l}\\right) g_{l}", "x_{l} &= \\bar{x}_{l} + \\frac{\\delta}{2} \\, v_{l}"),
-       where = c(where_item("\\delta", step, w, "the step size"), where_item("B", B, w, "the number of bounces")),
+       where = c(where_item("\\delta", step, w, at_start), where_item("B", B, w, bounces)),
        text = c(paste0("The proposal is $", m$y, " = x_{B}$. ($v$ does not change where $g_{l} = 0$.)"), jittered, hessian_metric_text(m, smallest, w), "$\\mathcal{N}\\left(v; 0, \\Sigma\\right)$ is a normal density at $v$."),
        ratio = paste0("\\frac{", m$target, bracketed(m$y), "}{", m$target, bracketed(m$x), "} \\, \\frac{\\mathcal{N}\\left(v_{B}; 0, \\Sigma\\left(x_{B}\\right)\\right)}{\\mathcal{N}\\left(v_{0}; 0, \\Sigma\\left(x_{0}\\right)\\right)}")))
   out = list(head = paste0("The Hug proposal (Ludkin and Sherlock, 2023): $", x, "$ moves with a velocity $v$ that bounces off the gradient, close to a contour of the target. Start from $x_{0} = ", x, "$ and $v_{0} \\sim \\mathcal{N}\\left(0, C\\right)$. For $l = 1, " %+% (if (chances > 0) "2, \\ldots$:" else "\\ldots, B$:")),
        lines = c("\\bar{x}_{l} &= x_{l - 1} + \\frac{\\delta}{2} \\, v_{l - 1}, \\quad g_{l} = \\nabla \\log " %+% m$target %+% "\\left(\\bar{x}_{l}\\right)",
                  "v_{l} &= v_{l - 1} - \\frac{2 \\, g_{l}^{\\top} v_{l - 1}}{g_{l}^{\\top} C \\, g_{l}} \\, C \\, g_{l}", "x_{l} &= \\bar{x}_{l} + \\frac{\\delta}{2} \\, v_{l}"),
-       where = c(where_item("\\delta", step, w, "the step size"), where_item("B", B, w, "the number of bounces"), if (identical(m$adapted, "the particles")) "$C$, the covariance matrix of the velocity, set from the particles as described below" else if (is.null(mass)) "$C$, the covariance matrix of the velocity: $\\mathbf{I}$ (default)" else where_item("C", mass, w, "the covariance matrix of the velocity", covariance = TRUE)),
+       where = c(where_item("\\delta", step, w, at_start), where_item("B", B, w, bounces), if (identical(m$adapted, "the particles")) "$C$, the covariance matrix of the velocity, set from the particles as described below" else if (is.null(mass)) "$C$, the covariance matrix of the velocity: $\\mathbf{I}$ (default)" else where_item("C", mass, w, "the covariance matrix of the velocity", covariance = TRUE)),
        text = c(paste0("The proposal is $", m$y, " = x_{B}$. ($v$ does not change where $g_{l} = 0$.)"), jittered),
        ratio = paste0("\\frac{", m$target, bracketed(m$y), "}{", m$target, bracketed(m$x), "} \\, \\exp\\left(\\frac{1}{2} v_{0}^{\\top} C^{-1} v_{0} - \\frac{1}{2} v_{B}^{\\top} C^{-1} v_{B}\\right)"))
   if (chances > 0)
@@ -148,6 +165,9 @@ hop_template <- function(a, m, w)
   local = argument(a, "metric") != "global"
   smallest = argument(a, "epsilon")
   cov = argument(a, "cov")
+  m$kappa = argument(a, "kappa")
+  if (local && any(m$adapted %in% c("am", "rb_am", "scaled_am")))
+    stop("write_algorithm: the metric of this move depends on the position, so it has no covariance matrix to adapt, and the run would stop.", call. = FALSE)
   if (local)
   {
     A = paste0("A\\left(", m$x, "\\right)")
@@ -274,7 +294,7 @@ delayed_rejection_text <- function(s, m, w, adaptors)
 }
 
 # delayed acceptance: the stages of screen = [...], in place of the acceptance step
-screen_text <- function(entry, prefix, m, w, ratio, rule)
+screen_text <- function(entry, prefix, m, w, ratio, rule, last = NULL)
 {
   document = w$document
   used = factor_numbers(entry, paste0(prefix, "_factor_index"))
@@ -296,16 +316,25 @@ screen_text <- function(entry, prefix, m, w, ratio, rule)
   items = vapply(new, function(k) paste0("$", factor_symbol(w$factor_names[k]), "$: ", describe_factor(k, w)), character(1))
   w$surrogates_written = c(w$surrogates_written, new)
   estimated = intersect(surrogates, w$estimated_factors)
-  refreshed = if (isTRUE(entry$screen_refresh)) surrogates else if (is.null(entry$screen_refresh) && !w$smc) estimated else integer(0)
+  # (one that shares its random numbers with another factor is not made again on its own)
+  paired = Filter(function(k) !is.null(seeds_partner(k, w)), surrogates)
+  if (isTRUE(entry$screen_refresh) && (length(paired) > 0))
+    stop("write_algorithm: refresh = true does not go with a surrogate that shares its random numbers with another factor (sbi(..., seeds = ...)), so the run would stop.", call. = FALSE)
+  refreshed = if (isTRUE(entry$screen_refresh)) surrogates else if (is.null(entry$screen_refresh) && !w$smc) setdiff(estimated, paired) else integer(0)
   D = function(k, at) paste0("D_{", k, "}", bracketed(at))
   q = if (ratio == "symmetric") "" else paste0(" \\, \\frac{q", if (ratio == "independent") bracketed(m$x) else bracketed(paste0(m$x, " \\mid ", m$y)), "}{q", if (ratio == "independent") bracketed(m$y) else bracketed(paste0(m$y, " \\mid ", m$x)), "}")
+  # (a move on a transformed scale: the change of variables is in the first stage)
+  scaled = m$x != m$own
+  jacobian = if (scaled) paste0(" \\, \\frac{\\left|\\det \\partial ", m$own, "' / \\partial ", m$y, "\\right|}{\\left|\\det \\partial ", m$own, " / \\partial ", m$x, "\\right|}") else ""
   each = function(k) gsub("R", paste0("R_{", k, "}"), rule$tex, fixed = TRUE)
   c(if (length(new) > 0) c(document$paragraph(paste0("The move uses ", if (length(new) == 1) "a surrogate, which is" else "surrogates, which are", " not part of the target:")), document$items(items)),
     document$paragraph(paste0("Delayed acceptance (Christen and Fox, 2005), in ", K, " stages", if (nzchar(rule$name)) paste0(", each by ", rule$name) else "", ". Let $D_{k}$ be the product of the factors of stage $k$:")),
     document$items(vapply(seq_len(K), function(k) paste0("$D_{", k, "}$: ", if (w$smc && (k == K) && setequal(used, w$target_factors)) "$\\gamma_{t}$" else factor_list(sets[[k]], w)), character(1))),
     if (w$smc) document$paragraph(paste0("The factors of the target in these products are as they are in $\\gamma_{t}$, with the same powers", if (length(surrogates) > 0) paste0(". ", screen_powers(surrogates, w, TRUE)) else ".")),
-    document$display(c(paste0("R_{1} &= \\frac{", D(1, m$y), "}{", D(1, m$x), "}", q), paste0("R_{k} &= \\frac{", D("k", m$y), "}{", D("k", m$x), "} \\, \\frac{", D("k - 1", m$x), "}{", D("k - 1", m$y), "}, && k = ", if (K == 2) "2" else paste0("2, \\ldots, ", K)))),
+    document$display(c(paste0("R_{1} &= \\frac{", D(1, m$y), "}{", D(1, m$x), "}", jacobian, q), paste0("R_{k} &= \\frac{", D("k", m$y), "}{", D("k", m$x), "} \\, \\frac{", D("k - 1", m$x), "}{", D("k - 1", m$y), "}", if (is.null(last) || (K > 2)) "" else paste0(" \\, ", last), ", && k = ", if (K == 2) "2" else paste0("2, \\ldots, ", K)))),
+    if (!is.null(last)) document$paragraph(paste0(if (K > 2) paste0("$R_{", K, "}$ is also multiplied by $", last, "$, the estimate above. ") else "", "So $", last, "$ is needed only at the last stage, and the draws for it are made only for a proposal that has passed the others.")),
     document$steps(list(paste0("For $k = 1, \\ldots, ", K, "$: find $R_{k}$, and with probability $1 - \\alpha_{k}$, $\\alpha_{k} = ", each("k"), "$, reject the proposal: $", m$x, "$ keeps its value, and no later stage is needed."), paste0("If every stage has been passed, $", m$x, " \\leftarrow ", m$y, "$."))),
+    if (scaled) document$paragraph(paste0("$", m$own, "$ and $", m$own, "'$ are the values on the model's scale that $", m$x, "$ and $", m$y, "$ stand for, and $D_{k}$ is found at them.")),
     if (nzchar(q)) document$paragraph("$q$ is the density of the proposal."),
     if (length(estimated) > 0) document$paragraph(paste0("The value of ", factor_list(estimated, w), " is an estimate, made for the proposed point at its stage, and kept with the point if that is accepted.")),
     if (w$smc && (length(estimated) > 0)) document$paragraph(paste0("Each of the first particles is given an estimate too, which stays with the particle when that is resampled", if (length(refreshed) == 0) ", and is not made again until a proposal is accepted" else "", ".")),

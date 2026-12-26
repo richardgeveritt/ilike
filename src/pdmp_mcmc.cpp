@@ -734,6 +734,9 @@ Particle PDMPMCMC::run_local_bps(RandomNumberGenerator &rng, const Particle &par
   if (transformed && (particle.parameters.get_colvec(variable).n_elem != n))
     Rcpp::stop(label + ": a transform that changes the variable's size (simplex, cov, corr) couples its elements; "
                        "local_bps takes elementwise transforms only (log, logit, lower, upper).");
+  if (transformed && transform->limits_read(variable))
+    Rcpp::stop(label + ": the limits of one of its variables read another, which couples their elements on the transformed scale; "
+                       "use bps or zig_zag, or transform = none.");
   const arma::uword n_rows = current[variable].n_rows;
   kernel->check_size(n);
   VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());

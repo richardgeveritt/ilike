@@ -222,6 +222,9 @@ public:
   // Hessian at each point: hug and hop with metric = hessian), so adaptors
   // of a global covariance do not apply to it
   virtual bool uses_local_metric() const { return false; }
+  // (C3890) the last proposal is to count as rejected for an adaptor that
+  // aims at an acceptance rate (hug's, when its trajectory came back)
+  virtual bool turned_back() const { return false; }
 
   // The Gaussian parameters (mean, covariance, scale) of a variable, for
   // kernels that have them (random walk, Langevin, Barker); NULL otherwise.

@@ -507,6 +507,7 @@ stan_call <- function(env, name, a)
     log_sum_exp = { x = unlist(lapply(seq_len(n), all_of)); stan_scalar(max(x) + log(sum(exp(x - max(x))))) },
     dims = if (one) stan_make(stan_shape(a[[1]]), "scalar", 1, TRUE, dims = length(stan_shape(a[[1]]))),
     softmax = if (one) { x = a[[1]]; e = exp(all_of() - max(all_of())); x$v[] = e/sum(e); x$int = FALSE; x },
+    log_softmax = if (one) { x = a[[1]]; e = all_of() - max(all_of()); x$v[] = e - log(sum(exp(e))); x$int = FALSE; x },
     # (in increasing order, as Stan's; a vector's sign is arbitrary)
     eigenvalues_sym = if (one && a[[1]]$inner == "matrix") stan_make(rev(eigen(a[[1]]$v, symmetric = TRUE, only.values = TRUE)$values), "vector"),
     eigenvectors_sym = if (one && a[[1]]$inner == "matrix") stan_make({ Q = eigen(a[[1]]$v, symmetric = TRUE)$vectors; Q[, rev(seq_len(ncol(Q))), drop = FALSE] }, "matrix"),

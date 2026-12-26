@@ -87,7 +87,7 @@ test_that("every distribution of the language is written out or on the list of t
   listed = sub("^and the improper prior ", "", listed)
   expect_gt(length(listed), 20)
   priors = unique(subset(ilike:::builtin_table(), grepl("^prior", roles))$builtin)
-  known = c(names(ilike:::model_distributions), ilike:::model_distributions_not_described)
+  known = c(names(ilike:::model_distributions), names(ilike:::model_fields), ilike:::model_distributions_not_described)
   # (grid is made by the package, not written in files)
   expect_equal(setdiff(c(listed, priors), c(known, "grid")), character(0))
 })
@@ -150,8 +150,12 @@ test_that("every shipped model is written in both formats, as LaTeX that compile
       text = tryCatch(ilike::write_model(f, format = format), error = function(e) conditionMessage(e))
       if (!inherits(text, "ilike_text"))
         expect_match(text, "no model statements", info = f)
-      else if (format == "latex")
-        bodies = c(bodies, text)
+      else
+      {
+        expect_length(attr(text, "not_described"), 0)
+        if (format == "latex")
+          bodies = c(bodies, text)
+      }
     }
   expect_gt(length(bodies), 100)
   skip_on_cran()

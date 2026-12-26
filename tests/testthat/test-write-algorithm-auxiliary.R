@@ -257,7 +257,7 @@ test_that("split_merge: one use from one point, against the text", {
     replace(z, s, free[sample.int(length(free), max(blocks))][blocks])
   }
   # (labels, the start, particles, anchors, anneal, the scheme: with eight points most uses resample)
-  cases = list(list(3, c(1, 1, 2, 1, 2), 3, 2, FALSE, "stratified"), list(5, c(4, 4, 4, 4, 4), 2, 2, TRUE, "stratified"), list(5, c(1, 2, 2, 3, 3), 5, 3, FALSE, "stratified"),
+  cases = list(list(3, c(1, 1, 2, 1, 2), 3, 2, FALSE, "systematic"), list(5, c(4, 4, 4, 4, 4), 2, 2, TRUE, "systematic"), list(5, c(1, 2, 2, 3, 3), 5, 3, FALSE, "systematic"),
                list(2, c(1, 1, 1, 2, 1, 1, 1, 1), 8, 2, FALSE, "stratified"), list(2, c(1, 1, 1, 2, 1, 1, 1, 1), 8, 2, FALSE, "multinomial"), list(3, c(1, 1, 1, 1, 1, 1, 1, 2), 10, 3, TRUE, "residual"))
   for (case in cases)
   {
@@ -266,7 +266,7 @@ test_that("split_merge: one use from one point, against the text", {
     ones = paste(rep(1, K), collapse = ", ")
     in_new_folder(c(paste0("data { y = [", paste(y[1:n], collapse = ", "), "] }"), "model {", paste0("  p ~ dirichlet([", ones, "])"), paste0("  for (i in 1:", n, ") z[i] ~ categorical(p)"), paste0("  for (k in 1:", K, ") mu[k] ~ norm(0, 2)"),
                     paste0("  for (i in 1:", n, ") y[i] ~ norm(mu[z[i]], 0.5)"), "  integrate p with conjugate", "  integrate mu with conjugate", "}", "algorithm g {",
-                    paste0("  move s = conditional_smc(z, particles = ", case[[3]], ", sequence = split_merge(anchors = ", case[[4]], ", anneal = ", if (case[[5]]) "true" else "false", ")", if (case[[6]] != "stratified") paste0(", resampling_scheme = ", case[[6]]), ")"), "  termination = iterations(1)", "}"), function(file)
+                    paste0("  move s = conditional_smc(z, particles = ", case[[3]], ", sequence = split_merge(anchors = ", case[[4]], ", anneal = ", if (case[[5]]) "true" else "false", ")", if (case[[6]] != "systematic") paste0(", resampling_scheme = ", case[[6]]), ")"), "  termination = iterations(1)", "}"), function(file)
     {
       start = list(z = case[[2]])
       all_written(ilike::write_algorithm(MCMC(file, initial_values = list(start)), format = "markdown"), paste0("< ", format(case[[3]] / 2), "$, resample as given below"), paste("conditional", case[[6]], "resampling"), paste0("\\frac{", K, "!}"), if (case[[5]]) "\\zeta_{t}")

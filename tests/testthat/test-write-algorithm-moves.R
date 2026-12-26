@@ -387,7 +387,7 @@ test_that("surrogates and the shipped examples", {
   # a surrogate that no move uses is listed
   screened = c("cpp {", "double g(const Parameters &p, const Data &d) { return 0.0; }", "}", head(model, -1), "  surrogate cheap = density(log = cpp::g)", "}")
   in_new_folder(c(screened, "algorithm g {", "  move m = metropolis(norm_rw(v, 0.9))", "  termination = iterations(3)", "}"), function(file)
-    expect_equal(attr(ilike::write_algorithm(MCMC(file)), "not_described"), "cheap"))
+    { text = ilike::write_algorithm(MCMC(file), format = "markdown"); expect_length(attr(text, "not_described"), 0); expect_match(text, "## In the file, but not used\n\n- `cheap`: it is a surrogate", fixed = TRUE) })
 })
 
 # --- the options of the moves that follow a gradient ---

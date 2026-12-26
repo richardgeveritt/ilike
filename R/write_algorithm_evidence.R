@@ -175,8 +175,7 @@ describe_tempering <- function(run, path, ends, w)
   mark = function(argument) default_mark(argument, w)
   l = path$l
   inner = run$inner_runs[[1]]
-  if (!is.null(inner$weights$func))
-    not_described("simulated tempering with moves in random order")
+  random = !is.null(inner$weights$func)
   grid = if (is.null(run$grid)) path$values else run$grid
   n = length(grid)
   rounds = run$rounds
@@ -189,8 +188,8 @@ describe_tempering <- function(run, path, ends, w)
     document$steps(c(
       list(paste0("The pilot: for each $j$, run the chain below with $", l, " = ", l, "_{j}$ held, and $", short, "$ iterations in place of $N$. Leave out the first share of each. Set $c_{j}$ to the estimate of $\\log Z\\left(", l, "_{j}\\right) - \\log Z\\left(", l, "_{1}\\right)$ from the bridges below between neighbouring points.")),
       if (rounds > 1) list(paste0("For $r = 1, \\ldots, ", number_tex(rounds - 1), "$: run the chain over $X$ and $j$, in the next step, with $", short, "$ iterations, and set $c_{j} = \\hat{c}_{j}$, its estimates below.")),
-      list(c(list(paste0("Run the chain over $X$ and $j$ for $N$ iterations, from ", if (length(run$initial_values) > 0) "the initial value given" else "a draw from the prior", " and $j = 1$. One iteration is:")),
-             list(paste0("Change $X$ by the moves below, with $", l, " = ", l, "_{j}$."),
+      list(c(list(paste0("Run the chain over $X$ and $j$ for $N$ iterations, from ", if (length(run$initial_values) > 0) "the initial value given" else "a draw from the prior", " and $j = 1$. One iteration is", if (random) ", each with probability $\\frac{1}{2}$, one of these" else "", ":")),
+             list(paste0("Change $X$ by ", if (random) "one of the moves below, drawn as said there" else "the moves below", ", with $", l, " = ", l, "_{j}$."),
                   paste0("Propose $j' = j + 1$ or $j' = j - 1$, each with probability $\\frac{1}{2}$. If there is no such point $j$ does not change. Otherwise $j \\leftarrow j'$ with probability $\\min\\left\\{1, \\frac{q_{", l, "_{j'}}\\left(X\\right) e^{-c_{j'}}}{q_{", l, "_{j}}\\left(X\\right) e^{-c_{j}}}\\right\\}$."))),
            "Leave out the first share of its stored points. The estimates are, with averages over the $n$ others,"))),
     document$display(c(paste0("p_{j}\\left(X\\right) &= \\frac{q_{", l, "_{j}}\\left(X\\right) e^{-c_{j}}}{\\sum_{i} q_{", l, "_{i}}\\left(X\\right) e^{-c_{i}}}, \\quad \\bar{p}_{j} = \\frac{1}{n} \\sum_{X} p_{j}\\left(X\\right)"),

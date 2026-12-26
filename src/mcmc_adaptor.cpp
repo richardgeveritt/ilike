@@ -54,9 +54,14 @@ void MCMCAdaptor::adapt_unless_stopped(const AdaptationStep &step)
 {
   if (this->stopped)
     return;
-  this->adapt(step);
+  // (C3890) a proposal that counts as rejected (ProposalKernel::turned_back)
+  AdaptationStep seen = step;
+  double target = 0.0;
+  if ((this->proposal != NULL) && this->proposal->turned_back() && this->acceptance_target(target))
+    seen.acceptance_probability = 0.0;
+  this->adapt(seen);
   this->steps = this->steps + 1;
-  if ((this->until != NULL) && this->until->met(*this, step.acceptance_probability, this->steps))
+  if ((this->until != NULL) && this->until->met(*this, seen.acceptance_probability, this->steps))
   {
     this->stopped = true;
     this->stopped_at_step = this->steps;

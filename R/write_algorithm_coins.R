@@ -57,14 +57,17 @@ move_coins <- function(entry, kind, w)
   coins = intersect(used, coins)
   if (length(coins) == 0)
     return(integer(0))
-  other = c("multiple_try", "delayed_rejection", "screen", "exchange", "annealed", "averaged", "involution", "split_merge", "coupling", "subspace", "m_elements", jump_moves, particle_moves)
+  if (any(c("multiple_try", "annealed") %in% names(entry)))
+    stop("write_algorithm: the acceptance ratio of this move cannot be found from the flips of a coin (bernoulli_factory), so the run would stop.", call. = FALSE)
+  other = c("delayed_rejection", "screen", "split_merge", "coupling", "subspace", "m_elements", jump_moves, particle_moves)
   if ((w$run_name != "MCMC") || !(kind %in% c("m_proposal", "mh_proposal", "imh_proposal")) || any(other %in% names(entry)))
     not_described("a factor that it uses is known only through a coin (bernoulli_factory)")
   coins
 }
 
 # the decision, after R: from and to are what is replaced
-coin_decision <- function(coins, from, to, entry, w)
+# (keep = FALSE: the caller says what is kept)
+coin_decision <- function(coins, from, to, entry, w, keep = TRUE)
 {
   document = w$document
   rule = if (is.null(entry$acceptance)) "metropolis" else entry$acceptance$rule
@@ -83,7 +86,7 @@ coin_decision <- function(coins, from, to, entry, w)
     document$steps(c(if (portkey) list(paste0("With probability $1 - ", number_tex(entry$acceptance$beta), "$, reject the proposal, and stop.")),
       list(paste0("With probability $\\frac{R}{1 + R}$, flip ", coin, " at the ", first, " point. If ", heads, ", accept the proposal, and stop."),
            paste0("Otherwise flip ", coin, " at the ", second, " point. If ", heads, ", reject the proposal, and stop.")))),
-    document$paragraph(paste0("If the proposal is accepted, $", from, " \\leftarrow ", to, "$; otherwise $", from, "$ keeps its value. ",
+    document$paragraph(paste0(if (keep) paste0("If the proposal is accepted, $", from, " \\leftarrow ", to, "$; otherwise $", from, "$ keeps its value. ") else "",
       if (portkey) "The probability that it is accepted is a little smaller than that of Barker's rule for $R_{L}$, which is $R$ with $L$ in the place of $c$."
       else "The probability that it is accepted is $R_{L} / \\left(1 + R_{L}\\right)$, Barker's rule for $R_{L}$, which is $R$ with $L$ in the place of $c$.", " So the move leaves invariant the distribution with $L$ in the place of $c$. The flips are new each time.")))
 }

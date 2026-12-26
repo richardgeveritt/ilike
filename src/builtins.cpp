@@ -1763,7 +1763,7 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "esjd";
     b.description = "tunes the proposal for each particle from its squared jump distance (Fearnhead & Taylor 2013; "
-                    "Buchholz, Chopin & Jacob 2021): scale (norm_rw, mvnorm_rw, langevin), step and steps (hmc), step (nuts), "
+                    "Buchholz, Chopin & Jacob 2021): scale (norm_rw, mvnorm_rw, componentwise_rw, pc_rw, langevin), step and steps (hmc), step (nuts), "
                     "beta (pcn), delta (pcn_mala), fresh (the correlation of a move with fresh = s.inactive)";
     b.arguments = {the_variable(),
                    optional("scale", T::Vector, "the range of the first multipliers of the step (random walks, langevin)"),
@@ -1795,6 +1795,13 @@ static std::vector<Builtin> make_registry()
       PCNLangevinProposalKernel* pcn_mala = dynamic_cast<PCNLangevinProposalKernel*>(proposal);
       PCNProposalKernel* pcn = dynamic_cast<PCNProposalKernel*>(proposal);
       const double none = arma::datum::inf;
+      // (C3800) the thermostats derive from langevin's kernel, but have a step of
+      // their own and do not read a particle's value: the setting was taken and
+      // changed nothing. (With no acceptance step, the jump would also favour
+      // steps that are too large.)
+      if (dynamic_cast<ThermostatProposalKernel*>(proposal) != NULL)
+        Rcpp::stop("esjd does not tune ilike::sghmc or ilike::adaptive_langevin: with no acceptance step, the largest jumps come from "
+                   "steps that are too large. Use smc_adapt = gaussian() to set their mass from the particles.");
       if ((pcn == NULL) && a.given("beta"))
         Rcpp::stop("esjd: beta = [lower, upper] tunes pcn.");
       if ((pcn_mala == NULL) && a.given("delta"))
@@ -1880,7 +1887,7 @@ static std::vector<Builtin> make_registry()
         maximum = {none};
       }
       else
-        Rcpp::stop("esjd is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::langevin, ilike::hmc, ilike::nuts, "
+        Rcpp::stop("esjd is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::componentwise_rw, ilike::pc_rw, ilike::langevin, ilike::hmc, ilike::nuts, "
                    "ilike::pcn and ilike::pcn_mala.");
       bool model_scale = false;
       if (a.given("fresh"))
@@ -1992,9 +1999,13 @@ static std::vector<Builtin> make_registry()
     b.smc_adaptor = [](const BuiltinArguments &a, ProposalKernel *proposal) -> SMCAdaptor* {
       std::string variable = a.variable("variable");
       double constant = a.given("c") ? a.real("c") : -1.0;
-      // (C504) a local metric has no global covariance to set
-      if (proposal->uses_local_metric())
-        Rcpp::stop("smc_adaptor,ilike::gaussian: the proposal's metric is local (metric = hessian or hierarchical), so it has no covariance to set from the particles.");
+      // (C504) a local metric has no global covariance to set ((C3880) nor
+      // has langevin's; but gaussian(c) sets its scale, which it does use)
+      if (proposal->uses_local_metric() && !(a.given("c") && (dynamic_cast<LangevinProposalKernel*>(proposal) != NULL) &&
+                                             (dynamic_cast<HopProposalKernel*>(proposal) == NULL)))
+        Rcpp::stop(std::string("smc_adaptor,ilike::gaussian: the proposal's metric is local (metric = hessian, hierarchical or expanded_mean), so it has no covariance "
+                               "to set from the particles") + ((dynamic_cast<LangevinProposalKernel*>(proposal) != NULL) &&
+                                                              (dynamic_cast<HopProposalKernel*>(proposal) == NULL) ? "; gaussian(c) sets its scale, to c^2/d." : "."));
       // (C500) hop's scale is lambda^2, which does not follow c^2/d
       if (a.given("c") && (dynamic_cast<HopProposalKernel*>(proposal) != NULL))
         Rcpp::stop("smc_adaptor,ilike::gaussian: c sets a random walk's scale; hop's lambda is tuned with esjd(scale = [lower, upper]) (gaussian() sets its cov).");

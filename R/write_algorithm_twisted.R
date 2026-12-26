@@ -196,14 +196,13 @@ twisting_plan <- function(node, w, sampler, bridges = 1)
     if (is_given(a, "ess"))
       plan$ess = argument(a, "ess")
     # (between the runs of one factor, at different parameters; one run has no other)
-    if ((argument(a, "warm_start") != "none") && !identical(w$own_filter, TRUE))
-      not_described("its policy is kept from one run to the next (warm_start)")
+    plan$warm = argument(a, "warm_start")
+    if (identical(w$own_filter, TRUE) || ((sampler == "smc") && is.null(w$outer)))
+      plan$warm = "none"
     if (plan$coarse && (bridges == 1))
       stop("write_algorithm: controlled(start = \"coarse\") is for a filter with bridges, so the run would stop.", call. = FALSE)
     if ((sampler == "smc") && (plan$refine != "incremental"))
       stop("write_algorithm: SMC() refines the policy incrementally (refine), so the run would stop.", call. = FALSE)
-    if ((sampler == "smc") && !is.null(plan$ess))
-      not_described("twisting with a rule on the effective sample size")
     plan$settings = c(paste0("Twisting: ", document$code("controlled"), ", with ", if (is.null(plan$ess)) "$I = " else "at most $I = ", number_tex(plan$iterations), "$ fits of the policy", if (is_given(a, "iterations")) "" else " (default)"),
                       if (!is.null(plan$ess)) where_item("e", plan$ess, w, "the proportion of the particles that the effective sample size should reach"))
   }
@@ -250,6 +249,8 @@ policy_text <- function(plan, w, s, S, exact, bridged, sampler)
   size = if (plan$diagonal) "2 D + 1" else "D \\left(D + 1\\right) / 2 + D + 1"
   c(document$paragraph("The policy is found from earlier runs:"),
     document$steps(procedure),
+    if (identical(plan$warm, "fixed")) document$paragraph(paste0("This is done the first time only. The policy found then is kept, and every later run, at other values of ", if (smc) "$OUTER$" else "the parameters", ", is one run with it (warm start: fixed).")),
+    if (identical(plan$warm, "previous")) document$paragraph(paste0("The first time it starts as said. Later, at other values of ", if (smc) "$OUTER$" else "the parameters", ", it starts from the last policy found, whatever the values it was found for, in place of ", if (plan$coarse) "the coarse start" else paste0("$\\psi_{", s, "} = 1$"), " (warm start: previous). The policy then depends on where the sampler has been, so a sampler that uses these estimates is not guaranteed to leave its target invariant.")),
     if (plan$coarse) c(document$paragraph(paste0("The coarse start:")),
       document$steps(list(
         "Run this whole procedure, without a coarse start, for the filter without bridges: its steps are those of the data, $f$ is one step from one to the next, and it has a policy of its own. Let $X_{t, i}$ be the particles of its last run at step $t$, after the weighting.",

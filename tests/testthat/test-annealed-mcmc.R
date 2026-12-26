@@ -351,3 +351,21 @@ test_that("annealed moves with the geometric bridge", {
   expect_equal(mean(a), m, tolerance = 0.1)
   expect_equal(sd(a), s, tolerance = 0.1)
 })
+
+test_that("MCMC() warns when an annealed move keeps the random numbers of an estimate for ever", {
+  f = tempfile(fileext = ".ilike"); run = 0
+  on.exit(unlink(c(f, paste0("annealed_kept", 1:5)), recursive = TRUE), add = TRUE)
+  warned = function(reads, more = NULL)
+  {
+    writeLines(c("data { y = 0.9 }", "model {", "  s ~ norm(0, 1)", "  z ~ norm(s, 1)", "  u ~ norm(0, 1)", "  y ~ norm(z, 1)", paste0("  factor h += -3 * (u - ", reads, ")^2"), "  integrate u with is(points = 2)", "}",
+                 "algorithm mcmc {", "  move m = annealed(norm_rw(s, 1), bridges = 2, kernel = g)", "  move g = metropolis(norm_rw(z, 1))", more, "  termination = iterations(3)", "}"), f)
+    run <<- run + 1; found = character(0)
+    withCallingHandlers(ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = paste0("annealed_kept", run), initial_values = list(list(s = 0, z = 0)), seed = 1),
+                        warning = function(w) { found <<- c(found, conditionMessage(w)); invokeRestart("muffleWarning") })
+    found
+  }
+  expect_match(warned("s"), "the estimate of factor u is made again from the same random numbers", fixed = TRUE)
+  # (a move of its own on s, or a kernel that changes what the factor reads, makes new ones)
+  expect_length(warned("s", "  move r = metropolis(norm_rw(s, 0.5))"), 0)
+  expect_length(warned("s - z"), 0)
+})

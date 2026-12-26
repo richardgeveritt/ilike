@@ -117,9 +117,11 @@ names_in <- function(x, found = list(all = character(0), indexed = character(0))
   found
 }
 
-model_symbols <- function(trees, given)
+# (timed: names that take the subscript of a state-space model's index)
+model_symbols <- function(trees, given, timed = character(0))
 {
   found = names_in(trees)
+  found$indexed = c(found$indexed, timed)
   all_names = unique(found$all)
   symbols = vapply(all_names, function(n) default_symbol(n, n %in% found$indexed), character(1))
   names(symbols) = all_names
@@ -188,7 +190,7 @@ tex_part <- function(e, w)
          name = {
            if (nzchar(e$namespace) || !(e$name %in% names(w$symbols)))
              not_described(paste0("it uses ", source_text(e)))
-           symbol = w$symbols[[e$name]]
+           symbol = timed_symbol(e$name, w)
            part(symbol, if (grepl("^", symbol, fixed = TRUE)) 4 else 5)
          },
          index = {
@@ -196,7 +198,9 @@ tex_part <- function(e, w)
            if (!identical(e$target$expression, "name"))
              not_described("it indexes an expression")
            indices = vapply(e$indices, index_tex, character(1), w = w)
-           part(paste0(target$tex, "_{", paste(indices, collapse = ", "), "}"), target$level)
+           indices = paste(indices, collapse = ", ")
+           timed = e$target$name %in% names(w$timed) # (x_{t} and its element 1: x_{t, 1})
+           part(if (timed) with_subscript(target$tex, indices) else paste0(target$tex, "_{", indices, "}"), target$level)
          },
          vector = {
            rows = vapply(e$elements, function(x) identical(x$expression, "vector"), logical(1))
@@ -328,8 +332,18 @@ call_tex <- function(e, w)
                return(part(paste0("\\operatorname{diag}", bracketed(paste(vapply(x$elements, tex, character(1), w = w), collapse = ", ")))))
            })
   }
+  if ((n == 1) && (f %in% c("length", "nrow", "ncol")))
+  {
+    w$notes = unique(c(w$notes, switch(f, length = "$\\operatorname{length}(y)$ is the number of elements of $y$.", nrow = "$\\operatorname{nrow}(y)$ is the number of rows of $y$.", ncol = "$\\operatorname{ncol}(y)$ is the number of columns of $y$.")))
+    return(part(paste0("\\operatorname{", f, "}", bracketed(text))))
+  }
   if (n == 2)
     switch(f,
+           rep = {
+             w$notes = unique(c(w$notes, "$\\mathbf{1}_{n}$ is a vector of $n$ ones."))
+             ones = paste0("\\mathbf{1}_{", text[2], "}")
+             return(if (is_number(arguments[[1]], 1)) part(ones) else part(paste0(at_level(parts[[1]], 2), " \\, ", ones), 2))
+           },
            pow = return(binary_tex(list(expression = "binary", operator = "^", left = arguments[[1]], right = arguments[[2]]), w)),
            equals = return(part(paste0("\\mathbf{1}\\left\\{", text[1], " = ", text[2], "\\right\\}"))),
            solve = return(part(paste0(at_level(parts[[1]], 5), "^{-1} \\, ", at_level(parts[[2]], 3)), 2)))
@@ -446,8 +460,7 @@ model_distributions = list(
                  "$S \\sim \\mathrm{Whittle}(f)$ means that the ordinates $S_{k}$ are independent and exponential with means $f_{k}$; $\\mathrm{Whittle}(f, w)$ multiplies the log-likelihood by $w$."))
 
 # distributions of the language that are listed under "Not described" for now
-model_distributions_not_described = c("besag", "pc_bym2_phi", "bym2", "abc_uniform", "abc_gaussian", "dirichlet_process", "pitman_yor",
-                                      "ising", "potts", "unnormalised")
+model_distributions_not_described = "unnormalised"
 
 # the arguments of a call in the order of the names in formal, as R matches them
 matched_arguments <- function(call, formal, optional = character(0))
@@ -490,6 +503,10 @@ distribution_tex <- function(call, w)
     inner = if (length(a) == 2) distribution_tex(a[[1]], w) else distribution_tex(list(expression = "call", "function" = "flat", namespace = "", arguments = list()), w)
     return(paste0("\\mathrm{Ordered}_{", size, "}", bracketed(inner)))
   }
+  if ((f == "whittle") && (call_of(call$arguments[[1]], spectral_densities) || ("mean" %in% names(call$arguments))))
+    return(whittle_series_tex(call, w))
+  if (f %in% names(model_fields))
+    return(model_fields[[f]](call, w))
   entry = model_distributions[[f]]
   if (is.null(entry))
     not_described(paste("the distribution", f, "is not written out yet"))
@@ -549,7 +566,10 @@ structured_prior <- function(st, w)
       w$factors = c(w$factors, f_name)
     }
     else if (constraint == "exact")
+    {
+      w$exact_sums = TRUE
       lines = c(lines, paste0(total, " &= 0"))
+    }
     else if (constraint != "none")
       not_described(paste("it has constraint =", constraint))
     w$notes = unique(c(w$notes, paste0("$", name, "$ is a random walk whose first ", if (f == "rw1") "element has" else "two elements have",
@@ -562,8 +582,12 @@ structured_prior <- function(st, w)
 
 factor_symbol <- function(name) paste0("f_{", upright(name), "}")
 
+# (w$range: the times at which a statement of a state-space model holds)
 with_loops <- function(text, loops, w)
-  if (length(loops) == 0) text else paste0(text, ", && ", loops_tex(loops, w))
+{
+  over = c(w$range, if (length(loops) > 0) loops_tex(loops, w))
+  if (length(over) == 0) text else paste0(text, ", && ", paste(over, collapse = ", \\; "))
+}
 
 tilde_line <- function(st, loops, w)
   with_loops(paste0(tex(st$target, w), " &\\sim ", distribution_tex(st$value, w)), loops, w)
@@ -603,8 +627,9 @@ sde_statement <- function(st, loops, w)
   time = "t" # (in a state-space model a t of the file is the time too)
   brownian = unused(c("W", "B", "\\mathrm{W}"))
   state = column(vapply(names_of_state, function(n) w$symbols[[n]], character(1)))
+  # (each explained in the notation)
   function_of = function(e, arguments)
-    if ((e$expression %in% c("name")) && nzchar(e$namespace)) paste0(upright(e$name), arguments) else NULL
+    if ((e$expression == "name") && nzchar(e$namespace)) value_part(e, w, "f", of = if (nzchar(arguments)) sub("^\\\\left\\((.*)\\\\right\\)$", "\\1", arguments) else NULL)$tex else NULL
   # a matrix: a number, a name, an expression, or a function of the file (of the parameters)
   factor = function(e, first = FALSE)
   {
@@ -639,6 +664,7 @@ sde_statement <- function(st, loops, w)
   w$lines = c(w$lines, paste0("\\mathrm{d} ", state, " &= ", drift, " \\, \\mathrm{d} ", time, " + ", factor(a[["diffusion"]]), " \\, \\mathrm{d} ", brownian))
   w$notes = unique(c(w$notes, paste0("$", brownian, "$ is a Brownian motion", if (length(names_of_state) > 1) " (a vector of independent ones)" else "", ".")))
   w$random = unique(c(w$random, names_of_state))
+  w$sde_state = c(w$sde_state, names_of_state)
 }
 # x[1] of a state of one element, in its drift, as x
 whole_state_name <- function(e, name)
@@ -713,7 +739,30 @@ whole_state_element <- function(e, name)
   lapply(e, whole_state_element, name = name)
 }
 
+# one statement: those of a state-space model at the times at which they hold
 model_statement <- function(st, loops, w)
+{
+  if (is_time_statement(st))
+    return(invisible(NULL))
+  own = switch(st$keyword, transition = transition_statement, integrate = integrate_statement, reparameterise = reparameterise_statement, NULL)
+  if (!is.null(own))
+  {
+    if (length(loops) > 0)
+      not_described("it is in a loop")
+    return(own(st, w))
+  }
+  if (is.null(w$time) || (st$operator == "="))
+    return(plain_statement(st, loops, w))
+  target = if (identical(st$operator, "~") && is_sde_call(st$value)) NULL else listed_names(st$target)
+  if ((st$operator == "~") && !is.null(target) && all(target %in% w$time$states))
+    at_time(w, number_tex(w$time$first), plain_statement(st, loops, w))
+  else if ((st$operator == "+=") || (!is.null(target) && any(target %in% w$time$timed)) || ((st$operator == "~") && !is.null(target)))
+    at_time(w, w$time$i, plain_statement(st, loops, w), range = time_range(w))
+  else
+    plain_statement(st, loops, w)
+}
+
+plain_statement <- function(st, loops, w)
 {
   keyword = st$keyword
   op = st$operator
@@ -724,6 +773,8 @@ model_statement <- function(st, loops, w)
     sde_statement(st, loops, w)
   else if ((keyword == "") && (op == "~"))
   {
+    if (call_of(st$value, "unnormalised"))
+      return(unnormalised_statement(st, loops, w))
     if (length(st$body) > 0)
       not_described("a distribution written as a block is not written out yet")
     structured = identical(st$value$expression, "call") && (st$value[["function"]] %in% c("iid", "rw1", "rw2", "ar1"))
@@ -746,7 +797,11 @@ model_statement <- function(st, loops, w)
       w$lines = c(w$lines, paste0("@", term$name))
     w$terms[[term$name]] = c(w$terms[[term$name]], list(term))
   }
-  else if ((keyword %in% c("prior", "factor")) && (op == "=") && (length(loops) == 0))
+  else if ((keyword == "factor") && (op == "=") && (length(loops) == 0) && call_of(st$value, c("linear_gaussian", "nonlinear_gaussian")))
+    gaussian_data_statement(st, w)
+  else if ((keyword %in% c("factor", "surrogate")) && (op == "=") && (length(loops) == 0) && call_of(st$value, model_likelihoods))
+    likelihood_statement(st, w)
+  else if ((keyword %in% c("prior", "factor", "surrogate")) && (op == "=") && (length(loops) == 0))
     w$functions = c(w$functions, list(function_factor(st, w)))
   else if ((keyword == "rate") && (op == "="))
     w$rates[[st$target$name]] = st$value
@@ -773,11 +828,13 @@ function_factor <- function(st, w)
       keys = rep("", length(arguments))
     keys[(keys == "") & (seq_along(keys) == 1)] = first
     # (the ones that give derivatives or draws do not change the density)
-    aside = c("simulate", "gradient", "second_gradient", "hessian")
+    aside = c("simulate", "gradient", "second_gradient", "hessian", "maximum", "reads")
     for (k in seq_along(keys))
     {
       if ((keys[k] == first) && foreign(arguments[[k]]))
         out$log = source_text(arguments[[k]])
+      else if ((keys[k] == "previous") && !is.null(w$time))
+        out$previous = listed_names(arguments[[k]])
       else if (keys[k] == "rate")
         out$rate = at_level(tex_part(arguments[[k]], w), 2)
       else if (keys[k] %in% aside)
@@ -800,6 +857,9 @@ variables_read <- function(e)
     return(character(0))
   if (identical(e$expression, "name"))
     return(if (identical(e$namespace, "")) e$name else character(0))
+  # (settings such as constraint = exact name no variable)
+  if (identical(e$expression, "call") && !is.null(names(e$arguments)))
+    e$arguments = e$arguments[!(names(e$arguments) %in% c("constraint", "scaled", "normaliser", "simulate", "gradient", "likelihood", "statistic"))]
   found = unique(unlist(lapply(e, variables_read)))
   if (identical(e$expression, "sum")) setdiff(found, e$index) else found
 }
@@ -929,7 +989,7 @@ document_writer <- function(format)
 #'
 #' Writes the model of an ilike file in LaTeX or markdown: its data, constants and parameters, its statements as equations, and the functions it uses. The model is read, not compiled or run, and it is written as in the file (constants keep their names).
 #'
-#' Every statement is either written exactly or listed, with its source, in a section "Not described", so that nothing is left out without saying so. Written out now are the distributions of model statements (section "Model statements" of the book), loops, deterministic nodes, differential equations (\code{ode}, and \code{sde} for a state), terms \code{factor name += ...} and losses, learning rates, the priors \code{iid}, \code{rw1}, \code{rw2} and \code{ar1}, and priors and likelihoods given by functions, which are named with their source in the file. Not yet written out are state-space models (\code{transition}, \code{time}), simulation-based and algorithmic likelihoods (\code{sbi}, \code{pf}, ...), \code{integrate}, and unnormalised distributions. The algorithm sections are not part of the model.
+#' Every statement is either written exactly or listed, with its source, in a section "Not described", so that nothing is left out without saying so. Written out now are the distributions of model statements (section "Model statements" of the book), loops, deterministic nodes, differential equations (\code{ode}, and \code{sde} for a state), terms \code{factor name += ...} and losses, learning rates, the priors \code{iid}, \code{rw1}, \code{rw2} and \code{ar1}, and priors and likelihoods given by functions, which are named with their source in the file. State-space models are written with their times (\code{time = ssm(...)}), transitions and measurements, and so are the Gaussian data models. For a likelihood made by simulation (\code{sbi}) the text says what it is an expectation or a density of, and for one computed by a filter (\code{pf(inner)}, ...) the imported model is written too. Variables that are integrated out (\code{integrate}), \code{reparameterise}, surrogates, \code{pro}, spectral likelihoods, the priors \code{besag} and \code{bym2}, partitions, and Ising and Potts fields are written as well, and so are distributions known up to a constant (\code{unnormalised(...)}, by a function or by a block of statements), \code{multifidelity}, and the points of an integral that are kept as a variable (\code{as = T}). How an estimate is computed is for \code{\link{write_algorithm}}. The algorithm sections are not part of the model.
 #'
 #' Normal distributions are written with their variance, although \code{norm} takes a standard deviation in the file; the notation of each distribution used is explained in the output.
 #'
@@ -950,6 +1010,14 @@ write_model <- function(filenames, format = c("latex", "markdown"), file = NULL,
                         max_values = 12, standalone = FALSE, strict = FALSE)
 {
   format = match.arg(format)
+  text = model_text(filenames, format, symbols, code, max_values, strict, file, overwrite)
+  finish_document(text$lines, format, standalone, file, text$missing)
+}
+
+# The lines of the text for the files of one model, and what is not described in them. alias: the name under which
+# another model imports it (its headings then have the name); importing: the files of the models around it
+model_text <- function(filenames, format, symbols, code, max_values, strict, file = NULL, overwrite = FALSE, alias = NULL, importing = character(0))
+{
   if (!is.character(filenames) || (length(filenames) == 0))
     stop("write_model: give the name of an ilike file (or several); a compiled recipe no longer has the model's statements.", call. = FALSE)
   for (f in filenames)
@@ -970,25 +1038,45 @@ write_model <- function(filenames, format = c("latex", "markdown"), file = NULL,
   statements = function(kind) do.call(c, lapply(of_kind(kind), function(s) s$statements))
   model = statements("model")
   if (length(model) == 0)
-    stop("write_model: ", paste(filenames, collapse = ", "), " has no model statements.", call. = FALSE)
+    stop(structure(class = c("ilike_no_model", "error", "condition"), list(message = paste0("write_model: ", paste(filenames, collapse = ", "), " has no model statements."), call = NULL)))
 
   data = statements("data")
   constants = statements("constants")
   parameters = statements("parameters")
   target_names = function(x) unlist(lapply(x, function(st) st$target$name))
   document = document_writer(format)
+  if (!is.null(alias))
+  {
+    plain_heading = document$heading
+    document$heading = function(text) plain_heading(paste0("Model ", document$code(alias), ": ", tolower(substr(text, 1, 1)), substr(text, 2, nchar(text))))
+  }
 
   # what the statements' visit collects
   w = new.env()
+  w$code = document$code
   w$symbols = model_symbols(list(model, data, constants, parameters), symbols)
+  w$notes = character(0)
+  w$time = find_time(model, data, w)
+  if (!is.null(w$time))
+  {
+    w$symbols = model_symbols(list(model, data, constants, parameters), symbols, w$time$timed)
+    w$time = find_time(model, data, w)
+  }
   w$constant_types = list()
   for (st in constants)
     w$constant_types[[st$target$name]] = if (st$keyword == "integer") "int" else st$keyword
-  w$code = document$code
   w$lines = w$random = w$read = w$defined = w$notes = w$factors = character(0)
   w$terms = w$functions = w$rates = w$missing = list()
   w$matrix_product = FALSE
+  w$timed = NULL
+  w$integrated = list()
+  w$given_functions = list()
+  w$exact_sums = FALSE
+  w$letters = w$sde_state = w$observed_by_factors = w$factor_variables = character(0)
   walk_statements(model, list(), w)
+
+  if (!is.null(w$time))
+    w$random = unique(c(w$random, w$time$states))
 
   # the factors made of terms, each on the line of its first term
   for (name in names(w$terms))
@@ -1009,8 +1097,9 @@ write_model <- function(filenames, format = c("latex", "markdown"), file = NULL,
       total = paste0(if (any(losses)) "-" else "", if (is.null(rate)) "" else paste0(at_level(tex_part(rate, w), 2), " \\, "),
                      if (single) total else bracketed(total))
     }
-    w$lines[w$lines == paste0("@", name)] = paste0("\\log ", factor_symbol(name), " &= ", total)
-    w$factors = c(w$factors, factor_symbol(name))
+    symbol = if (is.null(w$time)) factor_symbol(name) else with_subscript(factor_symbol(name), w$time$i)
+    w$lines[w$lines == paste0("@", name)] = paste0("\\log ", symbol, " &= ", total, if (is.null(w$time)) "" else paste0(", && ", time_range(w)))
+    w$factors = c(w$factors, symbol)
   }
   # (a rate for something that is not described cannot be explained)
   for (name in setdiff(names(w$rates), w$random))
@@ -1049,52 +1138,86 @@ write_model <- function(filenames, format = c("latex", "markdown"), file = NULL,
     add(document$items(parameter_items(parameters, w)))
   }
 
-  add(document$heading("Model"))
+  add(document$heading(if (is.null(alias)) "Model" else "Statements"))
   if (length(w$lines) > 0)
     add(document$display(w$lines))
+  if (!is.null(w$time))
+    add(time_text(w, document))
   if (length(w$functions) > 0)
   {
-    add(document$paragraph("Densities given by functions:"))
+    add(document$paragraph(if (all(vapply(w$functions, function(f) is.null(f$text), logical(1)))) "Densities given by functions:" else "Densities given in other ways:"))
     add(document$items(vapply(w$functions, function(f)
     {
-      symbol = factor_symbol(f$name)
-      paste0("$", symbol, "$, ", if (f$kind == "prior") "a prior density" else if (f$loss) "a loss" else "a likelihood factor",
+      timed = !is.null(w$time) && (f$kind != "prior")
+      symbol = if (timed) with_subscript(factor_symbol(f$name), w$time$i) else factor_symbol(f$name)
+      kind = switch(f$kind, prior = if (is.null(w$time)) "a prior density" else paste("the density of the state at index", number_tex(w$time$first)),
+                    surrogate = "a surrogate (not part of the posterior density; moves may use it to screen their proposals)", if (isTRUE(f$loss)) "a loss" else "a likelihood factor")
+      if (!is.null(f$text))
+        return(paste0("$", symbol, "$, ", kind, ", ", document$code(f$source), if (startsWith(f$text, "which")) ", " else ": ", if (!is.null(w$copies) && (f$name == w$copies$name)) paste(f$text, w$copies$text(w$copies$inner %in% w$random)) else f$text))
+      paste0("$", symbol, "$, ", kind,
              ", with $\\log ", symbol, "$ equal to ",
              if (is.null(f$rate)) (if (f$loss) "minus " else "") else paste0("$", if (f$loss) "-" else "", f$rate, "$ times "),
              "the value of ", document$code(f$log),
+             if (timed) paste0(" at the state, the data and the time of index $", w$time$i, "$") else "",
+             if (is.null(f$previous)) "" else paste0(", which also reads $", paste(vapply(f$previous, function(n) with_subscript(w$symbols[[n]], paste(w$time$i, "- 1")), character(1)), collapse = "$, $"), "$ (at the first index there is no such factor)"),
              if (length(f$also) == 0) "" else paste0(" (also given: ", paste(vapply(f$also, document$code, character(1)), collapse = ", "), ")"))
     }, character(1))))
-    w$factors = c(w$factors, vapply(w$functions, function(f) factor_symbol(f$name), character(1)))
+    shown = Filter(function(f) f$kind != "surrogate", w$functions)
+    w$factors = c(w$factors, vapply(shown, function(f) if (is.null(w$time) || (f$kind == "prior")) factor_symbol(f$name) else with_subscript(factor_symbol(f$name), w$time$i), character(1)))
   }
 
-  symbols_of = function(x) paste0("$", paste(vapply(x, function(n) w$symbols[[n]], character(1)), collapse = "$, $"), "$")
+  symbols_of = function(x) paste0("$", paste(vapply(x, over_time, character(1), w = w), collapse = "$, $"), "$")
+  integrated = unlist(lapply(w$integrated, function(x) x$names))
   sentences = character(0)
   if (data_known)
   {
-    observed = intersect(w$random, data_names)
-    unknown = setdiff(w$random, data_names)
+    # (a file that another imports may leave its data to that one)
+    if (!is.null(alias))
+      data_names = unique(c(data_names, w$observed_by_factors))
+    observed = intersect(unique(c(w$random, w$observed_by_factors)), data_names)
+    unknown = setdiff(w$random, c(data_names, integrated, w$reparameterised$variable))
+    unknown = c(unknown, setdiff(w$reparameterised$new, integrated))
     if (length(observed) > 0)
       sentences = c(sentences, paste0("Observed: ", symbols_of(observed), "."))
     if (length(unknown) > 0)
       sentences = c(sentences, paste0("Unknown: ", symbols_of(unknown), "."))
+    if (length(integrated) > 0)
+      sentences = c(sentences, paste0("Integrated out: ", symbols_of(integrated), "."))
     # (names whose prior is a function's, or in another file)
-    read = setdiff(w$read, c(w$random, w$defined, data_names, target_names(constants)))
-    if (length(read) > 0)
+    read = setdiff(w$read, c(w$random, w$defined, data_names, target_names(constants), w$time$index, w$time$time, w$time$difference))
+    if ((length(read) > 0) && !is.null(alias))
+      sentences = c(sentences, paste0("Given by the model that imports this one: ", symbols_of(read), "."))
+    else if (length(read) > 0)
       sentences = c(sentences, paste0("Also unknown, with no distribution in the equations: ", symbols_of(read), "."))
   }
   else if (length(w$random) > 0)
     sentences = c(sentences, "The variables with distributions that are among the data are observed; the others are unknown.")
-  parts = c(if (length(w$random) > 0) "the densities of the variables with distributions",
-            if (length(w$factors) > 0) paste0("$", paste(w$factors, collapse = "$, $"), "$"))
+  with_density = setdiff(w$random, w$factor_variables)
+  parts = c(if (length(with_density) > 0) paste0("the densities of the variables with distributions", if (is.null(w$time)) "" else if (length(w$factors) > 0) ", at every index," else ", at every index"),
+            if (length(w$factors) > 0) paste0("$", paste(w$factors, collapse = "$, $"), "$", if (is.null(w$time) || !any(grepl(with_subscript("", w$time$i), w$factors, fixed = TRUE) | grepl(paste0(", ", w$time$i, "}"), w$factors, fixed = TRUE))) "" else paste0(" for every $", w$time$i, "$")))
+  if (!is.null(w$copies))
+  {
+    # (pro: the priors of the copies, and the score of their mixture)
+    parts = c("the prior densities of all the copies", paste0("$", paste(setdiff(w$factors, factor_symbol(w$copies$inner)), collapse = "$, $"), "$"))
+  }
   if (length(parts) > 0)
-    sentences = c(sentences, paste0("The posterior density of the unknowns is proportional to the product of ", paste(parts, collapse = " and "), ".",
+    sentences = c(sentences, paste0("The ", if (is.null(alias)) "posterior density of the unknowns" else "density of the unknowns and the data", " is ", if (is.null(alias)) "proportional to " else "", "the product of ", paste(parts, collapse = " and "),
+                                    if (length(integrated) > 0) paste0(", integrated over ", symbols_of(integrated)) else "", ".",
                                     if (length(w$missing) > 0) " This leaves out what is listed under \"Not described\"." else ""))
   for (name in names(w$rates))
     sentences = c(sentences, paste0("In that product the density of $", w$symbols[[name]], "$ is raised to the power $", tex(w$rates[[name]], w), "$."))
+  if (!is.null(w$reparameterised))
+    sentences = c(sentences, w$reparameterised$text)
+  sentences = c(sentences, vapply(w$integrated, integral_text, character(1), w = w))
+  # (ilike cannot tell what a function reads: it takes it in when it can only read what is integrated)
+  given = vapply(Filter(function(f) is.null(f$text) && (f$kind == "factor"), w$functions), function(f) factor_symbol(f$name), character(1))
+  if ((length(integrated) > 0) && (length(given) > 0) && is.null(w$reparameterised) && (length(setdiff(unknown_names(w, data_names), integrated)) > 0))
+    sentences = c(sentences, paste0("$", paste(given, collapse = "$, $"), "$, given by a function, is taken not to depend on ", symbols_of(integrated), "."))
   add(document$paragraph(paste(sentences, collapse = " ")))
 
   if (w$matrix_product)
     w$notes = c(w$notes, "Products of matrices and vectors are matrix products, a vector being taken as a row or a column as the sizes need; that of two vectors of the same length is their inner product.")
+  w$notes = c(w$notes, function_notes(w))
   if (length(w$notes) > 0)
   {
     add(document$heading("Notation"))
@@ -1108,11 +1231,28 @@ write_model <- function(filenames, format = c("latex", "markdown"), file = NULL,
     add(document$items(vapply(w$missing, function(m)
       paste0(document$code(m$source), ": ", if (format == "latex") escape_latex(m$reason) else m$reason, "."), character(1))))
   }
+  # the models it imports, each written after it
   imports = of_kind("import")
+  missing = vapply(w$missing, function(m) m$source, character(1))
+  inner = character(0)
   if (length(imports) > 0)
   {
     add(document$heading("Imported files"))
     add(document$items(vapply(imports, function(s) paste0(document$code(s$alias), ": ", document$code(s$path)), character(1))))
+    around = c(importing, normalizePath(filenames, mustWork = FALSE))
+    for (s in imports)
+    {
+      path = Filter(file.exists, unique(c(file.path(dirname(filenames), s$path), s$path)))
+      if (!grepl("\\.ilike$", s$path) || (length(path) == 0) || (normalizePath(path[1]) %in% around))
+        next
+      text = tryCatch(model_text(path[1], format, symbols, code, max_values, strict, alias = s$alias, importing = around),
+                      ilike_no_model = function(e) NULL)
+      if (!is.null(text))
+      {
+        inner = c(inner, text$lines)
+        missing = c(missing, text$missing)
+      }
+    }
   }
 
   # the code sections in a language of which the model uses a function
@@ -1121,8 +1261,10 @@ write_model <- function(filenames, format = c("latex", "markdown"), file = NULL,
     for (language in intersect(c("cpp", "r", "py", "jl"), used))
       add(code_section(of_kind(language), language, document))
 
-  finish_document(out, format, standalone, file, vapply(w$missing, function(m) m$source, character(1)))
+  list(lines = c(out, inner), missing = missing)
 }
+
+unknown_names <- function(w, data_names) setdiff(c(setdiff(w$random, w$reparameterised$variable), w$reparameterised$new, w$read), c(data_names, w$defined))
 
 # --- shared with write_algorithm() ---------------------------------------------------
 

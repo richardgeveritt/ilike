@@ -643,7 +643,7 @@ factor_is_estimated <- function(f)
   if (!is.list(f))
     return(FALSE)
   inner = f$algorithmic_likelihood
-  (!is.null(f$sbi_likelihood) && is.null(f$bernoulli_factory)) || !is.null(f$bernoulli_factory$points) || !is.null(f$unnormalised_normaliser) ||
+  (!is.null(f$sbi_likelihood) && is.null(f$bernoulli_factory)) || !is.null(f$bernoulli_factory$points) || !is.null(f$multifidelity) || !is.null(f$unnormalised_normaliser) ||
     (!is.null(inner) && !(inner$type %in% c("kf", "ssm", "forward", "laplace")) && is.null(inner$parameters$as))
 }
 

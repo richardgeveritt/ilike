@@ -436,10 +436,26 @@ def ordered():
     return model
 
 
+def softmaxes():
+    rng = np.random.default_rng(5)
+    x, g = rng.normal(size=6).round(2), np.array([0, 2, 1, 1, 0, 2])
+    with pm.Model() as model:
+        a = pm.Normal("a", 0, 1, shape=3)
+        b = pm.Normal("b", 0, 1, shape=3)
+        w = pm.Normal("w", 0, 1, shape=(3, 2))
+        pm.Categorical("g", logit_p=a + x[:, None] * b, observed=g)
+        pm.Categorical("h", p=pm.math.softmax(a - b), observed=[1, 2])
+        pm.Categorical("m", logit_p=a + pm.math.dot(np.outer(x[:3], [1, 2]), w.T), observed=[2, 0, 1])
+        pm.Potential("log_m", pt.log(pm.math.softmax(pm.math.dot(np.outer(x[:3], [1, 2]), w.T), axis=1))[1, 2])
+        pm.Potential("logs", pt.log(pm.math.softmax(w, axis=0)).sum() + pt.special.log_softmax(a)[1])
+        pm.Normal("z", 3 * pm.math.softmax(w, axis=None)[2, 1], 1, observed=0.4)
+    return model
+
+
 MODELS = [schools, schools_centred, regression, counts, distributions, indexing, series, discrete, arithmetic, matrices,
           categories, potentials, covariances, switches,
           mixtures, zero_inflated, ordered, patterns, factors,
-          truncated, log_densities, scans]
+          truncated, log_densities, scans, softmaxes]
 
 
 def covariance_coordinates(packed):

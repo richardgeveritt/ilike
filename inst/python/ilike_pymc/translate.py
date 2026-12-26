@@ -11,6 +11,7 @@ vectors and matrices: `whole(node, indices)` writes one with ilike's own matrix
 operations, some of the indices standing for a whole axis, and what these
 cannot express is written out as a vector or matrix of elements.
 """
+import functools
 import itertools
 import math
 import operator
@@ -65,6 +66,7 @@ ORDERED = {"norm", "lnorm", "gamma", "unif", "exp", "tnorm", "beta", "invgamma",
            "halft", "weibull", "laplace", "logis", "flat"}
 REAL_LINE = {"NormalRV", "StudentTRV", "CauchyRV", "LaplaceRV", "LogisticRV"}
 MIXTURE = "MixtureRV"
+LONGEST_MAXIMUM = 50    # elements whose maximum is written out
 LONGEST_MIXTURE = 50     # components
 LKJ = "_LKJCholeskyCovRV"
 LONGEST_CHOLESKY = 6     # (each element of a Cholesky factor computes the ones before it again)
@@ -858,14 +860,63 @@ class Translator:
         return self.total([shape[a] for a in node["axes"]], term)
 
     def element_softmax(self, node, indices):
-        shape = self.nodes[node["input"]]["shape"]
+        """An element of softmax(x) or of its log: of a node of the file, where it can be one."""
+        if "written" not in node:
+            node["written"] = self.synthetic(dict(node, kind="softmax_form", as_log=node["kind"] == "log_softmax"))
+        return self.element_of_node(node["written"], node["kind"], indices)
 
-        def term(inner):
+    element_log_softmax = element_softmax
+
+    def synthetic(self, node):
+        self.nodes.append(node)
+        return len(self.nodes) - 1
+
+    def element_of_node(self, k, base, indices):
+        """An element of node k, given a name of its own in the file when it is a number, vector or matrix."""
+        if len(self.nodes[k]["shape"]) <= 2:
+            try:
+                return Text(self.target(self.matrix_node(k, base), indices))
+            except NeedsNumber:
+                pass
+        return self.element(k, indices)
+
+    def element_softmax_form(self, node, indices):
+        """exp(x[k]) / sum(exp(x)), while the sum is far from overflow and from 0 (330: the ratio, and the
+        sum's square, which the gradient divides by, are then in range too). Beyond that, by the differences
+        x - x[k], and for the log with the largest x taken out."""
+        axes, shape = node["axes"], self.nodes[node["input"]]["shape"]
+        sizes = [shape[a] for a in axes]
+
+        def x(inner):
             inner = list(inner)
-            at = [inner.pop(0) if a in node["axes"] else i for a, i in enumerate(indices)]
-            return Text(f"exp({self.element(node['input'], at).text})")
+            return self.element(node["input"], [inner.pop(0) if a in axes else i for a, i in enumerate(indices)])
 
-        return self.divide(term([indices[a] for a in node["axes"]]), self.total([shape[a] for a in node["axes"]], term))
+        def own():
+            return x([indices[a] for a in axes])
+
+        def largest():
+            places = itertools.product(*[[Index(number=k + 1) for k in range(size)] for size in sizes])
+            return Text(functools.reduce(lambda a, b: f"max({a}, {b})", [x(place).text for place in places]))
+
+        def total(taken):      # (what is taken away is written within the sum, so its own sums have other indices)
+            return self.total(sizes, lambda inner: Text(f"exp({x(inner).text} - {taken().within(PRODUCT)})")).text
+
+        if "total" not in node:
+            exponentials = self.synthetic({"kind": "function", "function": "Exp", "inputs": [node["input"]], "shape": shape})
+            node["total"] = self.synthetic({"kind": "sum", "input": exponentials, "axes": axes,
+                                            "shape": [s for a, s in enumerate(shape) if a not in axes]})
+        whole = self.element_of_node(node["total"], "total", [i for a, i in enumerate(indices) if a not in axes])
+        near, ratio = f"abs(log({whole.text})) < 330", self.divide(Text(f"exp({own().text})"), whole).text
+        if not node["as_log"]:
+            apart = total(own)
+            return Text(f"ifelse({near}, {ratio}, ifelse({apart} < 1e300, exp(-log({apart})), 0))")
+        far = f"-log({total(own)})"
+        if math.prod(sizes) <= LONGEST_MAXIMUM:
+            try:
+                far = f"{own().within(PRODUCT)} - {largest().text} - log({total(largest)})"
+            except NeedsNumber:
+                pass
+        return Text(f"ifelse({near} && {own().within(PRODUCT)} > -330, log({ratio}), {far})")
 
     def element_diagonal(self, node, indices):
         i, j = indices
@@ -1009,6 +1060,11 @@ class Translator:
             return self.element(node["inputs"][1], self.broadcast(node["inputs"][1], indices))
         if name == "Switch":
             return self.switch(node, indices)
+        if name == "Log" and self.nodes[self.through_same(node["inputs"][0])]["kind"] == "softmax":
+            inside = self.nodes[self.through_same(node["inputs"][0])]      # (the log of softmax(x): written as log_softmax(x))
+            if "log" not in inside:
+                inside["log"] = self.synthetic({"kind": "log_softmax", "input": inside["input"], "axes": inside["axes"], "shape": inside["shape"]})
+            return self.element(inside["log"], indices)
         if name == "Sign":
             if self.limits_of(node["inputs"][0])[0] >= 0:
                 return Text.of(1)

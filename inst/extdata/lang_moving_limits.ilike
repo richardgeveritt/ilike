@@ -1,0 +1,27 @@
+// Limits that depend on other parameters, and limits that are data.
+//
+// A GARCH(1, 1) model of returns y: their variance changes from day to day,
+//   h[t] = w + a*(y[t - 1] - s)^2 + b*h[t - 1],
+// and it is stationary only if a + b < 1. That constraint is written as the
+// limit of b, which depends on a. nuts then moves both on scales without limits
+// (transform = auto, its default): it finds b's limit again at each point, so
+// it never steps over it. s, the mean of the returns, has limits that are data.
+data {
+  vector y
+  y = [0.3, -0.5, 0.9, -1.6, 1.2, 0.4, -0.2, 0.7, -2.1, 1.5,
+       -0.9, 0.2, 0.1, -0.4, 0.6, -0.3, 1.1, -1.3, 0.8, 0.5]
+}
+
+model {
+  s ~ unif(min(y[1], y[2]) - 1, max(y[1], y[2]) + 1)
+  w ~ exp(1)
+  a ~ unif(0, 1)
+  b ~ unif(0, 1 - a)
+  for (t in 1:20) h[t] <- ifelse(t == 1, 1, w + a*(y[t - 1] - s)^2 + b*h[t - 1])
+  for (t in 1:20) y[t] ~ norm(s, sqrt(h[t]))
+}
+
+algorithm mcmc {
+  move m = nuts([s, w, a, b], step = 0.2, adapt = dual_averaging(until = iterations(500)))
+  termination = iterations(3000)
+}

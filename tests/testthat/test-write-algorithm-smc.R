@@ -290,9 +290,9 @@ test_that("importance sampling from a mixture: the weights in the text are the e
     })
   check("", function(q, label) as.vector(q %*% tabulate(label, 2) / 51), "the proportion of the points that were drawn from component $k$")
   check(", allocation = multinomial", function(q, label) as.vector(q %*% c(0.25, 0.75)), "with $c_{k} = \\omega_{k}$")
-  check(", heuristic = none", function(q, label) q[cbind(seq_along(label), label)], "{q_{L_{i}}\\left(X_{i}\\right)}")
+  check(", heuristic = none", function(q, label) q[cbind(seq_along(label), label)], "$e_{l}\\left(X\\right) = q_{l}\\left(X\\right)$")
   in_folder("proposal = mixture([norm(a, -1, 0.8), norm(a, 1.5, 1.1)], heuristic = maximum)", model = model, body = function(file)
-    expect_equal(attr(ilike::write_algorithm(IS(file, number_of_importance_points = 51)), "not_described"), "the steps of the algorithm"))
+    expect_length(attr(ilike::write_algorithm(IS(file, number_of_importance_points = 51)), "not_described"), 0))
 })
 
 test_that("a run whose steps are not written out says so, and lists why", {

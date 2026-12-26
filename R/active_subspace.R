@@ -45,6 +45,9 @@ active_subspace = function(recipe,
   if (is.character(recipe))
     recipe = compile(filenames = recipe, constants = constants)
   prepared = prepare_recipe(recipe, algorithm, constants)
+  # (C3700) a surrogate may be in the model: it is outside the target, so the
+  # default factors leave it out
+  prepared$recipe$ilike_surrogates_allowed = TRUE
   if (is.null(seed))
     seed = ilike_rdtsc()
 

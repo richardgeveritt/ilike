@@ -45,7 +45,8 @@ compile and see.
    `MCMC("model.ilike", constants = list(n_iter = 100), results_path = tempdir(), results_name = "check", seed = 1)`.
    For a real run, use `number_of_chains = 4, check_chains = TRUE`: it warns when the chains disagree (R-hat above 1.05).
    `write_model("model.ilike", format = "markdown")` writes the model as
-   equations without compiling it: use it to check that the file says what
+   equations without compiling it (state-space models, simulators and
+   integrated variables too): use it to check that the file says what
    the user meant, and to show them the model. What it cannot write exactly
    it lists under "Not described".
    `write_algorithm(MCMC("model.ilike", number_of_chains = 4), format = "markdown")`
@@ -114,6 +115,8 @@ compile and see.
 - A choice inside a model statement is `ifelse(condition, a, b)`, e.g. `ifelse(t >= k, late, early)`; only the value
   chosen is computed (`lang_change_point.ilike`). `> >= < <= == != && || !` are allowed only in that condition; elsewhere use `step(x)`
   (1 if x >= 0) and `equals(a, b)`. There are no `if` statements.
+- Name what many observations share as a node (`g <- X %*% w`, then `g[i]`; `theta[j] <- sum(...)`, then `theta[group[i]]`):
+  nodes with sums or matrix products read in a loop are computed once in an evaluation. Written inside each observation, they are computed again for each.
 - A node may read its own earlier elements: `for (t in 1:T) s[t] <- ifelse(t == 1, s1, sqrt(a + b * y[t - 1]^2 + c * s[t - 1]^2))`
   (GARCH, moving averages). The first element must not read an earlier one, hence the `ifelse`.
 - An ordinary differential equation: `[u, v] <- ode(drift = [(a - b * v) * u, (-c + d * u) * v], initial = [u0, v0],
@@ -174,6 +177,8 @@ compile and see.
   or integrate the lower level out (independent random effects with a continuous distribution: `integrate u with is(points = 64,
   by = element, random_numbers = rqmc)`, quasi-random points, far less variable; `lang_random_effects_rqmc.ilike`), or give `nuts`/`hmc`/`langevin` `metric = hierarchical(upper = [v],
   lower = [x], features = [1, v])` with `adapt = score_fit()` (langevin: Riemannian MALA, or SGLD under unadjusted);
+  a limit that depends on another parameter is written in the prior (`b ~ unif(0, 1 - a)`), and `nuts([a, b], ...)` keeps inside it
+  (`transform = auto`, its default; limits that are data too; `lang_moving_limits.ilike`);
   `nuts` also moves a Dirichlet vector, or a matrix with Dirichlet rows (`q[k, ] ~ dirichlet(a)`, the length of `a` known when compiling), on
   an unconstrained scale; another way for a probability vector with gradients: `theta[k] ~ gamma(alpha[k], 1)`, `p = theta / sum(theta)`, and
   `langevin(theta, 1, s, metric = expanded_mean)` (SGRLD under unadjusted with subsample); several modes or the evidence: `SMC()`

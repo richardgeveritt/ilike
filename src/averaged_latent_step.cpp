@@ -80,6 +80,8 @@ double AveragedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
   Particle at_vartheta = current;
   for (size_t j = 0; j < names.size(); ++j)
     at_vartheta.parameters.overwrite_variable(names[j], end[j]);
+  if (!names.empty())
+    LatentCandidates::make_new_estimates(at_vartheta, index, "averaged(…, latent = " + this->latent.get_variable() + ")"); // (C3760)
   LatentCandidates::remake_stores(at_vartheta);
   const double L_theta = current.get_cached_likelihoods(index);
   const double L_vartheta = at_vartheta.evaluate_likelihoods(index);

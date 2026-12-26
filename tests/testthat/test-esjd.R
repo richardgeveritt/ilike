@@ -216,3 +216,50 @@ test_that("esjd tunes moves on elements, one multiplier of every element's step 
   # the step given (0.3) is too small: the multiplier grows
   expect_gt(tail(r$tuning$scale.q50, 1), 2)
 })
+
+test_that("esjd is refused for moves that would not read its values", {
+  # (before, it was accepted there and changed nothing)
+  f = tempfile(fileext = ".ilike"); name = "esjd_not_read"
+  on.exit(unlink(c(f, paste0(name, c(1:2, 5))), recursive = TRUE), add = TRUE); run = 0
+  recipe = function(move)
+  {
+    writeLines(c("data { y = [0.5, 1] }", "model {", "  for (i in 1:2) t[i] ~ norm(0, 1)", "  for (i in 1:2) y[i] ~ norm(t[i], 1)", "}", "algorithm smc {", paste("  move m =", move), "  sequence = annealing(power, [0, 1])", "}"), f)
+    suppressMessages(ilike::compile(f))
+  }
+  for (case in list(c("unadjusted(sghmc(t, step = 0.1, friction = 1)", "does not tune ilike::sghmc or ilike::adaptive_langevin", "sghmc"), c("unadjusted(adaptive_langevin(t, step = 0.1)", "smc_adapt = gaussian()", "adaptive_langevin")))
+  {
+    run = run + 1
+    r = recipe(paste0(case[1], ", smc_adapt = esjd(scale = [0.5, 2]))"))
+    expect_error(ilike::SMC(r, number_of_particles = 20, results_name = paste0(name, run), seed = 1), case[2], fixed = TRUE)
+    expect_error(ilike::write_algorithm(ilike::SMC(r, number_of_particles = 20)), paste("esjd is not for", case[3]), fixed = TRUE)
+  }
+  # (gaussian(), which the message names, is taken)
+  expect_true(is.finite(ilike::SMC(recipe("unadjusted(sghmc(t, step = 0.1, friction = 1), smc_adapt = gaussian())"), number_of_particles = 20, results_name = paste0(name, 5), seed = 1)))
+})
+
+test_that("esjd multiplies the steps of componentwise_rw and pc_rw", {
+  f = tempfile(fileext = ".ilike"); run = 0
+  on.exit(unlink(c(f, paste0("esjd_components", 1:20)), recursive = TRUE), add = TRUE)
+  go = function(move, particles = 200, iterations = 3)
+  {
+    writeLines(c("data { y = [0.5, 1] }", "model {", "  t ~ mvnorm([0, 0], [[1, 0.5], [0.5, 2]])", "  for (i in 1:2) y[i] ~ norm(t[i], 1)", "}", "algorithm smc {", paste0("  move m = metropolis(", move, ")"),
+                 paste0("  termination = iterations(", iterations, ")"), "  sequence = annealing(power, [0, 0.05, 0.2, 0.5, 1])", "}"), f)
+    run <<- run + 1; name = paste0("esjd_components", run)
+    z = ilike::SMC(suppressMessages(ilike::compile(f)), number_of_particles = particles, results_name = name, seed = 1)
+    list(z = as.numeric(z), values = ilike::load_smc_output(name)$Value, tuning = tryCatch(ilike::load_smc_tuning(name), error = function(e) NULL))
+  }
+  for (kernel in c("componentwise_rw", "pc_rw"))
+  {
+    at = function(scale, esjd = "") go(paste0(kernel, "(t, [[1, 0.5], [0.5, 2]], ", scale, ")", esjd))
+    plain = at(1)
+    expect_equal(at(1, ", smc_adapt = esjd(scale = [1, 1])")$values, plain$values, tolerance = 1e-12)
+    # (a multiplier of the step: the scale is the variance's)
+    expect_equal(at(1, ", smc_adapt = esjd(scale = [0.4, 0.4])")$values, at(0.16)$values, tolerance = 1e-10)
+    expect_false(isTRUE(all.equal(at(0.16)$values, plain$values)))
+    tuned = go(paste0(kernel, "(t, [[1, 0.5], [0.5, 2]]), smc_adapt = [gaussian(), esjd(scale = [0.05, 4])]"), 4000, 5)
+    # (one direction at a time: the best step is about 2.4 standard deviations)
+    expect_gt(tail(tuned$tuning$scale.q50, 1), 1.4)
+    S = matrix(c(2, 0.5, 0.5, 3), 2); y = c(0.5, 1)
+    expect_lt(abs(tuned$z + 0.5 * (2 * log(2 * pi) + log(det(S)) + sum(y * solve(S, y)))), 0.06)
+  }
+})

@@ -19,16 +19,13 @@ simulated_section <- function(k, w)
 
 simulated_factor_section <- function(k, f, w)
 {
-  coin = !is.null(f$bernoulli_factory)
+  coin = !is.null(f$bernoulli_factory) # (R's name of a noise function in another language is generated, so it is not written)
   copies = f$pro_copies
   debias = f$sbi_debias
-  options = c(sbi_engine = "its data are simulated by moves on a field")
-  used = intersect(names(options), names(f))
-  if (length(used) > 0)
-    not_described(options[[used[1]]])
   known_settings(f, c("simulate_data_model", "sbi_likelihood", "data_variable", "summary_statistics", "generator_jacobian", "generator_vjp", "summary_jacobian", "generator_noise_dimension",
                       "simulate_given_data", "generator_jacobian_given_data", "generator_vjp_given_data", "sbi_covariates", "sbi_rows", "rows_from",
-                      "forecast_simulate", "forecast_from", "forecast_rows", "forecast_jacobian", "forecast_vjp", "surrogate", "surrogate_for", "bernoulli_factory", "pro_copies", "pro_variables", "pro_rate", "sbi_debias", "sbi_random_numbers"), "the factor")
+                      "forecast_simulate", "forecast_from", "forecast_rows", "forecast_jacobian", "forecast_vjp", "surrogate", "surrogate_for", "bernoulli_factory", "pro_copies", "pro_variables", "pro_rate", "sbi_debias", "sbi_random_numbers", "seeds_from", "generator_noise_function", "sbi_engine", "sbi_engine_sweeps"), "the factor")
+  partner = seeds_partner(k, w)
   a = bound_arguments(f$sbi_likelihood, "sbi_likelihood", w$constants)
   # (what is stored, and how the work is shared, change no draw's distribution)
   for (option in c("store_output", "parallel", "grain_size"))
@@ -51,17 +48,23 @@ simulated_factor_section <- function(k, f, w)
     not_described("its data are reduced to summaries for a scoring rule that goes row by row")
 
   # the simulator
-  makes = Filter(Negate(is.null), list(f$forecast_simulate, f$simulate_given_data, f$simulate_data_model))[[1]]
-  name = function_name_of(makes)
+  makes = Filter(Negate(is.null), list(f$forecast_simulate, f$simulate_given_data, f$simulate_data_model))
+  makes = if (length(makes) == 0) NULL else makes[[1]] # (none for a block: sbi_engine)
+  name = if (is.null(makes)) NULL else function_name_of(makes)
   own = is.null(name) || startsWith(name, "ilike_")
   by = if (own) "the file's simulator" else function_text(makes, w)
   if (generator)
     by = "the generator of the file, from noise that it draws first"
+  # (likelihood = abc(...) | sl(...) of a distribution known up to a constant: its own draws and statistic)
+  field = field_of_factor(k, w)
+  what_summary = if (is.null(summaries)) NULL else if (is.null(field)) paste0("the value of ", function_text(summaries, w)) else field_summary_text(field, document$code)
+  if (!is.null(field))
+    by = field_simulation_text(field, document$code)
   covariates = if (is.null(f$sbi_covariates)) character(0) else variable_names(f$sbi_covariates)
   items = c(paste0("Data, $y$: ", paste(vapply(data, document$code, character(1)), collapse = ", "), if (rule || by_row || (a$name %in% c("wasserstein_abc", "mmd_abc"))) paste0("; $y_{i}$ is ", if (reduced) "row $i$ of its summaries $S\\left(y\\right)$ (element $i$ of a vector)" else if (length(data) > 1) "row $i$ of them together" else "its row $i$ (element $i$ of a vector)") else ""),
-            if (!is.null(summaries)) paste0("Summaries, $S$: the value of ", function_text(summaries, w)),
+            if (!is.null(summaries)) paste0("Summaries, $S$: ", what_summary),
             paste0("Simulator: ", if (!is.null(f$forecast_simulate)) "a forecast of one row of the data, given $X$ and the rows before it," else if (reduced) "data given $X$, whose summaries are like one row of $S\\left(y\\right)$," else if (rule && !by_row) "one observation given $X$, like a row of the data," else "a data set given $X$",
-                   " is made by ", by, if (length(covariates) > 0) paste0(", which is given the data's ", paste(vapply(covariates, document$code, character(1)), collapse = ", ")) else if (!is.null(f$simulate_given_data)) ", which may read the data" else ""))
+                   if (is.null(field)) " is made by " else " is ", by, if (length(covariates) > 0) paste0(", which is given the data's ", paste(vapply(covariates, document$code, character(1)), collapse = ", ")) else if (!is.null(f$simulate_given_data)) ", which may read the data" else ""))
   if (coin && !(a$name %in% c("euclidean_uniform_abc", "lp_uniform_abc", "gaussian_abc")))
     not_described(paste("a coin made from", a$name))
   if (!is.null(debias) && (!rule || !is.null(copies)))
@@ -83,7 +86,35 @@ simulated_factor_section <- function(k, f, w)
          document$paragraph(paste0("The value used for $", symbol, "\\left(X\\right)$ is an estimate, $\\hat{", symbol, "}\\left(X\\right)$, from simulated data. The letters in this section are its own.")),
          document$items(c(items, body$items)), body$lines,
          if (isTRUE(debias$correlated)) correlated_text(symbol, "the sets of random numbers are", blocks_change(debias$blocks, TRUE, w), w) else document$paragraph(paste0("Each new $X$ has new simulations.", if (body$follows) " When the sequence changes $\\epsilon$, those of a particle are kept, and only the kernel is found again." else "")),
+         if (!is.null(partner)) document$paragraph(paste0("$", symbol, "$ and $", factor_symbol(w$factor_names[partner]), "$ share their random numbers. At each $X$, simulation $j$ of one starts from the same state of the random number generator as simulation $j$ of the other, so that the two are the same as far as they draw the same numbers in the same order. The one that is found second at $X$ takes the states of the first. A new $X$ has new ones, and those of a point that is kept are kept with it.")),
          if (generator) document$paragraph(paste0("The gradient of $\\log \\hat{", symbol, "}\\left(X\\right)$, where a move uses it, is the exact gradient of this estimate through the simulations, with their noise held fixed."))))
+}
+
+# the statement x ~ ising | potts | unnormalised(..., likelihood = ...) that a factor x_likelihood was made from, as
+# field_likelihood_settings(); NULL for other factors
+field_of_factor <- function(k, w)
+{
+  name = w$factor_names[k]
+  if (!endsWith(name, "_likelihood"))
+    return(NULL)
+  x = sub("_likelihood$", "", name)
+  found = Filter(function(st) identical(st$operator, "~") && identical(st$target$name, x) && call_of(st$value, c("ising", "potts", "unnormalised")) && !is.null(st$value$arguments$likelihood), w$model_statements)
+  if (length(found) == 0)
+    return(if (is.null(w$factors[[k]]$sbi_engine)) NULL else not_described("the statement of its block is not known, as the recipe was given without its file"))
+  call = found[[1]]$value
+  block = (call[["function"]] == "unnormalised") && is.null(call$arguments$log)
+  s = field_likelihood_settings(call, block)
+  s$own_moves = block && !is.null(block_moves(x, w))
+  s
+}
+
+# sbi(..., seeds = s): the other factor of the pair, or NULL
+seeds_partner <- function(k, w)
+{
+  other = if (is.list(w$factors[[k]])) w$factors[[k]]$seeds_from
+  if (is.null(other))
+    other = which(vapply(w$factors, function(g) is.list(g) && !is.null(g$seeds_from) && (as.integer(g$seeds_from) == k), logical(1)))
+  if (length(other) == 0) NULL else as.integer(other)[1]
 }
 
 # --- approximate Bayesian computation ------------------------------------------------------

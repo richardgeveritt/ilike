@@ -41,18 +41,16 @@ esjd_text <- function(a, m, w)
   }
   else if (type == "pcn") add("\\tau_{i}", "beta", most = 1, log_start = log_start)
   else if (type == "pcn_mala") add("\\tau_{i}", "delta", most = 2, log_start = log_start)
-  else if (elements || (type %in% c("norm_rw", "mvnorm_rw", "langevin", "hop", thermostats))) { if (!fresh || is_given(a, "scale")) add("\\tau_{i}", "scale") }
+  else if (elements || (type %in% c("norm_rw", "mvnorm_rw", "componentwise_rw", "pc_rw", "langevin", "hop"))) { if (!fresh || is_given(a, "scale")) add("\\tau_{i}", "scale") }
   else stop("write_algorithm: esjd is not for ", type, ", so the run would stop.", call. = FALSE)
   if (any(vapply(ranges, function(r) is.null(r$range), logical(1))))
     stop("write_algorithm: esjd needs the range of the first values, so the run would stop.", call. = FALSE)
-  if (type %in% thermostats)
-    not_described(paste("esjd with", type))
   scaled = length(ranges) > 0
   if (fresh)
     ranges[[length(ranges) + 1]] = list(symbol = "\\beta_{i}", range = range, integer = FALSE, most = 1, log = log_scale)
   adapted = identical(m$adapted, "the particles")
   use = if (elements) paste0("$\\tau_{i} \\, ", m$h, "$ in place of $", m$h, "$, for every element")
-        else switch(type, hmc = , nuts = "step size $\\varepsilon = \\tau_{i}$", hug = "step size $\\delta = \\tau_{i}$", pcn = "$\\rho = \\sqrt{1 - \\tau_{i}^{2}}$", pcn_mala = "$\\delta = \\tau_{i}$", hop = "$\\tau_{i} \\, \\lambda$ in place of $\\lambda$",
+        else switch(type, hmc = , nuts = "step size $\\varepsilon = \\tau_{i}$", hug = "step size $\\delta = \\tau_{i}$", pcn = "$\\rho = \\sqrt{1 - \\tau_{i}^{2}}$", pcn_mala = "$\\delta = \\tau_{i}$", hop = "$\\tau_{i} \\, \\lambda$ in place of $\\lambda$", componentwise_rw = "$\\tau_{i}^{2} s_{k}$ in place of $s_{k}$, for every $k$", pc_rw = "$\\tau_{i}^{2} s_{l}$ in place of $s_{l}$, for every $l$",
                     norm_rw = if (adapted) "$\\tau_{i}^{2} s$ in place of $s$" else "$\\tau_{i} \\, h$ in place of $h$", "$\\tau_{i}^{2} s$ in place of $s$")
   if (fresh)
     use = paste0(if (scaled) paste0(use, " and ") else "", "$\\rho = \\sqrt{1 - \\beta_{i}^{2}}$")
@@ -79,10 +77,8 @@ esjd_text <- function(a, m, w)
   y = if (elements) paste0(m$x, "'") else m$y
   cost = if (!(type %in% c("hmc", "hug"))) "" else if (any(integer)) "L_{i}" else if (constant > 0) (if (type == "hug") "B" else "L") else ""
   score = if (whole) paste0("it is $\\left\\|", m$x, "^{+} - ", m$x, "\\right\\|_{V}^{2}", if (nzchar(cost)) paste0(" / ", cost) else "", "$, with $", m$x, "$ its value before all the $N$ iterations and $", m$x, "^{+}$ after them")
-          else if (elements) paste0("it is the average of $\\alpha \\left(", y, " - ", m$x, "\\right)^{2} / V_{k}$ over all the moves of single elements that the particle made, with $\\alpha$ the acceptance probability of each, and $V_{k}$ the variance of that element over the weighted particles, before they are resampled, at the target where the move was made. A variance of 0 counts as 1")
+          else if (elements) paste0("it is the average of $\\alpha \\left(", y, " - ", m$x, "\\right)^{2}", if (argument(a, "metric") == "full") " \\, \\left(V^{-1}\\right)_{k k}$" else " / V_{k}$", " over all the moves of single elements that the particle made, with $\\alpha$ the acceptance probability of each, $k$ the number of its element, and ", if (argument(a, "metric") == "full") "$V$ the covariance matrix of all the elements of the variable" else "$V_{k}$ the variance of that element", " over the weighted particles, before they are resampled, at the target where the move was made. ", if (argument(a, "metric") == "full") "If $V$ has no inverse, only its diagonal is used. " else "", "A variance of 0 counts as 1")
           else paste0("it is the average of $\\alpha \\left\\|", y, " - ", m$x, "\\right\\|_{V}^{2}$ over the $N$ times that it made this move", if (nzchar(cost)) paste0(", divided by $", cost, "$") else "", ". Here $\\alpha$ is the acceptance probability, $", m$x, "$ the value before and $", y, "$ the proposed one")
-  if (elements && (argument(a, "metric") == "full"))
-    not_described("esjd on elements with metric = full")
   c(document$paragraph(paste0("Adaptation to the particles, by ", document$code("esjd"), " (Fearnhead and Taylor, 2013; Buchholz, Chopin and Jacob, 2021). Each particle $i$ makes this move with settings of its own: ", use, ". They are found just before the moves at each target, after the resampling:")),
     document$steps(list(paste0("The first time, draw ", paste(first, collapse = ", and "), ", for each $i$ independently."),
       if (length(again) == 0) "Later: the same values." else list("Later:", values_drawn_again("P", "\\omega_{j}"), paste0("At once for all $i$, set ", paste(again, collapse = ", and "), ".")))),

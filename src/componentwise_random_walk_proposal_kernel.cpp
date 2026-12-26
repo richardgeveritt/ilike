@@ -76,7 +76,9 @@ arma::colvec ComponentwiseRandomWalkProposalKernel::move_one_component(RandomNum
   if (k>=d)
     k = d-1;
   const GaussianProposalInfo &info = this->proposal_info.find(this->variable)->second;
-  point[k] = point[k] + std::sqrt(this->component_scales[k]*info.get_covariance()(k,k))*rnorm(rng);
+  // (C3810) a particle's own multiplier of the step, tuned by esjd
+  const double* tuning = this->tuning_values(particle);
+  point[k] = point[k] + ((tuning != NULL) ? tuning[0] : 1.0)*std::sqrt(this->component_scales[k]*info.get_covariance()(k,k))*rnorm(rng);
   return point;
 }
 

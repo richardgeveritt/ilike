@@ -18,9 +18,17 @@ metric_pieces <- function(m, w, point = "x")
   # (a variable of a transformed move is read on the move's scale)
   scaled = vapply(m$entry$transform, function(t) t$variable, character(1))
   name_tex = function(v) if (v %in% scaled) paste0("z_{", symbol_of(v, w), "}") else symbol_of(v, w)
-  feature_tex = function(f)
-    switch(as.character(f$kind), "0" = number_tex(f$value), "1" = paste0("{", name_tex(f$variable), "}_{", f$element + 1, "}"), "2" = paste0("{", name_tex(f$variable), "}_{i}"), "3" = name_tex(f$variable),
-           not_described("its metric has a feature that is an expression"))
+  given = character(0)
+  feature_tex = function(f, b, t, k)
+    if (as.character(f$kind) == "4")
+    {
+      h = paste0("h_{", b, if (length(blocks[[b]]$terms) > 1) paste0(", ", t) else "", ", ", k, "}")
+      reads = as.character(unlist(f$reads))
+      given <<- c(given, paste0("$", h, "$ is the value of the expression that the file gives as feature ", k, if (length(blocks[[b]]$terms) > 1) paste0(" of term ", t) else "", " of block ", b, " (for element $i$, if $i$ is in it)."))
+      paste0(h, bracketed(paste(vapply(reads, name_tex, character(1)), collapse = ", ")))
+    }
+    else switch(as.character(f$kind), "0" = number_tex(f$value), "1" = paste0("{", name_tex(f$variable), "}_{", f$element + 1, "}"), "2" = paste0("{", name_tex(f$variable), "}_{i}"), "3" = name_tex(f$variable),
+           not_described("its metric has a feature of a kind that is not known"))
   lines = character(0)
   starts = character(0)
   members = character(0)
@@ -29,7 +37,7 @@ metric_pieces <- function(m, w, point = "x")
     terms = blocks[[b]]$terms
     parts = vapply(seq_along(terms), function(t)
     {
-      features = vapply(terms[[t]]$features, feature_tex, character(1))
+      features = vapply(seq_along(terms[[t]]$features), function(k) feature_tex(terms[[t]]$features[[k]], b, t, k), character(1))
       phi = as.numeric(terms[[t]]$phi)
       if (fitted)
       {
@@ -46,7 +54,7 @@ metric_pieces <- function(m, w, point = "x")
     members = c(members, paste0("block ", b, " is $", if (length(blocks[[b]]$variables) == 1) name_tex(blocks[[b]]$variables[[1]]) else bracketed(paste(vapply(blocks[[b]]$variables, name_tex, character(1)), collapse = ", ")), "$"))
   }
   list(lines = lines, number = length(blocks),
-       text = c(paste0("The elements of $", m$x, "$ are in ", length(blocks), " blocks: ", paste(members, collapse = ", "), ". $M", bracketed(point), "$ is a diagonal matrix, with $M_{b, i}", bracketed(point), "$ for element $i$ of block $b$. It is found with the values that the variables in its formula have at the point $", point, "$, and does not depend on block $b$ itself."),
+       text = c(paste0("The elements of $", m$x, "$ are in ", length(blocks), " blocks: ", paste(members, collapse = ", "), ". $M", bracketed(point), "$ is a diagonal matrix, with $M_{b, i}", bracketed(point), "$ for element $i$ of block $b$. It is found with the values that the variables in its formula have at the point $", point, "$, and does not depend on block $b$ itself."), unique(given),
                 if (length(scaled) > 0) paste0("($", paste(unique(vapply(scaled, name_tex, character(1))), collapse = "$, $"), "$ is the variable of that name on the transformed scale.)"),
                 if (fitted) paste0("At the start ", paste(starts, collapse = ", "), " for every element $i$.")))
 }
@@ -163,9 +171,9 @@ score_fit_template <- function(a, m, w, particles = FALSE)
 
 spsa_template <- function(a, m, w)
 {
-  hamiltonian = m$type %in% c("hmc", "nuts")
-  if (!(m$type %in% c("norm_rw", "mvnorm_rw", "langevin", "hmc", "nuts")))
-    stop("write_algorithm: adapt = spsa() is for norm_rw, mvnorm_rw, langevin, hmc and nuts, so the run would stop.", call. = FALSE)
+  hamiltonian = m$type %in% c("hmc", "nuts", "hug")
+  if (!(m$type %in% c("norm_rw", "mvnorm_rw", "langevin", "hmc", "nuts", "hug", "hop")))
+    stop("write_algorithm: adapt = spsa() is for norm_rw, mvnorm_rw, langevin, hmc, nuts, hug and hop, so the run would stop.", call. = FALSE)
   settings = argument(a, "settings")
   settings = if (nzchar(settings)) strsplit(settings, ",", fixed = TRUE)[[1]] else if (hamiltonian) "step" else "scale"
   argument(a, "criterion")
@@ -176,11 +184,11 @@ spsa_template <- function(a, m, w)
   several = length(settings) > 1
   tau = function(k) if (several) paste0("\\tau_{", k, "}") else "\\tau"
   meaning = vapply(seq_along(settings), function(k)
-    switch(settings[k], step = paste0("$\\varepsilon = ", tau(k), "$, which starts at the step size given"), steps = paste0("$L = \\max\\left\\{1, \\left\\lfloor ", tau(k), " \\right\\rceil\\right\\}$, which starts at the number of steps given"),
-           scale = switch(m$type, norm_rw = "$\\tau \\, h$ in place of $h$, with $\\tau = 1$ at the start", "$\\tau^{2} s$ in place of $s$, with $\\tau = 1$ at the start")), character(1))
-  cost = if (m$type == "hmc") "\\frac{1}{L} \\, " else ""
+    switch(settings[k], step = paste0(if (m$type == "hug") "$\\delta = " else "$\\varepsilon = ", tau(k), "$, which starts at the step size given"), steps = paste0(if (m$type == "hug") "$B = \\max" else "$L = \\max\\left\\{1, \\left\\lfloor ", tau(k), " \\right\\rceil\\right\\}$, which starts at the number of steps given"),
+           scale = switch(m$type, norm_rw = "$\\tau \\, h$ in place of $h$, with $\\tau = 1$ at the start", hop = "$\\tau \\, \\lambda$ in place of $\\lambda$, with $\\tau = 1$ at the start", "$\\tau^{2} s$ in place of $s$, with $\\tau = 1$ at the start")), character(1))
+  cost = if (m$type == "hmc") "\\frac{1}{L} \\, " else if (m$type == "hug") "\\frac{1}{B} \\, " else ""
   slope = if (two) "\\frac{\\log \\bar{J}^{+} - \\log \\bar{J}^{-}}{2 \\, c_{k}}" else "\\frac{\\log \\bar{J}^{+} - \\ell_{k}}{c_{k}}"
-  list(head = paste0("the move is made with ", paste(meaning, collapse = ", and with "), ". ", if (several) "The $\\tau$ are" else "$\\tau$ is", " tuned for the expected squared jump", if (m$type == "hmc") " per step" else "", ", by simultaneous perturbation (Spall, 1992). With $k = 0, 1, \\ldots$ updates made, use $n$ of the move gives a jump $J_{n}$, and the update is"),
+  list(head = paste0("the move is made with ", paste(meaning, collapse = ", and with "), ". ", if (several) "The $\\tau$ are" else "$\\tau$ is", " tuned for the expected squared jump", if (m$type == "hmc") " per step" else if (m$type == "hug") " per bounce" else "", ", by simultaneous perturbation (Spall, 1992). With $k = 0, 1, \\ldots$ updates made, use $n$ of the move gives a jump $J_{n}$, and the update is"),
        lines = c(paste0("J_{n} &= ", cost, "\\alpha_{n} \\sum_{i} \\frac{\\left(", m$y, "_{i} - ", m$x, "_{i}\\right)^{2}}{V_{i}}"),
                  paste0("\\log \\tau &\\leftarrow \\log \\tau + \\left[a_{k} \\, ", slope, " \\, \\Delta\\right]_{-1/2}^{1/2}"),
                  "a_{k} &= a \\left(k + 1 + A\\right)^{-\\kappa}, \\quad c_{k} = c \\left(k + 1\\right)^{-\\nu}"),

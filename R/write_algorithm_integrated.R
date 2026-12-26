@@ -55,8 +55,7 @@ laplace_factor_section <- function(k, node, w)
   known_settings(node, c("type", "simulate", "constraint", "constraints", "rank_one_factor", "rank_one_variable", "extra_soft_factors", "extra_soft_variables", "model_file", "model", "parameters", "kernels_only", "constants"), "the factor")
   a = bound_arguments(list(type = "laplace", parameters = c(list(model = node$model_file), as.list(node$parameters))), "algorithmic_likelihood", w$constants)
   argument(a, "model")
-  if (argument(a, "hessian") != "exact")
-    not_described("its second derivatives are found by differences")
+  differenced = argument(a, "hessian") != "exact"
   sparse = argument(a, "sparse")
   tolerance = argument(a, "tolerance")
   most = argument(a, "max_iterations")
@@ -101,6 +100,9 @@ laplace_factor_section <- function(k, node, w)
            direction,
            paste0("Set $", z, " \\leftarrow ", z, " + s \\, p$, with $s$ the first of $1, \\frac{1}{2}, \\frac{1}{4}, \\ldots$ (at most 60 of them) for which $\\log h$ does not fall by more than $10^{-12}$ of its size. Stop if there is none.")),
       paste0("Set $", hat, "$ to the point reached, the mode of $h$."))),
+    if (differenced) document$paragraph(paste0("Where the model does not give its second derivatives, $H$ is found by differences of the gradient. Its column $j$ is $\\left(g'\\left(", z, " + h_{j} u_{j}\\right) - g'\\left(", z, " - h_{j} u_{j}\\right)\\right) / \\left(2 h_{j}\\right)$, with $u_{j}$ the unit vector of element $j$ and $h_{j} = 10^{-5} \\max\\left\\{1, \\left|", z, "_{j}\\right|\\right\\}$, and it is then made symmetric.",
+      if (sparse != "false") paste0(if (sparse == "true") " Here, with" else " With", " sparse matrices, several columns are found from one such difference, along the sum of their unit vectors, when no row of $H$ has an element in two of them; $h$ is then $10^{-5} \\max\\left\\{1, \\max_{j} \\left|", z, "_{j}\\right|\\right\\}$.") else "",
+      if (!constrained && (sparse != "true")) paste0(" In this case, if $", z, "$ has more than 10 elements", if (sparse == "false") "" else " and at most 200", ", the direction $p$ is not the one above but that of L-BFGS, from the gradients of the last 10 steps ($p$ is the gradient, divided by its length if that is above 1, at the first step), a step also has to raise $\\log h$ by at least $10^{-4} \\, s \\, p^{\\top} g'$, and $H$ is found only once, at $", hat, "$.") else "")),
     document$paragraph("The value of the factor is then"),
     document$display(if (constrained) paste0("\\log ", factor_symbol(w$factor_names[k]), "\\left(X\\right) &= \\log ", h(hat), " + \\frac{d - r}{2} \\log\\left(2 \\pi\\right) - \\frac{1}{2} \\log \\left|P\\right| - \\frac{1}{2} \\log \\left|A P^{-1} A^{\\top}\\right|")
                      else paste0("\\log ", factor_symbol(w$factor_names[k]), "\\left(X\\right) &= \\log ", h(hat), " + \\frac{d}{2} \\log\\left(2 \\pi\\right) - \\frac{1}{2} \\log \\left|P\\right|")),
@@ -144,7 +146,7 @@ importance_factor_section <- function(k, node, w)
   kept = inside || (w$smc && identical(sequences, "parameter"))
   if (kept && by_element)
     not_described("its points, element by element, along a sequence of targets that changes it")
-  if (w$smc && !kept && any(sequences != "annealing"))
+  if (w$smc && !kept && any(sequences != "annealing") && !(identical(sequences, "data") && !enters_with_data(k, w)))
     not_described("its points may be kept and weighted again along the sequence of targets")
   terms = integrand(k, node, w)
   x = terms$x
@@ -201,9 +203,11 @@ forward_factor_section <- function(k, node, w)
   f = factor_symbol(w$factor_names[k])
   statements = is.null(node$import_path)
   p = node$parameters
-  known_settings(p, c("path", "states", "independent", "sum", "sum_gradients", "sum_value_gradients", "finite_names", "finite_lengths", "finite_sizes"), "the factor")
-  if ((length(p$finite_names) > 1) || any(p$finite_lengths > 1) || grepl(",|;", paste(p$path, collapse = "")))
-    not_described("its state has several variables or elements")
+  known_settings(p, c("path", "states", "independent", "sum", "sum_gradients", "sum_value_gradients", "finite_names", "finite_lengths", "finite_sizes", if (statements) c("lagged", "lagged_states")), "the factor")
+  several = (length(p$finite_names) > 1) || any(p$finite_lengths > 1)
+  lagged = length(p$lagged) > 0
+  if (isTRUE(p$independent) && (several || lagged))
+    not_described("its variable has several parts")
   heading = document$heading(paste0("The sum that computes $", f, "$"))
   if (isTRUE(p$independent))
   {
@@ -219,10 +223,14 @@ forward_factor_section <- function(k, node, w)
   {
     x = variables_tex(node$model_file, w)
     index = ssm_time_index(node$model, w$constants)
-    items = document$items(c(paste0("State $x_{t}$: element $t$ of $", x, "$, one of the values $1, \\ldots, K$ with $K = ", number_tex(p$states), "$"),
-      "First state, $p\\left(k\\right) = \\Pr\\left(x_{1} = k\\right)$: given by the statement for its first element",
-      "Transition, $P_{t}\\left(j, k\\right) = \\Pr\\left(x_{t} = k \\mid x_{t - 1} = j\\right)$: given by the statement for its element $t$",
-      "Measurements, $g\\left(y_{t} \\mid k\\right)$: the product of the densities of the data whose statements read element $t$, at $x_{t} = k$ (1 if there are none)",
+    state = if (!several) paste0("element $t$ of $", x, "$, one of the values $1, \\ldots, K$ with $K = ", number_tex(p$states), "$") else
+      paste0(paste(vapply(seq_along(p$finite_names), function(i) paste0(if (p$finite_lengths[i] > 1) paste0("row $t$ of $", symbol_of(p$finite_names[[i]], w), "$ ($", number_tex(p$finite_lengths[i]), "$ elements, each") else paste0("element $t$ of $", symbol_of(p$finite_names[[i]], w), "$ (") , " with the values $1, \\ldots, ", number_tex(p$finite_sizes[i]), "$)"), character(1)), collapse = ", and "),
+             ", together. The $K = ", number_tex(p$states), "$ values that they can have together are numbered $1, \\ldots, K$")
+    items = document$items(c(paste0("State $x_{t}$: ", state),
+      paste0("First state, $p\\left(k\\right) = \\Pr\\left(x_{1} = k\\right)$: given by the statement", if (several) "s for the first elements or rows (the product of their probabilities)" else " for its first element"),
+      paste0("Transition, $P_{t}\\left(j, k\\right) = \\Pr\\left(x_{t} = k \\mid x_{t - 1} = j\\right)$: given by the statement", if (several) "s for those at $t$ (the product of their probabilities)" else " for its element $t$"),
+      paste0("Measurements, $g\\left(y_{t} \\mid k\\right)$: the product of the densities of the data whose statements read ", if (several) "the state at" else "element", " $t$, ", if (lagged) "and not the one before, " else "", "at $x_{t} = k$ (1 if there are none)"),
+      if (lagged) paste0("Measurements that also read the state before, $h_{t}\\left(j, k\\right)$: the product of the densities of the data whose statements read ", paste(vapply(p$lagged_states, function(v) paste0("$", symbol_of(v, w), "$"), character(1)), collapse = " and "), " at $t$ and $t - 1$, at $x_{t - 1} = j$ and $x_{t} = k$ (1 if there are none)"),
       paste0("Steps: $t = 1, \\ldots, ", number_tex(index$last - index$first + 1), "$")))
     about = paste0("$", x, "$ is summed out of the model, so it is not one of the parameters $X$ of the target. ")
   }
@@ -250,11 +258,12 @@ forward_factor_section <- function(k, node, w)
     about = paste0("The model of ", document$code(basename(node$import_path)), ", with the parameters $X$ held at their values, which its functions may read, is this state-space model. ")
     w$functions_used = inner$functions_used
   }
+  h = if (lagged) " \\, h_{t}\\left(j, k\\right)" else ""
   list(lines = c(document$heading(paste0("The forward algorithm that computes $", f, "$")),
     document$paragraph(paste0(about, "The letters in this section are its own.")), items,
     document$paragraph("The likelihood of the data is found exactly, by a sum over the values of the state at each step:"),
     document$display(c("c_{1} &= \\sum_{k} p\\left(k\\right) \\, g\\left(y_{1} \\mid k\\right)", "\\phi_{1}\\left(k\\right) &= p\\left(k\\right) \\, g\\left(y_{1} \\mid k\\right) / c_{1}",
-                       "c_{t} &= \\sum_{k} g\\left(y_{t} \\mid k\\right) \\sum_{j} \\phi_{t - 1}\\left(j\\right) P_{t}\\left(j, k\\right), && t > 1", "\\phi_{t}\\left(k\\right) &= g\\left(y_{t} \\mid k\\right) \\sum_{j} \\phi_{t - 1}\\left(j\\right) P_{t}\\left(j, k\\right) / c_{t}, && t > 1",
+                       "c_{t} &= \\sum_{k} g\\left(y_{t} \\mid k\\right) \\sum_{j} \\phi_{t - 1}\\left(j\\right) P_{t}\\left(j, k\\right)" %+% h %+% ", && t > 1", "\\phi_{t}\\left(k\\right) &= g\\left(y_{t} \\mid k\\right) \\sum_{j} \\phi_{t - 1}\\left(j\\right) P_{t}\\left(j, k\\right)" %+% h %+% " / c_{t}, && t > 1",
                        paste0("\\log ", f, "\\left(X\\right) &= \\sum_{t} \\log c_{t}"))),
     document$paragraph("$\\phi_{t}\\left(k\\right)$ is the probability of $x_{t} = k$ given the data up to step $t$."), if (enters_with_data(k, w)) following_text(k, "forward", w)),
     what = "a likelihood with a hidden Markov chain summed out exactly, described below")

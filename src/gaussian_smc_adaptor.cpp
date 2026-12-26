@@ -105,7 +105,7 @@ void GaussianSMCAdaptor::adapt_from(const arma::mat &points,
   // (R2a) a block of a subspace changes size with k: the identity of the new
   // size, replaced below by the estimate
   if ((info->get_covariance().n_rows != d) && (this->proposal->get_transform() != NULL) &&
-      this->proposal->get_transform()->needs_whole_point())
+      this->proposal->get_transform()->needs_whole_point() && !this->proposal->get_transform()->is_elementwise())
   {
     info->set_covariance(arma::eye(d, d));
     if (this->proposal->proposal_uses_gaussian_mean())
@@ -118,7 +118,8 @@ void GaussianSMCAdaptor::adapt_from(const arma::mat &points,
   arma::rowvec mean;
   arma::mat covariance;
   bool estimated;
-  if ((this->proposal->get_transform() != NULL) && this->proposal->get_transform()->needs_whole_point())
+  if ((this->proposal->get_transform() != NULL) && this->proposal->get_transform()->needs_whole_point() &&
+      !this->proposal->get_transform()->is_elementwise())
   {
     // (AS8) a block of a subspace: its own weighted covariance, shrunk
     // towards its diagonal with weight d/(n + d) (the SMC paper's

@@ -53,6 +53,19 @@ bool Transform::needs_whole_point() const
   return (this->root != NULL) && this->root->needs_whole_point();
 }
 
+bool Transform::limits_read(const std::string &variable) const
+{
+  const ElementwiseTransformComponent* elementwise = this->is_elementwise() ? dynamic_cast<const ElementwiseTransformComponent*>(this->root) : NULL;
+  return (elementwise != NULL) && elementwise->needs_whole_point() && elementwise->limits_read(split_stacked_name(variable));
+}
+
+std::pair<double, double> Transform::limits_at(const std::string &variable, const Parameters &model, size_t k) const
+{
+  if (!this->is_elementwise())
+    Rcpp::stop("The limits of " + variable + " are not known.");
+  return dynamic_cast<const ElementwiseTransformComponent*>(this->root)->limits_at(variable, model, k);
+}
+
 size_t Transform::version() const
 {
   return (this->root != NULL) ? this->root->version() : 0;
@@ -75,6 +88,10 @@ bool Transform::gradient_to_transformed(const std::string &variable,
   const ElementwiseTransformComponent* elementwise = dynamic_cast<const ElementwiseTransformComponent*>(this->root);
   if (!is_stacked_name(variable))
   {
+    // (TL) in the same transform, so moved by the same kernel
+    if (this->limits_read(variable))
+      Rcpp::stop("transform: the limits of another variable of this move read " + variable + ", so its gradient needs both together: "
+                 "move them as one, e.g. nuts([a, b]) or langevin([a, b], ...).");
     elementwise->gradient_to_transformed(variable, transformed, gradient);
     return true;
   }
@@ -82,6 +99,8 @@ bool Transform::gradient_to_transformed(const std::string &variable,
   // model's scale; a part's size on the transformed scale may differ, C232)
   arma::colvec stacked = arma::vectorise(gradient);
   std::vector<double> output;
+  const bool coupled = this->limits_read(variable); // (TL)
+  std::vector<arma::mat> parts;
   arma::uword offset = 0;
   for (const std::string &name : split_stacked_name(variable))
   {
@@ -94,10 +113,23 @@ bool Transform::gradient_to_transformed(const std::string &variable,
     if (size > 0)
     {
       arma::mat part = stacked.subvec(offset, offset + size - 1);
-      elementwise->gradient_to_transformed(name, transformed, part);
-      output.insert(output.end(), part.begin(), part.end());
+      if (!coupled)
+      {
+        elementwise->gradient_to_transformed(name, transformed, part);
+        output.insert(output.end(), part.begin(), part.end());
+      }
+      else
+        parts.push_back(part);
     }
+    else if (coupled)
+      parts.push_back(arma::mat());
     offset += size;
+  }
+  if (coupled)
+  {
+    elementwise->gradients_to_transformed(split_stacked_name(variable), transformed, parts);
+    for (const arma::mat &part : parts)
+      output.insert(output.end(), part.begin(), part.end());
   }
   gradient = arma::colvec(output);
   return true;
@@ -110,15 +142,14 @@ bool Transform::hessian_to_transformed(const std::string &variable,
 {
   if (!this->is_elementwise())
     return false;
+  if (this->limits_read(variable)) // (TL: dx/dz is then not diagonal)
+    return false;
   const ElementwiseTransformComponent* elementwise = dynamic_cast<const ElementwiseTransformComponent*>(this->root);
   std::vector<double> dx, c;
   for (const std::string &name : split_stacked_name(variable))
   {
-    const arma::mat* z = transformed.find_vector(name);
-    if (z == NULL)
-      return false;
     arma::colvec a, d2x, d2_log;
-    if (!elementwise->second_order(name, *z, a, d2x, d2_log))
+    if (!elementwise->second_order(name, transformed, a, d2x, d2_log))
       return false;
     for (arma::uword k = 0; k < a.n_elem; ++k)
     {

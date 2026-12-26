@@ -671,3 +671,19 @@ test_that("the change point example has the posterior of k", {
   k = chain$Value[(chain$ParameterName == "k") & (chain$Iteration > 500)]
   expect_lt(max(abs(tabulate(k, 20)/length(k) - p)), 0.03)
 })
+
+# (C3820) an element that a statement reads many times is listed once, also inside sums and choices, so
+# moves of single elements still see the right terms
+test_that("statements that read the same elements many times see the right terms", {
+  f = tempfile(fileext = ".ilike"); results = basename(tempfile("repeated"))
+  on.exit(unlink(c(f, results), recursive = TRUE))
+  y = c(0.4, -1, 0.7, 1.5)
+  writeLines(c("data {", "  y = [0.4, -1, 0.7, 1.5]", "  g = [1, 2, 2, 3]", "}", "model {", "  for (k in 1:3) a[k] ~ norm(0, 1)", "  for (k in 1:3) m[k] <- a[k] + a[k]^2",
+               "  for (i in 1:4) y[i] ~ norm(ifelse(i > 2, m[g[i]] * m[g[i]] + a[1], m[g[i]] + m[g[i]]) + sum(k in 1:2, a[k] * a[k]) + sum(k in 1:2, a[k] * a[k]), 1 + a[g[i]]^2 + a[g[i]]^2)", "}",
+               "algorithm mcmc {", "  for (k in 1:3) move m = metropolis(norm_rw(a[k], 0.5))", "  termination = iterations(50)", "}"), f)
+  recipe = ilike::compile(f)
+  a = c(0.3, -0.6, 0.8); g = c(1, 2, 2, 3); m = a + a^2
+  expect_equal(ilike::evaluate_log(recipe, parameters = list(a = a)),
+               sum(dnorm(a, log = TRUE)) + sum(dnorm(y, ifelse(1:4 > 2, m[g]^2 + a[1], 2 * m[g]) + 2 * sum(a[1:2]^2), 1 + 2 * a[g]^2, log = TRUE)), tolerance = 1e-12)
+  expect_no_error(ilike::MCMC(recipe, results_name = results, seed = 1, initial_values = list(list(a = a)), check_factor_index = TRUE))
+})

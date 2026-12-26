@@ -24,7 +24,7 @@ smc_adaptation <- function(node, m, w)
     return(c(w$document$paragraph(paste0("The move has ", length(nodes), " adaptations to the particles, which are made in this order.")), unlist(lapply(nodes, smc_adaptation, m = m, w = w))))
   node = nodes[[1]]
   a = bound_arguments(node, "smc_adaptor", w$constants)
-  if (isTRUE(m$independent))
+  if (isTRUE(m$independent) && !((a$name == "gaussian") && (m$type %in% c("norm", "mvnorm"))))
     not_described("its distribution is set from the particles")
   if (a$name %in% names(smc_adaptor_templates))
   {
@@ -35,10 +35,18 @@ smc_adaptation <- function(node, m, w)
   if (a$name != "gaussian")
     not_described(paste("it is adapted to the particles by", a$name))
   c_given = is_given(a, "c")
+  if (isTRUE(m$no_matrix))
+  {
+    if (!c_given)
+      stop("write_algorithm: the metric of this move depends on the position, so it has no covariance matrix to set, and the run would stop.", call. = FALSE)
+    c_value = argument(a, "c")
+    unused_arguments(a)
+    return(w$document$paragraph(paste0("Adaptation to the particles, by ", w$document$code("gaussian"), ". At every target the scale is $s = ", number_tex(c_value), "^{2} / d$, with $d$ the number of elements of $", m$x, "$, in place of the one given. (It sets a covariance matrix too, which the proposal with this metric does not use.)")))
+  }
   text = if (!is.null(m$subspace)) paste0("Before it is used at a target, but after the subspace is found, $C$ is set to $", subspace_covariance(m$x, if (m$subspace$active) m$subspace$s$k else paste0("\\left(d - ", m$subspace$s$k, "\\right)")), "$.") else
     paste0("Before it is used at a target, $C$ is set from the weighted particles: to the covariance of $", m$x, "$ given the parameters that are not in the move, $C = S_{xx} - S_{xr} S_{rr}^{-1} S_{rx}$, where $x$ marks $",
                 m$x, "$ and $r$ the others ($C = S$ if there are none). Here ", particle_covariance, if (m$x == "z") ", with the move's variables on its scale" else "", ".",
-                if (m$type == "mirror") " The centre $c$ is set to the weighted mean." else "")
+                if (m$type == "mirror") " The centre $c$ is set to the weighted mean." else if (isTRUE(m$independent)) paste0(" $m$ is set to the weighted mean of $", m$x, "$.") else "")
   scale = if (c_given)
   {
     value = paste0("$", number_tex(argument(a, "c")), "$")
@@ -156,16 +164,20 @@ describe_sequence <- function(run, w)
       stop("write_algorithm: annealing has a factor in both factors and from, so the run would stop.", call. = FALSE)
     if ((length(leaving) > 0) && is.null(listed))
       stop("write_algorithm: annealing(..., from = [...]) needs factors = [...] too, so the run would stop.", call. = FALSE)
+    # (a mixture whose component is named: the path is of the point and its component)
+    from_joint = !from_prior && isTRUE(run$recipe$is_proposal[[1]]$is_mixture$label_given)
+    if (from_joint && (!is.null(listed) || (objective != "likelihood")))
+      w$whole = c(w$whole, "a mixture proposal whose component is named, without an annealing from it to the target")
     rest = setdiff(target, c(raised, leaving))
     above = from_prior && (objective == "posterior")
     outer = setdiff(raised, w$inside)
     power = function(numbers, exponent) paste0(if (length(numbers) == 1) paste0(factor_symbol(w$factor_names[numbers]), "\\left(X\\right)") else paste0("\\left(", factor_product(numbers, w), "\\right)"), "^{", exponent, "}")
     parts = c(if (length(rest) > 0) { if (above) power(rest, "\\max\\left\\{1, \\lambda_{t}\\right\\}") else factor_product(rest, w) },
-              if (!from_prior && is.null(listed)) (if (objective == "likelihood") "q\\left(X\\right)^{1 - \\lambda_{t}}" else "q\\left(X\\right)^{\\max\\left\\{0, 1 - \\lambda_{t}\\right\\}}"),
+              if (!from_prior && is.null(listed)) (if (objective == "likelihood") paste0(if (from_joint) "q\\left(X, L\\right)" else "q\\left(X\\right)", "^{1 - \\lambda_{t}}") else "q\\left(X\\right)^{\\max\\left\\{0, 1 - \\lambda_{t}\\right\\}}"),
               if (length(leaving) > 0) power(leaving, "1 - \\lambda_{t}"),
-              if (length(outer) > 0) power(outer, "\\lambda_{t}"), vapply(w$inside, function(k) paste0(factor_symbol(w$factor_names[k]), "\\left(X; \\lambda_{t}\\right)"), character(1)))
-    lines = paste0("\\gamma_{t}\\left(X\\right) &= ", paste(parts, collapse = " \\, "))
-    text = NULL
+              if (length(outer) > 0) power(outer, "\\lambda_{t}"), if (from_joint) "\\nu_{L}\\left(X\\right)^{\\lambda_{t}}", vapply(w$inside, function(k) paste0(factor_symbol(w$factor_names[k]), "\\left(X; \\lambda_{t}\\right)"), character(1)))
+    lines = paste0(if (from_joint) "\\gamma_{t}\\left(X, L\\right) &= " else "\\gamma_{t}\\left(X\\right) &= ", paste(parts, collapse = " \\, "))
+    text = if (from_joint) "$L$ is the component of the proposal that the particle was drawn from. $q$ and $\\nu_{L}$ are given below, and $\\gamma_{t}\\left(X\\right)$ stands for $\\gamma_{t}\\left(X, L\\right)$ with the particle's own $L$." else NULL
   }
   list(name = a$name, variable = a$values$variable, letter = letter, lines = lines, text = text, schedule = schedule, several_powers = (length(leaving) > 0) || (!from_prior && is.null(listed)),
        start_differs = (length(leaving) > 0) || (!from_prior && !is.null(listed)) || (schedule[1] != 0) || (from_prior && (length(setdiff(rest, priors)) > 0)), objective = objective, from_proposal = !from_prior && is.null(listed) && (a$name %in% c("annealing", "tempering")), raised = if (a$name == "parameter") integer(0) else if (levels) counted else raised)
@@ -177,12 +189,16 @@ describe_next_target <- function(run, sequence, w)
   l = sequence$letter
   schedule = sequence$schedule
   values = number_list(schedule[-1], w)
+  if (length(criteria_nodes(run$target)) > 1)
+    return(criteria_target(criteria_nodes(run$target), l, schedule, sequence, w))
   a = bound_arguments(run$target, "adaptive_target", w$constants)
   start = if (is.infinite(schedule[1])) "" else paste0(" The first value of the schedule, $", number_tex(schedule[1]), "$, is where the first particles are taken to be, not a target.")
   if (a$name == "positive")
     return(list(setting = paste0("Values of $", l, "_{t}$, in order: ", values, ".", if (is.infinite(schedule[1])) "" else start, if (is.null(get_method(run$recipe, "adaptive_target"))) " None is added between them (default)." else ""),
                 step = paste0("Take the next target $\\gamma_{t}$, with $", l, "_{t}$ the next value of the schedule."), adaptive = FALSE))
   proportion = if (a$name == "cess") argument(a, "proportion") else NULL
+  if (a$name == "khat")
+    return(criteria_target(list(run$target), l, schedule, sequence, w))
   criterion = switch(a$name,
     cess = list(tex = "\\frac{P \\left(\\sum_{i} W_{i} w_{i}\\right)^{2}}{\\sum_{i} W_{i} w_{i}^{2}}", name = "the conditional effective sample size", bound = paste0(number_tex(proportion), " \\, P")),
     unique = list(tex = NULL, name = "the number of distinct particles that resampling by the new weights would leave, with the uniforms that it will use", bound = number_tex(argument(a, "particles"))),
@@ -225,17 +241,29 @@ describe_resampling <- function(run, w)
       scheme = method$resampling_scheme
   }
   used = if (is.null(scheme)) "stratified" else scheme
+  mark = if (is.null(scheme)) " (default)" else ""
+  # (a run that a move runs again conditionally: held_run_scheme())
+  if (!is.null(w$run_scheme))
+  {
+    used = w$run_scheme$name
+    mark = w$run_scheme$mark
+  }
   if (is.null(node))
     rule = "if $1 / \\sum_{i} W_{i}^{2} < P$ (default), that is, unless all the weights are equal"
   else
   {
-    a = bound_arguments(node, "adaptive_resampling", w$constants)
-    if (a$name != "ess")
-      not_described(paste("resampling is decided by", a$name))
-    rule = paste0("if the effective sample size $1 / \\sum_{i} W_{i}^{2}$ is less than $", number_tex(argument(a, "proportion")), " \\, P$")
+    rule = paste0("if ", paste(vapply(criteria_nodes(node), function(one)
+    {
+    a = bound_arguments(one, "adaptive_resampling", w$constants)
+    text = switch(a$name,
+      ess = paste0("the effective sample size $1 / \\sum_{i} W_{i}^{2}$ is less than $", number_tex(argument(a, "proportion")), " \\, P$"),
+      khat = paste0("the Pareto shape of the weights, $\\hat{k}\\left(W\\right)$, described below, is above $", number_tex(argument(a, "threshold")), "$", if (is_given(a, "threshold")) "" else " (default)", ", or does not exist"),
+      not_described(paste("resampling is decided by", a$name)))
     unused_arguments(a)
+    text
+    }, character(1)), collapse = "; or if "))
   }
-  list(rule = rule, scheme = paste0(used, if (is.null(scheme)) " (default)" else "", ": ", scheme_text(used, "A", "W")))
+  list(rule = rule, scheme = paste0(used, mark, ": ", scheme_text(used, "A", "W"), if (!is.null(w$run_scheme) && (used == "stratified")) ", after the particles are put in a uniformly random order" else ""))
 }
 
 # an early end of the run
@@ -278,10 +306,11 @@ describe_iterations <- function(run, w)
 samplers_not_described <- function(run, w, options = TRUE, sequences = FALSE)
 {
   recipe = run$recipe
+  if (!is.null(recipe$twisting) && !identical(run$weighting, "backward"))
+    stop("write_algorithm: twisting is for SMC samplers with weighting = backward, so the run would stop.", call. = FALSE)
   reasons = c(if (!sequences && !is.null(recipe$tsmc)) "jumps between models",
               if (!is.null(recipe$saem)) "maximisation by SAEM",
               if (!is.null(recipe$pgd)) "maximisation by particle gradient descent",
-              if (!is.null(recipe$twisting) && !identical(run$weighting, "backward")) "twisting",
               if (!sequences && isTRUE(run$unbiased)) "an unbiased estimate by a second run",
               if (options && !is.null(run$rounds) && !identical(as.numeric(run$rounds), 1)) "rounds of runs",
               if (options && isTRUE(run$waste_free_chains > 0)) "waste-free chains",
@@ -294,13 +323,20 @@ samplers_not_described <- function(run, w, options = TRUE, sequences = FALSE)
 # and the weights use the mixture (balance) or each point's own component (none)
 mixture_proposal <- function(node, run, w)
 {
-  extra = setdiff(names(node), c("variables", "components", "weights", "allocation", "heuristic", "power", "label", "label_given"))
+  extra = setdiff(names(node), c("variables", "components", "weights", "allocation", "heuristic", "power", "label", "label_given", "groups"))
   if (length(extra) > 0)
     not_described(paste("a mixture proposal with", extra[1]))
-  if (!(node$heuristic %in% (if (run$name == "IS") c("balance", "none") else "balance")))
+  if (!(node$heuristic %in% c("balance", "none", "power", "maximum")))
     not_described(paste("a mixture proposal with heuristic =", node$heuristic))
-  if (isTRUE(node$label_given) && (run$name != "IS"))
-    not_described("a mixture proposal whose component is part of the target")
+  # (naming the component makes it part of the target, on a path from the mixture)
+  joint = isTRUE(node$label_given) && (run$name != "IS")
+  sequences = Filter(Negate(is.null), lapply(run$recipe$method, function(m) m$smc_sequence))
+  if (joint && ((length(sequences) == 0) || !(sequences[[1]]$type %in% c("annealing", "tempering"))))
+    not_described("a mixture proposal whose component is named, without annealing")
+  grouped = length(node$groups) > 0
+  by_label = (node$heuristic != "balance") || grouped
+  if (by_label && !joint && (run$name != "IS"))
+    not_described(paste("a mixture proposal with", if (grouped) "groups" else paste("heuristic =", node$heuristic)))
   y = variables_tex(node$variables, w)
   components = vapply(seq_along(node$components), function(k)
   {
@@ -315,8 +351,20 @@ mixture_proposal <- function(node, run, w)
   J = length(components)
   iid = node$allocation == "multinomial"
   own = node$heuristic == "none"
-  density = if (own) "" else paste0(", $q\\left(X\\right) = \\sum_{k = 1}^{", J, "} c_{k} \\, q_{k}\\left(X\\right)$, with ", if (iid) "$c_{k} = \\omega_{k}$" else "$c_{k}$ the proportion of the points that were drawn from component $k$")
-  list(name = "the proposal of the file", tex = "q", own = own,
+  shares = if (iid) "$c_{k} = \\omega_{k}$" else "$c_{k}$ the proportion of the points that were drawn from component $k$"
+  # (what divides the target at a point from component l: MixtureProposalKernel::heuristic_log_density)
+  groups = if (grouped) vapply(sort(unique(node$groups)), function(g) paste0("$\\left\\{", paste(which(node$groups == g), collapse = ", "), "\\right\\}$"), character(1))
+  divisor = if (!by_label && !joint) NULL
+            else if (own) "e_{l}\\left(X\\right) = q_{l}\\left(X\\right)$"
+            else if (grouped) paste0("e_{l}\\left(X\\right) = \\sum_{k \\in G} c_{k} \\, q_{k}\\left(X\\right) / \\sum_{k \\in G} c_{k}$, with $G$ the group of component $l$, one of ", paste(groups, collapse = ", "))
+            else switch(node$heuristic,
+                        balance = paste0("e_{l}\\left(X\\right) = \\sum_{k = 1}^{", J, "} c_{k} \\, q_{k}\\left(X\\right)$, the same for every $l$"),
+                        power = { r = number_tex(node$power); paste0("e_{l}\\left(X\\right) = c_{l} \\, q_{l}\\left(X\\right) \\sum_{k = 1}^{", J, "} \\left(c_{k} \\, q_{k}\\left(X\\right)\\right)^{", r, "} / \\left(c_{l} \\, q_{l}\\left(X\\right)\\right)^{", r, "}$") },
+                        maximum = paste0("e_{l}\\left(X\\right) = m \\, c_{l} \\, q_{l}\\left(X\\right)$ if $c_{l} \\, q_{l}\\left(X\\right)$ is the largest of the $c_{k} \\, q_{k}\\left(X\\right)$, $m$ of them being equal to it, and $\\infty$ if not"))
+  density = if (joint) paste0(". Each particle keeps the component $L$ that it was drawn from, and the targets are of $X$ and $L$ together: $q\\left(X, L\\right) = c_{L} \\, q_{L}\\left(X\\right)$, and $\\nu_{L}\\left(X\\right) = c_{L} \\, q_{L}\\left(X\\right) / e_{L}\\left(X\\right)$, where $", divisor, ", with ", shares, ". The $\\nu_{l}\\left(X\\right)$ add up to 1 over $l$, so that $X$ has the same distribution, and the last target the same normalising constant, as without $L$. The moves do not change $L$")
+            else if (by_label) paste0(". A point from component $l$ is weighted with $", divisor, if (own) "" else paste0(". Here ", shares))
+            else paste0(", $q\\left(X\\right) = \\sum_{k = 1}^{", J, "} c_{k} \\, q_{k}\\left(X\\right)$, with ", shares)
+  list(name = "the proposal of the file", tex = "q", own = by_label && !joint, joint = joint,
        step = "Draw $X_{i} \\sim q_{L_{i}}$, a component of the proposal",
        where = paste0("a mixture", density, ". Its component densities are ", paste(components, collapse = "; "), "; the component $L_{i}$ of each point is drawn first, from the probabilities $\\left(\\omega_{1}, \\ldots, \\omega_{", J, "}\\right)$: ",
                       value_or_size(node$weights / sum(node$weights), w$max_values), ", by the ", node$allocation, " scheme (", scheme_text(node$allocation, "L", "\\omega"), ")"))
@@ -431,7 +479,7 @@ describe_is <- function(run, w)
     add(smoothing_section(w, if (adaptive && smoothing$adaptation && (run$adapt == "amis")) -Inf else smoothing$above))
   # (IS() makes no moves and has no sequence, whatever the section has)
   if (length(run$recipe$order_of_mcmc) > 0)
-    w$add_missing("moves", "the section has moves, which IS() does not make")
+    w$unused = c(w$unused, "the moves of the section, which IS() does not make.")
   list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "is_iterations", "is_adapt", "kernel_only_moves"), c("mcmc_termination", "mcmc_weights", "smoothing", "smoothing_above"), "IS")
   out
 }
@@ -455,7 +503,7 @@ importance_steps <- function(first, weighted, from_prior, w, drawn = integer(0),
       "Estimate the normalising constant of $\\gamma$: $\\hat{Z} = \\frac{1}{P} \\sum_{i} w_{i}$."))),
     document$paragraph(if (smoothed) "The weights, before smoothing, are" else "The weights are"),
     document$display(if (from_prior) c(paste0("w_{i} &= ", if (length(drawn) > 0) "" else "\\frac{\\gamma\\left(X_{i}\\right)}{p\\left(X_{i}\\right)} = ", if (length(weighted) == 0) "1" else product()))
-                         else if (isTRUE(first$own)) "w_{i} &= \\frac{\\gamma\\left(X_{i}\\right)}{q_{L_{i}}\\left(X_{i}\\right)}"
+                         else if (isTRUE(first$own)) "w_{i} &= \\frac{\\gamma\\left(X_{i}\\right)}{e_{L_{i}}\\left(X_{i}\\right)}"
                          else "w_{i} &= \\frac{\\gamma\\left(X_{i}\\right)}{q\\left(X_{i}\\right)}"),
     document$paragraph("The result is $\\log \\hat{Z}$, and the points $X_{i}$ with their weights $W_{i}$."))
 }
@@ -524,6 +572,7 @@ describe_smc <- function(run, w)
   if (kernel_sampler && (length(w$following) > 0))
     w$whole = c(w$whole, "an inner sampler that follows its targets, with a kernel")
   add(fixed_items(run, w))
+  add(constant_of_particles_note(w))
   add(document$paragraph(paste0("The first particles are drawn from $\\gamma_{0} = ", first$tex, "$, ", first$where, ".")))
   add(first$details)
   add(notation_sentence(w))
@@ -588,12 +637,17 @@ describe_smc <- function(run, w)
     add(kernel$body)
   }
   add(subspaces$sections)
+  if (!is.null(recipe$adaptation_source))
+  {
+    map = as.integer(recipe$adaptation_map)
+    add(document$paragraph(paste0("The moves are adapted to the particles of an earlier run, not to those of this one. Where the description of a move below adapts it at target $t$ to the weighted particles, these are the ones that the earlier run adapted its moves to on the $a_{t}$th time, with $a_{1}, a_{2}, \\ldots$ equal to $", paste(map, collapse = ", "), "$. If this run has more targets than that to adapt at, it stops.")))
+  }
   add(move_sections(moves, w, skipped))
 
   if (!identical(as.character(run$estimator), "product") && (length(w$whole) > 0))
     w$add_missing(paste("estimator", paste(unlist(run$estimator), collapse = ", ")), "the estimate of the evidence returned is not the product written above")
   list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "kernel_only_moves", "smc_kernel", "dc_tree", "tsmc", "subspaces", "subspace_points", "transformations", "saem", "pgd", "twisting", "annealing_objective", "annealing_from", "level_set_objective",
-                              "waste_free_chains", "waste_free_chunk_size", "initial_points", "move_only_after_resampling", "smc_estimator", "record_schedule", "ilike_pass_allowed",
+                              "waste_free_chains", "waste_free_chunk_size", "initial_points", "move_only_after_resampling", "smc_estimator", "record_schedule", "ilike_pass_allowed", "adaptation_source", "adaptation_map",
                               "marginal_parallel", "marginal_grain_size"),
                     c("mcmc_termination", "mcmc_weights", "smc_sequence", "enk_sequence", "adaptive_target", "adaptive_resampling", "resampling_scheme", "smc_termination", "smoothing", "smoothing_above", "dc_tree"), "SMC")
   out

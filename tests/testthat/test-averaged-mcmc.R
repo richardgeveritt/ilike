@@ -103,3 +103,66 @@ test_that("averaged moves with q given by the user", {
   expect_equal(mean(a), model$mean, tolerance = 0.03)
   expect_equal(sd(a), sqrt(model$var), tolerance = 0.1)
 })
+
+# u is integrated out by importance sampling, so exp(-3 (u - s)^2) is an estimated factor of s
+estimated_h = c("  u ~ norm(0, 1)", "  factor h += -3 * (u - s)^2", "  integrate u with is(points = 4)")
+averaged_estimate_run = function(model, move, initial, more = character(0), iterations = 30000)
+{
+  f = tempfile(fileext = ".ilike"); name = basename(tempfile("averaged_estimate"))
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  writeLines(c(model, "algorithm mcmc {", paste("  move m =", move), more, paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = name, seed = 1, initial_values = list(initial))
+  o = ilike::load_mcmc_output(name)
+  s = o$Value[(o$ParameterName == "s") & (o$Iteration > 500)]
+  error = function(x) sd(tapply(x, ceiling(seq_along(x) / 1000), mean)) / sqrt(length(x) / 1000)
+  c(mean = mean(s), se = error(s), var = var(s), se_var = error((s - mean(s))^2))
+}
+
+test_that("averaged moves that change a parameter of an estimated factor have the exact posterior", {
+  # (before, the current point's estimate was used at the proposed one: mean 0.29 and variance 0.66 here)
+  skip_on_cran()
+  model = c("data { y = [0.9] }", "model {", "  s ~ norm(0, 1)", "  for (i in 1:1) z[i] ~ norm(s, 1)", "  for (i in 1:1) y[i] ~ norm(z[i], 1)", estimated_h, "}")
+  precision = 1 + 1/2 + 6/7
+  for (extra in c("", ", refresh = false", ", at = midpoint, refresh = false"))
+  {
+    r = averaged_estimate_run(model, paste0("averaged(norm_rw(s, 1.2), latent = z, points = 3", extra, ")"), list(s = 0.3, z = 0.2))
+    expect_lt(abs(r[["mean"]] - 0.45/precision), 4*r[["se"]])
+    expect_lt(abs(r[["var"]] - 1/precision), 4*r[["se_var"]])
+    expect_lt(r[["se"]], 0.02)
+  }
+})
+
+test_that("averages over the paths of a filter, beside an estimated factor, have the exact posterior", {
+  skip_on_cran()
+  y = c(2.4, 1.5, 2.6)
+  model = c("data { y = [2.4, 1.5, 2.6] }", "model {", "  s ~ norm(0, 1)", "  x[1] ~ norm(s, 1)", "  for (t in 2:3) x[t] ~ norm(0.5 * x[t - 1] + s, 0.8)", "  for (t in 1:3) y[t] ~ norm(x[t], 0.7)", estimated_h, "}")
+  # y given s is normal, with mean s times (1, 1.5, 1.75)
+  A = rbind(c(1, 0, 0), c(0.5, 1, 0), c(0.25, 0.5, 1))
+  V = A %*% diag(c(1, 0.64, 0.64)) %*% t(A) + 0.49*diag(3); b = c(1, 1.5, 1.75)
+  precision = 1 + 6/7 + sum(b * solve(V, b)); mean = sum(b * solve(V, y))/precision
+  without = sum(b * solve(V, y))/(precision - 6/7)
+  expect_gt(abs(mean - without), 0.05)
+  for (extra in c("", ", paths = 3", ", at = midpoint"))
+  {
+    r = averaged_estimate_run(model, paste0("averaged(norm_rw(s, 0.8), latent = x, points = 5", extra, ")"), list(s = 0.3, x = c(0, 0, 0)), iterations = 20000)
+    expect_lt(abs(r[["mean"]] - mean), 4*r[["se"]])
+    expect_lt(abs(r[["var"]] - 1/precision), 4*r[["se_var"]])
+    expect_lt(r[["se"]], 0.02)
+  }
+})
+
+test_that("an averaged move beside an estimated factor inside SMC keeps the evidence and the posterior", {
+  skip_on_cran()
+  model = c("data { y = [0.9] }", "model {", "  s ~ norm(0, 1)", "  for (i in 1:1) z[i] ~ norm(s, 1)", "  for (i in 1:1) y[i] ~ norm(z[i], 1)", estimated_h, "}")
+  f = tempfile(fileext = ".ilike"); name = basename(tempfile("averaged_estimate_smc"))
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  writeLines(c(model, "algorithm smc {", "  move m = averaged(norm_rw(s, 1.2), latent = z, points = 3)", "  termination = iterations(5)", "  sequence = annealing(power, [0, 0.3, 0.6, 1], factors = [y])", "}"), f)
+  z = ilike::SMC(suppressMessages(ilike::compile(f)), results_name = name, number_of_particles = 20000, seed = 1)
+  g = seq(-8, 8, by = 0.001)
+  p = dnorm(g) * dnorm(0.9, g, sqrt(2)) * exp(-3/7 * g^2)/sqrt(7)
+  o = ilike::load_smc_output(name); o = o[(o$Target == max(o$Target)) & (o$ParameterName == "s"), ]
+  w = exp(o$LogWeight - max(o$LogWeight)); w = w/sum(w)
+  expect_lt(abs(as.numeric(z) - log(sum(p)*0.001)), 0.03)
+  expect_lt(abs(sum(w*o$Value) - sum(p*g)/sum(p)), 0.025)
+  expect_lt(abs(sum(w*o$Value^2) - sum(p*g^2)/sum(p)), 0.03)
+})

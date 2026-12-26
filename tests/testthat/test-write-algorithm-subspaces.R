@@ -581,7 +581,7 @@ test_that("the moves on the blocks of a vector", {
     held = list(active(start, 0.3, 0.5), start)
     X = c(held[1], replicate(4, fresh(), simplify = FALSE))
     W = vapply(X, function(v) exp(0.3 * log_l1(v)), 1)
-    X = X[conditional_ancestors(W / sum(W), "stratified")]
+    X = X[conditional_ancestors(W / sum(W), "systematic")]
     X = c(held[2], lapply(X[-1], active, 0.3, 0.5))
     W = vapply(X, function(v) exp(0.7 * log_l1(v)), 1)
     X[[sample.int(5, 1, prob = W)]]

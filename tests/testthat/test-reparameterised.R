@@ -468,6 +468,36 @@ test_that("slice sampling targets the posterior", {
   expect_equal(sd(b), 0.5245, tolerance = 0.1)
 })
 
+test_that("slice sampling on a transformed scale targets the posterior", {
+  # (before, the points were set on the transformed scale and read on the model's, with no change of variables:
+  # the first case gave a mean of 3.32)
+  skip_on_cran()
+  run = function(model, move, initial, iterations = 20000)
+  {
+    f = tempfile(fileext = ".ilike"); name = basename(tempfile("slice_transform"))
+    on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+    writeLines(c("model {", model, "}", "algorithm mcmc {", paste("  move m =", move), paste0("  termination = iterations(", iterations, ")"), "}"), f)
+    ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = name, initial_values = list(initial), seed = 1)
+    ilike::load_mcmc_output(name)
+  }
+  for (transform in c("[log(s)]", "auto"))
+  {
+    s = run("  s ~ gamma(3, 2)", paste0("slice(s, width = 1, transform = ", transform, ")"), list(s = 1))$Value
+    expect_lt(abs(mean(s) - 1.5), 0.04)
+    expect_lt(abs(var(s) - 0.75), 0.06)
+    # (the lower tail, where the change of variables matters most: P(s < 0.3) is 0.0231)
+    expect_lt(abs(mean(s < 0.3) - pgamma(0.3, 3, 2)), 0.006)
+  }
+  # two elements on a bounded scale, and a simplex, which has one element less on the transformed scale
+  o = run(c("  for (k in 1:2) p[k] ~ beta(k, 3)"), "slice(p, width = 1.5, transform = auto)", list(p = c(0.5, 0.5)))
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - c(1/4, 2/5))), 0.012)
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, var) - c(3/80, 1/25))), 0.003)
+  o = run("  q ~ dirichlet([1, 2, 3])", "slice(q, width = 1.5, transform = auto)", list(q = c(0.3, 0.3, 0.4)))
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, mean) - (1:3)/6)), 0.012)
+  expect_lt(max(abs(tapply(o$Value, o$Dimension, var) - (1:3)*(5:3)/252)), 0.003)
+  expect_error(run("  s ~ gamma(3, 2)", "slice(s, width = 1, lower = 0, transform = auto)", list(s = 1), 5), "without lower and upper")
+})
+
 test_that("rare-event ABC with slice moves on uniform inputs estimates the likelihood", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
@@ -516,6 +546,34 @@ test_that("abc_gaussian's gradient and pcn_mala in rare-event ABC", {
                                                                  method = "rare_event_abc"), kernel = "abc_gaussian(s, epsilon)"), f)
   expect_equal(suppressMessages(ilike::evaluate_log(ilike::compile(f), parameters = list(theta = 0.7), seed = 1)),
                dnorm(0.7, 0, 3, log = TRUE) + dnorm(0.9, 0.7, sqrt(0.45), log = TRUE), tolerance = 0.02)
+})
+
+test_that("abc_gaussian's gradient goes through nodes and expressions of several elements", {
+  skip_on_cran()
+  # (a node written element by element stopped the compilation, the others had no gradient)
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  cases = list(list(s = "for (j in 1:2) s[j] <- u[1] * j + u[2]", argument = "s", value = function(u) u[1] * 1:2 + u[2], jacobian = function(u) cbind(1:2, 1)),
+               list(s = "s <- [u[1], u[2]^2]", argument = "s", value = function(u) c(u[1], u[2]^2), jacobian = function(u) diag(c(1, 2 * u[2]))),
+               list(s = character(0), argument = "[u[1], u[2]^2]", value = function(u) c(u[1], u[2]^2), jacobian = function(u) diag(c(1, 2 * u[2]))),
+               list(s = character(0), argument = "exp(u[1])", value = function(u) exp(u[1]), jacobian = function(u) cbind(exp(u[1]), 0)),
+               list(s = "s <- exp(u[1])", argument = "s", value = function(u) exp(u[1]), jacobian = function(u) cbind(exp(u[1]), 0)),
+               list(s = character(0), argument = "A %*% u", value = function(u) c(u[1] + 2 * u[2], u[2]), jacobian = function(u) rbind(c(1, 2), c(0, 1))))
+  u = c(0.3, -0.4)
+  for (case in cases)
+  {
+    one = length(case$value(u)) == 1
+    y = if (one) 0.5 else c(0.5, 1.2)
+    scale = if (one) 0.7 else 0.7 * c(1, 2)
+    writeLines(c("constants { matrix A = [[1, 2], [0, 1]] }", if (one) "data { y = 0.5 }" else "data { y = [0.5, 1.2] }", "model {", "  u ~ mvnorm([0, 0], diag(2))", case$s,
+                 paste0("  y ~ abc_gaussian(", case$argument, if (one) ", 0.7)" else ", 0.7, scale = [1, 2])"), "}"), f)
+    recipe = ilike::compile(f)
+    s = case$value(u)
+    expect_equal(as.numeric(ilike::evaluate_log(recipe, parameters = list(u = u))), sum(dnorm(u, log = TRUE)) + sum(dnorm(y, s, scale, log = TRUE)), tolerance = 1e-10)
+    g = ilike::check_gradient(recipe, parameters = list(u = u))
+    expect_equal(as.vector(g$gradient), -u + as.vector(t(case$jacobian(u)) %*% ((y - s) / scale^2)), tolerance = 1e-8, label = case$argument)
+    expect_lt(max(abs(g$error)), 1e-5)
+  }
 })
 
 test_that("joint MCMC with pcn_mala targets the posterior", {

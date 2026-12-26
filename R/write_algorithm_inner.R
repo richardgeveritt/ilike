@@ -53,6 +53,7 @@ smc_factor_section <- function(k, node, w)
   for (key in c("data_sequence", "following", "inside", "inner_sections"))
     inner[[key]] = NULL
   inner$whole = NULL
+  inner$run_scheme = held_run_scheme(k, methods, w)
   inner$missing = list()
   inner$smc = TRUE
   inner$given = character(0)

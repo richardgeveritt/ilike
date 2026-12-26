@@ -1,7 +1,10 @@
 #include "elementwise_transform_component.h"
+#include <algorithm>
 
 namespace ilike
 {
+
+static double logistic(double a) { return 1.0/(1.0 + std::exp(-a)); }
 
 ElementwiseTransformComponent::ElementwiseTransformComponent()
 :TransformComponent()
@@ -12,8 +15,152 @@ ElementwiseTransformComponent::ElementwiseTransformComponent(const std::vector<S
 :TransformComponent(), specs(specs_in)
 {
   for (const Spec &spec : this->specs)
-    if ((spec.kind == Kind::logit) && !(spec.lower < spec.upper))
+  {
+    this->any_moving = this->any_moving || (spec.moving != NULL);
+    if ((spec.moving == NULL) && (spec.kind == Kind::logit) && !(spec.lower < spec.upper))
       Rcpp::stop("logit(" + spec.variable + ", a, b): a must be below b.");
+  }
+  if (!this->any_moving)
+    return;
+  // (TL) in an order in which each variable comes after those its limits read
+  std::vector<Spec> ordered, left = this->specs;
+  while (!left.empty())
+  {
+    const size_t before = left.size();
+    for (size_t k = 0; k < left.size(); ++k)
+    {
+      bool waits = false;
+      if (left[k].moving != NULL)
+        for (const std::string &read : left[k].moving->reads)
+          for (const Spec &other : left)
+            waits = waits || (other.variable == read);
+      if (waits)
+        continue;
+      ordered.push_back(left[k]);
+      left.erase(left.begin() + k);
+      break;
+    }
+    if (left.size() == before)
+      Rcpp::stop("transform: the limits of " + left[0].variable + " read a variable whose limits read it back, so no order of the variables gives them.");
+  }
+  this->specs = ordered;
+}
+
+// --- limits that move (dev/engine.md TL) ---------------------------------------
+
+ElementwiseTransformComponent::Limits ElementwiseTransformComponent::limits_of(const Spec &spec, const Parameters &model, const arma::mat &shape)
+{
+  Limits limits;
+  limits.lower.set_size(arma::size(shape));
+  limits.upper.set_size(arma::size(shape));
+  limits.lower.fill(-arma::datum::inf);
+  limits.upper.fill(arma::datum::inf);
+  spec.moving->values(model, limits.lower, limits.upper);
+  return limits;
+}
+
+bool ElementwiseTransformComponent::element_scale(const Limits &limits, arma::uword k, Spec &one, bool &identity)
+{
+  one.lower = limits.lower[k];
+  one.upper = limits.upper[k];
+  const bool below = (one.lower != -arma::datum::inf), above = (one.upper != arma::datum::inf);
+  identity = !below && !above;
+  one.kind = (below && above) ? Kind::logit : (below ? Kind::lower : Kind::upper);
+  return one.lower < one.upper; // (false too for a limit that is not a number)
+}
+
+bool ElementwiseTransformComponent::limits_read(const std::vector<std::string> &names) const
+{
+  if (!this->any_moving)
+    return false;
+  for (const Spec &spec : this->specs)
+    if (spec.moving != NULL)
+      for (const std::string &read : spec.moving->reads)
+        if (std::find(names.begin(), names.end(), read) != names.end())
+          return true;
+  return false;
+}
+
+std::pair<double, double> ElementwiseTransformComponent::limits_at(const std::string &variable, const Parameters &model, arma::uword k) const
+{
+  const Spec* spec = this->find(variable);
+  if (spec == NULL)
+    return std::make_pair(-arma::datum::inf, arma::datum::inf);
+  if (spec->moving == NULL)
+    return std::make_pair(spec->lower, spec->upper);
+  const arma::mat* x = model.find_vector(variable);
+  if (x == NULL)
+    Rcpp::stop("The limits of " + variable + " need its value.");
+  const Limits limits = limits_of(*spec, model, *x);
+  return std::make_pair(limits.lower[k], limits.upper[k]);
+}
+
+// The gradient in z of log pi(x(z)) + sum log |dx/dz|, the variables taken from
+// the last. With s = 1/(1 + e^-z), x = a + (b - a) s changes by (1 - s) with a
+// and by s with b, and log |dx/dz| has log(b - a); x = a + e^z and x = b - e^z
+// change by 1 with their limit. So element k passes to its limits
+//   both:  da = g (1 - s) - 1/(b - a),  db = g s + 1/(b - a)
+//   one:   da = g, or db = g
+// with g the gradient in x, which already has what later limits passed to it
+void ElementwiseTransformComponent::gradients_to_transformed(const std::vector<std::string> &names, const Parameters &transformed,
+                                                             std::vector<arma::mat> &gradients) const
+{
+  const Parameters model = this->inverse_transform(transformed);
+  for (size_t s = this->specs.size(); s-- > 0;)
+  {
+    const Spec &spec = this->specs[s];
+    const size_t at = std::find(names.begin(), names.end(), spec.variable) - names.begin();
+    if (at == names.size())
+      continue;
+    std::vector<std::string> read;
+    if (spec.moving != NULL)
+      for (const std::string &name : spec.moving->reads)
+        if (std::find(names.begin(), names.end(), name) != names.end())
+          read.push_back(name);
+    if (read.empty())
+    {
+      this->gradient_to_transformed(spec.variable, transformed, gradients[at]);
+      continue;
+    }
+    if (spec.moving->gradient == NULL)
+      Rcpp::stop("transform: the gradient of the limits of " + spec.variable + " is not available, so it cannot be moved with " + read[0] +
+                 ", which they read, by a move that uses gradients.");
+    const arma::mat* z = transformed.find_vector(spec.variable);
+    arma::mat &g = gradients[at];
+    if ((z == NULL) || (z->n_elem != g.n_elem))
+      Rcpp::stop("The transform of " + spec.variable + " does not match its gradient.");
+    const Limits limits = limits_of(spec, model, *z);
+    arma::mat d_lower(arma::size(*z), arma::fill::zeros), d_upper(arma::size(*z), arma::fill::zeros);
+    Spec one;
+    for (arma::uword k = 0; k < z->n_elem; ++k)
+    {
+      bool identity;
+      element_scale(limits, k, one, identity);
+      if (identity)
+        continue;
+      if (one.kind == Kind::logit)
+      {
+        const double share = logistic((*z)[k]), width = one.upper - one.lower;
+        d_lower[k] = g[k]*logistic(-(*z)[k]) - 1.0/width;
+        d_upper[k] = g[k]*share + 1.0/width;
+      }
+      else if (one.kind == Kind::lower)
+        d_lower[k] = g[k];
+      else
+        d_upper[k] = g[k];
+      g[k] = g[k]*dx_dz(one, (*z)[k]) + d_log_dx_dz(one, (*z)[k]);
+    }
+    std::vector<arma::mat> passed;
+    spec.moving->gradient(read, passed, model, d_lower, d_upper);
+    for (size_t r = 0; r < read.size(); ++r)
+    {
+      arma::mat &to = gradients[std::find(names.begin(), names.end(), read[r]) - names.begin()];
+      if (to.n_elem != passed[r].n_elem)
+        Rcpp::stop("The transform of " + spec.variable + " does not match the gradient of " + read[r] + ".");
+      for (arma::uword k = 0; k < to.n_elem; ++k)
+        to[k] += passed[r][k];
+    }
+  }
 }
 
 // --- simplex_rows (C3160): the matrices are held by columns, so element k of row r
@@ -38,8 +185,6 @@ ElementwiseTransformComponent::Spec ElementwiseTransformComponent::one_simplex_r
   row.lower = double(K);
   return row;
 }
-
-static double logistic(double a) { return 1.0/(1.0 + std::exp(-a)); }
 
 // d/dz of log pi(x(z)) + log |dx/dz|, back along each row: with y_k the share
 // that x_k takes of what is left, left_k, x_k = left_k y_k and
@@ -333,7 +478,7 @@ ElementwiseTransformComponent::~ElementwiseTransformComponent()
 }
 
 ElementwiseTransformComponent::ElementwiseTransformComponent(const ElementwiseTransformComponent &another)
-:TransformComponent(another), specs(another.specs)
+:TransformComponent(another), specs(another.specs), any_moving(another.any_moving)
 {
 }
 
@@ -431,15 +576,35 @@ double ElementwiseTransformComponent::d2_log_dx_dz(const Spec &spec, double z)
   return -2.0*s*(1.0 - s);
 }
 
-bool ElementwiseTransformComponent::second_order(const std::string &variable, const arma::mat &z, arma::colvec &dx,
+bool ElementwiseTransformComponent::second_order(const std::string &variable, const Parameters &transformed, arma::colvec &dx,
                                                  arma::colvec &d2x, arma::colvec &d2_log) const
 {
+  const arma::mat* found = transformed.find_vector(variable);
+  if (found == NULL)
+    return false;
+  const arma::mat &z = *found;
   const Spec* spec = this->find(variable);
   dx.ones(z.n_elem);
   d2x.zeros(z.n_elem);
   d2_log.zeros(z.n_elem);
   if (spec == NULL)
     return true; // (identity)
+  if (spec->moving != NULL) // (TL)
+  {
+    const Limits limits = limits_of(*spec, this->inverse_transform(transformed), z);
+    Spec one;
+    for (arma::uword k = 0; k < z.n_elem; ++k)
+    {
+      bool identity;
+      element_scale(limits, k, one, identity);
+      if (identity)
+        continue;
+      dx[k] = dx_dz(one, z[k]);
+      d2x[k] = d2x_dz2(one, z[k]);
+      d2_log[k] = d2_log_dx_dz(one, z[k]);
+    }
+    return true;
+  }
   if (whole(spec->kind))
     return false;
   for (arma::uword k = 0; k < z.n_elem; ++k)
@@ -460,6 +625,22 @@ Parameters ElementwiseTransformComponent::transform(const Parameters &input) con
     const arma::mat* x = input.find_vector(spec.variable);
     if (x == NULL)
       continue;
+    if (spec.moving != NULL) // (TL: the input is on the model's scale, so every limit is known)
+    {
+      const Limits limits = limits_of(spec, input, *x);
+      arma::mat z = *x;
+      Spec one;
+      for (arma::uword k = 0; k < x->n_elem; ++k)
+      {
+        bool identity;
+        if (!element_scale(limits, k, one, identity))
+          z[k] = arma::datum::nan;
+        else if (!identity)
+          z[k] = forward(one, (*x)[k]);
+      }
+      changed[spec.variable] = z;
+      continue;
+    }
     if (whole(spec.kind))
     {
       changed[spec.variable] = arma::mat(whole_forward(spec, *x));
@@ -477,6 +658,41 @@ Parameters ElementwiseTransformComponent::transform(const Parameters &input) con
 
 Parameters ElementwiseTransformComponent::inverse_transform(const Parameters &input) const
 {
+  if (this->any_moving)
+  {
+    // (TL) one variable at a time, in order: those its limits read are on the
+    // model's scale by then. Limits that crossed give a value all the same
+    // (the density is 0 there, and log |dx/dz| is -Inf)
+    Parameters output = input;
+    for (const Spec &spec : this->specs)
+    {
+      const arma::mat* z = input.find_vector(spec.variable);
+      if (z == NULL)
+        continue;
+      Parameters changed;
+      if (whole(spec.kind) && (spec.moving == NULL))
+        changed[spec.variable] = whole_backward(spec, arma::vectorise(*z));
+      else
+      {
+        arma::mat x = *z;
+        Limits limits;
+        if (spec.moving != NULL)
+          limits = limits_of(spec, output, *z);
+        Spec one;
+        for (arma::uword k = 0; k < z->n_elem; ++k)
+        {
+          bool identity = false;
+          if (spec.moving != NULL)
+            element_scale(limits, k, one, identity);
+          if (!identity)
+            x[k] = backward((spec.moving != NULL) ? one : spec, (*z)[k]);
+        }
+        changed[spec.variable] = x;
+      }
+      output.deep_overwrite_with_variables_in_argument(changed);
+    }
+    return output;
+  }
   Parameters changed;
   for (const Spec &spec : this->specs)
   {
@@ -501,6 +717,8 @@ Parameters ElementwiseTransformComponent::inverse_transform(const Parameters &in
 arma::mat ElementwiseTransformComponent::jacobian(const Parameters &input) const
 {
   // dz/dx on the transformed variables' elements (input: the model's scale)
+  if (this->any_moving)
+    Rcpp::stop("The Jacobian matrix of a transform whose limits are not numbers is not available here.");
   std::vector<double> diagonal;
   for (const Spec &spec : this->specs)
   {
@@ -517,6 +735,8 @@ arma::mat ElementwiseTransformComponent::jacobian(const Parameters &input) const
 arma::mat ElementwiseTransformComponent::inverse_jacobian(const Parameters &input) const
 {
   // dx/dz on the transformed variables' elements (input: the transformed scale)
+  if (this->any_moving)
+    Rcpp::stop("The Jacobian matrix of a transform whose limits are not numbers is not available here.");
   std::vector<double> diagonal;
   for (const Spec &spec : this->specs)
   {
@@ -536,7 +756,20 @@ double ElementwiseTransformComponent::log_abs_jacobian_determinant(const Paramet
   for (const Spec &spec : this->specs)
   {
     const arma::mat* x = input.find_vector(spec.variable);
-    if ((x != NULL) && whole(spec.kind))
+    if ((x != NULL) && (spec.moving != NULL)) // (TL)
+    {
+      const Limits limits = limits_of(spec, input, *x);
+      Spec one;
+      for (arma::uword k = 0; k < x->n_elem; ++k)
+      {
+        bool identity;
+        if (!element_scale(limits, k, one, identity))
+          return arma::datum::inf;
+        if (!identity)
+          output = output - log_dx_dz(one, forward(one, (*x)[k]));
+      }
+    }
+    else if ((x != NULL) && whole(spec.kind))
       output = output - whole_log_dx_dz(spec, whole_forward(spec, *x));
     else if (x != NULL)
       for (arma::uword k = 0; k < x->n_elem; ++k)
@@ -548,10 +781,26 @@ double ElementwiseTransformComponent::log_abs_jacobian_determinant(const Paramet
 double ElementwiseTransformComponent::log_abs_inverse_jacobian_determinant(const Parameters &parameters) const
 {
   double output = 0.0;
+  Parameters model;
+  if (this->any_moving)
+    model = this->inverse_transform(parameters);
   for (const Spec &spec : this->specs)
   {
     const arma::mat* z = parameters.find_vector(spec.variable);
-    if ((z != NULL) && whole(spec.kind))
+    if ((z != NULL) && (spec.moving != NULL)) // (TL)
+    {
+      const Limits limits = limits_of(spec, model, *z);
+      Spec one;
+      for (arma::uword k = 0; k < z->n_elem; ++k)
+      {
+        bool identity;
+        if (!element_scale(limits, k, one, identity))
+          return -arma::datum::inf;
+        if (!identity)
+          output = output + log_dx_dz(one, (*z)[k]);
+      }
+    }
+    else if ((z != NULL) && whole(spec.kind))
       output = output + whole_log_dx_dz(spec, arma::vectorise(*z));
     else if (z != NULL)
       for (arma::uword k = 0; k < z->n_elem; ++k)
@@ -570,6 +819,21 @@ void ElementwiseTransformComponent::gradient_to_transformed(const std::string &v
   const arma::mat* z = transformed.find_vector(variable);
   if (z == NULL)
     Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+  if (spec->moving != NULL) // (TL: what the limits read is not moved with it)
+  {
+    if (z->n_elem != gradient.n_elem)
+      Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+    const Limits limits = limits_of(*spec, this->inverse_transform(transformed), *z);
+    Spec one;
+    for (arma::uword k = 0; k < gradient.n_elem; ++k)
+    {
+      bool identity;
+      element_scale(limits, k, one, identity);
+      if (!identity)
+        gradient[k] = gradient[k]*dx_dz(one, (*z)[k]) + d_log_dx_dz(one, (*z)[k]);
+    }
+    return;
+  }
   if (whole(spec->kind))
   {
     // dx/dz and the gradient of log |dx/dz| by central differences: the

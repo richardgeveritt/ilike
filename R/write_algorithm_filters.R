@@ -66,7 +66,7 @@ state_equation <- function(entry, w, to = "x_{t}", from = "x_{t - 1}", mark = ""
     return(list(text = paste0(to, " \\sim ", normal_tex(paste0("a", mark, bracketed(reads)), paste0("Q", mark))), linear = FALSE,
                 where = c(matrix_item(paste0("a", mark), entry$nonlinear_gaussian_transition_function, w), matrix_item(paste0("Q", mark), entry$nonlinear_gaussian_transition_covariance, w, covariance = TRUE))))
   if (!is.null(entry$categorical_transition_matrix))
-    return(list(text = paste0("\\Pr\\left(", to, " = k \\mid ", from, " = j\\right) = P_{jk}"), linear = FALSE, where = matrix_item("P", entry$categorical_transition_matrix, w)))
+    return(list(text = paste0("\\Pr\\left(", to, " = k \\mid ", from, " = j\\right) = P", if (nzchar(mark)) paste0("^{", bracketed(gsub("[_{}]", "", mark)), "}"), "_{jk}"), linear = FALSE, where = matrix_item(paste0("P", if (nzchar(mark)) paste0("^{", bracketed(gsub("[_{}]", "", mark)), "}")), entry$categorical_transition_matrix, w)))
   built_in = if (is.list(entry$transition_model)) entry$transition_model else entry$transition_proposal
   if (is.list(built_in))
   {
@@ -138,7 +138,7 @@ describe_transitions <- function(recipe, w)
   w$state_parts = names
   known = c("linear_gaussian_transition_model", "linear_gaussian_transition_variable", "linear_gaussian_transition_matrix", "linear_gaussian_transition_covariance", "linear_gaussian_transition_matrix_numeric",
             "linear_gaussian_transition_covariance_constant", "nonlinear_gaussian_transition_variable", "nonlinear_gaussian_transition_function", "nonlinear_gaussian_transition_covariance",
-            "nonlinear_gaussian_transition_covariance_constant", "transition_model", "simulate_transition_model", "evaluate_log_transition_model", "transition_variable", "transition_given", "transition_state", "type")
+            "nonlinear_gaussian_transition_covariance_constant", "transition_model", "simulate_transition_model", "evaluate_log_transition_model", "categorical_transition_matrix", "transition_variable", "transition_given", "transition_state", "type")
   s = if (is.null(recipe$bridges) || (as.numeric(recipe$bridges) == 1)) "t" else "s"
   before = paste0(s, " - 1")
   parts = lapply(seq_along(entries), function(j)
@@ -223,6 +223,8 @@ describe_measurements <- function(w, numbers = NULL, inversion = FALSE)
     if (!is.null(f$simulate_data_model))
       return(list(number = k, kind = "simulator", y = y, H = "h", R = R, item = paste0(label, "a draw given ", if (inversion) "$X$" else "$x_{t}$", " is made by ", function_text(f$simulate_data_model, w),
                                                                                     if (is.null(f$summary_statistics)) "" else paste0("; its summaries, and those of the data, are made by ", function_text(f$summary_statistics, w), ", and $", y, "$ and $h_{j}$ are the summaries"))))
+    if (!is.null(f$evaluate_log_likelihood) && identical(function_name_of(f$evaluate_log_likelihood), paste0("ilike_local_whittle_", name)))
+      return(list(number = k, kind = "density", y = y, H = NULL, R = NULL, item = paste0(label, local_whittle_item(name, w))))
     if (!is.null(f$evaluate_log_likelihood))
       return(list(number = k, kind = "density", y = y, H = NULL, R = NULL, item = paste0(label, "its log density given $x_{t}$ is the value of ", function_text(f$evaluate_log_likelihood, w))))
     not_described(paste("the measurement", name, "is not known to write_algorithm()"))
@@ -233,6 +235,16 @@ describe_measurements <- function(w, numbers = NULL, inversion = FALSE)
       m$item = paste0(m$label, m$text)
     m
   })
+}
+
+# a local_whittle(...) factor: its formula is the model's (write_model() writes it, with the recursion of the estimate)
+local_whittle_item <- function(name, w)
+{
+  made = Filter(function(d) identical(d$factor, name), w$recipe$data_transforms)
+  paste0("the local Whittle likelihood of the file at $x_{t}$, given an estimate $\\hat{I}_{t}$ of the spectrum of the data near step $t$, which is the same for every particle. ",
+         if (length(made) > 0) paste0("$\\hat{I}_{t}$ is the recursive estimate after ", if (made[[1]]$hop == 1) "$t$" else paste0("$", number_tex(made[[1]]$hop), " \\, t$"), " values of ", w$document$code(made[[1]]$signal), ", with forgetting factor $\\rho = ", number_tex(made[[1]]$forgetting), "$ and lag window $\\nu = ", number_tex(made[[1]]$lag_window), "$, at ", number_tex(made[[1]]$frequencies), " frequencies; it is updated from one step to the next with the new values only")
+         else "$\\hat{I}_{t}$ is found once for all the steps, from windows of the data",
+         ". ", w$document$code("write_model()"), " writes the likelihood, its spectral density and the estimate as formulas")
 }
 
 # what a measurement's matrix multiplies: x_t, or some of its variables
@@ -306,7 +318,7 @@ several_times <- function(index) if (index$predictions == 1) "" else paste0(", "
 filter_options_not_described <- function(recipe, w, steered = FALSE)
 {
   reasons = c(if (!steered && !is.null(recipe$twisting)) "twisting", if (!steered && !is.null(recipe$bridges)) "bridges between the steps",
-              if (length(recipe$whole_data) > 0) "a measurement that reads all the data", if (length(recipe$data_transforms) > 0) "a transform of the data along the run",
+              if (!all(vapply(recipe$data_transforms, function(d) identical(d$kind, "recursive_spectrum"), logical(1)))) "a transform of the data along the run",
               if (any(vapply(recipe$method, function(x) !is.null(x$smoothing), logical(1)))) "Pareto smoothing of the weights")
   w$whole = c(w$whole, reasons)
 }
@@ -357,7 +369,7 @@ particle_filter_parts <- function(recipe, w, particles, draws = random_draws(), 
       if (length(extra) > 0)
         not_described(paste("the transition proposal has the setting", extra[1]))
       if (index$predictions != 1)
-        not_described("a transition proposal with several transitions between two steps")
+        stop("write_algorithm: a proposal for the state needs one transition between two observations, so the run would stop.", call. = FALSE)
       e = state_equation(entry, w)
       paste0(if (is.null(e$text)) "" else paste0("$", e$text, "$, with "), paste(e$where, collapse = "; "))
     })
@@ -556,7 +568,7 @@ describe_filter <- function(run, w)
   out = c(out, document$heading("Algorithm"),
           if (length(w$whole) > 0) whole_not_described(w) else c(parts$steps, document$paragraph(paste0("The function returns $", c(PF = "\\log \\hat{Z}", KF = "\\log L", EnKF = "\\log \\hat{L}")[[run$name]], "$. Here ", parts$result, "."))))
   if (length(recipe$order_of_mcmc) > 0)
-    w$add_missing("moves", paste0("the section has moves, which ", run$name, "() does not make"))
+    w$unused = c(w$unused, paste0("the moves of the section, which ", run$name, "() does not make."))
   list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "kernel_only_moves", "twisting", "bridges", "scheme", "lookahead", "whole_data", "data_transforms", "transition_proposal",
                               "pf_random_numbers", "pf_scramble", "enk_estimator", "enk_random_numbers", "enk_scramble", "enk_smoother", "enk_smoother_lag"),
                     c("ssm", "last_index_size", "mcmc_termination", "mcmc_weights", if (run$name == "PF") c("adaptive_resampling", "resampling_scheme", "smoothing", "smoothing_above"),
@@ -624,7 +636,7 @@ describe_ienki <- function(run, w)
   else
     add(ienki_steps(run, w, choice, update, estimator, kinds, several, shifter$name))
   if (length(recipe$order_of_mcmc) > 0)
-    w$add_missing("moves", "the section has moves, which IENKI() does not make")
+    w$unused = c(w$unused, "the moves of the section, which IENKI() does not make.")
   list_what_is_left(run, w, c("order_of_mcmc", move_kinds, "kernel_only_moves", "algorithm_transform", "algorithm_transform_none", "enk_estimator"),
                     c("mcmc_termination", "mcmc_weights", "smc_sequence", "enk_sequence", "adaptive_target", "enk_shifter", "enk_likelihood_index", "enk_termination"), "IENKI")
   out
@@ -711,6 +723,7 @@ inner_filter_section <- function(k, w)
   for (key in ls(w))
     assign(key, get(key, envir = w), envir = inner)
   inner$whole = NULL
+  inner$run_scheme = held_run_scheme(k, node$model, w)
   inner$own_filter = FALSE
   inner$missing = list()
   inner$constants = utils::modifyList(as.list(node$constants), as.list(w$constants))

@@ -337,3 +337,46 @@ test_that("a node's kept values are cleared after an evaluation that stopped", {
   expect_equal(value(c(0.1, 0.2, 0.3), 2), -Inf) # (x[4]: outside, after s was computed)
   expect_equal(value(c(-1, 0.2, 0.9), 1), exact(c(-1, 0.2, 0.9)), tolerance = 1e-12)
 })
+
+# (C3790) what many observations read is computed once in an evaluation, and its
+# adjoints gathered: matrix nodes (read by element, by row and whole, and by
+# each other), a number and the elements of a node chosen by a group, with sums
+test_that("nodes that many observations share give the exact density and gradient", {
+  X = matrix(c(0.5, -1, 0.3, 1.2, 0.7, -0.4, 0.1, 0.9, -0.6, 0.2, 1.1, -0.8), 4, 3); A = matrix(c(1, 0.2, -0.5, 0.3, 0.8, 0.1, 0, -0.4), 2, 4)
+  y = c(0.3, -0.2, 0.9, 1.4); g = c(2, 1, 2, 2); v = c(0.1, -0.7)
+  rows = function(m) paste0("[", paste(apply(m, 1, function(r) paste0("[", paste(r, collapse = ", "), "]")), collapse = ", "), "]")
+  row = function(x) paste0("[", paste(x, collapse = ", "), "]")
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data {", paste0("  X = ", rows(X)), paste0("  A = ", rows(A)), paste0("  y = ", row(y)), paste0("  g = ", row(g)), paste0("  v = ", row(v)), "}", "model {",
+               "  tau ~ halfnorm(1)", "  for (k in 1:3) z[k] ~ norm(0, 1)", "  for (k in 1:3) for (j in 1:2) B[k, j] ~ norm(0, 1)",
+               "  for (k in 1:3) w[k] <- tau * z[k]", "  m <- X %*% w", "  H <- X %*% B", "  a <- A %*% m", "  q <- t(w) %*% w",
+               "  s <- sum(k in 1:3, z[k]^2)", "  for (j in 1:2) theta[j] <- sum(k in 1:3, B[k, j] * z[k])",
+               "  for (i in 1:4) y[i] ~ norm(m[i] + H[i, 2] + theta[g[i]] + 0.1 * s, exp(0.1 * m[i] - 0.05 * q))",
+               "  for (j in 1:2) v[j] ~ norm(a[j] + m[j + 1] + H[3, ] %*% [0.5, 2], 1.5)", "}",
+               "algorithm mcmc {", "  for (k in 1:3) move m1 = metropolis(norm_rw(z[k], 0.5))", "  for (k in 1:3) move m2 = metropolis(norm_rw(B[k, 2], 0.5))",
+               "  termination = iterations(50)", "}"), f)
+  recipe = ilike::compile(f)
+  exact = function(P)
+  {
+    w = P$tau * P$z; m = as.numeric(X %*% w); H = X %*% P$B; theta = as.numeric(t(P$B) %*% P$z)
+    log(2) + dnorm(P$tau, log = TRUE) + sum(dnorm(c(P$z, P$B), log = TRUE)) +
+      sum(dnorm(y, m + H[, 2] + theta[g] + 0.1 * sum(P$z^2), exp(0.1 * m - 0.05 * sum(w^2)), log = TRUE)) +
+      sum(dnorm(v, as.numeric(A %*% m) + m[2:3] + sum(H[3, ] * c(0.5, 2)), 1.5, log = TRUE))
+  }
+  P = list(tau = 0.8, z = c(0.4, -1.1, 0.6), B = matrix(c(0.2, 0.5, -0.3, 1, -0.7, 0.9), 3, 2))
+  Q = list(tau = 1.7, z = c(-0.2, 0.3, 1.5), B = P$B - 0.4)
+  for (point in list(P, Q, P)) # (nothing stays from one point to the next)
+  {
+    expect_equal(ilike::evaluate_log(recipe, parameters = point), exact(point), tolerance = 1e-12)
+    d = ilike::check_gradient(recipe, point)
+    expect_lt(max(d$error / pmax(1, abs(d$gradient))), 1e-5)
+  }
+  # an element moved alone: the terms that do not read it are left out, and checked
+  results = basename(tempfile("shared_nodes"))
+  on.exit(unlink(c(f, results), recursive = TRUE))
+  expect_no_error(ilike::MCMC(recipe, results_name = results, seed = 1, initial_values = list(P), check_factor_index = TRUE))
+  # an index that is not one of the node's: refused, also where only the gradient sees it
+  text = readLines(f)
+  writeLines(sub("m[j + 1]", "m[j - 1]", text, fixed = TRUE), f)
+  expect_error(ilike::evaluate_log(ilike::compile(f), parameters = P))
+})

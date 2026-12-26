@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "coupled_draws.h"
 #include "hmc_proposal_kernel.h"
+#include "mcmc_adaptor.h"
 #include "factor_variables.h"
 #include "index.h"
 #include "transform.h"
@@ -224,65 +225,24 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   }
 
   arma::colvec x = x0;
+  // (C3890) while hug adapts, how far the contour turns between its bounces
+  const bool watched = this->bounce && (this->mcmc_adaptor != NULL) && !this->mcmc_adaptor->has_stopped();
+  ContourTurn turn;
+  turn.from_start = (number_of_steps == 1);
+  this->came_back = false;
   if (this->bounce && this->hessian_metric)
   {
-    // (C504) HugHess: v0 ~ N(0, Sigma(x0)), reflections with Sigma at their points
-    // ((C1771) with entries beyond a model indicator: on the active sub-vector,
-    // the local metric from the Hessian's block for it at the whole point)
-    const bool masked = (inactive_entries.n_elem > 0);
-    const arma::uvec act = masked ? active_complement(n, inactive_entries) : arma::uvec();
-    auto full = [&](const arma::colvec &a) -> arma::colvec {
-      if (!masked)
-        return a;
-      arma::colvec f = x0;
-      f.elem(act) = a;
-      return f; };
-    auto sub = [&](const arma::colvec &f) -> arma::colvec { return masked ? arma::colvec(f.elem(act)) : f; };
-    auto metric_of = [&](const arma::colvec &a) -> LocalMetric {
-      if (!masked)
-        return this->metric_at(particle, current, a);
-      return LocalMetric::from_hessian(arma::mat(this->hessian_at(particle, current, full(a)).submat(act, act)), this->metric_epsilon); };
-    x = sub(x0);
-    LocalMetric start_metric = metric_of(x);
+    // (C504) HugHess (local_bounces)
     Parameters output;
-    if (!start_metric.valid)
+    arma::colvec z;
+    if (!this->local_bounces(rng, particle, current, x0, inactive_entries, number_of_steps, eps, z, x, log_ratio, watched ? &turn : NULL))
     {
       log_ratio = -arma::datum::inf;
       output.set_stacked(this->variable, x0, current);
       return output;
     }
-    arma::colvec z = sub(arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1))));
-    arma::colvec v = start_metric.root_times(z);
-    const double start_log_q = start_metric.log_density(v);
-    bool finite_bounce = true;
-    for (size_t l = 0; (l < number_of_steps) && finite_bounce; ++l)
-    {
-      x = x + (0.5*eps)*v;
-      arma::colvec g = x.is_finite() ? sub(this->gradient_at(particle, current, full(x))) : arma::colvec();
-      LocalMetric metric;
-      if (x.is_finite() && g.is_finite())
-        metric = metric_of(x);
-      finite_bounce = metric.valid;
-      if (!finite_bounce)
-        break;
-      arma::colvec sigma_g = metric.sigma_times(g);
-      double g_sigma_g = arma::dot(g, sigma_g);
-      if (g_sigma_g > 0.0)
-        v = v - (2.0*arma::dot(v, g)/g_sigma_g)*sigma_g;
-      x = x + (0.5*eps)*v;
-      finite_bounce = x.is_finite() && v.is_finite();
-    }
-    LocalMetric end_metric;
-    if (finite_bounce)
-      end_metric = metric_of(x);
-    if (!finite_bounce || !end_metric.valid)
-    {
-      log_ratio = -arma::datum::inf;
-      output.set_stacked(this->variable, x0, current);
-      return output;
-    }
-    log_ratio = end_metric.log_density(v) - start_log_q;
-    output.set_stacked(this->variable, full(x), current);
+    this->came_back = watched && turn.too_far();
+    output.set_stacked(this->variable, x, current);
     return output;
   }
   if (this->bounce)
@@ -290,8 +250,11 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
     // (hug, C498) bounce steps: gradients only at the B midpoints, none at
     // x0 or at the end (so nothing for the cache, C496)
     bool finite_bounce = true;
+    if (watched && turn.from_start)
+      turn.previous = this->gradient_at(particle, current, x0);
     for (size_t l = 0; (l < number_of_steps) && finite_bounce; ++l)
-      finite_bounce = this->bounce_step(particle, current, x, r, eps, inactive);
+      finite_bounce = this->bounce_step(particle, current, x, r, eps, inactive, watched ? &turn : NULL);
+    this->came_back = watched && turn.too_far();
     Parameters output;
     // (C542, mcmc-kernels.md L4) extra chances, as hmc's (C518): the end,
     // then up to `chances` continuations of the same number of bounces, each
@@ -529,6 +492,68 @@ arma::colvec HMCProposalKernel::metric_score(const Particle &current, const Para
   return ((cache != NULL) && cache->holds(x)) ? cache->gradient : this->gradient_at(current, base, x);
 }
 
+// (C504) HugHess: v0 ~ N(0, Sigma(x0)), reflections with Sigma at their points
+// ((C1771) with entries beyond a model indicator: on the active sub-vector,
+// the local metric from the Hessian's block for it at the whole point).
+// (C3880) one function, for the trajectory and for the search for a first
+// step, which makes it several times from the same z
+bool HMCProposalKernel::local_bounces(RandomNumberGenerator &rng, const Particle &particle, const Parameters &current, const arma::colvec &x0,
+                                      const arma::uvec &inactive_entries, size_t number_of_steps, double eps,
+                                      arma::colvec &z, arma::colvec &x_end, double &log_ratio, ContourTurn* turn) const
+{
+  const arma::uword n = x0.n_elem;
+  const bool masked = (inactive_entries.n_elem > 0);
+  const arma::uvec act = masked ? active_complement(n, inactive_entries) : arma::uvec();
+  auto full = [&](const arma::colvec &a) -> arma::colvec {
+    if (!masked)
+      return a;
+    arma::colvec f = x0;
+    f.elem(act) = a;
+    return f; };
+  auto sub = [&](const arma::colvec &f) -> arma::colvec { return masked ? arma::colvec(f.elem(act)) : f; };
+  auto metric_of = [&](const arma::colvec &a) -> LocalMetric {
+    if (!masked)
+      return this->metric_at(particle, current, a);
+    return LocalMetric::from_hessian(arma::mat(this->hessian_at(particle, current, full(a)).submat(act, act)), this->metric_epsilon); };
+  if ((turn != NULL) && turn->from_start)
+    turn->previous = sub(this->gradient_at(particle, current, x0));
+  arma::colvec x = sub(x0);
+  LocalMetric start_metric = metric_of(x);
+  if (!start_metric.valid)
+    return false;
+  if (z.n_elem == 0)
+    z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(n, 1)));
+  arma::colvec v = start_metric.root_times(sub(z));
+  const double start_log_q = start_metric.log_density(v);
+  for (size_t l = 0; l < number_of_steps; ++l)
+  {
+    x = x + (0.5*eps)*v;
+    if (!x.is_finite())
+      return false;
+    arma::colvec g = sub(this->gradient_at(particle, current, full(x)));
+    if (!g.is_finite())
+      return false;
+    LocalMetric metric = metric_of(x);
+    if (!metric.valid)
+      return false;
+    arma::colvec sigma_g = metric.sigma_times(g);
+    double g_sigma_g = arma::dot(g, sigma_g);
+    if (turn != NULL) // (C3890)
+      turn->add(g, sigma_g, [&](const arma::colvec &a) { return metric.sigma_times(a); });
+    if (g_sigma_g > 0.0)
+      v = v - (2.0*arma::dot(v, g)/g_sigma_g)*sigma_g;
+    x = x + (0.5*eps)*v;
+    if (!x.is_finite() || !v.is_finite())
+      return false;
+  }
+  LocalMetric end_metric = metric_of(x);
+  if (!end_metric.valid)
+    return false;
+  log_ratio = end_metric.log_density(v) - start_log_q;
+  x_end = full(x);
+  return true;
+}
+
 HierarchicalMetric HMCProposalKernel::hierarchical_layout(const Parameters &base) const
 {
   HierarchicalMetric metric = this->hierarchical_metric;
@@ -595,7 +620,7 @@ LocalMetric HMCProposalKernel::metric_at(const Particle &particle, const Paramet
 }
 
 bool HMCProposalKernel::bounce_step(const Particle &particle, const Parameters &base,
-                                    arma::colvec &x, arma::colvec &r, double eps, const arma::uvec* inactive) const
+                                    arma::colvec &x, arma::colvec &r, double eps, const arma::uvec* inactive, ContourTurn* turn) const
 {
   x = x + (0.5*eps)*this->velocity(r, inactive);
   if (!x.is_finite())
@@ -608,6 +633,8 @@ bool HMCProposalKernel::bounce_step(const Particle &particle, const Parameters &
   // C g, and g' C g; g' C r = (C g)' r, since C is symmetric
   arma::colvec cg = this->velocity(g, inactive);
   double gcg = arma::dot(g, cg);
+  if (turn != NULL) // (C3890)
+    turn->add(g, cg, [&](const arma::colvec &a) { return this->velocity(a, inactive); });
   if (gcg > 0.0)
     r = r - (2.0*arma::dot(cg, r)/gcg)*g;
   x = x + (0.5*eps)*this->velocity(r, inactive);

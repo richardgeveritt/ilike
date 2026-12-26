@@ -66,6 +66,67 @@ smoothing_section <- function(w, above = -Inf)
     document$paragraph("$Q$ is the quantile function of the generalised Pareto distribution with scale $\\sigma$ and shape $\\hat{k}$ ($-\\sigma \\log\\left(1 - p\\right)$ if $\\hat{k} = 0$). Smoothing makes an estimate from the weights biased, and less variable."))
 }
 
+# --- khat: the shape of the largest weights ---------------------------------------------
+
+# the criteria of all_of(...) (CombinedSMCCriterion: the smallest of their scores), or the one there is
+# (type and parameters in the recipe; method and values where get_method() has passed it on)
+criteria_nodes <- function(node)
+{
+  if (identical(node[["type"]], "all_of"))
+    unname(as.list(node[["parameters"]]))
+  else if (identical(node[["method"]], "all_of"))
+    unname(as.list(node[["values"]]))
+  else
+    list(node)
+}
+
+# target = khat(c), or all_of(...): what has to hold at the next target
+criteria_target <- function(nodes, l, schedule, sequence, w)
+{
+  if (isTRUE(sequence$name %in% c("level_set", "nested_sampling")))
+    not_described("its levels are chosen by khat or by several rules")
+  k = "\\hat{k}\\left(w; W\\right)"
+  conditions = vapply(nodes, function(node)
+  {
+    a = bound_arguments(node, "adaptive_target", w$constants)
+    text = switch(a$name,
+      khat = paste0("the Pareto shape of the step, $", k, "$, described below, exists and is at most $", number_tex(argument(a, "threshold")), "$", if (is_given(a, "threshold")) "" else " (default)"),
+      cess = paste0("the conditional effective sample size, $\\frac{P \\left(\\sum_{i} W_{i} w_{i}\\right)^{2}}{\\sum_{i} W_{i} w_{i}^{2}}$, is at least $", number_tex(argument(a, "proportion")), " \\, P$"),
+      unique = paste0("resampling by the new weights, with the uniforms that it will use, would leave at least $", number_tex(argument(a, "particles")), "$ distinct particles"),
+      not_described(paste("the next target is chosen by", a$name)))
+    unused_arguments(a)
+    text
+  }, character(1))
+  one = length(nodes) == 1
+  list(setting = paste0("Values of $", l, "_{t}$: chosen as the sampler goes, from $", number_tex(schedule[1]), "$ to $", number_tex(schedule[length(schedule)]), "$",
+                        if (length(schedule) > 2) paste0(", taking in every one of ", number_list(schedule[2:(length(schedule) - 1)], w)) else "", "."),
+       step = paste0("Choose $", l, "_{t}$, and so the target $\\gamma_{t}$. A value is accepted if, with $w_{i}$ as in the next step, ", paste(conditions, collapse = ", and "), ". If the next value of the schedule is accepted, $", l, "_{t}$ is that value. If not, $", l,
+                     "_{t}$ is found by 100 halvings of the interval between $", l, "_{t - 1}$ and it: the middle takes the place of the end nearer to $", l, "_{t - 1}$ if it is accepted, and of the other end if not.",
+                     if (is.infinite(schedule[1])) paste0(" (At the first step $", l, "_{t - 1} = \\infty$: the next value of the schedule is doubled until a value is accepted, and the search starts there.)") else ""),
+       adaptive = TRUE)
+}
+
+# the definition, wherever a part of the text above uses it (weighted_pareto_k_hat(); with equal
+# probabilities it is pareto_k_hat())
+khat_section <- function(text, w)
+{
+  if (!any(grepl("\\hat{k}\\left(", text, fixed = TRUE)))
+    return(character(0))
+  document = w$document
+  c(document$heading("The Pareto shape"),
+    document$paragraph("$\\hat{k}\\left(v; p\\right)$ says how heavy the tail of the values $v_{1}, v_{2}, \\ldots$ is, when they have the probabilities $p_{1}, p_{2}, \\ldots$ (Vehtari et al., 2024). $\\hat{k}\\left(v\\right)$ is the same with all the $p_{i}$ equal. The letters of this section are its own."),
+    document$steps(list(
+      "Leave out the values that are 0 or have $p_{i} = 0$, and divide the other $p_{i}$ by their sum. Let $S = 1 / \\sum_{i} p_{i}^{2}$ and $M = \\left\\lceil \\min\\left\\{0.2 S, 3 \\sqrt{S}\\right\\} \\right\\rceil$. If $M < 5$, $\\hat{k}$ does not exist.",
+      "Take the largest values, one after another, until their $p_{i}$ sum to at least $M / S$ (these are the $M$ largest if the $p_{i}$ are equal). If none are left, $\\hat{k}$ does not exist. Let $c$ be the largest value left, divided by the largest of all, and $x_{1} \\le \\cdots \\le x_{N}$ the values taken, divided by the largest of all, less $c$. Let $q_{1}, \\ldots, q_{N}$ be their $p_{i}$ divided by the sum of these, and $n = 1 / \\sum_{i} q_{i}^{2}$.",
+      "If $x_{N} = 0$, $\\hat{k} = -\\infty$.",
+      "Let $m = 30 + \\lfloor \\sqrt{n} \\rfloor$, and $x_{\\star}$ the first $x_{i}$ with $\\sum_{j \\le i} q_{j} \\ge \\lfloor n / 4 + 1 / 2 \\rfloor / n$. For $j = 1, \\ldots, m$ find $\\theta_{j}$, $\\kappa_{j}$ and $L_{j}$, and from them $\\hat{k}$, which does not exist if it is not finite:")),
+    document$display(c("\\theta_{j} &= \\frac{1}{x_{N}} + \\frac{1 - \\sqrt{m / \\left(j - 1 / 2\\right)}}{3 x_{\\star}}",
+                       "\\kappa_{j} &= \\sum_{i = 1}^{N} q_{i} \\log\\left(1 - \\theta_{j} x_{i}\\right)",
+                       "L_{j} &= n \\left(\\log\\left(-\\theta_{j} / \\kappa_{j}\\right) - \\kappa_{j} - 1\\right)",
+                       "\\hat{\\theta} &= \\frac{\\sum_{j} \\theta_{j} e^{L_{j}}}{\\sum_{j} e^{L_{j}}}",
+                       "\\hat{k} &= \\frac{n \\sum_{i} q_{i} \\log\\left(1 - \\hat{\\theta} x_{i}\\right) + 5}{n + 10}")))
+}
+
 # --- the first particles from fewer points --------------------------------------------
 
 # initial_points = A: A draws, each copied P / A times

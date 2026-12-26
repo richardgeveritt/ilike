@@ -47,7 +47,7 @@ expect_same_draws = function(seen, simulated)
 pick = function(p) sample.int(length(p), 1, prob = p)
 stratified = function(W) smallest(W, (seq_along(W) - 1 + runif(length(W))) / length(W))
 # a run of the filter, conditional on a path if one is given: its particles, weights, ancestors and estimate
-filter_run = function(P, a = 0.7, reference = NULL, scheme = "stratified", ancestor_sampling = FALSE)
+filter_run = function(P, a = 0.7, reference = NULL, scheme = if (is.null(reference)) "stratified" else "systematic", ancestor_sampling = FALSE)
 {
   X = W = A = matrix(0, 5, P)
   x = rnorm(P)
@@ -62,7 +62,7 @@ filter_run = function(P, a = 0.7, reference = NULL, scheme = "stratified", ances
     X[t, ] = x
     W[t, ] = w
     if (t == 5) break
-    A[t, ] = if (is.null(reference)) stratified(w) else conditional_ancestors(w, scheme)
+    A[t, ] = if (is.null(reference)) (if (scheme == "systematic") smallest(w, (seq_along(w) - 1 + runif(1)) / length(w)) else stratified(w)) else conditional_ancestors(w, scheme)
     if (ancestor_sampling) A[t, 1] = pick(w * dnorm(reference[t + 1], a * x, sqrt(0.5)))
     x = rnorm(P, a * x[A[t, ]], sqrt(0.5))
     w = rep(1 / P, P)
@@ -85,7 +85,8 @@ path_of = function(run, backward = FALSE, a = 0.7)
 test_that("conditional_smc on a path: each way to draw it, and each scheme", {
   skip_on_cran()
   start = c(1.5, -1, 0.5, 1, -1.5)
-  cases = list(list("path = ancestral", FALSE, "stratified", FALSE, "A_{t, k_{t + 1}}"), list("path = backward, resampling_scheme = systematic", TRUE, "systematic", FALSE, "(backward sampling)"),
+  cases = list(list("path = ancestral", FALSE, "systematic", FALSE, "A_{t, k_{t + 1}}"), list("path = ancestral, resampling_scheme = stratified", FALSE, "stratified", FALSE, "First put the particles in a uniformly random order"),
+               list("path = backward, resampling_scheme = systematic", TRUE, "systematic", FALSE, "(backward sampling)"),
                list("path = ancestral, resampling_scheme = residual", FALSE, "residual", FALSE, "conditional residual resampling"), list("path = ancestral, resampling_scheme = multinomial", FALSE, "multinomial", FALSE, "are independent draws"),
                list("path = ancestor_sampling", FALSE, "multinomial", TRUE, "(ancestor sampling)"))
   for (case in cases)
@@ -119,9 +120,9 @@ test_that("on the run of a filter: pimh, sample_path and conditional_smc", {
   set.seed(5)
   expect_same_draws(seen, array(t(replicate(2000, path_of(filter_run(5), TRUE))), c(2000, 1, 5)))
   # the second use is on the run that the first one made
-  seen = many_chains(path_file(factor, "move s = conditional_smc(x)"), start, 2, c("Draw a path $\\bar{x}$ from the filter run", "and its $\\hat{Z}$ is the new value of"))$x
+  seen = many_chains(path_file(factor, "move s = conditional_smc(x)"), start, 2, c("Draw a path $\\bar{x}$ from the filter run", "and its $\\hat{Z}$ is the new value of", "Scheme: systematic (default for a sampler that `conditional_smc()` runs again)"))$x
   set.seed(6)
-  simulated = aperm(replicate(2000, { run = filter_run(5); sapply(1:2, function(n) { run <<- filter_run(5, reference = path_of(run)); path_of(run) }) }), c(3, 2, 1))
+  simulated = aperm(replicate(2000, { run = filter_run(5, scheme = "systematic"); sapply(1:2, function(n) { run <<- filter_run(5, reference = path_of(run)); path_of(run) }) }), c(3, 2, 1))
   expect_same_draws(seen, simulated)
   kept = mean(seen[, 1, 1] == seen[, 2, 1]) - mean(simulated[, 1, 1] == simulated[, 2, 1])
   expect_lt(abs(kept), 4 * sqrt(0.5 / 2000))
@@ -171,7 +172,7 @@ test_that("conditional_smc on a variable of the model, with its reference made b
       for (k in 1:last)
       {
         W = weigh(k)
-        X = X[, conditional_ancestors(W, "stratified")]
+        X = X[, conditional_ancestors(W, "systematic")]
         W = rep(1 / 4, 4)
         for (i in 2:4) X[, i] = M(X[, i], k)
         X[, 1] = bar[[k + 1]]
@@ -331,7 +332,7 @@ test_that("what is not written out is listed, what stops the run stops the text,
   skip_on_cran()
   written = function(lines, ...) in_latent_folder(lines, function(file) ilike::write_algorithm(MCMC(file, initial_values = list(...)), standalone = TRUE))
   start = list(a = 0.7, x = matrix(0, 5, 1))
-  expect_equal(attr(written(u_file(c("move s = conditional_smc(u, particles = 4, bridges = 1, kernel = g, waste_free = 2)", "move g = metropolis(norm_rw(u, 0.6))")), list(th = 0, u = c(0, 0))), "not_described"), "move 1")
+  expect_length(attr(written(u_file(c("move s = conditional_smc(u, particles = 4, bridges = 1, kernel = g, waste_free = 2)", "move g = metropolis(norm_rw(u, 0.6))")), list(th = 0, u = c(0, 0))), "not_described"), 0)
   expect_error(written(path_file("pf(inner, particles = 5, path = x)", "move s = conditional_smc(x, particles = 9)"), start), "with the factor's number of particles")
   skip_if(Sys.which("pdflatex") == "")
   texts = list(written(path_file("ssm(inner, path = x)", c("move s = conditional_smc(x, particles = 5, path = ancestor_sampling)", "move r = conditional_smc(x, particles = 9, path = backward)")), start),

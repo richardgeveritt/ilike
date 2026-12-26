@@ -57,6 +57,11 @@ public:
   // (R2a) changes when the map does (a subspace's basis)
   size_t version() const;
   bool needs_whole_point() const;
+  // (dev/engine.md TL) whether the limits of a variable of this transform read
+  // variable (or one of a stacked name's), which couples their elements
+  bool limits_read(const std::string &variable) const;
+  // the limits of element k of variable at a point on the model's scale, for messages
+  std::pair<double, double> limits_at(const std::string &variable, const Parameters &model, size_t k) const;
   // (R2a) a variable made on the proposal's scale: the model variable it
   // comes from
   bool model_variable_of(const std::string &variable, std::string &model_variable) const;

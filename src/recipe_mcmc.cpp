@@ -453,6 +453,47 @@ static ProposalKernel *make_choice_proposal(const RecipeValue &node, const Recip
   return choice;
 }
 
+// (C3810) an annealed move makes the estimate of a factor again from the same
+// random numbers wherever it changes the factor's parameters: they are part
+// of the state, and the move leaves the extended target invariant, but only a
+// proposal of another move (one of its kernel's, or on its own) makes new
+// ones. With none the chain is not ergodic: it stays with the estimate that
+// its first random numbers give. Warned in MCMC(); in SMC every particle has
+// random numbers of its own from the start, and its weight counts them.
+static const AnnealedLatentStep* annealed_step_of(MCMC* move)
+{
+  if (RatioEstimatingMCMC* symmetric = dynamic_cast<RatioEstimatingMCMC*>(move))
+    return dynamic_cast<const AnnealedLatentStep*>(symmetric->estimated_ratio().get_step());
+  if (RatioEstimatingMHMCMC* general = dynamic_cast<RatioEstimatingMHMCMC*>(move))
+    return dynamic_cast<const AnnealedLatentStep*>(general->estimated_ratio().get_step());
+  return NULL;
+}
+static void warn_of_estimates_kept(const std::vector<MCMC*> &moves, const std::vector<std::vector<size_t>> &own,
+                                   const std::vector<LikelihoodEstimator*> &factors, const RecipeValue &model)
+{
+  std::vector<bool> changed(factors.size(), false), renewed(factors.size(), false);
+  for (size_t m = 0; m < moves.size(); ++m)
+  {
+    const bool annealed = annealed_step_of(moves[m]) != NULL;
+    for (size_t f : own[m])
+      if ((f < factors.size()) && (factors[f] != NULL) && factors[f]->value_is_estimated())
+        (annealed ? changed : renewed)[f] = true;
+  }
+  std::string names;
+  for (size_t f = 0; f < factors.size(); ++f)
+    if (changed[f] && !renewed[f])
+    {
+      std::vector<std::string> given;
+      if (model.contains("factor_names") && model["factor_names"].is_string())
+        given = model["factor_names"].as_strings();
+      names += (names.empty() ? "" : ", ") + (((f < given.size()) && !given[f].empty()) ? given[f] : std::to_string(f + 1));
+    }
+  if (!names.empty())
+    Rcpp::warning("annealed(...): the estimate of factor " + names + " is made again from the same random numbers at every use of the move, and no "
+                  "other move makes new ones, so the chain keeps those that it starts with and its results are wrong. Add a move that does, "
+                  "such as metropolis(norm_rw(...)) on the same parameters.");
+}
+
 // (C1765) a move on a whole variable in loops to a model indicator: the
 // lowering's active_indicator and active_dimension on the proposal's entry;
 // kernels that can leave the entries beyond the indicator unchanged
@@ -1162,6 +1203,19 @@ Transform *transform_from_recipe(const RecipeValue &list) {
               : (kind == "simplex_rows") ? ElementwiseTransformComponent::Kind::simplex_rows
               : (kind == "ordered") ? ElementwiseTransformComponent::Kind::ordered
               : ElementwiseTransformComponent::Kind::logit;
+    if (item.contains("limits")) { // (dev/engine.md TL) limits that are not numbers
+      std::shared_ptr<MovingLimits> moving = std::make_shared<MovingLimits>();
+      moving->values = item["limits"].function_pointer<TransformLimitsPtr>();
+      if (item.contains("limits_gradient"))
+        moving->gradient = item["limits_gradient"].function_pointer<TransformLimitsGradientPtr>();
+      if (item.contains("reads"))
+        moving->reads = item["reads"].as_strings();
+      spec.moving = moving;
+      spec.lower = -arma::datum::inf;
+      spec.upper = arma::datum::inf;
+      specs.push_back(spec);
+      continue;
+    }
     spec.lower = item["lower"].as_double();
     spec.upper = item["upper"].as_double();
     specs.push_back(spec);
@@ -1882,10 +1936,15 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           // the parameter, at the given values in turn
           std::string sequence_variable;
           std::vector<double> schedule;
+          std::vector<size_t> start_leaves_out;
           if (settings.contains("sequence_variable")) {
             sequence_variable = settings["sequence_variable"].as_string();
             schedule = static_cast<std::vector<double>>(settings["schedule"]);
             annealed_factors = static_cast<std::vector<double>>(settings["sequence_factors"]);
+            // (the first particles are draws from u's own distribution: the
+            // first weights divide by it, not by the target at the first value)
+            for (double f : static_cast<std::vector<double>>(settings["other_factors"]))
+              start_leaves_out.push_back(size_t(f) - 1);
           }
           // (B1) sequence = annealing([…]): the powers at the given points
           if (settings.contains("power_schedule"))
@@ -1895,7 +1954,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
                                                      schedule.empty() ? bridges + 1 : schedule.size() - 1,
                                                      size_t(path["sweeps"].as_double()), sequence_variable, schedule,
                                                      settings.contains("waste_free") ? size_t(settings["waste_free"].as_double()) : 0,
-                                                     conditional_power_variable(variable));
+                                                     conditional_power_variable(variable), start_leaves_out);
           std::vector<size_t> kernel_positions;
           for (double position : static_cast<std::vector<double>>(path["kernel"]))
             kernel_positions.push_back(size_t(position));
@@ -2500,6 +2559,8 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           own.back().assign(full_index->begin(), full_index->end());
       }
       check_factors(moves, own, factors);
+      if (model.contains("ilike_refresh_by_default") && model["ilike_refresh_by_default"].as_bool())
+        warn_of_estimates_kept(moves, own, factors, model); // (C3810) MCMC()
     }
 
     if (symmetric) {
@@ -2525,6 +2586,15 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
 
       RecipeValue mcmc_weights_value = mcmc_weights_method["func"];
       mcmc_weights = Rcpp::as<std::vector<double>>((mcmc_weights_value).function_pointer<NumericVectorPtr>()());
+      // (C3810) simulated tempering adds a move along the path to the
+      // section's own, whose weights do not count it (it was then never
+      // made): half of the iterations make it
+      if (model.contains("ilike_tempering_move") && model["ilike_tempering_move"].as_bool() && (mcmc_weights.size() + 1 == moves.size())) {
+        double total = 0.0;
+        for (double w : mcmc_weights)
+          total += w;
+        mcmc_weights.push_back(total);
+      }
 
       if (moves.size() == 1) {
         mcmc->set_index_if_null(full_index);
