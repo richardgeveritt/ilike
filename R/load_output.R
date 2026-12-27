@@ -813,7 +813,7 @@ load_smc_output = function(results_directory,
 
   if ( (ggmcmc==TRUE) && (as.mcmc==TRUE) )
   {
-    new_variable_names = mapply(FUN = function(a,b) { paste(a,"_",b,sep="") },all_output$ParameterName,all_output$Dimension)
+    new_variable_names = paste0(all_output$ParameterName, "_", all_output$Dimension)
     all_output = subset(all_output,select = -c(ParameterName,Dimension))
     # a factor, as ggmcmc's own ggs() gives (its family argument needs one);
     # the levels in the order of the output, so theta_10 comes after theta_9

@@ -33,17 +33,26 @@ check_ilike_model = function(files = NULL, text = NULL, directory = file.path(te
     files = file.path(directory, "model.ilike")
     writeLines(text, files)
   }
+  compile_and_report(files)$report
+}
+
+# The files compiled, with the report check_ilike_model() returns, and the
+# recipe (NULL after an error) and what was printed (the compiler's messages),
+# which ilike_app() uses.
+compile_and_report = function(files)
+{
+  recipe = NULL
   warnings = character(0)
   error = NULL
-  utils::capture.output(withCallingHandlers(
-    tryCatch(compile(files), error = function(e) error <<- conditionMessage(e)),
+  printed = utils::capture.output(withCallingHandlers(
+    tryCatch(recipe <- compile(files), error = function(e) error <<- conditionMessage(e)),
     warning = function(w) { warnings <<- c(warnings, conditionMessage(w)); invokeRestart("muffleWarning") },
     message = function(m) invokeRestart("muffleMessage")))
   result = if (is.null(error)) paste0("OK: ", paste(basename(files), collapse = ", "), " compiled.")
            else paste0("ERROR: ", error)
   if (length(warnings) > 0)
     result = paste0(result, "\nWarnings:\n", paste("-", unique(warnings), collapse = "\n"))
-  structure(result, ok = is.null(error))
+  list(report = structure(result, ok = is.null(error)), recipe = recipe, printed = printed)
 }
 
 #' Install the ilike skill for AI coding agents
@@ -168,7 +177,7 @@ ilike_search_documentation = function(query, full_text, sections = 3, characters
   paste(vapply(best, function(i) substr(texts[i], 1, characters), character(1)), collapse = "\n\n---\n\n")
 }
 
-ilike_assistant_prompt = function(documentation, check_models)
+ilike_assistant_prompt = function(documentation, check_models, in_app = FALSE)
 {
   skill = readLines(system.file("skills", "ilike", "SKILL.md", package = "ilike"), warn = FALSE)
   rules = paste(skill[grep("^## Rules", skill):length(skill)], collapse = "\n")
@@ -182,7 +191,13 @@ ilike_assistant_prompt = function(documentation, check_models)
     else
       "You cannot compile files here, so tell the user that the file has not been checked, and that they should check it with ilike::check_ilike_model(\"model.ilike\").",
     "",
-    "Give complete files rather than fragments, followed by the R code that runs them. When you are not sure that ilike can do something, say so instead of inventing syntax or arguments.",
+    if (in_app) app_assistant_prompt()
+    else c(
+      "Users who prefer not to write R code can use ilike_app(), an app in the browser that edits, checks and runs a file and plots the results (MCMC and SMC). You are not in that app: do not say that you started a run there.",
+      "",
+      "Give complete files rather than fragments, followed by the R code that runs them."),
+    "",
+    "When you are not sure that ilike can do something, say so instead of inventing syntax or arguments.",
     "",
     rules,
     "",
@@ -193,18 +208,18 @@ ilike_assistant_prompt = function(documentation, check_models)
 # Stop unless the packages load. One that is installed but does not load (usually
 # because a package it uses is older than the one it was built with) is reported
 # as that, with R's own error: installing it again would not help.
-check_assistant_packages = function(needed)
+check_assistant_packages = function(needed, caller = "ilike_assistant()")
 {
   missing = needed[!vapply(needed, function(p) nzchar(system.file(package = p)), logical(1))]
   if (length(missing) > 0)
-    stop("ilike_assistant() needs the package", if (length(missing) > 1) "s" else "", " ",
+    stop(caller, " needs the package", if (length(missing) > 1) "s" else "", " ",
          paste(missing, collapse = " and "), ": install.packages(c(",
          paste0("\"", missing, "\"", collapse = ", "), ")).", call. = FALSE)
   for (p in needed)
   {
     problem = tryCatch({ loadNamespace(p); NULL }, error = conditionMessage)
     if (!is.null(problem))
-      stop("ilike_assistant() needs the package ", p, ", which is installed but does not load. ",
+      stop(caller, " needs the package ", p, ", which is installed but does not load. ",
            "A package it uses is probably out of date: run update.packages(ask = FALSE), ",
            "then restart R. The error was: ", problem, call. = FALSE)
   }
@@ -265,13 +280,25 @@ ilike_assistant = function(chat = NULL,
   interface = match.arg(interface)
   documentation = match.arg(documentation)
   check_assistant_packages(c("ellmer", if (interface == "browser") "shinychat"))
+  chat = assistant_chat(chat, documentation, check_models)
+  switch(interface,
+         browser = ellmer::live_browser(chat),
+         console = ellmer::live_console(chat))
+  invisible(chat)
+}
 
+# The chat, with its prompt and its tools. check_tool compiles the text of a
+# file and returns the report (or a promise of it): ilike_app() gives one that
+# does so in a process of its own.
+assistant_chat = function(chat, documentation, check_models, in_app = FALSE,
+                          check_tool = function(text) as.character(check_ilike_model(text = text)))
+{
   full_text = ilike_documentation_text("full")
   in_prompt = switch(documentation, core = ilike_documentation_text("core"), full = full_text, none = NULL)
   if (documentation != "none" && is.null(in_prompt))
     warning("The ilike documentation could not be fetched from ", ilike_documentation_url,
             ", so the assistant has only the example files.", call. = FALSE)
-  prompt = ilike_assistant_prompt(in_prompt, check_models)
+  prompt = ilike_assistant_prompt(in_prompt, check_models, in_app)
 
   if (is.null(chat))
     chat = ellmer::chat_anthropic(system_prompt = prompt)
@@ -296,13 +323,10 @@ ilike_assistant = function(chat = NULL,
     arguments = list(query = ellmer::type_string("Words to look for, e.g. \"adaptive random walk scale\"."))))
   if (check_models)
     chat$register_tool(ellmer::tool(
-      function(text) as.character(check_ilike_model(text = text)),
+      check_tool,
       name = "check_ilike_model",
       description = "Compile the text of an .ilike file with the user's installed ilike. Returns \"OK\" or the error, with line and column. The first compile takes a few seconds.",
       arguments = list(text = ellmer::type_string("The complete text of the .ilike file."))))
 
-  switch(interface,
-         browser = ellmer::live_browser(chat),
-         console = ellmer::live_console(chat))
-  invisible(chat)
+  chat
 }

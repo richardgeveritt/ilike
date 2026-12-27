@@ -36,6 +36,7 @@ test_that("wide output and ilike_pivot_longer round-trip for MCMC, SMC and PF", 
 })
 
 test_that("the progress line of SMC gives each target's number and ESS, as the output does", {
+  skip_without_app_workers() # (a child R process, which cannot load ilike under AddressSanitizer)
   # cli reads CLI_TICK_TIME (how often a bar may be written, in ms) when it is
   # loaded, so the run has its own R process; the lines come on its stderr
   directory = tempfile("smc_progress")

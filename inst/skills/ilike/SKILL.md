@@ -76,6 +76,10 @@ compile and see.
    move's final state) with its `LogWeight`, and a target's weights sum to 1;
    with `waste_free_chains` every state of a chain is a particle.
 
+A user who prefers not to write R code can run the file in an app in their
+browser: `ilike::ilike_app("model.ilike")` edits, checks and runs it (MCMC and
+SMC) and plots the results, and has a chat assistant of its own.
+
 ## Rules that are easy to get wrong
 
 - Sections: `constants { }`, `data { }`, `parameters { }` (optional), `model { }`,

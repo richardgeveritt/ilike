@@ -727,3 +727,5 @@ version,date,note
 0.0.281.10,2026-12-27,"ilike_assistant() says when a package it needs is installed but does not load, and why, instead of asking for it to be installed"
 0.0.281.11,2026-12-27,"the help page of ilike_assistant() gives the present size of the documentation it sends to the model"
 0.0.281.12,2026-12-27,"load_mcmc_output(ggmcmc = TRUE) returns Parameter as a factor, so that the family argument of the plots of ggmcmc works; the progress line of SMC gives the right target number and effective sample size"
+0.0.282.0,2026-12-27,"new function ilike_app(): an app in the browser that edits, checks and runs a file (MCMC and SMC) and plots the results; load_mcmc_output(ggmcmc = TRUE) is about four times faster on long runs"
+0.0.283.0,2026-12-27,"ilike_app() has an assistant: the chat of ilike_assistant(), which there can read the editor, the last check and the last run, propose changes to the file that the user accepts or rejects, and fill in the settings of a run"
