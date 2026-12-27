@@ -106,6 +106,26 @@ library.
 remotes::install_github("richardgeveritt/ilike")
 ```
 
+## An app
+
+[`ilike_app()`](https://richardgeveritt.github.io/ilike/reference/ilike_app.md)
+opens an app in the browser, on your own machine, that edits, checks and
+runs `.ilike` files (MCMC and SMC) and plots the results. It needs some
+more packages:
+
+``` r
+
+install.packages(c("shiny", "bslib", "callr", "shinyAce", "ggmcmc"))
+remotes::install_github("richardgeveritt/ggsmc")   # the plots of SMC
+```
+
+The app has a panel with the chat of
+[`ilike_assistant()`](https://richardgeveritt.github.io/ilike/reference/ilike_assistant.md)
+(below), which there can read your file, its errors and the results of a
+run, and propose changes for you to accept:
+`ilike_app(chat = ellmer::chat_openai())`, for example, or
+`chat = FALSE` to leave it out.
+
 ## Help from AI assistants
 
 The ilike language is specific to ilike, so AI assistants need its

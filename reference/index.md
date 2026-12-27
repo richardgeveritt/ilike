@@ -114,6 +114,9 @@
 - [`gaussian`](https://richardgeveritt.github.io/ilike/reference/gaussian.md)
   : 100 points simulated from a Gaussian distribution.
 
+- [`ilike_app()`](https://richardgeveritt.github.io/ilike/reference/ilike_app.md)
+  : An app for writing, running and looking at ilike models
+
 - [`ilike_assistant()`](https://richardgeveritt.github.io/ilike/reference/ilike_assistant.md)
   : Chat with an AI assistant that knows ilike
 

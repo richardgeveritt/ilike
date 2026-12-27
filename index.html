@@ -21,7 +21,7 @@
 
     <a class="navbar-brand me-2" href="index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.281.12</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.283.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -111,6 +111,15 @@ ld: library 'emutls_w' not found</code></pre>
 </div>
 </div>
 <div class="section level2">
+<h2 id="an-app">An app<a class="anchor" aria-label="anchor" href="#an-app"></a>
+</h2>
+<p><code><a href="reference/ilike_app.html">ilike_app()</a></code> opens an app in the browser, on your own machine, that edits, checks and runs <code>.ilike</code> files (MCMC and SMC) and plots the results. It needs some more packages:</p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"shiny"</span>, <span class="st">"bslib"</span>, <span class="st">"callr"</span>, <span class="st">"shinyAce"</span>, <span class="st">"ggmcmc"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu">remotes</span><span class="fu">::</span><span class="fu">install_github</span><span class="op">(</span><span class="st">"richardgeveritt/ggsmc"</span><span class="op">)</span>   <span class="co"># the plots of SMC</span></span></code></pre></div>
+<p>The app has a panel with the chat of <code><a href="reference/ilike_assistant.html">ilike_assistant()</a></code> (below), which there can read your file, its errors and the results of a run, and propose changes for you to accept: <code>ilike_app(chat = ellmer::chat_openai())</code>, for example, or <code>chat = FALSE</code> to leave it out.</p>
+</div>
+<div class="section level2">
 <h2 id="help-from-ai-assistants">Help from AI assistants<a class="anchor" aria-label="anchor" href="#help-from-ai-assistants"></a>
 </h2>
 <p>The ilike language is specific to ilike, so AI assistants need its documentation to write ilike files. The book is published as plain text for them (<a href="https://richardgeveritt.github.io/ilike_documentation/llms.txt" class="uri">https://richardgeveritt.github.io/ilike_documentation/llms.txt</a>), and the package has:</p>
@@ -130,7 +139,7 @@ ld: library 'emutls_w' not found</code></pre>
 <ol style="list-style-type: decimal">
 <li>
 <p><strong>Install the R packages it uses</strong>, then restart R:</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"ellmer"</span>, <span class="st">"shinychat"</span>, <span class="st">"S7"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p>(<code>S7</code> is listed because <code>shinychat</code> does not load with older versions of it.)</p>
 </li>
@@ -140,7 +149,7 @@ ld: library 'emutls_w' not found</code></pre>
 </li>
 <li>
 <p><strong>Tell R the key.</strong> Open your <code>.Renviron</code> file, which R reads each time it starts:</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/file.edit.html" class="external-link">file.edit</a></span><span class="op">(</span><span class="st">"~/.Renviron"</span><span class="op">)</span></span></code></pre></div>
 <p>Add this line, with your own key in place of the dots, and end it with a new line:</p>
 <pre><code><span><span class="va">ANTHROPIC_API_KEY</span><span class="op">=</span><span class="va">sk</span><span class="op">-</span><span class="va">ant</span><span class="op">-</span><span class="va">...</span></span></code></pre>
@@ -148,13 +157,13 @@ ld: library 'emutls_w' not found</code></pre>
 </li>
 <li>
 <p><strong>Check that it works.</strong> This should print <code>TRUE</code>, then a short reply from the model:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nchar.html" class="external-link">nzchar</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Sys.getenv.html" class="external-link">Sys.getenv</a></span><span class="op">(</span><span class="st">"ANTHROPIC_API_KEY"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_anthropic.html" class="external-link">chat_anthropic</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="fu">chat</span><span class="op">(</span><span class="st">"Say hello"</span><span class="op">)</span></span></code></pre></div>
 </li>
 <li>
 <p><strong>Start the assistant:</strong></p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/richardgeveritt/ilike" class="external-link">ilike</a></span><span class="op">)</span></span>
 <span><span class="fu"><a href="reference/ilike_assistant.html">ilike_assistant</a></span><span class="op">(</span><span class="op">)</span>                        <span class="co"># in the browser</span></span>
 <span><span class="fu"><a href="reference/ilike_assistant.html">ilike_assistant</a></span><span class="op">(</span>interface <span class="op">=</span> <span class="st">"console"</span><span class="op">)</span>   <span class="co"># or in the R console</span></span></code></pre></div>
@@ -173,14 +182,14 @@ ld: library 'emutls_w' not found</code></pre>
 <li><p>to check that it works, use <code>ellmer::chat_openai()$chat("Say hello")</code>;</p></li>
 <li>
 <p>start the assistant with</p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="reference/ilike_assistant.html">ilike_assistant</a></span><span class="op">(</span><span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 </li>
 </ul>
 <p>ellmer chooses the model unless you name one, as in <code>ellmer::chat_openai(model = "...")</code>; <code><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">ellmer::models_openai()</a></code> lists those your key can use. The note above on cost applies here too, so consider <code>documentation = "none"</code>.</p>
 <p>The API is paid for separately from ChatGPT: a ChatGPT subscription does not by itself give you access, although <a href="https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions" class="external-link">some plans include API credits</a>.</p>
 <p><strong>In Codex.</strong> OpenAI’s coding agent can use the ilike skill, which tells it where the documentation is and to check the files it writes:</p>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">ilike</span><span class="fu">::</span><span class="fu"><a href="reference/install_ilike_skill.html">install_ilike_skill</a></span><span class="op">(</span><span class="st">"~/.agents/skills"</span><span class="op">)</span></span></code></pre></div>
 <p><strong>In ChatGPT.</strong> Download <a href="https://richardgeveritt.github.io/ilike_documentation/llms-core.txt"><code>llms-core.txt</code></a>, attach it to a chat, and ask for the file you want. This needs no key, but ChatGPT cannot compile ilike files, so check them with <code>check_ilike_model("model.ilike")</code>.</p>
 </div>
@@ -198,14 +207,14 @@ ld: library 'emutls_w' not found</code></pre>
 <li><p>the line in <code>.Renviron</code> is <code>GEMINI_API_KEY=...</code>;</p></li>
 <li>
 <p>start the assistant with</p>
-<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">gemini</span> <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_google_gemini.html" class="external-link">chat_google_gemini</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gemini-3.6-flash"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="reference/ilike_assistant.html">ilike_assistant</a></span><span class="op">(</span><span class="va">gemini</span>, documentation <span class="op">=</span> <span class="st">"none"</span><span class="op">)</span></span></code></pre></div>
 </li>
 </ul>
 <p><code>documentation = "none"</code> keeps the messages small, which helps to stay within the limits. Which models are free changes over time: see Google’s <a href="https://ai.google.dev/gemini-api/docs/pricing" class="external-link">price list</a>. Read the <a href="https://ai.google.dev/gemini-api/terms" class="external-link">terms</a> too: depending on where you live, Google may use what you send on the free tier to improve its products, and people may read it.</p>
 <p><strong>A model on your own computer.</strong> <a href="https://ollama.com" class="external-link">Ollama</a> runs models locally, so there is no key and nothing to pay, and your messages stay on your computer. It needs a computer with a lot of memory, and a model that can use tools. Set Ollama’s <a href="https://docs.ollama.com/context-length" class="external-link">context length</a> to at least 64,000 tokens, since the instructions alone take roughly 20,000. Then, with Ollama running and the name of a model you have downloaded:</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">local</span> <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_ollama.html" class="external-link">chat_ollama</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"..."</span><span class="op">)</span></span>
 <span><span class="fu"><a href="reference/ilike_assistant.html">ilike_assistant</a></span><span class="op">(</span><span class="va">local</span>, documentation <span class="op">=</span> <span class="st">"none"</span><span class="op">)</span></span></code></pre></div>
 <p>One to try is OpenAI’s open model <code>gpt-oss:20b</code>, which can use tools. <a href="https://developers.openai.com/cookbook/articles/gpt-oss/run-locally-ollama" class="external-link">OpenAI recommends</a> at least 16 GB of graphics or unified memory for it, and a long context needs more.</p>
