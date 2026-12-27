@@ -27,7 +27,7 @@ is raised to a much larger power: their \(\hat k\) is small, but few points carr
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.91</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.281.12</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -133,7 +133,8 @@ with a rate; otherwise 1).</p></dd>
 
 
 <dt id="arg-seed">seed<a class="anchor" aria-label="anchor" href="#arg-seed"></a></dt>
-<dd><p>(optional) The seed of the random numbers, for factors that are estimated (default 1).</p></dd>
+<dd><p>(optional) The seed of the random numbers, for a scoring rule computed by simulation (default 1). A factor that is an estimate of a
+likelihood (a filter, ABC, a synthetic likelihood, a variable integrated out by simulation) is refused, except with <code>prior_power</code>.</p></dd>
 
 
 <dt id="arg-model-parameter-list">model_parameter_list<a class="anchor" aria-label="anchor" href="#arg-model-parameter-list"></a></dt>

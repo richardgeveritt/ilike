@@ -116,4 +116,9 @@ evaluate_log(
 
 ## Value
 
-Estimate of the marginal likelihood.
+The log of the model's target at the point: the sum of the factors'
+logs. For a model with an estimate that can be negative
+(`debias = roulette(...)`, `block_poisson(...)` or `taylor(...)`, and
+`multifidelity(...)`) it is the log of the absolute value, with an
+attribute `sign`, 1 or -1: the mean of `sign * exp(value)` over seeds is
+then the unbiased estimate, not that of `exp(value)`.

@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.91</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.281.12</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -137,7 +137,7 @@
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>Estimate of the marginal likelihood.</p>
+    <p>The log of the model's target at the point: the sum of the factors' logs. For a model with an estimate that can be negative (<code>debias = roulette(...)</code>, <code>block_poisson(...)</code> or <code>taylor(...)</code>, and <code>multifidelity(...)</code>) it is the log of the absolute value, with an attribute <code>sign</code>, 1 or -1: the mean of <code>sign * exp(value)</code> over seeds is then the unbiased estimate, not that of <code>exp(value)</code>.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

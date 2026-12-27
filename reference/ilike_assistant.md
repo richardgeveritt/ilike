@@ -44,7 +44,7 @@ ilike_assistant(
 
   How much of the book to put in the model's instructions: `"core"` (the
   language, models and running inference), `"full"` (the whole book,
-  about 120,000 tokens: only for models with large contexts), or
+  roughly 300,000 tokens: only for models with large contexts), or
   `"none"` (the model searches the book when it needs to: cheaper per
   message, but it may miss things).
 
@@ -61,10 +61,10 @@ The ellmer chat object, invisibly.
 
 The documentation is fetched from the book's website when the chat
 starts, and kept for use offline. The part of the book on the language,
-models and running inference (about 45,000 tokens) is put in the model's
-instructions; with providers that cache instructions (ellmer does this
-for Anthropic), only the first message of a chat pays for all of it. The
-rest of the book is searched by the model when it needs it.
+models and running inference (roughly 150,000 tokens) is put in the
+model's instructions; with providers that cache instructions (ellmer
+does this for Anthropic), only the first message of a chat pays for all
+of it. The rest of the book is searched by the model when it needs it.
 
 The model can ask your R session to compile files that it has written:
 compiling builds C++ code from the file, and the file may contain code

@@ -93,8 +93,10 @@ reweight(
 
 - seed:
 
-  (optional) The seed of the random numbers, for factors that are
-  estimated (default 1).
+  (optional) The seed of the random numbers, for a scoring rule computed
+  by simulation (default 1). A factor that is an estimate of a
+  likelihood (a filter, ABC, a synthetic likelihood, a variable
+  integrated out by simulation) is refused, except with `prior_power`.
 
 - model_parameter_list:
 

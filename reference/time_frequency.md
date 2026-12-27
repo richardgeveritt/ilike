@@ -52,7 +52,8 @@ time_frequency(
 
 - results_path:
 
-  Where the results folder is.
+  Where the results folder is, when `results` is its name (default: the
+  working directory).
 
 ## Value
 

@@ -275,22 +275,23 @@ refreshments, which happen at the same times in both chains: each new
 pair of velocities is drawn so that the chains aim at the same point
 with positive probability, and when neither bounces before the next
 refreshment they meet there, positions and velocities (Corenflos, Sutton
-and Chopin, arXiv 2306.15422). zig_zag is refused. conditional_smc is
-coupled as coupled conditional particle filters (Jacob, Lindsten and
-Schon 2020; with backward sampling, Lee, Singh and Vihola 2020): both
-filters use the same random numbers, and their ancestors, final particle
-and backward draws come from maximal couplings. With resampling_scheme =
-multinomial each ancestor is coupled maximally; with stratified (the
-default), systematic or residual resampling the two filters' resampling
-uses the same uniforms, and the ancestors after the reference are put in
-one random order shared by the two chains (a valid conditional particle
-filter in its own right). Moves that adapt, unadjusted moves, gibbs
-moves with free labels, locally balanced moves, moves on elements
-limited by a model indicator, moves whose step makes a new state
-(multiple try, averaged and other latent-variable moves, jumps), other
-kinds of moves, proposals on a transformed scale (except with coupling =
-common) and estimates whose random numbers the coupling cannot reach are
-refused, with the reason.
+and Chopin 2025, Scandinavian Journal of Statistics 52, 1932-1974).
+zig_zag is refused. conditional_smc is coupled as coupled conditional
+particle filters (Jacob, Lindsten and Schon 2020; with backward
+sampling, Lee, Singh and Vihola 2020): both filters use the same random
+numbers, and their ancestors, final particle and backward draws come
+from maximal couplings. With resampling_scheme = multinomial each
+ancestor is coupled maximally; with stratified (the default), systematic
+or residual resampling the two filters' resampling uses the same
+uniforms, and the ancestors after the reference are put in one random
+order shared by the two chains (a valid conditional particle filter in
+its own right). Moves that adapt, unadjusted moves, gibbs moves with
+free labels, locally balanced moves, moves on elements limited by a
+model indicator, moves whose step makes a new state (multiple try,
+averaged and other latent-variable moves, jumps), other kinds of moves,
+proposals on a transformed scale (except with coupling = common) and
+estimates whose random numbers the coupling cannot reach are refused,
+with the reason.
 
 Choosing the settings: run a few hundred pairs with lag = 1, burn_in = 0
 and length = 0 (meeting times only); then set burn_in to a large

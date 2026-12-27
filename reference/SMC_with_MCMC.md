@@ -258,11 +258,12 @@ SMC_with_MCMC(
 
 - rounds:
 
-  (optional) The number of rounds (Syed et al., arXiv:2408.12057): round
-  1 is the section as written; each later round is SMC on a fixed
-  schedule, with round_growth times as many steps as the previous round,
-  the schedule's points placed so that each step loses the same share of
-  the effective sample size (equal steps of the estimated barrier), as
+  (optional) The number of rounds (Syed, Bouchard-Cote, Chern and Doucet
+  2026, Journal of the Royal Statistical Society Series B): round 1 is
+  the section as written; each later round is SMC on a fixed schedule,
+  with round_growth times as many steps as the previous round, the
+  schedule's points placed so that each step loses the same share of the
+  effective sample size (equal steps of the estimated barrier), as
   measured by the previous round's conditional effective sample sizes.
   The moves of each round from the second are tuned on the previous
   round's particles, so that each round's estimate of the evidence is

@@ -97,7 +97,9 @@ leave_out(
 
 - seed:
 
-  (optional) The seed of the folds and of estimated factors (default 1).
+  (optional) The seed of the folds and of a scoring rule computed by
+  simulation (default 1). A factor that is an estimate of a likelihood
+  is refused.
 
 - model_parameter_list:
 

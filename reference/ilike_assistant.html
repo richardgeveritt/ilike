@@ -21,7 +21,7 @@ Claude, set the environment variable ANTHROPIC_API_KEY)."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.280.91</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.281.12</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -93,7 +93,7 @@ Its system prompt is replaced by the assistant's.</p></dd>
 <dt id="arg-documentation">documentation<a class="anchor" aria-label="anchor" href="#arg-documentation"></a></dt>
 <dd><p>How much of the book to put in the model's
 instructions: <code>"core"</code> (the language, models and running
-inference), <code>"full"</code> (the whole book, about 120,000 tokens: only for
+inference), <code>"full"</code> (the whole book, roughly 300,000 tokens: only for
 models with large contexts), or <code>"none"</code> (the model searches the book
 when it needs to: cheaper per message, but it may miss things).</p></dd>
 
@@ -111,7 +111,7 @@ this R session, to check them.</p></dd>
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>The documentation is fetched from the book's website when the chat starts,
 and kept for use offline. The part of the book on the language, models and
-running inference (about 45,000 tokens) is put in the model's instructions;
+running inference (roughly 150,000 tokens) is put in the model's instructions;
 with providers that cache instructions (<span class="pkg">ellmer</span> does this for
 Anthropic), only the first message of a chat pays for all of it. The rest
 of the book is searched by the model when it needs it.</p>
