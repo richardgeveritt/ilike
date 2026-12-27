@@ -239,7 +239,7 @@ test_that("sav(…, path = …): the refusals", {
   model = function(statement) {
     f = tempfile(fileext = ".ilike")
     writeLines(c(paste0("data { ", g$data, "; x = [1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0] }"), "model {", "  lb ~ norm(-1, 0.5)",
-                 "  beta ~ unif(0, 1)", statement, "}", "algorithm msmc {", "  kernel = norm_rw(lb, 0.1)", "  sequence = annealing(power, [0, 1])",
+                 "  beta ~ unif(0, 1)", statement, "}", "algorithm msmc {", "  kernel = mvnorm_rw([lb, beta], [[0.01, 0], [0, 0.01]])", "  sequence = annealing(power, [0, 1])",
                  "  target = cess(0.9)", "}"), f)
     f
   }
@@ -328,4 +328,20 @@ test_that("SMC with MCMC moves refuses sav(at = adaptive) without path", {
   on.exit(unlink(c(m$file, "smc_moves_refused"), recursive = TRUE), add = TRUE)
   expect_error(suppressMessages(ilike::SMC_with_MCMC(suppressMessages(ilike::compile(m$file)), number_of_particles = 20, seed = 1,
                                                      results_name = "smc_moves_refused")), "path = nodes", fixed = TRUE)
+})
+
+# SMC with moves and an adapting 1/Z: the weights gain an increment when
+# theta_hat moves, and a step that does not resample carries them on
+test_that("SMC with sav(at = adaptive, path = nodes(...)) and a rule that skips resampling has the exact evidence", {
+  skip_on_cran()
+  m = marginal_ising(FALSE, ", path = nodes(neighbours = 10, generations = 3)")
+  L = readLines(m$file)
+  unlink(m$file)
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c(L[seq_len(grep("^algorithm", L)[1] - 1)], "algorithm z {", "  move m = metropolis(norm_rw(beta, 0.15))",
+               "  sequence = annealing(power, [0, 0.1, 0.3, 0.6, 1])", "  termination = iterations(2)", "  resampling = ess(0.5)", "}"), f)
+  r = suppressMessages(ilike::compile(f))
+  z = sapply(1:2, function(s) as.numeric(suppressMessages(ilike::SMC(r, algorithm = "z", number_of_particles = 1000, seed = s))))
+  expect_lt(abs(mean(z) - m$exact$log_evidence), 0.1)
 })

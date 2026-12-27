@@ -3,6 +3,18 @@
 namespace ilike
 {
 
+namespace
+{
+  struct Point { arma::uword element = 0; double value = 0.0; };
+  thread_local Point the_point; // (set, then read by simulate, within one candidate)
+}
+
+void SlicePointProposalKernel::set_point(arma::uword element_in, double value_in) const
+{
+  the_point.element = element_in;
+  the_point.value = value_in;
+}
+
 SlicePointProposalKernel::SlicePointProposalKernel()
 :ProposalKernel(), width(1.0), lower(-arma::datum::inf), upper(arma::datum::inf), max_steps(50)
 {
@@ -53,8 +65,6 @@ void SlicePointProposalKernel::make_copy(const SlicePointProposalKernel &another
   this->lower = another.lower;
   this->upper = another.upper;
   this->max_steps = another.max_steps;
-  this->element = another.element;
-  this->value = another.value;
 }
 
 double SlicePointProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
@@ -76,9 +86,9 @@ Parameters SlicePointProposalKernel::simulate(RandomNumberGenerator &rng,
   // the current point with element `element` of the variable set to `value`
   const Parameters &current = particle.get_transformed_parameters(this);
   arma::colvec x = current.get_colvec(this->variable);
-  if (this->element >= x.n_elem)
+  if (the_point.element >= x.n_elem)
     Rcpp::stop("ilike::slice: element outside the variable.");
-  x[this->element] = this->value;
+  x[the_point.element] = the_point.value;
   Parameters output;
   output.set_stacked(this->variable, x, current);
   return output;

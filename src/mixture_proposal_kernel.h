@@ -133,6 +133,13 @@ public:
   // (MIS-3 extras) gradients: of the mixture's density (psi, or c_l q_l on
   // the extended path) and of log omega_l, from the components' gradients
   bool independent_gradient_available(const std::string &variable) const;
+  bool gives_independent_gradient() const
+  {
+    for (const auto &k : this->components)
+      if (!k->gives_independent_gradient())
+        return false;
+    return true;
+  }
   arma::mat log_partition_weight_gradient(const std::string &variable, const Parameters &proposed_particle) const;
 
 protected:

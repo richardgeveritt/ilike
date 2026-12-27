@@ -301,15 +301,33 @@ Parameters LogGaussianIndependentProposalKernel::subsample_independent_simulate(
 }
 
 arma::mat LogGaussianIndependentProposalKernel::independent_gradient_of_log(const std::string &variable,
-                                                                            const Parameters &proposed_particle)
+    const Parameters &proposed_particle)
 {
-  Rcpp::stop("LogGaussianIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  // -(1 + r_i)/x_i with r = P (log x - m), P the inverse covariance; one mean
+  // for several elements: each independently, as evaluate_independent_kernel
+  const arma::mat &value = proposed_particle[variable];
+  arma::mat gradient(arma::size(value), arma::fill::zeros);
+  auto found = this->proposal_info.find(variable);
+  if (found == this->proposal_info.end())
+    return gradient;
+  const arma::colvec x = arma::vectorise(value);
+  if (arma::any(x <= 0.0))
+    return gradient.fill(arma::datum::nan); // (the density is 0)
+  const GaussianProposalInfo &info = found->second;
+  const arma::colvec mean = info.get_mean();
+  const double scale = info.get_double_scale();
+  arma::colvec r;
+  if (x.n_elem == mean.n_elem)
+    r = (1.0/scale)*(info.get_inv()*(arma::log(x) - mean));
+  else
+    r = (1.0/scale)*info.get_inv()(0, 0)*(arma::log(x) - mean(0));
+  return arma::reshape(arma::mat(-(1.0 + r)/x), value.n_rows, value.n_cols);
 }
 
 arma::mat LogGaussianIndependentProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
-                                                                                      const Parameters &proposed_particle)
+    const Parameters &proposed_particle)
 {
-  Rcpp::stop("LogGaussianIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  return this->independent_gradient_of_log(variable, proposed_particle);
 }
 
 void LogGaussianIndependentProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

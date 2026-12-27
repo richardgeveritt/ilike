@@ -95,6 +95,31 @@ std::pair<double, double> ElementwiseTransformComponent::limits_at(const std::st
   return std::make_pair(limits.lower[k], limits.upper[k]);
 }
 
+bool ElementwiseTransformComponent::scale_at(const std::string &variable, const Parameters &model, arma::uword k, double &lower, double &upper) const
+{
+  lower = -arma::datum::inf;
+  upper = arma::datum::inf;
+  const Spec* spec = this->find(variable);
+  if (spec == NULL)
+    return true;
+  if (whole(spec->kind))
+    return false;
+  if (spec->moving != NULL)
+  {
+    const std::pair<double, double> limits = this->limits_at(variable, model, k);
+    lower = limits.first;
+    upper = limits.second;
+    return true;
+  }
+  if (spec->kind == Kind::log)
+    lower = 0.0;
+  if ((spec->kind == Kind::lower) || (spec->kind == Kind::logit))
+    lower = spec->lower;
+  if ((spec->kind == Kind::upper) || (spec->kind == Kind::logit))
+    upper = spec->upper;
+  return true;
+}
+
 // The gradient in z of log pi(x(z)) + sum log |dx/dz|, the variables taken from
 // the last. With s = 1/(1 + e^-z), x = a + (b - a) s changes by (1 - s) with a
 // and by s with b, and log |dx/dz| has log(b - a); x = a + e^z and x = b - e^z

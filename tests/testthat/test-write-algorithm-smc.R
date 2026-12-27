@@ -334,3 +334,33 @@ test_that("the LaTeX of the samplers compiles", {
   compiles(c("sequence = annealing(p, [0, 1])", "target = cess(0.5)", walk, "rounds = 3", "smoothing = pareto(when = resampling, above = 0.5)", "estimator = corrected_path"))
   compiles(c("sequence = annealing(p, [0, 0.5, 1])", walk), waste_free_chains = 10, initial_points = 20)
 })
+
+# A prior given by its log density alone is not part of the prior that is drawn
+# from: the text keeps it in the weights, as the engine does.
+test_that("a prior given only as a log density is in the weights of the text", {
+  tilt = append(a_model, "double log_tilt(const Parameters &p) { return -0.4*p[\"a\"][0]*p[\"a\"][0]; }", 1)
+  tilt = append(tilt, "  prior r = density(log = cpp::log_tilt)", which(tilt == "  a ~ norm(0, 1.2)"))
+  log_tilt = function(x) -0.4 * x[, 1]^2
+  log_average = function(l) log(mean(exp(l)))
+  in_folder("importance_points = 40", model = tilt, body = function(file)
+  {
+    text = ilike::write_algorithm(IS(file), format = "markdown")
+    expect_match(text, "p\\left(X_{i}\\right)} = f_{\\mathrm{r}}\\left(X_{i}\\right) \\, f_{\\mathrm{y}}", fixed = TRUE)
+    expect_match(text, "given by its log density alone, which stays in the weights", fixed = TRUE)
+    value = ilike::IS(file, seed = 3, results_name = "r")
+    o = ilike::load_smc_output("r")
+    x = cbind(o$Value[o$ParameterName == "a"], o$Value[o$ParameterName == "b"])
+    l = log_tilt(x) + log_likelihood(x)
+    expect_equal(as.numeric(value), log_average(l), tolerance = 1e-6)
+    expect_equal(exp(o$LogWeight[o$ParameterName == "a"]), exp(l) / sum(exp(l)), tolerance = 1e-6)
+  })
+  in_folder(c("sequence = annealing(p, [0, 0.4, 1])", "move m = metropolis(mvnorm_rw([a, b], diag(2)))"), model = tilt, body = function(file)
+  {
+    text = ilike::write_algorithm(SMC(file, number_of_particles = 40), format = "markdown")
+    expect_length(attr(text, "not_described"), 0)
+    value = ilike::SMC(file, number_of_particles = 40, seed = 3, results_name = "r", smc_iterations_to_store = 50, progress = FALSE)
+    o = ilike::load_smc_output("r")
+    points = lapply(split(o, o$Target), function(g) cbind(g$Value[g$ParameterName == "a"], g$Value[g$ParameterName == "b"]))
+    expect_equal(as.numeric(value), log_average(log_tilt(points[[1]]) + 0.4 * log_likelihood(points[[1]])) + log_average(0.6 * log_likelihood(points[[2]])), tolerance = 1e-6)
+  })
+})

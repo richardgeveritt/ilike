@@ -1158,7 +1158,8 @@ void SMCMCMCMove::apply_transformations(SMCOutput* current_state, bool initial)
     arma::colvec before = generation.unnormalised_log_weights;
     generation.unnormalised_log_weights = before + increments;
     replace_nan_weights(generation.unnormalised_log_weights, increments, before); // (C570)
-    double change = log_sum_exp(generation.unnormalised_log_weights) - log_sum_exp(before);
+    // (this also sets the constant the weights are normalised by, and their ESS)
+    double change = generation.calculate_log_normalising_constant() - log_sum_exp(before);
     current_state->log_likelihood = current_state->log_likelihood + change;
     current_state->set_latest_llhd(current_state->log_likelihood);
   }
@@ -1204,6 +1205,7 @@ void SMCMCMCMove::final_step_redraws(SMCOutput* current_state)
     generation.update_weights(increments);
   else
     generation.unnormalised_log_weights = after_weights;
+  generation.calculate_log_normalising_constant(); // (the new weights')
   double change = log_sum_exp(after_weights) - log_sum_exp(before_weights);
   current_state->log_likelihood = current_state->log_likelihood + change;
   current_state->set_latest_llhd(current_state->log_likelihood);

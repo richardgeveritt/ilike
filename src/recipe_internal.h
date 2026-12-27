@@ -284,6 +284,7 @@ const std::map<std::string, std::shared_ptr<ilike::SubspaceBasis>> *get_building
 // get_likelihood_estimators that follows, the node's own
 namespace ilike { struct DCNodeTarget; }
 void set_building_dc_node(const ilike::DCNodeTarget *node);
+bool is_building_dc_node(); // (without taking it)
 const ilike::DCNodeTarget *take_building_dc_node();
 // (mcmc-kernels.md BA-3) the coins of the bernoulli_factory(sbi(…)) factors,
 // by the factor's index in model$factor: filled by get_likelihood_estimators

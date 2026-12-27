@@ -837,6 +837,8 @@ RecipeValue builtin_table()
   RecipeValue table = RecipeValue::list();
   for (const Builtin &entry : builtin_registry())
   {
+    if (entry.name == "hamiltonian")
+      continue; // (known only for its message, which names hmc)
     std::vector<std::string> roles;
     for (BuiltinRole role : entry.roles)
       roles.push_back(role_block(role));

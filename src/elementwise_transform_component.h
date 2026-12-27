@@ -120,6 +120,11 @@ public:
   // the limits of variable's element k at a point on the model's scale
   std::pair<double, double> limits_at(const std::string &variable, const Parameters &model, arma::uword k) const;
 
+  // the scale of variable's element k at a point on the model's scale, given by
+  // its limits: log(x - lower), log(upper - x), logit, or x itself when neither
+  // is finite. False for the kinds of a whole variable (simplex, cov, ...)
+  bool scale_at(const std::string &variable, const Parameters &model, arma::uword k, double &lower, double &upper) const;
+
   // (C504) per element of `variable` at the transformed point z: dx/dz, d^2x/dz^2
   // and d^2/dz^2 log |dx/dz| (identity elements: 1, 0, 0); false for the
   // whole-variable kinds (simplex, cov, corr), whose second order is not written

@@ -46,6 +46,9 @@ public:
   // (virtual: an adapting move is copied for each chain through it, and a
   // NoUTurnMCMC must stay one, C210)
   virtual MetropolisHastingsMCMC* metropolis_hastings_mcmc_duplicate() const;
+
+  // the proposal's, and for a trajectory those of its accept step
+  void factor_needs(std::vector<FactorNeed> &needs) const;
   
   Particle move(RandomNumberGenerator &rng,
                 const Particle &particle) const;

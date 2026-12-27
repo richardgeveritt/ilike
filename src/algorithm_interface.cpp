@@ -1,3 +1,4 @@
+#include "factor_needs.h"
 #include "esjd_adaptor.h"
 #include "annealed_likelihood_estimator.h"
 #include "transport_plan.h"
@@ -346,7 +347,7 @@ static void warn_if_divergent(const SMCOutput *output, bool smc = false) {
   size_t violations = 0;
   output->count_bound_violations(violations);
   if (violations > 0)
-    Rcpp::warning("zig_zag or bps: the event rate passed its bound at " + std::to_string(violations) + " proposed event time" +
+    Rcpp::warning("zig_zag, bps or boomerang: the event rate passed its bound at " + std::to_string(violations) + " proposed event time" +
                   std::string(violations == 1 ? "" : "s") + std::string(smc ? " in the moves of the last SMC generation" : " after warm-up") +
                   ", so the process there was not simulated exactly. Try a shorter t_max, a larger safety, or bound = user(…). "
                   "See column bound_violations of " + std::string(smc ? "load_smc_diagnostics()." : "load_mcmc_diagnostics()."));
@@ -1138,6 +1139,28 @@ static std::map<std::string, std::shared_ptr<SubspaceBasis>> make_subspaces(cons
   return subspaces;
 }
 
+// adapt = ... on a move of an SMC section with an accept step: each particle's
+// chain starts to adapt afresh at every step, from the few states it has visited
+static void warn_of_chain_adaptation(const RecipeValue &model)
+{
+  for (const std::string p : {"m", "mh"})
+  {
+    const std::string proposals = p + "_proposal";
+    if (!model.contains(proposals) || !model[proposals].is_list())
+      continue;
+    for (size_t i = 0; i < model[proposals].size(); ++i)
+    {
+      const RecipeValue &entry = model[proposals][i];
+      if (!entry.is_list() || (!entry.contains(p + "_adaptor") && !entry.contains(p + "_adaptors")))
+        continue;
+      Rcpp::warning("adapt = ... on a move of SMC: each particle's chain adapts from the beginning again at every step of the sequence, "
+                    "from the few states it visits there, and while it adapts it does not leave the target exactly unchanged, which more "
+                    "particles do not cure. Use smc_adapt = ... (such as gaussian()), which sets the move from all the particles before the step.");
+      return;
+    }
+  }
+}
+
 SMCMCMCMove *get_smc_mcmc_move(
     RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model,
     const RecipeValue &parameters, const Parameters &algorithm_parameters,
@@ -1306,6 +1329,7 @@ SMCMCMCMove *get_smc_mcmc_move(
                 parameters, the_data, mcmc_termination_method,
                 mcmc_weights_method, full_index, likelihood_estimators);
   set_building_subspaces(outer_subspaces);
+  warn_of_chain_adaptation(model);
 
   SMCCriterion *resampling_criterion =
       get_resampling_method(model, parameters, number_of_particles);
@@ -2098,8 +2122,8 @@ static ControlledSettings::WarmStart controlled_warm_start(const BuiltinArgument
 // What the kernel does not move, or moves on the scale of the prior's
 // automatic transform, stays inside. Anything not known here is found by
 // the sampler when it meets a zero.
-static std::pair<bool, bool> kernel_known_to_leave(const RecipeValue &model, const RecipeValue &kernel_info) {
-  std::set<std::string> moved;
+// the variables a kernel moves, from its recipe entry; false: not known
+static bool variables_kernel_moves(const RecipeValue &kernel_info, std::set<std::string> &moved) {
   bool moved_known = false;
   for (const std::string &name : kernel_info.names())
     if (kernel_info[name].is_list() && kernel_info[name].contains("variables")) {
@@ -2110,6 +2134,12 @@ static std::pair<bool, bool> kernel_known_to_leave(const RecipeValue &model, con
           moved.insert(part);
       }
     }
+  return moved_known;
+}
+
+static std::pair<bool, bool> kernel_known_to_leave(const RecipeValue &model, const RecipeValue &kernel_info) {
+  std::set<std::string> moved;
+  const bool moved_known = variables_kernel_moves(kernel_info, moved);
   auto moves_any = [&](const RecipeValue &names) {
     if (!moved_known)
       return true;
@@ -2258,6 +2288,39 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   SMCCriterion *adaptive_target_criterion = get_adaptive_target_method(model, parameters, adaptive_target_method, number_of_particles);
   SMCTermination *smc_termination = get_smc_termination_method(model, parameters, smc_termination_method);
 
+  // The mixture over the ancestors, sum_j w_j K(theta' | theta_j), is a density of
+  // theta' only when K moves every variable: a variable it leaves at its
+  // ancestor's value would be taken as independent of the others. Checked here
+  // against a draw of the prior; an inner sampler, whose prior reads the outer
+  // parameters, checks its particles at its first step; a node of a tree is
+  // checked where its kernel is read, against its own variables
+  std::set<std::string> moved;
+  bool check_moved = !backward && !is_building_dc_node() && variables_kernel_moves(info, moved);
+  if (check_moved)
+  {
+    Parameters point;
+    try
+    {
+      RandomNumberGenerator other;
+      other.seed(1);
+      // (the prior's variables: a proposal may draw more, such as the label of
+      // a mixture's component)
+      std::unique_ptr<IndependentProposalKernel> prior(from_proposal ? get_prior_as_simulate_only_proposal(model, parameters) : NULL);
+      point = (from_proposal ? prior.get() : proposal_in)->independent_simulate(other);
+      check_moved = false; // (known now)
+    }
+    catch (...)
+    {
+      check_moved = !from_proposal;
+    }
+    std::string left;
+    for (auto i = point.vector_begin(); i != point.vector_end(); ++i)
+      if (!moved.count(i->first))
+        left += (left.empty() ? "" : ", ") + i->first;
+    if (!left.empty())
+      stop(SMCMarginal::unmoved_message(who, left));
+  }
+
   SMCGeneric *alg;
   if (backward)
   {
@@ -2279,6 +2342,8 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                           sequencer_variables, sequencer_schedules, likelihood_estimators,
                           proposal_in, without_cancelled_index, full_index,
                           plan.proposal_is_evaluated, results_name_in);
+  if (check_moved)
+    static_cast<SMCMarginal*>(alg)->set_moved_variables(moved);
   apply_resampling_scheme(alg, model, who);
   apply_pareto_smoothing(alg, model);
   // (MIS-5, P2) a constant target with a fixed schedule: average the steps
@@ -2436,6 +2501,17 @@ static size_t enk_estimator_type(const RecipeValue &model)
   return enk_estimator_type_from_name(model["enk_estimator"].as_string(), "IENKI");
 }
 
+// shifter = sqrt() moves the members by I - K H, H the measurement's matrix
+static void refuse_square_root_without_matrix(const EnsembleShifter *shifter, const std::vector<MeasurementCovarianceEstimator *> &estimators)
+{
+  if (dynamic_cast<const SquareRootEnsembleShifter *>(shifter) == NULL)
+    return;
+  for (const MeasurementCovarianceEstimator *estimator : estimators)
+    if (!estimator->has_sqrt_adjustment())
+      stop("shifter = sqrt(): the square-root update needs the matrix of a linear measurement, linear_gaussian(...); this model has a "
+           "nonlinear_gaussian(...) measurement or a simulator. Use shifter = stochastic() or adjustment().");
+}
+
 // (NS-E, smc.md V4) IENKI(estimator = …): the names shared with SMC
 // (product, path, corrected_path) and EnKI's own (gaussian,
 // unbiased_gaussian), as EnsembleKalmanInversion's estimator types 0-4
@@ -2512,6 +2588,7 @@ EnsembleKalmanInversion *get_enki(
       get_smc_termination_method(model, parameters, enk_termination_method);
 
   EnsembleShifter *shifter = get_enk_shifter_method(model, parameters);
+  refuse_square_root_without_matrix(shifter, estimators);
 
   EnsembleKalmanInversion *alg;
   if (write_to_file_at_each_iteration) {
@@ -2929,6 +3006,19 @@ static void refuse_latent_measurement(const RecipeValue &model, const std::strin
            "factor that are not data (a latent Gaussian observation); such a model is filtered by enkf(…) only.");
 }
 
+// an observation that is NaN: the filters' updates have no step without one, and
+// the likelihood was NaN with no message
+static void refuse_missing_observations(const Data &data, const std::string &variable, size_t first, size_t last, const std::string &who)
+{
+  const arma::mat *y = data.find_vector(variable);
+  if (y == NULL)
+    return;
+  for (size_t t = first; (t <= last) && (t < y->n_rows); ++t)
+    if (y->row(t).has_nan())
+      stop(who + ": row " + std::to_string(t + 1) + " of the data " + variable + " is NaN, and missing observations are not available: "
+           "remove that time (with ssm(...) giving the time step), or fill it in.");
+}
+
 KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
                                 const RecipeValue &parameters,
                                 const Parameters &algorithm_parameters,
@@ -2959,6 +3049,8 @@ KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
   std::string index_name_in = filtering_info[0];
   size_t first_index_in = filtering_info[1];
   size_t last_index_in = filtering_info[2];
+  for (const KalmanUpdater *updater : updaters_in)
+    refuse_missing_observations(*the_data, updater->get_measurement_variable(), first_index_in, last_index_in, "The Kalman filter");
   std::string time_name_in = filtering_info[3];
   double initial_time_in = filtering_info[4];
   std::string time_diff_name_in = filtering_info[5];
@@ -3124,6 +3216,8 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
       rng, seed, the_data, model, parameters, enk_indices, transform,
       data_created_in_get_measurement_covariance_estimators);
 
+  refuse_square_root_without_matrix(shifter, measurement_covariance_estimators_in);
+
   for (auto i = measurement_covariance_estimators_in.begin();
        i != measurement_covariance_estimators_in.end(); ++i) {
     std::vector<std::string> measurement_variables =
@@ -3136,6 +3230,8 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
 
       if ((*j != "") && (last_index_in >= (*the_data)[*j].n_rows))
         stop("Last index goes past the end of the data.");
+      if (*j != "")
+        refuse_missing_observations(*the_data, *j, first_index_in, last_index_in, "The ensemble Kalman filter");
     }
   }
 
@@ -3634,6 +3730,20 @@ VectorIndex* user_factor_index(const IntegerVector &index_in,
 static arma::mat gradient_of_log_at(Particle &particle, const std::string &variable, Index *index,
                                     const std::string &caller)
 {
+  // (as the check of the moves against the factors: an estimate without a
+  // gradient is named here, not met in the middle of the evaluation)
+  if (const VectorFactorVariables *checked = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get()))
+    for (auto i = index->begin(); i != index->end(); ++i)
+    {
+      const LikelihoodEstimatorOutput *output = checked->get_output(*i);
+      const LikelihoodEstimator *factor = (output != NULL) ? output->get_likelihood_estimator() : NULL;
+      if ((factor != NULL) && !factor->gives_gradient())
+      {
+        const std::string kind = describe(*factor).kind;
+        Rcpp::stop(caller + ": the gradient of the factors is needed, but factor " + std::to_string(*i + 1) + " has none" +
+                   (kind.empty() ? std::string("") : " (" + kind + ")") + ".");
+      }
+    }
   particle.evaluate_smcfixed_part_of_likelihoods(index);
   particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
   VectorFactorVariables *factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
@@ -4122,9 +4232,14 @@ double do_evaluate_log(const Rcpp::List &model_R,
     h5_append_double(*h5f, "log_likelihood", output);
     h5_append_double(*h5f, "time", elapsed_time.count());
 
+    // the factors' own outputs, as the point 0 of a generation of one point
+    // (the index is text: the number 0 was taken for a null pointer to it).
+    // Some keep their values until close_ofstreams().
     std::string smc_iteration_directory = directory_name + "/iteration" + std::to_string(1);
-
-    particle.factor_variables->write_to_file(smc_iteration_directory,0);
+    if (!directory_exists(smc_iteration_directory))
+      make_directory(smc_iteration_directory);
+    particle.factor_variables->write_to_file(smc_iteration_directory, std::to_string(0));
+    particle.factor_variables->close_ofstreams();
 
   }
 

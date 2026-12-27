@@ -107,6 +107,10 @@ make_results_directory <- function(results_name,results_path)
     stop(paste("Directory ",results_path," does not exist.",sep=""))
   }
 
+  if (grepl("^(/|~|[A-Za-z]:[/\\\\])", results_name))
+    stop("results_name is the name of a folder made in results_path, not a path: give results_path = \"", dirname(results_name),
+         "\", results_name = \"", basename(results_name), "\".", call. = FALSE)
+
   # Check if path/name exists: if not, create it; if yes, check if we want to replace it.
   results_directory = paste(results_path,"/",results_name,sep="")
   if (dir.exists(results_directory))
@@ -132,6 +136,11 @@ make_results_directory <- function(results_name,results_path)
   {
     dir.create(results_directory)
   }
+
+  # if the calling function stops before anything is written, the empty folder is
+  # removed (left behind, it stopped the corrected call: "already exists")
+  made = results_directory
+  do.call(on.exit, list(bquote(if (length(list.files(.(made))) == 0) unlink(.(made), recursive = TRUE)), add = TRUE), envir = parent.frame())
 
   results_directory = paste(results_directory,"/ilike",sep="")
   return(results_directory)

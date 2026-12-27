@@ -716,3 +716,48 @@ test_that("subsampled zig-zag and BPS on several variables together have the pos
       expect_lt(max(abs(apply(z, 2, sd)/s - 1)), 0.1, label = paste0(move, adapt))
     }
 })
+
+# With a transform the path is straight on the transformed scale; its averages
+# were of that scale (for theta ~ gamma(3, 2) the mean of log theta, 0.23).
+test_that("skeleton_average is on the model's scale when the move has a transform", {
+  skip_on_cran()
+  run = function(prior, name)
+  {
+    f = tempfile(fileext = ".ilike")
+    folder = tempfile()
+    dir.create(folder)
+    on.exit(unlink(c(f, folder), recursive = TRUE))
+    writeLines(c("model {", prior, "}", "algorithm a {", "  move m = zig_zag(theta, time = 1, skeleton = true, transform = auto)",
+                 "  termination = iterations(20000)", "}"), f)
+    suppressMessages(ilike::MCMC(f, results_name = name, results_path = folder, seed = 1, number_of_chains = 1, initial_values = list(list(theta = 1))))
+    ilike::load_mcmc_skeleton(file.path(folder, name))
+  }
+  k = run("  theta ~ gamma(3, 2)", "g")
+  expect_equal(unique(k$lower1), 0)
+  a = ilike::skeleton_average(k)
+  expect_equal(a$Mean, 1.5, tolerance = 0.04)
+  expect_equal(a$SD, sqrt(3)/2, tolerance = 0.06)
+  expect_equal(ilike::skeleton_average(subset(k, Iteration > 1000), f = function(x) c(x, log(x)))$Average, c(1.5, digamma(3) - log(2)), tolerance = 0.05)
+  b = ilike::skeleton_average(run("  theta ~ unif(0.5, 3)", "u"))
+  expect_equal(c(b$Mean, b$SD), c(1.75, 2.5/sqrt(12)), tolerance = 0.04)
+})
+
+# an SMC run that never resamples: each particle's path counts with the weight
+# the particle had while it moved. Exact: at power 1 the target is N(1, 1/2)
+test_that("skeleton_average of an SMC run weights the particles' paths", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  folder = tempfile()
+  dir.create(folder)
+  on.exit(unlink(c(f, folder), recursive = TRUE))
+  writeLines(c("data { y = 2 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}", "algorithm a {",
+               "  move m = zig_zag(theta, time = 0.05, skeleton = true)", "  termination = iterations(1)", "  resampling = ess(0)",
+               "  sequence = annealing(power, [0, 0.5, 1])", "}"), f)
+  suppressMessages(ilike::SMC(f, results_name = "s", results_path = folder, number_of_particles = 5000, seed = 1, smc_iterations_to_store = 10))
+  k = ilike::load_smc_skeleton(file.path(folder, "s"))
+  a = ilike::skeleton_average(k)
+  # (the moves before target 2 are at power 1/2, whose target is N(2/3, 2/3))
+  first = a[a$Target == min(a$Target), ]
+  expect_lt(abs(first$Mean - 2/3), 0.06)
+  expect_lt(abs(first$SD - sqrt(2/3)), 0.06)
+})

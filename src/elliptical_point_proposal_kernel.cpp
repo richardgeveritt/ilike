@@ -4,6 +4,17 @@
 namespace ilike
 {
 
+namespace
+{
+  struct Ellipse { arma::colvec f0, nu; double angle = 0.0; };
+  thread_local Ellipse the_ellipse; // (drawn, then read by simulate, within one move)
+}
+
+void EllipticalPointProposalKernel::set_angle(double angle_in) const
+{
+  the_ellipse.angle = angle_in;
+}
+
 EllipticalPointProposalKernel::EllipticalPointProposalKernel()
 :SlicePointProposalKernel()
 {
@@ -53,9 +64,6 @@ void EllipticalPointProposalKernel::make_copy(const EllipticalPointProposalKerne
 {
   this->mean = another.mean;
   this->chol_lower = another.chol_lower;
-  this->f0 = another.f0;
-  this->nu = another.nu;
-  this->angle = another.angle;
 }
 
 void EllipticalPointProposalKernel::draw_ellipse(RandomNumberGenerator &rng, const arma::colvec &f) const
@@ -63,11 +71,11 @@ void EllipticalPointProposalKernel::draw_ellipse(RandomNumberGenerator &rng, con
   if (f.n_elem != this->mean.n_elem)
     Rcpp::stop("ilike::elliptical: " + this->variable + " has " + std::to_string(f.n_elem) + " element(s), the mean " +
                std::to_string(this->mean.n_elem) + ".");
-  this->f0 = f;
+  the_ellipse.f0 = f;
   arma::colvec z(f.n_elem);
   for (arma::uword k = 0; k < z.n_elem; ++k)
     z[k] = rnorm(rng);
-  this->nu = this->chol_lower*z;
+  the_ellipse.nu = this->chol_lower*z;
 }
 
 double EllipticalPointProposalKernel::log_reference(const arma::colvec &f) const
@@ -81,7 +89,7 @@ Parameters EllipticalPointProposalKernel::simulate(RandomNumberGenerator &rng,
 {
   // the point at angle `angle` on the ellipse through f0 (drawn by draw_ellipse)
   const Parameters &current = particle.get_transformed_parameters(this);
-  arma::colvec f = this->mean + (this->f0 - this->mean)*std::cos(this->angle) + this->nu*std::sin(this->angle);
+  arma::colvec f = this->mean + (the_ellipse.f0 - this->mean)*std::cos(the_ellipse.angle) + the_ellipse.nu*std::sin(the_ellipse.angle);
   Parameters output;
   output.set_stacked(this->variable, f, current);
   return output;

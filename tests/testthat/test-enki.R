@@ -221,3 +221,93 @@ test_that("the noise of an enkf() likelihood does not repeat the members' random
     expect_lt(abs(mean(v) - 1), 4 * sd(v) / sqrt(n))
   }
 })
+
+# The gain is computed from predicted measurements, so a model with no factor
+# that predicts any is refused before the run (it read a null pointer).
+test_that("the ensemble Kalman methods refuse a model with no measurement they can use", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = 1.5 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}",
+               "algorithm one { }", "algorithm three { sequence = annealing(power, [0, 0.5, 1]) }"), f)
+  r = ilike::compile(f)
+  for (section in c("one", "three"))
+    expect_error(suppressMessages(ilike::IENKI(r, algorithm = section, number_of_ensemble_members = 20, seed = 1)),
+                 "needs a likelihood it can predict measurements from")
+})
+
+# A simulator compared through a summary of another size than its data, over
+# several steps: the noise added at each step is of the summary (it was drawn
+# with the data's size, and the sizes did not match). Exact: theta ~ N(0, 1) and
+# the mean of five values N(theta, 1), so s ~ N(theta, 1/5).
+test_that("IENKI takes summaries of the simulated data over several steps", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  name = basename(tempfile("enki_summaries_"))
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  y = c(1.3, 0.2, 0.9, 1.7, 0.4)
+  writeLines(c("data { y = [1.3, 0.2, 0.9, 1.7, 0.4] }", "model {", "  theta ~ norm(0, 1)",
+               "  factor sim = sbi(sl(20), simulate = cpp::simulate_y, data = y, summaries = cpp::summaries)", "}", "cpp {",
+               "Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)",
+               "{ arma::colvec y(5); for (arma::uword i = 0; i < 5; ++i) y[i] = rnorm(rng, parameters[\"theta\"][0], 1.0); return Data(\"y\", y); }",
+               "Data summaries(const Data &data)",
+               "{ arma::colvec s(1); s[0] = arma::mean(arma::vectorise(data[\"y\"])); return Data(\"y\", s); }", "}",
+               "algorithm e { sequence = annealing(power, [0, 0.25, 0.5, 1]) }"), f)
+  z = suppressMessages(ilike::IENKI(ilike::compile(f), results_name = name, number_of_ensemble_members = 20000, seed = 1))
+  expect_equal(as.numeric(z), dnorm(mean(y), 0, sqrt(1 + 1/5), log = TRUE), tolerance = 0.03)
+  output = ilike::load_enk_output(name)
+  final = output$Value[output$Target == max(output$Target)]
+  expect_lt(abs(mean(final) - mean(y)/(1 + 1/5)), 0.02)   # (the Monte Carlo error is about 0.003)
+  expect_equal(var(final), 1/6, tolerance = 0.05)
+})
+
+# An adaptive sequence with a point between 0 and 1: where that point was
+# reached without a bisection and the next was not, the bisection started again
+# from the point before, so increments of 1.5 in all were applied. Exact:
+# theta ~ N(0, 1), y = 0 ~ N(theta, 1), so the posterior is N(0, 1/2).
+test_that("an adaptive IENKI applies the likelihood once, whatever the points of its schedule", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  schedules = c("[0, 1]", "[0, 0.5, 1]", "[0, 0.3, 0.6, 1]")
+  writeLines(c("data { y = 0 }", "model {", "  theta ~ norm(0, 1)", "  factor o = linear_gaussian(y, theta, 1, 1)", "}",
+               paste0("algorithm s", 1:3, " { sequence = annealing(power, ", schedules, ")\n  target = cess(0.93) }")), f)
+  r = ilike::compile(f)
+  for (k in 1:3)
+  {
+    name = basename(tempfile("enki_schedule_"))
+    z = as.numeric(suppressMessages(ilike::IENKI(r, results_name = name, algorithm = paste0("s", k), number_of_ensemble_members = 20000, seed = 1)))
+    output = ilike::load_enk_output(name)
+    unlink(name, recursive = TRUE)
+    final = output$Value[output$Target == max(output$Target)]
+    expect_lt(abs(z - dnorm(0, 0, sqrt(2), log = TRUE)), 0.03)
+    expect_lt(abs(var(final) - 0.5), 0.03)
+  }
+})
+
+# A factor the update cannot use was left out of the likelihood without a
+# message (z ~ norm(theta, 1) beside a linear Gaussian factor).
+test_that("the Kalman methods refuse a factor they would leave out", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  quiet = function(expr) suppressMessages(expr)
+  writeLines(c("data { y = 0.5; z = 2.0 }", "model {", "  theta ~ norm(0, 1)", "  factor o = linear_gaussian(y, theta, 1, 1)",
+               "  z ~ norm(theta, 1)", "}", "algorithm all { }", "algorithm chosen { likelihood = [o] }"), f)
+  r = ilike::compile(f)
+  expect_error(quiet(ilike::IENKI(r, algorithm = "all", number_of_ensemble_members = 20, seed = 1)), "cannot be used by this method, which would leave it out")
+  # (left out on purpose: the evidence of y alone)
+  expect_lt(abs(as.numeric(quiet(ilike::IENKI(r, algorithm = "chosen", number_of_ensemble_members = 20000, seed = 1))) - dnorm(0.5, 0, sqrt(2), log = TRUE)), 0.03)
+  ssm = function(extra) {
+    writeLines(c("data { y = [0.5, 1.0, 0.2]; z = [2, 2, 2] }", "cpp {",
+                 "double lz(const Parameters &p, const Data &d) { return -0.5*std::pow(d[\"z\"][0] - p[\"x\"][0], 2.0); }",
+                 "double nonneg(const Parameters &p) { return (p[\"x\"][0] >= 0.0) ? 0.0 : -arma::datum::inf; }", "}", "model {",
+                 "  x ~ norm(0, 1)", extra, "  transition x = linear_gaussian(0.9, 0.5)", "  factor o = linear_gaussian(y, x, 1, 1)",
+                 "  time = ssm(index = i, first_index = 0, last_index = 2, time = t, initial_time = 0, time_difference = dt, time_step = 1, predictions_per_update = 1)", "}"), f)
+    ilike::compile(f)
+  }
+  r = ssm("  factor o2 = density(log = cpp::lz)")
+  expect_error(quiet(ilike::KF(r)), "o2 cannot be used by this method")
+  expect_error(quiet(ilike::EnKF(r, number_of_ensemble_members = 20, seed = 1)), "o2 cannot be used by this method")
+  r = ssm("  prior p = density(log = cpp::nonneg)")
+  expect_error(quiet(ilike::KF(r)), "p is a prior given by its log density alone")
+  expect_error(quiet(ilike::EnKF(r, number_of_ensemble_members = 20, seed = 1)), "p is a prior given by its log density alone")
+})

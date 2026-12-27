@@ -66,6 +66,11 @@ std::pair<double, double> Transform::limits_at(const std::string &variable, cons
   return dynamic_cast<const ElementwiseTransformComponent*>(this->root)->limits_at(variable, model, k);
 }
 
+bool Transform::scale_at(const std::string &variable, const Parameters &model, size_t k, double &lower, double &upper) const
+{
+  return this->is_elementwise() && dynamic_cast<const ElementwiseTransformComponent*>(this->root)->scale_at(variable, model, k, lower, upper);
+}
+
 size_t Transform::version() const
 {
   return (this->root != NULL) ? this->root->version() : 0;

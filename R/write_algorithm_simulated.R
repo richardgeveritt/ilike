@@ -232,7 +232,7 @@ synthetic_likelihood_text <- function(a, M, summarised, symbol, w)
         paste0("B &= \\left(", M, " - 1\\right) \\hat{\\Sigma}"), moments,
         "c\\left(D, \\nu\\right) &= \\frac{2^{-D \\nu / 2} \\, \\pi^{-D \\left(D - 1\\right) / 4}}{\\prod_{i = 1}^{D} \\Gamma\\left(\\left(\\nu - i + 1\\right) / 2\\right)}")),
       document$paragraph(paste0("This is the estimate of Ghurye and Olkin (1969). $D$ is the number of ", if (summarised) "summaries" else "values in the data", ", and $\\psi\\left(B\\right) = \\left|B\\right|$ if $B$ is positive definite and 0 if not. If $\\hat{\\Sigma}$ is not positive definite, $10^{-13} \\, \\mathbf{I}$ is added to it.")),
-      document$paragraph(paste0("This needs $", M, " > D + 3$. With fewer simulations the value is that of the normal density with mean $\\hat{\\mu}$ and covariance matrix $\\hat{\\Sigma}$ instead, which is not unbiased."))))
+      document$paragraph(paste0("This needs $", M, " > D + 3$; with fewer simulations the run stops."))))
   list(items = items, lines = lines, follows = FALSE)
 }
 

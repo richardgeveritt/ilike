@@ -151,6 +151,20 @@ compile and see.
   Ensemble Kalman methods (EnKF, IENKI, MFDS, `enkf`) instead stop with an
   error if a member's predicted measurement is NaN: keep the measurement
   function defined where the prior has mass (e.g. `transform = auto`).
+- EnKF, IENKI and `enkf` use only the factors they can predict measurements
+  from: `linear_gaussian(...)`, `nonlinear_gaussian(...)` or a simulator in
+  `sbi(...)`, and refuse a model with any other (`likelihood = [f]` leaves one out on
+  purpose). For them write `y ~ norm(theta, 1)` as
+  `factor f = linear_gaussian(y, theta, 1, 1)` (data, state, matrix, covariance).
+  `KF` and `kf` take `linear_gaussian` only. Neither takes a `NaN` observation.
+- `hmc` and `nuts` are not for a factor estimated by simulation, even one that gives a gradient (a
+  generator in `sbi(...)`), and `bps`, `zig_zag` and `boomerang` are not exact with one: use `langevin` or `barker`.
+- `weighting = marginal` needs a `kernel` that moves every variable at once
+  (`mvnorm_rw([a, b], ...)`).
+- `weighting = backward` with a random walk needs a posterior that is not zero at the edge of
+  a parameter's range (not `s ~ gamma(2, 2)`): use `marginal`, or moves with `transform = auto`.
+- In SMC use `smc_adapt = ...`, not `adapt = ...`, on the moves.
+- `categorical(p)` and `multinom(n, p)` divide `p` by its sum.
 - Settings are expressions known before the run: no arithmetic on parameters
   outside model statements.
 - Values the user should be able to change (proposal scales, numbers of

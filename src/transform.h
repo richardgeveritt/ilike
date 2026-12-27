@@ -62,6 +62,9 @@ public:
   bool limits_read(const std::string &variable) const;
   // the limits of element k of variable at a point on the model's scale, for messages
   std::pair<double, double> limits_at(const std::string &variable, const Parameters &model, size_t k) const;
+  // the scale of element k of variable (ElementwiseTransformComponent::scale_at);
+  // false when it is not a function of the element alone
+  bool scale_at(const std::string &variable, const Parameters &model, size_t k, double &lower, double &upper) const;
   // (R2a) a variable made on the proposal's scale: the model variable it
   // comes from
   bool model_variable_of(const std::string &variable, std::string &model_variable) const;

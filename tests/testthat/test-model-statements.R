@@ -687,3 +687,61 @@ test_that("statements that read the same elements many times see the right terms
                sum(dnorm(a, log = TRUE)) + sum(dnorm(y, ifelse(1:4 > 2, m[g]^2 + a[1], 2 * m[g]) + 2 * sum(a[1:2]^2), 1 + 2 * a[g]^2, log = TRUE)), tolerance = 1e-12)
   expect_no_error(ilike::MCMC(recipe, results_name = results, seed = 1, initial_values = list(list(a = a)), check_factor_index = TRUE))
 })
+
+# A matrix read with one index, B[k] (column-major): the terms that read an
+# element outside the first column were not recomputed when it changed, so
+# those elements were drawn from their prior. Exact: B[k] ~ N(0, 1) and
+# y[k] ~ N(B[k], 1) give B[k] | y ~ N(y[k]/2, 1/2).
+test_that("the terms reading B[k], B a matrix, follow every element of B", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = [1, 2, 3, 4, 5, 6] }", "model {",
+               "  for (i in 1:2) for (j in 1:3) B[i, j] ~ norm(0, 1)", "  for (k in 1:6) y[k] ~ norm(B[k], 1)", "}",
+               "algorithm joint {", "  move m = metropolis(mvnorm_rw(B, [[0.3, 0, 0, 0, 0, 0], [0, 0.3, 0, 0, 0, 0], [0, 0, 0.3, 0, 0, 0], [0, 0, 0, 0.3, 0, 0], [0, 0, 0, 0, 0.3, 0], [0, 0, 0, 0, 0, 0.3]]))",
+               "  termination = iterations(N)", "}",
+               "algorithm elements {", "  for (i in 1:2) for (j in 1:3) move m = metropolis(norm_rw(B[i, j], 1.5))",
+               "  termination = iterations(N)", "}", "constants { integer N = 300 }"), f)
+  r = ilike::compile(f)
+  start = list(list(B = matrix(0, 2, 3)))
+  chain = function(algorithm, n, check = FALSE) {
+    name = basename(tempfile("one_index_"))
+    on.exit(unlink(name, recursive = TRUE))
+    suppressMessages(ilike::MCMC(r, results_name = name, algorithm = algorithm, number_of_chains = 1, initial_values = start,
+                                 constants = list(N = n), seed = 1, check_factor_index = check))
+    output = ilike::load_mcmc_output(name)
+    matrix(output$Value, ncol = 6, byrow = TRUE)
+  }
+  # the engine's own check of what each term is recorded as reading
+  for (a in c("joint", "elements"))
+    expect_true(all(is.finite(chain(a, 300, check = TRUE))))
+  skip_on_cran()
+  for (a in c("joint", "elements"))
+    expect_lt(max(abs(colMeans(chain(a, 40000)[-(1:500), ]) - (1:6)/2)), 0.1)
+})
+
+# categorical(w) reads the whole of w: it was listed as reading w[1] only, so
+# with a move for each element w[2] and w[3] were drawn from their prior.
+# Exact: with w[k] ~ gamma(2, 1), w/sum(w) ~ Dirichlet(2, 2, 2) independently of
+# sum(w) ~ gamma(6, 1), and six data with counts (1, 2, 3) give
+# E(w[k]) = 6 (2 + n_k)/12.
+test_that("the terms of categorical(w) follow every element of w", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("constants { integer N = 300 }", "data { y = [1, 2, 2, 3, 3, 3] }", "model {", "  for (k in 1:3) w[k] ~ gamma(2, 1)",
+               "  for (i in 1:6) y[i] ~ categorical(w / (w[1] + w[2] + w[3]))", "}",
+               "algorithm a {", "  for (k in 1:3) move m = metropolis(norm_rw(w[k], 1.5))", "  termination = iterations(N)", "}"), f)
+  g = sub(" / (w[1] + w[2] + w[3])", "", readLines(f), fixed = TRUE)
+  start = list(list(w = c(1, 1, 1)))
+  # the engine's own check of what each term is recorded as reading, for w itself
+  h = tempfile(fileext = ".ilike")
+  on.exit(unlink(h), add = TRUE)
+  writeLines(g, h)
+  expect_no_error(suppressMessages(ilike::MCMC(ilike::compile(h), number_of_chains = 1, initial_values = start, seed = 1, check_factor_index = TRUE)))
+  skip_on_cran()
+  name = basename(tempfile("categorical_"))
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  suppressMessages(ilike::MCMC(ilike::compile(f), results_name = name, number_of_chains = 1, initial_values = start, constants = list(N = 60000), seed = 1))
+  output = ilike::load_mcmc_output(name)
+  means = tapply(output$Value, output$Dimension, mean)
+  expect_lt(max(abs(means - 6*(2 + 1:3)/12)), 0.1)
+})

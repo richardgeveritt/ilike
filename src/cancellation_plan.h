@@ -34,6 +34,10 @@ struct TargetSpecification
 {
   std::vector<FactorKind> kinds;  // per recipe factor
   std::vector<bool> listed;       // per recipe factor: named by the sequence
+  // per recipe factor: a prior that can be drawn from (built in, or with a
+  // simulator), so that it is part of the prior as an importance proposal; a
+  // prior given by its log density alone is not (empty: every prior is)
+  std::vector<bool> drawn;
   // (DA2) per recipe factor: for a surrogate declared "for lik", lik's
   // position (0-based); -1 otherwise (empty: none)
   std::vector<int> approximates;

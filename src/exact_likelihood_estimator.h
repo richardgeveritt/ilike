@@ -168,6 +168,8 @@ public:
   // (C375) exact if every factor's gradient is and every measurement kernel
   // gives its gradient in the variable (independent proposals as factors: no)
   bool gradient_available(const std::string &variable) const;
+  // (a proposal as a factor may have no gradient: the check before the run)
+  bool gives_gradient() const;
   const LikelihoodFactor* get_likelihood_factor(size_t i) const { return this->numerator_likelihood_factors[i].get(); }
 
 protected:

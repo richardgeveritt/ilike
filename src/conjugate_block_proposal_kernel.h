@@ -22,9 +22,10 @@ namespace ilike
 class DirichletBlockProposalKernel : public HMCProposalKernel
 {
 public:
-  // (C2990) no gradient: drawn from the log density; the language allows it only
-  // where every factor reading the block is a model statement
-  void factor_needs(std::vector<FactorNeed> &needs) const {}
+  // (C2990) no gradient: drawn from the log density, whose exact values it needs.
+  // The language allows it only where every factor reading the block is a model
+  // statement, except with factors = [...], where this is the check
+  void factor_needs(std::vector<FactorNeed> &needs) const;
   DirichletBlockProposalKernel();
   virtual ~DirichletBlockProposalKernel();
   DirichletBlockProposalKernel(const std::string &variable_in);
@@ -53,9 +54,10 @@ public:
 class NormalInverseGammaBlockProposalKernel : public HMCProposalKernel
 {
 public:
-  // (C2990) no gradient: drawn from the log density; the language allows it only
-  // where every factor reading the block is a model statement
-  void factor_needs(std::vector<FactorNeed> &needs) const {}
+  // (C2990) no gradient: drawn from the log density, whose exact values it needs.
+  // The language allows it only where every factor reading the block is a model
+  // statement, except with factors = [...], where this is the check
+  void factor_needs(std::vector<FactorNeed> &needs) const;
   NormalInverseGammaBlockProposalKernel();
   virtual ~NormalInverseGammaBlockProposalKernel();
   NormalInverseGammaBlockProposalKernel(const std::string &variable_in, bool mean_first_in);

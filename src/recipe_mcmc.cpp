@@ -1404,6 +1404,7 @@ static const DCNodeTarget *building_dc_node = NULL;
 void set_building_dc_node(const DCNodeTarget *node) {
   building_dc_node = node;
 }
+bool is_building_dc_node() { return building_dc_node != NULL; }
 const DCNodeTarget *take_building_dc_node() {
   const DCNodeTarget *node = building_dc_node;
   building_dc_node = NULL;
@@ -1541,7 +1542,12 @@ static void attach_hierarchical(ProposalKernel *proposal, const RecipeValue &pro
     metric.blocks.push_back(block);
   }
   if (kernel != NULL)
+  {
+    if (kernel->get_chances() > 0)
+      stop("ilike::hmc: chances does not go with metric = hierarchical(...): the extra trajectories are not written for a metric that "
+           "changes along them. Leave out chances, or use a constant metric.");
     kernel->set_hierarchical_metric(metric);
+  }
   else
     langevin->set_hierarchical_metric(metric);
 }
@@ -1759,7 +1765,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
                              const std::vector<LikelihoodEstimator*> &factors, std::vector<size_t> &chain_start) {
   // (M1) kernel = … is marginal SMC's kernel, not a move
   if (model.contains("smc_kernel"))
-    stop("kernel = … is the kernel of marginal SMC (SMC_marginal); MCMC and SMC with MCMC moves take moves (move = …).");
+    stop("kernel = … is the kernel of SMC() with weighting = marginal or backward (or of SMC_marginal()); MCMC and SMC with MCMC moves take moves (move = …).");
   MCMCTermination *termination_method =
       make_mcmc_termination(model_parameters, mcmc_termination_method);
 

@@ -50,7 +50,7 @@ SMCMarginal::SMCMarginal(RandomNumberGenerator* rng_in,
 }
 
 SMCMarginal::SMCMarginal(const SMCMarginal &another)
-:SMCGeneric(another)
+:SMCGeneric(another), moved_variables(another.moved_variables), check_moved(another.check_moved)
 {
 }
 
@@ -63,6 +63,8 @@ void SMCMarginal::operator=(const SMCMarginal &another)
   if(this == &another)
     return;
   SMCGeneric::operator=(another);
+  this->moved_variables = another.moved_variables;
+  this->check_moved = another.check_moved;
 }
 
 SMC* SMCMarginal::smc_duplicate() const
@@ -75,12 +77,36 @@ LikelihoodEstimator* SMCMarginal::duplicate() const
   return( new SMCMarginal(*this));
 }
 
+std::string SMCMarginal::unmoved_message(const std::string &who, const std::string &left)
+{
+  return who + ": the kernel must move every variable of the model, since the weights are over the mixture of the kernel from every "
+         "particle; it does not move " + left + ". Use one kernel on all of them, kernel = mvnorm_rw([a, b], ...), or weighting = "
+         "backward or SMC with MCMC moves, which take a kernel or moves on some of them.";
+}
+
 double SMCMarginal::correct_to_previous_target(SMCOutput* current_state)
 {
   Particles &current = current_state->back();
   Particles &previous = *(current_state->end()-2);
   const size_t n = current.size();
   const size_t m = previous.size();
+  if (this->check_moved && (m > 1))
+  {
+    this->check_moved = false;
+    const Parameters &first = previous[0]->back().parameters, &second = previous[1]->back().parameters;
+    std::string left;
+    for (auto i = first.vector_begin(); i != first.vector_end(); ++i)
+    {
+      // (not the outer parameters or the schedule's variables, which are fixed)
+      if (i->second.second || this->moved_variables.count(i->first))
+        continue;
+      const arma::mat* other = second.find_vector(i->first);
+      if ((other != NULL) && (arma::size(*other) == arma::size(*i->second.first)) && arma::any(arma::vectorise(*other != *i->second.first)))
+        left += (left.empty() ? "" : ", ") + i->first;
+    }
+    if (!left.empty())
+      Rcpp::stop(unmoved_message(this->who(), left));
+  }
   // the mixture's weights: the previous generation's own normalised weights,
   // before its resampling (which only chose the ancestors)
   const arma::colvec &w = previous.normalised_log_weights;

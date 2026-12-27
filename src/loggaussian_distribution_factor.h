@@ -43,6 +43,9 @@ public:
   
   arma::mat distribution_evaluate_gradient(const std::string &variable,
                                            const Parameters &input) const;
+  arma::mat evaluate_second_gradient(const std::string &variable1,
+                                     const std::string &variable2,
+                                     const Parameters &input) const;
   
 protected:
   

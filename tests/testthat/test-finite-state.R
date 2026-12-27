@@ -385,8 +385,8 @@ test_that("integrate z with enumeration: a mixture's likelihood, gradients, allo
   phi = mx_phi(mu)
   exact = sum(log(phi %*% w)) + log(2) + sum(dnorm(mu, 0, 3, log = TRUE))
   expect_equal(suppressMessages(ilike::evaluate_log(r, parameters = list(w = w, mu = mu))), exact, tolerance = 1e-10)
-  # gradients: in w (the dirichlet(1, 1, 1) prior adds nothing), sum_i phi[i, k] / (phi w)_i; in mu, through the measurements
-  expect_equal(as.vector(ilike:::evaluate_gradient_log(r, list(w = w, mu = mu), "w")), as.vector(colSums(phi/as.vector(phi %*% w))),
+  # gradients: in w (the dirichlet(1, 1, 1) prior adds nothing), sum_i phi[i, k] / (phi w)_i - 6 (w is divided by its sum, 1 here); in mu, through the measurements
+  expect_equal(as.vector(ilike:::evaluate_gradient_log(r, list(w = w, mu = mu), "w")), as.vector(colSums(phi/as.vector(phi %*% w))) - 6,
                tolerance = 1e-8)
   responsibility = sweep(phi, 2, w, "*")
   responsibility = responsibility/rowSums(responsibility)

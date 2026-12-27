@@ -261,7 +261,11 @@ void EnsembleSequencer::find_next_target_bisection(EnsembleKalmanOutput* current
     
     if (this->current_score>=0.0)
     {
-      this->schedule_difference = this->schedule[this->mileometer.back()]-this->schedule[this->mileometer.back()-1];
+      // The point just reached is where the next step starts (as in
+      // Sequencer): without this, a later step's bisection started again from
+      // the point before, and that part of the likelihood was applied twice.
+      this->schedule_difference = this->schedule[this->mileometer.back()]-this->previous_bisect_value;
+      this->previous_bisect_value = this->schedule[this->mileometer.back()];
 
       this->set_schedule_parameters();
 
@@ -383,7 +387,11 @@ void EnsembleSequencer::subsample_find_next_target_bisection(EnsembleKalmanOutpu
     
     if (this->current_score>=0.0)
     {
-      this->schedule_difference = this->schedule[this->mileometer.back()]-this->schedule[this->mileometer.back()-1];
+      // The point just reached is where the next step starts (as in
+      // Sequencer): without this, a later step's bisection started again from
+      // the point before, and that part of the likelihood was applied twice.
+      this->schedule_difference = this->schedule[this->mileometer.back()]-this->previous_bisect_value;
+      this->previous_bisect_value = this->schedule[this->mileometer.back()];
 
       this->set_schedule_parameters();
 

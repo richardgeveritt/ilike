@@ -55,16 +55,41 @@ void GammaDistributionFactor::make_copy(const GammaDistributionFactor &another)
   this->rate = another.rate;
 }
 
+// (a distribution of one number: a vector would have a prior on its first
+// element only)
+static double gamma_value(const arma::mat &x, const std::string &variable)
+{
+  if (x.n_elem != 1)
+    Rcpp::stop("The prior " + variable + " ~ gamma(...) is of one number, but " + variable + " has " + std::to_string(x.n_elem) +
+               " elements: write for (i in 1:" + std::to_string(x.n_elem) + ") " + variable + "[i] ~ gamma(...).");
+  return x(0);
+}
+
 double GammaDistributionFactor::distribution_evaluate(const Parameters &input) const
 {
-  return dgamma(input[this->variable][0],
+  return dgamma(gamma_value(input[this->variable], this->variable),
                 this->shape,
                 this->rate);
 }
 
-arma::mat GammaDistributionFactor::distribution_evaluate_gradient(const std::string &variable,
-                                                                     const Parameters &input) const
+// log f = (shape - 1) log x - rate x + constant, for x > 0 (the density is 0 below)
+arma::mat GammaDistributionFactor::distribution_evaluate_gradient(const std::string &variable_in,
+                                                                  const Parameters &input) const
 {
-  stop("GammaDistributionFactor::distribution_evaluate_gradient - not written yet.");
+  const arma::mat &value = input[variable_in];
+  if (variable_in != this->variable)
+    return arma::mat(value.n_rows, value.n_cols, arma::fill::zeros);
+  const double x = gamma_value(value, this->variable);
+  return arma::mat(1, 1, arma::fill::value((x > 0.0) ? (this->shape - 1.0)/x - this->rate : arma::datum::nan));
+}
+
+arma::mat GammaDistributionFactor::evaluate_second_gradient(const std::string &variable1,
+                                                            const std::string &variable2,
+                                                            const Parameters &input) const
+{
+  if ((variable1 != this->variable) || (variable2 != this->variable))
+    return arma::mat(input[variable1].n_elem, input[variable2].n_elem, arma::fill::zeros);
+  const double x = gamma_value(input[this->variable], this->variable);
+  return arma::mat(1, 1, arma::fill::value((x > 0.0) ? -(this->shape - 1.0)/(x*x) : arma::datum::nan));
 }
 }

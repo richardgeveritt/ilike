@@ -1,3 +1,4 @@
+#include <sstream>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -816,7 +817,13 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
     for (const std::string &name : entry.names())
       if (entry[name].is_list() && entry[name].contains("variables"))
       {
-        variables = static_cast<std::vector<std::string>>(entry[name]["variables"]);
+        // (one kernel on several variables has them joined, "a;b")
+        for (const std::string &joined : static_cast<std::vector<std::string>>(entry[name]["variables"]))
+        {
+          std::istringstream parts(joined);
+          for (std::string part; std::getline(parts, part, ';');)
+            variables.push_back(part);
+        }
         return true;
       }
     return false;
@@ -940,6 +947,17 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
         if (!keep || entry.contains("m_elements"))
           Rcpp::stop("SMC with tree = …: " + node_name + "'s kernel must change variables of its subtree only, as one proposal "
                      "(not a scan of elements).");
+        // (as get_smc_marginal: the mixture over the ancestors is a density of
+        // the kernel's draw only when the kernel moves all the node holds)
+        std::vector<std::string> moved;
+        if ((node.weighting == "marginal") && variables_of(entry, moved))
+          for (size_t d = 0; d < this->nodes.size(); ++d)
+            if (this->in_subtree(d, k))
+              for (const Owned &e : this->nodes[d].elements)
+                if (std::find(moved.begin(), moved.end(), e.variable) == moved.end())
+                  Rcpp::stop("SMC with tree = …: weighting = marginal needs a kernel that moves every variable of the node's subtree, and " +
+                             node_name + "'s does not move " + e.variable + ". Use one kernel on all of them, or weighting = backward or "
+                             "invariant.");
         kernel_entry = copy;
         has_kernel = true;
         kept_entries[key].push_back(false);

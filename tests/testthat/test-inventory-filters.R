@@ -290,3 +290,55 @@ test_that("integrate u with is(..., keep = true) and no move that draws u: u is 
   expect_identical(length(u1), 30L)
   expect_gt(length(unique(u1)), 10)
 })
+
+# ssm(first_index = f): the filters start at observation f + 1, with the
+# state's prior at its time. The particle filter used every observation
+# whatever first_index was.
+test_that("the filters start at first_index", {
+  skip_on_cran()
+  for (first in 0:2)
+  {
+    f = d_file(c("data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }", "model {",
+                 sub("first_index = 0", paste0("first_index = ", first), d_ssm_lines("  transition x = linear_gaussian(0.9, 0.5)")), "}"))
+    r = d_quiet(ilike::compile(f))
+    unlink(f)
+    exact = d_kalman(d_y[(first + 1):5], 0.9, 0.5)
+    expect_equal(as.numeric(d_quiet(ilike::KF(r))), exact, tolerance = 1e-8)
+    expect_lt(abs(as.numeric(d_quiet(ilike::PF(r, number_of_particles = 20000, seed = 1))) - exact), 0.03)
+    expect_lt(abs(as.numeric(d_quiet(ilike::EnKF(r, number_of_ensemble_members = 20000, seed = 1))) - exact), 0.04)
+  }
+})
+
+test_that("the filters refuse a missing observation, no predictions, and an SDE in KF, saying why", {
+  lines = function(transition = "  transition x = linear_gaussian(0.9, 0.5)", y = "[0.5, 1.0, NaN, -0.3, 0.8]", predictions = 1)
+    d_file(c(paste0("data { y = ", y, " }"), "model {", d_ssm_lines(transition, predictions = predictions), "}"))
+  r = d_quiet(ilike::compile(lines()))
+  expect_error(d_quiet(ilike::KF(r)), "row 3 of the data y is NaN")
+  expect_error(d_quiet(ilike::EnKF(r, number_of_ensemble_members = 20, seed = 1)), "row 3 of the data y is NaN")
+  expect_error(d_quiet(ilike::KF(lines(y = "[0.5, 1.0, 0.2, -0.3, 0.8]", predictions = 0))), "predictions_per_update")
+  expect_error(d_quiet(ilike::KF(d_ou_file(), algorithm = "exact_step")), "the state follows an sde")
+})
+
+# forward(inner) with several predictions between observations: each has its
+# share of the interval (it was given the whole interval each time)
+test_that("the forward algorithm with several predictions agrees with an exact recursion", {
+  P = function(dt) { a = 0.5*(1 + exp(-dt)); matrix(c(a, 1 - a, 1 - a, a), 2) }
+  y = c(1, 0, 0, 1)
+  e = function(v) if (v == 1) c(0.8, 0.3) else c(0.2, 0.7)
+  alpha = c(0.5, 0.5)*e(y[1])
+  for (t in 2:4) alpha = as.vector(alpha %*% P(1/3) %*% P(1/3) %*% P(1/3))*e(y[t])
+  expect_true(is.finite(log(sum(alpha))))
+  dir = tempfile()
+  dir.create(dir)
+  old = setwd(dir)
+  on.exit({ setwd(old); unlink(dir, recursive = TRUE) })
+  writeLines(c("model {", "  x ~ categorical([0.5, 0.5])",
+               "  transition x = density(simulate = cpp::next_x, log = cpp::log_next_x)", "  factor obs = cpp::log_emission",
+               "  time = ssm(index = i, first_index = 0, last_index = 3, time = t, initial_time = 0, time_difference = dt, time_step = 1, predictions_per_update = 3)", "}",
+               "cpp {", "double log_emission(const Parameters &p, const Data &d) { double q = (p[\"x\"][0] == 1.0) ? 0.8 : 0.3; return std::log((d[\"y\"][0] == 1.0) ? q : 1.0 - q); }",
+               "double stay(const Parameters &p) { return 0.5*(1.0 + std::exp(-p[\"dt\"][0])); }",
+               "Parameters next_x(RandomNumberGenerator &rng, const Parameters &p) { double x = p[\"x\"][0]; return Parameters(\"x\", (runif(rng) < stay(p)) ? x : 3.0 - x); }",
+               "double log_next_x(const Parameters &proposed, const Parameters &p) { return std::log((proposed[\"x\"][0] == p[\"x\"][0]) ? stay(p) : 1.0 - stay(p)); }", "}"), "inner.ilike")
+  writeLines(c('import "inner.ilike" as inner', "data { y = [1, 0, 0, 1] }", "model {", "  a ~ norm(0, 1)", "  factor f = forward(inner, states = 2)", "}"), "outer.ilike")
+  expect_equal(d_quiet(ilike::evaluate_log("outer.ilike", parameters = list(a = 0), index = 2)), log(sum(alpha)), tolerance = 1e-8)
+})

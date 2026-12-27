@@ -13,7 +13,7 @@ skeleton_average(skeleton, f = NULL, by = NULL, nodes = 5)
 
 \item{by}{(optional) The columns whose groups are averaged separately (default: Chain for MCMC, Target for SMC; character(0) for one average over everything).}
 
-\item{nodes}{(optional) The number of Gauss-Legendre nodes per piece, when f is given (default 5).}
+\item{nodes}{(optional) The number of Gauss-Legendre nodes per piece, when f is given or the move has a transform (default 5).}
 }
 \value{
 Without f, a data frame with the group's columns, Dimension, Mean, SD and Time (the total time averaged over); with f, a data frame with the group's columns, Value (the element of f's value: 1, 2, ...), Average and Time.
@@ -35,4 +35,8 @@ variable: within a sequence of moves (the Gibbs zig-zag), the averages are
 those of the variables the PDMP moves, as in the Gibbs zig-zag's estimators.
 To leave out a burn-in, subset the skeleton first (for example by
 Iteration or Time).
+
+For a move with a \code{transform} the averages, and the position that the
+function sees, are on the model's scale; the path is not straight there, so
+the averages without a function are by quadrature too.
 }

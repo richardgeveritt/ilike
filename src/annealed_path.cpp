@@ -56,9 +56,12 @@ void FieldPath::set_point(Parameters &state, size_t k, const Parameters &start, 
   for (const std::string &name : this->normaliser)
   {
     // (the end points exactly: a + (b - a) need not be b in floating point)
-    double a = start[name][0], b = end[name][0];
-    double value = (k == 0) ? a : ((k == steps) ? b : a + (double(k) / double(steps)) * (b - a));
-    state[name] = arma::mat(1, 1, arma::fill::value(value));
+    // (every element: a parameter may be a vector or a matrix)
+    const arma::mat &a = start[name], &b = end[name];
+    if ((k == 0) || (k == steps))
+      state[name] = arma::mat((k == 0) ? a : b);
+    else
+      state[name] = arma::mat(a + (double(k) / double(steps)) * (b - a));
   }
 }
 

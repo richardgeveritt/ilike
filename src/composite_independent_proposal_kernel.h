@@ -76,6 +76,22 @@ public:
   // MH has sim prop and eval prop, t**ake in params. Use current value in acceptance, Set current value if accepted.
   // Proposal needs to call simulate in all llhdoutputs
   
+  // all of its kernels
+  bool independent_gradient_available(const std::string &variable) const
+  {
+    for (const auto &kernel : this->all_kernels)
+      if (!kernel->independent_gradient_available(variable))
+        return false;
+    return true;
+  }
+  bool gives_independent_gradient() const
+  {
+    for (const auto &kernel : this->all_kernels)
+      if (!kernel->gives_independent_gradient())
+        return false;
+    return true;
+  }
+
   // (PS-7) any of its kernels
   bool reads_sequence() const
   {

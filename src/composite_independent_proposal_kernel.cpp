@@ -190,15 +190,24 @@ Parameters CompositeIndependentProposalKernel::subsample_independent_simulate(Ra
 }
 
 arma::mat CompositeIndependentProposalKernel::independent_gradient_of_log(const std::string &variable,
-                                                                          const Parameters &proposed_particle)
+    const Parameters &proposed_particle)
 {
-  Rcpp::stop("CompositeIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  // the parts are independent, so their log densities add; a part gives zero
+  // for a variable that is not its own
+  arma::mat gradient(arma::size(proposed_particle[variable]), arma::fill::zeros);
+  for (auto i=this->all_kernels.begin();
+       i!=this->all_kernels.end();
+       ++i)
+  {
+    gradient = gradient + (*i)->independent_gradient_of_log(variable, proposed_particle);
+  }
+  return gradient;
 }
 
 arma::mat CompositeIndependentProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
-                                                                                    const Parameters &proposed_particle)
+    const Parameters &proposed_particle)
 {
-  Rcpp::stop("CompositeIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  return this->independent_gradient_of_log(variable, proposed_particle);
 }
 
 void CompositeIndependentProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

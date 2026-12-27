@@ -14,7 +14,7 @@ load_smc_skeleton(results_directory, variable = NULL, target = NULL)
 \item{target}{(optional) The SMC iteration to read, numbered as the Target column of \code{\link{load_smc_output}} (default: every iteration that holds a skeleton).}
 }
 \value{
-A data frame with one row per corner: Target, Particle, Iteration (the move's stored iteration), Time, Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd.
+A data frame with one row per corner: Target, Particle, Iteration (the move's stored iteration), Time, Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd. For a move with a \code{transform} the path is straight on the transformed scale, so x and v are on that scale, and the columns lower1, ..., lowerd and upper1, ..., upperd give the scale of each element: the log of its distance from a finite limit, the logit between two, and the element itself with none (\code{NaN}: a transform of the whole variable). Where the particles had different weights while they moved (a step that did not resample), LogWeight has them, and \code{\link{skeleton_average}} uses them.
 }
 \description{
 In SMC with MCMC moves, a \code{zig_zag} or \code{bps} move given

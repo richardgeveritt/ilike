@@ -180,9 +180,15 @@ namespace ilike
       // (Livingstone and Zanella, supplement, preconditioned Barker).
       arma::rowvec z = (current_proposed - arma::vectorise(old_mat)).t() * i->second.get_inv_chol() / sqrt(i->second.get_double_scale());
 
+      // the density of the proposal, prod_j 2 phi(z_j)/(1 + exp(-z_j c_j)) over
+      // the determinant of C: its Gaussian part cancels in a Metropolis-Hastings
+      // ratio, but not where two starting points are compared (coupled chains,
+      // the first stage of delayed rejection)
+      output = output - 0.5*double(current_proposed.size())*(log(0.5*M_PI) + log(i->second.get_double_scale()))
+        - arma::accu(arma::log(arma::abs(i->second.get_chol().diag())));
       for (size_t j = 0; j < current_proposed.size(); ++j)
       {
-        output = output - log1p(exp(-z[j] * current_chol_gradient_prod[j]));
+        output = output - 0.5*z[j]*z[j] - log1p(exp(-z[j] * current_chol_gradient_prod[j]));
       }
     }
     return output;
@@ -206,9 +212,15 @@ namespace ilike
       // (Livingstone and Zanella, supplement, preconditioned Barker).
       arma::rowvec z = (current_proposed - arma::vectorise(old_mat)).t() * i->second.get_inv_chol() / sqrt(i->second.get_double_scale());
 
+      // the density of the proposal, prod_j 2 phi(z_j)/(1 + exp(-z_j c_j)) over
+      // the determinant of C: its Gaussian part cancels in a Metropolis-Hastings
+      // ratio, but not where two starting points are compared (coupled chains,
+      // the first stage of delayed rejection)
+      output = output - 0.5*double(current_proposed.size())*(log(0.5*M_PI) + log(i->second.get_double_scale()))
+        - arma::accu(arma::log(arma::abs(i->second.get_chol().diag())));
       for (size_t j = 0; j < current_proposed.size(); ++j)
       {
-        output = output - log1p(exp(-z[j] * current_chol_gradient_prod[j]));
+        output = output - 0.5*z[j]*z[j] - log1p(exp(-z[j] * current_chol_gradient_prod[j]));
       }
     }
     return output;

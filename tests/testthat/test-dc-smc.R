@@ -104,19 +104,23 @@ test_that("divide-and-conquer SMC: a node with the backward or marginal weightin
   b = ilike::SMC(recipe, algorithm = "dc_backward", number_of_particles = 100, seed = 6)
   expect_identical(as.numeric(a), as.numeric(b))
   expect_true(is.finite(as.numeric(a)))
-  run = function(lines)
+  run = function(lines, particles = 50)
   {
     f = dc_variant(c("algorithm a {", "  move k = metropolis_hastings(langevin(mu0, 1, 0.3))", "  move r = metropolis_hastings(norm_rw(mu0, 0.5))",
                      "  for (j in 1:4) move m = metropolis(norm_rw(mu[j], 0.5))", lines, "  sequence = annealing(power, [0, 0.5, 1])", "}"))
     on.exit(unlink(f))
-    ilike::SMC(f, number_of_particles = 50, seed = 2)
+    ilike::SMC(f, number_of_particles = particles, seed = 2)
   }
-  # the marginal weighting at the root (no moves beside its kernel)
-  expect_true(is.finite(as.numeric(run("  tree = node(mu0, nodes(mu), weighting = marginal, kernel = r)"))))
+  # the marginal weighting (no moves beside its kernel) needs a kernel on all the node holds: with one on mu0
+  # alone the root's evidence was 0.46 of the exact value
+  expect_error(run("  tree = node(mu0, nodes(mu), weighting = marginal, kernel = r)"), "does not move mu")
   expect_error(run("  tree = node(mu0, nodes(mu), weighting = backward)"), "goes with kernel")
   expect_error(run("  tree = node(mu0, nodes(mu), weighting = backward, kernel = m)"), "metropolis_hastings")
   expect_error(run("  tree = node(mu0, nodes(mu, weighting = backward, kernel = k))"), "subtree only")
-  expect_error(run("  tree = node(mu0, nodes(mu), weighting = marginal, kernel = r, moves = [m])"), "rejuvenation")
+  all = "  move w = metropolis_hastings(mvnorm_rw([mu0, mu], [[0.2, 0, 0, 0, 0], [0, 0.1, 0, 0, 0], [0, 0, 0.1, 0, 0], [0, 0, 0, 0.1, 0], [0, 0, 0, 0, 0.1]]))"
+  z = as.numeric(run(c(all, "  tree = node(mu0, nodes(mu), weighting = marginal, kernel = w)"), 2000))
+  expect_lt(abs(z + 31.46661), 0.5)
+  expect_error(run(c(all, "  tree = node(mu0, nodes(mu), weighting = marginal, kernel = w, moves = [m])")), "rejuvenation")
 })
 
 test_that("divide-and-conquer SMC inside a factor: an estimate given the outer parameters, and its refusals", {

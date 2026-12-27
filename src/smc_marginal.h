@@ -1,6 +1,8 @@
 #ifndef SMCMARGINAL_H
 #define SMCMARGINAL_H
 
+#include <set>
+#include <string>
 #include "smc_generic.h"
 #include "proposal_kernel.h"
 
@@ -74,7 +76,16 @@ public:
   SMC* smc_duplicate() const;
   LikelihoodEstimator* duplicate() const;
 
+  // the variables the kernel moves, when they are known: the first correction
+  // stops if it leaves one whose values differ between the particles. (An inner
+  // sampler's prior cannot be drawn before the run, to check it when built)
+  void set_moved_variables(const std::set<std::string> &moved_in) { this->moved_variables = moved_in; this->check_moved = true; }
+  static std::string unmoved_message(const std::string &who, const std::string &left);
+
 protected:
+
+  std::set<std::string> moved_variables;
+  bool check_moved = false;
 
   std::string who() const { return "SMC_marginal"; }
 

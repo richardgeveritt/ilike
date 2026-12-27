@@ -147,6 +147,8 @@ public:
                                    const arma::mat &Yhat,
                                    double inverse_incremental_temperature) const=0;
   
+  // whether get_sqrt_adjustment is written: it needs a measurement matrix
+  virtual bool has_sqrt_adjustment() const { return false; }
   virtual arma::mat get_sqrt_adjustment(const arma::mat &Sigma,
                                         const arma::mat &HSigmaHt,
                                         double inverse_incremental_temperature) const=0;

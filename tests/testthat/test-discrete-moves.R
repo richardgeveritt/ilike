@@ -41,6 +41,11 @@ test_that("a continuous proposal on a discrete parameter is refused when compili
   refused("  s ~ binom(10, 0.3)", "  move m = metropolis_hastings(langevin(s, 1, 0.5))", "langevin", "s")
   refused(c("  a ~ norm(0, 1)", "  z ~ categorical([0.2, 0.3, 0.5])"), "  move m = metropolis(mvnorm_rw([a, z], diag(2)))", "mvnorm_rw", "z")
   refused("  for (k in 1:3) s[k] ~ bern(0.3)", "  for (k in 1:3) move m = metropolis(norm_rw(s[k], 1))", "norm_rw", "s")
+  # (independent proposals never proposed a whole number; optimisers moved through numbers that are not whole)
+  refused("  s ~ binom(10, 0.3)", "  move m = independent_mh(norm(s, 2, 1.5))", "norm", "s")
+  refused("  s ~ binom(10, 0.3)", "  move m = independent_mh(gamma(s, 2, 1))", "gamma", "s")
+  refused("  s ~ binom(10, 0.3)", "  move m = adam(s)", "adam", "s")
+  refused("  n ~ pois(4)", "  move m = zig_zag(n, time = 1)", "zig_zag", "n")
   # what stays: a continuous parameter beside a discrete one, and the moves made for discrete variables
   kept = function(model, moves) { write(model, moves); expect_no_error(suppressMessages(ilike::compile(f))) }
   kept(c("  a ~ norm(0, 1)", "  z ~ categorical([0.2, 0.3, 0.5])"), c("  move m = metropolis(norm_rw(a, 1))", "  move g = gibbs(z)"))

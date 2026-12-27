@@ -23,6 +23,8 @@
 #include "vector_factors.h"
 #include "vector_factor_variables.h"
 
+void inform_once(const std::string &note); // (recipe_utilities.cpp)
+
 namespace ilike
 {
 
@@ -750,6 +752,10 @@ double LaplaceLikelihoodEstimator::log_approximation(const Parameters &parameter
     laplace = LaplaceApproximation();
     laplace.fit(target, arma::vectorise(start), this->tolerance, this->max_iterations);
   }
+  if (!laplace.converged)
+    inform_once(who + ": the search for the mode stopped before it converged at some parameter values (after " + std::to_string(this->max_iterations) +
+                " iterations), so the approximation there is at the point reached, which depends on where the search started. Give more "
+                "iterations (max_iterations) or a larger tolerance.");
   if ((large != NULL) && (laplace.covariance.n_elem == 0))
     *large = fitted;
   mode = arma::reshape(laplace.mode, rows, columns);

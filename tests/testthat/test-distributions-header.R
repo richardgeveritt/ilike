@@ -15,8 +15,17 @@ test_that("dmvlnorm, dlnorm outside the support, and the matrix form of rtnorm",
                "{ RandomNumberGenerator rng; rng.seed(1); return rtnorm(rng, std::pair<size_t, size_t>(rows, columns), mean, sd, a, b); }",
                "// [[Rcpp::export]]", "arma::mat header_rtnorm_n(int n, double mean, double sd, double a, double b)",
                "{ RandomNumberGenerator rng; rng.seed(1); return rtnorm(rng, size_t(n), mean, sd, a, b); }"), f)
-  functions = new.env()
-  Rcpp::sourceCpp(f, env = functions)
+  # Compiled as compile() compiles a model, not by a plain Rcpp::sourceCpp(f):
+  # under R CMD check the packages in LinkingTo (RcppArmadillo, BH, ...) are not
+  # on the library path of the tests, so sourceCpp() stops at the first
+  # Rcpp::depends line ("Package 'RcppArmadillo' ... is not available", the
+  # GitHub check of 0.0.280.59 on macOS and Linux). The package's own route
+  # finds their headers itself. It defines the functions in the global
+  # environment, from which they are removed at the end.
+  functions = globalenv()
+  on.exit(suppressWarnings(rm(list = c("header_dmvlnorm", "header_dmvlnorm_precomp", "header_dlnorm", "header_rtnorm_matrix",
+                                       "header_rtnorm_n"), envir = globalenv())), add = TRUE)
+  ilike:::source_generated_cpp(f, f)
 
   # the density of x when log(x) ~ N(mu, S): the normal density of log(x), over the product of the elements of x
   x = c(1.5, 0.7)

@@ -170,7 +170,7 @@ test_that("grid in a model with generated statements, and sl(parallel = true), s
   expect_error(ilike::evaluate_log(f, parameters = list(theta = 0.5), seed = 1), "parallel = true is not available for sl", fixed = TRUE)
 })
 
-test_that("robbins_monro says what its scale may be", {
+test_that("robbins_monro takes a negative scale for a function that increases through its root", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
   # h increases through its root, 2^(1/3): the step must be along -h
@@ -180,12 +180,14 @@ test_that("robbins_monro says what its scale may be", {
                "Parameters h(RandomNumberGenerator &rng, const Parameters &parameters) {", "  double t = parameters[\"theta\"][0];",
                "  Parameters out;", paste0("  out[\"theta\"] = arma::mat(1, 1, arma::fill::value(", sign, "(t*t*t - 2.0)));"), "  return out;", "}", "}")
   start = list(list(theta = 0.5))
-  writeLines(model(", scale = -1", ""), f)
-  expect_error(suppressMessages(ilike::find_root(ilike::compile(f), algorithm = "rm", initial_values = start)),
-               "scale is a symmetric positive definite matrix (or a positive number)", fixed = TRUE)
-  writeLines(model("", "-"), f)
-  root = suppressMessages(ilike::find_root(ilike::compile(f), algorithm = "rm", initial_values = start))
-  expect_equal(as.numeric(unlist(root$root)[1]), 2^(1/3), tolerance = 1e-6)
+  writeLines(model(", scale = 0", ""), f)
+  expect_error(suppressMessages(ilike::find_root(ilike::compile(f), algorithm = "rm", initial_values = start)), "a number other than 0", fixed = TRUE)
+  for (way in list(model(", scale = -1", ""), model("", "-")))
+  {
+    writeLines(way, f)
+    root = suppressMessages(ilike::find_root(ilike::compile(f), algorithm = "rm", initial_values = start))
+    expect_equal(as.numeric(unlist(root$root)[1]), 2^(1/3), tolerance = 1e-6)
+  }
 })
 
 test_that("a second sequence line, and a section's proposal with tree = ..., are refused", {

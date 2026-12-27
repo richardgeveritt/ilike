@@ -12,7 +12,7 @@ load_mcmc_skeleton(results_directory, variable = NULL)
 \item{variable}{(optional) The variable whose skeleton to read (default: the first recorded).}
 }
 \value{
-A data frame with one row per corner: Chain, Iteration (the stored iteration), Time (the process time, counted over the chain's runs of the move), Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd.
+A data frame with one row per corner: Chain, Iteration (the stored iteration), Time (the process time, counted over the chain's runs of the move), Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd. For a move with a \code{transform} the path is straight on the transformed scale, so x and v are on that scale, and the columns lower1, ..., lowerd and upper1, ..., upperd give the scale of each element: the log of its distance from a finite limit, the logit between two, and the element itself with none (\code{NaN}: a transform of the whole variable).
 }
 \description{
 A \code{zig_zag} or \code{bps} move given \code{skeleton = true} records the

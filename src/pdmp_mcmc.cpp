@@ -1,3 +1,4 @@
+#include <sstream>
 #include <cmath>
 #include <functional>
 #include "pdmp_mcmc.h"
@@ -65,6 +66,30 @@ MetropolisHastingsMCMC* PDMPMCMC::metropolis_hastings_mcmc_duplicate() const
 void PDMPMCMC::make_copy(const PDMPMCMC &another)
 {
   this->key = another.key;
+}
+
+// A factor estimated by simulation: a run follows the gradient of the current
+// point's estimate, with its simulations, and the next run has new ones. Each run
+// keeps the posterior of its own simulations, so the chain moves among those
+// posteriors, and spreads wider than any of them. (With a short time a run moves
+// little before the simulations change, and what is followed is their average.)
+void PDMPProposalKernel::trajectory_needs(std::vector<FactorNeed> &needs) const
+{
+  if (this->spsa.active())
+    return;
+  FactorNeed need;
+  need.kind = FactorNeed::Kind::no_random_value;
+  need.only_warn = true;
+  need.who = this->kernel_name() + "(" + stacked_display_name(this->variable) + ")";
+  need.because = "a run of the move follows one set of simulations and the next run another, so with an estimated factor the chain spreads "
+                 "wider than the posterior, the more so the fewer the simulations and the longer the time";
+  need.advice = "Use langevin or barker, whose accept step allows for the estimate, or a short time with many simulations.";
+  if (this->index != NULL)
+  {
+    need.given_factors = true;
+    need.factors = std::vector<size_t>(this->index->begin(), this->index->end());
+  }
+  needs.push_back(need);
 }
 
 // The maximum of f on [0, h], with f(0) and f(h) given: Brent's minimisation
@@ -396,6 +421,37 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
     corners.insert(corners.end(), x_whole.begin(), x_whole.end());
     corners.insert(corners.end(), v_whole.begin(), v_whole.end());
   };
+  // with a transform the path is straight on the proposal's scale: that scale is
+  // recorded before the start, as a row of kind 3 with each element's limits in
+  // the places of x (lower) and v (upper); NaN where it is not one of an element
+  // alone. (The limits may read other variables, which this run leaves fixed)
+  if (kernel->skeleton && transformed)
+  {
+    corners.push_back(clock + t);
+    corners.push_back(3.0);
+    std::vector<double> lowers, uppers;
+    bool known = true;
+    std::istringstream names(kernel->get_variable()); // (several variables: "a;b")
+    std::string name;
+    while (std::getline(names, name, ';'))
+    {
+      const arma::mat* value = particle.parameters.find_vector(name);
+      for (arma::uword k = 0; (value != NULL) && (k < value->n_elem); ++k)
+      {
+        double lower, upper;
+        known = kernel->get_transform()->scale_at(name, particle.parameters, k, lower, upper) && known;
+        lowers.push_back(lower);
+        uppers.push_back(upper);
+      }
+    }
+    if (!known || (lowers.size() != n_full))
+    {
+      lowers.assign(n_full, arma::datum::nan);
+      uppers.assign(n_full, arma::datum::nan);
+    }
+    corners.insert(corners.end(), lowers.begin(), lowers.end());
+    corners.insert(corners.end(), uppers.begin(), uppers.end());
+  }
   corner(0.0);
   while (t < total_time)
   {

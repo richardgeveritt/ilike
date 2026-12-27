@@ -432,6 +432,14 @@ bool ExactLikelihoodEstimator::gradient_available(const std::string &variable) c
   return true;
 }
 
+bool ExactLikelihoodEstimator::gives_gradient() const
+{
+  for (const IndependentProposalKernel* proposal : this->numerator_proposals)
+    if (!proposal->gives_independent_gradient())
+      return false;
+  return true;
+}
+
 arma::mat ExactLikelihoodEstimator::subsample_evaluate_gradient(const std::string &variable,
                                                                 const Parameters &parameters) const
 {

@@ -53,6 +53,7 @@ public:
                                             const std::string &variable,
                                             const Parameters &conditioned_on_parameters) const;
   
+  bool gives_independent_gradient() const { return false; }
   arma::mat independent_gradient_of_log(const std::string &variable,
                                         const Parameters &proposed_particle);
   arma::mat subsample_independent_gradient_of_log(const std::string &variable,

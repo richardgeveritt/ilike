@@ -686,7 +686,7 @@ mass_windows <- function(mass, m)
 # the built-ins that write_algorithm() cannot describe yet, or that MCMC() has no
 # use for. (A test checks that every entry of the registry is here or above.)
 algorithms_not_described <- list(
-  moves = c("dimension_jump", "hamiltonian"),
+  moves = "dimension_jump",
   adaptors = "averaged",
   terminations = c("adaptive_iterations", "se"),
   other_functions = c("esjd", "pretune", "low_rank", "gaussian", "ess", "cess", "khat", "unique", "positive", "remaining", "stable", "always", "stochastic", "sqrt", "adjustment", "annealing", "level_set",

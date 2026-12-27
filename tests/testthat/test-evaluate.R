@@ -72,3 +72,26 @@ test_that("evaluate_log leaves an algorithm section's own settings to its algori
   expect_equal(apply_seed(), 5)
   expect_equal(apply_seed(seed = 7, given = "seed"), 7)
 })
+
+# results_name: the value and each factor's own value are written (every call
+# with a results_name ended R, from a null pointer in place of the index).
+test_that("evaluate_log writes its value and the factors' to files", {
+  f = tempfile(fileext = ".ilike")
+  path = tempfile("evaluate_")
+  dir.create(path)
+  on.exit(unlink(c(f, path), recursive = TRUE), add = TRUE)
+  writeLines(c("data { y = 1.5 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}"), f)
+  exact = c(dnorm(0.4, log = TRUE), dnorm(1.5, 0.4, log = TRUE))
+  expect_equal(ilike::evaluate_log(ilike::compile(f), results_name = "e", results_path = path, parameters = list(theta = 0.4)),
+               sum(exact), tolerance = 1e-10)
+  read = function(file, name) {
+    h5 = hdf5r::H5File$new(file, mode = "r")
+    on.exit(h5$close_all())
+    if (name %in% hdf5r::h5attr_names(h5)) h5$attr_open(name)$read() else h5[[name]]$read()
+  }
+  written = list.files(path, recursive = TRUE, full.names = TRUE)
+  expect_equal(read(written[basename(written) == "output.h5"], "log_likelihood"), sum(exact), tolerance = 1e-10)
+  factors = sort(written[grepl("/iteration1/factor[12]_", written)])
+  expect_length(factors, 2)
+  expect_equal(sapply(factors, read, "log_likelihood", USE.NAMES = FALSE), exact, tolerance = 1e-10)
+})

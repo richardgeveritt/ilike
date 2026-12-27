@@ -37,7 +37,7 @@ OptimiserProposalKernel::OptimiserProposalKernel(const OptimiserProposalKernel &
  regularise(another.regularise), hessian_initial(another.hessian_initial), warmup(another.warmup), warmup_rate(another.warmup_rate),
  memory(another.memory),
  block_step(another.block_step), block_objective(another.block_objective), block_repeats(another.block_repeats),
- direction_function(another.direction_function), line_search(another.line_search), lbfgs_memory(another.lbfgs_memory),
+ direction_function(another.direction_function), root_scale(another.root_scale), line_search(another.line_search), lbfgs_memory(another.lbfgs_memory),
  key(another.key)
 {
 }
@@ -519,14 +519,14 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
   }
   else
   {
-    const arma::mat &C = this->proposal_info.begin()->second.get_covariance();
+    const arma::mat C = this->root_scale.is_empty() ? this->proposal_info.begin()->second.get_covariance() : this->root_scale;
     // (Z4) sign = true: along sign(g), each element's step at most a C_ii
     const arma::colvec direction = this->sign ? arma::colvec(arma::sign(g)) : g;
     if (C.n_rows == 1)
       next_z = z + (a*C(0, 0))*direction;
     else
     {
-      check_proposal_size(this->variable, n, C.n_rows, "mass");
+      check_proposal_size(this->variable, n, C.n_rows, this->root_scale.is_empty() ? "mass" : "scale");
       next_z = z + a*(C*direction);
     }
   }

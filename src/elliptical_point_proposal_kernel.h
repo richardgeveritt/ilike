@@ -37,7 +37,9 @@ public:
   // a new ellipse through the current point f: nu ~ N(0, S)
   void draw_ellipse(RandomNumberGenerator &rng, const arma::colvec &f) const;
   // the candidate's angle (read by simulate)
-  void set_angle(double angle_in) const { this->angle = angle_in; }
+  // (the ellipse and the angle are each thread's own: SMC moves its particles'
+  // chains in several threads with one kernel)
+  void set_angle(double angle_in) const;
   // log N(f; m, S) up to a constant
   double log_reference(const arma::colvec &f) const;
 
@@ -50,10 +52,6 @@ protected:
 
   arma::colvec mean;
   arma::mat chol_lower; // L, S = L L'
-
-  mutable arma::colvec f0;
-  mutable arma::colvec nu;
-  mutable double angle = 0.0;
 
 };
 }

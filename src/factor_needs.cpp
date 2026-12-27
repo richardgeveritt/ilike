@@ -97,7 +97,7 @@ void check_factors(const std::vector<MCMC*> &moves, const std::vector<std::vecto
   std::vector<FactorProperties> properties;
   for (const LikelihoodEstimator* f : factors)
     properties.push_back((f != NULL) ? describe(*f) : FactorProperties());
-  std::vector<std::string> problems;
+  std::vector<std::string> problems, warnings;
   for (size_t m = 0; m < moves.size(); ++m)
   {
     std::vector<FactorNeed> needs;
@@ -119,12 +119,17 @@ void check_factors(const std::vector<MCMC*> &moves, const std::vector<std::vecto
         continue;
       const std::string problem = need.who + ": " + need.because + ", but " + found + "." +
                                   (need.advice.empty() ? "" : " " + need.advice);
-      if (std::find(problems.begin(), problems.end(), problem) == problems.end())
-        problems.push_back(problem);
+      std::vector<std::string> &list_of = need.only_warn ? warnings : problems;
+      if (std::find(list_of.begin(), list_of.end(), problem) == list_of.end())
+        list_of.push_back(problem);
     }
   }
   if (problems.empty())
+  {
+    for (const std::string &warning : warnings)
+      Rcpp::warning("%s", warning);
     return;
+  }
   if (problems.size() == 1)
     Rcpp::stop(problems[0]);
   std::string all = "Some moves do not suit the model's factors:";

@@ -145,15 +145,22 @@ Parameters GammaIndependentProposalKernel::subsample_independent_simulate(Random
 }
 
 arma::mat GammaIndependentProposalKernel::independent_gradient_of_log(const std::string &variable,
-                                                                      const Parameters &proposed_particle)
+    const Parameters &proposed_particle)
 {
-  Rcpp::stop("GammaIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  // (each element independently, as evaluate_independent_kernel)
+  arma::mat gradient(arma::size(proposed_particle[variable]), arma::fill::zeros);
+  if (variable != this->variable)
+    return gradient;
+  const arma::mat &x = proposed_particle[variable];
+  for (arma::uword k = 0; k < x.n_elem; ++k)
+    gradient(k) = (x(k) > 0.0) ? (this->shape - 1.0)/x(k) - this->rate : arma::datum::nan;
+  return gradient;
 }
 
 arma::mat GammaIndependentProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
-                                                                                const Parameters &proposed_particle)
+    const Parameters &proposed_particle)
 {
-  Rcpp::stop("GammaIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  return this->independent_gradient_of_log(variable, proposed_particle);
 }
 
 void GammaIndependentProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

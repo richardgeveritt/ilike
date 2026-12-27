@@ -211,8 +211,9 @@ test_that("the gradients of the vector distributions", {
   recipe = ilike::compile(f)
   P = list(p = c(0.2, 0.5, 0.3), a = c(1.5, 2, 2.5), x = c(0.3, 0.3, 0.4), m = c(0.2, -0.4))
   # p and x: on the simplex, so the formula rather than finite differences
+  # (-7: multinom(6, p) and categorical(p) divide p by its sum, 1 here)
   expect_equal(as.vector(ilike:::evaluate_gradient_log(recipe, P, "p")),
-               (c(2, 3, 1.5) - 1)/P$p + c(1, 3, 2)/P$p + c(0, 1/0.5, 0))
+               (c(2, 3, 1.5) - 1)/P$p + c(1, 3, 2)/P$p + c(0, 1/0.5, 0) - 7)
   expect_equal(as.vector(ilike:::evaluate_gradient_log(recipe, P, "x")), (P$a - 1)/P$x)
   for (name in c("a", "m"))
   {

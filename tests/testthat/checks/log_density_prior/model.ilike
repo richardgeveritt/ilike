@@ -1,0 +1,44 @@
+// A prior given by its log density alone (here a restriction to theta >= 0)
+// beside a prior that can be drawn from.
+data { y = [0] }
+
+cpp {
+double nonneg(const Parameters &p) { return (p["theta"][0] >= 0.0) ? 0.0 : -arma::datum::inf; }
+}
+
+model {
+  theta ~ norm(0, 1)
+  prior p = density(log = cpp::nonneg)
+  for (i in 1:1) y[i] ~ norm(theta, 1)
+}
+
+algorithm importance {
+  importance_points = 50000
+}
+
+algorithm fixed {
+  move m = metropolis(norm_rw(theta, 1))
+  termination = iterations(2)
+  sequence = annealing(power, [0, 0.5, 1])
+  particles = 20000
+}
+
+algorithm adaptive {
+  move m = metropolis(norm_rw(theta, 1))
+  termination = iterations(2)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 20000
+}
+
+algorithm listed {
+  move m = metropolis(norm_rw(theta, 1))
+  termination = iterations(2)
+  sequence = annealing(power, [0, 0.5, 1], factors = [y])
+  particles = 20000
+}
+
+algorithm chain {
+  move m = metropolis(norm_rw(theta, 1))
+  termination = iterations(40000)
+}

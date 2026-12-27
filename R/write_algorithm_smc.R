@@ -84,6 +84,18 @@ smc_element_adaptation <- function(node, h, x, w)
 
 is_prior_factor <- function(f) !is.null(f$evaluate_log_prior) || !is.null(f$prior)
 
+# (a prior given by its log density alone is not drawn from when the prior is the
+# proposal, so it stays in the weights)
+is_drawn_prior <- function(f) is_prior_factor(f) && (!is.null(f$prior) || !is.null(f$simulate_prior) || !is.null(f$simulate_prior_given) || !is.null(f$drawn_by_model_prior))
+
+# the prior that the first particles are drawn from, in words
+drawn_prior_text <- function(w)
+{
+  kept = Filter(function(k) is_prior_factor(w$factors[[k]]) && !is_drawn_prior(w$factors[[k]]), w$target_factors)
+  paste0("the product of the prior densities of the model", if (length(kept) == 0) "" else
+         paste0(" that can be drawn from (not ", factor_list(kept, w), ", given by ", if (length(kept) == 1) "its log density" else "their log densities", " alone, which ", if (length(kept) == 1) "stays" else "stay", " in the weights)"))
+}
+
 number_list <- function(values, w)
 {
   text = function(v) vapply(v, number_tex, character(1))
@@ -127,6 +139,7 @@ describe_sequence <- function(run, w)
   from_prior = is.null(run$recipe$is_proposal)
   target = w$target_factors
   priors = target[vapply(w$factors[target], is_prior_factor, logical(1))]
+  rest = target # (the factors in the first target: with annealing, those not raised)
   if (a$name == "data")
   {
     out = data_sequence(a, run, w, if (is.null(listed)) setdiff(target, priors) else as.integer(listed), target)
@@ -180,7 +193,7 @@ describe_sequence <- function(run, w)
     text = if (from_joint) "$L$ is the component of the proposal that the particle was drawn from. $q$ and $\\nu_{L}$ are given below, and $\\gamma_{t}\\left(X\\right)$ stands for $\\gamma_{t}\\left(X, L\\right)$ with the particle's own $L$." else NULL
   }
   list(name = a$name, variable = a$values$variable, letter = letter, lines = lines, text = text, schedule = schedule, several_powers = (length(leaving) > 0) || (!from_prior && is.null(listed)),
-       start_differs = (length(leaving) > 0) || (!from_prior && !is.null(listed)) || (schedule[1] != 0) || (from_prior && (length(setdiff(rest, priors)) > 0)), objective = objective, from_proposal = !from_prior && is.null(listed) && (a$name %in% c("annealing", "tempering")), raised = if (a$name == "parameter") integer(0) else if (levels) counted else raised)
+       start_differs = (length(leaving) > 0) || (!from_prior && !is.null(listed)) || (schedule[1] != 0) || (from_prior && !all(vapply(w$factors[rest], is_drawn_prior, logical(1)))), objective = objective, from_proposal = !from_prior && is.null(listed) && (a$name %in% c("annealing", "tempering")), raised = if (a$name == "parameter") integer(0) else if (levels) counted else raised)
 }
 
 # how the next target is chosen
@@ -414,7 +427,7 @@ fitted_proposal <- function(node, recipe, w, from = NULL)
 first_particles <- function(run, w)
 {
   if (is.null(run$recipe$is_proposal))
-    return(list(name = "the prior", tex = "p", step = "Draw $X_{i} \\sim p$, the prior", where = "the product of the prior densities of the model"))
+    return(list(name = "the prior", tex = "p", step = "Draw $X_{i} \\sim p$, the prior", where = drawn_prior_text(w)))
   # (how a proposal's density enters the weights can depend on its kind, so a
   # proposal that is not known gives up the list of steps)
   if (!is.null(run$recipe$is_proposal[[1]]$is_fitted) && (length(run$recipe$is_proposal) == 1))
@@ -445,7 +458,7 @@ describe_is <- function(run, w)
   add = function(x) out <<- c(out, x)
   first = first_particles(run, w)
   from_prior = first$tex == "p"
-  weighted = if (from_prior) w$target_factors[!vapply(w$factors[w$target_factors], is_prior_factor, logical(1))] else w$target_factors
+  weighted = if (from_prior) w$target_factors[!vapply(w$factors[w$target_factors], is_drawn_prior, logical(1))] else w$target_factors
   smoothing = smoothing_plan(run$recipe)
   if (!is.null(smoothing) && !(smoothing$kind %in% c("pareto", "pareto_for_adaptation")))
     stop("write_algorithm: importance sampling never resamples, so the run would stop for smoothing = pareto(when = ...).", call. = FALSE)

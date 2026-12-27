@@ -1030,6 +1030,14 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
       v = k;
   if (v == p->variables.size())
     return true; // no term reads the variable: nothing changes
+  uint64_t linear_key = 0; // (used for elements outside the first column)
+  if (column > 0)
+  {
+    const arma::mat* value = find_matrix(parameters, variable);
+    if (value == NULL)
+      Rcpp::stop("The factor " + p->name + ": internal error, " + variable + " changed but has no value.");
+    linear_key = PlateLikelihoodEstimator::one_index_key(row, column, value->n_rows);
+  }
 
   if (p->grouped)
   {
@@ -1043,12 +1051,29 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
     auto found_item = p->item_element_readers[v].find(key);
     if (found_item != p->item_element_readers[v].end())
       changed_items.assign(found_item->second.begin(), found_item->second.end());
+    // (outside the first column: also those that read the element with one index)
+    if (column > 0)
+    {
+      auto one_index = p->item_element_readers[v].find(linear_key);
+      if (one_index != p->item_element_readers[v].end())
+        changed_items.insert(changed_items.end(), one_index->second.begin(), one_index->second.end());
+    }
     changed_items.insert(changed_items.end(), p->item_whole_readers[v].begin(), p->item_whole_readers[v].end());
     auto found_term = p->element_readers[v].find(key);
     if (found_term != p->element_readers[v].end())
       changed_terms.assign(found_term->second.begin(), found_term->second.end());
+    if (column > 0)
+    {
+      auto one_index = p->element_readers[v].find(linear_key);
+      if (one_index != p->element_readers[v].end())
+      {
+        changed_terms.insert(changed_terms.end(), one_index->second.begin(), one_index->second.end());
+        std::sort(changed_terms.begin(), changed_terms.end());
+        changed_terms.erase(std::unique(changed_terms.begin(), changed_terms.end()), changed_terms.end());
+      }
+    }
     changed_terms.insert(changed_terms.end(), p->whole_readers[v].begin(), p->whole_readers[v].end());
-    if (!p->item_whole_readers[v].empty() && (found_item != p->item_element_readers[v].end()))
+    if ((column > 0) || (!p->item_whole_readers[v].empty() && (found_item != p->item_element_readers[v].end())))
     {
       // (an item listed twice is recomputed once)
       std::sort(changed_items.begin(), changed_items.end());
@@ -1080,6 +1105,12 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
   auto found = elements.find((uint64_t(row) << 32) | uint64_t(column));
   if (found != elements.end())
     recompute(found->second);
+  if (column > 0) // (those that read the element with one index)
+  {
+    auto one_index = elements.find(linear_key);
+    if (one_index != elements.end())
+      recompute(one_index->second);
+  }
   recompute(p->whole_readers[v]);
   p->fill_terms(parameters, recomputed.data(), 0, recomputed.size(), this->tree.data() + this->leaves);
   // (C905) the partial sums: along each changed term's path, or, when more
@@ -1234,6 +1265,20 @@ void PlateLikelihoodEstimatorOutput::carry_over_from(const LikelihoodEstimatorOu
           auto found_item = p->item_element_readers[v].find(key);
           if (found_item != p->item_element_readers[v].end())
             mark_items(found_item->second);
+        }
+        // (outside the first column: those that read it with one index)
+        if (k >= after->n_rows)
+        {
+          key = uint64_t(k) << 32;
+          found = elements.find(key);
+          if (found != elements.end())
+            mark(found->second);
+          if (p->grouped)
+          {
+            auto found_item = p->item_element_readers[v].find(key);
+            if (found_item != p->item_element_readers[v].end())
+              mark_items(found_item->second);
+          }
         }
       }
     }

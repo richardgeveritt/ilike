@@ -42,6 +42,7 @@ struct FactorNeed
   std::string variable;             // for one_element_terms
   bool given_factors = false;       // whether the need is of `factors`, or of the move's own
   std::vector<size_t> factors;      // 0-based
+  bool only_warn = false;           // a need not met is a warning: the move runs, and is not exact
 };
 
 FactorProperties describe(const LikelihoodEstimator &factor);

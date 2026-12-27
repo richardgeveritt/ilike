@@ -117,6 +117,9 @@ public:
   // proposal and variable (a factor that is a proposal, as the annealed
   // path's q^(1 - p), asks before giving gradients to a move)
   virtual bool independent_gradient_available(const std::string &variable) const { return false; }
+  // whether it is written at all, for the check of the moves against the
+  // factors before the run (a proposal written by the user has none)
+  virtual bool gives_independent_gradient() const { return true; }
   virtual arma::mat subsample_independent_gradient_of_log(const std::string &variable,
                                                           const Parameters &proposed_particle)=0;
   

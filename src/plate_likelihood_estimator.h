@@ -281,8 +281,13 @@ protected:
   size_t structure_version;
   arma::mat terms;
   // the terms reading each variable as a whole, and each element of it
-  // (key: row << 32 | column)
+  // (key: row << 32 | column). A read with one index, B[k], is kept as (row
+  // k - 1, column 0) whatever the variable's shape, which the structure does
+  // not know: for an element outside the first column it is under a key of
+  // its own, one_index_key, so the readers of such an element are those of
+  // both keys
   std::vector<std::vector<uint32_t>> whole_readers;
+  static uint64_t one_index_key(uint64_t row, uint64_t column, uint64_t n_rows) { return (row + column*n_rows) << 32; }
   std::vector<std::unordered_map<uint64_t, std::vector<uint32_t>>> element_readers;
   // the variables some term reads, and their numbers by name (C205)
   std::vector<size_t> variables_read;

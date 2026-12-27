@@ -34,8 +34,9 @@ public:
   double get_lower() const { return this->lower; }
   double get_upper() const { return this->upper; }
   size_t get_max_steps() const { return this->max_steps; }
-  // the candidate's element and value (read by simulate)
-  void set_point(arma::uword element_in, double value_in) const { this->element = element_in; this->value = value_in; }
+  // the candidate's element and value (read by simulate). Each thread's own: SMC
+  // moves its particles' chains in several threads with one kernel
+  void set_point(arma::uword element_in, double value_in) const;
   SlicePointProposalKernel(const SlicePointProposalKernel &another);
   void operator=(const SlicePointProposalKernel &another);
   Kernel* duplicate() const;
@@ -75,8 +76,6 @@ protected:
   double lower;
   double upper;
   size_t max_steps;
-  mutable arma::uword element = 0;
-  mutable double value = 0.0;
 };
 
 }

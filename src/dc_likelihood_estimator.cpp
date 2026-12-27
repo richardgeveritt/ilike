@@ -108,8 +108,14 @@ DCSMC* DCLikelihoodEstimator::tree()
 
 double DCLikelihoodEstimator::estimate_once(const Parameters &parameters)
 {
-  // (the run's seed: the estimator's counter, advanced once per estimate)
-  const size_t run_seed = *this->seed;
+  // (the run's seed, from the estimator's counter, advanced once per estimate. A
+  // node's stream is seeded from the run's seed plus the node's number, so the
+  // counter is mixed first (splitmix64): with the counter itself, node k of one
+  // estimate had the random numbers of node k + 1 of the estimate before)
+  uint64_t mixed = uint64_t(*this->seed) + 0x9E3779B97F4A7C15ULL;
+  mixed = (mixed ^ (mixed >> 30))*0xBF58476D1CE4E5B9ULL;
+  mixed = (mixed ^ (mixed >> 27))*0x94D049BB133111EBULL;
+  const size_t run_seed = size_t(mixed ^ (mixed >> 31));
   *this->seed = *this->seed + 1;
   return this->tree()->log_evidence(run_seed, parameters);
 }

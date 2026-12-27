@@ -1,3 +1,4 @@
+#include "hmc_proposal_kernel.h"
 #include "accept_step.h"
 #include "factor_variables.h"
 #include <cmath>
@@ -295,6 +296,14 @@ bool MetropolisHastingsMCMC::move_from_trial(RandomNumberGenerator &rng, Particl
     particle.swap(trial);
   }
   return true;
+}
+
+void MetropolisHastingsMCMC::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  MCMC::factor_needs(needs);
+  for (const ProposalKernel* proposal : this->get_proposals())
+    if (const HMCProposalKernel* trajectory = dynamic_cast<const HMCProposalKernel*>(proposal))
+      trajectory->trajectory_needs(needs);
 }
 
 // (DA2) gradient = [...]: the proposal's gradient from those factors

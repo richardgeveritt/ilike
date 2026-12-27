@@ -262,7 +262,6 @@ SMCOutput* ParticleFilter::specific_initialise_smc()
   if (this->policy != nullptr)
     this->twist_initial_proposal();
   SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
-  this->first_index = 0;
   this->current_index = this->first_index;
   this->bridge_step = 0;
   this->current_time = this->initial_time; // (it carried over from the previous run: c2')
@@ -514,7 +513,6 @@ SMCOutput* ParticleFilter::specific_initialise_smc(const Parameters &conditioned
   if (this->policy != nullptr)
     this->twist_initial_proposal();
   SMCOutput* output = new SMCOutput(this, this->lag, this->lag_proposed, this->results_name);
-  this->first_index = 0;
   this->current_index = this->first_index;
   this->bridge_step = 0;
   this->current_time = this->initial_time; // (it carried over from the previous run: c2')
@@ -1759,7 +1757,8 @@ void ParticleFilter::set_generation_context(size_t g)
   this->sequencer.schedule_parameters[this->index_name] = time_index;
   this->sequencer.schedule_parameters[this->time_name] = this->initial_time + double(g/this->bridges)*this->update_time_step +
                                                          double(bridge)*this->update_time_step/double(this->bridges);
-  this->sequencer.schedule_parameters[this->time_diff_name] = (this->bridges > 1) ? this->sub_step_length() : this->update_time_step;
+  // (one prediction's or bridge step's share of the interval, as in the run)
+  this->sequencer.schedule_parameters[this->time_diff_name] = this->sub_step_length();
 }
 
 double ParticleFilter::complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states)

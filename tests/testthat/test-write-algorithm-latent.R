@@ -87,8 +87,9 @@ test_that("saem(): the steps in the text are the engine's, for each family", {
   counts = function(X) vapply(1:3, function(v) mean(rowSums(X == v)), 1)
   expect_saem(run, c(0.2, 0.3, 0.5), function(X, now) c(1, 2, 1) + counts(X), function(s) s / sum(s), 3, 0.7)
   # its standard errors, in the directions that keep the sum at 1
+  # (6: the terms of z divide w by its sum, so each has -log(sum(w)))
   bar = unlist(run$result$average[[1]])
-  I = Reduce(`+`, lapply(tail(run$X, 10), function(X) louis(X, function(X) t(apply(X, 1, function(z) (c(1, 2, 1) + tabulate(z, 3)) / bar)), function(z) -diag((c(1, 2, 1) + tabulate(z, 3)) / bar^2)))) / 10
+  I = Reduce(`+`, lapply(tail(run$X, 10), function(X) louis(X, function(X) t(apply(X, 1, function(z) (c(1, 2, 1) + tabulate(z, 3)) / bar - 6)), function(z) 6 - diag((c(1, 2, 1) + tabulate(z, 3)) / bar^2)))) / 10
   S = rbind(diag(2), -1)
   expect_equal(unname(-run$result$hessian), unname(I), tolerance = 1e-5)
   expect_equal(unname(run$result$standard_errors), sqrt(diag(S %*% solve(t(S) %*% I %*% S) %*% t(S))), tolerance = 1e-5)

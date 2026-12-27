@@ -99,6 +99,8 @@ public:
   GradientEstimatorOutput* simulate_gradient_estimator_output() const;
   std::vector<const ProposalKernel*> get_proposals() const;
   void factor_needs(std::vector<FactorNeed> &needs) const; // (C2990)
+  // what a trajectory with an accept step needs beside a gradient: exact factors
+  virtual void trajectory_needs(std::vector<FactorNeed> &needs) const;
   void set_index(Index* index_in);
   void set_index_if_null(Index* index_in);
   bool can_be_evaluated() const;

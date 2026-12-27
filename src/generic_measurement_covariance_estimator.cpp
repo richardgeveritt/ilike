@@ -1,5 +1,6 @@
 #include "generic_measurement_covariance_estimator.h"
 #include "generic_measurement_covariance_estimator_output.h"
+#include "transform.h"
 
 namespace ilike
 {
@@ -82,6 +83,10 @@ void GenericMeasurementCovarianceEstimator::setup(const Parameters &parameters)
 void GenericMeasurementCovarianceEstimator::setup_measurement_variables()
 {
   Data dummy_data = this->simulator(*this->rng,Parameters());
+  // the perturbations are of what the update compares with the data: the
+  // summaries, when the factor has them, not the simulated data themselves
+  if (this->summary_statistics!=NULL)
+    dummy_data = this->summary_statistics->transform(dummy_data);
   std::vector<arma::colvec> means;
   means.reserve(this->measurement_variables.size());
   std::vector<arma::mat> covs;
@@ -102,6 +107,10 @@ void GenericMeasurementCovarianceEstimator::setup_measurement_variables()
 void GenericMeasurementCovarianceEstimator::setup_measurement_variables(const Parameters &conditioned_on_parameters)
 {
   Data dummy_data = this->simulator(*this->rng,conditioned_on_parameters);
+  // the perturbations are of what the update compares with the data: the
+  // summaries, when the factor has them, not the simulated data themselves
+  if (this->summary_statistics!=NULL)
+    dummy_data = this->summary_statistics->transform(dummy_data);
   std::vector<arma::colvec> means;
   means.reserve(this->measurement_variables.size());
   std::vector<arma::mat> covs;

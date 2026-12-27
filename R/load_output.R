@@ -1415,7 +1415,7 @@ load_mcmc_diagnostics = function(results_directory,
 #'
 #' @param results_directory The folder in which the results are stored.
 #' @param variable (optional) The variable whose skeleton to read (default: the first recorded).
-#' @return A data frame with one row per corner: Chain, Iteration (the stored iteration), Time (the process time, counted over the chain's runs of the move), Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd.
+#' @return A data frame with one row per corner: Chain, Iteration (the stored iteration), Time (the process time, counted over the chain's runs of the move), Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd. For a move with a \code{transform} the path is straight on the transformed scale, so x and v are on that scale, and the columns lower1, ..., lowerd and upper1, ..., upperd give the scale of each element: the log of its distance from a finite limit, the logit between two, and the element itself with none (\code{NaN}: a transform of the whole variable).
 #' @export
 load_mcmc_skeleton = function(results_directory, variable = NULL)
 {
@@ -1442,7 +1442,7 @@ load_mcmc_skeleton = function(results_directory, variable = NULL)
 #' @param results_directory The folder in which the results are stored.
 #' @param variable (optional) The variable whose skeleton to read (default: the first recorded).
 #' @param target (optional) The SMC iteration to read, numbered as the Target column of \code{\link{load_smc_output}} (default: every iteration that holds a skeleton).
-#' @return A data frame with one row per corner: Target, Particle, Iteration (the move's stored iteration), Time, Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd.
+#' @return A data frame with one row per corner: Target, Particle, Iteration (the move's stored iteration), Time, Kind ("start", "event" or "end"), then the position x1, ..., xd and the velocity v1, ..., vd. For a move with a \code{transform} the path is straight on the transformed scale, so x and v are on that scale, and the columns lower1, ..., lowerd and upper1, ..., upperd give the scale of each element: the log of its distance from a finite limit, the logit between two, and the element itself with none (\code{NaN}: a transform of the whole variable). Where the particles had different weights while they moved (a step that did not resample), LogWeight has them, and \code{\link{skeleton_average}} uses them.
 #' @export
 load_smc_skeleton = function(results_directory, variable = NULL, target = NULL)
 {
@@ -1460,6 +1460,14 @@ load_smc_skeleton = function(results_directory, variable = NULL, target = NULL)
     if (is.null(one))
       stop("load_smc_skeleton: iteration ", t, " holds no skeleton of ", opened$variable, ".")
     names(one)[1] <- "Particle"
+    # the weights the particles had while they moved (all equal after a resampling)
+    group <- h5f[[paste0("iteration/", t)]]
+    if ("previous_normalised_log_weights" %in% names(group))
+    {
+      weights <- as.numeric(group[["previous_normalised_log_weights"]]$read())
+      if ((length(weights) >= max(one$Particle)) && any(weights != weights[1]))
+        one$LogWeight <- weights[one$Particle]
+    }
     cbind(data.frame(Target = rep(as.integer(t), nrow(one))), one)
   }))
   rownames(output) <- NULL
@@ -1484,10 +1492,14 @@ load_smc_skeleton = function(results_directory, variable = NULL, target = NULL)
 #' To leave out a burn-in, subset the skeleton first (for example by
 #' Iteration or Time).
 #'
+#' For a move with a \code{transform} the averages, and the position that the
+#' function sees, are on the model's scale; the path is not straight there, so
+#' the averages without a function are by quadrature too.
+#'
 #' @param skeleton The output of \code{\link{load_mcmc_skeleton}} or \code{\link{load_smc_skeleton}}.
 #' @param f (optional) A function of the position (a numeric vector of length d), returning a number or a numeric vector.
 #' @param by (optional) The columns whose groups are averaged separately (default: Chain for MCMC, Target for SMC; character(0) for one average over everything).
-#' @param nodes (optional) The number of Gauss-Legendre nodes per piece, when f is given (default 5).
+#' @param nodes (optional) The number of Gauss-Legendre nodes per piece, when f is given or the move has a transform (default 5).
 #' @return Without f, a data frame with the group's columns, Dimension, Mean, SD and Time (the total time averaged over); with f, a data frame with the group's columns, Value (the element of f's value: 1, 2, ...), Average and Time.
 #' @export
 skeleton_average = function(skeleton, f = NULL, by = NULL, nodes = 5)
@@ -1515,20 +1527,57 @@ skeleton_average = function(skeleton, f = NULL, by = NULL, nodes = 5)
   x <- as.matrix(skeleton[starts, xs, drop = FALSE])
   v <- as.matrix(skeleton[starts, vs, drop = FALSE])
   h <- skeleton$Time[starts + 1] - skeleton$Time[starts]
+  # (SMC: each particle's path counts with its weight while it moved)
+  w <- rep(1, length(starts))
+  if ("LogWeight" %in% names(skeleton))
+    w <- exp(skeleton$LogWeight[starts] - max(skeleton$LogWeight[starts]))
   group <- if (length(by) == 0) rep(1L, length(starts)) else interaction(skeleton[starts, by, drop = FALSE], drop = TRUE, lex.order = TRUE)
   groups <- split(seq_along(starts), group)
   keys <- if (length(by) == 0) NULL else skeleton[starts[vapply(groups, `[`, integer(1), 1)], by, drop = FALSE]
-  if (is.null(f))
+  # a move with a transform: the path is straight on the move's scale z, and
+  # what is averaged is a function of x(z)
+  transformed <- length(grep("^lower[0-9]+$", names(skeleton))) > 0
+  if (transformed)
+  {
+    lower <- as.matrix(skeleton[starts, paste0("lower", seq_len(d)), drop = FALSE])
+    upper <- as.matrix(skeleton[starts, paste0("upper", seq_len(d)), drop = FALSE])
+    if (anyNA(lower) || anyNA(upper))
+      stop("skeleton_average: the move's transform is not one of each element alone (such as that of a simplex or a covariance matrix), so ",
+           "the path cannot be averaged on the model's scale; use the chain's points, load_mcmc_output() or load_smc_output().")
+    to_model <- function(z, i)
+    {
+      a <- lower[i, ]
+      b <- upper[i, ]
+      ifelse(is.finite(a) & is.finite(b), a + (b - a)*stats::plogis(z), ifelse(is.finite(a), a + exp(z), ifelse(is.finite(b), b - exp(z), z)))
+    }
+  }
+  else
+    to_model <- function(z, i) z
+  if (is.null(f) && transformed)
+  {
+    rule <- gauss_legendre(nodes)
+    first <- second <- matrix(0, length(starts), d)
+    for (q in seq_along(rule$nodes))
+    {
+      at <- matrix(to_model(x + v*h*(rule$nodes[q] + 1)/2, seq_along(starts)), ncol = d)
+      first <- first + at*h*rule$weights[q]/2
+      second <- second + at^2*h*rule$weights[q]/2
+    }
+  }
+  else if (is.null(f))
   {
     # integrals of x_k and x_k^2 along x + v s, s in [0, h]
     first <- x*h + v*h^2/2
     second <- x^2*h + x*v*h^2 + v^2*h^3/3
+  }
+  if (is.null(f))
+  {
     out <- do.call(rbind, lapply(seq_along(groups), function(g) {
       i <- groups[[g]]
-      total <- sum(h[i])
-      mean <- colSums(first[i, , drop = FALSE])/total
-      sd <- sqrt(pmax(colSums(second[i, , drop = FALSE])/total - mean^2, 0))
-      frame <- data.frame(Dimension = seq_len(d), Mean = unname(mean), SD = unname(sd), Time = total)
+      total <- sum(w[i]*h[i])
+      mean <- colSums(w[i]*first[i, , drop = FALSE])/total
+      sd <- sqrt(pmax(colSums(w[i]*second[i, , drop = FALSE])/total - mean^2, 0))
+      frame <- data.frame(Dimension = seq_len(d), Mean = unname(mean), SD = unname(sd), Time = sum(h[i]))
       if (!is.null(keys)) cbind(keys[rep(g, d), , drop = FALSE], frame) else frame
     }))
   }
@@ -1539,15 +1588,15 @@ skeleton_average = function(skeleton, f = NULL, by = NULL, nodes = 5)
     rule <- gauss_legendre(nodes)
     out <- do.call(rbind, lapply(seq_along(groups), function(g) {
       i <- groups[[g]]
-      total <- sum(h[i])
+      total <- sum(w[i]*h[i])
       integral <- 0
       for (j in i)
         for (q in seq_along(rule$nodes))
         {
           s <- h[j]*(rule$nodes[q] + 1)/2
-          integral <- integral + (h[j]/2)*rule$weights[q]*as.numeric(f(x[j, ] + s*v[j, ]))
+          integral <- integral + w[j]*(h[j]/2)*rule$weights[q]*as.numeric(f(to_model(x[j, ] + s*v[j, ], j)))
         }
-      frame <- data.frame(Value = seq_along(integral), Average = integral/total, Time = total)
+      frame <- data.frame(Value = seq_along(integral), Average = integral/total, Time = sum(h[i]))
       if (!is.null(keys)) cbind(keys[rep(g, length(integral)), , drop = FALSE], frame) else frame
     }))
   }
@@ -1609,11 +1658,25 @@ read_skeleton = function(h5f, target, variable, caller)
   values <- if (is.matrix(raw)) t(raw) else matrix(raw, nrow = 1)
   d <- (ncol(values) - 4)/2
   output <- data.frame(Which = as.integer(values[, 1]), Iteration = as.integer(values[, 2]), Time = values[, 3],
-                       Kind = c("start", "event", "end")[values[, 4] + 1])
+                       Kind = c("start", "event", "end", "scale")[values[, 4] + 1])
   for (k in seq_len(d))
     output[[paste0("x", k)]] <- values[, 4 + k]
   for (k in seq_len(d))
     output[[paste0("v", k)]] <- values[, 4 + d + k]
+  # (a move with a transform: before each run's start, a row with the limits that
+  # give the scale of each element; they become columns of the run's corners)
+  scales <- which(output$Kind == "scale")
+  if (length(scales) > 0)
+  {
+    run <- scales[cumsum(output$Kind == "scale")]
+    for (k in seq_len(d))
+    {
+      output[[paste0("lower", k)]] <- values[run, 4 + k]
+      output[[paste0("upper", k)]] <- values[run, 4 + d + k]
+    }
+    output <- output[-scales, , drop = FALSE]
+    rownames(output) <- NULL
+  }
   output
 }
 

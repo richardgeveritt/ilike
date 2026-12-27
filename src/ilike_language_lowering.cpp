@@ -10802,6 +10802,14 @@ private:
       copy.push_back(replace_nodes(expression[k], replace), (k < names.size()) ? names[k] : std::string());
     return copy;
   }
+  // q[1] + ... + q[K]
+  static RecipeValue sum_of(const std::vector<RecipeValue> &q, const RecipeValue &at)
+  {
+    RecipeValue total = q[0];
+    for (size_t k = 1; k < q.size(); ++k)
+      total = binary_element("+", total, q[k], at);
+    return total;
+  }
   static RecipeValue name_element(const std::string &name, const RecipeValue &at)
   {
     RecipeValue node = RecipeValue::list();
@@ -10924,7 +10932,7 @@ private:
     for (size_t k = 1; k <= (sum.k.empty() ? sum.K : size_t(1)); ++k)
     {
       const RecipeValue at = sum.k.empty() ? number_element(double(k), prior.node) : name_element(sum.k, prior.node);
-      const RecipeValue weight = numeric_weights ? number_element(number(k - 1), prior.node)
+      const RecipeValue weight = numeric_weights ? number_element(number(k - 1), prior.node) // (divided by their sum with the others')
                                : (kind_of(q) == "vector") ? RecipeValue(q["elements"][k - 1])
                                : is_row(q) ? indexed_element(q["target"], q["indices"][0], &at, prior.node)
                                : indexed_element(q, at, NULL, prior.node);
@@ -10962,7 +10970,9 @@ private:
   std::string enumerated_values_code(const EnumeratedSum &sum, const CodeContext &context)
   {
     const std::string size = std::to_string(sum.K);
-    std::string code = "double ilike_l[" + size + "];\n";
+    // (ilike_total: the sum of the weights q, which are divided by it; ilike_t
+    // is the sum with the weights as given)
+    std::string code = "double ilike_l[" + size + "], ilike_total = 0.0;\n";
     for (size_t j = 0; j < sum.weights.size(); ++j)
     {
       const std::string at = sum.k.empty() ? std::to_string(j) : (sum.k + " - 1");
@@ -10970,7 +10980,8 @@ private:
       if (!sum.k.empty())
         inner.indices.insert(sum.k);
       // (an index outside its variable at this value of z: density 0 there)
-      std::string terms = "ilike_l[" + at + "] = std::log((double)(" + this->scalar_code(sum.weights[j], inner) + "));\n";
+      std::string terms = "const double ilike_q = (double)(" + this->scalar_code(sum.weights[j], inner) + ");\nilike_total += ilike_q;\n"
+                          "ilike_l[" + at + "] = std::log(ilike_q);\n";
       for (const ModelStatement &st : sum.statements[j])
       {
         CodeContext with = inner, outside = inner;
@@ -10999,6 +11010,7 @@ private:
       if (!sum.k.empty())
         inner.indices.insert(sum.k);
       std::string terms = this->gradient_code(call_element("log", sum.weights[j], sum.term.node), weight, inner);
+      const std::string in_total = this->gradient_code(sum.weights[j], "(-1.0/ilike_total)", inner);
       for (const ModelStatement &st : sum.statements[j])
       {
         CodeContext with = inner, outside = inner;
@@ -11018,7 +11030,7 @@ private:
         this->term_weight.clear();
         terms += this->loops_code(st, outside, term, "");
       }
-      terms = "const double " + weight + " = std::exp(ilike_l[" + at + "] - ilike_t);\nif (" + weight + " > 0.0)\n{\n" + indented_code(terms) + "}\n";
+      terms = "const double " + weight + " = std::exp(ilike_l[" + at + "] - ilike_t);\nif (" + weight + " > 0.0)\n{\n" + indented_code(terms) + "}\n" + in_total;
       code += sum.k.empty() ? ("{\n" + indented_code(terms) + "}\n")
                             : ("for (int " + sum.k + " = 1; " + sum.k + " <= " + std::to_string(sum.K) + "; ++" + sum.k + ")\n{\n" + indented_code(terms) + "}\n");
     }
@@ -11064,7 +11076,8 @@ private:
   std::string term_code(const ModelStatement &st, const CodeContext &context)
   {
     if (st.op == "enumerate") // (C3060)
-      return "[&]() -> double\n{\n" + indented_code(this->enumerated_values_code(this->enumerated_sums.at(st.variable), context)) + "  return ilike_t;\n}()";
+      return "[&]() -> double\n{\n" + indented_code(this->enumerated_values_code(this->enumerated_sums.at(st.variable), context)) + "  return ilike_t - ilike_model_log_total(ilike_total, " +
+             std::to_string(this->enumerated_sums.at(st.variable).K) + ");\n}()";
     if ((st.op == "+=") && cpp_term(st.value))
       return this->cpp_term_code(st.value, context);
     if (st.op == "+=")
@@ -12087,6 +12100,8 @@ private:
           for (size_t k = 0; k < q.size(); ++k)
             code += "  if (ilike_xk == " + std::to_string(k + 1) + ")\n  {\n" +
                     indented_code(indented_code(this->gradient_code(call_element("log", q[k], call), "1.0", context))) + "  }\n";
+          // (q is divided by its sum)
+          code += indented_code(this->gradient_code(call_element("log", sum_of(q, call), call), "(-1.0)", context));
           return code + "}\n";
         }
         if ((f == "multinom") && st.observed)
@@ -12094,6 +12109,7 @@ private:
           code += "  const arma::colvec ilike_n = arma::vectorise(" + this->target_code(st, context, false) + ");\n";
           for (size_t k = 0; k < q.size(); ++k)
             code += indented_code(this->gradient_code(call_element("log", q[k], call), "ilike_n(" + std::to_string(k) + ")", context));
+          code += indented_code(this->gradient_code(call_element("log", sum_of(q, call), call), "(-arma::accu(ilike_n))", context));
           return code + "}\n";
         }
         if (f == "dirichlet")
@@ -12236,21 +12252,24 @@ private:
         code += "  arma::colvec ilike_x = arma::vectorise(" + target + ");\n"
                 "  arma::colvec ilike_p = arma::vectorise(" + this->matrix_code(arguments[1], context) + ");\n";
         std::string probabilities = parameter_name(arguments[1]);
+        // (n log sum_k p_k is taken off: p is divided by its sum)
+        const std::string in_p = "ilike_x/ilike_p - arma::accu(ilike_x)/arma::accu(ilike_p)";
         if (!probabilities.empty())
-          code += add_to(probabilities, this->weighted("arma::colvec(ilike_x/ilike_p)"));
+          code += add_to(probabilities, this->weighted("arma::colvec(" + in_p + ")"));
         else
           // (FS follow-up) probabilities written as an expression (C407)
-          code += indented_code(this->matrix_adjoint_code(arguments[1], this->weighted("arma::mat(ilike_x/ilike_p)"), context));
+          code += indented_code(this->matrix_adjoint_code(arguments[1], this->weighted("arma::mat(" + in_p + ")"), context));
       }
       else
       {
-        // categorical (the target is discrete): d log p[x] / d p[x] = 1/p[x]
+        // categorical (the target is discrete): of log p[x] - log sum_k p_k,
+        // 1{k = x}/p[x] - 1/sum_k p_k
         code += "  const double ilike_x = " + target + ";\n"
                 "  arma::colvec ilike_p = arma::vectorise(" + this->matrix_code(arguments[0], context) + ");\n";
         std::string probabilities = parameter_name(arguments[0]);
-        const std::string one_hot = "    arma::colvec ilike_d(ilike_p.n_elem, arma::fill::zeros);\n"
+        const std::string one_hot = "    arma::colvec ilike_d(ilike_p.n_elem, arma::fill::value(-1.0/arma::accu(ilike_p)));\n"
                                     "    arma::uword ilike_k = (arma::uword)(ilike_x - 1.0);\n"
-                                    "    if (ilike_k < ilike_p.n_elem) ilike_d[ilike_k] = 1.0/ilike_p[ilike_k];\n" +
+                                    "    if (ilike_k < ilike_p.n_elem) ilike_d[ilike_k] += 1.0/ilike_p[ilike_k];\n" +
                                     (this->term_weight.empty() ? std::string() : "    ilike_d *= " + this->term_weight + ";\n");
         if (!probabilities.empty())
           code += "  {\n" + one_hot + "  " + add_to(probabilities, "ilike_d") + "  }\n";
@@ -12910,6 +12929,10 @@ private:
     return id;
   }
 
+  // the variable whose rows are recorded as rows (row, -1), not as the whole
+  // variable: while the code that draws its elements is written
+  std::string row_reads_of;
+
   std::string read_code(const std::string &name, const std::string &row, const std::string &col)
   {
     return "ilike_model_read(reads, term, " + std::to_string(this->plate_variable_id(name)) + ", " + row + ", " + col + ");\n";
@@ -13363,6 +13386,8 @@ private:
                                                                               : this->node_reads_call(name, this->is_row_node(name) ? indices : RecipeValue::list(), context));
         if (this->constant_names.count(name) || this->data_names.count(name))
           return code;
+        if ((name == this->row_reads_of) && this->parameters_read(indices[0], context).empty())
+          return code + this->read_code(name, this->index_code(indices[0], context), "-1");
         return code + this->read_code(name, "-1", "-1");
       }
       for (size_t k = 0; k < indices.size(); ++k)
@@ -13490,6 +13515,71 @@ private:
     return call + ");\n";
   }
 
+  // --- drawing a variable whose elements read each other ------------------------
+  //
+  // A term is drawn in its statement's turn (the file's order) unless it reads an
+  // element that has still to be drawn; then it is put off until the variable's
+  // last statement. In an order that is right already, the draws are those of a
+  // plain loop. Not for sizes that are parameters: the elements to be drawn are
+  // not known before the first statement.
+  bool draws_by_element(const std::vector<const ModelStatement*> &statements) const
+  {
+    for (const ModelStatement* st : statements)
+    {
+      std::set<std::string> bounds;
+      for (const ModelLoop &loop : st->loops) { this->read_parameters(loop.from, bounds); this->read_parameters(loop.to, bounds); }
+      for (const ModelLoop &loop : st->loops) bounds.erase(loop.index);
+      if (whole_statement(*st) || ordered_element(*st) || !bounds.empty())
+        return false;
+    }
+    return true;
+  }
+  std::string element_order_mark(const ModelStatement &st, const CodeContext &context, const std::string &value)
+  {
+    const std::string v = st.variable, waiting = "ilike_waiting_" + v;
+    std::string position = (st.indices.size() == 0) ? std::string("0") : "(size_t)(" + this->index_code(st.indices[0], context) + ")";
+    if (row_target(st))
+      return "for (size_t ilike_e = " + position + "; ilike_e < " + waiting + ".size(); ilike_e += ilike_rows_" + v + ")\n  " +
+             waiting + "[ilike_e] = " + value + ";\n";
+    if (st.indices.size() == 2)
+      position += " + (size_t)(" + this->index_code(st.indices[1], context) + ")*ilike_rows_" + v;
+    return waiting + "[" + position + "] = " + value + ";\n";
+  }
+  // after the variable is allocated: every element to be drawn is marked
+  std::string element_order_open(const std::vector<const ModelStatement*> &statements)
+  {
+    const std::string v = statements[0]->variable;
+    std::string code = "const size_t ilike_rows_" + v + " = parameters[" + quoted(v) + "].n_rows;\n"
+                       "std::vector<char> ilike_waiting_" + v + "(parameters[" + quoted(v) + "].n_elem, 0);\n"
+                       "std::vector<std::function<bool()>> ilike_later_" + v + ";\n";
+    for (const ModelStatement* st : statements)
+    {
+      CodeContext context, fresh;
+      context.prior = fresh.prior = true;
+      for (const ModelLoop &loop : st->loops) context.indices.insert(loop.index);
+      code += this->loops_code(*st, fresh, this->element_order_mark(*st, context, "1"), "");
+    }
+    return code;
+  }
+  // the draw of one term, assign, put off if what it reads is waiting
+  std::string element_order_draw(const ModelStatement &st, const std::string &assign, const CodeContext &context)
+  {
+    const std::string v = st.variable;
+    this->row_reads_of = v;
+    const std::string reads = this->argument_reads_code(st, context);
+    this->row_reads_of.clear();
+    return "{\n  auto ilike_draw = [=, &rng, &parameters, &ilike_waiting_" + v + "]() -> bool\n  {\n"
+           "    thread_local std::vector<double> reads;\n    const double term = 0.0; (void)term;\n    reads.clear();\n" +
+           indented_code(indented_code(reads)) +
+           "    if (ilike_model_must_wait(reads, " + std::to_string(this->plate_variable_id(v)) + ".0, ilike_waiting_" + v + ", ilike_rows_" + v + "))\n      return false;\n" +
+           indented_code(indented_code(assign + this->element_order_mark(st, context, "0"))) + "    return true;\n  };\n"
+           "  if (!ilike_draw())\n    ilike_later_" + v + ".push_back(ilike_draw);\n}\n";
+  }
+  static std::string element_order_close(const std::string &v)
+  {
+    return "ilike_model_draw_waiting(ilike_later_" + v + ", " + quoted(v) + ");\n";
+  }
+
   // the reads of a statement: its target (a parameter) and its distribution's arguments
   std::string statement_reads_code(const ModelStatement &st, const CodeContext &context)
   {
@@ -13522,9 +13612,20 @@ private:
         code += this->read_code(st.variable, this->index_code(st.indices[0], context),
                                 (st.indices.size() == 2) ? this->index_code(st.indices[1], context) : std::string("0"));
     }
+    return code + this->argument_reads_code(st, context);
+  }
+
+  // the reads of a statement's distribution's arguments
+  std::string argument_reads_code(const ModelStatement &st, const CodeContext &context)
+  {
+    std::string code;
+    // (categorical's target is one number, but its argument is the whole vector
+    // of probabilities: read as one number, only w[1] was listed)
+    const std::string f = st.value["function"].as_string();
+    const bool vector_arguments = whole_target(f) || (f == "categorical");
     const RecipeValue &arguments = st.value["arguments"];
     for (size_t k = 0; k < arguments.size(); ++k)
-      code += this->reads_code(arguments[k], context, mvnorm);
+      code += this->reads_code(arguments[k], context, vector_arguments);
     return code;
   }
 
@@ -14343,7 +14444,21 @@ private:
           const size_t a = (f == "multinom") ? 1 : 0;
           if (!row_distribution(f) || (arguments.size() <= a))
             this->error(other.node, "an empty index, " + variable + "[e, ], is the target of dirichlet, mvnorm, mvt or multinom.");
-          extent = "(int)arma::mat(" + this->matrix_code(arguments[a], size_context) + ").n_elem";
+          // (not from a vector that reads the variable, x[t - 1, ], which is not
+          // made yet, or a loop's index: then from mvnorm's covariance, or from
+          // the variable's other statements)
+          auto usable = [&](const RecipeValue &argument) {
+            std::set<std::string> found;
+            this->read_parameters(argument, found);
+            bool ok = !found.count(variable);
+            for (const ModelLoop &loop : other.loops) ok = ok && !found.count(loop.index);
+            return ok; };
+          if (usable(arguments[a]))
+            extent = "(int)arma::mat(" + this->matrix_code(arguments[a], size_context) + ").n_elem";
+          else if ((f == "mvnorm") && (arguments.size() > 1) && usable(arguments[1]))
+            extent = "(int)arma::mat(" + this->matrix_code(arguments[1], size_context) + ").n_rows";
+          else
+            continue;
           cols = "std::max(" + cols + ", " + extent + ")";
           continue;
         }
@@ -14572,6 +14687,9 @@ inline double ilike_model_data_size(const Data &data, const char *name, int whic
 }
 inline double ilike_model_dbeta(double x, double a, double b)
 {
+  if (!(a > 0.0) || !(b > 0.0)) return -std::numeric_limits<double>::infinity();
+  if (x == 0.0 && a == 1.0) return std::log(b); // (the density is finite at these edges)
+  if (x == 1.0 && b == 1.0) return std::log(a);
   if (x <= 0.0 || x >= 1.0) return -std::numeric_limits<double>::infinity();
   return std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) + (a - 1.0)*std::log(x) + (b - 1.0)*std::log(1.0 - x);
 }
@@ -15061,6 +15179,7 @@ inline double ilike_model_rhalft(RandomNumberGenerator &rng, double nu, double s
 // laplace(location, scale)
 inline double ilike_model_dchisq(double x, double k)
 {
+  if (x == 0.0 && k == 2.0) return -std::log(2.0); // (the density is finite at the edge)
   if (!(x > 0.0) || !(k > 0.0)) return -std::numeric_limits<double>::infinity();
   return (0.5*k - 1.0)*std::log(x) - 0.5*x - 0.5*k*std::log(2.0) - std::lgamma(0.5*k);
 }
@@ -15070,6 +15189,7 @@ inline double ilike_model_rchisq(RandomNumberGenerator &rng, double k)
 }
 inline double ilike_model_dweibull(double x, double k, double l)
 {
+  if (x == 0.0 && k == 1.0 && l > 0.0) return -std::log(l); // (the density is finite at the edge)
   if (!(x > 0.0) || !(k > 0.0) || !(l > 0.0)) return -std::numeric_limits<double>::infinity();
   double z = x/l;
   return std::log(k/l) + (k - 1.0)*std::log(z) - std::pow(z, k);
@@ -15120,10 +15240,31 @@ inline double ilike_model_rgeom(RandomNumberGenerator &rng, double p)
   if (p >= 1.0) return 0.0;
   return std::floor(std::log(runif(rng))/std::log1p(-p));
 }
+// log of the sum of the weights p of categorical and multinom, which are divided
+// by it, as their simulators do: 0 when they sum to 1 up to rounding (their
+// densities are then those of p as given), NaN when p is not a distribution's
+// weights (a negative one, or none above 0)
+inline double ilike_model_log_total(double total, size_t n)
+{
+  if (!(total > 0.0) || !std::isfinite(total)) return std::numeric_limits<double>::quiet_NaN();
+  return (std::abs(total - 1.0) <= 1e-12*double(n + 1)) ? 0.0 : std::log(total);
+}
+inline double ilike_model_log_total(const arma::colvec &p)
+{
+  double total = 0.0;
+  for (arma::uword k = 0; k < p.n_elem; ++k)
+  {
+    if (!(p[k] >= -1e-10)) return std::numeric_limits<double>::quiet_NaN(); // (1 - a - b may be 0 up to rounding)
+    total += p[k];
+  }
+  return ilike_model_log_total(total, p.n_elem);
+}
 inline double ilike_model_dcategorical(double x, const arma::colvec &p)
 {
   if (x < 1.0 || x > double(p.n_elem) || x != std::floor(x)) return -std::numeric_limits<double>::infinity();
-  return std::log(p[(arma::uword)(x - 1.0)]);
+  const double log_total = ilike_model_log_total(p), chosen = p[(arma::uword)(x - 1.0)];
+  if (std::isnan(log_total) || !(chosen > 0.0)) return -std::numeric_limits<double>::infinity();
+  return std::log(chosen) - log_total;
 }
 inline double ilike_model_rcategorical(RandomNumberGenerator &rng, const arma::colvec &p)
 {
@@ -15164,14 +15305,16 @@ inline double ilike_model_rvonmises(RandomNumberGenerator &rng, double mu, doubl
 inline double ilike_model_dmultinom(const arma::colvec &x, double n, const arma::colvec &p)
 {
   if (x.n_elem != p.n_elem) Rcpp::stop("multinom: the counts and the probabilities differ in length.");
+  const double log_total = ilike_model_log_total(p);
+  if (std::isnan(log_total)) return -std::numeric_limits<double>::infinity();
   double total = 0.0, value = std::lgamma(n + 1.0);
   for (arma::uword k = 0; k < x.n_elem; ++k)
   {
-    if (x[k] < 0.0 || x[k] != std::floor(x[k])) return -std::numeric_limits<double>::infinity();
+    if (x[k] < 0.0 || x[k] != std::floor(x[k]) || (x[k] > 0.0 && !(p[k] > 0.0))) return -std::numeric_limits<double>::infinity();
     total = total + x[k];
     value = value - std::lgamma(x[k] + 1.0) + ((x[k] > 0.0) ? x[k]*std::log(p[k]) : 0.0);
   }
-  return (total == n) ? value : -std::numeric_limits<double>::infinity();
+  return (total == n) ? value - n*log_total : -std::numeric_limits<double>::infinity();
 }
 inline arma::mat ilike_model_rmultinom(RandomNumberGenerator &rng, double n, const arma::colvec &p)
 {
@@ -15677,18 +15820,19 @@ inline double ilike_model_rpc_bym2_phi(RandomNumberGenerator &rng, const arma::m
   }
   return 0.5*(lower + upper);
 }
-// Q's rank and log pseudo-determinant, kept for the last Q seen (data: the same matrix at every evaluation)
+// Q's rank and log pseudo-determinant, kept for the last Q seen (data: the same matrix at every evaluation).
+// Its values are compared, not its address: an expression, gmrf(tau*Q, s), is a new matrix at the same address
 inline void ilike_model_gmrf_constants(const arma::mat &Q, double &rank, double &log_pdet)
 {
-  thread_local const double* last = NULL; thread_local arma::uword last_n = 0; thread_local double last_rank = 0.0, last_log = 0.0;
-  if ((last != Q.memptr()) || (last_n != Q.n_elem))
+  thread_local arma::mat last; thread_local double last_rank = 0.0, last_log = 0.0;
+  if ((last.n_rows != Q.n_rows) || (last.n_cols != Q.n_cols) || !std::equal(Q.begin(), Q.end(), last.begin()))
   {
     arma::colvec l = arma::eig_sym(0.5*(Q + Q.t()));
     const double tolerance = 1e-10*std::max(1.0, arma::abs(l).max());
     last_rank = 0.0; last_log = 0.0;
     for (arma::uword k = 0; k < l.n_elem; ++k)
       if (l(k) > tolerance) { last_rank += 1.0; last_log += std::log(l(k)); }
-    last = Q.memptr(); last_n = Q.n_elem;
+    last = Q;
   }
   rank = last_rank; log_pdet = last_log;
 }
@@ -15752,6 +15896,46 @@ inline arma::mat ilike_model_rlkj(RandomNumberGenerator &rng, double eta, size_t
 inline void ilike_model_read(std::vector<double> &reads, double term, double variable, double row, double col)
 {
   reads.push_back(term); reads.push_back(variable); reads.push_back(row); reads.push_back(col);
+}
+// drawing a variable's elements in the order they read each other: whether a term
+// reads an element still to be drawn (a row read whole has column -1; an element
+// read with one index has column 0)
+inline bool ilike_model_must_wait(const std::vector<double> &reads, double variable, const std::vector<char> &waiting, size_t rows)
+{
+  for (size_t r = 0; r < reads.size(); r += 4)
+  {
+    if ((reads[r + 1] != variable) || (reads[r + 2] < 0.0))
+      continue;
+    const bool whole_row = reads[r + 3] < 0.0;
+    for (size_t e = (size_t)reads[r + 2] + (whole_row ? 0 : (size_t)reads[r + 3]*rows); e < waiting.size(); e += rows)
+    {
+      if (waiting[e])
+        return true;
+      if (!whole_row)
+        break;
+    }
+  }
+  return false;
+}
+// the terms put off, each drawn once what it reads has been: forward and
+// backward passes in turn, so that a recursion either way takes one or two
+inline void ilike_model_draw_waiting(std::vector<std::function<bool()>> &later, const char *variable)
+{
+  for (bool forward = true; !later.empty(); forward = !forward)
+  {
+    std::vector<std::function<bool()>> left;
+    for (size_t i = 0; i < later.size(); ++i)
+    {
+      std::function<bool()> &draw = later[forward ? i : later.size() - 1 - i];
+      if (!draw())
+        left.push_back(draw);
+    }
+    if (left.size() == later.size())
+      Rcpp::stop(std::string("the prior of ") + variable + " cannot be drawn from: its elements depend on each other in a cycle.");
+    if (!forward)
+      std::reverse(left.begin(), left.end());
+    later.swap(left);
+  }
 }
 // (C3570) the reads of one term, from position from on: where they have every
 // element of a variable of known size, they are replaced by one of the whole
@@ -16946,6 +17130,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       // the parameters each statement reads (arguments, indices and loop bounds)
       std::map<size_t, std::set<std::string>> reads;
       bool reads_outer = false; // (the inner prior reads outer parameters)
+      std::set<std::string> reads_itself; // (variables with an element that reads others of theirs)
       for (size_t k : prior)
       {
         const ModelStatement &st = this->model_statements[k];
@@ -16985,7 +17170,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           if (!part_variables.count(name))
             reads_outer = true;
         }
-        found.erase(st.variable); // (an element may depend on earlier elements, e.g. x[t] on x[t-1])
+        if (found.count(st.variable))
+          reads_itself.insert(st.variable);
+        found.erase(st.variable); // (an element may depend on other elements, e.g. x[t] on x[t-1])
         reads[k] = found;
       }
       // order: a statement after every statement of the variables it reads;
@@ -17032,6 +17219,17 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                            "sequence = parameter(" + s_name + ", ...) sets; to draw from the prior without that sequence, give " +
                            s_name + ".\");\n"
                            "  parameters[" + quoted(s_name) + "] = *ilike_path_value;\n}\n";
+      // (variables whose elements read each other: drawn in that order)
+      std::map<std::string, std::vector<const ModelStatement*>> own_statements;
+      std::map<std::string, size_t> statements_left;
+      for (size_t k : prior)
+      {
+        own_statements[this->model_statements[k].variable].push_back(&this->model_statements[k]);
+        ++statements_left[this->model_statements[k].variable];
+      }
+      for (const auto &own : own_statements)
+        if (reads_itself.count(own.first) && !this->draws_by_element(own.second))
+          reads_itself.erase(own.first);
       std::set<std::string> allocated;
       if (!inner)
       {
@@ -17072,6 +17270,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             this->variable_extent(st.variable, rows, cols);
             chunk += "parameters[" + quoted(st.variable) + "] = arma::mat(" + rows + ", " + cols + ", arma::fill::zeros);\n";
           }
+          if (reads_itself.count(st.variable))
+            chunk += this->element_order_open(own_statements[st.variable]);
         }
         std::string assign;
         this->drawing_ordered = ordered_element(st);
@@ -17079,9 +17279,13 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           assign = "parameters[" + quoted(st.variable) + "] = " + this->random_code(st, loop_context) + ";\n";
         else
           assign = this->target_code(st, loop_context, true) + " = " + this->random_code(st, loop_context) + ";\n";
+        if (reads_itself.count(st.variable))
+          assign = this->element_order_draw(st, assign, loop_context);
         CodeContext fresh2;
         fresh2.prior = true;
         chunk += this->loops_code(st, fresh2, assign, "") + ordered_sort_code(st);
+        if ((--statements_left[st.variable] == 0) && reads_itself.count(st.variable))
+          chunk += element_order_close(st.variable);
         this->drawing_ordered = false;
         simulate_body += chunk;
         if (!inner)
@@ -19192,7 +19396,12 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
 
     RecipeValue factor = RecipeValue::list();
     if (dirichlet)
+    {
       factor.push_back(this->placeholder(function, "evaluate_log_prior"), "evaluate_log_prior");
+      // (it has no simulator of its own: the allocations are drawn by the
+      // model's joint simulator, so with the prior as proposal it cancels)
+      factor.push_back(RecipeValue(true), "drawn_by_model_prior");
+    }
     else
       factor.push_back(this->placeholder(function, "evaluate_log_likelihood"), "evaluate_log_likelihood");
     if (!gradient.empty())
@@ -25288,7 +25497,31 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                       "(transform = none), or integrate it out.");
         return transform_item(variable, "simplex_rows", double(K), 0.0);
       }
-    RecipeValue call = this->distribution_of(variable);
+    // one transform for the whole variable: only when each of its statements
+    // gives the same (x[1] ~ unif(0, 1) and x[2] ~ unif(0, 10) have two, and
+    // the first put x[2] on (0, 1) too). Moves look at each element's own limits
+    // before they come here (automatic_limits)
+    RecipeValue first;
+    bool any = false;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "~") && !st.observed && (st.variable == variable) && (kind_of(st.value) == "call"))
+      {
+        const RecipeValue item = this->transform_of_distribution(variable, st.value);
+        if (!any)
+          first = item;
+        else if ((item.is_null() != first.is_null()) ||
+                 (!item.is_null() && ((item["kind"].as_string() != first["kind"].as_string()) || (item["lower"].as_double() != first["lower"].as_double()) ||
+                                      (item["upper"].as_double() != first["upper"].as_double()))))
+          return RecipeValue();
+        any = true;
+      }
+    return any ? first : this->transform_of_distribution(variable, this->distribution_of(variable));
+  }
+
+  // the transform that takes variable to the real line when all of it has this
+  // distribution; NULL: none is needed, or the limits are not numbers
+  RecipeValue transform_of_distribution(const std::string &variable, const RecipeValue &call)
+  {
     if (!call.is_null())
     {
       std::string f = call["function"].as_string();
@@ -25840,7 +26073,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     static const std::set<std::string> continuous = {"norm_rw", "mvnorm_rw", "unif_rw", "mvunif_rw", "tnorm_rw", "componentwise_rw",
                                                      "pc_rw", "langevin", "adaptive_langevin", "barker", "mirror", "hmc", "nuts",
                                                      "hamiltonian", "hug", "hop", "sghmc", "pcn", "pcn_mala", "slice", "elliptical",
-                                                     "bouncy", "local_bps"};
+                                                     "bouncy", "local_bps", "zig_zag", "bps", "boomerang",
+                                                     // independent proposals (grid is on the values given)
+                                                     "norm", "mvnorm", "lnorm", "mvlnorm", "gamma", "tnorm",
+                                                     // optimisers
+                                                     "sgd", "adam", "newton", "lbfgs", "robbins_monro"};
     if (!call["namespace"].as_string().empty() && (call["namespace"].as_string() != "ilike"))
       return; // (a proposal written by the user)
     const std::string f = call["function"].as_string();
@@ -26212,6 +26449,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->error(where, who + ": the distribution of " + z + " reads " + z +
                            " itself, so its elements are not independent given the other variables.");
     }
+    std::vector<const ModelStatement*> own_statements;
+    std::set<std::string> own_reads;
+    for (const ModelStatement &st : statements)
+      if ((st.variable == z) && !st.observed && (st.op == "~"))
+      {
+        own_statements.push_back(&st);
+        this->read_parameters(st.value, own_reads);
+      }
+    const bool by_element = (own_reads.count(z) > 0) && this->draws_by_element(own_statements); // (its elements read each other)
     if (!any)
       this->error(where, who + ": " + z + " has no distribution in " + (given_statements ? "the block" : "the model statements") + " (" + z + " ~ …).");
     if (this->latent_simulators.count(z + suffix))
@@ -26233,13 +26479,19 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         std::string rows, cols;
         this->variable_extent(st.variable, rows, cols);
         body += "parameters[" + quoted(z) + "] = arma::mat(" + rows + ", " + cols + ", arma::fill::zeros);\n";
+        if (by_element)
+          body += this->element_order_open(own_statements);
       }
       allocated = true;
       std::string assign = whole ? "parameters[" + quoted(z) + "] = " + this->random_code(st, loop_context) + ";\n"
                                  : this->target_code(st, loop_context, true) + " = " + this->random_code(st, loop_context) + ";\n";
+      if (by_element)
+        assign = this->element_order_draw(st, assign, loop_context);
       CodeContext fresh;
       fresh.prior = true;
       body += this->loops_code(st, fresh, assign, "");
+      if (by_element && (&st == own_statements.back()))
+        body += element_order_close(z);
       // the statement's terms, each into the entry of the element it targets
       Hoist hoist;
       CodeContext log_context = loop_context;
@@ -30055,6 +30307,13 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         for (const ModelStatement &st : this->model_statements)
           if ((st.op == "~") && !st.observed && (st.variable == z))
             prior = &st;
+        // (a flip of an element is between two values, 0 and 1)
+        static const std::set<std::string> counts = {"pois", "geom", "negbinom", "binom"};
+        const std::string family = ((prior != NULL) && (kind_of(prior->value) == "call")) ? prior->value["function"].as_string() : "";
+        arma::mat trials;
+        if (counts.count(family) && ((family != "binom") || (this->numeric(prior->value["arguments"][0], trials) && (trials.n_elem == 1) && (trials(0) != 1.0))))
+          this->error(proposal, this->builtin_name(proposal) + "(" + z + "): it is for elements that are 0 or 1 (bern) or categories (categorical), and " +
+                                z + " ~ " + family + "(...) takes other values. Use gibbs(" + z + ", values = [...]) or locally_balanced.");
         if ((prior != NULL) && (kind_of(prior->value) == "call") && (prior->value["function"].as_string() == "categorical"))
         {
           std::map<std::string, double> constants;
@@ -30456,6 +30715,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->error(arguments.named["log"], kind + ": prior(u) has its log density already (u's statements).");
       variable = prior_arguments.positional[0]["name"].as_string();
       const std::string who = "prior(" + variable + ")";
+      // (an improper field's simulator gives zeros)
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.op == "~") && !st.observed && (st.variable == variable) && (kind_of(st.value) == "call") && (st.value["function"].as_string() == "besag"))
+          this->error(proposal, who + ": " + variable + " ~ besag(...) is an intrinsic field, whose prior is improper and cannot be drawn from. "
+                                "Use a random walk, gibbs or a gradient move on " + variable + ".");
       std::string simulator = this->latent_simulator(proposal, variable, who, true, true);
       const std::string simulate_name = "ilike_prior_proposal_simulate_" + variable;
       const std::string log_name = "ilike_prior_proposal_log_" + variable;
@@ -30779,8 +31043,14 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (kind_of(asked) == "vector")
       {
         RecipeValue list = RecipeValue::list();
+        std::set<std::string> given;
         for (const RecipeValue &item : items)
         {
+          RecipeValue item_until;
+          const RecipeValue plain = this->without_until(item, item_until);
+          if ((kind_of(plain) == "call") && !given.insert(this->builtin_name(plain)).second)
+            this->error(item, kind + ": adapt = [a, b, …] lists " + this->builtin_name(plain) + " twice: the two would tune the same thing, each "
+                                     "undoing the other's changes.");
           RecipeValue one = RecipeValue::list();
           this->lower_adaptor(item, p, adapted_variable, one);
           if (!one.contains(p + "_adaptor") || one.contains("adapt_" + p + "_proposal"))

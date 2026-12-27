@@ -963,6 +963,27 @@ void HMCProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
   }
 }
 
+// The trajectory of hmc (and hug, and nuts's tree) follows the gradient of the current point's
+// estimate, with its simulations; its end point has an estimate with new ones.
+// Started there, the reverse trajectory would follow other gradients and not
+// come back, so the accept step's ratio is not that of a reversible move.
+void HMCProposalKernel::trajectory_needs(std::vector<FactorNeed> &needs) const
+{
+  if ((typeid(*this) != typeid(HMCProposalKernel)) || this->spsa.active())
+    return;
+  FactorNeed need;
+  need.kind = FactorNeed::Kind::no_random_value;
+  need.who = this->kernel_name() + "(" + stacked_display_name(this->variable) + ")";
+  need.because = "its trajectory must be the same when followed back from its end, where an estimate would have new simulations";
+  need.advice = "Use langevin or barker, which take the gradient at both ends, or a move without gradients.";
+  if (this->index != NULL)
+  {
+    need.given_factors = true;
+    need.factors = std::vector<size_t>(this->index->begin(), this->index->end());
+  }
+  needs.push_back(need);
+}
+
 void HMCProposalKernel::set_index(Index* index_in)
 {
   if (index_in != NULL)

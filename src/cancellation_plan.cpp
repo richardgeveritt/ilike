@@ -58,17 +58,24 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
         if (target.data_tempering && target.factors_listed && listed)
           Rcpp::stop("smc_sequence data tempering: factor " + std::to_string(i + 1) +
                      " is a prior; data tempering applies to likelihood factors.");
-        if (priors_cancel && target.annealing && listed)
+      {
+        // the prior as proposal draws from the priors with a simulator only:
+        // one given by its log density alone is not in the proposal's density,
+        // so it does not cancel and stays in the weights (at power 1, unless
+        // the sequence lists it)
+        const bool cancels = priors_cancel && (target.drawn.empty() || target.drawn[i]);
+        if (cancels && target.annealing && listed)
           Rcpp::stop("smc_sequence annealing: factor " + std::to_string(i + 1) +
                      " is a prior that is also used as the importance proposal, so it "
                      "cancels and cannot be annealed. Remove it from the factors to "
                      "anneal, or give an is_proposal.");
-        factor.in_weight = !priors_cancel || prior_moves;
+        factor.in_weight = !cancels || prior_moves;
         factor.in_without_priors = false;
         if (target.data_tempering)
           factor.fixed_in_smc = true; // (data tempering leaves the priors unchanged)
-        factor.annealed = annealed_if_in_target && !priors_cancel;
+        factor.annealed = annealed_if_in_target && (!priors_cancel || (!cancels && listed));
         break;
+      }
       case FactorKind::likelihood:
         factor.in_weight = true;
         factor.in_without_priors = true;

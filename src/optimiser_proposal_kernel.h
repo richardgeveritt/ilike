@@ -101,6 +101,9 @@ public:
   void set_blocking(double step_in, double objective_in, size_t repeats_in);
   // (R) robbins_monro's function h
   void set_direction_function(SimulateIndependentProposalPtr direction_in) { this->direction_function = direction_in; }
+  // robbins_monro's C, used as written: it need not be symmetric or positive
+  // definite, as the covariance that holds an optimiser's mass is
+  void set_root_scale(const arma::mat &scale_in) { this->root_scale = scale_in; }
   bool root_finding() const { return this->direction_function != NULL; }
   // (E) newton's line_search = true; lbfgs's memory (lbfgs always searches)
   void set_line_search(bool line_search_in) { this->line_search = line_search_in; }
@@ -143,6 +146,7 @@ protected:
   size_t block_repeats = 1;
   // (R) the function whose zero is sought (NULL: the objective's gradient)
   SimulateIndependentProposalPtr direction_function = NULL;
+  arma::mat root_scale; // (empty: 1)
   // (E) the exact optimisers
   bool line_search = false;
   size_t lbfgs_memory = 10;

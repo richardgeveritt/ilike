@@ -1087,7 +1087,10 @@ void SMCGeneric::add_twisting_lookahead(SMCOutput* current_state)
   arma::colvec &w = generation.unnormalised_log_weights;
   const double before = log_sum_exp(w);
   w = w + H;
-  current_state->log_likelihood = current_state->log_likelihood + log_sum_exp(w) - before;
+  // (the constant the weights are normalised by, and their ESS, are of the new
+  // weights: with the old constant they did not sum to 1, and a step that does
+  // not resample carried that into the evidence)
+  current_state->log_likelihood = current_state->log_likelihood + generation.calculate_log_normalising_constant() - before;
   if (k > 0)
   {
     ControlledStep &previous = this->twist_records[k - 1];

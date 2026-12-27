@@ -6,6 +6,26 @@
 namespace ilike
 {
 
+static void block_needs(std::vector<FactorNeed> &needs, const std::string &variable)
+{
+  FactorNeed need;
+  need.kind = FactorNeed::Kind::exact_value;
+  need.who = "gibbs([" + stacked_display_name(variable) + "])";
+  need.because = "a gibbs move draws from the exact conditional distribution";
+  need.advice = "Use a metropolis move.";
+  needs.push_back(need);
+}
+
+void DirichletBlockProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  block_needs(needs, this->variable);
+}
+
+void NormalInverseGammaBlockProposalKernel::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  block_needs(needs, this->variable);
+}
+
 // --- DirichletBlockProposalKernel -------------------------------------------
 
 DirichletBlockProposalKernel::DirichletBlockProposalKernel()

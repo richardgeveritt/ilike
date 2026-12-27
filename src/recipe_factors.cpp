@@ -125,6 +125,10 @@ TargetSpecification target_specification(
       }
       target.kinds.push_back(kind);
       target.approximates.push_back(approximates);
+      // (as get_prior_as_simulate_only_proposal, which draws from these)
+      target.drawn.push_back((kind == FactorKind::prior) &&
+                             (factors[i].contains("prior") || factors[i].contains("simulate_prior") ||
+                              factors[i].contains("simulate_prior_given") || factors[i].contains("drawn_by_model_prior")));
     }
   }
   return target;
@@ -1463,6 +1467,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               size_t iterations_to_store = kf_params[0];
               double steady_state = kf_params[1];
 
+              if (llhd_model.contains("bridges"))
+                stop("kf(...): bridges, in the algorithm section of the imported file, is a setting of the particle filter only.");
               KalmanFilter *inner_kf = get_kalman_filter(
                   data_in, llhd_model, inner_constants,
                   algorithm_parameters, iterations_to_store, false, "");
@@ -1502,6 +1508,8 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // setup functions called before running the method)
               EnsembleShifter *shifter = make_builtin_enk_shifter(shifter_name);
 
+              if (llhd_model.contains("bridges"))
+                stop("enkf(...): bridges, in the algorithm section of the imported file, is a setting of the particle filter only.");
               EnsembleKalmanFilter *inner_enkf = get_ensemble_kalman_filter(
                   rng_in, data_in, llhd_model, inner_constants,
                   algorithm_parameters, number_of_ensemble_members, shifter,
@@ -2822,12 +2830,46 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
 
 }
 
+// The factors that a Kalman or ensemble Kalman method would leave out: every
+// factor of the target is used, drawn from, or refused here. used[i]: a
+// measurement of the update. chosen: likelihood = [...] names the factors, so
+// those it does not name are left out on purpose.
+static void refuse_factors_left_out(const RecipeValue &model, const std::vector<bool> &used,
+                                    const std::vector<size_t> &chosen, const std::string &can_use)
+{
+  const RecipeValue &factors = model["factor"];
+  std::vector<std::string> names;
+  if (model.contains("factor_names") && model["factor_names"].is_string())
+    names = model["factor_names"].as_strings();
+  for (size_t i = 0; i < factors.size(); ++i)
+  {
+    if (used[i] || !factors[i].is_list())
+      continue;
+    const RecipeValue &factor = factors[i];
+    if (!chosen.empty() && (std::find(chosen.begin(), chosen.end(), i) == chosen.end()))
+      continue;
+    // the priors that are drawn from; a surrogate, which is not in the target;
+    // the data's density given a latent Gaussian measurement, which the
+    // ensemble filter evaluates
+    if (factor.contains("prior") || factor.contains("simulate_prior") || factor.contains("simulate_prior_given") ||
+        factor.contains("drawn_by_model_prior") || factor.contains("surrogate") || factor.contains("latent_measurement"))
+      continue;
+    const std::string name = ((i < names.size()) && !names[i].empty()) ? names[i] : std::to_string(i + 1);
+    if (factor.contains("evaluate_log_prior"))
+      stop("The factor " + name + " is a prior given by its log density alone. This method draws from the prior and has no weights, so it "
+           "would leave the factor out. Give it with a simulator, or use an algorithm with weights (SMC, or PF for a state-space model).");
+    stop("The factor " + name + " cannot be used by this method, which would leave it out of the likelihood: it uses only " + can_use + ".");
+  }
+}
+
 std::vector<KalmanUpdater *> get_kalman_updaters(const RecipeValue &model,
                                                  const RecipeValue &model_parameters) {
   std::vector<KalmanUpdater *> updaters;
+  std::vector<bool> used;
 
   if (model.contains("factor")) {
     RecipeValue factors = model["factor"];
+    used.assign(factors.size(), false);
 
     for (size_t i = 0; i < factors.size(); ++i) {
 
@@ -2837,6 +2879,7 @@ std::vector<KalmanUpdater *> get_kalman_updaters(const RecipeValue &model,
         if (is_linear_gaussian_data_model(current_factor)) {
           LinearGaussianSpec lg = get_linear_gaussian_data_model(current_factor, model_parameters);
           size_t type = lg.is_function ? 2 : 1;
+          used[i] = true;
 
           if (type == 1) {
             updaters.push_back(new ExactKalmanUpdater(
@@ -2868,8 +2911,8 @@ std::vector<KalmanUpdater *> get_kalman_updaters(const RecipeValue &model,
 
   if (updaters.size() == 0)
     stop("Valid Kalman updater not found.");
-  else
-    return updaters;
+  refuse_factors_left_out(model, used, std::vector<size_t>(), "linear_gaussian(...) measurements");
+  return updaters;
 }
 
 KalmanPredictor *get_kalman_predictor(const RecipeValue &model,
@@ -2905,7 +2948,11 @@ KalmanPredictor *get_kalman_predictor(const RecipeValue &model,
     stop("No transition_models found in model file.");
   }
 
-  stop("Valid Kalman predictor not found.");
+  for (size_t i = 0; i < model["transition_model"].size(); ++i)
+    if (model["transition_model"][i].contains("sde"))
+      stop("The Kalman filter needs a linear Gaussian transition, transition x = linear_gaussian(...); here the state follows an sde(...). "
+           "Use the particle filter or the ensemble Kalman filter, or, for a linear equation, write its exact transition as linear_gaussian(...).");
+  stop("The Kalman filter needs a linear Gaussian transition, transition x = linear_gaussian(...); this model's is of another kind.");
 }
 
 // (QM-6) early rejection in ensemble MCMC: a Gaussian data model whose noise
@@ -3602,9 +3649,11 @@ get_measurement_covariance_estimators(
 
   std::vector<MeasurementCovarianceEstimator *>
       measurement_covariance_estimators;
+  std::vector<bool> used;
 
   if (model.contains("factor")) {
     RecipeValue factors = model["factor"];
+    used.assign(factors.size(), false);
 
     std::vector<size_t> indices_to_use;
     if (factor_indices.size() == 0) {
@@ -3622,6 +3671,7 @@ get_measurement_covariance_estimators(
              "factor.");
       }
 
+      const size_t number_before = measurement_covariance_estimators.size();
       if ((factors[indices_to_use[i]]).is_list()) {
         RecipeValue current_factor = factors[indices_to_use[i]];
         SimulateModelPtr simulate_data_model_in;
@@ -3827,13 +3877,18 @@ get_measurement_covariance_estimators(
               new_measurement_covariance_estimator);
         }
       }
-      // else
-      //{
-      //   stop("For use in an ensemble Kalman method, the factor must be either
-      //   linear Gaussian, non-linear Gaussian, or simulate_model.");
-      // }
+      used[indices_to_use[i]] = (measurement_covariance_estimators.size() > number_before);
     }
   }
+
+  // The update moves the ensemble by a gain computed from the measurements:
+  // with none there is no gain to compute (it was read through a null pointer)
+  if (measurement_covariance_estimators.empty())
+    stop("An ensemble Kalman method (IENKI, EnKF, enkf(...)) needs a likelihood it can predict measurements from: a factor "
+         "linear_gaussian(...) or nonlinear_gaussian(...), or one with a simulator, sbi(..., simulate = ...). This model has none. "
+         "A data statement such as y ~ norm(theta, 1) is not used by these methods: write it as "
+         "factor f = linear_gaussian(y, theta, 1, 1) (data, state, matrix, covariance).");
+  refuse_factors_left_out(model, used, factor_indices, "linear_gaussian(...), nonlinear_gaussian(...) and simulators, sbi(..., simulate = ...)");
 
   return measurement_covariance_estimators;
 

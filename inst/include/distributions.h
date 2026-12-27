@@ -270,10 +270,12 @@ Evaluates the log of the Poisson mass function with rate `rate` at the point
 `x`.
 */
 inline double dpois(double x, double rate) {
-  if ((rate <= 0))
+  if ((rate < 0))
     return double(NAN);
-  if (x < 0)
+  if ((x < 0) || (x != std::floor(x)))
     return -arma::datum::inf;
+  if (rate == 0) // (all its mass at 0)
+    return (x == 0) ? 0.0 : -arma::datum::inf;
   return x * log(rate) - rate - std::lgamma(x + 1);
 }
 
@@ -528,8 +530,11 @@ inline double rtnorm(RandomNumberGenerator &rng, double min, double max) {
     return rnorm(rng);
   }
 
+  // one finite limit: normal draws until one is inside, which accepts at least
+  // 16% of them up to 1 standard deviation beyond the mean; further out (where
+  // it accepted almost none), the exponential proposal of Robert (1995)
   if (max == arma::datum::inf) {
-    if (min >= 0.0) {
+    if ((min >= 0.0) && (min <= 1.0)) {
       while (true) {
         double z = rnorm(rng);
         if (z >= min)
@@ -1014,8 +1019,9 @@ inline double dgamma(double x, double shape, double rate) {
     return double(NAN);
   if (x < 0)
     return -arma::datum::inf;
+  // (at 0 with shape 1 the power of x is 1, not 0*log(0))
   return -boost::math::lgamma<double>(shape) + shape * log(rate) +
-         (shape - 1.0) * log(x) - rate * x;
+         ((shape == 1.0) ? 0.0 : (shape - 1.0) * log(x)) - rate * x;
 }
 
 /*!

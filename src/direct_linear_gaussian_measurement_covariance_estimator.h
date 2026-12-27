@@ -64,6 +64,7 @@ public:
   
   arma::mat get_measurement_matrix() const;
 
+  bool has_sqrt_adjustment() const { return true; }
   arma::mat get_sqrt_adjustment(const arma::mat &Sigma,
                                 const arma::mat &HSigmaHt,
                                 double inverse_incremental_temperature) const;

@@ -271,6 +271,9 @@ time_index_item <- function(index, w)
 first_state_item <- function(w, observed = NULL)
 {
   priors = w$target_factors[vapply(w$factors[w$target_factors], is_prior_factor, logical(1))]
+  # (it is not drawn from: it weights the first particles)
+  if (!all(vapply(w$factors[priors], is_drawn_prior, logical(1))))
+    not_described("a prior given by its log density alone, beside the state's distribution at the first step")
   if (length(observed) > 0)
     return(paste0("First state: ", paste(vapply(observed, w$document$code, character(1)), collapse = ", "), " is its first data",
                   if (length(priors) > 0) paste0(", and the rest is drawn from $p$: ", paste(vapply(priors, function(k) describe_factor(k, w), character(1)), collapse = "; ")) else ""))

@@ -61,7 +61,8 @@ inline std::vector<size_t> stratified_resample(const arma::colvec &log_weights,
   size_t j = 0;
   for (size_t i=0; i<n; ++i)
   {
-    while(cw[j] < v[i])
+    // (the last cumulative weight is 1 up to rounding, which may be below v[i])
+    while((j + 1 < cw.n_elem) && (cw[j] < v[i]))
     {
       j = j+1;
     }
