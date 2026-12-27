@@ -1,0 +1,12 @@
+// A move for continuous variables on a parameter that is on a grid: refused.
+data { y = 0.3 }
+
+model {
+  x ~ grid([-1, 0, 0.5, 2], [0, 0, 0, 0])
+  y ~ norm(x, 1)
+}
+
+algorithm walk {
+  move m = metropolis(norm_rw(x, 1))
+  termination = iterations(10)
+}

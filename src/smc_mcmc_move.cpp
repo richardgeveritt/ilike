@@ -3313,18 +3313,21 @@ void SMCMCMCMove::run_steps(SMCOutput* current_state, const Parameters* conditio
       }
     // (WP) the output keeps each particle's final state
     this->mark_final_states(current_state->back());
+    
+    const double previous_log_normalising_constant = current_state->log_likelihood;
+    current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
+    // (after the ratio above, which computes this generation's ESS. The
+    // number is the output's Target: the steps so far, not the generations
+    // kept in memory)
     if (standalone && this->show_progress && !this->progress_counts_iterations)
     {
       std::string status;
       double fraction = this->sequencer.progress_fraction(status);
       std::ostringstream text;
-      text << "target " << current_state->number_of_smc_iterations() + 1 << ", " << status
+      text << "target " << current_state->get_smc_iteration() + 1 << ", " << status
            << ", ESS " << int(current_state->back().ess);
       ProgressReporter::instance().update((fraction < 0.0) ? 0.0 : 100.0*fraction, text.str());
     }
-    
-    const double previous_log_normalising_constant = current_state->log_likelihood;
-    current_state->log_likelihood = current_state->log_likelihood + current_state->calculate_latest_log_normalising_constant_ratio();
     // (ML4) the running estimate, at this generation's theta
     if (this->held_update && this->held_update->reweights())
       this->held_update->record_generation(current_state->log_likelihood,

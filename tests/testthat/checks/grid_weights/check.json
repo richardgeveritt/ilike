@@ -1,0 +1,46 @@
+{
+  "description": "The weights of a grid prior are divided by their sum, in the density as in the draws.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "algorithm": "smc",
+      "seed": 1,
+      "parameters": {
+        "x": [
+          0.5
+        ]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -1.790067421,
+          "tolerance": 1e-08,
+          "source": "exact: the normalised weight of 0.5 times the normal density at 0.3"
+        }
+      ]
+    },
+    {
+      "function": "SMC_with_MCMC",
+      "algorithm": "smc",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -1.179622,
+          "tolerance": 0.04,
+          "source": "exact: the sum over the four values"
+        },
+        {
+          "quantity": "mean",
+          "variable": "x",
+          "element": 1,
+          "value": 0.280102,
+          "tolerance": 0.06,
+          "source": "exact: the sum over the four values"
+        }
+      ]
+    }
+  ]
+}

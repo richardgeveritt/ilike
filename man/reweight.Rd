@@ -42,7 +42,8 @@ with a rate; otherwise 1).}
 
 \item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
-\item{seed}{(optional) The seed of the random numbers, for factors that are estimated (default 1).}
+\item{seed}{(optional) The seed of the random numbers, for a scoring rule computed by simulation (default 1). A factor that is an estimate of a
+likelihood (a filter, ABC, a synthetic likelihood, a variable integrated out by simulation) is refused, except with \code{prior_power}.}
 
 \item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }

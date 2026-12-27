@@ -25,10 +25,11 @@ test_that("simulated tempering with moves in random order is written, and gives 
   expect_gt(min(visits) / sum(visits), 0.1)
 })
 
-test_that("score_fit by each particle, and the path of a part of a state, are written out", {
-  f = wll_file(c("model {", "  v ~ norm(0, 3)", "  x ~ norm(0, 1)", "  factor l += -0.5 * exp(-v) * x^2 - 0.5 * v", "}", "algorithm smc {", "  move m = nuts([v, x], step = 0.2, metric = hierarchical(upper = [v], lower = [x], features = [1, v]), adapt = score_fit())",
-                 "  termination = iterations(4)", "  sequence = annealing(power, [0, 0.5, 1])", "}"))
-  wll_written(ilike::write_algorithm(ilike::SMC(f, number_of_particles = 50), format = "markdown"), c("Adaptation, by `score_fit`", "Each particle adapts for itself"))
+test_that("score_fit in a chain, and the path of a part of a state, are written out", {
+  file = function(sequence = NULL) wll_file(c("model {", "  v ~ norm(0, 3)", "  x ~ norm(0, 1)", "  factor l += -0.5 * exp(-v) * x^2 - 0.5 * v", "}", "algorithm a {",
+    "  move m = nuts([v, x], step = 0.2, metric = hierarchical(upper = [v], lower = [x], features = [1, v]), adapt = score_fit())", "  termination = iterations(4)", sequence, "}"))
+  wll_written(ilike::write_algorithm(ilike::MCMC(file(), initial_values = list(list(v = 0, x = 0))), format = "markdown"), "Adaptation, by `score_fit`")
+  expect_error(suppressMessages(ilike::write_algorithm(ilike::SMC(file("  sequence = annealing(power, [0, 0.5, 1])"), number_of_particles = 50))), "Use smc_adapt")
   dir = tempfile(); dir.create(dir)
   writeLines(c("model {", "  x ~ norm(0, 1)", "  v ~ norm(0.4, 0.7)", "  transition v = linear_gaussian(state = [x, v], matrix = [[0.4, 0.5]], covariance = 0.2, given = [x])", "  transition x = linear_gaussian(state = [v, x], matrix = [[0.9, 0.7]], covariance = 0.5)",
                "  factor o = linear_gaussian(data = y, state = [v, x], matrix = [[1, 0.5]], covariance = 0.4)", "  time = ssm(i, 0, 4, t, 0, dt, 1, 1)", "}", "algorithm f { }"), file.path(dir, "in.ilike"))

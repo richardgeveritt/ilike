@@ -196,6 +196,9 @@ namespace ilike
     }
     bool has_points_variable() const { return !this->points_variable.empty(); }
     const std::string& get_points_variable() const { return this->points_variable; }
+    // (C4640) whether the estimate is a function of the caller's variables: its
+    // points are one of them, and the terms at each point are not estimates
+    bool draws_nothing_given_points() const;
     // (AS7) at the caller's parameters x, each point's value (its weight's log)
     // and gradient in the integrated variable
     void point_values_and_gradients(const Parameters &x, arma::colvec &values, std::vector<arma::mat> &gradients);

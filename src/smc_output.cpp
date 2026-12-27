@@ -280,11 +280,27 @@ bool SMCOutput::compute_weighted_mean_sign(double &mean_sign) const
     mean_sign = arma::dot(w, last.flat_signs);
     return true;
   }
-  if ((last.particles.size() == 0) || !last.particles[0]->records_signs())
+  if ((last.particles.size() == 0) || !last.particles[0])
     return false;
+  // (a run without a results folder keeps no record of its moves, and so no
+  // signs in one: they are then read from the particles' current estimates.
+  // Without them the evidence was that of the absolute values)
+  const bool recorded = last.particles[0]->records_signs();
+  if (!recorded)
+  {
+    const Particle &first = last.particles[0]->back();
+    if ((first.factor_variables == NULL) || !first.factor_variables->may_be_negative())
+      return false;
+  }
   std::vector<double> signs;
   for (auto &p : last.particles)
   {
+    if (!recorded)
+    {
+      const Particle &particle = p->back();
+      signs.push_back((particle.factor_variables != NULL) ? particle.factor_variables->sign() : 1.0);
+      continue;
+    }
     // (the sign of the particle's current estimate: a chain's last point)
     std::vector<double> chain;
     p->fill_signs(chain);

@@ -1,3 +1,4 @@
+#include <limits>
 #include "finite_state_filter_factor.h"
 #include "particle_filter.h"
 #include "caller_tempering.h"
@@ -90,14 +91,23 @@ Parameters FiniteStateFilterFactor::conditioned_on(const Parameters &input) cons
   return output;
 }
 
+// (FS10) the caller's point: k observations and a share r of the next (every
+// observation when no caller is followed)
+void FiniteStateFilterFactor::caller_point(const Parameters &input, size_t &k, double &r) const
+{
+  k = std::numeric_limits<size_t>::max();
+  r = 0.0;
+  if (!this->followed_variable.empty())
+    caller_tempering_point(input[this->followed_variable][0], this->filter->number_of_times(), this->followed_anneal, k, r);
+}
+
 double FiniteStateFilterFactor::likelihood_evaluate(const Parameters &input) const
 {
   if (!this->followed_variable.empty())
   {
-    // (FS10) the caller's point: k observations and a share r of the next
     size_t k = 0;
     double r = 0.0;
-    caller_tempering_point(input[this->followed_variable][0], this->filter->number_of_times(), this->followed_anneal, k, r);
+    this->caller_point(input, k, r);
     return this->filter->finite_state_log_likelihood(this->conditioned_on(input), this->states, NULL, NULL, "forward(inner)", NULL, k, r);
   }
   if (this->sum != NULL) // (C3060)
@@ -126,7 +136,11 @@ arma::mat FiniteStateFilterFactor::evaluate_second_gradient(const std::string &v
   const std::vector<std::string> names = this->path_variables();
   if ((std::find(names.begin(), names.end(), variable1) != names.end()) || (std::find(names.begin(), names.end(), variable2) != names.end()))
     return arma::mat(input[variable1].n_elem, input[variable2].n_elem, arma::fill::zeros);
-  return this->filter->finite_state_hessian(variable1, variable2, this->conditioned_on(input), this->states, "forward(inner)");
+  // (at the caller's point, as the value)
+  size_t k = 0;
+  double r = 0.0;
+  this->caller_point(input, k, r);
+  return this->filter->finite_state_hessian(variable1, variable2, this->conditioned_on(input), this->states, "forward(inner)", k, r);
 }
 
 void FiniteStateFilterFactor::smooth(const Parameters &input, bool pairwise, FiniteStateSmoothing &out) const
@@ -163,7 +177,11 @@ arma::mat FiniteStateFilterFactor::likelihood_evaluate_gradient(const std::strin
   std::vector<arma::mat> gradients;
   if (this->evaluate_with_gradients(std::vector<std::string>(1, variable), input, NULL, gradients)) // (C3060)
     return gradients[0];
-  return this->filter->finite_state_gradient(variable, this->conditioned_on(input), this->states, "forward(inner)");
+  // (at the caller's point, as the value)
+  size_t k = 0;
+  double r = 0.0;
+  this->caller_point(input, k, r);
+  return this->filter->finite_state_gradient(variable, this->conditioned_on(input), this->states, "forward(inner)", k, r);
 }
 
 bool FiniteStateFilterFactor::evaluate_with_gradients(const std::vector<std::string> &variables, const Parameters &input,

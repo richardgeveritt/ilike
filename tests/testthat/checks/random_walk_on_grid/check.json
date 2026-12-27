@@ -1,0 +1,18 @@
+{
+  "description": "A random walk on a parameter that takes the values of a grid is refused.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "walk",
+      "seed": 1,
+      "initial_values": {
+        "x": [
+          0
+        ]
+      },
+      "error": "x is discrete (x ~ grid(...))"
+    }
+  ]
+}

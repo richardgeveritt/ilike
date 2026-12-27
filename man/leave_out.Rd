@@ -48,7 +48,8 @@ posterior that has not seen the future: use \code{tune_rate(..., split = "forwar
 
 \item{constants}{(optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.}
 
-\item{seed}{(optional) The seed of the folds and of estimated factors (default 1).}
+\item{seed}{(optional) The seed of the folds and of a scoring rule computed by simulation (default 1). A factor that is an estimate of a
+likelihood is refused.}
 
 \item{model_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }

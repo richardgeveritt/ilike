@@ -173,7 +173,7 @@ void ESJDAdaptor::compute_metric(SMCOutput* current_state)
   Particles &generation = current_state->back();
   std::vector<std::string> block = split_stacked_name(this->variable);
   std::vector<size_t> offsets;
-  const Transform* transform = ((this->proposal != NULL) && !this->model_scale) ? this->proposal->get_transform() : NULL;
+  const Transform* transform = this->jump_transform();
   arma::mat points = population_points(generation, block, offsets, transform);
   arma::colvec weights;
   size_t K = split_stacked_name(this->variable).size();
@@ -246,9 +246,14 @@ void observe_tuned_proposal(const Particle &current,
   }
 }
 
+const Transform* ESJDAdaptor::jump_transform() const
+{
+  return ((this->proposal != NULL) && !this->model_scale) ? this->proposal->get_transform() : NULL;
+}
+
 double ESJDAdaptor::squared_jump(const Parameters &before, const Parameters &after) const
 {
-  const Transform* transform = ((this->proposal != NULL) && !this->model_scale) ? this->proposal->get_transform() : NULL;
+  const Transform* transform = this->jump_transform();
   arma::colvec x0 = (transform != NULL) ? transform->transform(before).get_colvec(this->variable) : before.get_colvec(this->variable);
   arma::colvec x1 = (transform != NULL) ? transform->transform(after).get_colvec(this->variable) : after.get_colvec(this->variable);
   return this->mahalanobis(x1 - x0);

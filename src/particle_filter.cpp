@@ -2149,10 +2149,10 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
       return recursion.get_log_likelihood();
     if (steps[t].second)
       observed_done = observed_done + 1;
-    if (partial)
-      return recursion.get_log_likelihood();
     if (filtering != NULL)
       filtering->push_back(recursion.filtering());
+    if (partial)
+      return recursion.get_log_likelihood();
     previous.swap(current);
   }
   return recursion.get_log_likelihood();
@@ -2168,17 +2168,21 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
 // at the same context (set_generation_context) and with the previous time's
 // parameters on the transition's old side, as complete_data_gradient has them.
 arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, const Parameters &conditioned_on_parameters,
-                                                size_t states_given, const std::string &who)
+                                                size_t states_given, const std::string &who, size_t observed_limit, double share)
 {
   FiniteStateSmoothing smoothed;
+  size_t T = 0; // (the steps gone through: all of them, or up to the caller's point)
   {
     std::vector<arma::colvec> filtering;
     std::vector<arma::mat> transitions;
-    smoothed.log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
-    // (a point of zero likelihood, e.g. a gradient move's proposal outside the
+    smoothed.log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who, NULL,
+                                                                observed_limit, share);
+    T = filtering.size();
+    // (no observation taken in yet: the log-likelihood is 0 everywhere. And
+    // a point of zero likelihood, e.g. a gradient move's proposal outside the
     // parameters' range: its proposal is rejected whatever the gradient there;
     // zero, as a uniform prior's gradient is outside its range)
-    if (!std::isfinite(smoothed.log_likelihood) || (filtering.size() != this->finite_state_steps().size()))
+    if (!std::isfinite(smoothed.log_likelihood) || (T == 0))
     {
       const arma::mat theta = conditioned_on_parameters[variable];
       return arma::mat(theta.n_rows, theta.n_cols, arma::fill::zeros);
@@ -2204,10 +2208,10 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
   const CategoricalTransitionKernel* categorical = (layout.variables.size() == 1) ? dynamic_cast<const CategoricalTransitionKernel*>(transition) : NULL;
   // (FS9) the steps (one per observation time, or with steps between them)
   const std::vector<std::pair<size_t, bool>> steps = this->finite_state_steps();
-  const size_t T = steps.size();
   const size_t K = smoothed.smoothing.n_cols;
   const arma::mat theta = conditioned_on_parameters[variable];
   arma::mat gradient(theta.n_rows, theta.n_cols, arma::fill::zeros);
+  size_t observed_done = 0;
   auto at_value = [&](size_t j) { return this->finite_state_at(layout, j, conditioned_on_parameters); };
   std::vector<Parameters> previous, current;
   for (size_t t = 0; t < T; ++t)
@@ -2217,6 +2221,11 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
     current.clear();
     for (size_t j = 0; j < K; ++j)
       current.push_back(at_value(j + 1));
+    // the power of this step's measurements: 1, or the caller's share of its next observation
+    const double power = (steps[t].second && (observed_done == observed_limit)) ? share : 1.0;
+    if (steps[t].second)
+      ++observed_done;
+    auto power_of = [&](size_t f) { return this->finite_state_measured(f) ? power : 1.0; }; // (not the state's prior)
     std::vector<size_t> blocks, lagged_blocks;
     if (steps[t].second)
       for (size_t f : this->measurement_factors)
@@ -2240,7 +2249,7 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
             Particle pair(current[j], this->factors.get(), NULL, NULL);
             pair.previous_self = &before;
             pair.evaluate_likelihoods(&one);
-            gradient = gradient + weight*pair.direct_get_gradient_of_log(variable, &one);
+            gradient = gradient + power*weight*pair.direct_get_gradient_of_log(variable, &one);
           }
         }
       }
@@ -2254,7 +2263,7 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
         VectorIndex one(f);
         Particle particle(current[j], this->factors.get(), NULL, NULL);
         particle.evaluate_likelihoods(&one);
-        gradient = gradient + weight*particle.direct_get_gradient_of_log(variable, &one);
+        gradient = gradient + power_of(f)*weight*particle.direct_get_gradient_of_log(variable, &one);
       }
     }
     if (t > 0)
@@ -2336,14 +2345,17 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
 // then E[S1 S2^T | y] = sum_j alpha_T(j) M_T(j) and E[S] = sum_j alpha_T(j) m_T(j).
 // O(T K^2 d1 d2). The transition's blocks need categorical(matrix = P).
 arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, const std::string &variable2,
-                                               const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who)
+                                               const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who,
+                                               size_t observed_limit, double share)
 {
   const arma::mat theta1 = conditioned_on_parameters[variable1], theta2 = conditioned_on_parameters[variable2];
   const arma::uword d1 = theta1.n_elem, d2 = theta2.n_elem;
   std::vector<arma::colvec> filtering;
   std::vector<arma::mat> transitions;
-  const double log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
-  if (!std::isfinite(log_likelihood) || (filtering.size() != this->finite_state_steps().size()))
+  const double log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who, NULL,
+                                                                  observed_limit, share);
+  const size_t T = filtering.size(); // (the steps gone through, as in the gradient)
+  if (!std::isfinite(log_likelihood) || (T == 0))
     return arma::mat(d1, d2, arma::fill::zeros); // (zero likelihood here: as the gradient, FS4)
   FiniteStateSmoothing smoothed;
   smooth_finite_state(filtering, transitions, true, smoothed);
@@ -2407,12 +2419,12 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
   };
   // (FS9) the steps (one per observation time, or with steps between them)
   const std::vector<std::pair<size_t, bool>> steps = this->finite_state_steps();
-  const size_t T = steps.size();
   const size_t K = smoothed.smoothing.n_cols;
   auto at_value = [&](size_t j) { return this->finite_state_at(layout, j, conditioned_on_parameters); };
   arma::mat expected(d1, d2, arma::fill::zeros);
   std::vector<arma::colvec> m1(K), m2(K), next_m1(K), next_m2(K);
   std::vector<arma::mat> M(K), next_M(K);
+  size_t observed_done = 0;
   std::vector<Parameters> previous, current;
   for (size_t t = 0; t < T; ++t)
   {
@@ -2421,6 +2433,11 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
     current.clear();
     for (size_t j = 0; j < K; ++j)
       current.push_back(at_value(j + 1));
+    // the power of this step's measurements: 1, or the caller's share of its next observation
+    const double power = (steps[t].second && (observed_done == observed_limit)) ? share : 1.0;
+    if (steps[t].second)
+      ++observed_done;
+    auto power_of = [&](size_t f) { return this->finite_state_measured(f) ? power : 1.0; }; // (not the state's prior)
     std::vector<size_t> blocks, lagged_blocks;
     if (steps[t].second)
       for (size_t f : this->measurement_factors)
@@ -2443,9 +2460,9 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
             pair.previous_self = &before;
             pair.evaluate_likelihoods(&one);
             const arma::uword k = i + j*K;
-            l1[k] += arma::vectorise(pair.direct_get_gradient_of_log(variable1, &one));
-            l2[k] += (variable2 == variable1) ? arma::vectorise(pair.direct_get_gradient_of_log(variable1, &one))
-                                              : arma::vectorise(pair.direct_get_gradient_of_log(variable2, &one));
+            l1[k] += power*arma::vectorise(pair.direct_get_gradient_of_log(variable1, &one));
+            l2[k] += (variable2 == variable1) ? power*arma::vectorise(pair.direct_get_gradient_of_log(variable1, &one))
+                                              : power*arma::vectorise(pair.direct_get_gradient_of_log(variable2, &one));
             const double weight = smoothed.pairwise(i, j, t - 1);
             if (weight > 0.0)
             {
@@ -2454,7 +2471,7 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
                 output = hmm_variables->get_output(f);
               if (output == NULL)
                 Rcpp::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
-              expected += weight*output->get_second_gradient_of_log(variable1, variable2, hmm->with_previous(current[j], previous[i]));
+              expected += power*weight*output->get_second_gradient_of_log(variable1, variable2, hmm->with_previous(current[j], previous[i]));
             }
           }
       }
@@ -2468,9 +2485,10 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
         VectorIndex one(f);
         Particle particle(current[j], this->factors.get(), NULL, NULL);
         particle.evaluate_likelihoods(&one);
-        e1[j] += arma::vectorise(particle.direct_get_gradient_of_log(variable1, &one));
-        e2[j] += (variable2 == variable1) ? arma::vectorise(particle.direct_get_gradient_of_log(variable1, &one))
-                                          : arma::vectorise(particle.direct_get_gradient_of_log(variable2, &one));
+        const double block_power = power_of(f);
+        e1[j] += block_power*arma::vectorise(particle.direct_get_gradient_of_log(variable1, &one));
+        e2[j] += (variable2 == variable1) ? block_power*arma::vectorise(particle.direct_get_gradient_of_log(variable1, &one))
+                                          : block_power*arma::vectorise(particle.direct_get_gradient_of_log(variable2, &one));
         const double weight = smoothed.smoothing(t, j);
         if (weight > 0.0)
         {
@@ -2481,7 +2499,7 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
             output = vector_variables->get_output(f);
           if (output == NULL)
             Rcpp::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
-          expected += weight*output->get_second_gradient_of_log(variable1, variable2, current[j]);
+          expected += block_power*weight*output->get_second_gradient_of_log(variable1, variable2, current[j]);
         }
       }
     }

@@ -359,13 +359,23 @@ public:
           joined_names = joined_names + (joined_names.empty() ? "" : ";") + name;
         try
         {
-          RecipeValue transform = this->move_transform(NULL, joined_names, true);
+          RecipeValue transform = this->move_transform(NULL, joined_names, true, MovingLimitsUse::numbers);
           if (!transform.is_null())
             laplace.push_back(transform, "transform");
         }
         catch (...)
         {
         }
+        // (the discrete ones, which have no Gaussian approximation: Laplace refuses them)
+        RecipeValue discrete = RecipeValue::list();
+        for (const std::string &name : names)
+        {
+          std::string family;
+          if (this->discrete_parameter(name, family))
+            discrete.push_back(RecipeValue(family), name);
+        }
+        if (discrete.size() > 0)
+          laplace.push_back(discrete, "discrete");
         this->recipe.push_back(laplace, "laplace");
       }
     }
@@ -478,6 +488,9 @@ public:
     output.push_back(this->foreign_files, "foreign_files");
     output.push_back(RecipeValue(this->uses_foreign), "uses_foreign");
     output.push_back(RecipeValue(this->element_file), "element_file");
+    const std::vector<std::string> undefined = this->undefined_names();
+    if (!undefined.empty())
+      output.push_back(RecipeValue(undefined), "undefined");
     output.push_back(RecipeValue(this->notes), "notes");
     output.push_back(RecipeValue(this->warnings), "warnings");
     return output;
@@ -504,6 +517,8 @@ private:
   std::vector<Declaration> declarations;
   std::map<std::string, std::string> constant_types; // (IF1 (e)) a constant's declared type
   std::map<std::string, Declaration> data_declarations; // (IF1 (d)) data declared with a type
+  std::set<std::string> copied_matrices; // (the matrices that pro(…) copies: B becomes B_1, B_2, …)
+  bool user_written_prior = false;   // (a prior written as a function: the parameters it draws are not known)
   bool user_written_factors = false; // (a prior or factor written as a function: its variables are not known)
   std::vector<RecipeValue> declared_targets; // (the model section's top-level x ~ … statements)
   std::set<std::string> integrated_names;
@@ -4912,7 +4927,10 @@ private:
             std::map<std::string, std::string> renamed = node_copies;
             if (reads_matrix)
               for (const std::string &a : matrices)
+              {
                 renamed[a] = a + "_" + std::to_string(pass);
+                this->copied_matrices.insert(a);
+              }
             RecipeValue copied_statement = this->pro_indexed(pro_renamed(st, renamed), copied_names);
             RecipeValue range = RecipeValue::list();
             range.push_back(RecipeValue(std::string("binary")), "expression");
@@ -5042,7 +5060,10 @@ private:
       }
       // (IF1) what the declarations are checked against
       if ((keyword == "prior" || keyword == "factor") && (op == "="))
+      {
         this->user_written_factors = true;
+        this->user_written_prior = this->user_written_prior || (keyword == "prior");
+      }
       if (op == "~" && keyword.empty())
         this->declared_targets.push_back(statement);
       if ((keyword == "integrate") && (kind_of(statement["target"]) == "name"))
@@ -6763,6 +6784,32 @@ private:
         factor.push_back(RecipeValue(true), "latent_field_prior"); // (for MCMC's prior as proposal)
         std::vector<const ModelStatement*> unary_statements;
         for (const ModelStatement &st : block.unary) unary_statements.push_back(&st);
+        // each element is one of its declared values: density 0 elsewhere (the
+        // unary terms are defined between and beyond the values, so without
+        // these a proposal that leaves them would be accepted)
+        std::vector<ModelStatement> domains;
+        for (size_t j = 0; j < block.declarations.size(); ++j)
+        {
+          ModelStatement inside = block.declarations[j];
+          RecipeValue element = RecipeValue::list();
+          element.push_back(RecipeValue("index"), "expression");
+          element.push_back(name_element(block.x, inside.node), "target");
+          element.push_back(inside.indices, "indices");
+          RecipeValue parts = RecipeValue::list();
+          parts.push_back(positioned(element, inside.node), "");
+          for (double v : block.domains[block.declaration_domain[j]])
+            parts.push_back(number_element(v, inside.node), "");
+          RecipeValue value = RecipeValue::list();
+          value.push_back(RecipeValue("vector"), "expression");
+          value.push_back(parts, "elements");
+          inside.op = "domain";
+          inside.value = positioned(value, inside.node);
+          inside.variable = block.x + "_independence";
+          inside.observed = true;
+          inside.indices = RecipeValue::list();
+          domains.push_back(inside);
+        }
+        for (const ModelStatement &st : domains) unary_statements.push_back(&st);
         if (this->plate_possible(unary_statements))
         {
           const std::string suffix = "unnormalised_independence_" + block.x;
@@ -7034,7 +7081,7 @@ private:
       for (const ModelStatement &st : (user_moves ? std::vector<ModelStatement>() : base))
       {
         std::string f = st.value["function"].as_string();
-        if ((f != "bern") && (f != "binom") && (f != "categorical") && (f != "pois") && (f != "geom") && (f != "negbinom"))
+        if ((f != "bern") && (f != "binom") && (f != "categorical") && (f != "pois") && (f != "geom") && (f != "negbinom") && (f != "grid"))
           this->error(st.node, "the general engine moves " + x + "'s elements by gibbs moves, so its base measure is a discrete "
                                "distribution per element (bern, binom, categorical, …), unless the block gives its own moves "
                                "(e.g. for (i in 1:n) move m = metropolis(norm_rw(" + x + "[i], 0.5))).");
@@ -9525,6 +9572,15 @@ private:
       CodeContext inner;
       std::string loop = this->sum_loop(expression, context, inner);
       std::string total = "ilike_sum" + std::to_string(++this->sum_temporaries);
+      if (reduction(expression) != "sum")
+      {
+        // (C4780) the largest or smallest term (-Inf or Inf for no terms, and NaN if a term is)
+        const std::string term = total + "_term";
+        return "([&]() { double " + total + " = " + ((reduction(expression) == "max") ? "-" : "") + "std::numeric_limits<double>::infinity(); " + loop +
+               " { const double " + term + " = " + this->scalar_code(expression["body"], inner) + "; if (" +
+               this->replaces_extreme(reduction(expression), term, this->dual_mode ? "value_of(" + total + ")" : total) + ") " + total + " = " + term +
+               "; } return " + total + "; }())";
+      }
       return "([&]() { double " + total + " = 0.0; " + loop + " " + total + " += " +
              this->scalar_code(expression["body"], inner) + "; return " + total + "; }())";
     }
@@ -9639,7 +9695,7 @@ private:
       }
       if (f == "min" || f == "max")
       {
-        if (arguments.size() != 2) this->error(expression, f + " takes two arguments.");
+        if (arguments.size() != 2) this->error(expression, f + " takes two arguments, " + f + "(a, b), or a range, " + f + "(k in 1:n, x[k]).");
         // (both double: a number such as 2 is written as an int literal)
         if (this->dual_mode)
           return "ilike_model_" + f + "_d(" + argument(0) + ", " + argument(1) + ")";
@@ -9946,20 +10002,34 @@ private:
         this->read_parameters(expression[k], found, visited);
   }
 
+  // (C4780) sum, max or min: what sum(k in a:b, ...), max(...) or min(...) does with its terms
+  static std::string reduction(const RecipeValue &expression)
+  {
+    return expression.contains("reduce") ? expression["reduce"].as_string() : std::string("sum");
+  }
+  // whether a term takes the place of the largest (smallest) so far: the first of
+  // equal terms is kept, and a NaN is never passed over
+  std::string replaces_extreme(const std::string &reduce, const std::string &term, const std::string &best) const
+  {
+    const std::string value = this->dual_mode ? "value_of(" + term + ")" : term;
+    return "(" + value + ((reduce == "max") ? " > " : " < ") + best + ") || std::isnan(" + value + ")";
+  }
+
   // (C233) the C++ loop header of sum(k in a:b, ...), and the context of its body
   std::string sum_loop(const RecipeValue &expression, const CodeContext &context, CodeContext &inner)
   {
     const RecipeValue &range = expression["range"];
+    const std::string f = reduction(expression);
     if ((kind_of(range) != "binary") || (range["operator"].as_string() != ":"))
-      this->error(expression, "sum's range is a:b, as in sum(k in 1:n, x[k]).");
+      this->error(expression, f + "'s range is a:b, as in " + f + "(k in 1:n, x[k]).");
     std::string k = expression["index"].as_string();
     if (context.indices.count(k) || this->data_names.count(k) || this->constant_names.count(k) || this->is_deterministic(k))
-      this->error(expression, "sum's index " + k + " is already the name of a loop index, data, a constant or a node.");
+      this->error(expression, f + "'s index " + k + " is already the name of a loop index, data, a constant or a node.");
     std::set<std::string> found;
     this->read_parameters(range, found);
     for (const std::string &index : context.indices) found.erase(index);
     if (!found.empty())
-      this->error(expression, "sum's range depends on the parameter " + *found.begin() + " (it must be known from the data and loops).");
+      this->error(expression, f + "'s range depends on the parameter " + *found.begin() + " (it must be known from the data and loops).");
     inner = context;
     inner.indices.insert(k);
     return "for (int " + k + " = (int)std::lround(" + this->scalar_code(range["left"], context) + "); " + k +
@@ -10344,6 +10414,15 @@ private:
         this->error(call, f + " takes " + form + ".");
     };
     std::string vx = "arma::colvec(arma::vectorise(" + x + "))";
+    if (f == "grid")
+    {
+      check(2, "the values and their log weights");
+      for (size_t k = 0; k < 2; ++k)
+        if (!this->parameters_read(arguments[k], context).empty())
+          this->error(call, std::string("grid: the ") + ((k == 0) ? "values" : "log weights") + " are numbers, data or constants, and read no parameter. "
+                      "For weights that depend on a parameter, give an index k ~ categorical(w) and read the value as values[k].");
+      return "ilike_model_dgrid((double)(" + x + "), " + this->matrix_code(arguments[0], context) + ", " + this->matrix_code(arguments[1], context) + ")";
+    }
     if (f == "categorical")
     {
       check(1, "a vector of probabilities");
@@ -10497,13 +10576,7 @@ private:
     auto found = densities.find(f);
     if (found == densities.end())
     {
-      // grid is a prior of the simple form only (a model whose statements are
-      // all priors with fixed arguments): say so, instead of "unknown"
-      if (f == "grid")
-        this->error(call, "grid is available only in a model whose statements are all priors with fixed arguments: not with a statement "
-                    "for data, a loop, or a prior that reads another parameter, as here. Write the likelihood as a function "
-                    "(factor f = density(log = cpp::f)), or give an index k ~ categorical(w) and read the value as values[k].");
-      this->error(call, "unknown distribution " + f + " in a model statement (norm, lnorm, gamma, invgamma, unif, exp, pois, tnorm, beta, t, cauchy, halfnorm, halfcauchy, halft, vonmises, chisq, weibull, laplace, logis, bern, binom, negbinom, geom, categorical, mvnorm, mvt, multinom, dirichlet, wishart, invwishart, lkj, matnorm, besag, gmrf, pc_bym2_phi, whittle, flat).");
+      this->error(call, "unknown distribution " + f + " in a model statement (norm, lnorm, gamma, invgamma, unif, exp, pois, tnorm, beta, t, cauchy, halfnorm, halfcauchy, halft, vonmises, chisq, weibull, laplace, logis, bern, binom, negbinom, geom, categorical, grid, mvnorm, mvt, multinom, dirichlet, wishart, invwishart, lkj, matnorm, besag, gmrf, pc_bym2_phi, whittle, flat).");
     }
     if (arguments.size() != found->second.first)
       this->error(call, f + " takes " + std::to_string(found->second.first) + " argument(s).");
@@ -11075,6 +11148,14 @@ private:
 
   std::string term_code(const ModelStatement &st, const CodeContext &context)
   {
+    if (st.op == "domain") // (an element of a block's x, and its declared values)
+    {
+      const RecipeValue &parts = st.value["elements"];
+      std::string values;
+      for (size_t k = 1; k < parts.size(); ++k)
+        values += (k > 1 ? ", " : "") + this->scalar_code(parts[k], context);
+      return "ilike_model_in_domain((double)(" + this->scalar_code(parts[0], context) + "), {" + values + "})";
+    }
     if (st.op == "enumerate") // (C3060)
       return "[&]() -> double\n{\n" + indented_code(this->enumerated_values_code(this->enumerated_sums.at(st.variable), context)) + "  return ilike_t - ilike_model_log_total(ilike_total, " +
              std::to_string(this->enumerated_sums.at(st.variable).K) + ");\n}()";
@@ -11085,6 +11166,13 @@ private:
     return this->density_code(st, this->target_code(st, context, false), context);
   }
 
+  // Set while making a draw that is used as a draw of the prior (a move's
+  // proposal, an importance sampler's points), and not as a place to start or a
+  // shape: who draws, for the message. An intrinsic field is then refused
+  // (besag when compiling; gmrf when it draws, since only then is it known
+  // whether Q is singular).
+  std::string drawing_for, drawing_instead;
+  bool tsmc_bridged = false; // (sequence = models(…, bridges = B), B > 0, in the algorithm being lowered)
   std::string random_code(const ModelStatement &st, const CodeContext &context)
   {
     const RecipeValue &call = st.value;
@@ -11151,6 +11239,8 @@ private:
         return "ilike_quantile_logis(" + U + ", " + a(0) + ", " + a(1) + ")";
       this->error(call, "quasi-random points are not available for " + f + ".");
     }
+    if (f == "grid")
+      return "ilike_model_rgrid(rng, " + this->matrix_code(arguments[0], context) + ", " + this->matrix_code(arguments[1], context) + ")";
     if (f == "categorical")
       return "ilike_model_rcategorical(rng, " + vector_argument(0) + ")";
     if (f == "multinom")
@@ -11163,8 +11253,15 @@ private:
              ((arguments.size() == 4) ? "(double)(" + this->scalar_code(arguments[2], context) + "), (double)(" + this->scalar_code(arguments[3], context) + ")"
                                       : std::string("0.5, (2.0/3.0)")) + ")";
     // (C557) an intrinsic prior cannot be drawn from: zeros of x's length (its shape, for Laplace)
+    if ((f == "besag") && !this->drawing_for.empty())
+      this->error(st.node, this->drawing_for + ": " + st.variable + " ~ besag(...) is an intrinsic field, whose prior is improper and cannot be drawn from. " +
+                           this->drawing_instead);
     if (f == "besag")
       return "arma::mat(arma::uword(" + this->scalar_code(arguments[2], context) + "), 1, arma::fill::zeros)";
+    if ((f == "gmrf") && !this->drawing_for.empty())
+      return "ilike_model_rgmrf_proper(rng, " + this->matrix_code(arguments[0], context) + ", " + this->scalar_code(arguments[1], context) + ", " +
+             quoted(this->drawing_for + ": " + st.variable + " ~ gmrf(Q, s) with a singular Q is an intrinsic field, whose prior is improper and cannot be drawn from. " +
+                    this->drawing_instead) + ")";
     if (f == "gmrf")
       return "ilike_model_rgmrf(rng, " + this->matrix_code(arguments[0], context) + ", " + this->scalar_code(arguments[1], context) + ")";
     if (f == "dirichlet_process")
@@ -11572,8 +11669,20 @@ private:
       CodeContext inner;
       std::string loop = this->sum_loop(expression, context, inner);
       std::string t = "ilike_a" + std::to_string(++this->gradient_temporaries);
-      return "{\n  const double " + t + " = " + adjoint + ";\n  " + loop + "\n  {\n" +
-             indented_code(indented_code(this->gradient_code(expression["body"], t, inner))) + "  }\n}\n";
+      const std::string terms = indented_code(indented_code(this->gradient_code(expression["body"], t, inner)));
+      if (reduction(expression) != "sum")
+      {
+        // (C4780) the derivative of the term chosen, the one scalar_code takes
+        if (terms.empty())
+          return "";
+        const std::string k = expression["index"].as_string(), best = "ilike_best" + std::to_string(this->gradient_temporaries);
+        return "{\n  const double " + t + " = " + adjoint + ";\n  bool " + best + "_any = false;\n  int " + best + " = 0;\n  double " + best +
+               "_value = 0.0;\n  " + loop + "\n  {\n    const double " + best + "_term = " + this->scalar_code(expression["body"], inner) + ";\n    if (!" + best +
+               "_any || " + this->replaces_extreme(reduction(expression), best + "_term", best + "_value") + ")\n    {\n      " + best + "_any = true;\n      " + best +
+               " = " + k + ";\n      " + best + "_value = " + (this->dual_mode ? "value_of(" + best + "_term)" : best + "_term") + ";\n    }\n  }\n  if (" + best +
+               "_any)\n  {\n    const int " + k + " = " + best + ";\n" + terms + "  }\n}\n";
+      }
+      return "{\n  const double " + t + " = " + adjoint + ";\n  " + loop + "\n  {\n" + terms + "  }\n}\n";
     }
     std::string t = "ilike_a" + std::to_string(++this->gradient_temporaries);
     std::string open = "{\n  const double " + t + " = " + adjoint + ";\n";
@@ -11895,35 +12004,53 @@ private:
       // at epsilon = Inf: the kernel is 1), passed on to s — a parameter
       // written by its name, or an expression or node, through
       // matrix_adjoint_code as mvnorm's mean (C3700: a node written element by
-      // element was called without its element, which did not compile); not
-      // with respect to epsilon or the scale
-      Arguments given = this->split_arguments(call);
-      if (given.positional.size() < 2)
+      // element was called without its element, which did not compile), and
+      // the same for epsilon and the scale
+      Arguments split = this->split_arguments(call);
+      std::map<std::string, RecipeValue> given(split.named.begin(), split.named.end());
+      if (split.positional.size() >= 1) given["summaries"] = split.positional[0];
+      if (split.positional.size() >= 2) given["epsilon"] = split.positional[1];
+      if (!given.count("summaries") || !given.count("epsilon"))
         this->error(call, "abc_gaussian(s, epsilon): the simulated data and the tolerance epsilon are needed.");
-      const RecipeValue &s_argument = given.positional[0];
-      std::string code = "{\n  arma::colvec ilike_y = arma::vectorise(" + this->target_code(st, context, false) + ");\n"
-                         "  const arma::mat ilike_sm = " + this->matrix_code(s_argument, context) + ";\n"
-                         "  arma::colvec ilike_s = arma::vectorise(ilike_sm);\n"
-                         "  double ilike_e = " + this->scalar_code(given.positional[1], context) + ";\n"
-                         "  arma::colvec ilike_sc = " + (given.has("scale") ? "arma::vectorise(" + this->matrix_code(given.named["scale"], context) + ")"
-                                                                          : std::string("arma::colvec(1, arma::fill::ones)")) + ";\n"
-                         "  if (ilike_sc.n_elem == 1) ilike_sc = arma::colvec(ilike_s.n_elem, arma::fill::value(ilike_sc(0)));\n"
-                         "  arma::colvec ilike_d = std::isfinite(ilike_e) ? arma::colvec((ilike_y - ilike_s)/arma::square(ilike_e*ilike_sc))\n"
-                         "                                                : arma::colvec(ilike_s.n_elem, arma::fill::zeros);\n";
-      if ((kind_of(s_argument) == "name") && !this->data_names.count(s_argument["name"].as_string()) &&
-          !this->constant_names.count(s_argument["name"].as_string()) && !this->is_deterministic(s_argument["name"].as_string()))
-        code += "  if (arma::mat *ilike_gv = ilike_G.find(" + quoted(s_argument["name"].as_string()) +
-                ")) *ilike_gv += arma::reshape(ilike_d, ilike_gv->n_rows, ilike_gv->n_cols);\n";
-      else
-      {
+      const bool scaled = given.count("scale") > 0;
+      // an argument's derivative (a column, in its elements' order) passed on to
+      // it: a parameter written by its name, or an expression or node
+      auto pass = [&](const RecipeValue &argument, const std::string &value, const std::string &derivative) -> std::string {
+        if ((kind_of(argument) == "name") && !this->data_names.count(argument["name"].as_string()) &&
+            !this->constant_names.count(argument["name"].as_string()) && !this->is_deterministic(argument["name"].as_string()))
+          return "  if (arma::mat *ilike_gv = ilike_G.find(" + quoted(argument["name"].as_string()) +
+                 ")) *ilike_gv += arma::reshape(" + derivative + ", ilike_gv->n_rows, ilike_gv->n_cols);\n";
         // (a node that is one number, s <- exp(u), goes through the scalar chain rule)
         arma::uword rows = 0, columns = 0;
-        const std::string node = ((kind_of(s_argument) == "name") && this->is_deterministic(s_argument["name"].as_string())) ? s_argument["name"].as_string() : "";
+        const std::string node = ((kind_of(argument) == "name") && this->is_deterministic(argument["name"].as_string())) ? argument["name"].as_string() : "";
         const bool number = !node.empty() && !this->is_whole_node(node) && !this->looped_node(node, rows, columns);
-        std::string chain = number ? this->gradient_code(s_argument, "ilike_model_scalar(arma::mat(ilike_d), " + quoted(this->expression_description(s_argument)) + ")", context)
-                                   : this->matrix_adjoint_code(s_argument, "arma::mat(arma::reshape(ilike_d, ilike_sm.n_rows, ilike_sm.n_cols))", context);
-        if (!chain.empty())
-          code += indented_code(chain);
+        const std::string chain = number ? this->gradient_code(argument, "ilike_model_scalar(arma::mat(" + derivative + "), " + quoted(this->expression_description(argument)) + ")", context)
+                                         : this->matrix_adjoint_code(argument, "arma::mat(arma::reshape(" + derivative + ", " + value + ".n_rows, " + value + ".n_cols))", context);
+        return chain.empty() ? chain : indented_code(chain); };
+      // with r_j = (y_j - s_j)/(epsilon scale_j), the log density is
+      // sum_j [-log(epsilon scale_j) - r_j^2/2] and a constant: its derivative is
+      // r_j/(epsilon scale_j) in s_j, sum_j (r_j^2 - 1)/epsilon in epsilon, and
+      // (r_j^2 - 1)/scale_j in scale_j (their sum, when there is one scale)
+      const bool reads_scale = scaled && !this->parameters_read(given["scale"], context).empty();
+      std::string code = "{\n  arma::colvec ilike_y = arma::vectorise(" + this->target_code(st, context, false) + ");\n"
+                         "  const arma::mat ilike_sm = " + this->matrix_code(given["summaries"], context) + ";\n"
+                         "  arma::colvec ilike_s = arma::vectorise(ilike_sm);\n"
+                         "  double ilike_e = " + this->scalar_code(given["epsilon"], context) + ";\n"
+                         "  const arma::mat ilike_scm = " + (scaled ? this->matrix_code(given["scale"], context) : std::string("arma::mat(1, 1, arma::fill::ones)")) + ";\n"
+                         "  arma::colvec ilike_sc = arma::vectorise(ilike_scm);\n"
+                         "  if (ilike_sc.n_elem == 1) ilike_sc = arma::colvec(ilike_s.n_elem, arma::fill::value(ilike_sc(0)));\n"
+                         "  const bool ilike_kernel = std::isfinite(ilike_e); // (at epsilon = Inf the kernel is 1)\n"
+                         "  arma::colvec ilike_d(ilike_s.n_elem, arma::fill::zeros), ilike_q(ilike_s.n_elem, arma::fill::zeros);\n"
+                         "  if (ilike_kernel)\n  {\n    ilike_d = (ilike_y - ilike_s)/arma::square(ilike_e*ilike_sc);\n"
+                         "    ilike_q = arma::square((ilike_y - ilike_s)/(ilike_e*ilike_sc)) - 1.0;\n  }\n";
+      code += pass(given["summaries"], "ilike_sm", "ilike_d");
+      code += "  const double ilike_de = ilike_kernel ? arma::accu(ilike_q)/ilike_e : 0.0;\n";
+      code += indented_code(this->gradient_code(given["epsilon"], "ilike_de", context));
+      if (reads_scale)
+      {
+        code += "  arma::colvec ilike_dsc = ilike_q/ilike_sc;\n"
+                "  if (ilike_scm.n_elem == 1) ilike_dsc = arma::colvec(1, arma::fill::value(arma::accu(ilike_dsc)));\n";
+        code += pass(given["scale"], "ilike_scm", "ilike_dsc");
       }
       return code + "}\n";
     }
@@ -12075,6 +12202,8 @@ private:
       }
       return code + "}\n";
     }
+    if (f == "grid") // (discrete, and its arguments read no parameter)
+      return "";
     // (FS7) categorical(q) with q reading no parameter: its target is discrete,
     // so the term adds nothing to any gradient (or second derivative); no code
     // (the one-hot gradient of C545 aside)
@@ -12526,6 +12655,8 @@ private:
 
   std::string term_gradient_code(const ModelStatement &st, const CodeContext &context)
   {
+    if (st.op == "domain") // (its element is discrete)
+      return "";
     if (st.op == "enumerate") // (C3060)
       return this->enumerated_gradient_code(this->enumerated_sums.at(st.variable), context);
     if (st.op == "+=")
@@ -13520,17 +13651,44 @@ private:
   // A term is drawn in its statement's turn (the file's order) unless it reads an
   // element that has still to be drawn; then it is put off until the variable's
   // last statement. In an order that is right already, the draws are those of a
-  // plain loop. Not for sizes that are parameters: the elements to be drawn are
-  // not known before the first statement.
-  bool draws_by_element(const std::vector<const ModelStatement*> &statements) const
+  // plain loop. Where a statement's elements are not known yet at the variable's
+  // first statement (a loop to a parameter that is drawn between the two), every
+  // element counts as one that may still be drawn (2, for 1) until the last.
+  // The parameters a statement's elements depend on: its loops' ends and its indices.
+  std::set<std::string> element_bounds(const ModelStatement &st) const
+  {
+    std::set<std::string> bounds;
+    for (const ModelLoop &loop : st.loops) { this->read_parameters(loop.from, bounds); this->read_parameters(loop.to, bounds); }
+    for (size_t i = 0; i < st.indices.size(); ++i) this->read_parameters(st.indices[i], bounds);
+    for (const ModelLoop &loop : st.loops) bounds.erase(loop.index);
+    return bounds;
+  }
+  bool draws_by_element(const std::vector<const ModelStatement*> &statements)
   {
     for (const ModelStatement* st : statements)
     {
-      std::set<std::string> bounds;
-      for (const ModelLoop &loop : st->loops) { this->read_parameters(loop.from, bounds); this->read_parameters(loop.to, bounds); }
-      for (const ModelLoop &loop : st->loops) bounds.erase(loop.index);
-      if (whole_statement(*st) || ordered_element(*st) || !bounds.empty())
+      if (whole_statement(*st) || ordered_element(*st))
         return false;
+      const std::set<std::string> bounds = this->element_bounds(*st);
+      if (bounds.empty())
+        continue;
+      if (bounds.count(st->variable))
+        return false;
+      // (what its terms read may not be known: then in the file's order)
+      CodeContext context;
+      context.prior = true;
+      for (const ModelLoop &loop : st->loops) context.indices.insert(loop.index);
+      this->row_reads_of = st->variable;
+      try
+      {
+        this->argument_reads_code(*st, context);
+      }
+      catch (std::exception &)
+      {
+        this->row_reads_of.clear();
+        return false;
+      }
+      this->row_reads_of.clear();
     }
     return true;
   }
@@ -13545,15 +13703,27 @@ private:
       position += " + (size_t)(" + this->index_code(st.indices[1], context) + ")*ilike_rows_" + v;
     return waiting + "[" + position + "] = " + value + ";\n";
   }
+  // whether the elements of one of these statements depend on a parameter drawn later
+  bool elements_to_come(const std::vector<const ModelStatement*> &statements, const std::set<std::string> &to_come) const
+  {
+    for (const ModelStatement* st : statements)
+      for (const std::string &name : this->element_bounds(*st))
+        if (to_come.count(name))
+          return true;
+    return false;
+  }
   // after the variable is allocated: every element to be drawn is marked
-  std::string element_order_open(const std::vector<const ModelStatement*> &statements)
+  // (to_come: the parameters that are drawn later)
+  std::string element_order_open(const std::vector<const ModelStatement*> &statements, const std::set<std::string> &to_come = std::set<std::string>())
   {
     const std::string v = statements[0]->variable;
     std::string code = "const size_t ilike_rows_" + v + " = parameters[" + quoted(v) + "].n_rows;\n"
-                       "std::vector<char> ilike_waiting_" + v + "(parameters[" + quoted(v) + "].n_elem, 0);\n"
+                       "std::vector<char> ilike_waiting_" + v + "(parameters[" + quoted(v) + "].n_elem, " + (this->elements_to_come(statements, to_come) ? "2" : "0") + ");\n"
                        "std::vector<std::function<bool()>> ilike_later_" + v + ";\n";
     for (const ModelStatement* st : statements)
     {
+      if (this->elements_to_come({st}, to_come))
+        continue;
       CodeContext context, fresh;
       context.prior = fresh.prior = true;
       for (const ModelLoop &loop : st->loops) context.indices.insert(loop.index);
@@ -13577,7 +13747,7 @@ private:
   }
   static std::string element_order_close(const std::string &v)
   {
-    return "ilike_model_draw_waiting(ilike_later_" + v + ", " + quoted(v) + ");\n";
+    return "ilike_model_draw_waiting(ilike_later_" + v + ", " + quoted(v) + ", ilike_waiting_" + v + ");\n";
   }
 
   // the reads of a statement: its target (a parameter) and its distribution's arguments
@@ -13599,6 +13769,8 @@ private:
     }
     if (st.op == "+=")
       return this->reads_code(st.value, context, false);
+    if (st.op == "domain")
+      return this->reads_code(st.value["elements"][0], context, false);
     if (ordered_element(st)) // (C2790)
       return this->statement_reads_code(ordered_draw(st), context) + "if ((double)(" + this->scalar_code(st.value["arguments"][1], context) +
              ") > 1.5)\n{\n" + this->reads_code(st.value["arguments"][2], context, false) + "}\n";
@@ -13622,7 +13794,7 @@ private:
     // (categorical's target is one number, but its argument is the whole vector
     // of probabilities: read as one number, only w[1] was listed)
     const std::string f = st.value["function"].as_string();
-    const bool vector_arguments = whole_target(f) || (f == "categorical");
+    const bool vector_arguments = whole_target(f) || (f == "categorical") || (f == "grid");
     const RecipeValue &arguments = st.value["arguments"];
     for (size_t k = 0; k < arguments.size(); ++k)
       code += this->reads_code(arguments[k], context, vector_arguments);
@@ -15266,6 +15438,41 @@ inline double ilike_model_dcategorical(double x, const arma::colvec &p)
   if (std::isnan(log_total) || !(chosen > 0.0)) return -std::numeric_limits<double>::infinity();
   return std::log(chosen) - log_total;
 }
+// x ~ grid(values, log_weights): the value v_k with probability
+// exp(w_k)/sum_j exp(w_j) (x is matched to a value to a relative 1e-10)
+inline double ilike_model_grid_total(const arma::mat &values, const arma::mat &w)
+{
+  if ((values.n_elem != w.n_elem) || (w.n_elem == 0))
+    Rcpp::stop("grid: the values (" + std::to_string(values.n_elem) + ") and their log weights (" + std::to_string(w.n_elem) + ") differ in number.");
+  const double largest = w.max();
+  double total = 0.0;
+  for (arma::uword k = 0; k < w.n_elem; ++k) total += std::exp(w(k) - largest);
+  return largest + std::log(total);
+}
+inline double ilike_model_dgrid(double x, const arma::mat &values, const arma::mat &w)
+{
+  const double total = ilike_model_grid_total(values, w);
+  for (arma::uword k = 0; k < values.n_elem; ++k)
+    if (std::abs(values(k) - x) <= 1e-10*std::max(1.0, std::abs(x))) return w(k) - total;
+  return -std::numeric_limits<double>::infinity();
+}
+inline double ilike_model_rgrid(RandomNumberGenerator &rng, const arma::mat &values, const arma::mat &w)
+{
+  const double total = ilike_model_grid_total(values, w);
+  double u = runif(rng);
+  for (arma::uword k = 0; k + 1 < values.n_elem; ++k)
+  {
+    u -= std::exp(w(k) - total);
+    if (u < 0.0) return values(k);
+  }
+  return values(values.n_elem - 1);
+}
+// 0 when x is one of the values declared for it (x[i] in {...}), and density 0 elsewhere
+inline double ilike_model_in_domain(double x, std::initializer_list<double> values)
+{
+  for (double v : values) if (x == v) return 0.0;
+  return -std::numeric_limits<double>::infinity();
+}
 inline double ilike_model_rcategorical(RandomNumberGenerator &rng, const arma::colvec &p)
 {
   double u = runif(rng)*arma::accu(p), cumulative = 0.0;
@@ -15854,6 +16061,14 @@ inline arma::mat ilike_model_rgmrf(RandomNumberGenerator &rng, const arma::mat &
   for (arma::uword i = 0; i < z.n_elem; ++i) z(i) = rnorm(rng);
   return arma::mat(s*arma::solve(arma::trimatu(R), z));
 }
+// (for a draw that is used as one: stops when there is none)
+inline arma::mat ilike_model_rgmrf_proper(RandomNumberGenerator &rng, const arma::mat &Q, double s, const char *message)
+{
+  const arma::mat x = ilike_model_rgmrf(rng, Q, s);
+  if ((s != 0.0) && !arma::any(arma::vectorise(x) != 0.0))
+    Rcpp::stop(message);
+  return x;
+}
 inline double ilike_model_dlkj(const arma::mat &R, double eta)
 {
   // density det(R)^(eta - 1)/c_d(eta), Lewandowski, Kurowicka & Joe (2009):
@@ -15919,8 +16134,11 @@ inline bool ilike_model_must_wait(const std::vector<double> &reads, double varia
 }
 // the terms put off, each drawn once what it reads has been: forward and
 // backward passes in turn, so that a recursion either way takes one or two
-inline void ilike_model_draw_waiting(std::vector<std::function<bool()>> &later, const char *variable)
+inline void ilike_model_draw_waiting(std::vector<std::function<bool()>> &later, const char *variable, std::vector<char> &waiting)
 {
+  for (char &w : waiting) // (every statement has had its turn: what is left of these is never drawn)
+    if (w == 2)
+      w = 0;
   for (bool forward = true; !later.empty(); forward = !forward)
   {
     std::vector<std::function<bool()>> left;
@@ -17271,14 +17489,31 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             chunk += "parameters[" + quoted(st.variable) + "] = arma::mat(" + rows + ", " + cols + ", arma::fill::zeros);\n";
           }
           if (reads_itself.count(st.variable))
-            chunk += this->element_order_open(own_statements[st.variable]);
+          {
+            std::set<std::string> to_come;
+            for (const auto &left : statements_left)
+              if ((left.second > 0) && (left.first != st.variable))
+                to_come.insert(left.first);
+            chunk += this->element_order_open(own_statements[st.variable], to_come);
+          }
         }
         std::string assign;
         this->drawing_ordered = ordered_element(st);
+        // (an inner prior's draws are the points of is(...) or smc(...); laplace(...) takes only their shape)
+        if (inner)
+          for (const Integration &integration : this->integrations)
+            if (((integration.variable == st.variable) || (std::find(integration.variables.begin(), integration.variables.end(), st.variable) !=
+                                                          integration.variables.end())) && (kind_of(integration.method) == "call") &&
+                (integration.method["function"].as_string() != "laplace"))
+            {
+              this->drawing_for = "integrate " + st.variable + " with " + integration.method["function"].as_string() + "(...)";
+              this->drawing_instead = "Use laplace(...), which needs no draws, or give " + st.variable + " moves of its own.";
+            }
         if (whole_statement(st))
           assign = "parameters[" + quoted(st.variable) + "] = " + this->random_code(st, loop_context) + ";\n";
         else
           assign = this->target_code(st, loop_context, true) + " = " + this->random_code(st, loop_context) + ";\n";
+        this->drawing_for.clear();
         if (reads_itself.count(st.variable))
           assign = this->element_order_draw(st, assign, loop_context);
         CodeContext fresh2;
@@ -21405,7 +21640,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     node.push_back(RecipeValue(laplace ? "laplace" : (smc ? "smc" : "is")), "type");
     if (laplace && !joint)
       // (self-reading allowed: only x's shape is taken from the draw; C555: rw1, rw2, ar1)
-      node.push_back(this->placeholder(this->latent_simulator(integration.node, u, "integrate " + u + " with laplace(…)", true),
+      node.push_back(this->placeholder(this->latent_simulator(integration.node, u, "integrate " + u + " with laplace(…)", true,
+                                                              false, NULL, "", true),
                                        "simulate_prior_given"), "simulate");
     // (B2) the variables' shapes from a draw of the inner prior (all of them,
     // given the outer parameters)
@@ -24178,6 +24414,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     // build_algorithm
     RecipeValue annealed;
     std::vector<std::string> kernel_names;
+    std::string gradient_kind; // (the proposal in it that uses gradients, if one does)
     // (stage A) the variables the move changes, where known (the parameters
     // of an annealed move's proposal, for the check that its kernel leaves them alone)
     std::set<std::string> moved;
@@ -24263,6 +24500,13 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     }
     if (kind == "unary")
       return this->affine_in(expression["operand"], x, why);
+    if ((kind == "sum") && (reduction(expression) != "sum"))
+    {
+      if (!this->reads_name(expression["body"], x))
+        return true;
+      why = reduction(expression) + "(…) of terms depending on " + x;
+      return false;
+    }
     if (kind == "sum")
       return this->affine_in(expression["body"], x, why); // (C233: a sum of affine terms; its range reads no parameters)
     if (kind == "binary")
@@ -24958,7 +25202,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           if ((st.indices.size() > 0) || whole_target(f))
             vector = true;
           if ((f == "bern") || (f == "binom") || (f == "pois") || (f == "negbinom") || (f == "geom") || (f == "categorical") ||
-              (f == "multinom"))
+              (f == "multinom") || (f == "grid"))
             discrete = true;
         }
       bool dirichlet = false;
@@ -25122,6 +25366,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             std::string f = st.value["function"].as_string();
             if (f == "bern")
               states = {0.0, 1.0};
+            else if (f == "grid")
+            {
+              // (its values: numbers, or data or a constant known when compiling)
+              if (!this->numeric(substitute(st.value["arguments"][0], constants), number) &&
+                  !this->compile_time_matrix(st.value["arguments"][0], number))
+                this->error(call, "gibbs(" + variable + "): the values of " + variable + "'s grid are not known when compiling: give them, "
+                                  "gibbs(" + variable + ", values = [...]).");
+              states.assign(number.begin(), number.end());
+            }
             else if (f == "binom" && this->numeric(substitute(st.value["arguments"][0], constants), number) &&
                      number.n_elem == 1)
               for (double v = 0.0; v <= number(0); v += 1.0)
@@ -25164,6 +25417,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             }
             break;
           }
+        if (const RecipeValue* simple = this->simple_grid_prior(variable))
+        {
+          const RecipeValue &values = (*simple)["parameters"][0];
+          if (values.is_numeric())
+          {
+            number = values.as_matrix();
+            states.assign(number.begin(), number.end());
+          }
+        }
         if (states.empty())
         {
           // not discrete: a normal full conditional (C206), or a gamma,
@@ -25392,6 +25654,64 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return names;
   }
 
+  // The names that the model's statements read and the file does not define: a
+  // message for each, with the line that reads it. Such a file still compiles,
+  // since a run may give the value (initial_values, parameters = ). Not looked
+  // for where a name can come from somewhere the compiler does not see: a prior
+  // written as a function, a state-space model (its parameters may be those of
+  // the file that imports it).
+  std::vector<std::string> undefined_names()
+  {
+    std::vector<std::string> messages;
+    if (this->user_written_prior || this->state_space)
+      return messages;
+    std::set<std::string> known = this->importing_variables;
+    known.insert(this->copied_matrices.begin(), this->copied_matrices.end());
+    for (const std::string &name : this->model_parameter_names()) known.insert(name);
+    for (const ModelStatement &st : this->model_statements) known.insert(st.variable);
+    for (const Declaration &d : this->declarations) known.insert(d.name);
+    for (const auto &prior : this->builtin_priors) known.insert(prior.first);
+    known.insert(this->path_variable_names.begin(), this->path_variable_names.end());
+    for (const auto &index : this->sequence_maxima) known.insert(index.first);
+    // (as the file has them: some statements are taken out of the list above,
+    // for a sum over a variable or a factor made of them. And what an algorithm
+    // or an integrate line names: a variable its sequence sets, or one that has
+    // no distribution, which a move changes)
+    for (size_t t = 0; t < this->trees.size(); ++t)
+      for (size_t k = 0; k < this->trees[t]["sections"].size(); ++k)
+      {
+        const RecipeValue &section = this->trees[t]["sections"][k];
+        const std::string kind = section["section"].as_string();
+        if (kind == "model")
+        {
+          this->distributed_variables(section, known);
+          for (size_t i = 0; i < section["statements"].size(); ++i)
+            if (section["statements"][i].contains("keyword") && (section["statements"][i]["keyword"].as_string() == "integrate"))
+              names_in_static(section["statements"][i], known);
+        }
+        else if (kind == "algorithm")
+          names_in_static(section, known);
+      }
+    for (const ModelStatement &st : this->model_statements)
+    {
+      std::set<std::string> reads;
+      this->read_parameters(st.value, reads);
+      for (size_t i = 0; i < st.indices.size(); ++i) this->read_parameters(st.indices[i], reads);
+      for (const ModelLoop &loop : st.loops) { this->read_parameters(loop.from, reads); this->read_parameters(loop.to, reads); }
+      for (const ModelLoop &loop : st.loops) reads.erase(loop.index);
+      for (const std::string &name : reads)
+      {
+        if (known.count(name) || (name.compare(0, 6, "ilike_") == 0))
+          continue;
+        known.insert(name); // (one message a name)
+        const std::string line = st.node.is_list() && st.node.contains("line") ? "line " + std::to_string((int)st.node["line"].as_double()) + ": " : "";
+        messages.push_back(line + name + " is not defined in the file (it has no distribution and is not data, a constant or a node), so a run stops "
+                           "unless it is given a value for it. Check its spelling, or define it, for example constants { " + name + " = ... }.");
+      }
+    }
+    return messages;
+  }
+
   // (C2240) for weighting = backward: the priors known not to be on the whole
   // real line, each with the parameters its support depends on (reads: the
   // variable, and those in the bounds of a unif or tnorm) and the transform
@@ -25587,7 +25907,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     if (st.value.contains("namespace") && !st.value["namespace"].as_string().empty())
       return false;
     const std::string f = st.value["function"].as_string();
-    static const std::set<std::string> not_intervals = {"pois", "negbinom", "geom", "binom", "bern", "categorical", "dirichlet", "ilike_ordered"};
+    static const std::set<std::string> not_intervals = {"pois", "negbinom", "geom", "binom", "bern", "categorical", "grid", "dirichlet", "ilike_ordered"};
     if (not_intervals.count(f) || whole_target(f) || row_target(st))
       return false;
     double a, b;
@@ -25821,8 +26141,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
 
   // which moves can use limits that are not numbers: none (an optimiser, an
   // ensemble), those whose limits read nothing the move changes (it needs
-  // second derivatives, or one element at a time), or all
-  enum class MovingLimitsUse { none, fixed_in_move, all };
+  // second derivatives, or one element at a time), or all. numbers: limits that
+  // are numbers but not the same for every element (Laplace's automatic scale)
+  enum class MovingLimitsUse { none, numbers, fixed_in_move, all };
 
   // transform = auto | none | [log(x), logit(p), logit(p, a, b), lower(x, a), upper(x, b)]
   // for the moved variables (a stacked name's parts); NULL for none
@@ -25935,6 +26256,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if (use != MovingLimitsUse::none) // (TL)
       {
         item = this->automatic_limits(x);
+        if (!item.is_null() && (use == MovingLimitsUse::numbers) && item.contains("reads"))
+          item = RecipeValue();
         if (!item.is_null() && limits_read(item, together) && ((use == MovingLimitsUse::fixed_in_move) || !item.contains("limits_gradient")))
           item = RecipeValue(); // (it moves on its own scale, as with transform = none)
       }
@@ -26045,8 +26368,21 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   bool discrete_parameter(const std::string &name, std::string &family)
   {
     static const std::set<std::string> families = {"bern", "binom", "categorical", "pois", "geom", "negbinom", "multinom",
-                                                   "dirichlet_process", "pitman_yor"};
+                                                   "dirichlet_process", "pitman_yor", "grid"};
     bool any = false;
+    // (a latent block whose elements' values are declared)
+    for (const DeclaredBlock &block : this->declared_blocks)
+      if (block.latent && (block.x == name))
+      {
+        family = name + "[...] in {...}";
+        return true;
+      }
+    // (a grid in a model of simple priors, which has no generated statements)
+    if (this->simple_grid_prior(name) != nullptr)
+    {
+      family = name + " ~ grid(...)";
+      return true;
+    }
     for (const ModelStatement &st : this->model_statements)
       if ((st.op == "~") && !st.observed && (st.variable == name))
       {
@@ -26054,10 +26390,55 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             !families.count(st.value["function"].as_string()))
           return false;
         if (!any)
-          family = st.value["function"].as_string();
+          family = name + " ~ " + st.value["function"].as_string() + "(...)";
         any = true;
       }
     return any;
+  }
+
+  // whether a move's variable is known to be a single number: an element, or a
+  // parameter with a distribution of one number and no index
+  bool one_number(const RecipeValue &moved) const
+  {
+    if ((kind_of(moved) == "vector") && (moved["elements"].size() == 1))
+      return this->one_number(moved["elements"][0]);
+    if (kind_of(moved) == "index")
+    {
+      for (size_t k = 0; k < moved["indices"].size(); ++k)
+        if ((kind_of(moved["indices"][k]) != "number") && (kind_of(moved["indices"][k]) != "name"))
+          return false;
+      return !is_row(moved);
+    }
+    if (kind_of(moved) != "name")
+      return false;
+    const std::string x = moved["name"].as_string();
+    bool found = false;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "~") && !st.observed && (st.variable == x))
+      {
+        if ((st.indices.size() > 0) || (kind_of(st.value) != "call") || whole_target(st.value["function"].as_string()))
+          return false;
+        found = true;
+      }
+    if (found)
+      return true;
+    static const std::set<std::string> numbers = {"norm", "lnorm", "gamma", "unif", "exp", "tnorm", "beta", "t", "cauchy"};
+    for (const RecipeValue &factor : this->factor_entries)
+      if (factor.is_list() && factor.contains("prior") && factor["prior"].is_list() && factor["prior"].contains("type") &&
+          factor["prior"].contains("variables") && (factor["prior"]["variables"].as_string() == x))
+        return numbers.count(factor["prior"]["type"].as_string()) > 0;
+    return false;
+  }
+
+  // the entry of x ~ grid(values, log_weights) among the simple priors (NULL if none)
+  const RecipeValue* simple_grid_prior(const std::string &name) const
+  {
+    for (const RecipeValue &factor : this->factor_entries)
+      if (factor.is_list() && factor.contains("prior") && factor["prior"].is_list() && factor["prior"].contains("type") &&
+          (factor["prior"]["type"].as_string() == "grid") && factor["prior"].contains("variables") &&
+          (factor["prior"]["variables"].as_string() == name))
+        return &factor["prior"];
+    return nullptr;
   }
 
   // a proposal made for continuous variables on a discrete parameter:
@@ -26117,8 +26498,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     {
       std::string family;
       if (this->discrete_parameter(name, family))
-        this->error(call, f + " is a proposal for continuous variables, and " + name + " is discrete (" + name + " ~ " + family +
-                          "(...)): its values would not stay whole numbers, or no proposal would be accepted. Use gibbs(" + name +
+        this->error(call, f + " is a proposal for continuous variables, and " + name + " is discrete (" + family +
+                          "): its values would not stay whole numbers, or no proposal would be accepted. Use gibbs(" + name +
                           ") or gibbs(" + name + ", values = [...]), metropolis(flip(" + name + "[j])) on elements that are 0 or 1, "
                           "metropolis(grid_rw(" + name + ", [...])), locally_balanced, gibbs_with_gradients or discrete_langevin, "
                           "or a proposal of your own (cpp::).");
@@ -26420,9 +26801,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
   // conditional_smc(u) on u in the model (CS2b-4).
   // (L9) given_statements, suffix: the functions of another distribution of
   // z's elements (averaged(…) { … }'s q), named with the suffix
+  // shape_only: the draw gives z's size and nothing else (Laplace)
   std::string latent_simulator(const RecipeValue &where, const std::string &z, const std::string &who, bool self_reading = false,
                                bool rows_allowed = false, const std::vector<ModelStatement> *given_statements = NULL,
-                               const std::string &suffix = "")
+                               const std::string &suffix = "", bool shape_only = false)
   {
     const std::vector<ModelStatement> &statements = (given_statements != NULL) ? *given_statements : this->model_statements;
     std::string name = "ilike_latent_simulate_" + z + suffix;
@@ -26462,6 +26844,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(where, who + ": " + z + " has no distribution in " + (given_statements ? "the block" : "the model statements") + " (" + z + " ~ …).");
     if (this->latent_simulators.count(z + suffix))
       return name;
+    if (!shape_only)
+    {
+      this->drawing_for = who;
+      this->drawing_instead = "Use a random walk, gibbs or a gradient move on " + z + ".";
+    }
     std::string body = "Parameters parameters = ilike_given;\n";
     std::string own_body;
     bool allocated = false;
@@ -26509,6 +26896,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       fresh_log.prior = true;
       own_body += "{\n" + hoist.declarations + this->loops_code(st, fresh_log, term, "") + "}\n";
     }
+    this->drawing_for.clear();
     body += "Parameters ilike_own;\nilike_own[" + quoted(z) + "] = parameters[" + quoted(z) + "];\nreturn ilike_own;\n";
     this->deferred_function_code += "Parameters " + name + "(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n" + body + "}\n\n";
     this->deferred_function_code += "arma::mat ilike_latent_log_own_" + z + suffix + "(const Parameters &parameters)\n{\n"
@@ -27324,6 +27712,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     spec.push_back(RecipeValue(std::string("ilike_tsmc_s")), "variable");
     spec.push_back(this->placeholder(simulate, "simulate_prior"), "simulate_prior");
     spec.push_back(RecipeValue(routes), "routes");
+    this->tsmc_bridged = bridges > 0.0;
     return spec;
   }
 
@@ -29271,11 +29660,38 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return gradient_kinds.count(kind) > 0;
   }
 
+  // the first built-in proposal in a move that uses gradients (inside
+  // metropolis_hastings(…), choose([…]), multiple_try(…), …); empty: none
+  static std::string gradient_builtin(const RecipeValue &value)
+  {
+    if (!value.is_list())
+      return "";
+    if ((kind_of(value) == "call") && value["namespace"].as_string().empty() && uses_gradient(value["function"].as_string()))
+      return value["function"].as_string();
+    for (size_t i = 0; i < value.size(); ++i)
+    {
+      const std::string found = gradient_builtin(value[i]);
+      if (!found.empty())
+        return found;
+    }
+    return "";
+  }
+
+  // birth_death(…, at = end) with intermediate targets: they hold the new
+  // entries' density, which reads the earlier entries, and its gradient is not
+  // written; so no move at those targets may use gradients
+  void refuse_gradient_with_births_at_end(const RecipeValue &where, const std::string &who, const std::string &name, const std::string &kind)
+  {
+    if (!kind.empty())
+      this->error(where, who + ": move " + name + " uses gradients (" + kind + "), which are not available yet at the intermediate targets of "
+                         "birth_death(…, at = end) (the new entries' density reads the earlier entries). Use a move without gradients "
+                         "(such as metropolis(mvnorm_rw(…))) there.");
+  }
+
   // The parameters read by an argument of a distribution in which the
   // generated gradient has no term: the number of trials of binom (a whole
-  // number), and the tolerance and the scale of abc_gaussian. Such a
-  // parameter's gradient leaves that statement out (it is taken as zero
-  // there). Each with the words for a message.
+  // number). Such a parameter's gradient leaves that statement out (it is
+  // taken as zero there). Each with the words for a message.
   std::map<std::string, std::string> parameters_without_derivative()
   {
     std::map<std::string, std::string> found;
@@ -29284,7 +29700,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       if ((st.op != "~") || (kind_of(st.value) != "call") || !st.value["namespace"].as_string().empty())
         continue;
       const std::string f = st.value["function"].as_string();
-      if ((f != "binom") && (f != "abc_gaussian"))
+      if (f != "binom")
         continue;
       CodeContext context;
       for (const ModelLoop &loop : st.loops) context.indices.insert(loop.index);
@@ -29293,12 +29709,8 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         for (const std::string &name : this->parameters_read(argument, context))
           found.emplace(name, what);
       };
-      if ((f == "binom") && (given.positional.size() >= 1))
+      if (given.positional.size() >= 1)
         add(given.positional[0], "the number of trials of binom");
-      if ((f == "abc_gaussian") && (given.positional.size() >= 2))
-        add(given.positional[1], "the tolerance of abc_gaussian");
-      if ((f == "abc_gaussian") && given.named.count("scale"))
-        add(given.named.at("scale"), "the scale of abc_gaussian");
     }
     return found;
   }
@@ -29320,7 +29732,17 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     const std::string outer = call["function"].as_string();
     std::string kind = outer;
     RecipeValue moved = !arguments.positional.empty() ? arguments.positional[0] : RecipeValue();
-    if (!uses_gradient(kind))
+    // an optimiser climbs the gradient, so with a term missing from it it
+    // stops at another point (unless every factor is differenced)
+    static const std::set<std::string> optimisers = {"sgd", "adam", "newton", "lbfgs", "pgd"};
+    const bool optimiser = optimisers.count(kind) > 0;
+    if (optimiser && arguments.has("gradient") && (kind_of(arguments.named.at("gradient")) == "call"))
+    {
+      const Arguments estimate = this->split_arguments(arguments.named.at("gradient"));
+      if (estimate.has("factors") && is_name_node(estimate.named.at("factors"), "all"))
+        return;
+    }
+    if (!uses_gradient(kind) && !optimiser)
     {
       const RecipeValue proposal = !arguments.positional.empty() ? arguments.positional[0]
                                  : (arguments.has("proposal") ? arguments.named["proposal"] : RecipeValue());
@@ -29346,6 +29768,11 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       auto entry = without.find(name);
       if (entry == without.end())
         continue;
+      if (optimiser)
+        this->error(call, outer + "(…) climbs the gradient of the log density, but " + name + " is read by " + entry->second +
+                    ", in which the density has no derivative here: the gradient with respect to " + name + " would leave that statement "
+                    "out, and the optimum found would be wrong. Hold " + name + " at each of its values in turn (write it as data) and "
+                    "compare the optima, or sample it with MCMC.");
       if (!corrected)
         this->error(call, outer + "(…) uses the gradient of the log density (" + kind + "), but " + name + " is read by " + entry->second +
                     ", in which the density has no derivative here: the gradient with respect to " + name + " would leave that statement "
@@ -30173,6 +30600,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           if (std::isfinite(upper))
             inner.push_back(this->parsed_call("f(upper = " + number_text(upper) + ")")["arguments"][0], "upper");
         }
+        // without refreshments the velocity changes only by the bounces' fixed
+        // rule, and a chain in two dimensions or more can stay in one part of
+        // the space for ever (on a standard normal, never near the centre)
+        double refresh_rate = 1.0;
+        for (size_t a = 0; a < arguments.size(); ++a)
+          if ((a < keys.size()) && (keys[a] == "refresh") && this->compile_time_number(arguments[a], refresh_rate) && (refresh_rate == 0.0) &&
+              (arguments.size() > 0) && !this->one_number(arguments[0]))
+            this->warnings.push_back("move " + name + ": " + own + "(…, refresh = 0) never redraws its velocity, so in more than one dimension the chain "
+                                     "may never reach parts of the posterior. Give refresh above 0 (1 is the default).");
         if (own == "local_bps")
           for (size_t a = 0; a < arguments.size(); ++a)
             if ((a < keys.size()) && (keys[a] == "bound") && (kind_of(arguments[a]) == "call"))
@@ -30715,11 +31151,6 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         this->error(arguments.named["log"], kind + ": prior(u) has its log density already (u's statements).");
       variable = prior_arguments.positional[0]["name"].as_string();
       const std::string who = "prior(" + variable + ")";
-      // (an improper field's simulator gives zeros)
-      for (const ModelStatement &st : this->model_statements)
-        if ((st.op == "~") && !st.observed && (st.variable == variable) && (kind_of(st.value) == "call") && (st.value["function"].as_string() == "besag"))
-          this->error(proposal, who + ": " + variable + " ~ besag(...) is an intrinsic field, whose prior is improper and cannot be drawn from. "
-                                "Use a random walk, gibbs or a gradient move on " + variable + ".");
       std::string simulator = this->latent_simulator(proposal, variable, who, true, true);
       const std::string simulate_name = "ilike_prior_proposal_simulate_" + variable;
       const std::string log_name = "ilike_prior_proposal_log_" + variable;
@@ -32211,6 +32642,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     // (U7, C461) sequence = models(…): its recipe entry and model indicator
     RecipeValue tsmc;
     std::string tsmc_indicator;
+    bool intermediate_targets = false; // (a target = …, which may stop between models)
     // (M1) kernel = … (marginal SMC)
     bool has_kernel = false;
     // (G) annealing(…, objective = posterior | whole_posterior): a section entry
@@ -32301,6 +32733,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         {
           if (!saem.is_null())
             this->error(statement, "an algorithm has at most one saem(…) or pgd(…).");
+          this->check_gradient_arguments(value, move_name); // (pgd steps along the gradient; saem's steps are in closed form)
           saem = this->lower_held_update(value);
           held_kind = value["function"].as_string();
           continue;
@@ -32312,6 +32745,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           moves.push_back(this->locally_balanced_move(statement, move_name, value)); // (C540)
         else
           moves.push_back(this->lower_move(statement, move_name, value));
+        moves.back().gradient_kind = gradient_builtin(value);
         if (moves.back().moved.empty())
           this->moved_variables(value, moves.back().moved);
         this->refuse_continuous_on_discrete(value);
@@ -32549,7 +32983,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         method("enk_sequence", node);
       }
       else if (target == "target")
+      {
         method("adaptive_target", this->criterion_node(value, "target"));
+        intermediate_targets = true;
+      }
       else if (target == "resampling")
         method("adaptive_resampling", this->criterion_node(value, "resampling"));
       else if (target == "resampling_scheme")
@@ -33007,6 +33444,9 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           this->error(section, function + "(…, kernel = " + kernel_name + "): a move with a path or sampler of its own (annealed, "
                                "a jump with bridges, or conditional_smc with a kernel other than in an annealed move's kernel) "
                                "cannot be part of another's kernel.");
+        if (m->entry.is_list() && m->entry.contains("birth_death") && m->entry["birth_death"].contains("at_end"))
+          this->refuse_gradient_with_births_at_end(section, "birth_death(…, at = end, bridges = K, kernel = " + kernel_name + ")", kernel_name,
+                                                   ordered[position]->gradient_kind);
         positions.push_back(double(position));
       }
       // (stage A) the kernel's own algorithm, for the path's SMC: its moves'
@@ -33164,6 +33604,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         if (m->moved.count(tsmc_indicator))
           this->error(section, "sequence = models(" + tsmc_indicator + ", …): move " + m->name + " changes " + tsmc_indicator +
                                ", which the sequence sets (the moves must be on the models' variables).");
+      if (tsmc["settings"].contains("at_end") && (intermediate_targets || this->tsmc_bridged))
+        for (const Move *m : ordered)
+          this->refuse_gradient_with_births_at_end(section, "sequence = models(" + tsmc_indicator + ", …, transform = birth_death(…, at = end))",
+                                                   m->name, m->gradient_kind);
       algorithm.push_back(tsmc, "tsmc");
     }
     if (conditional_own.size() > 0)

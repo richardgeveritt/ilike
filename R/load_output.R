@@ -815,7 +815,9 @@ load_smc_output = function(results_directory,
   {
     new_variable_names = mapply(FUN = function(a,b) { paste(a,"_",b,sep="") },all_output$ParameterName,all_output$Dimension)
     all_output = subset(all_output,select = -c(ParameterName,Dimension))
-    all_output$Parameter = new_variable_names
+    # a factor, as ggmcmc's own ggs() gives (its family argument needs one);
+    # the levels in the order of the output, so theta_10 comes after theta_9
+    all_output$Parameter = factor(new_variable_names, levels = unique(new_variable_names))
 
     attr(all_output,"nChains") = length(output_lengths[[k]])
     attr(all_output,"nParameters") = length(unique(new_variable_names))

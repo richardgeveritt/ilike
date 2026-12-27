@@ -12,8 +12,8 @@ namespace ilike
 {
 
 // (path-sampling.md PS-12) a variable that takes one of the values of a grid:
-// its prior with log weights (unnormalised; the pseudo-prior of simulated
-// tempering, -c_k at value k), a draw from it, and a random walk to a
+// its prior with log weights (divided by the sum of the weights; the
+// pseudo-prior of simulated tempering, -c_k at value k), a draw from it, and a random walk to a
 // neighbouring value. The value is matched to the grid to a relative 1e-10.
 
 // the position of x in the grid, or -1

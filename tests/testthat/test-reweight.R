@@ -170,3 +170,31 @@ test_that("reweight and leave_out read a run's output folder: MCMC and SMC", {
   exact = sapply(seq_along(rw_y), function(i) { x = rw_exact(rw_y[-i]); dnorm(rw_y[i], x$mean, sqrt(1 + x$sd^2), log = TRUE) })
   expect_equal(loo$pointwise$elpd, exact, tolerance = 0.03)
 })
+
+# An estimated likelihood is estimated again at each point with the same random
+# numbers, whose errors do not average out: a wrong posterior was called reliable
+# (mean 1.01, sd 0.51 for 1.14, 0.62, with 100 points). A scoring rule's error
+# falls with its simulations, so it stays, with a message.
+test_that("reweight and leave_out refuse an estimate of a likelihood; prior_power, an exact integral and scoring rules stay", {
+  file = function(integrate) {
+    f = tempfile(fileext = ".ilike")
+    writeLines(c("data { y = 1.5 }", "model {", "  mu ~ norm(0, 1)", integrate, "  u ~ norm(0.5*mu, 1)", "  y ~ norm(u, 0.5)", "}"), f)
+    f
+  }
+  set.seed(1)
+  # the posterior: precision 1 + 0.25/1.25, mean (0.5*1.5/1.25)/1.2
+  sample = rw_chain(rnorm(2000, 0.5, sqrt(1/1.2)))
+  estimated = suppressMessages(ilike::compile(file("  integrate u with is(points = 5)")))
+  expect_error(ilike::reweight(sample, estimated, list(rate = 2), factor = "u"), "is an estimate of a likelihood", fixed = TRUE)
+  expect_error(ilike::leave_out(sample, estimated, "u", data = list(y = 1.5)), "is an estimate of a likelihood", fixed = TRUE)
+  expect_error(ilike::reweight(sample, estimated, list(prior_power = 2)), NA)
+  exact = suppressMessages(ilike::compile(file("  integrate u with laplace()")))
+  z = ilike::reweight(sample, exact, list(rate = 2), factor = "u")$cases
+  # at rate 2: precision 1.4, mean (2*0.5*1.5/1.25)/1.4
+  expect_equal(z$mean_mu, 1.2/1.4, tolerance = 0.05)
+  expect_equal(z$sd_mu, 1/sqrt(1.4), tolerance = 0.05)
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = 1.5 }", "model {", "  mu ~ norm(0, 1)", "  factor s = sbi(energy_score(10), simulate = cpp::sim, data = y)", "}", "cpp {",
+               "Data sim(RandomNumberGenerator &rng, const Parameters &p) { return Data(\"y\", arma::mat(1, 1, arma::fill::value(rnorm(rng, p[\"mu\"][0], 1.0)))); }", "}"), f)
+  expect_message(ilike::reweight(sample, ilike::compile(f), list(rate = 2), factor = "s"), "is computed by simulation", fixed = TRUE)
+})

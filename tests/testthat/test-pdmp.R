@@ -761,3 +761,20 @@ test_that("skeleton_average of an SMC run weights the particles' paths", {
   expect_lt(abs(first$Mean - 2/3), 0.06)
   expect_lt(abs(first$SD - sqrt(2/3)), 0.06)
 })
+
+# with centre = start the first iteration is made before there is a centre: its
+# bound violations are in the diagnostics, and not in the warning's count
+test_that("zig_zag with control_variate(centre = start): the warning counts the violations after the first iteration", {
+  set.seed(1)
+  x = round(rnorm(100), 3); y = rbinom(100, 1, plogis(0.5 + x))
+  f = tempfile(fileext = ".ilike"); directory = tempfile("pd_centre")
+  on.exit(unlink(c(f, directory), recursive = TRUE), add = TRUE)
+  writeLines(c(paste0("data { x = [", paste(x, collapse = ", "), "]; y = [", paste(y, collapse = ", "), "] }"), "model {", "  for (j in 1:2) b[j] ~ norm(0, 2)",
+               "  for (i in 1:100) y[i] ~ bern(inv_logit(b[1] + b[2] * x[i]))", "}", "algorithm a {",
+               "  move m = zig_zag(b, time = 0.5, subsample = 1, bound = automatic, adapt = control_variate(centre = start))", "  termination = iterations(100)", "}"), f)
+  expect_warning(suppressMessages(ilike::MCMC(ilike::compile(f), results_name = basename(directory), results_path = dirname(directory), seed = 2,
+                                              initial_values = list(list(b = c(0.5, 1))))), "passed its bound at") -> warned
+  violations = ilike::load_mcmc_diagnostics(directory)$bound_violations
+  expect_gt(violations[1], 0)
+  expect_match(conditionMessage(warned), paste("at", sum(violations[-1]), "proposed event time"), fixed = TRUE)
+})

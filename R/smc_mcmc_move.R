@@ -27,7 +27,7 @@
 #' @param proposal (optional) The importance proposal of the first generation, written as in an algorithm section, e.g. `"mixture([norm(theta, -4, 1), norm(theta, 4, 1)])"`. It replaces the section's proposal. Needs the recipe given as its file(s), not compiled. Or the object of \code{\link{fit_proposal}}, a proposal fitted to another run (the recipe may then be compiled).
 #' @param weighting (optional) Only "invariant" (the default): SMC with MCMC moves weights each particle at its point before the move, assuming the moves leave the current target invariant. \code{\link{SMC}} runs the other weightings. Set in a section with weighting = invariant.
 #' @param estimator (optional) The estimator of the evidence: "product" (default; the product of the steps' mean incremental weights), "path" (path sampling, Zhou, Johansen & Aston: the trapezoidal rule over the annealing schedule of the expected log likelihood) or "corrected_path" (the same with its variance correction). The names are shared with \code{\link{IENKI}}. With a path estimator the value is its estimate, with the product estimate as the attribute "log_evidence_product", and as "log_evidence_start" the part of it that is the evidence of the path's start, the target at the first value of the schedule (0 when that is the prior; not 0 with a likelihood factor that is not annealed). Set in a section with estimator = path.
-#' @param rounds (optional) The number of rounds (Syed et al., arXiv:2408.12057): round 1 is the section as written; each later round is SMC on a fixed schedule, with round_growth times as many steps as the previous round, the schedule's points placed so that each step loses the same share of the effective sample size (equal steps of the estimated barrier), as measured by the previous round's conditional effective sample sizes. The moves of each round from the second are tuned on the previous round's particles, so that each round's estimate of the evidence is unbiased. The value is the last round's estimate, with the attributes "rounds" (each round's number of steps, log evidence and barrier), "schedules" (each round's schedule) and "log_evidence_adaptive" (round 1's estimate). Needs one annealing(…) or parameter(…) sequence; not available with moves that adapt within each step (adapt = …), the esjd or score_fit tuning, subspaces, transformations, or waste-free SMC. With results_name, the last round is written to the results directory and the earlier ones to its subfolders round_1, round_2, …. Default 1: one run. Also settable in an algorithm section (rounds = 4).
+#' @param rounds (optional) The number of rounds (Syed, Bouchard-Cote, Chern and Doucet 2026, Journal of the Royal Statistical Society Series B): round 1 is the section as written; each later round is SMC on a fixed schedule, with round_growth times as many steps as the previous round, the schedule's points placed so that each step loses the same share of the effective sample size (equal steps of the estimated barrier), as measured by the previous round's conditional effective sample sizes. The moves of each round from the second are tuned on the previous round's particles, so that each round's estimate of the evidence is unbiased. The value is the last round's estimate, with the attributes "rounds" (each round's number of steps, log evidence and barrier), "schedules" (each round's schedule) and "log_evidence_adaptive" (round 1's estimate). Needs one annealing(…) or parameter(…) sequence; not available with moves that adapt within each step (adapt = …), the esjd or score_fit tuning, subspaces, transformations, or waste-free SMC. With results_name, the last round is written to the results directory and the earlier ones to its subfolders round_1, round_2, …. Default 1: one run. Also settable in an algorithm section (rounds = 4).
 #' @param round_growth (optional) With rounds: the factor by which each round's number of steps exceeds the previous round's (rounded up). Default 2. Also settable in an algorithm section.
 #' @param unbiased (optional) With sequence = nested_sampling(...): run the adaptive nested sampler, then nested sampling on its levels (fixed), whose estimate of the evidence is unbiased (Salomone et al.); the adaptive run's estimate is the attribute "log_evidence_adaptive". Default FALSE.
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
@@ -249,6 +249,7 @@ SMC_with_MCMC = function(recipe,
   # (NS-E) the estimator of the evidence (names shared with IENKI)
   recipe$smc_estimator = as.character(estimator)
 
+  smc_refuse_chain_adaptation(recipe)
   # (write_algorithm() stops here, and describes the run from these)
   prepared_run("SMC_with_MCMC", algorithm = algorithm, settings = prepared$settings, weighting = "invariant", recipe = recipe,
                constants = constants, algorithm_parameters = list(), fixed = list(),
@@ -473,8 +474,9 @@ smc_rounds = function(recipe, constants, number_of_particles,
 
 #' The weighted posterior sample of a nested-sampling run
 #'
-#' Nested sampling as SMC (sequence = nested_sampling(...), Salomone et al.,
-#' arXiv:1805.03924) keeps every particle that falls below a new level, with
+#' Nested sampling as SMC (sequence = nested_sampling(...); Salomone, South,
+#' Drovandi, Kroese and Johansen 2025, Journal of the Royal Statistical Society
+#' Series B 87, 1221-1238) keeps every particle that falls below a new level, with
 #' the weight P W L (P the prior mass above the previous level, W its
 #' normalised weight, L its likelihood), and the final generation with
 #' P_T W L. Together they are a weighted sample from the posterior, and the
@@ -559,4 +561,20 @@ dc_tree = function(recipe,
   table = do_dc_tree(recipe, prepared$constants, seed)
   table$log_evidence = NULL
   table
+}
+
+# adapt = ... on a move with an accept step, before write_algorithm() describes
+# the run (refuse_chain_adaptation in C++ is the same check where an SMC is
+# built, so for those inside a factor too; the measured bias is there)
+smc_refuse_chain_adaptation = function(recipe)
+{
+  for (p in c("m", "mh", "imh"))
+    for (entry in recipe[[paste0(p, "_proposal")]])
+      if (is.list(entry) && (any(c(paste0(p, c("_adaptor", "_adaptors")), paste0("adapt_", p, "_proposal")) %in% names(entry)) ||
+                             !is.null(entry[[paste0(p, "_elements")]]$adapt)))
+        stop("adapt = ... on a move of SMC is not available: each particle's chain adapts from the beginning again at every step of the sequence, ",
+             "from the few states it visits there, and while it adapts it does not leave the target unchanged, so the estimate of the evidence is ",
+             "wrong, however many particles there are. Use smc_adapt = ... (such as gaussian()), which sets the move from all the particles before ",
+             "the step. adapt = ... is for MCMC(), which runs this section as it is.", call. = FALSE)
+  invisible(NULL)
 }

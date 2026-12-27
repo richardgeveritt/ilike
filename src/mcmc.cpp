@@ -839,6 +839,8 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   // (a pair whose budget of factory loops is used up goes on to the cap, its
   // decisions rejections, and is not met, even if its chains are equal: two
   // chains from one starting value that never moved)
+  // (a pair that has not met after this many steps: say so, once a run)
+  const size_t slow = std::max(size_t(100000), 100*length);
   while (factory_loop_budget().exhausted || !(chains_have_met(x, y) && move->kept_states_equal(x, y)))
   {
     // (UM-12) the cap: the pair stops unmet (X has run to cap >= length)
@@ -853,6 +855,9 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
     y.tell_factors_to_forget_they_were_already_written_to_file();
     x_chain->record(x);
     y_chain->record(y);
+    if (t == slow)
+      inform_from_run("unbiased_MCMC: the two chains of a pair have not met after " + std::to_string(t) + " steps, and the run has no end until they do. "
+                      "Try a few pairs with cap = ... to see the meeting times, starting values nearer the posterior, or moves whose chains meet sooner.");
     if ((t % 1024) == 0)
       check_interrupt();
   }

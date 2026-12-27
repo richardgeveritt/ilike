@@ -100,3 +100,12 @@ test_that("criteria that cannot apply are refused clearly", {
   expect_error(run(paste0(rw, "scaled_am(until = stable(0.1, 10, watch = component_scales)))")),
                "cannot watch component_scales (it can watch: scale, covariance, covariance_elements, mean)", fixed = TRUE)
 })
+
+test_that("each adaptor of a list reports the step at which it stopped, and a single one keeps its name", {
+  r = until_run("move m = metropolis_hastings(langevin([a, b], cov = [[1, 0], [0, 1]], scale = 0.2), adapt = [scale(until = iterations(150)), precondition(until = iterations(100))])", "until_list", 300)
+  final = r$adaptation$final
+  stops = final[grepl("adaptation_stopped_at$", final$Parameter), ]
+  expect_setequal(stops$Parameter, c("a;b.scale.adaptation_stopped_at", "a;b.precondition.adaptation_stopped_at"))
+  expect_equal(unique(stops$Value[grepl("scale", stops$Parameter)]), 150)
+  expect_equal(unique(stops$Value[grepl("precondition", stops$Parameter)]), 100)
+})

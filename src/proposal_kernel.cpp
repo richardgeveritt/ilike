@@ -620,7 +620,7 @@ bool ProposalKernel::adaptor_needs_acceptance() const
 
 bool ProposalKernel::mcmc_warming_up() const
 {
-  return (this->mcmc_adaptor!=NULL) && this->mcmc_adaptor->has_until() && !this->mcmc_adaptor->has_stopped();
+  return (this->mcmc_adaptor!=NULL) && this->mcmc_adaptor->warming_up();
 }
 
 void ProposalKernel::prepare_mcmc_adaptation()

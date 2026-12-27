@@ -78,7 +78,7 @@ void PDMPProposalKernel::trajectory_needs(std::vector<FactorNeed> &needs) const
   if (this->spsa.active())
     return;
   FactorNeed need;
-  need.kind = FactorNeed::Kind::no_random_value;
+  need.kind = FactorNeed::Kind::same_again;
   need.only_warn = true;
   need.who = this->kernel_name() + "(" + stacked_display_name(this->variable) + ")";
   need.because = "a run of the move follows one set of simulations and the next run another, so with an estimated factor the chain spreads "

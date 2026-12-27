@@ -25,7 +25,7 @@ Its system prompt is replaced by the assistant's.}
 
 \item{documentation}{How much of the book to put in the model's
 instructions: \code{"core"} (the language, models and running
-inference), \code{"full"} (the whole book, about 120,000 tokens: only for
+inference), \code{"full"} (the whole book, roughly 300,000 tokens: only for
 models with large contexts), or \code{"none"} (the model searches the book
 when it needs to: cheaper per message, but it may miss things).}
 
@@ -48,7 +48,7 @@ Claude, set the environment variable \code{ANTHROPIC_API_KEY}).
 \details{
 The documentation is fetched from the book's website when the chat starts,
 and kept for use offline. The part of the book on the language, models and
-running inference (about 45,000 tokens) is put in the model's instructions;
+running inference (roughly 150,000 tokens) is put in the model's instructions;
 with providers that cache instructions (\pkg{ellmer} does this for
 Anthropic), only the first message of a chat pays for all of it. The rest
 of the book is searched by the model when it needs it.

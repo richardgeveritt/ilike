@@ -56,3 +56,34 @@ test_that("a continuous proposal on a discrete parameter is refused when compili
   x = audit_b_chain(f, "n", list(n = 3))
   expect_true(all(x == round(x)))
 })
+
+# a latent block whose elements' values are declared: the random walk took them
+# to values between and beyond 0 and 1 (its terms are defined there)
+test_that("a block declared with x[i] in {...} refuses moves for continuous variables, and has density 0 off its values", {
+  y = c(1, 0.2, 0.9)
+  f = tempfile(fileext = ".ilike"); directory = tempfile(); dir.create(directory)
+  on.exit(unlink(c(f, directory), recursive = TRUE), add = TRUE)
+  write = function(move, n = 20000) writeLines(c("data { y = [1, 0.2, 0.9]; from = [1, 2]; to = [2, 3] }", "model {", "  x ~ unnormalised() {", "    for (i in 1:3) x[i] in {0, 1}",
+    "    for (i in 1:3) log += 0.2 * x[i]", "    for (k in 1:2) log += 0.4 * x[from[k]] * x[to[k]]", "  }", "  for (i in 1:3) y[i] ~ norm(x[i], 1)", "}",
+    "algorithm a {", paste0("  ", move), paste0("  termination = iterations(", n, ")"), "}", "cpp {",
+    "Parameters step(RandomNumberGenerator &rng, const Parameters &parameters) {", "  arma::mat x = parameters[\"x\"];", "  const arma::uword i = (arma::uword)std::floor(3.0*runif(rng));",
+    "  x(i) = (runif(rng) < 0.5) ? 1.0 - x(i) : x(i) + 0.5;", "  Parameters q;", "  q[\"x\"] = x;", "  return q;", "}", "}"), f)
+  for (move in c("metropolis(mvnorm_rw(x, [[1, 0, 0], [0, 1, 0], [0, 0, 1]]))", "metropolis_hastings(langevin(x, cov = 1, scale = 0.1))", "nuts(x, 0.1)"))
+  {
+    write(paste("move m =", move), 5)
+    expect_error(suppressMessages(ilike::compile(f)), "x is discrete (x[...] in {...})", fixed = TRUE)
+  }
+  states = as.matrix(expand.grid(0:1, 0:1, 0:1))
+  p = apply(states, 1, function(x) exp(0.2*sum(x) + 0.4*(x[1]*x[2] + x[2]*x[3]) + sum(dnorm(y, x, 1, log = TRUE))))
+  exact = colSums(states*p)/sum(p)
+  # a proposal of the user's that leaves the values half of the time, and gibbs
+  for (move in c("move m = metropolis(cpp::step)", "for (i in 1:3) move m = gibbs(x[i], values = [0, 1])"))
+  {
+    write(move)
+    unlink(file.path(directory, "*"), recursive = TRUE)
+    suppressMessages(ilike::MCMC(f, results_name = "r", results_path = directory, seed = 1, number_of_chains = 1, initial_values = list(list(x = c(1, 0, 1)))))
+    o = ilike::load_mcmc_output(file.path(directory, "r")); o = o[o$ParameterName == "x", ]
+    expect_setequal(unique(o$Value), c(0, 1))
+    expect_lt(max(abs(as.numeric(tapply(o$Value, o$Dimension, mean)) - exact)), 0.035)
+  }
+})

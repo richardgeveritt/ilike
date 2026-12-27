@@ -14,8 +14,9 @@ nested_sampling_weights(result, beta = 1)
 A data frame with a column for each element of each variable, the log likelihood, the step at which the point was kept, and the normalised weight (a column "weight", or one per beta, "weight_<beta>"), with the attribute "log_evidence" (the estimate of log Z_beta for each beta).
 }
 \description{
-Nested sampling as SMC (sequence = nested_sampling(...), Salomone et al.,
-arXiv:1805.03924) keeps every particle that falls below a new level, with
+Nested sampling as SMC (sequence = nested_sampling(...); Salomone, South,
+Drovandi, Kroese and Johansen 2025, Journal of the Royal Statistical Society
+Series B 87, 1221-1238) keeps every particle that falls below a new level, with
 the weight P W L (P the prior mass above the previous level, W its
 normalised weight, L its likelihood), and the final generation with
 P_T W L. Together they are a weighted sample from the posterior, and the

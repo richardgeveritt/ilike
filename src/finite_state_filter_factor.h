@@ -95,6 +95,7 @@ protected:
 
   void specific_set_data();
   void make_copy(const FiniteStateFilterFactor &another);
+  void caller_point(const Parameters &input, size_t &k, double &r) const;
 
   mutable std::unique_ptr<ParticleFilter> filter;
   size_t states = 0;

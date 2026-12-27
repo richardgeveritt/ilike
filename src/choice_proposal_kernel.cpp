@@ -208,6 +208,12 @@ ChoiceAdaptor::ChoiceAdaptor(const std::string &variable_in, const std::vector<d
 {
 }
 
+const Transform* ChoiceAdaptor::jump_transform() const
+{
+  const ChoiceProposalKernel* choice = dynamic_cast<const ChoiceProposalKernel*>(this->proposal);
+  return ((choice != NULL) && (choice->number_of_components() > 0)) ? choice->component(0)->get_transform() : NULL;
+}
+
 ChoiceAdaptor::~ChoiceAdaptor()
 {
 }

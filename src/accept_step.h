@@ -190,6 +190,10 @@ inline bool factory_decides(const AcceptanceTest &test, AcceptUniforms &uniforms
     if ((loops % 65536) == 0)
     {
       check_interrupt(); // (asks R only from the main thread, outside a parallel region)
+      if (loops == 153*65536) // (about 10 million)
+        inform_from_run("One decision of accept = barker or portkey has taken 10 million loops and is still going: at the chain's point the coins of "
+                        "the bernoulli_factory are nearly always tails, and it may never end. Interrupt the run, and give initial_values "
+                        "nearer the posterior, or accept = portkey(beta), which limits the loops.");
       if (budget.limit > 0)
       {
         budget.used = budget.used + 65536;

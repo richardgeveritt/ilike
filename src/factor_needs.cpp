@@ -59,6 +59,8 @@ FactorProperties describe(const LikelihoodEstimator &factor)
   }
   if (inside != NULL)
     p.kind = kind_of_factor(inside);
+  const ImportanceSampler* sampler = dynamic_cast<const ImportanceSampler*>(inside);
+  p.same_again = (p.value != FactorProperties::Value::estimate) || ((sampler != NULL) && sampler->draws_nothing_given_points());
   return p;
 }
 
@@ -75,6 +77,8 @@ static std::string obstacle(const FactorNeed &need, const LikelihoodEstimator &f
       return " is an estimate" + kind;
     case FactorNeed::Kind::no_random_value:
       return random ? " is an estimate" + kind : "";
+    case FactorNeed::Kind::same_again:
+      return p.same_again ? "" : " is an estimate" + kind;
     case FactorNeed::Kind::gradient:
       return p.gradient ? "" : " has no gradient" + kind;
     case FactorNeed::Kind::one_element_terms:

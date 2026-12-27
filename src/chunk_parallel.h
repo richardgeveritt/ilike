@@ -43,6 +43,10 @@ inline void check_interrupt()
   }
 }
 
+// a message from inside a long run, given once (recipe_utilities.cpp): only from
+// the main thread outside a parallel region, where R may be called
+void inform_from_run(const std::string &note);
+
 // chunk_streams: the random-number generator of each chunk k = 0, ..., K-1:
 // first (seeded as the sequential code seeds its generator) jumped k times
 // (one dqrng long jump each, 2^192 steps), prepared serially, so that each

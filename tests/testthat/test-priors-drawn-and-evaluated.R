@@ -152,3 +152,49 @@ test_that("categorical and multinom divide their probabilities by the sum", {
   expect_equal(ilike::evaluate_log(r, parameters = list(a = 0.3)), dnorm(0.3, log = TRUE) + sum(log(sapply(c(0.5, 2), function(y) sum(q*dnorm(y, 2*(1:2), 1))))), tolerance = 1e-10)
   expect_lt(max(ilike::check_gradient(r, list(a = 0.3))$error), 1e-7)
 })
+
+# the same when a loop's length is a parameter: the elements to be drawn are
+# known only once it is. y sees x[2], which is 0 when k = 1
+test_that("the prior is drawn in the right order when a loop's length is a parameter", {
+  p = c(0.2, 0.3, 0.5); y = 5.5
+  # after: a chain up from x[1]. backward: down from x[3], to x[4 - k]
+  exact = c(after = log(p[1]*dnorm(y, 0, 1) + (p[2] + p[3])*dnorm(y, 5, sqrt(1 + 0.01 + 1))),
+            before = log(p[1]*dnorm(y, 0, 1) + (p[2] + p[3])*dnorm(y, 5, sqrt(1 + 0.01 + 1))),
+            backward = log(p[1]*dnorm(y, 0, 1) + (p[2] + p[3])*dnorm(y, 5, sqrt(1 + 0.01 + 1))),
+            split = dnorm(y, 5, sqrt(1 + 0.01 + 1), log = TRUE))
+  models = list(
+    after = c("  for (j in 2:k) x[j] ~ norm(x[j - 1], 0.1)", "  x[1] ~ norm(5, 1)"),
+    before = c("  x[1] ~ norm(5, 1)", "  for (j in 2:k) x[j] ~ norm(x[j - 1], 0.1)"),
+    backward = c("  for (j in (4 - k):2) x[j] ~ norm(x[j + 1], 0.1)", "  x[3] ~ norm(5, 1)"),
+    # (x[1] and x[2] read x[3], and k, here 3 to 5, is drawn between x[3] and x[4..k])
+    split = c("  for (j in 1:2) x[j] ~ norm(x[j + 1], 0.1)", "  x[3] ~ norm(5, 1)", "  for (j in 4:k) x[j] ~ norm(x[j - 1], 0.1)"))
+  for (name in names(models))
+  {
+    f = p_file(paste0("data { y = ", y, " }"), "model {", if (name == "split") "  k ~ categorical([0, 0, 0.2, 0.3, 0.5])" else "  k ~ categorical([0.2, 0.3, 0.5])", models[[name]], "  y ~ norm(x[2], 1)", "}")
+    z = p_quiet(ilike::IS(ilike::compile(f), number_of_importance_points = 40000, seed = 1))
+    expect_lt(abs(as.numeric(z) - exact[[name]]), 0.03, label = name)
+    unlink(f)
+  }
+})
+
+# x[1] is on the real line, x[2] positive, x[3] in (0, 1): each on its own
+# unbounded scale. The mode there and the evidence, from optim() in R
+test_that("Laplace() puts elements with different supports each on its own scale, and refuses a discrete parameter", {
+  f = p_file("data { y = 3 }", "model {", "  x[1] ~ norm(0, 1)", "  x[2] ~ gamma(3, 1)", "  x[3] ~ beta(2, 3)", "  y ~ norm(x[1] + x[2] + x[3], 1)", "}")
+  L = ilike::Laplace(ilike::compile(f), initial_values = list(x = c(0, 3, 0.5)), draws = 0)
+  target = function(z) dnorm(z[1], log = TRUE) + dgamma(exp(z[2]), 3, 1, log = TRUE) + z[2] + dbeta(plogis(z[3]), 2, 3, log = TRUE) +
+    plogis(z[3], log.p = TRUE) + plogis(-z[3], log.p = TRUE) + dnorm(3, z[1] + exp(z[2]) + plogis(z[3]), 1, log = TRUE)
+  o = optim(c(0, 1, 0), target, method = "BFGS", control = list(fnscale = -1, reltol = 1e-15, maxit = 1000), hessian = TRUE)
+  expect_equal(as.numeric(L$mode_transformed), o$par, tolerance = 1e-4)
+  expect_equal(as.numeric(L$log_evidence), o$value + 1.5*log(2*pi) - 0.5*log(det(-o$hessian)), tolerance = 1e-4)
+  expect_equal(as.numeric(L$mode$x), c(o$par[1], exp(o$par[2]), plogis(o$par[3])), tolerance = 1e-4)
+  unlink(f)
+  for (prior in c("pois(3)", "bern(0.4)", "categorical([0.2, 0.8])"))
+  {
+    f = p_file("data { y = 1.2 }", "model {", paste("  k ~", prior), "  m ~ norm(0, 1)", "  y ~ norm(m + k, 1)", "}")
+    r = ilike::compile(f)
+    expect_error(ilike::Laplace(r, initial_values = list(k = 1, m = 0)), "Laplace: k is discrete", fixed = TRUE)
+    expect_error(ilike::INLA(r, initial_values = list(k = 1, m = 0)), "INLA: k is discrete", fixed = TRUE)
+    unlink(f)
+  }
+})

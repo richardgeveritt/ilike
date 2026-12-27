@@ -40,11 +40,14 @@ public:
   // chain's starting point (set at the first step from the state before it),
   // for a chain started where an optimiser ended (maximise()'s average)
   void set_centre_at_start(bool at_start_in) { this->at_start = at_start_in; }
+  // (centre = start: the first iteration is made before there is a centre)
+  bool warming_up() const { return this->at_start ? this->first_iteration : MCMCAdaptor::warming_up(); }
 protected:
   // the centre (copied) and each subsampling factor's full gradient there
   void set_centre(SubsamplingKernel* kernel, const Particle &particle, const Parameters &centre, size_t m);
   bool at_start = false;
   bool centred = false;
+  bool first_iteration = true;
   size_t seen = 0;
   size_t counted = 0;
   std::map<std::string, arma::colvec> sums;

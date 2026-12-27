@@ -28,7 +28,7 @@ the grid \eqn{\pi k/64}{pi k/64}, k = 1..64, that \code{local_whittle} uses).}
 
 \item{index}{The name of the time index in \code{ssm(index = ...)}, read from the stored output for the column \code{Index}.}
 
-\item{results_path}{Where the results folder is.}
+\item{results_path}{Where the results folder is, when \code{results} is its name (default: the working directory).}
 }
 \value{
 A data frame with one row per time and frequency: \code{Target} (the

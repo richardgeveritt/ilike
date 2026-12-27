@@ -701,3 +701,28 @@ test_that("models(…) with waste-free chains: the evidences up, down, with the 
     expect_lt(max(abs(models$log_evidence[order(models$k)] - case$log_evidence)), 0.6)
   }
 })
+
+# with births at the end the intermediate targets hold the new entries' density,
+# whose gradient is not written: it stopped at the first birth
+test_that("birth_death(..., at = end) with intermediate targets refuses moves with gradients when compiling", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  compiled = function(algorithm) {
+    writeLines(c("data { y = [0.9, 1.2, 1.1] }", "model {", "  k ~ categorical([0.3, 0.3, 0.4])", "  x[1] ~ norm(0, 1)", "  for (j in 2:k) x[j] ~ norm(x[j - 1], 1)",
+                 "  for (j in 1:k) y[j] ~ norm(x[j], 1)", "}", "algorithm a {", algorithm, "}"), f)
+    suppressMessages(ilike::compile(f))
+  }
+  langevin = "  move g = metropolis_hastings(langevin(x, diag(3), 0.5))"
+  walk = "  move g = metropolis(mvnorm_rw(x, diag(3)))"
+  jump = "  move b = birth_death(k, [x], at = end, bridges = 3, kernel = g)"
+  models = function(...) paste0("  sequence = models(k, [1, 2, 3], transform = birth_death(k, [x], at = end)", ..., ")")
+  message_of = "move g uses gradients (langevin), which are not available yet at the intermediate targets"
+  expect_error(compiled(c(langevin, jump)), message_of, fixed = TRUE)
+  expect_error(compiled(c(langevin, models(", bridges = 2"))), message_of, fixed = TRUE)
+  expect_error(compiled(c(langevin, models(), "  target = cess(0.9)")), message_of, fixed = TRUE)
+  # without gradients, and without intermediate targets
+  expect_error(compiled(c(walk, jump)), NA)
+  expect_error(compiled(c(walk, models(", bridges = 2"))), NA)
+  expect_error(compiled(c(langevin, models())), NA)
+  expect_error(compiled(c(langevin, "  move b = birth_death(k, [x], at = end)")), NA)
+})

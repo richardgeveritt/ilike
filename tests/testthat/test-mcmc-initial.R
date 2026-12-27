@@ -149,3 +149,36 @@ test_that("a start on a limit that no move could leave is refused, naming the pa
   for (moves in list(walk, c(nuts, walk)))
     expect_gt(length(unique(run(scale, moves, list(list(tau = 0)))$Value)), 5)
 })
+
+# Under a uniform ABC kernel the likelihood is exactly 0 far from the data: a
+# chain started there rejects every proposal, and two such chains count as
+# having met, with an estimate equal to the start and a standard error of 0.
+test_that("MCMC and unbiased_MCMC warn when a chain ends at a point of zero density", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = 1 }", "model {", "  theta ~ norm(0, 3)",
+               "  factor f = sbi(euclidean_uniform_abc(number_of_points = 5, tolerance_variable = epsilon, tolerance = 0.5), simulate = cpp::sim, data = y)", "}",
+               "algorithm m {", "  move m = metropolis(norm_rw(theta, 1))", "  termination = iterations(20)", "}",
+               "algorithm u {", "  move m = metropolis(norm_rw(theta, 1))", "}", "cpp {", "Data sim(RandomNumberGenerator &rng, const Parameters &p) {",
+               "  return Data(\"y\", arma::mat(1, 1, arma::fill::value(rnorm(rng, p[\"theta\"][0], 1.0)))); }", "}"), f)
+  recipe = suppressMessages(ilike::compile(f))
+  start = function(...) lapply(c(...), function(v) list(theta = v))
+  chains = function(...) suppressMessages(ilike::MCMC(recipe, algorithm = "m", number_of_chains = 2, seed = 1, initial_values = start(...)))
+  pairs = function(...) suppressMessages(ilike::unbiased_MCMC(recipe, algorithm = "u", pairs = 2, length = 10, lag = 2, seed = 1, initial_values = start(...)))
+  expect_warning(chains(60, 1), "1 of 2 chains ended at a point where the target's density is zero", fixed = TRUE)
+  expect_warning(pairs(60), "2 of 2 pairs ended at a point where the target's density is zero", fixed = TRUE)
+  expect_no_warning(chains(1, 1))
+  expect_no_warning(pairs(1))
+})
+
+# the same where the chains are kept as plain numbers, for statements only
+test_that("the warning on zero density with a model of statements", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = 0.3 }", "model {", "  theta ~ unif(0, 1)", "  y ~ norm(theta, 1)", "}", "algorithm a {", "  move m = metropolis(norm_rw(theta, 0.01))",
+               "  termination = iterations(20)", "}"), f)
+  recipe = suppressMessages(ilike::compile(f))
+  run = function(start) suppressMessages(ilike::MCMC(recipe, seed = 1, initial_values = list(list(theta = start))))
+  expect_warning(run(20), "1 of 1 chain ended at a point where the target's density is zero", fixed = TRUE)
+  expect_no_warning(run(0.4))
+})

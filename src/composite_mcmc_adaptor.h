@@ -24,7 +24,7 @@ public:
   virtual ~CompositeMCMCAdaptor();
   CompositeMCMCAdaptor(const CompositeMCMCAdaptor &another);
   MCMCAdaptor* duplicate() const;
-  void add(MCMCAdaptor* adaptor); // (takes ownership)
+  void add(MCMCAdaptor* adaptor, const std::string &label); // (takes ownership; label: for the step at which it stopped)
   void set_proposal(ProposalKernel* proposal_in);
   void prepare_for_move();
   void adapt(const AdaptationStep &step);
@@ -33,6 +33,7 @@ public:
   std::string state_label() const { return "the adaptors"; }
 protected:
   std::vector<std::unique_ptr<MCMCAdaptor>> adaptors;
+  std::vector<std::string> labels;
 };
 
 }

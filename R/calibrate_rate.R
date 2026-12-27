@@ -138,7 +138,7 @@ calibrate_rate = function(recipe,
     out
   }
   prepared = prepare(recipe)
-  value = function(r, point, index, s) do_evaluate_log(r$recipe, r$constants, list(), r$expand(point), index, "", s)
+  value = function(r, point, index, s) as.numeric(do_evaluate_log(r$recipe, r$constants, list(), r$expand(point), index, "", s))
   result = rate_calibrate_method(method, recipe, number, draws, prepared, prepare, value, reference, reference_recipe,
                                  current_rate, pairs, observations, minimiser, data, step, algorithm, rates, level,
                                  bootstraps, constants, seed, if (is.null(pro)) 1 else pro$copies)

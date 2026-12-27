@@ -181,6 +181,10 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   # (notes from the lowering: gradients by finite differences, dev/plan.md 3.10)
   for (note in unlist(lowered$notes))
     message(note)
+  # (an imported file's names may be the importing file's)
+  if (!isTRUE(.ilike_env$importing))
+    for (note in unlist(lowered$undefined))
+      message(note)
   # (path-sampling.md PS-8) warnings from the lowering (e.g. a sequence's
   # factors = [...] that leaves out a factor reading its variable)
   for (w in unlist(lowered$warnings))
@@ -457,7 +461,9 @@ compile_import <- function(path, given, alias)
 {
   sure = .ilike_env$importing_variables
   perhaps = setdiff(.ilike_env$importing_mentioned, sure)
-  on.exit({ .ilike_env$importing_variables = sure }, add = TRUE)
+  before = .ilike_env$importing
+  .ilike_env$importing = TRUE
+  on.exit({ .ilike_env$importing_variables = sure; .ilike_env$importing = before }, add = TRUE)
   if (length(perhaps) > 0)
   {
     .ilike_env$importing_variables = c(sure, perhaps)

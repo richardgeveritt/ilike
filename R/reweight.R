@@ -50,7 +50,8 @@
 #' @param min_ess (optional) The smallest effective sample size of the new weights for a reliable case (default 100).
 #' @param burn_in (optional) For a Markov chain, the number of stored iterations to drop from each chain (default 0).
 #' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
-#' @param seed (optional) The seed of the random numbers, for factors that are estimated (default 1).
+#' @param seed (optional) The seed of the random numbers, for a scoring rule computed by simulation (default 1). A factor that is an estimate of a
+#'   likelihood (a filter, ABC, a synthetic likelihood, a variable integrated out by simulation) is refused, except with \code{prior_power}.
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{cases}, a data frame with a row per case (\code{case}, \code{khat}, \code{ess}, the effective
 #'   sample size of the new weights, \code{reliable}, and each parameter's weighted mean and standard deviation,
@@ -109,6 +110,7 @@ reweight = function(sample,
       if (is.null(factor))
         stop(paste("reweight: change = list(", kind, " = ...) needs the factor (factor = \"name\").", sep = ""), call. = FALSE)
       number = rate_factor_number(recipe, factor, "factor", "reweight")
+      reweight_refuse_estimate(recipe, number, "reweight")
       if (kind == "rate")
       {
         rates = change$rate
@@ -191,7 +193,8 @@ reweight = function(sample,
 #' @param min_ess (optional) The smallest effective sample size of a reliable reweighting (default 100).
 #' @param burn_in (optional) For a Markov chain, the number of stored iterations to drop from each chain (default 0).
 #' @param constants (optional) A named list of values for the constants of the file, and for what its C++ functions read as \code{parameters["name"]} or \code{proposal_parameters["name"]}; the constants of an imported file are a list under the import's name. They override the file's defaults.
-#' @param seed (optional) The seed of the folds and of estimated factors (default 1).
+#' @param seed (optional) The seed of the folds and of a scoring rule computed by simulation (default 1). A factor that is an estimate of a
+#'   likelihood is refused.
 #' @param model_parameter_list Replaced by \code{constants}: a call with it stops with a message.
 #' @return A list: \code{pointwise}, a data frame with a row per observation (or fold): \code{row} (or \code{fold}),
 #'   \code{elpd}, \code{khat}, \code{ess} and \code{reliable}; \code{elpd}, their sum; \code{unreliable}, the rows (or
@@ -223,6 +226,7 @@ leave_out = function(sample,
   if (is.character(recipe))
     recipe = compile(filenames = recipe, constants = constants)
   number = rate_factor_number(recipe, factor, "factor", "leave_out")
+  reweight_refuse_estimate(recipe, number, "leave_out")
   drawn = reweight_points(sample, burn_in, "leave_out")
   prepared = reweight_prepare(recipe, constants)
   w0 = reweight_current_rate(recipe, number, current_rate)
@@ -405,4 +409,26 @@ reweight_core = function(drawn, deltas, smoothing, min_ess)
     ess[j] = 1 / sum(exp(2 * lw))
   }
   list(log_weights = log_weights, khat = khat, ess = ess, reliable = reliable)
+}
+
+# reweight() (its rate and add) and leave_out() evaluate the factor again at each
+# point, with the same random numbers at all of them. For an estimated likelihood
+# those errors do not average out over the points, and a wrong posterior was
+# called reliable: refused. A scoring rule's error falls as its simulations
+# increase (with 1000, under a tenth of a posterior standard deviation in the
+# mean; with 10, up to more than one): kept, and said.
+reweight_refuse_estimate = function(recipe, number, who)
+{
+  f = recipe$factor[[number]]
+  if (!factor_is_estimated(f))
+    return(invisible(NULL))
+  name = if (!is.null(recipe$factor_names)) recipe$factor_names[number] else number
+  if (!is.null(f$sbi_likelihood) && (f$sbi_likelihood$type %in% c("energy_score", "kernel_score", "mmd")))
+  {
+    message(who, ": the factor ", name, " is computed by simulation, again at each point, so the result has an error that falls as the simulations ",
+            "increase. Check it with another seed; if the two differ, use more simulations.")
+    return(invisible(NULL))
+  }
+  stop(who, ": the factor ", name, " is an estimate of a likelihood. It would be estimated again at each point with the same random numbers, whose errors do ",
+       "not average out, so the reweighted posterior would be wrong. Make a new run with the change instead.", call. = FALSE)
 }

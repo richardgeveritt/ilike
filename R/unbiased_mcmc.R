@@ -72,7 +72,8 @@
 #' in both chains: each new pair of velocities is drawn so that the chains
 #' aim at the same point with positive probability, and when neither bounces
 #' before the next refreshment they meet there, positions and velocities
-#' (Corenflos, Sutton and Chopin, arXiv 2306.15422). zig_zag is refused.
+#' (Corenflos, Sutton and Chopin 2025, Scandinavian Journal of Statistics 52,
+#' 1932-1974). zig_zag is refused.
 #' conditional_smc is coupled as coupled conditional particle filters (Jacob,
 #' Lindsten and Schon 2020; with backward sampling, Lee, Singh and Vihola
 #' 2020): both filters use the same random numbers, and their ancestors,

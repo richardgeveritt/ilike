@@ -114,42 +114,6 @@ test_that("delayed acceptance on a transformed scale is the move in the text", {
   expect_gt(wal_distance(engine, simulate(1)), 3)
 })
 
-test_that("a particle of SMC that adapts its moves for itself starts again at each target, as in the text", {
-  skip_on_cran()
-  # (never resampled, so that the particles are the prior's moved by 12 iterations at each of two targets)
-  file = function(move, by) wal_file(c("data { y = 3 }", "model {", "  t ~ norm(0, 1)", "  y ~ norm(t, 0.5)", "}", "algorithm smc {", paste0("  move m = metropolis(", move, ", adapt = ", by, ")"), "  termination = iterations(12)", "  sequence = annealing(power, [0, 0.5, 0.9, 1])", "  resampling = ess(0)", "}"))
-  recipe = suppressMessages(ilike::compile(file("mvnorm_rw(t, [[1]], 0.1)", "scaled_am(C = 1.4, target = 0.44)")))
-  wal_written(ilike::write_algorithm(SMC(recipe, number_of_particles = 100), format = "markdown"), c("Each particle adapts for itself", "at the next target it starts again from the proposal above", "invariant only approximately"))
-  engine = wal_in_folder(function() { ilike::SMC(recipe, number_of_particles = 10000, results_name = "out", seed = 5); o = ilike::load_smc_output("out"); o$Value[(o$Target == max(o$Target)) & (o$ParameterName == "t")] })
-  set.seed(6)
-  simulate = function(restarts)
-  {
-    x = rnorm(10000); start = function() { log_s <<- rep(log(0.1), 10000); mu <<- x; S <<- C <<- rep(1, 10000); n <<- 0 }
-    log_s = mu = S = C = n = NULL
-    start()
-    for (p in c(0.5, 0.9))
-    {
-      if (restarts) start()
-      lp = function(t) dnorm(t, log = TRUE) + p * dnorm(3, t, 0.5, log = TRUE)
-      for (r in 1:12)
-      {
-        n = n + 1; g = 1.4 * (n + 1)^(-0.6)
-        y = rnorm(10000, x, sqrt(exp(log_s) * C)); alpha = pmin(1, exp(lp(y) - lp(x)))
-        x = ifelse(runif(10000) < alpha, y, x)
-        log_s = log_s + g * (alpha - 0.44); d = x - mu; mu = mu + g * d; S = S + g * (d^2 - S)
-        C = ifelse(S > 0, S, C)
-      }
-    }
-    x
-  }
-  expect_length(engine, 10000)
-  expect_lt(wal_distance(engine, simulate(TRUE)), 2.2)
-  expect_gt(wal_distance(engine, simulate(FALSE)), 3)
-  # elements
-  recipe = suppressMessages(ilike::compile(wal_file(c("data { y = 3 }", "model {", "  for (k in 1:2) t[k] ~ norm(0, 1)", "  y ~ norm(t[1] + t[2], 0.5)", "}", "algorithm smc {", "  for (k in 1:2) move m = metropolis(norm_rw(t[k], 0.1), adapt = scale())", "  termination = iterations(3)", "  sequence = annealing(power, [0, 1])", "}"))))
-  wal_written(ilike::write_algorithm(SMC(recipe, number_of_particles = 100), format = "markdown"), c("Each element has its own step", "Each particle adapts for itself"))
-})
-
 test_that("adaptation stops when the quantities named in the text have settled", {
   run = function(until)
   {

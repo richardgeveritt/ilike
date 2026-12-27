@@ -103,6 +103,8 @@ public:
   // (C533) whether it reads the move's acceptance probability: unadjusted
   // moves have none, and take only adaptors that do not (control_variate)
   virtual bool needs_acceptance() const { return true; }
+  // whether the iteration just made was still warm-up: with until, until it is met
+  virtual bool warming_up() const { return this->has_until() && !this->has_stopped(); }
 
 protected:
 

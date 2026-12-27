@@ -95,6 +95,8 @@ test_that("pro itself takes no debias argument", {
 # limit on the loops it does not return (and an interrupt condition would stop the tests).
 test_that("unbiased MCMC with a cap returns when a Bernoulli factory's decision does not end", {
   skip_on_cran() # a child R process (about 5 s; 30 s when it fails)
+  # (the child would start without the sanitizer runtime: Rscript drops DYLD_INSERT_LIBRARIES)
+  skip_if(nzchar(Sys.getenv("ASAN_OPTIONS")), "not under AddressSanitizer")
   skip_on_os("windows")
   f = zc_coin_file("barker")
   results = tempfile("zc_cap")
@@ -115,4 +117,27 @@ test_that("unbiased MCMC with a cap returns when a Bernoulli factory's decision 
   expect_true(any(grepl("^RESULT returned", output)), info = child_output)
   expect_true(any(grepl("^WARNED .*2 of 2 pairs did not meet by the cap", output)), info = child_output)
   expect_true(any(grepl("^MET FALSE FALSE", output)), info = child_output)
+})
+
+# a decision or a pair that does not end says so while it runs (each run is
+# stopped here at the message)
+until_message = function(expr, pattern)
+  tryCatch(withCallingHandlers(expr, message = function(m) if (grepl(pattern, conditionMessage(m))) stop("seen: ", conditionMessage(m)) else invokeRestart("muffleMessage")),
+           error = function(e) conditionMessage(e))
+
+test_that("a Bernoulli factory's decision and an unbiased pair that do not end give a message", {
+  directory = tempfile(); dir.create(directory)
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, directory), recursive = TRUE), add = TRUE)
+  # coins that are heads with probability 1e-9
+  writeLines(c("model {", "  x ~ norm(0, 1)", "  factor c = bernoulli_factory(flip = cpp::flip, log_bound = cpp::bound, bound = upper)", "}",
+               "algorithm a {", "  move m = metropolis(norm_rw(x, 0.1), accept = barker)", "  termination = iterations(5)", "}", "cpp {",
+               "bool flip(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data) { return runif(rng) < 1e-9; }",
+               "double bound(const Parameters &parameters, const Data &data) { return 0.0; }", "}"), f)
+  said = until_message(ilike::MCMC(f, results_name = "r", results_path = directory, seed = 1, number_of_chains = 1, initial_values = list(list(x = 0))), "nearly always tails")
+  expect_match(said, "seen: One decision of accept = barker or portkey has taken 10 million loops")
+  # two chains far apart for their steps
+  writeLines(c("model {", "  x ~ norm(0, 1)", "}", "algorithm u {", "  move m = metropolis(norm_rw(x, 0.0001))", "}"), f)
+  said = until_message(ilike::unbiased_MCMC(f, pairs = 1, burn_in = 1, length = 10, results_name = "u", results_path = directory, seed = 1), "have not met")
+  expect_match(said, "seen: unbiased_MCMC: the two chains of a pair have not met after 100000 steps")
 })

@@ -399,7 +399,7 @@ BEGIN_RCPP
 END_RCPP
 }
 // do_evaluate_log
-double do_evaluate_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& parameters_in, const IntegerVector& index_in, const std::string& results_name_in, size_t seed);
+Rcpp::NumericVector do_evaluate_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& parameters_in, const IntegerVector& index_in, const std::string& results_name_in, size_t seed);
 RcppExport SEXP _ilike_do_evaluate_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP parameters_inSEXP, SEXP index_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;

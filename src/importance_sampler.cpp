@@ -912,6 +912,22 @@ namespace ilike
       (this->factors->supports_parallel_chunks() || this->factors->supports_parallel_copies());
   }
 
+  bool ImportanceSampler::draws_nothing_given_points() const
+  {
+    if (!this->has_points_variable())
+      return false;
+    const VectorFactors* terms = dynamic_cast<const VectorFactors*>(this->factors.get());
+    if (terms == NULL)
+      return false;
+    for (size_t i = 0; i < terms->number_of_likelihood_estimators(); ++i)
+    {
+      const LikelihoodEstimator* term = terms->get_likelihood_estimator(i);
+      if ((term != NULL) && term->value_is_estimated())
+        return false;
+    }
+    return true;
+  }
+
   bool ImportanceSampler::supports_parallel_copies() const
   {
     // (dev/algorithms/active-subspaces.md R2c) points from P: a copy draws

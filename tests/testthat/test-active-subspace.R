@@ -861,7 +861,17 @@ test_that("integrate … with is(…, as = P) makes the points a variable, and r
                               constants = as_g3_e1), "as names the new variable")
 })
 
-test_that("AS-SMC with the points as a variable: refresh with RW, MALA or HMC on a has the exact posterior and evidence", {
+# the points are a variable, so the factor draws nothing along a trajectory:
+# hmc and nuts are not refused as they are with an estimate that simulates
+test_that("hmc and nuts run with the points as a variable, and bps without the warning about estimates", {
+  for (move in c("metropolis_hastings(hmc(a, step = 0.4, steps = 3))", "nuts(a, 0.4)", "bps(a, 0.5)"))
+  {
+    r = ilike::compile(as_g3_points_file(c("move r = metropolis_hastings(prior(P))", paste("move ma =", move)), "r, ma", iterations = 1), constants = as_g3_e1)
+    expect_no_warning(expect_no_error(suppressMessages(ilike::SMC_with_MCMC(r, number_of_particles = 50, seed = 1))))
+  }
+})
+
+test_that("AS-SMC with the points as a variable: refresh with RW, MALA, HMC or NUTS on a has the exact posterior and evidence", {
   skip_on_cran()
   exact = as_g3_tempered(1)
   check = function(moves, iterations, seed)
@@ -874,6 +884,7 @@ test_that("AS-SMC with the points as a variable: refresh with RW, MALA or HMC on
   check("move ma = metropolis(norm_rw(a, 0.8))", 5, 1)
   check("move ma = metropolis_hastings(langevin(a, 1, 0.6))", 5, 2)
   check("move ma = metropolis_hastings(hmc(a, step = 0.4, steps = 3))", 2, 3)
+  check("move ma = nuts(a, 0.4)", 2, 6)
   # (C440) the step tuned by esjd
   check("move ma = metropolis_hastings(langevin(a, 1, 1), smc_adapt = esjd(scale = [0.05, 2]))", 5, 4)
   check("move ma = metropolis_hastings(hmc(a, step = 0.4, steps = 3), smc_adapt = esjd(step = [0.05, 1.5], steps = [3, 3]))", 2, 5)

@@ -985,7 +985,8 @@ inline const arma::mat &Parameters::constant_or_stop(const std::string &variable
   const Parameters &constants = Parameters::run_constants();
   auto found = constants.vector_parameters.find(variable);
   if (found == constants.vector_parameters.end())
-    Rcpp::stop("Parameters::operator[]: variable '" + variable + "' not found in Parameters.");
+    Rcpp::stop("Parameters::operator[]: variable '" + variable + "' not found in Parameters. The model or its code reads it, but nothing gives it a "
+               "value: check its spelling, or give it a distribution, or define it as data or in constants { }.");
   return *found->second.first;
 }
 

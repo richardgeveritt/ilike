@@ -1343,10 +1343,12 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
   // (P) adapt = [a, b, …]: several adaptors, each with its own until
   const std::string list_name = prefix + "_adaptors";
   if (proposal_info.contains(list_name.c_str())) {
-    std::string proposal_type = "";
+    std::string proposal_type = "", moved;
     std::string proposal_name = prefix + "_proposal";
     if (proposal_info.contains(proposal_name.c_str())) {
       RecipeValue proposal_value = proposal_info[proposal_name];
+      if (proposal_value.is_list() && proposal_value.contains("variables"))
+        moved = proposal_value["variables"].as_string() + ".";
       if ((proposal_value).is_list() && proposal_value.contains("type"))
         proposal_type = (proposal_value["type"]).as_string();
     }
@@ -1360,7 +1362,7 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
       MCMCAdaptor* member = make_builtin_mcmc_adaptor(items[k]["adaptor"], context, model_parameters);
       if (items[k].contains("until"))
         member->set_until(AdaptationCriterion::from_recipe(items[k]["until"]));
-      composite->add(member);
+      composite->add(member, moved + items[k]["adaptor"]["type"].as_string());
     }
     proposal->set_mcmc_adaptor(composite);
     return;

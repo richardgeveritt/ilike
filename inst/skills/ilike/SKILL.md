@@ -82,6 +82,9 @@ compile and see.
   `cpp { }` / `r { }` / `py { }` / `jl { }`, and `algorithm <name> { }`. No
   header line; an optional `// ilike-version: a.b.c.d` comment names the
   package version the file was written for.
+- Every name a statement reads must be a parameter with a distribution, data, a constant or a node. There
+  are no built-in constants: write `constants { pi = 3.141592653589793 }`. `compile()` gives a message
+  for a name it cannot find ("xx is not defined in the file"): treat it as an error in the file.
 - Loop a likelihood over its data's size, `for (i in 1:length(y)) y[i] ~ …`, not over a number or a
   constant: that size is read at run time (needed by `tune_rate(score = "log")` and continuing a run
   with new data); a loop that reads a parameter by its index (`theta[i]`) keeps the size fixed, and so
@@ -115,6 +118,8 @@ compile and see.
 - A choice inside a model statement is `ifelse(condition, a, b)`, e.g. `ifelse(t >= k, late, early)`; only the value
   chosen is computed (`lang_change_point.ilike`). `> >= < <= == != && || !` are allowed only in that condition; elsewhere use `step(x)`
   (1 if x >= 0) and `equals(a, b)`. There are no `if` statements.
+- Over an index: `sum(k in 1:n, x[k])`, `max(k in 1:n, x[k])`, `min(k in 1:n, x[k])`, with `k` a new name and a range known
+  from the data. `max(a, b)` and `min(a, b)` take two numbers; `max(x)` of a whole vector is refused. All have gradients.
 - Name what many observations share as a node (`g <- X %*% w`, then `g[i]`; `theta[j] <- sum(...)`, then `theta[group[i]]`):
   nodes with sums or matrix products read in a loop are computed once in an evaluation. Written inside each observation, they are computed again for each.
 - A node may read its own earlier elements: `for (t in 1:T) s[t] <- ifelse(t == 1, s1, sqrt(a + b * y[t - 1]^2 + c * s[t - 1]^2))`
@@ -159,12 +164,17 @@ compile and see.
   `KF` and `kf` take `linear_gaussian` only. Neither takes a `NaN` observation.
 - `hmc` and `nuts` are not for a factor estimated by simulation, even one that gives a gradient (a
   generator in `sbi(...)`), and `bps`, `zig_zag` and `boomerang` are not exact with one: use `langevin` or `barker`.
+  (`integrate i with is(..., as = P)` is not such a factor: its points are the variable `P`, so all of these moves suit it.)
 - `weighting = marginal` needs a `kernel` that moves every variable at once
   (`mvnorm_rw([a, b], ...)`).
 - `weighting = backward` with a random walk needs a posterior that is not zero at the edge of
   a parameter's range (not `s ~ gamma(2, 2)`): use `marginal`, or moves with `transform = auto`.
-- In SMC use `smc_adapt = ...`, not `adapt = ...`, on the moves.
-- `categorical(p)` and `multinom(n, p)` divide `p` by its sum.
+- In SMC use `smc_adapt = ...` on the moves: `adapt = ...` is refused there (it is for `MCMC()`).
+- `categorical(p)` and `multinom(n, p)` divide `p` by its sum, and `grid(values, log_weights)` its weights.
+- `x ~ grid(values, log_weights)` works in any model (its arguments read no parameter). Move it with
+  `gibbs(x)`, `gibbs(x[j])` or (a single number) `metropolis(grid_rw(x, values))`, never a random walk; the same for a block declared
+  with `x[i] in {0, 1}` (`gibbs(x[i], values = [0, 1])`).
+- Keep `refresh` above 0 in `bps` and `boomerang`.
 - Settings are expressions known before the run: no arithmetic on parameters
   outside model statements.
 - Values the user should be able to change (proposal scales, numbers of
@@ -581,7 +591,8 @@ compile and see.
   point giving the log ratio), and `leave_out(sample, recipe, "lik")` for leave-one-out (or
   `folds = K`) predictive accuracy; `sample` is an output folder or loaded output. Trust a case only
   if `reliable` (k-hat below about 0.7 and ESS at least 100); otherwise run the sampler for it.
-  `smoothing = "pareto"` is optional and rarely changes the answer.
+  `smoothing = "pareto"` is optional and rarely changes the answer. Both refuse an estimated likelihood
+  (filter, ABC, `sl`, `integrate … with is | smc`): make a new run instead.
 - One algorithm section may hold the lines of several algorithms (`move`, `termination`, `sequence`,
   `resampling`, `proposal`, `shifter`, `bridges`, ...) and be run by each: an algorithm passes over the
   lines that are another's, with no message, so check that the function called is the one the lines
@@ -644,7 +655,7 @@ compile and see.
 - For a fast approximate posterior use `Laplace(recipe, initial_values = …)`:
   a Gaussian at the mode on the unconstrained scale, with the log evidence;
   `correct = TRUE` weights its draws to the exact posterior. It refuses
-  estimated likelihoods (`lang_optimisation.ilike`).
+  estimated likelihoods and discrete parameters (`lang_optimisation.ilike`).
 - A latent Gaussian field can be integrated out by the Laplace approximation:
   `integrate x with laplace()` in the model (deterministic; exact for Gaussian
   data); then run any algorithm on the other parameters (gradient moves
@@ -663,7 +674,9 @@ compile and see.
   `sample_path([beta, x])` (`lang_laplace_joint.ilike`); everything a single variable has works for a list.
 - Latent fields' structured priors take a scale (an sd) and the length:
   `x ~ iid(s, n)`, `rw1(s, n)`, `rw2(s, n)`, `ar1(rho, s, n)`, `besag(E, s, n)`
-  (E: data, one row per edge), `gmrf(Q, s)`; rw1/rw2 keep
+  (E: data, one row per edge), `gmrf(Q, s)`; besag, and gmrf with a singular Q,
+  cannot be drawn from: give initial values in MCMC, and not `prior(x)`, IS or
+  SMC from the prior, or `integrate x with is(…)` (use laplace()); rw1/rw2 keep
   sum(x) near 0 unless `constraint = none`; `constraint = exact` (rw1, rw2, and
   besag: per connected part) imposes sum 0 exactly and needs `integrate x with
   laplace()` (`lang_smoother.ilike`). Areal data: `x ~ bym2(E, s, phi, n, constraint = exact)` (s the

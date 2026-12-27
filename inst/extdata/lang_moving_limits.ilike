@@ -5,7 +5,8 @@
 // and it is stationary only if a + b < 1. That constraint is written as the
 // limit of b, which depends on a. nuts then moves both on scales without limits
 // (transform = auto, its default): it finds b's limit again at each point, so
-// it never steps over it. s, the mean of the returns, has limits that are data.
+// it never steps over it. s, the mean of the returns, has limits that are data,
+// the smallest and largest return.
 data {
   vector y
   y = [0.3, -0.5, 0.9, -1.6, 1.2, 0.4, -0.2, 0.7, -2.1, 1.5,
@@ -13,7 +14,7 @@ data {
 }
 
 model {
-  s ~ unif(min(y[1], y[2]) - 1, max(y[1], y[2]) + 1)
+  s ~ unif(min(t in 1:20, y[t]), max(t in 1:20, y[t]))
   w ~ exp(1)
   a ~ unif(0, 1)
   b ~ unif(0, 1 - a)

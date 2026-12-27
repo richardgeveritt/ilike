@@ -311,3 +311,13 @@ test_that("the Kalman methods refuse a factor they would leave out", {
   expect_error(quiet(ilike::KF(r)), "p is a prior given by its log density alone")
   expect_error(quiet(ilike::EnKF(r, number_of_ensemble_members = 20, seed = 1)), "p is a prior given by its log density alone")
 })
+
+test_that("IENKI says that it does not use an ABC factor's tolerance", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = 1.2 }", "model {", "  m ~ norm(0, 1)",
+               "  factor f = sbi(gaussian_abc(number_of_points = 1, tolerance_variable = epsilon, tolerance = 3), simulate = cpp::s, data = y)", "}",
+               "cpp {", "Data s(RandomNumberGenerator &rng, const Parameters &p) { return Data(\"y\", rnorm(rng, p[\"m\"][0], 0.5)); }", "}"), f)
+  recipe = ilike::compile(f)
+  expect_message(ilike::IENKI(recipe, number_of_ensemble_members = 50, seed = 1), "IENKI: the tolerance of gaussian_abc is not used", fixed = TRUE)
+})

@@ -40,12 +40,9 @@ test_that("a move of several iterations writes each particle's final state only,
   # the flat and per-particle paths give the same run and output
   expect_identical(z3r, z3)
   expect_identical(ws_without_time("ws_three_rich"), ws_without_time("ws_three"))
-  # a move that adapts records every state in its chain; the output keeps the final one
+  # (a move whose chain adapts is refused in SMC)
   adapting = suppressMessages(ilike::compile(ws_annealed_file(3, 100, move = "metropolis(norm_rw(theta, 0.5), adapt = scale())")))
-  ilike::SMC_with_MCMC(adapting, results_name = "ws_adapting", seed = 1)
-  o = ilike::load_smc_output("ws_adapting")
-  expect_identical(unique(o$Iteration), 1L)
-  expect_identical(ws_rows_per_target(o), rep(100L, length(unique(o$Target))))
+  expect_error(ilike::SMC_with_MCMC(adapting, seed = 1), "Use smc_adapt", fixed = TRUE)
 })
 
 test_that("a population adaptor reads the particles' final states: the flat and per-particle paths agree", {

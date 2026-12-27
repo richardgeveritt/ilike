@@ -972,7 +972,7 @@ void HMCProposalKernel::trajectory_needs(std::vector<FactorNeed> &needs) const
   if ((typeid(*this) != typeid(HMCProposalKernel)) || this->spsa.active())
     return;
   FactorNeed need;
-  need.kind = FactorNeed::Kind::no_random_value;
+  need.kind = FactorNeed::Kind::same_again;
   need.who = this->kernel_name() + "(" + stacked_display_name(this->variable) + ")";
   need.because = "its trajectory must be the same when followed back from its end, where an estimate would have new simulations";
   need.advice = "Use langevin or barker, which take the gradient at both ends, or a move without gradients.";

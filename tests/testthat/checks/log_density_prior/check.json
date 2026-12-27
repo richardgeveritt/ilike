@@ -2,6 +2,16 @@
   "description": "A prior given only as a log density is part of the target, so it stays in the importance weights when the other priors are the proposal.",
   "file": "model.ilike",
   "slow": false,
+  "expect": [
+    {
+      "quantity": "mean",
+      "variable": "theta",
+      "element": 1,
+      "value": 0.56419,
+      "tolerance": 0.03,
+      "source": "exact: the posterior is N(0, 1/2) restricted to theta >= 0, with mean 1/sqrt(pi)"
+    }
+  ],
   "runs": [
     {
       "function": "IS",
@@ -13,14 +23,6 @@
           "value": -1.958659,
           "tolerance": 0.04,
           "source": "exact: half of the normal density with mean 0 and variance 2 at 0"
-        },
-        {
-          "quantity": "mean",
-          "variable": "theta",
-          "element": 1,
-          "value": 0.56419,
-          "tolerance": 0.03,
-          "source": "exact: the posterior is N(0, 1/2) restricted to theta >= 0, with mean 1/sqrt(pi)"
         }
       ]
     },
@@ -34,14 +36,6 @@
           "value": -1.958659,
           "tolerance": 0.04,
           "source": "exact: half of the normal density with mean 0 and variance 2 at 0"
-        },
-        {
-          "quantity": "mean",
-          "variable": "theta",
-          "element": 1,
-          "value": 0.56419,
-          "tolerance": 0.03,
-          "source": "exact: the posterior is N(0, 1/2) restricted to theta >= 0, with mean 1/sqrt(pi)"
         }
       ]
     },
@@ -55,14 +49,6 @@
           "value": -1.958659,
           "tolerance": 0.04,
           "source": "exact: half of the normal density with mean 0 and variance 2 at 0"
-        },
-        {
-          "quantity": "mean",
-          "variable": "theta",
-          "element": 1,
-          "value": 0.56419,
-          "tolerance": 0.03,
-          "source": "exact: the posterior is N(0, 1/2) restricted to theta >= 0, with mean 1/sqrt(pi)"
         }
       ]
     },
@@ -76,14 +62,6 @@
           "value": -1.958659,
           "tolerance": 0.04,
           "source": "exact: half of the normal density with mean 0 and variance 2 at 0"
-        },
-        {
-          "quantity": "mean",
-          "variable": "theta",
-          "element": 1,
-          "value": 0.56419,
-          "tolerance": 0.03,
-          "source": "exact: the posterior is N(0, 1/2) restricted to theta >= 0, with mean 1/sqrt(pi)"
         }
       ]
     },
@@ -95,17 +73,7 @@
         "theta": [
           0.5
         ]
-      },
-      "expect": [
-        {
-          "quantity": "mean",
-          "variable": "theta",
-          "element": 1,
-          "value": 0.56419,
-          "tolerance": 0.03,
-          "source": "exact: the posterior is N(0, 1/2) restricted to theta >= 0, with mean 1/sqrt(pi)"
-        }
-      ]
+      }
     }
   ]
 }

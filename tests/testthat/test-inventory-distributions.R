@@ -47,7 +47,7 @@ test_that("gibbs(x, values = ...) on a parameter with a grid prior draws from th
   }
 })
 
-test_that("gibbs on a grid prior: a value off the grid is never visited, and gibbs without values is refused", {
+test_that("gibbs on a grid prior: a value off the grid is never visited, and gibbs without values finds them", {
   f = audit_b_file(c("model {", "  x ~ grid([-1, 0, 0.5, 2], [0, 0.5, 1, 0])", "}",
                      "algorithm a {", "  move m = gibbs(x, values = [-1, 0, 0.25, 2])", "  termination = iterations(300)", "}"))
   on.exit(unlink(f), add = TRUE)
@@ -55,7 +55,47 @@ test_that("gibbs on a grid prior: a value off the grid is never visited, and gib
   # (0.25 has no weight under the prior; the three others are all seen in 300 draws: the rarest has probability 0.27)
   expect_setequal(unique(x), c(-1, 0, 2))
   writeLines(sub("gibbs(x, values = [-1, 0, 0.25, 2])", "gibbs(x)", readLines(f), fixed = TRUE), f)
-  expect_error(suppressMessages(ilike::compile(f)), "x is not discrete (bern, binom, or values = [...])", fixed = TRUE)
+  expect_setequal(unique(audit_b_chain(f, "x", list(x = 0))), c(-1, 0, 0.5, 2))
+  writeLines(sub("gibbs(x)", "metropolis(norm_rw(x, 1))", readLines(f), fixed = TRUE), f)
+  expect_error(suppressMessages(ilike::compile(f)), "x is discrete (x ~ grid(...))", fixed = TRUE)
+})
+
+# grid beside loops, data and priors that read parameters
+test_that("grid in any model: the density, the draws, the evidence and the posterior are exact", {
+  v = c(-1, 0, 0.5, 2); w = c(5, 5.5, 6, 5); p = exp(w)/sum(exp(w)); y = c(0.3, 1.4)
+  model = c("data { y = [0.3, 1.4]; v = [-1, 0, 0.5, 2] }", "model {", "  for (j in 1:2) x[j] ~ grid(v, [5, 5.5, 6, 5])", "  mu ~ norm(x[1], 1)",
+            "  y[1] ~ norm(mu, 1)", "  y[2] ~ norm(x[2], 1)", "}")
+  f = audit_b_file(c(model, "algorithm a {", "  for (j in 1:2) move g = gibbs(x[j])", "  move m = gibbs(mu)", "  termination = iterations(20000)", "}",
+                     "algorithm s {", "  for (j in 1:2) move g = gibbs(x[j])", "  move m = metropolis(norm_rw(mu, 1))", "  sequence = annealing(power, [0, 0.5, 1])",
+                     "  termination = iterations(2)", "}"))
+  on.exit(unlink(f), add = TRUE)
+  recipe = suppressMessages(ilike::compile(f))
+  expect_equal(ilike::evaluate_log(recipe, parameters = list(x = c(0.5, 2), mu = 0.1), algorithm = "a"),
+               log(p[3]) + log(p[4]) + dnorm(0.1, 0.5, log = TRUE) + dnorm(0.3, 0.1, log = TRUE) + dnorm(1.4, 2, log = TRUE), tolerance = 1e-10)
+  expect_equal(ilike::evaluate_log(recipe, parameters = list(x = c(0.4, 2), mu = 0.1), algorithm = "a"), -Inf)
+  first = p*dnorm(0.3, v, sqrt(2)); second = p*dnorm(1.4, v, 1)
+  z = as.numeric(suppressMessages(ilike::SMC(recipe, algorithm = "s", number_of_particles = 4000, seed = 1)))
+  expect_lt(abs(z - log(sum(first)) - log(sum(second))), 0.06)
+  directory = tempfile(); dir.create(directory); on.exit(unlink(directory, recursive = TRUE), add = TRUE)
+  suppressMessages(ilike::MCMC(recipe, algorithm = "a", results_name = "r", results_path = directory, seed = 1, number_of_chains = 1, initial_values = list(list(x = c(0, 0), mu = 0))))
+  o = ilike::load_mcmc_output(file.path(directory, "r")); o = o[o$ParameterName == "x", ]
+  frequency = function(j) vapply(v, function(k) mean(o$Value[o$Dimension == j] == k), 1)
+  expect_lt(max(abs(frequency(1) - first/sum(first)), abs(frequency(2) - second/sum(second))), 0.025)
+  g = audit_b_file(sub("norm(x[1], 1)", "norm(0, 1)", sub("grid(v, [5, 5.5, 6, 5])", "grid(v, [mu, 0, 0, 0])", model, fixed = TRUE), fixed = TRUE))
+  expect_error(suppressMessages(ilike::compile(g)), "the log weights are numbers, data or constants, and read no parameter", fixed = TRUE)
+  g = audit_b_file(c(model, "algorithm a {", "  for (j in 1:2) move g = metropolis(norm_rw(x[j], 1))", "  termination = iterations(5)", "}"))
+  expect_error(suppressMessages(ilike::compile(g)), "x is discrete (x ~ grid(...))", fixed = TRUE)
+  expect_match(paste(ilike::write_model(f, format = "markdown"), collapse = "\n"), "\\mathrm{Grid}", fixed = TRUE)
+})
+
+test_that("a grid prior divides its weights by their sum: the evidence is the same with and without a proposal", {
+  f = audit_b_file(c("model {", "  x ~ grid([-1, 0, 0.5, 2], [5, 5.5, 6, 5])", "  factor lik = cpp::l", "}", "algorithm prior { importance_points = 20000 }",
+                     "algorithm even {", "  proposal = grid(x, [-1, 0, 0.5, 2], [0, 0, 0, 0])", "  importance_points = 20000", "}", "cpp {",
+                     "double l(const Parameters &p, const Data &d) { return dnorm(0.3, p[\"x\"][0], 1.0); }", "}"))
+  on.exit(unlink(f), add = TRUE)
+  p = exp(c(5, 5.5, 6, 5)); exact = log(sum(p*dnorm(0.3, c(-1, 0, 0.5, 2)))/sum(p))
+  for (a in c("prior", "even"))
+    expect_lt(abs(as.numeric(suppressMessages(ilike::IS(f, algorithm = a, seed = 1))) - exact), 0.02)
 })
 
 test_that("the partition priors: first derivatives in their own parameters are exact, second derivatives are refused", {

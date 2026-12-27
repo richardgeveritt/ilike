@@ -177,7 +177,9 @@ public:
   // filtering, if not NULL, receives p(x_t | y_1..t) for each time.
   // (FS10) observed_limit, share: the caller's data tempering (SMC^2): the
   // first observed_limit observations, and a share of the next (its
-  // measurements raised to that power), as a particle filter following its caller
+  // measurements raised to that power), as a particle filter following its caller;
+  // taken by the gradient and the second derivatives too. filtering then has one
+  // entry for each step gone through
   // (FS2) transitions, if not NULL, receives each time's transition matrix
   // (entry t takes x_{t-1} to x_t; entry 0 is empty); who names the caller
   double finite_state_log_likelihood(const Parameters &conditioned_on_parameters, size_t states_given,
@@ -192,12 +194,14 @@ public:
   // state's prior, the measurements, the transition) weighted by the
   // smoothing and pairwise distributions; refused when a block has none
   arma::mat finite_state_gradient(const std::string &variable, const Parameters &conditioned_on_parameters,
-                                  size_t states_given, const std::string &who);
+                                  size_t states_given, const std::string &who,
+                                  size_t observed_limit = std::numeric_limits<size_t>::max(), double share = 0.0);
   // (FS7) the exact second derivatives d^2 log p(y) / d variable1 d variable2,
   // by Louis' identity: E[sum of the blocks' second derivatives] + Cov(the
   // complete-data scores in the two variables), both under the smoothing law
   arma::mat finite_state_hessian(const std::string &variable1, const std::string &variable2,
-                                 const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who);
+                                 const Parameters &conditioned_on_parameters, size_t states_given, const std::string &who,
+                                 size_t observed_limit = std::numeric_limits<size_t>::max(), double share = 0.0);
   // (FS3) filtering, smoothing, pairwise (if asked) distributions, the
   // Viterbi path and the log-likelihood at these parameters
   void finite_state_smooth(const Parameters &conditioned_on_parameters, size_t states_given, bool pairwise,
@@ -231,6 +235,9 @@ public:
   // m > 1: the particle filter's previous state is the previous generation's,
   // so each generation's m transitions are one step, of matrix P^m
   bool finite_state_collapsed() const;
+  // whether a factor is a measurement (a caller's share of an observation is a power of these only)
+  bool finite_state_measured(size_t factor) const
+  { return std::find(this->measurement_factors.begin(), this->measurement_factors.end(), factor) != this->measurement_factors.end(); }
   // (FS20) one transition's matrix P(i, j) between the values at the previous
   // time and the current one: categorical(matrix = P)'s matrix (valid set to
   // false at an entry outside [0, 1]), otherwise exp of the transition's log

@@ -1150,7 +1150,7 @@ static std::vector<Builtin> make_registry()
   {
     Builtin b;
     b.name = "grid";
-    b.description = "a distribution on the values of a grid, with log weights (unnormalised)";
+    b.description = "a distribution on the values of a grid, with log weights (the weights are divided by their sum)";
     b.arguments = {the_variable(), required("values", T::Vector, "the values"),
                    required("log_weights", T::Vector, "their log weights")};
     b.roles = distribution_roles;

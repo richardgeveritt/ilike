@@ -37,6 +37,11 @@ void inform_once(const std::string &note)
   }
 }
 
+void ilike::inform_from_run(const std::string &note)
+{
+  inform_once(note);
+}
+
 // [[Rcpp::export]]
 void reset_informs()
 {

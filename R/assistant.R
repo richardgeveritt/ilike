@@ -190,6 +190,27 @@ ilike_assistant_prompt = function(documentation, check_models)
   ), collapse = "\n")
 }
 
+# Stop unless the packages load. One that is installed but does not load (usually
+# because a package it uses is older than the one it was built with) is reported
+# as that, with R's own error: installing it again would not help.
+check_assistant_packages = function(needed)
+{
+  missing = needed[!vapply(needed, function(p) nzchar(system.file(package = p)), logical(1))]
+  if (length(missing) > 0)
+    stop("ilike_assistant() needs the package", if (length(missing) > 1) "s" else "", " ",
+         paste(missing, collapse = " and "), ": install.packages(c(",
+         paste0("\"", missing, "\"", collapse = ", "), ")).", call. = FALSE)
+  for (p in needed)
+  {
+    problem = tryCatch({ loadNamespace(p); NULL }, error = conditionMessage)
+    if (!is.null(problem))
+      stop("ilike_assistant() needs the package ", p, ", which is installed but does not load. ",
+           "A package it uses is probably out of date: run update.packages(ask = FALSE), ",
+           "then restart R. The error was: ", problem, call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 #' Chat with an AI assistant that knows ilike
 #'
 #' Starts a chat with a large language model that has the ilike documentation
@@ -203,7 +224,7 @@ ilike_assistant_prompt = function(documentation, check_models)
 #'
 #' The documentation is fetched from the book's website when the chat starts,
 #' and kept for use offline. The part of the book on the language, models and
-#' running inference (about 45,000 tokens) is put in the model's instructions;
+#' running inference (roughly 150,000 tokens) is put in the model's instructions;
 #' with providers that cache instructions (\pkg{ellmer} does this for
 #' Anthropic), only the first message of a chat pays for all of it. The rest
 #' of the book is searched by the model when it needs it.
@@ -224,7 +245,7 @@ ilike_assistant_prompt = function(documentation, check_models)
 #'   (\code{chat$chat("...")}).
 #' @param documentation How much of the book to put in the model's
 #'   instructions: \code{"core"} (the language, models and running
-#'   inference), \code{"full"} (the whole book, about 120,000 tokens: only for
+#'   inference), \code{"full"} (the whole book, roughly 300,000 tokens: only for
 #'   models with large contexts), or \code{"none"} (the model searches the book
 #'   when it needs to: cheaper per message, but it may miss things).
 #' @param check_models If TRUE, the model can compile the files it writes in
@@ -243,12 +264,7 @@ ilike_assistant = function(chat = NULL,
 {
   interface = match.arg(interface)
   documentation = match.arg(documentation)
-  needed = c("ellmer", if (interface == "browser") "shinychat")
-  missing = needed[!vapply(needed, requireNamespace, logical(1), quietly = TRUE)]
-  if (length(missing) > 0)
-    stop("ilike_assistant() needs the package", if (length(missing) > 1) "s" else "", " ",
-         paste(missing, collapse = " and "), ": install.packages(c(",
-         paste0("\"", missing, "\"", collapse = ", "), ")).")
+  check_assistant_packages(c("ellmer", if (interface == "browser") "shinychat"))
 
   full_text = ilike_documentation_text("full")
   in_prompt = switch(documentation, core = ilike_documentation_text("core"), full = full_text, none = NULL)

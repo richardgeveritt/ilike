@@ -103,6 +103,10 @@ public:
 
 protected:
 
+  // the scale on which the jumps and the metric are measured: the proposal's
+  // transform (NULL: the model's scale)
+  virtual const Transform* jump_transform() const;
+
   void make_copy(const ESJDAdaptor &another);
   void initialise(RandomNumberGenerator &rng, size_t number_of_particles);
   // value k of a resampled column, perturbed (C224: a hook for choose's index)

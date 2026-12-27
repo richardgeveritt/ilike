@@ -145,13 +145,6 @@ test_that("a gradient-based move on a parameter read by an argument without a de
   on.exit(unlink(directory, recursive = TRUE), add = TRUE)
   suppressMessages(ilike::MCMC(recipe, algorithm = "mala", results_path = directory, results_name = "mala", seed = 1))
   expect_true(all(is.finite(ilike::load_mcmc_output(file.path(directory, "mala"))$Value)))
-  # the tolerance and the scale of abc_gaussian
-  for (statement in c("y ~ abc_gaussian(u, eps)", "y ~ abc_gaussian(u, 1, scale = eps)"))
-  {
-    writeLines(c("data { y = 2.5 }", "model {", "  u ~ norm(0, 1)", "  eps ~ lnorm(0, 0.5)", paste0("  ", statement), "}",
-                 section("ula", "unadjusted(langevin(eps, cov = 1, scale = 0.05))")), f)
-    expect_error(ilike::compile(f), "of abc_gaussian, in which the density has no derivative here", fixed = TRUE)
-  }
   # a move on another parameter of the same statement is not affected
   writeLines(c("data { y = 2.5 }", "model {", "  u ~ norm(0, 1)", "  eps ~ lnorm(0, 0.5)", "  y ~ abc_gaussian(u, eps)", "}",
                section("ula", "unadjusted(langevin(u, cov = 1, scale = 0.05))")), f)
@@ -159,11 +152,90 @@ test_that("a gradient-based move on a parameter read by an argument without a de
   expect_equal(as.numeric(ilike:::evaluate_gradient_log(recipe, list(u = 1, eps = 1.5), "u")), -1 + (2.5 - 1)/1.5^2, tolerance = 1e-10)
 })
 
-test_that("grid in a model with generated statements, and sl(parallel = true), stop with messages that say why", {
+# abc_gaussian is a normal density in its summaries, with standard deviation
+# epsilon times scale: its derivatives in the three, and an optimum in epsilon
+test_that("abc_gaussian has derivatives in its tolerance and scale, and maximise is right on them", {
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f), add = TRUE)
-  writeLines(c("data { y = 0.3 }", "model {", "  x ~ grid([-1, 0, 0.5, 2], [0, 0.5, 1, 0])", "  y ~ norm(x, 1)", "}"), f)
-  expect_error(ilike::compile(f), "grid is available only in a model whose statements are all priors with fixed arguments", fixed = TRUE)
+  writeLines(c("data { y = [2.5, -0.4] }", "model {", "  u ~ norm(0, 1)", "  eps ~ lnorm(0, 0.5)", "  for (j in 1:2) s[j] ~ lnorm(0, 1)", "  c ~ lnorm(0, 1)",
+               "  a <- [u, 2*u]", "  y ~ abc_gaussian(a, eps*c, scale = s)", "}"), f)
+  recipe = suppressMessages(ilike::compile(f))
+  at = list(u = 0.8, eps = 1.3, s = c(0.7, 1.9), c = 0.6)
+  sd = at$eps*at$c*at$s
+  exact = dnorm(0.8, log = TRUE) + dlnorm(1.3, 0, 0.5, log = TRUE) + sum(dlnorm(at$s, log = TRUE)) + dlnorm(0.6, log = TRUE) +
+    sum(dnorm(c(2.5, -0.4), c(0.8, 1.6), sd, log = TRUE))
+  expect_equal(ilike::evaluate_log(recipe, parameters = at), exact, tolerance = 1e-10)
+  check = ilike::check_gradient(recipe, at)
+  expect_setequal(unique(sub("\\[.*", "", as.character(check$variable))), c("u", "eps", "s", "c"))
+  expect_lt(max(check$error), 1e-7)
+  q = c("data { y = 2.5 }", "model {", "  u ~ norm(0, 1)", "  eps ~ lnorm(0, 0.5)", "  y ~ abc_gaussian(u, STATEMENT", "}", "algorithm a {", "  move m = lbfgs([u, eps])",
+        "  termination = converged(gradient = 1e-8, max_iterations = 2000)", "}")
+  target = function(p) dnorm(p[1], log = TRUE) + dlnorm(p[2], 0, 0.5, log = TRUE) + dnorm(2.5, p[1], p[2], log = TRUE)
+  exact = optim(c(1, 1), target, control = list(fnscale = -1, reltol = 1e-15, maxit = 5000))$par
+  for (statement in c("eps)", "1, scale = eps)"))
+  {
+    writeLines(sub("STATEMENT", statement, q, fixed = TRUE), f)
+    r = suppressWarnings(suppressMessages(ilike::maximise(f, initial_values = list(list(u = 0, eps = 1)))))
+    expect_equal(c(r$optimum[[1]]$u, r$optimum[[1]]$eps), exact, tolerance = 1e-4)
+  }
+  # the number of trials of binom has no derivative: refused, and the others are optimised
+  b = c("data { y = 9 }", "model {", "  n ~ norm(25, 8)", "  p ~ beta(2, 2)", "  y ~ binom(n, p)", "}", "algorithm a {", "  move m = MOVE", "  termination = iterations(5)", "}")
+  for (move in c("adam([n, p], rate = 0.1)", "sgd(n, rate = 0.1)", "lbfgs(n)"))
+  {
+    writeLines(sub("MOVE", move, b, fixed = TRUE), f)
+    expect_error(ilike::compile(f), "climbs the gradient of the log density, but n is read by the number of trials of binom", fixed = TRUE)
+  }
+  writeLines(sub("MOVE", "adam(p, rate = 0.01)", b, fixed = TRUE), f)
+  expect_no_error(suppressMessages(ilike::compile(f)))
+  # pgd, which is not a move but the section's update of the held parameters
+  h = c("data { y = 9 }", "model {", "  n ~ norm(25, 8)", "  p ~ beta(2, 2)", "  z ~ norm(0, 1)", "  y ~ binom(n, p)", "}", "algorithm a {",
+        "  move g = gibbs(z)", "  move m = pgd(HELD, iterations = 5)", "  particles = 5", "}")
+  for (held in c("n", "[n, p]"))
+  {
+    writeLines(sub("HELD", held, h, fixed = TRUE), f)
+    expect_error(ilike::compile(f), "climbs the gradient of the log density, but n is read by the number of trials of binom", fixed = TRUE)
+  }
+  writeLines(sub("HELD", "p", h, fixed = TRUE), f)
+  expect_no_error(suppressMessages(ilike::compile(f)))
+})
+
+test_that("refresh = 0 warns where the chain can be trapped, and only there", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  compile = function(moves) {
+    writeLines(c("model {", "  x ~ mvnorm([0, 0], [[1, 0], [0, 1]])", "  z ~ norm(0, 1)", "}", "algorithm a {", paste0("  move m", seq_along(moves), " = ", moves),
+                 "  termination = iterations(5)", "}"), f)
+    suppressMessages(ilike::compile(f))
+  }
+  for (move in c("bps(x, 1, refresh = 0)", "boomerang(x, time = 1, refresh = 0)", "bps([x, z], 1, refresh = 0)"))
+    expect_warning(compile(move), "never redraws its velocity")
+  expect_no_warning(compile(c("bps(x, 1)", "bps(z, 1, refresh = 0)", "zig_zag(x, time = 1)")))
+})
+
+test_that("evaluate_log gives the sign of an estimate that can be negative, and no attribute otherwise", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { x = [1, 1, 0, 1]; from = [1, 2, 3]; to = [2, 3, 4]; E = 3 }", "model {", "  beta ~ unif(0, 1)",
+               "  x ~ unnormalised(simulate = sweeps(5), normaliser = estimate(smc(particles = 5, steps = 2), debias = roulette(continue = 0.8, scale = 0.2))) {",
+               "    for (i in 1:4) x[i] ~ bern(0.5)", "    for (k in 1:E) log += beta * (2 * x[from[k]] - 1) * (2 * x[to[k]] - 1)", "  }", "}"), f)
+  recipe = suppressMessages(ilike::compile(f))
+  v = lapply(1:400, function(s) ilike::evaluate_log(recipe, parameters = list(beta = 0.9), seed = s))
+  sign = vapply(v, function(e) attr(e, "sign"), 1)
+  expect_setequal(unique(sign), c(-1, 1))
+  # unbiased with the sign, too large without it
+  states = 2*as.matrix(expand.grid(rep(list(0:1), 4))) - 1
+  z = mean(exp(0.9*(states[, 1]*states[, 2] + states[, 2]*states[, 3] + states[, 3]*states[, 4])))
+  exact = 0.5^4*exp(0.9*(1 - 1 - 1))/z
+  estimate = exp(vapply(v, as.numeric, 1))
+  expect_lt(abs(mean(sign*estimate) - exact), 4*sd(sign*estimate)/sqrt(400))
+  expect_gt(mean(estimate), mean(sign*estimate))
+  writeLines(c("model {", "  x ~ norm(0, 1)", "}"), f)
+  expect_null(attributes(ilike::evaluate_log(f, parameters = list(x = 0.1))))
+})
+
+test_that("sl(parallel = true) stops with a message that says why", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
   lines = readLines(extdata_file("lang_sbi_sl.ilike"))
   writeLines(sub("sl(100)", "sl(100, parallel = true)", lines, fixed = TRUE), f)
   # (this crashed R)

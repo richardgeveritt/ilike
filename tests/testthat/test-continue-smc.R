@@ -556,3 +556,26 @@ test_that("continuing simulation-based likelihoods: two parts against one run ov
     expect_equal(continued[["sd"]], one[["sd"]], tolerance = 0.2)
   }
 })
+
+# the evidence of all the data, from a run on part of them continued with the
+# rest, is that of one run on all of them (mean over seeds: the estimates of
+# both are unbiased on the evidence's own scale)
+test_that("continue_SMC beside an estimated factor gives the evidence of one run on all the data", {
+  skip_on_cran()
+  names = c("cs_ev1", "cs_ev2")
+  on.exit(unlink(names, recursive = TRUE), add = TRUE)
+  y = c(0.3, 1.1, -0.4, 2.0); more = c(0.8, 1.4)
+  for (case in c("es", "mmd", "sl", "abc", "wass", "mmdabc", "is", "sav"))
+  {
+    part = continue_sbi_model(case, y, particles = 1000)
+    whole = continue_sbi_model(case, c(y, more), particles = 1000)
+    continued = vapply(1:4, function(seed) {
+      unlink(names, recursive = TRUE)
+      suppressMessages(ilike::SMC_with_MCMC(part, results_name = "cs_ev1", seed = seed))
+      as.numeric(attr(suppressWarnings(suppressMessages(ilike::continue_SMC("cs_ev1", list(y = more), part, results_name = "cs_ev2", seed = 10 + seed))), "log_evidence"))
+    }, 1)
+    once = vapply(1:4, function(seed) as.numeric(suppressMessages(ilike::SMC_with_MCMC(whole, seed = seed))), 1)
+    expect_lt(abs(mean(continued) - mean(once)), max(0.1, 4*sqrt((var(continued) + var(once))/4)), label = case)
+    expect_lt(sd(continued), 0.35, label = paste(case, "spread"))
+  }
+})

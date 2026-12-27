@@ -24,6 +24,9 @@ struct FactorProperties
   enum class Value { exact, estimate, estimate_known };
   Value value = Value::exact;
   bool gradient = true;  // whether it can give a gradient in any variable
+  // an estimate that draws nothing: at the same variables it has the same value
+  // and gradient (integrate ... is(..., as = P), whose points are the variable P)
+  bool same_again = false;
   std::string kind;      // for messages: "a particle filter" ("": not named)
 };
 
@@ -32,6 +35,7 @@ struct FactorNeed
   enum class Kind {
     exact_value,       // the value of the target itself
     no_random_value,   // as exact_value, but an estimate whose value is known will do
+    same_again,        // the same value and gradient when evaluated again at the same variables
     gradient,          // the gradient of the factor's log
     one_element_terms  // terms that each read at most one element of `variable`
   };

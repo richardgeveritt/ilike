@@ -128,12 +128,28 @@ test_that("nuts is refused with an estimated factor, and the PDMP moves warn; ex
   expect_no_warning(run(exact, "b"))
 })
 
-test_that("adapt on a move of SMC warns and names smc_adapt; smc_adapt does not", {
+# (a chain adapting afresh in each particle at each step gave a log evidence
+# 0.13 too low with scaled_am(), on five Gaussian observations)
+test_that("adapt on a move is refused when its section runs as SMC, names smc_adapt, and still runs with MCMC", {
   section = function(name, extra) c(paste0("algorithm ", name, " {"), paste0("  move m = metropolis(norm_rw(theta, 1), ", extra, ")"),
                                     "  termination = iterations(3)", "  sequence = annealing(power, [0, 1])", "}")
   r = ilike::compile(k_file("data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}", section("a", "adapt = scale()"),
                             section("s", "smc_adapt = gaussian()")))
   run = function(a) suppressMessages(ilike::SMC(r, algorithm = a, number_of_particles = 50, seed = 1))
-  expect_warning(run("a"), "Use smc_adapt")
+  expect_error(run("a"), "Use smc_adapt")
+  expect_error(suppressMessages(ilike::SMC_with_MCMC(r, algorithm = "a", number_of_particles = 50, seed = 1)), "Use smc_adapt")
   expect_no_warning(run("s"))
+  # the same section with MCMC(), which leaves its sequence out
+  expect_no_error(suppressWarnings(suppressMessages(ilike::MCMC(r, algorithm = "a", seed = 1, initial_values = list(list(theta = 0))))))
+  # moves on elements, and write_algorithm(), which has no such run to describe
+  f = k_file("data { y = 3 }", "model {", "  for (k in 1:2) t[k] ~ norm(0, 1)", "  y ~ norm(t[1] + t[2], 0.5)", "}", "algorithm e {",
+             "  for (k in 1:2) move m = metropolis(norm_rw(t[k], 1), adapt = scale())", "  termination = iterations(3)", "  sequence = annealing(power, [0, 1])", "}")
+  elements = ilike::compile(f)
+  expect_error(suppressMessages(ilike::SMC_with_MCMC(elements, number_of_particles = 50, seed = 1)), "Use smc_adapt")
+  expect_error(suppressMessages(ilike::write_algorithm(SMC_with_MCMC(elements, number_of_particles = 50))), "Use smc_adapt")
+  # the moves inside an integral's SMC
+  f = k_file("data { y = 1 }", "model {", "  theta ~ norm(0, 1)",
+             "  integrate u with smc(particles = 10, move = metropolis(norm_rw(u, 1), adapt = scaled_am()), sequence = annealing(power, [0, 1]))",
+             "  u ~ norm(theta, 1)", "  y ~ norm(u, 1)", "}")
+  expect_error(suppressMessages(ilike::evaluate_log(ilike::compile(f), parameters = list(theta = 0), seed = 1)), "Use smc_adapt")
 })

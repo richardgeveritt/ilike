@@ -18,11 +18,19 @@ jobs:
   R-CMD-check:
     runs-on: ${{ matrix.config.os }}
 
-    name: ${{ matrix.config.os }} (${{ matrix.config.r }})
+    name: ${{ matrix.config.os }} (${{ matrix.config.r }})${{ matrix.part != 0 && format(' tests {0} of 2', matrix.part) || '' }}
 
     strategy:
       fail-fast: false
       matrix:
+        # A full run (nightly or on demand, with the slow tests) is two jobs
+        # for each platform, each running every second test file
+        # (ILIKE_TEST_PART below): on 2026-12-27 (logs_140845222986) one job
+        # with all of them ran out of the 305 minutes on three of the five
+        # platforms, with nothing in the compile cache it could use. Each
+        # of the two builds and installs the package itself. A push run,
+        # with the fast tests only, stays one job (part 0).
+        part: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2]' || '[0]') }}
         config:
           - {os: macos-latest,   r: 'release'}
           - {os: windows-latest, r: 'release'}
@@ -81,6 +89,15 @@ jobs:
       # check's folder, uploaded below. (If the memory log shows room, Ubuntu's
       # full runs can go back to 3 at a time.)
       ILIKE_TESTS_PER_FILE: true
+      # Minutes the tests as a whole may take (tests/testthat.R): after that no
+      # further file is started, the running ones are stopped, and the run
+      # fails with a report of what finished and what was not run. Without
+      # it a slow job is stopped by the step's limit below (305 minutes, of
+      # which building and installing take about 46) and reports nothing,
+      # as Ubuntu release and Windows did on 2026-12-27 (logs_140845222986).
+      ILIKE_TESTS_MINUTES: 235
+      # which half of the test files a job of a full run takes (empty: all)
+      ILIKE_TEST_PART: ${{ matrix.part != 0 && format('{0}/2', matrix.part) || '' }}
       # the slow tests marked skip_on_cran(): in the nightly and on-demand runs
       NOT_CRAN: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
 
@@ -145,8 +162,16 @@ jobs:
           # models compiled; on a change, restore-keys brings back the latest
           # cache (models whose code did not change are reused) and the run
           # saves the new one under the new key
-          key: ilike-compile-cache-${{ matrix.config.os }}-${{ matrix.config.r }}-${{ hashFiles('R/**', 'src/ilike_language*.cpp', 'inst/include/**', 'tests/testthat/**', 'inst/extdata/**') }}
+          key: ilike-compile-cache-${{ matrix.config.os }}-${{ matrix.config.r }}-part${{ matrix.part }}-${{ hashFiles('R/**', 'src/ilike_language*.cpp', 'inst/include/**', 'tests/testthat/**', 'inst/extdata/**') }}
+          # (the part of the tests is in the key: each job of a full run keeps
+          # the models of its own half, and a push run, part 0, its own. A
+          # cache can be saved once under a key, so with one key for all, the
+          # push run of a commit saved the fast tests' models and the full
+          # run of the same commit could not save the slow tests' ones, as on
+          # 2026-12-27. With no cache of its own part yet, a job takes the
+          # latest of any.)
           restore-keys: |
+            ilike-compile-cache-${{ matrix.config.os }}-${{ matrix.config.r }}-part${{ matrix.part }}-
             ilike-compile-cache-${{ matrix.config.os }}-${{ matrix.config.r }}-
 
       # Before 0.0.3.85 the cache's folders were named from the package
@@ -200,7 +225,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rcmdcheck-${{ matrix.config.os }}-${{ matrix.config.r }}
+          name: rcmdcheck-${{ matrix.config.os }}-${{ matrix.config.r }}-part${{ matrix.part }}
           path: check/**/*
 
       - name: Memory log summary (Linux)
@@ -217,7 +242,7 @@ jobs:
         if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
-          name: memory-${{ matrix.config.os }}-${{ matrix.config.r }}
+          name: memory-${{ matrix.config.os }}-${{ matrix.config.r }}-part${{ matrix.part }}
           path: ${{ runner.temp }}/memory.log
 
       - name: Save ilike compile cache

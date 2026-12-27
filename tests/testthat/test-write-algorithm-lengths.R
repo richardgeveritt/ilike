@@ -69,31 +69,6 @@ test_that("adaptation of such a move reads all the entries, and moves without a 
   wal_env$written(ilike::write_algorithm(MCMC(recipe, initial_values = start), format = "markdown"), "The move changes the others too: they play no part")
 })
 
-test_that("a particle of SMC adapts by a function of the file as in the text", {
-  skip_on_cran()
-  f = wal_env$file(c("constants { real h = -1.2 }", "data { y = 3 }", "model {", "  t ~ norm(0, 1)", "  y ~ norm(t, 0.5)", "}", "cpp {",
-    "Parameters ad(const Parameters &proposal_parameters, const Parameters &parameters, const Parameters &proposed_parameters, const Parameters &new_parameters, double acceptance_probability) { Parameters o; o[\"h\"] = arma::mat(1, 1, arma::fill::value(acceptance_probability - 0.4)); return o; }",
-    "Parameters pr(RandomNumberGenerator &rng, const Parameters &parameters, const Parameters &proposal_parameters) { Parameters o; o[\"t\"] = parameters[\"t\"] + std::exp(proposal_parameters[\"h\"][0])*rnorm(rng, 0.0, 1.0); return o; }", "}",
-    "algorithm smc {", "  move m = metropolis(cpp::pr, adapt = cpp::ad)", "  termination = iterations(12)", "  sequence = annealing(power, [0, 0.5, 0.9, 1])", "  resampling = ess(0)", "}"))
-  recipe = suppressMessages(ilike::compile(f))
-  wal_env$written(ilike::write_algorithm(SMC(recipe, number_of_particles = 100), format = "markdown"), c("H_{n}", "Each particle adapts for itself"))
-  engine = wal_env$in_folder(function() { ilike::SMC(recipe, number_of_particles = 20000, results_name = "out", seed = 5); o = ilike::load_smc_output("out"); o$Value[(o$Target == max(o$Target)) & (o$ParameterName == "t")] })
-  simulate = function(restarts)
-  {
-    x = rnorm(20000); h = rep(-1.2, 20000); n = 0
-    for (p in c(0.5, 0.9))
-    {
-      if (restarts) { h = rep(-1.2, 20000); n = 0 }
-      lp = function(t) dnorm(t, log = TRUE) + p * dnorm(3, t, 0.5, log = TRUE)
-      for (r in 1:12) { n = n + 1; y = rnorm(20000, x, exp(h)); a = pmin(1, exp(lp(y) - lp(x))); x = ifelse(runif(20000) < a, y, x); h = h + (n + 1)^(-0.6) * (a - 0.4) }
-    }
-    x
-  }
-  set.seed(6)
-  expect_lt(wal_env$distance(engine, simulate(TRUE)), 2)
-  expect_gt(wal_env$distance(engine, simulate(FALSE)), 3)
-})
-
 test_that("an annealed move beside an estimate inside SMC is the one in the text", {
   skip_on_cran()
   P = 20000

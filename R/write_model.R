@@ -38,7 +38,7 @@ source_text <- function(e)
          unary = paste0(e$operator, source_operand(e$operand)),
          binary = if (e$operator %in% c("^", ":")) paste0(source_operand(e$left), e$operator, source_operand(e$right))
                   else paste(source_operand(e$left), e$operator, source_operand(e$right)),
-         sum = paste0("sum(", e$index, " in ", source_text(e$range), ", ", source_text(e$body), ")"),
+         sum = paste0(if (is.null(e$reduce)) "sum" else e$reduce, "(", e$index, " in ", source_text(e$range), ", ", source_text(e$body), ")"),
          "...")
 }
 
@@ -220,7 +220,13 @@ tex_part <- function(e, w)
            list(tex = paste0("-", at_level(tex_part(e$operand, w), 2)), level = 1, minus = TRUE)
          },
          binary = binary_tex(e, w),
-         sum = {
+         sum = if (!is.null(e$reduce))
+         {
+           # max(k in a:b, ...) and min: the terms in braces, so that what follows is not taken in
+           part(paste0(sub("sum", e$reduce, sum_sign(e$index, e$range, w, under = TRUE), fixed = TRUE), " \\left\\{", tex(e$body, w), "\\right\\}"))
+         }
+         else
+         {
            body = at_level(tex_part(e$body, w), 2)
            part(paste0(sum_sign(e$index, e$range, w), " ", body), 1)
          },
@@ -270,7 +276,7 @@ binary_tex <- function(e, w)
 }
 
 ends_with_sum <- function(e)
-  (e$expression == "sum") || ((e$expression == "binary") && (e$operator %in% c("+", "-")) && ends_with_sum(e$right)) ||
+  ((e$expression == "sum") && is.null(e$reduce)) || ((e$expression == "binary") && (e$operator %in% c("+", "-")) && ends_with_sum(e$right)) ||
   ((e$expression == "unary") && ends_with_sum(e$operand))
 
 call_tex <- function(e, w)
@@ -371,10 +377,11 @@ range_tex <- function(index, range, w)
   paste0(symbol, " = ", tex(ends[[1]], w), ", \\ldots, ", tex(ends[[2]], w))
 }
 
-sum_sign <- function(index, range, w)
+# (under: the whole range below the sign, as for a maximum)
+sum_sign <- function(index, range, w, under = FALSE)
 {
   ends = range_ends(range)
-  if (is.null(ends))
+  if (under || is.null(ends))
     return(paste0("\\sum_{", range_tex(index, range, w), "}"))
   paste0("\\sum_{", w$symbols[[index]], " = ", tex(ends[[1]], w), "}^{", tex(ends[[2]], w), "}")
 }
@@ -453,6 +460,8 @@ model_distributions = list(
   geom = list("prob", named_family("Geometric"),
               "$\\mathrm{Geometric}(p)$ is the number of failures before the first success, each trial a success with probability $p$."),
   categorical = list("p", named_family("Categorical"), "$\\mathrm{Categorical}(p)$ is $k$ with probability $p_{k} / \\sum_{j} p_{j}$, $k = 1, 2, \\ldots$"),
+  grid = list(c("values", "log_weights"), named_family("Grid"),
+              "$\\mathrm{Grid}(v, w)$ is $v_{k}$ with probability $e^{w_{k}} / \\sum_{j} e^{w_{j}}$, for each value $v_{k}$ of the grid."),
   multinom = list(c("n", "p"), named_family("Multinomial"), "$\\mathrm{Multinomial}(n, p)$ has $n$ trials and the vector $p$ of probabilities, divided by their sum."),
   gmrf = list(c("Q", "s"), named_family("GMRF"),
               "$\\mathrm{GMRF}(Q, s)$ is the normal distribution with mean 0 and precision matrix $Q / s^{2}$; when $Q$ is singular, its rank and pseudo-determinant are used."),

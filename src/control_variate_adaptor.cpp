@@ -18,7 +18,7 @@ ControlVariateAdaptor::~ControlVariateAdaptor()
 }
 
 ControlVariateAdaptor::ControlVariateAdaptor(const ControlVariateAdaptor &another)
-:MCMCAdaptor(another), at_start(another.at_start), centred(another.centred), seen(another.seen), counted(another.counted), sums(another.sums)
+:MCMCAdaptor(another), at_start(another.at_start), centred(another.centred), first_iteration(another.first_iteration), seen(another.seen), counted(another.counted), sums(another.sums)
 {
 }
 
@@ -44,6 +44,7 @@ void ControlVariateAdaptor::adapt(const AdaptationStep &step)
   {
     if (this->has_until())
       Rcpp::stop("ilike::control_variate(centre = start) centres at the chain's starting point, with no warm-up: until does not apply.");
+    this->first_iteration = !this->centred;
     if (this->centred)
       return;
     const Particle &start = (step.previous != NULL) ? *step.previous : *step.current;

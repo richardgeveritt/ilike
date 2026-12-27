@@ -66,3 +66,15 @@ test_that("ilike_assistant builds an ellmer chat with its tools (no request is s
                                                            check_models = FALSE)))
   expect_false("check_ilike_model" %in% names(chat$get_tools()))
 })
+
+test_that("a package that is not installed and one that does not load get different messages", {
+  expect_error(ilike:::check_assistant_packages("notapackage"), "install.packages(c(\"notapackage\"))", fixed = TRUE)
+  # A folder with a DESCRIPTION only: found, but R cannot load it.
+  lib = tempfile("lib")
+  dir.create(file.path(lib, "brokenpackage"), recursive = TRUE)
+  writeLines(c("Package: brokenpackage", "Version: 1.0"), file.path(lib, "brokenpackage", "DESCRIPTION"))
+  old = .libPaths()
+  .libPaths(c(lib, old))
+  on.exit({ .libPaths(old); unlink(lib, recursive = TRUE) })
+  expect_error(ilike:::check_assistant_packages("brokenpackage"), "installed but does not load")
+})

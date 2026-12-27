@@ -69,6 +69,7 @@ Laplace = function(recipe,
     stop("Laplace: a recipe in the ilike language is needed.")
   if (is.null(recipe$laplace) || is.null(recipe$laplace$variables))
     stop("Laplace: the model has no parameters with distributions.")
+  refuse_discrete_gaussian(recipe, "Laplace")
   warn_flat_evidence(recipe, "Laplace")
   original = recipe
   has_section = length(recipe$algorithms) > 0
@@ -149,4 +150,16 @@ Laplace = function(recipe,
     warning(paste0("Laplace: Newton's method stopped with gradient norm ", signif(out$gradient_norm, 3),
                    " (tolerance ", tolerance, "): the Gaussian is at the point reached."), call. = FALSE)
   out
+}
+
+# a Gaussian has no meaning for a parameter that takes whole numbers (the
+# search moved it between them, or stopped at the point given)
+refuse_discrete_gaussian = function(recipe, who)
+{
+  discrete = recipe$laplace$discrete
+  if (length(discrete) == 0)
+    return(invisible(NULL))
+  name = names(discrete)[1]
+  stop(who, ": ", name, " is discrete (", discrete[[1]], "), so the posterior has no Gaussian approximation in it. Sum it out (integrate ", name,
+       " with enumeration, for a finite number of values), give it as data, or use MCMC or SMC.", call. = FALSE)
 }

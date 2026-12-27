@@ -1387,3 +1387,89 @@ test_that("forward(inner): previous = [x] with predictions per update for a stat
   writeLines(bad, file.path(dirname(written), "inner.ilike"))
   expect_error(suppressMessages(ilike::compile(written)), "autodiff\\(finite_difference\\) is not available")
 })
+
+# the gradient of forward(inner) under sequence = data(...) was that of every
+# observation, where its value takes in only those reached: an unadjusted move
+# went to the wrong place before the last step. m shifts every measurement's
+# mean; the posterior of m given the observations reached, on a grid in R. The
+# incoming particles of the next generation are those moved at the point.
+test_that("forward(inner): the gradient follows sequence = data(...), observations whole and by shares", {
+  skip_on_cran()
+  y = c(-1.2, -0.7, 0.4, 4.1, 3.8, 4.4)
+  P = fs_P(0.2)
+  exact = function(whole, share) {
+    m = seq(-8, 8, by = 0.01)
+    l = sapply(m, function(m) {
+      a = fs_p0; s = 0
+      for (t in seq_len(whole + (share > 0)))
+      {
+        if (t > 1) a = drop(a %*% P)
+        a = a*dnorm(y[t], m + fs_mu, 1)^(if (t > whole) share else 1)
+        s = s + log(sum(a)); a = a/sum(a)
+      }
+      s
+    }) + dnorm(m, 0, 2, log = TRUE)
+    w = exp(l - max(l)); w = w/sum(w)
+    c(sum(w*m), sqrt(sum(w*m^2) - sum(w*m)^2))
+  }
+  dir = tempfile("finite_state_follow"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  writeLines(c("model {", "  x ~ categorical([0.5, 0.3, 0.2])", "  transition x = categorical(matrix = [[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]])",
+               "  factor obs = density(log = cpp::log_emission, gradient = autodiff, second_gradient = autodiff)", "  time = ssm(i, 0, 5, t, 0, dt, 1, 1)", "}", "cpp {",
+               "template <class T> T log_emission(const ParametersT<T> &parameters, const Data &data)", "{", "  const double means[3] = {-1.0, 0.5, 2.0};",
+               "  const int x = int(value_of(parameters[\"x\"][0]));", "  return dnorm(data[\"y\"][0], parameters[\"m\"][0] + means[x - 1], 1.0);", "}", "}"),
+             file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  for (case in list(list(whole = 3, share = 0, points = c(0, 3, 4)/6), list(whole = 3, share = 0.5, points = c(0, 1, 2, 3, 3.5, 4)/6)))
+  {
+    writeLines(c('import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  m ~ norm(0, 2)", "  factor lik = forward(inner)", "}",
+                 "algorithm smc {", "  move a = unadjusted(langevin(m, 1, 0.3))", "  termination = iterations(40)",
+                 paste0("  sequence = data(fraction, [", paste(format(case$points, digits = 15), collapse = ", "), "], factors = [lik], anneal = ", tolower(case$share > 0), ")"),
+                 "  particles = 2000", "}"), f)
+    suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = paste0("follow", length(case$points)), results_path = dir, seed = 1))
+    o = as.data.frame(ilike::load_smc_output(file.path(dir, paste0("follow", length(case$points)))))
+    v = o$Value[(o$Target == max(o$Target)) & (o$ParameterName == "m")]
+    target = exact(case$whole, case$share)
+    # (the step's own bias is under 0.02 in the mean and the sd)
+    expect_lt(abs(mean(v) - target[1])/target[2], 0.12)
+    expect_equal(sd(v), target[2], tolerance = 0.12)
+  }
+})
+
+# and its Hessian: one Newton step from each particle, at 3 observations and
+# half of the fourth, against steps with derivatives by differences in R
+test_that("forward(inner): the Hessian follows sequence = data(...)", {
+  y = c(-1.2, -0.7, 0.4, 4.1, 3.8, 4.4)
+  P = fs_P(0.2)
+  l = function(m) {
+    a = fs_p0; s = 0
+    for (t in 1:4)
+    {
+      if (t > 1) a = drop(a %*% P)
+      a = a*dnorm(y[t], m + fs_mu, 1)^(if (t == 4) 0.5 else 1)
+      s = s + log(sum(a)); a = a/sum(a)
+    }
+    s + dnorm(m, 0, 2, log = TRUE)
+  }
+  dir = tempfile("finite_state_newton"); dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  writeLines(c("model {", "  x ~ categorical([0.5, 0.3, 0.2])", "  transition x = categorical(matrix = [[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]])",
+               "  factor obs = density(log = cpp::log_emission, gradient = autodiff, second_gradient = autodiff)", "  time = ssm(i, 0, 5, t, 0, dt, 1, 1)", "}", "cpp {",
+               "template <class T> T log_emission(const ParametersT<T> &parameters, const Data &data)", "{", "  const double means[3] = {-1.0, 0.5, 2.0};",
+               "  const int x = int(value_of(parameters[\"x\"][0]));", "  return dnorm(data[\"y\"][0], parameters[\"m\"][0] + means[x - 1], 1.0);", "}", "}"),
+             file.path(dir, "inner.ilike"))
+  f = file.path(dir, "outer.ilike")
+  writeLines(c('import "inner.ilike" as inner', paste0("data { y = [", paste(y, collapse = ", "), "] }"), "model {", "  m ~ norm(0, 2)", "  factor lik = forward(inner)", "}",
+               "algorithm smc {", "  move a = newton(m, hessian = model)", "  termination = iterations(1)",
+               paste0("  sequence = data(fraction, [", paste(format(c(0, 1, 2, 3, 3.5, 4)/6, digits = 15), collapse = ", "), "], factors = [lik], anneal = true)"),
+               "  particles = 200", "}"), f)
+  suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), results_name = "newton", results_path = dir, seed = 1))
+  o = as.data.frame(ilike::load_smc_output(file.path(dir, "newton")))
+  o = o[o$ParameterName == "m", ]
+  before = o$Value[o$Target == max(o$Target) - 1]
+  after = unique(o$Value[o$Target == max(o$Target)])
+  h = 1e-3
+  steps = sapply(before, function(m) m - ((l(m + h) - l(m - h))/(2*h))/((l(m + h) - 2*l(m) + l(m - h))/h^2))
+  expect_gt(length(after), 50)
+  expect_lt(max(sapply(after, function(m) min(abs(m - steps)))), 1e-4)
+})

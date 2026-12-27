@@ -110,4 +110,8 @@ test_that("MCMC runs several chains and load_mcmc_output gives the ggmcmc format
   g = ilike::load_mcmc_output("mcmc_two_chains", ggmcmc = TRUE)
   expect_true(all(c("Iteration", "Chain", "Parameter", "value") %in% names(g)))
   expect_equal(length(unique(g$Chain)), 2)
+  # a factor, which ggmcmc needs to choose parameters by name (family)
+  expect_true(is.factor(g$Parameter))
+  expect_equal(levels(g$Parameter), "theta_1")
+  expect_equal(g$value, o$Value)
 })

@@ -103,6 +103,7 @@ INLA = function(recipe,
     recipe = compile(filenames = recipe, constants = constants)
   if (!identical(recipe$language, "ilike"))
     stop("INLA: a recipe in the ilike language is needed.")
+  refuse_discrete_gaussian(recipe, "INLA")
   warn_flat_evidence(recipe, "INLA")
   prepared = if (length(recipe$algorithms) > 0) prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE) else
     list(recipe = recipe, constants = constants, settings = list())

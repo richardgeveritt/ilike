@@ -19,6 +19,12 @@ GridDistributionFactor::GridDistributionFactor(const std::string &variable_in, c
 {
   if (this->values.n_elem != this->log_weights.n_elem)
     Rcpp::stop("grid: the values and their log weights differ in number.");
+  // divided by the sum of the weights, as the simulator does
+  if (this->log_weights.n_elem > 0)
+  {
+    const double largest = this->log_weights.max();
+    this->log_weights = this->log_weights - largest - std::log(arma::accu(arma::exp(this->log_weights - largest)));
+  }
 }
 
 GridDistributionFactor::GridDistributionFactor(const GridDistributionFactor &another)

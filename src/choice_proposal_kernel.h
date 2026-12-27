@@ -107,6 +107,8 @@ public:
 
 protected:
 
+  // (choose has no transform of its own: each proposal inside has a copy of it)
+  const Transform* jump_transform() const;
   double perturbed(RandomNumberGenerator &rng, size_t k, double v) const;
   void make_copy(const ChoiceAdaptor &another);
   std::vector<double> costs;

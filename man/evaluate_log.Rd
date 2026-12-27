@@ -60,7 +60,7 @@ evaluate_log(
 \item{fixed_parameter_list}{Replaced by \code{constants}: a call with it stops with a message.}
 }
 \value{
-Estimate of the marginal likelihood.
+The log of the model's target at the point: the sum of the factors' logs. For a model with an estimate that can be negative (\code{debias = roulette(...)}, \code{block_poisson(...)} or \code{taylor(...)}, and \code{multifidelity(...)}) it is the log of the absolute value, with an attribute \code{sign}, 1 or -1: the mean of \code{sign * exp(value)} over seeds is then the unbiased estimate, not that of \code{exp(value)}.
 }
 \description{
 Evaluate a model specified in a recipe.

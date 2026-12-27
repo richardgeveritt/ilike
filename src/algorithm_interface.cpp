@@ -336,6 +336,50 @@ static void write_mcmc_output(SMCOutput *output, const RecipeValue &model, const
   output->write(results_name.c_str());
 }
 
+// The chains whose last state has density zero under the target. A chain with
+// an accept step never moves from positive density to zero, so such a chain
+// has been nowhere else: it started there and every proposal was rejected, or
+// it wandered over a flat region of zeros.
+static size_t chains_at_zero(SMCOutput *output, const VectorIndex *index, size_t step, size_t &chains)
+{
+  size_t found = 0;
+  chains = 0;
+  if ((index == NULL) || output->stored_nothing())
+    return 0;
+  Particles &last = output->back();
+  if (last.is_flat())
+  {
+    // (chains kept as numbers: the target at each one's last state)
+    const arma::colvec &targets = last.adaptive_previous_targets;
+    for (size_t i = 0; i < targets.n_elem; i = i + step)
+    {
+      chains = chains + 1;
+      if (targets[i] == -arma::datum::inf)
+        found = found + 1;
+    }
+    return found;
+  }
+  for (size_t i = 0; i < last.size(); i = i + step)
+  {
+    chains = chains + 1;
+    // (the values the factors hold: evaluating here would run an inner
+    // algorithm again on a finished run)
+    VectorFactorVariables* held = dynamic_cast<VectorFactorVariables*>(last[i]->back().factor_variables.get());
+    if (held == NULL)
+      continue;
+    for (auto f = index->begin(); f != index->end(); ++f)
+    {
+      const LikelihoodEstimatorOutput* factor = held->get_output(*f);
+      if ((factor != NULL) && (factor->log_likelihood == -arma::datum::inf))
+      {
+        found = found + 1;
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 // (C212) MCMC: the transitions after warm-up. (C212 loose end) SMC with MCMC
 // moves: the moves of the last generation, those that made the final sample
 // (count_divergences reads the last generation only); divergences in earlier
@@ -961,6 +1005,12 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
 
   write_mcmc_output(output, model, results_name_in);
 
+  size_t chains = 0;
+  const size_t stuck = chains_at_zero(output, full_index, 1, chains);
+  if (stuck > 0)
+    Rcpp::warning("MCMC: " + std::to_string(stuck) + " of " + std::to_string(chains) + (chains == 1 ? " chain" : " chains") + " ended at a point where the "
+                  "target's density is zero, so it has not reached the posterior and its states are not draws from it. Start nearer the data "
+                  "(initial_values), use larger steps, or, for ABC, a larger tolerance.");
   delete full_index; // MCMC moves keep their own copies of it
 }
 
@@ -1090,6 +1140,13 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   Rcpp::IntegerVector result(meeting_times.size());
   for (size_t p = 0; p < meeting_times.size(); ++p)
     result[p] = ((p < met.size()) && !met[p]) ? NA_INTEGER : int(meeting_times[p]);
+  size_t pairs = 0;
+  const size_t stuck = chains_at_zero(output, full_index, 2, pairs);
+  if (stuck > 0)
+    Rcpp::warning("unbiased_MCMC: " + std::to_string(stuck) + " of " + std::to_string(pairs) + (pairs == 1 ? " pair" : " pairs") + " ended at a point where the "
+                  "target's density is zero, so they have not reached the posterior. Two chains that start at the same such point and never move "
+                  "count as having met, and the estimate is then the starting point, with a standard error of 0. Start nearer the data "
+                  "(initial_values), use larger steps, or, for ABC, a larger tolerance.");
   delete full_index; // MCMC moves keep their own copies of it
   return result;
 }
@@ -1140,10 +1197,15 @@ static std::map<std::string, std::shared_ptr<SubspaceBasis>> make_subspaces(cons
 }
 
 // adapt = ... on a move of an SMC section with an accept step: each particle's
-// chain starts to adapt afresh at every step, from the few states it has visited
-static void warn_of_chain_adaptation(const RecipeValue &model)
+// chain starts to adapt afresh at every step, from the few states it has
+// visited, and while it adapts it does not leave the target unchanged: with
+// am() and scaled_am() the evidence was wrong by up to 0.13 in its log on five
+// Gaussian observations. Refused (owner, 2026-12-27); the same section runs
+// with MCMC(). inside_a_move: the path of an MCMC move (annealed, a jump with
+// bridges, conditional_smc) whose kernel adapts in the chain: a warning
+static void refuse_chain_adaptation(const RecipeValue &model, bool inside_a_move)
 {
-  for (const std::string p : {"m", "mh"})
+  for (const std::string p : {"m", "mh", "imh"})
   {
     const std::string proposals = p + "_proposal";
     if (!model.contains(proposals) || !model[proposals].is_list())
@@ -1151,11 +1213,19 @@ static void warn_of_chain_adaptation(const RecipeValue &model)
     for (size_t i = 0; i < model[proposals].size(); ++i)
     {
       const RecipeValue &entry = model[proposals][i];
-      if (!entry.is_list() || (!entry.contains(p + "_adaptor") && !entry.contains(p + "_adaptors")))
+      // (a move on elements holds its adaptor with them)
+      const bool of_elements = entry.is_list() && entry.contains(p + "_elements") && entry[p + "_elements"].is_list() &&
+                               entry[p + "_elements"].contains("adapt");
+      if (!entry.is_list() || (!entry.contains(p + "_adaptor") && !entry.contains(p + "_adaptors") && !entry.contains("adapt_" + p + "_proposal") &&
+                               !of_elements))
         continue;
-      Rcpp::warning("adapt = ... on a move of SMC: each particle's chain adapts from the beginning again at every step of the sequence, "
-                    "from the few states it visits there, and while it adapts it does not leave the target exactly unchanged, which more "
-                    "particles do not cure. Use smc_adapt = ... (such as gaussian()), which sets the move from all the particles before the step.");
+      const std::string reason = "each particle's chain adapts from the beginning again at every step of the sequence, from the few states it "
+        "visits there, and while it adapts it does not leave the target unchanged, so the estimate of the evidence is wrong, however many "
+        "particles there are. ";
+      if (!inside_a_move)
+        stop("adapt = ... on a move of SMC is not available: " + reason + "Use smc_adapt = ... (such as gaussian()), which sets the move from all "
+             "the particles before the step. adapt = ... is for MCMC(), which runs this section as it is.");
+      Rcpp::warning("adapt = ... on a move used as the kernel of a path inside another move: " + reason + "Name a move without adapt as the kernel.");
       return;
     }
   }
@@ -1329,7 +1399,7 @@ SMCMCMCMove *get_smc_mcmc_move(
                 parameters, the_data, mcmc_termination_method,
                 mcmc_weights_method, full_index, likelihood_estimators);
   set_building_subspaces(outer_subspaces);
-  warn_of_chain_adaptation(model);
+  refuse_chain_adaptation(model, smc_sequencer_method.contains("ilike_path_schedule"));
 
   SMCCriterion *resampling_criterion =
       get_resampling_method(model, parameters, number_of_particles);
@@ -2589,6 +2659,19 @@ EnsembleKalmanInversion *get_enki(
 
   EnsembleShifter *shifter = get_enk_shifter_method(model, parameters);
   refuse_square_root_without_matrix(shifter, estimators);
+
+  // an ABC factor gives its simulator only
+  if (model.contains("factor"))
+    for (size_t i = 0; i < model["factor"].size(); ++i) {
+      const RecipeValue &factor = model["factor"][i];
+      if (!factor.is_list() || !factor.contains("sbi_likelihood") || !factor["sbi_likelihood"].contains("type") ||
+          (!enk_indices.empty() && (std::find(enk_indices.begin(), enk_indices.end(), i) == enk_indices.end())))
+        continue;
+      const std::string type = factor["sbi_likelihood"]["type"].as_string();
+      if ((type.size() > 4) && (type.substr(type.size() - 4) == "_abc"))
+        inform_once("IENKI: the tolerance of " + type + " is not used: the simulator alone is, with the covariance of its noise estimated from "
+                    "the ensemble. To count the kernel as noise, add it to what the simulator draws.");
+    }
 
   EnsembleKalmanInversion *alg;
   if (write_to_file_at_each_iteration) {
@@ -4143,8 +4226,10 @@ Rcpp::List do_forward_backward(const Rcpp::List &model_R,
   return results;
 }
 
+// (with attribute sign, 1 or -1, when a factor's estimate may be negative: the
+// value is then the log of the absolute value)
 // [[Rcpp::export]]
-double do_evaluate_log(const Rcpp::List &model_R,
+Rcpp::NumericVector do_evaluate_log(const Rcpp::List &model_R,
                        const Rcpp::List &model_parameters_R,
                        const Rcpp::List &algorithm_parameter_list_R,
                        const Rcpp::List &parameters_in,
@@ -4243,7 +4328,11 @@ double do_evaluate_log(const Rcpp::List &model_R,
 
   }
 
-  return output;
+  Rcpp::NumericVector result(1);
+  result[0] = output;
+  if ((particle.factor_variables != NULL) && particle.factor_variables->may_be_negative())
+    result.attr("sign") = (particle.factor_variables->sign() < 0.0) ? -1.0 : 1.0;
+  return result;
 }
 
 // (GB2b, dev/algorithms/generalised-bayes.md) the loss of a scoring-rule

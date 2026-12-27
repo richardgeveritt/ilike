@@ -34,3 +34,29 @@ test_that("wide output and ilike_pivot_longer round-trip for MCMC, SMC and PF", 
   }
   expect_error(ilike::load_smc_output("output_smc", wide = TRUE, ggmcmc = TRUE, ggsmc = FALSE, ilike.output = FALSE, as.mcmc = TRUE), "incompatible")
 })
+
+test_that("the progress line of SMC gives each target's number and ESS, as the output does", {
+  # cli reads CLI_TICK_TIME (how often a bar may be written, in ms) when it is
+  # loaded, so the run has its own R process; the lines come on its stderr
+  directory = tempfile("smc_progress")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE), add = TRUE)
+  script = file.path(directory, "run.R")
+  writeLines(c(
+    "Sys.setenv(CLI_TICK_TIME = '1')",
+    "options(cli.progress_show_after = 0, cli.width = 200, cli.dynamic = FALSE, cli.ansi = FALSE)",
+    "suppressMessages(library(ilike))",
+    "recipe = compile(system.file('extdata', c('test_gaussian_posterior.ilike', 'test_smc_annealing.ilike'), package = 'ilike'))",
+    paste0("z = SMC_with_MCMC(recipe, results_name = 'run', results_path = ", deparse(normalizePath(directory, "/")),
+           ", number_of_particles = 20000, seed = 1, progress = TRUE)")), script)
+  lines = system2(file.path(R.home("bin"), "Rscript"), shQuote(script), stdout = TRUE, stderr = TRUE)
+  pattern = ".*target ([0-9]+), power = ([0-9.]+), ESS ([0-9]+).*"
+  lines = grep(pattern, lines, value = TRUE)
+  expect_gte(length(lines), 2)
+  output = ilike::load_smc_output(file.path(directory, "run"))
+  output = output[!duplicated(output$Target), ]
+  rows = match(as.numeric(sub(pattern, "\\1", lines)), output$Target)
+  expect_false(anyNA(rows))
+  expect_equal(as.numeric(sub(pattern, "\\2", lines)), as.numeric(sub("power=([0-9.]+);", "\\1", output$TargetParameters[rows])))
+  expect_equal(as.numeric(sub(pattern, "\\3", lines)), floor(output$ISESS[rows]))
+})
