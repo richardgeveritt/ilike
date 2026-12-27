@@ -40,7 +40,7 @@ skeleton_average(skeleton, f = NULL, by = NULL, nodes = 5)
 - nodes:
 
   (optional) The number of Gauss-Legendre nodes per piece, when f is
-  given (default 5).
+  given or the move has a transform (default 5).
 
 ## Value
 
@@ -57,3 +57,7 @@ the move's variable: within a sequence of moves (the Gibbs zig-zag), the
 averages are those of the variables the PDMP moves, as in the Gibbs
 zig-zag's estimators. To leave out a burn-in, subset the skeleton first
 (for example by Iteration or Time).
+
+For a move with a `transform` the averages, and the position that the
+function sees, are on the model's scale; the path is not straight there,
+so the averages without a function are by quadrature too.

@@ -35,4 +35,13 @@ load_smc_skeleton(results_directory, variable = NULL, target = NULL)
 
 A data frame with one row per corner: Target, Particle, Iteration (the
 move's stored iteration), Time, Kind ("start", "event" or "end"), then
-the position x1, ..., xd and the velocity v1, ..., vd.
+the position x1, ..., xd and the velocity v1, ..., vd. For a move with a
+`transform` the path is straight on the transformed scale, so x and v
+are on that scale, and the columns lower1, ..., lowerd and upper1, ...,
+upperd give the scale of each element: the log of its distance from a
+finite limit, the logit between two, and the element itself with none
+(`NaN`: a transform of the whole variable). Where the particles had
+different weights while they moved (a step that did not resample),
+LogWeight has them, and
+[`skeleton_average`](https://richardgeveritt.github.io/ilike/reference/skeleton_average.md)
+uses them.
