@@ -110,3 +110,40 @@ test_that("MCMC ignores smc_adapt, with a message", {
   })
   expect_identical(values[[1]], values[[2]])
 })
+
+# (C5240) a prior written as a function: the compiler does not know its
+# variables, so the clash is found at the run's trial draw, before it starts
+pc_function_file = function(v, algorithm = NULL, likelihood = "  factor l = density(log = cpp::ll)")
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = 3 }", "model {", "  prior p = density(log = cpp::lp, simulate = cpp::sp)", likelihood, "}", "cpp {",
+               sprintf("double lp(const Parameters &p) { return dnorm(p[\"%s\"][0], 0.0, 1.0) + dnorm(p[\"x\"][0], 0.0, 1.0); }", v),
+               sprintf("Parameters sp(RandomNumberGenerator &rng) { Parameters out(\"%s\", rnorm(rng, 0.0, 1.0)); out[\"x\"] = rnorm(rng, 0.0, 1.0); return out; }", v),
+               sprintf("double ll(const Parameters &p, const Data &d) { return dnorm(d[\"y\"][0], p[\"%s\"][0], 1.0); }", v), "}",
+               if (!is.null(algorithm)) c("algorithm a {", paste0("  ", algorithm), "}")), f)
+  suppressMessages(ilike::compile(f))
+}
+
+test_that("a sequence variable with the name of a variable of a prior written in C++ is refused at the run", {
+  clash = "is also a variable of this model"
+  # (the move is on x alone: the variable called power was held at the power, and the evidence was wrong with no message)
+  smc = function(v, sequence, move = "move m = metropolis(norm_rw(x, 1))")
+    suppressMessages(as.numeric(ilike::SMC(pc_function_file(v, c(move, sequence)), number_of_particles = 300, seed = 1)))
+  expect_error(smc("power", NULL), clash)
+  expect_error(smc("power", NULL), "no sequence calls it power")
+  expect_error(smc("power", "sequence = annealing(power, [0, 0.5, 1])"), clash)
+  expect_error(smc("level", c("sequence = nested_sampling(level)", "target = cess(0.5)", "termination = remaining(1e-2)")), clash)
+  for (weighting in c("backward", "marginal"))
+    expect_error(smc("power", c(paste0("weighting = ", weighting), "sequence = annealing(power, [0, 0.5, 1])"), "kernel = mvnorm_rw([power, x], [[1, 0], [0, 1]])"), clash)
+  expect_error(smc("power", "sequence = repeat(3)", "kernel = mvnorm_rw([power, x], [[1, 0], [0, 1]])"), clash)
+  expect_error(suppressMessages(ilike::IENKI(pc_function_file("power", likelihood = "  factor o = linear_gaussian(data = y, state = power, matrix = 1, covariance = 1)"),
+                                             number_of_ensemble_members = 50, seed = 1)), clash)
+  # with another name: the numbers of the model with its variable renamed
+  expect_identical(smc("power", "sequence = annealing(beta, [0, 0.5, 1])"), smc("theta", "sequence = annealing(power, [0, 0.5, 1])"))
+  expect_equal(smc("power", "sequence = annealing(beta, [0, 0.5, 1])"), dnorm(3, 0, sqrt(2), log = TRUE), tolerance = 0.1)
+  # no sequence, no clash
+  expect_error(suppressMessages(ilike::IS(pc_function_file("power"), number_of_importance_points = 50, seed = 1)), NA)
+  on.exit(unlink("pc_function", recursive = TRUE), add = TRUE)
+  expect_error(suppressMessages(ilike::MCMC(pc_function_file("power", c("move m = metropolis(norm_rw(power, 1))", "termination = iterations(20)")),
+                                            initial_values = list(list(power = 0, x = 0)), results_name = "pc_function", seed = 1)), NA)
+})

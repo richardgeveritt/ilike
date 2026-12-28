@@ -385,15 +385,19 @@ void SMC::setup_variables()
   if (this->proposed_particles_inputted)
   {
     dummy_parameters = this->initial_particles[0];
+    refuse_sequence_names(this->sequence_names, dummy_parameters.get_nonfixed_vector_variables());
     dummy_parameters.merge_with_fixed(this->sequencer.schedule_parameters);
   }
   else
   {
-    dummy_parameters = std::move(this->particle_simulator->simulate(*this->rng,
-                                                                    this->factors.get(),
-                                                                    &this->proposals_to_transform_for,
-                                                                    &this->proposals_to_find_gradient_for,
-                                                                    this->sequencer.schedule_parameters).parameters);
+    std::vector<std::string> drawn;
+    dummy_parameters = std::move(this->particle_simulator->simulate_noting(*this->rng,
+                                                                           this->factors.get(),
+                                                                           &this->proposals_to_transform_for,
+                                                                           &this->proposals_to_find_gradient_for,
+                                                                           this->sequencer.schedule_parameters,
+                                                                           drawn).parameters);
+    refuse_sequence_names(this->sequence_names, drawn); // (C5240)
   }
   
   // (dev/algorithms/conditional-smc.md B2) a variable a factor owns that the

@@ -46,6 +46,13 @@ public:
                     const Parameters &sequencer_parameters) const;
   
 
+  Particle simulate_noting(RandomNumberGenerator &rng,
+                           const Factors* factors,
+                           const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                           const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                           const Parameters &sequencer_parameters,
+                           std::vector<std::string> &drawn) const;
+
   void simulate_into(RandomNumberGenerator &rng,
                      Particle &target,
                      const Factors* factors,

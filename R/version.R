@@ -142,8 +142,71 @@ ilike_language_version_line = "^[[:space:]]*ilike[[:space:]]+[0-9]+(\\.[0-9]+)*[
   # not say which function runs a section.)
   list(at = "0.0.273.1", note = "target = ess(...) is not available: cess(...) takes its place",
        up = function(lines) ilike_target_cess(lines),
-       down = function(lines) lines)
+       down = function(lines) lines),
+  # 0.0.284.15 (owner, 2026-12-28, C5250): the variable of a sequence (the power
+  # of annealing, ...) may not have the name of a variable of the model: before,
+  # it was set over the model's, which gave a wrong evidence or an error
+  list(at = "0.0.284.15", note = "the variable of a sequence has a name that is not a variable of the model",
+       up = function(lines) ilike_rename_sequence_variable(lines),
+       down = function(lines) {
+         if (any(grepl("(?<![A-Za-z0-9_.])repeat[[:space:]]*\\([^)]*variable[[:space:]]*=", sub("//.*", "", lines), perl = TRUE)))
+           stop("sequence = repeat(T, variable = ...) has no earlier form: before 0.0.284.15 the variable was always called power ",
+                "(remove variable = to convert the file).", call. = FALSE)
+         lines
+       })
 )
+
+# (C5250) sequence = annealing(power, ...), where power is also a variable of the
+# model (it has a statement power ~ ... in this file or in one compiled with
+# it): the sequence's gets a name that nothing in the files uses, with a
+# message, since the results change. repeat(T) gets variable = (its own is
+# power). Not converted: a section with no sequence (it may be MCMC's), and a
+# prior written as a function, whose variables are not seen here.
+ilike_rename_sequence_variable = function(lines)
+{
+  text = paste(lines, collapse = "\n")
+  mask = function(text, blank = " ")
+  {
+    chars = strsplit(text, "")[[1]]
+    chars[!ilike_code_characters(chars) & chars != "\n"] = blank
+    paste(chars, collapse = "")
+  }
+  plain = mask(text)
+  everything = paste(c(plain, vapply(.ilike_env$converted_together, function(other) mask(paste(other, collapse = "\n")), character(1))), collapse = "\n")
+  statements = regmatches(everything, gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*(?=[[:space:]]*(\\[[^]]*\\])?[[:space:]]*~)", everything, perl = TRUE))[[1]]
+  # (every word of the files, strings and C++ code included: a name to avoid)
+  words = unique(unlist(regmatches(c(text, unlist(.ilike_env$converted_together)), gregexpr("[A-Za-z_][A-Za-z0-9_]*", c(text, unlist(.ilike_env$converted_together))))))
+  free = setdiff(c("beta", "temperature", paste0("sequence_variable", c("", seq_len(length(words))))), words)[1]
+  before = "(?<![A-Za-z0-9_.])sequence[[:space:]]*=[[:space:]]*(ilike::)?"
+  replace = function(text, plain, pattern, clash, new, called = identity)
+  {
+    found = gregexpr(pattern, plain, perl = TRUE)[[1]]
+    if (found[1] == -1)
+      return(text)
+    start = attr(found, "capture.start")[, "name"]
+    end = start + attr(found, "capture.length")[, "name"] - 1
+    for (k in rev(seq_along(start)))
+    {
+      old = substr(plain, start[k], end[k])
+      if (!clash(old))
+        next
+      text = paste0(substr(text, 1, start[k] - 1), new(old), substr(text, end[k] + 1, nchar(text)))
+      message("An older .ilike file: the variable of its sequence has the name of a variable of the model (",
+              called(old), "), so it is called ", free, " here. The results differ from those of the version it was written for, ",
+              "which mixed the two up.")
+    }
+    text
+  }
+  renamed = replace(text, plain, paste0(before, "(annealing|tempering|data|level_set|nested_sampling)[[:space:]]*\\([[:space:]]*(variable[[:space:]]*=[[:space:]]*)?(?<name>[A-Za-z_][A-Za-z0-9_]*)"),
+                    function(old) old %in% statements, function(old) free)
+  # (the text's positions after a repeat(T) are not used again)
+  renamed = replace(renamed, mask(renamed), paste0(before, "repeat[[:space:]]*\\((?<name>[^(),=]*)\\)"),
+                    function(old) "power" %in% statements, function(old) paste0(old, ", variable = ", free), function(old) "power")
+  if (identical(renamed, text))
+    return(lines)
+  out = strsplit(renamed, "\n", fixed = TRUE)[[1]]
+  c(out, rep("", length(lines) - length(out))) # (strsplit drops empty last lines)
+}
 
 # (C3370) target = ess(...) becomes target = cess(...), also in target = all_of(...)
 ilike_target_cess = function(lines)
@@ -554,6 +617,8 @@ convert_ilike_version <- function(filenames, from = NULL, to = current_ilike_ver
   if (!is.null(from))
     from = checked_ilike_version(from, "convert_ilike_version: the version to convert from,")
   result = list()
+  # (C5250) what a step may need of the files compiled with the one converted
+  on.exit(.ilike_env$converted_together <- NULL, add = TRUE)
   for (i in seq_along(filenames))
   {
     f = filenames[i]
@@ -561,6 +626,7 @@ convert_ilike_version <- function(filenames, from = NULL, to = current_ilike_ver
       stop(paste0("convert_ilike_version: the file ", f, " does not exist."), call. = FALSE)
     lines = readLines(f, warn = FALSE)
     named = ilike_file_version(lines, f)
+    .ilike_env$converted_together = lapply(filenames[-i][file.exists(filenames[-i])], readLines, warn = FALSE)
     v = if (!is.null(from)) from else named
     if (is.na(v))
     {
@@ -641,10 +707,12 @@ prepare_ilike_versions = function(filenames)
   files = filenames
   unversioned = character(0)
   temporary = character(0)
+  on.exit(.ilike_env$converted_together <- NULL, add = TRUE) # (C5250)
   for (i in seq_along(filenames))
   {
     lines = readLines(filenames[i], warn = FALSE)
     v = ilike_file_version(lines, filenames[i])
+    .ilike_env$converted_together = lapply(filenames[-i], readLines, warn = FALSE)
     if (is.na(v))
     {
       unversioned = c(unversioned, filenames[i])

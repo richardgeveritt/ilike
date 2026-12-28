@@ -210,10 +210,16 @@ test_that("a check reports an error by the file's name, and leaves no file behin
   skip_without_app()
   work = app_folder()
   before = list.files(work, all.files = TRUE)
+  # (the folder as the check starts: on a slow machine it can have ended, and its
+  # copy of the model be deleted, before setInputs() returns)
+  start = ilike:::app_start_worker
+  during = NULL
+  testthat::local_mocked_bindings(app_start_worker = function(...) { during <<- list.files(work, all.files = TRUE); start(...) },
+                                  .package = "ilike")
   shiny::testServer(ilike:::app_server(file.path(work, "model.ilike"), work, FALSE),
   {
     session$setInputs(editor = "model { x ~ nosuchdistribution(0, 1) }", check = 1)
-    expect_equal(length(list.files(work, all.files = TRUE)), length(before) + 1)
+    expect_equal(length(during), length(before) + 1)
     wait_for_worker(session, state)
     expect_false(state$check$ok)
     expect_match(state$check$message, "nosuchdistribution", fixed = TRUE)

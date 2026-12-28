@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <sstream>
 #include "sequencer.h"
 #include "smc_criterion.h"
@@ -621,5 +622,24 @@ namespace ilike
     this->set_initial_schedule_parameters();
 
     // Use epsilon_doubling in abc.r if we need help finding a maximum value to begin with.
+  }
+
+  std::vector<std::string> own_sequence_names(const std::vector<std::string> &types, const std::vector<std::string> &variables)
+  {
+    std::vector<std::string> names;
+    for (size_t k = 0; (k < types.size()) && (k < variables.size()); ++k)
+      if ((types[k] == "annealing") || (types[k] == "tempering") || (types[k] == "data") || (types[k] == "level_set") ||
+          (types[k] == "nested_sampling"))
+        names.push_back(variables[k]);
+    return names;
+  }
+
+  void refuse_sequence_names(const std::vector<std::string> &sequence_names, const std::vector<std::string> &model_variables)
+  {
+    for (const std::string &name : sequence_names)
+      if (std::find(model_variables.begin(), model_variables.end(), name) != model_variables.end())
+        Rcpp::stop("The variable of the sequence is called " + name + ", which is also a variable of this model. Give the sequence's variable another "
+                   "name in the algorithm section, one that the model does not use: for example sequence = annealing(beta, [0, 1]), or "
+                   "repeat(T, variable = beta)." + std::string((name == "power") ? " (A section with no sequence calls it power.)" : ""));
   }
 }

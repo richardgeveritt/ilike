@@ -235,3 +235,41 @@ test_that("target = ess(...) is refused, and an older file that has it runs as w
   recipe$algorithms$s$method = lapply(recipe$algorithms$s$method, function(m) { if (!is.null(m$adaptive_target)) m$adaptive_target$type = "ess"; m })
   expect_error(suppressMessages(ilike::SMC(recipe, number_of_particles = 50, seed = 1)), "use target = cess(...)", fixed = TRUE)
 })
+
+# (C5250) a sequence whose variable has the name of a variable of the model
+test_that("the version step: an older sequence variable with a name of the model gets another", {
+  convert = function(lines, from = "0.0.284.14", to = "0.0.284.15") ilike:::convert_ilike_version_lines(lines, from, to)
+  old = c("model {", "  power ~ norm(0, 1)", "  y ~ norm(power, 1) // sequence = annealing(power, [0, 1])", "}", "algorithm a {",
+          "  move m = metropolis(norm_rw(power, 1))", "  sequence = annealing(power, [0, 0.5, 1], steps = 2)", "}", "")
+  expect_message(up <- convert(old), "is called beta here")
+  expect_equal(up, sub("  sequence = annealing(power,", "  sequence = annealing(beta,", old, fixed = TRUE))
+  expect_equal(convert(up, "0.0.284.15", "0.0.284.14"), up)
+  # other kinds, an inner SMC, a name already used, an element of a vector, and repeat
+  changed = function(statement, line) suppressMessages(convert(c(statement, line)))[2]
+  expect_equal(changed("  power[j] ~ norm(0, 1)", "  sequence = tempering( power , [0, 1])"), "  sequence = tempering( beta , [0, 1])")
+  expect_equal(changed("  l ~ norm(beta, 1)", "  sequence = nested_sampling(l)"), "  sequence = nested_sampling(temperature)")
+  expect_equal(changed("  power ~ norm(0, 1)", "  integrate u with smc(particles = 5, sequence = annealing(power, [0, 1]), move = g)"),
+               "  integrate u with smc(particles = 5, sequence = annealing(beta, [0, 1]), move = g)")
+  expect_equal(changed("  power ~ norm(0, 1)", "  sequence = repeat(5)"), "  sequence = repeat(5, variable = beta)")
+  # nothing to do: no clash, and a sequence of the model's own variable
+  for (line in c("  sequence = annealing(power, [0, 1])", "  sequence = repeat(5)", "  sequence = parameter(s, [2, 1])"))
+  {
+    expect_silent(same <- convert(c("  s ~ norm(0, 1)", line)))
+    expect_equal(same[2], line)
+  }
+  expect_error(convert("  sequence = repeat(5, variable = beta)", "0.0.284.15", "0.0.284.14"), "no earlier form")
+})
+
+test_that("an older file with a clash of names is compiled with the sequence renamed, also from two files", {
+  folder = tempfile("clash"); dir.create(folder); on.exit(unlink(folder, recursive = TRUE), add = TRUE)
+  model = function(v) c("data { y = 3 }", "model {", paste0("  ", v, " ~ norm(0, 1)"), paste0("  y ~ norm(", v, ", 1)"), "}")
+  algorithm = function(v, s) c("algorithm a {", paste0("  move m = metropolis(norm_rw(", v, ", 1))"), paste0("  sequence = annealing(", s, ", [0, 0.5, 1])"), "}")
+  line = "// ilike-version: 0.0.280.0"
+  run = function(...) { files = file.path(folder, paste0(seq_along(list(...)), ".ilike")); Map(writeLines, list(...), files)
+    suppressMessages(as.numeric(ilike::SMC(ilike::compile(files), number_of_particles = 200, seed = 1))) }
+  right = run(c(model("theta"), algorithm("theta", "beta")))
+  expect_identical(run(c(line, model("power"), algorithm("power", "power"))), right)
+  expect_identical(run(c(line, model("power")), c(line, algorithm("power", "power"))), right)
+  # without a version line the file is taken to be current, and refused
+  expect_error(run(c(model("power"), algorithm("power", "power"))), "power is a variable of the model")
+})

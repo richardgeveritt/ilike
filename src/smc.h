@@ -33,6 +33,12 @@ struct ParticleTuning;
 class SMC : public LikelihoodEstimator
 {
 public:
+  // (C5240) for a run of its own: the variables of its sequence that must not be
+  // the model's (own_sequence_names), checked at its trial draw
+  void set_sequence_names(const std::vector<std::string> &names) { this->sequence_names = names; }
+protected:
+  std::vector<std::string> sequence_names;
+public:
   bool is_estimate() const { return true; } // (dev/plan.md 3.21 (c3))
   bool gives_gradient() const { return false; } // (C2990)
   // (dev/algorithms/smc.md MIS-1) the importance proposal the first

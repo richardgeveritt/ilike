@@ -47,6 +47,20 @@ public:
                             const Parameters &sequencer_parameters) const=0;
   
 
+  // (C5240) As simulate(rng, factors, ..., sequencer_parameters), and drawn: the
+  // variables that the draw gave, before the sequence's were put in (none by
+  // default). For a run's trial draw only
+  virtual Particle simulate_noting(RandomNumberGenerator &rng,
+                                   const Factors* factors,
+                                   const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                                   const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                                   const Parameters &sequencer_parameters,
+                                   std::vector<std::string> &drawn) const
+  {
+    drawn.clear();
+    return this->simulate(rng, factors, proposals_to_transform_for, proposals_to_find_gradient_for, sequencer_parameters);
+  }
+
   // Simulate into an existing particle object: the result is that of
   // target = simulate(rng, factors, ..., sequencer_parameters), with the same
   // random numbers (dev/plan.md 2.6a). Default: exactly that.

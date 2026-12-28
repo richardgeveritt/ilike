@@ -9,6 +9,7 @@
 #include "ensemble_factors.h"
 #include "ensemble_shifter.h"
 #include "ensemble_sequencer.h"
+#include "sequencer.h"
 #include "factors.h"
 #include "transform.h"
 #include "chunk_parallel.h"
@@ -217,6 +218,7 @@ void EnsembleKalman::setup_variables()
   {
     dummy_parameters = this->proposal->independent_simulate(*this->rng);
   }
+  refuse_sequence_names(this->sequence_names, dummy_parameters.get_nonfixed_vector_variables()); // (C5240)
   
   this->vector_variables = dummy_parameters.get_vector_variables();
   this->packing_instructions.set_info(dummy_parameters,this->vector_variables);

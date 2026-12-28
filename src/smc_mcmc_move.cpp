@@ -2669,8 +2669,13 @@ std::string SMCMCMCMove::surrogate_obstacle() const
 {
   if (!this->transformations.empty())
     return "transformations or jumps between models change the particles between steps";
-  if (!this->subspaces.empty() || !this->prior_points_subspaces.empty())
+  // (C5230) (in MCMC() a subspace is estimated before the chains start and
+  // stays as it is. One of points has not been checked beside a surrogate:
+  // the language does not give the two together today)
+  if (!this->chains_only && (!this->subspaces.empty() || !this->prior_points_subspaces.empty()))
     return "subspaces are estimated from each step's particles";
+  if (!this->prior_points_subspaces.empty())
+    return "a subspace is of the points of an integrate (as = T)";
   if (this->held_update)
     return "parameters are updated from each step's particles (saem or pgd)";
   if (this->coupled_pairs)
@@ -2686,7 +2691,7 @@ void SMCMCMCMove::evaluate_surrogates(Particles &generation)
 {
   const std::string obstacle = this->surrogate_obstacle();
   if (!obstacle.empty())
-    Rcpp::stop("surrogate factors (screen = […]) in SMC with MCMC moves: not available when " + obstacle + ".");
+    Rcpp::stop("surrogate factors (screen = […])" + std::string(this->chains_only ? "" : " in SMC with MCMC moves") + ": not available when " + obstacle + ".");
   if (generation.is_flat())
     this->make_generation_whole(generation);
   const Index* surrogates = this->mcmc->get_surrogate_index();

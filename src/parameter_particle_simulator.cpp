@@ -158,6 +158,24 @@ Particle ParameterParticleSimulator::simulate(RandomNumberGenerator &rng,
   
 }
 
+Particle ParameterParticleSimulator::simulate_noting(RandomNumberGenerator &rng,
+                                                     const Factors* factors,
+                                                     const std::vector<const ProposalKernel*>* proposals_to_transform_for,
+                                                     const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for,
+                                                     const Parameters &sequencer_parameters,
+                                                     std::vector<std::string> &drawn) const
+{
+  // the draw of simulate(...), with the same random numbers
+  Parameters simulated = this->proposal->reads_sequence() ? draw_given_sequence(this->proposal.get(), rng, NULL, sequencer_parameters)
+                                                          : this->proposal->independent_simulate(rng);
+  drawn = simulated.get_vector_variables();
+  return Particle(std::move(simulated),
+                  factors,
+                  proposals_to_transform_for,
+                  proposals_to_find_gradient_for,
+                  sequencer_parameters);
+}
+
 void ParameterParticleSimulator::simulate_into(RandomNumberGenerator &rng,
                                                Particle &target,
                                                const Factors* factors,

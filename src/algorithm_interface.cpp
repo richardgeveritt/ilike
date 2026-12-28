@@ -1497,6 +1497,7 @@ SMCMCMCMove *get_smc_mcmc_move(
         proposal_is_evaluated_in, true, true, false, false, parallel_in,
         grain_size_in, "");
   }
+  alg->set_sequence_names(own_sequence_names(sequencer_types, sequencer_variables)); // (C5240)
   apply_resampling_scheme(alg, model, "SMC");
   apply_pareto_smoothing(alg, model);
   // (M4) factors set from the population (sav(…, at = adaptive, path = nodes(…)))
@@ -2427,6 +2428,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                           plan.proposal_is_evaluated, results_name_in);
   if (check_moved)
     static_cast<SMCMarginal*>(alg)->set_moved_variables(moved);
+  alg->set_sequence_names(own_sequence_names(sequencer_types, sequencer_variables)); // (C5240)
   apply_resampling_scheme(alg, model, who);
   apply_pareto_smoothing(alg, model);
   // (MIS-5, P2) a constant target with a fixed schedule: average the steps
@@ -2707,6 +2709,7 @@ EnsembleKalmanInversion *get_enki(
         grain_size_in, "");
   }
   delete full_index; // MCMC moves keep their own copies of it
+  alg->set_sequence_names(own_sequence_names(sequencer_types, sequencer_variables)); // (C5240)
   // (C280) EnKI takes no MCMC (no constructor has one): the one made above
   // (whose making checks the moves) is not kept, and was leaked before
   delete the_mcmc;

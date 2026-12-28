@@ -298,7 +298,7 @@ test_that("importance sampling from a mixture: the weights in the text are the e
 test_that("a run whose steps are not written out says so, and lists why", {
   skip_on_cran()
   move = "move m = metropolis(norm_rw([a, b], 0.5))"
-  in_folder(c("sequence = nested_sampling(b)", "target = cess(0.5)", "termination = remaining(1e-3)", "smoothing = pareto", move), function(file)
+  in_folder(c("sequence = nested_sampling(l)", "target = cess(0.5)", "termination = remaining(1e-3)", "smoothing = pareto", move), function(file)
   {
     text = ilike::write_algorithm(SMC(file, number_of_particles = 100), format = "markdown")
     expect_true("the steps of the algorithm" %in% attr(text, "not_described"))

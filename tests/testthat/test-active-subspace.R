@@ -1420,3 +1420,44 @@ test_that("pcn, pcn_mala and fresh points tuned by esjd have the exact posterior
   check(as_lg_run, as_lg_file(c(as_lg_pcn_mala_inactive, as_lg_rw), "mi, ma"), 84)
   check(as_lg_points_run, as_lg_points_file(as_lg_fresh_tuned, "ma"), 85, 1000)
 })
+
+# (C5230) MCMC(): moves on a subspace with a screen. It was refused for a reason
+# of SMC's (subspaces estimated from each step's particles); in MCMC the
+# subspace is estimated once, from draws of the prior, before the chains start
+as_screen_run = function(moves, name, iterations, algorithm = ilike::MCMC, ...)
+{
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+  writeLines(c("data { y = 2 }", "model {", "  for (j in 1:3) theta[j] ~ norm(0, 1)", "  y ~ norm(theta[1] + theta[2], 0.3)", "  surrogate wide = cpp::wide", "}",
+               "cpp {", "double wide(const Parameters &p, const Data &d) { return dnorm(d[\"y\"][0] + 0.4, p[\"theta\"][0] + p[\"theta\"][1], 0.8); }", "}",
+               "algorithm m {", "  subspace s = active_subspace(theta, k = 1, estimate = prior, draws = 200)", paste0("  ", moves),
+               paste0("  termination = iterations(", iterations, ")"), "}"), f)
+  suppressMessages(algorithm(ilike::compile(f), results_name = name, seed = 1, ...))
+  o = ilike::load_mcmc_output(name)
+  matrix(o$Value[o$ParameterName == "theta"], ncol = 3, byrow = TRUE)
+}
+as_screen_active = "move a = metropolis(mvnorm_rw(theta, [[0.5]], subspace = s.active)%s)"
+as_screen_inactive = "move i = metropolis_hastings(prior(theta, subspace = s.inactive)%s)"
+
+test_that("MCMC takes a screen beside a subspace; SMC still refuses it", {
+  both = sprintf(c(as_screen_active, as_screen_inactive), ", screen = [wide]")
+  expect_equal(dim(as_screen_run(both, "as_screen", 50)), c(50, 3))
+  # neither the surrogate nor the likelihood changes along the inactive part (theta1 + theta2 stays), so with both
+  # stages every draw of that move is accepted
+  x = as_screen_run(sprintf(as_screen_inactive, ", screen = [wide]"), "as_screen", 500)
+  expect_true(all(rowSums(diff(x) != 0) > 0))
+  expect_lt(diff(range(x[, 1] + x[, 2])), 1e-10)
+  expect_error(as_screen_run(both, "as_screen", 2, algorithm = ilike::SMC_with_MCMC, number_of_particles = 20), "subspaces are estimated from each step's particles")
+})
+
+test_that("MCMC with a screen and a subspace has the exact posterior", {
+  skip_on_cran()
+  # theta ~ N(0, I), y = 2 ~ N(theta1 + theta2, 0.3)
+  v = 1 / 2.09
+  for (screened in list(c(", screen = [wide]", ""), rep(", screen = [wide]", 2)))
+  {
+    x = as_screen_run(c(sprintf(as_screen_active, screened[1]), sprintf(as_screen_inactive, screened[2])), "as_screen_long", 100000)
+    expect_lt(max(abs(colMeans(x) - c(2 * v, 2 * v, 0))), 0.03)
+    expect_equal(apply(x, 2, sd), sqrt(c(1 - v, 1 - v, 1)), tolerance = 0.02)
+  }
+})

@@ -169,6 +169,14 @@ namespace ilike
     bool hold_at_end = false;
     bool held_at_end = false;
   };
+
+  // (C5240) A sequence's own variable (the power of annealing(...), a level,
+  // the share of the data) is set in every particle, over a variable of the
+  // model with its name. own_sequence_names: the variables of the sequences of
+  // those kinds (parameter(s, ...) and models(k, ...) are of the model's own
+  // variables). refuse_sequence_names: stops if one is among those a draw gives
+  std::vector<std::string> own_sequence_names(const std::vector<std::string> &types, const std::vector<std::string> &variables);
+  void refuse_sequence_names(const std::vector<std::string> &sequence_names, const std::vector<std::string> &model_variables);
 }
 
 #endif
