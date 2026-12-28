@@ -730,6 +730,17 @@ LikelihoodEstimator* SMCMCMCMove::duplicate() const
   return( new SMCMCMCMove(*this));
 }
 
+// (C5180) chains have no sequence of targets, so no sequence variable: the
+// constructors' one (power, from 0 to 1) is dropped before anything reads it.
+// It used to be in every chain's particles, fixed at 1, over a parameter of
+// the model with that name
+void SMCMCMCMove::set_chains_only(bool chains_only_in)
+{
+  this->chains_only = chains_only_in;
+  if (chains_only_in)
+    this->sequencer = Sequencer();
+}
+
 void SMCMCMCMove::take_proposals(bool transform)
 {
   if (this->mcmc==NULL)
@@ -1481,11 +1492,6 @@ void SMCMCMCMove::prepare_tuning(SMCOutput* current_state, bool conditioned)
   }
   if (this->tuners.empty())
     return;
-  if (this->chains_only)
-    for (auto &t : this->tuners)
-      if (t.second->is_choice())
-        Rcpp::stop("choose([...]) is used in SMC_with_MCMC, where the particles show which proposal moves them best "
-                   "(in MCMC each chain would keep the proposal drawn at its start).");
   if (this->waste_free_chains > 0)
     Rcpp::stop("smc_adapt = esjd(…) is not available with waste-free SMC.");
   // ((L1) a conditioned run moves rich particles through the sequential
@@ -1607,8 +1613,13 @@ SMCOutput* SMCMCMCMove::specific_run()
     progress_name = "MCMC";
   }
   ProgressScope progress(this->show_progress, progress_total, progress_name);
-  this->simulate_smc(simulation);
-  this->evaluate_smc(simulation);
+  if (this->chains_only)
+    this->run_chains(simulation);
+  else
+  {
+    this->simulate_smc(simulation);
+    this->evaluate_smc(simulation);
+  }
   simulation->normalise_and_resample_weights();
   return simulation;
 }
@@ -2060,8 +2071,7 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
                          for (; s < P; ++s)
                          {
                            this->mcmc->move_in_place(local_rng, current, scratch);
-                           this->mcmc->evaluate_unadjusted_factors(current); // (C538: each state is kept)
-                           current.tell_factors_to_forget_they_were_already_written_to_file();
+                           this->mcmc->end_step(current, s, true); // (C538: each state is kept)
                            keep_state(current, m*P + s, records);
                          }
                        }
@@ -2212,8 +2222,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                              group_rng.seed(group_seed);
                            }
                            this->mcmc->move_in_place(local_rng, current, scratch);
-                           this->mcmc->evaluate_unadjusted_factors(current); // (C538: each state is kept)
-                           current.tell_factors_to_forget_they_were_already_written_to_file();
+                           this->mcmc->end_step(current, s, true); // (C538: each state is kept)
                            moves_in_chunk[k] += 1;
                            if (particle_moved(current, next_particles->particles[m*P + s - 1]->back()))
                              accepted_in_chunk[k] += 1;
@@ -2513,20 +2522,13 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
       for (size_t iteration = 1; iteration <= iterations; ++iteration)
       {
         this->mcmc->move_in_place(local_rng, current, scratch);
-        evaluated = false;
-        current.tell_factors_to_forget_they_were_already_written_to_file();
-        if ((iteration % 1024) == 0)
-        {
-          check_interrupt(); // in long chains (dev/plan.md 3.11)
-          if (this->progress_counts_iterations)
-            ProgressReporter::instance().update(double(i)*double(iterations) + double(iteration));
-        }
-        if ((iteration <= burn_in) || ((thin > 1) && (((iteration - burn_in) % thin) != 0)))
+        const bool kept = !final_only && (iteration > burn_in) && ((thin <= 1) || (((iteration - burn_in) % thin) == 0));
+        this->mcmc->end_step(current, iteration, kept);
+        evaluated = kept;
+        if (((iteration % 1024) == 0) && this->progress_counts_iterations)
+          ProgressReporter::instance().update(double(i)*double(iterations) + double(iteration));
+        if (!kept)
           continue;
-        if (final_only)
-          continue;
-        this->mcmc->evaluate_unadjusted_factors(current); // (C538: a kept state's record)
-        evaluated = true;
         store_state(i*m + stored, current, records);
         ++stored;
       }
@@ -2603,10 +2605,11 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
 // adaptors (with waste-free chains every state is a particle). The chains'
 // earlier states are draws for the previous target, which the particle's
 // weight does not cover, so they are not kept. MCMC runs (chains_only),
-// waste-free and coupled chains keep every state.
+// waste-free and coupled chains keep every state. (C5180: an MCMC run that
+// writes nothing keeps only the final ones: nothing reads the others.)
 bool SMCMCMCMove::final_states_only() const
 {
-  return !this->chains_only && (this->waste_free_chains == 0) && !this->coupled_pairs;
+  return (!this->chains_only || !this->outputs_written) && (this->waste_free_chains == 0) && !this->coupled_pairs;
 }
 
 // (WP) a generation whose chains recorded more than their final states (moves
@@ -2962,6 +2965,119 @@ std::string SMCMCMCMove::adaptation_obstacle() const
   return "";
 }
 
+// The first generation of a run of its own, or its chains' starting points.
+// Simulated from the proposal: in chunks, kept flat with each point's
+// adaptive summary, when the moves that follow can start from a flat
+// generation (dev/plan.md 2.6a; the points are kept to be moved)
+void SMCMCMCMove::make_first_generation(SMCOutput* current_state)
+{
+  if (this->can_simulate_flat())
+    this->simulate_generation_in_chunks(current_state, NULL, true, this->index.get(), true);
+  else if (this->can_simulate_rich_in_chunks())
+    this->simulate_rich_in_chunks(current_state); // (C2020)
+  else
+  {
+    // ((ML1c) not for saem's or pgd's first draw from the prior, whole
+    // particles: cheap beside the steps, which are in parallel; nor for
+    // unbiased MCMC's starting points, cheap beside the pairs; (C1764,
+    // owner: "Skip first generation") nor given initial values, which are
+    // only evaluated, cheap beside the chains that are run in parallel)
+    if (this->parallel && !this->held_update && !this->coupled_pairs && !this->proposed_particles_inputted)
+      this->parallel_refused = true;
+    this->simulate_proposal(current_state);
+  }
+}
+
+// (C5180, dev/engine.md PE, option B) Plain chains (MCMC(), and the coupled
+// pairs of unbiased_MCMC()): not a sequence of targets, so none of run_steps.
+// The starting points are the first generation and the chains the second, so
+// that the storage, the chunks and the writer are those of SMC. A step added
+// to SMC's loop does not reach chains; one that chains need goes here.
+// The seeds are used as SMC's steps use them (some are for a resampling that
+// chains never do), so that a seed gives the chains it always gave.
+void SMCMCMCMove::run_chains(SMCOutput* output)
+{
+  if (this->adaptive_termination() != NULL)
+    Rcpp::stop("adaptive_iterations chooses the number of iterations of each SMC step from the particles: "
+               "it is for SMC moves, not MCMC (use iterations(n)).");
+  for (const ProposalKernel* kernel : this->mcmc->get_proposals())
+    if (ESJDAdaptor* tuner = dynamic_cast<ESJDAdaptor*>(kernel->get_smc_adaptor()))
+      if (tuner->is_choice())
+        Rcpp::stop("choose([...]) is used in SMC_with_MCMC, where the particles show which proposal moves them best "
+                   "(in MCMC each chain would keep the proposal drawn at its start).");
+  check_interrupt();
+  // the starting points
+  this->make_first_generation(output);
+  this->share_initial_active_parts(output);
+  this->record_subspaces(output->back());
+  if (this->mcmc->get_surrogate_index() != NULL)
+    this->evaluate_surrogates(output->back());
+  this->evaluate_smcfixed_part_of_first_generation(output);
+  // the target there, which the moves start from (and the file's weights,
+  // kept for its format)
+  Particles &starts = output->back();
+  this->weight_for_adapting_sequence(this->index.get(), starts);
+  starts.update_weights(this->the_worker->get_unnormalised_log_incremental_weights());
+  this->finish_weighting_from_summaries(this->index.get(), starts);
+  output->log_likelihood = output->log_likelihood + output->calculate_latest_log_normalising_constant_ratio();
+  starts.calculate_cess();
+  output->set_llhd(output->log_likelihood);
+  output->set_time_and_reset_start();
+  // a subspace is estimated before the chains start (AS13). smc_adapt is not
+  // used (C5210, owner: "Ignore smc_adapt in MCMC"): it set the moves from the
+  // starting points weighted by the posterior, often one or two of them in
+  // effect, and a covariance of theirs kept the chains on a line (a wrong
+  // answer that looked well mixed)
+  this->advance_inner_states(output);
+  this->estimate_subspaces(output);
+  this->record_subspaces(output->back());
+  output->normalise_and_resample_weights();
+  // the chains
+  Particles* from = &output->back();
+  this->refit_fitted_surrogates(*from);
+  this->update_multifidelity_between_steps();
+  Particles* chains = output->add_particles(from);
+  this->mcmc->set_store_iterations(true);
+  this->mcmc->set_store_final_only(this->final_states_only());
+  this->advance_chains(chains, from, this->hands_over_ancestors());
+  this->last_step_moved = true;
+  output->increment_smc_iteration();
+  output->set_llhd(output->log_likelihood);
+  output->set_time_and_reset_start();
+  output->terminate();
+}
+
+// each particle moved by the MCMC moves from its ancestor, by the route its
+// factors and moves allow: coupled pairs, flat, whole particles in chunks, or
+// the worker (shared by SMC's steps and plain chains)
+void SMCMCMCMove::advance_chains(Particles* next_particles, Particles* current_particles, bool hand_over)
+{
+  if (this->coupled_pairs)
+  {
+    // (unbiased MCMC, UM-8.1) the chains are lagged coupled pairs
+    this->move_coupled_pairs(next_particles, current_particles);
+  }
+  else if (this->can_move_flat())
+    this->move_flat(next_particles, current_particles);
+  else if (this->rich_chunk_mode() > 0)
+    this->move_rich_in_chunks(next_particles, current_particles, this->rich_chunk_mode() == 2, hand_over);
+  else
+  {
+    if (this->parallel)
+      this->parallel_refused = true;
+    this->move_by_worker(next_particles, current_particles);
+  }
+}
+
+// (each particle's own tuning is read by the sequential worker, and the
+// jumps scored after)
+void SMCMCMCMove::move_by_worker(Particles* next_particles, Particles* current_particles)
+{
+  this->tuning_in_worker = !this->tuners.empty();
+  this->the_worker->move(next_particles, current_particles);
+  this->tuning_in_worker = false;
+}
+
 // (C2760) One step of a run: the first generation, or a generation resampled
 // and moved. conditioned_on_parameters: the values something else gives the
 // run (an outer algorithm's parameters, a path's ends), or NULL for a run of
@@ -2996,30 +3112,10 @@ void SMCMCMCMove::simulate_generation(SMCOutput* current_state, const Parameters
                      " (each round takes its moves' tuning from the previous round's particles).");
       }
     }
-    // Simulate from the proposal: in chunks, kept flat with each point's
-    // adaptive summary, when the moves that follow can start from a flat
-    // generation (dev/plan.md 2.6a; the points are kept to be moved)
     if (!standalone)
       this->simulate_proposal(current_state, *conditioned_on_parameters);
-    else if (this->can_simulate_flat())
-    {
-      this->simulate_generation_in_chunks(current_state, NULL, true, this->index.get(), true);
-    }
-    else if (this->can_simulate_rich_in_chunks())
-    {
-      this->simulate_rich_in_chunks(current_state); // (C2020)
-    }
     else
-    {
-      // ((ML1c) not for saem's or pgd's first draw from the prior, whole
-      // particles: cheap beside the steps, which are in parallel; nor for
-      // unbiased MCMC's starting points, cheap beside the pairs; (C1764,
-      // owner: "Skip first generation") nor given initial values, which are
-      // only evaluated, cheap beside the chains that are run in parallel)
-      if (this->parallel && !this->held_update && !this->coupled_pairs && !this->proposed_particles_inputted)
-        this->parallel_refused = true;
-      this->simulate_proposal(current_state);
-    }
+      this->make_first_generation(current_state);
     // (CS2b-2) a conditional run: particle 0 the reference's first point
     if (!this->reference.empty())
       this->install_reference(current_state->back(), 0, true);
@@ -3105,20 +3201,14 @@ void SMCMCMCMove::simulate_generation(SMCOutput* current_state, const Parameters
     // default of unbiased_MCMC) its stored generations had no points.
     // (C2360) A run that follows its caller is written from its particles'
     // current states (SMCOutput::write_to_file), so its chains store nothing.
-    this->mcmc->set_store_iterations(this->chains_only || (standalone && (this->waste_free_chains > 0)) ||
+    this->mcmc->set_store_iterations((standalone && (this->waste_free_chains > 0)) ||
                                      (this->outputs_written && !this->written_while_following) ||
                                      (this->lag == SMC::all_generations));
     this->mcmc->set_store_final_only(this->final_states_only()); // (WP)
     // (dev/plan.md 3.21 (c3)) adaptive_iterations: a pilot pass of one
     // iteration first
     this->start_adaptive_moves();
-    if (this->coupled_pairs)
-    {
-      // (unbiased MCMC, UM-8.1) the chains are lagged coupled pairs
-      this->move_coupled_pairs(next_particles,
-                               current_particles);
-    }
-    else if (this->waste_free_chains > 0)
+    if (this->waste_free_chains > 0)
     {
       // (dev/efficiency.md W2) flat where the flat move applies, else rich.
       // (W3, CS2b-3) In a run given values too (a factor's, a move's, an
@@ -3132,29 +3222,10 @@ void SMCMCMCMove::simulate_generation(SMCOutput* current_state, const Parameters
                             this->reference.empty() ? std::string("waste_free = M (an inner SMC's waste-free chains)") :
                                                       std::string("conditional_smc(…, waste_free = M): waste-free chains"));
     }
-    else if (standalone && this->can_move_flat())
-    {
-      this->move_flat(next_particles,
-                      current_particles);
-    }
-    else if (standalone && (this->rich_chunk_mode() > 0))
-    {
-      this->move_rich_in_chunks(next_particles,
-                                current_particles,
-                                this->rich_chunk_mode() == 2,
-                                this->hands_over_ancestors());
-    }
+    else if (standalone)
+      this->advance_chains(next_particles, current_particles, this->hands_over_ancestors());
     else
-    {
-      if (standalone && this->parallel)
-        this->parallel_refused = true;
-      // (each particle's own tuning is read by the sequential worker, and the
-      // jumps scored after)
-      this->tuning_in_worker = !this->tuners.empty();
-      this->the_worker->move(next_particles,
-                             current_particles);
-      this->tuning_in_worker = false;
-    }
+      this->move_by_worker(next_particles, current_particles);
     this->finish_adaptive_moves(next_particles);
     if (started)
       for (size_t i = 0; i < next_particles->particles.size(); ++i)
@@ -3816,9 +3887,6 @@ void SMCMCMCMove::start_adaptive_moves()
   AdaptiveIterationsMCMCTermination* termination = this->adaptive_termination();
   if (termination == NULL)
     return;
-  if (this->chains_only)
-    Rcpp::stop("adaptive_iterations chooses the number of iterations of each SMC step from the particles: "
-               "it is for SMC moves, not MCMC (use iterations(n)).");
   termination->set_iterations(1);
 }
 

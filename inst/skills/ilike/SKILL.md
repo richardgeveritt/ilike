@@ -186,7 +186,8 @@ chat assistant of its own. Its Results tab keeps the results in a folder for the
   a parameter's range (not `s ~ gamma(2, 2)`): use `marginal`, or moves with `transform = auto`.
 - A move that steps a whole probability vector (`p ~ dirichlet(...)`) needs `transform = auto`, and its covariance
   then has one row fewer than p has elements: `metropolis(mvnorm_rw(p, 0.5*diag(2)), transform = auto)` for three.
-- In SMC use `smc_adapt = ...` on the moves: `adapt = ...` is refused there (it is for `MCMC()`).
+- In SMC use `smc_adapt = ...` on the moves: `adapt = ...` is refused there (it is for `MCMC()`). `MCMC()` ignores
+  `smc_adapt` with a message: use `adapt = scaled_am()` or another `adapt` there.
 - `categorical(p)` and `multinom(n, p)` divide `p` by its sum, and `grid(values, log_weights)` its weights.
 - `x ~ grid(values, log_weights)` works in any model (its arguments read no parameter). Move it with
   `gibbs(x)`, `gibbs(x[j])` or (a single number) `metropolis(grid_rw(x, values))`, never a random walk; the same for a block declared
@@ -234,6 +235,9 @@ chat assistant of its own. Its Results tab keeps the results in a folder for the
   `weighting = marginal`, as `SMC_marginal`;
   `lang_smc_backward.ilike`), e.g. `SMC_with_MCMC` with
   `sequence = annealing(power, [0, 1])`, `target = cess(0.9)`, `smc_adapt = gaussian(2.38)`
+  (`power` is the name of the sequence's own variable: any name that is not a variable of the model, such as
+  `annealing(beta, [0, 1])`. A section with no `sequence`, and `repeat(T)`, call it `power` automatically: with a model
+  parameter called `power`, write `sequence = annealing(beta, [0, 1])` or `repeat(T, variable = beta)`)
   (from one likelihood to another, e.g. correcting an `enkf` likelihood to a `pf` one: `annealing(power, [0, …, 1],
   factors = [f], from = [e])`, the `from` factors raised to 1 - power)
   (or, for a spiked likelihood where annealing fails, nested sampling: `sequence = nested_sampling(l)`,

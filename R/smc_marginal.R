@@ -117,7 +117,7 @@ SMC_marginal = function(recipe,
   if (is.null(smc_sequencer_method))
   {
     message("No SMC sequence set. Defaulting to importance sampling with prior as proposal.")
-    smc_sequencer_method = default_annealing_sequence()
+    smc_sequencer_method = default_annealing_sequence(recipe)
   }
 
   smc_termination_method = get_method(recipe,"smc_termination")

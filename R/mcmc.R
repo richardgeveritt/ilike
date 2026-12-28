@@ -85,6 +85,8 @@ MCMC = function(recipe,
   if (check_chains && (results_name == ""))
     stop("MCMC: check_chains = TRUE reads the results back, so it needs a results_name.", call. = FALSE)
 
+  recipe = ignore_smc_adapt(recipe, "MCMC")
+
   # parallel = TRUE: refuse models that call R; pass the number of threads
   recipe = prepare_parallel(recipe, parallel)
   # progress bar for this run, counting iterations (apply_output_options)

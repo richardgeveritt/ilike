@@ -102,7 +102,7 @@ IENKI = function(recipe,
   if (is.null(enk_sequencer_method))
   {
     message("No EnK sequence set. Defaulting to moving directly from prior to posterior.")
-    enk_sequencer_method = default_annealing_sequence()
+    enk_sequencer_method = default_annealing_sequence(recipe)
   }
 
   # EnK termination method.

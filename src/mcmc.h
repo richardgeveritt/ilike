@@ -238,6 +238,14 @@ public:
   // move's chain: its weights need the particle's target, which unadjusted
   // moves do not evaluate. Nothing for other moves.
   virtual bool evaluate_unadjusted_factors(Particle &particle) const { return false; }
+
+  // (C5200, dev/engine.md PE-Q2) What every loop over a chain's steps does
+  // after step number `step` (from 1) and before it stores the state. The
+  // loops are run_chain, run_coupled_pair, SMC's flat moves and its waste-free
+  // chains; a rule that each must follow goes here, once (C1763 was one of
+  // them missed in one loop). kept: the state will be stored, or read by
+  // something other than the next move, so its factors must be evaluated
+  void end_step(Particle &particle, size_t step, bool kept) const;
   
   virtual void set_proposal_parameters(Parameters* proposal_parameters_in)=0;
   

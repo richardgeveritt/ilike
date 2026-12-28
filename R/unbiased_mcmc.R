@@ -290,6 +290,7 @@ unbiased_MCMC = function(recipe,
     if (!is.null(recipe[[kind]]))
       stop("unbiased_MCMC: this algorithm has ", kind, "(...), which unbiased MCMC does not run.", call. = FALSE)
 
+  recipe = ignore_smc_adapt(recipe, "unbiased_MCMC")
   recipe = prepare_parallel(recipe, parallel)
   recipe$show_progress = isTRUE(progress)
   recipe$progress_counts_iterations = TRUE

@@ -462,23 +462,16 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
     else
       mcmc_output->get_mcmc()->move_in_place(rng, current_particle, scratch);
     mcmc_output->increment_counter();
-    if ((*mcmc_output->get_iteration_counter_pointer() % 1024) == 0)
-      check_interrupt(); // in long chains (dev/plan.md 3.11)
+    const size_t step = *mcmc_output->get_iteration_counter_pointer();
     if (!fitted.empty())
-      fit_along(*mcmc_output->get_iteration_counter_pointer(), current_particle);
-    current_particle.tell_factors_to_forget_they_were_already_written_to_file();
+      fit_along(step, current_particle);
+    const bool kept = (this->store_iterations && !this->store_final_only) || adapting || !diagnostics.empty();
+    mcmc_output->get_mcmc()->end_step(current_particle, step, kept);
     // Store the iteration compactly (its values and factor records), not a
     // copy of the particle; the state itself is handed over at the end.
     // (Not in an SMC's moves, which use only the final state: c5.)
-    if ((this->store_iterations && !this->store_final_only) || adapting || !diagnostics.empty())
-    {
-      // (C1763) an unadjusted move leaves its factors' new outputs
-      // unevaluated; a recorded state's must be evaluated, as the SMC's
-      // in-place chains do (C538), or an inner algorithm's record (an
-      // inner SMC that never ran) cannot be written
-      mcmc_output->get_mcmc()->evaluate_unadjusted_factors(current_particle);
+    if (kept)
       mcmc_output->record(current_particle);
-    }
   }
   // (WP) an SMC's chain whose output is its final state: that state alone
   if (this->store_iterations && this->store_final_only && !adapting && diagnostics.empty())
@@ -500,6 +493,18 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
   mcmc_output->set_current(std::move(current_particle));
   mcmc_output->reset_counter();
   return mcmc_output;
+}
+
+void MCMC::end_step(Particle &particle, size_t step, bool kept) const
+{
+  // (C1763) an unadjusted move leaves its factors' new outputs unevaluated; a
+  // stored state's must be evaluated (C538), or an inner algorithm's record
+  // (an inner SMC that never ran) cannot be written
+  if (kept)
+    this->evaluate_unadjusted_factors(particle);
+  particle.tell_factors_to_forget_they_were_already_written_to_file();
+  if ((step % 1024) == 0)
+    check_interrupt(); // in long chains (dev/plan.md 3.11)
 }
 
 size_t MCMC::known_number_of_iterations() const
@@ -830,10 +835,8 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
     else
       move->move_in_place(rng, x, scratch_x);
     t = t + 1;
-    x.tell_factors_to_forget_they_were_already_written_to_file();
+    move->end_step(x, t, true);
     x_chain->record(x);
-    if ((t % 1024) == 0)
-      check_interrupt();
   }
   // coupled steps of (X_t, Y_{t - lag}) until X_t = Y_{t - lag}
   // (a pair whose budget of factory loops is used up goes on to the cap, its
@@ -851,15 +854,13 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
     }
     move->coupled_move_in_place(rng, x, y, scratch_x, scratch_y);
     t = t + 1;
-    x.tell_factors_to_forget_they_were_already_written_to_file();
-    y.tell_factors_to_forget_they_were_already_written_to_file();
+    move->end_step(x, t, true);
+    move->end_step(y, t, true);
     x_chain->record(x);
     y_chain->record(y);
     if (t == slow)
       inform_from_run("unbiased_MCMC: the two chains of a pair have not met after " + std::to_string(t) + " steps, and the run has no end until they do. "
                       "Try a few pairs with cap = ... to see the meeting times, starting values nearer the posterior, or moves whose chains meet sooner.");
-    if ((t % 1024) == 0)
-      check_interrupt();
   }
   const size_t tau = t;
   // after meeting Y is X shifted by the lag (not simulated): X alone until
@@ -868,10 +869,8 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   {
     move->move_in_place(rng, x, scratch_x);
     t = t + 1;
-    x.tell_factors_to_forget_they_were_already_written_to_file();
+    move->end_step(x, t, true);
     x_chain->record(x);
-    if ((t % 1024) == 0)
-      check_interrupt();
   }
   x_chain->set_current(std::move(x));
   y_chain->set_current(std::move(y));

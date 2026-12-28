@@ -897,6 +897,16 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
     if ((log_previous_estimate == -arma::datum::inf) && (conditioned_on_parameters == NULL))
       Rcpp::stop(this->who() + ": every particle has zero weight after the move (the kernel's draws all fall where the target is zero).");
   }
+  // (C5220) as SMCMCMCMove and the filters: a finished run as a factor, of a
+  // sequence of its own, keeps its estimate when evaluated again. Its
+  // particles are gone (terminate), so the run would start on nothing: this
+  // crashed when a state was evaluated twice, as after an unadjusted move
+  if ((conditioned_on_parameters != NULL) && this->sequencer_limit_is_fixed)
+  {
+    current_state->estimate_complete = true;
+    if (current_state->drawn_run_seed_known)
+      current_state->drawn_run_seeds_used = *this->get_seed_pointer() - current_state->drawn_run_seed;
+  }
 }
 
 MoveOutput* SMCGeneric::move(RandomNumberGenerator &rng,

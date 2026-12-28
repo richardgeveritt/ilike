@@ -530,7 +530,7 @@ protected:
 public:
   // MCMC(…) runs its chains as one SMC move step: choose has no particles to
   // learn from there (C224)
-  void set_chains_only(bool chains_only_in) { this->chains_only = chains_only_in; }
+  void set_chains_only(bool chains_only_in);
   // (unbiased MCMC, dev/algorithms/unbiased-mcmc.md UM-8.1) the chains are pairs
   // (particles 2i and 2i + 1: X and Y of pair i), each run as a lagged coupled
   // pair (MCMC::run_coupled_pair) to time length with the lag; the meeting
@@ -667,6 +667,12 @@ protected:
                            bool hand_over);
   void move_flat(Particles* next_particles,
                  Particles* current_particles);
+  // (C5180) plain chains: the whole run, without SMC's steps; and what the
+  // two share: the first generation, and the moves by whichever route applies
+  void run_chains(SMCOutput* output);
+  void make_first_generation(SMCOutput* current_state);
+  void advance_chains(Particles* next_particles, Particles* current_particles, bool hand_over);
+  void move_by_worker(Particles* next_particles, Particles* current_particles);
   // waste-free SMC (dev/plan.md 2.7): M ancestors, each run as a chain of
   // N/M states, all of them the next generation
   // (dev/efficiency.md W1) the chains of a waste-free step, shared by the

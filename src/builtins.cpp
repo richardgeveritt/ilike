@@ -2228,7 +2228,7 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "annealing";
     b.description = "anneal the factors with a power variable along a schedule from 0 to 1 (beyond 1 for optimisation)";
-    b.arguments = {required("variable", T::Variable, "the name of the power"),
+    b.arguments = {required("variable", T::Variable, "the name of the power: any name that is not a variable of the model"),
                    required("schedule", T::Vector, "the powers"),
                    optional("factors", T::Vector, "the factors (numbered from 1) raised to the power (default: all)"),
                    optional("steps", T::Integer, "n powers added between the schedule's points: equally spaced up to 1, "
@@ -2268,7 +2268,7 @@ static std::vector<Builtin> make_registry()
     Builtin b;
     b.name = "tempering";
     b.description = "as annealing";
-    b.arguments = {required("variable", T::Variable, "the name of the power"),
+    b.arguments = {required("variable", T::Variable, "the name of the power: any name that is not a variable of the model"),
                    required("schedule", T::Vector, "the powers"),
                    optional("factors", T::Vector, "the factors (numbered from 1) raised to the power (default: all)"),
                    optional("steps", T::Integer, "as annealing's steps").at_least(1.0)};

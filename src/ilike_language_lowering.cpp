@@ -433,6 +433,13 @@ public:
       output.push_back(RecipeValue(names), "factor_names");
     }
     {
+      // (C5190) a variable of the model called power, the name SMC gives the
+      // power of a run whose section has no sequence (default_annealing_sequence)
+      const std::vector<std::string> variables = this->model_parameter_names();
+      if (std::find(variables.begin(), variables.end(), std::string("power")) != variables.end())
+        output.push_back(RecipeValue(true), "power_is_a_variable");
+    }
+    {
       // (path-sampling.md PS-4) each model parameter's support, as the
       // automatic transform gives it (log, logit with bounds, lower, upper,
       // simplex, cov, corr), for the R functions that work on the real line
@@ -33148,7 +33155,15 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         if ((kind_of(call) == "call") && (call["function"].as_string() == "repeat") && call["namespace"].as_string().empty())
         {
           Arguments repeat = this->split_arguments(call);
-          this->allow_only(call, repeat, {}, 1);
+          this->allow_only(call, repeat, {"variable"}, 1);
+          // (C5190) the annealing's power is named power unless variable = says
+          std::string power_name = "power";
+          if (repeat.has("variable"))
+          {
+            if (kind_of(repeat.named["variable"]) != "name")
+              this->error(call, "sequence = repeat(T, variable = beta): variable is a name, for the power of the target (always 1); the default is power.");
+            power_name = repeat.named["variable"]["name"].as_string();
+          }
           double T = 0.0;
           if ((repeat.positional.size() != 1) || !this->compile_time_number(repeat.positional[0], T) ||
               (T != std::floor(T)) || (T < 2.0))
@@ -33161,7 +33176,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
             return n;
           };
           RecipeValue power = node_of("name");
-          power.push_back(RecipeValue(std::string("power")), "name");
+          power.push_back(RecipeValue(power_name), "name");
           power.push_back(RecipeValue(std::string("")), "namespace");
           RecipeValue elements = RecipeValue::list();
           for (size_t t = 0; t <= size_t(T); ++t)
@@ -33268,6 +33283,21 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                                      " but is not in sequence = parameter(" + s_name + ", …, factors = [...]), so its change along "
                                      "the sequence is left out of the weights and the targets are not the model at each value of " +
                                      s_name + ". Add it to factors, or leave factors out (every factor is then evaluated again).");
+        }
+        // (C5190) the sequence's own variable (a power, a level, the share of the
+        // data) is set in every particle, over a variable of the model with
+        // that name: a wrong answer with no message
+        if ((kind_of(call) == "call") && (call["arguments"].size() > 0) && (kind_of(call["arguments"][0]) == "name"))
+        {
+          const std::string type = call["function"].as_string();
+          const std::string name = call["arguments"][0]["name"].as_string();
+          const std::vector<std::string> variables = this->model_parameter_names();
+          if (((type == "annealing") || (type == "data") || (type == "level_set") || (type == "nested_sampling")) &&
+              (std::find(variables.begin(), variables.end(), name) != variables.end()))
+            this->error(call, "sequence: " + name + " is a variable of the model, so the sequence's own variable needs another name. Choose any name that "
+                        "the model does not use, such as " +
+                        std::string((type == "annealing") ? "beta: annealing(beta, [0, 1]), tempering(beta, [0, 1]) or repeat(T, variable = beta)."
+                                                          : "t: " + type + "(t, ...)."));
         }
         RecipeValue node = this->builtin_node(call, true);
         if (!factor_numbers_value.is_null())

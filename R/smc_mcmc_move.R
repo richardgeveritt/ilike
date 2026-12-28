@@ -223,7 +223,7 @@ SMC_with_MCMC = function(recipe,
   if (is.null(smc_sequencer_method))
   {
     message("No SMC sequence set. Defaulting to importance sampling with prior as proposal.")
-    smc_sequencer_method = default_annealing_sequence()
+    smc_sequencer_method = default_annealing_sequence(recipe)
   }
   # (path-sampling.md PS-15) a parameter sequence's factors = [...] that leaves
   # out a factor reading s: checked at one draw (also for factors whose reads

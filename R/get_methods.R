@@ -163,9 +163,14 @@ get_smc_sequences = function(model,model_parameters,method_name="smc_sequence")
 }
 
 # With no sequence given: anneal from the prior (power 0) to the posterior
-# (power 1) in one step.
-default_annealing_sequence = function()
+# (power 1) in one step. The power is a variable called power, set in every
+# particle, so a model with a variable of that name has to give it another
+# (C5190: its variable was held at the power, and the evidence was wrong).
+default_annealing_sequence = function(recipe)
 {
+  if (isTRUE(recipe$power_is_a_variable))
+    stop("The algorithm section has no sequence, so the likelihood's power is called power, which is also a variable of this model. ",
+         "Give the power another name in the section, for example sequence = annealing(beta, [0, 1]).", call. = FALSE)
   list(sequences = list(list(builtin = "annealing", arguments = list("power", c(0,1)))))
 }
 
@@ -174,6 +179,36 @@ default_annealing_sequence = function()
 get_enk_sequences = function(model,model_parameters)
 {
   get_smc_sequences(model,model_parameters,"enk_sequence")
+}
+
+# (C5210) smc_adapt = ... on the moves of a section run by MCMC(): ignored, with
+# a message, since the same section may be run by SMC. (The settings of choose()
+# are inside its proposal, and choose is refused in MCMC.) The engine does not
+# use it either; taken out here so that write_algorithm() describes the run
+ignore_smc_adapt = function(recipe, who)
+{
+  ignored = FALSE
+  for (kind in move_kinds)
+    for (i in seq_along(recipe[[kind]]))
+    {
+      entry = recipe[[kind]][[i]]
+      if (!is.list(entry))
+        next
+      if (!is.null(entry$smc_adaptor))
+      {
+        recipe[[kind]][[i]]$smc_adaptor = NULL
+        ignored = TRUE
+      }
+      if (is.list(entry$m_elements) && !is.null(entry$m_elements$smc_adapt))
+      {
+        recipe[[kind]][[i]]$m_elements$smc_adapt = NULL
+        ignored = TRUE
+      }
+    }
+  if (ignored)
+    message(who, ": smc_adapt = ... is ignored: it learns from the particles of SMC, and a few chains' starting points are not enough. The moves keep ",
+            "the settings written in the file", if (who == "MCMC") ". To tune a move as its chain runs, use adapt = ..., such as adapt = scaled_am()." else ".")
+  recipe
 }
 
 # TRUE if the recipe, or a recipe nested in it (an algorithmic likelihood's

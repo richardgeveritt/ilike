@@ -228,3 +228,35 @@ test_that("moves of an inner SMC are tuned from its particles (esjd, pretune)", 
   expect_equal(estimate(full), exact, tolerance = 0.05)
   expect_false(identical(diagonal, full))
 })
+
+# (C5220) an unadjusted move's state is evaluated when it is stored and again
+# when the chain ends. A finished inner run with weighting = backward or
+# marginal was not marked as finished, and the second evaluation crashed R
+test_that("an unadjusted move beside an inner SMC of each weighting, in MCMC and in SMC", {
+  on.exit(unlink("inner_smc_twice", recursive = TRUE), add = TRUE)
+  settings = c(inner_settings, invariant = "move = metropolis(norm_rw(u, 1)), termination = iterations(1)")
+  file = function(s, move, outer = NULL) {
+    f = inner_smc_file(s, 5)
+    lines = readLines(f)
+    at = grep("move m = ", lines)
+    lines[at] = paste0("  move m = ", move)
+    writeLines(append(lines, outer, at), f)
+    f
+  }
+  for (s in settings)
+    for (move in c("unadjusted(norm_rw(w, 0.1))", "sgd(w, 0.01, gradient = spsa(c = 0.05, factors = all))"))
+    {
+      unlink("inner_smc_twice", recursive = TRUE)
+      suppressMessages(ilike::MCMC(ilike::compile(file(s, move)), initial_values = list(list(w = 0.5)), results_name = "inner_smc_twice", seed = 1))
+      o = ilike::load_mcmc_output("inner_smc_twice")
+      expect_length(o$Value[o$ParameterName == "w"], 5)
+      expect_true(all(is.finite(o$Value)))
+    }
+  # w ~ N(0, 1), y = 1.5 ~ N(w, 2): log evidence -1.843; with steps this small the unadjusted moves change little
+  for (s in settings)
+  {
+    e = suppressMessages(as.numeric(ilike::SMC(ilike::compile(file(s, "unadjusted(norm_rw(w, 0.01))", "  sequence = annealing(beta, [0, 0.5, 1])")),
+                                               number_of_particles = 300, seed = 1)))
+    expect_equal(e, dnorm(1.5, 0, sqrt(3), log = TRUE), tolerance = 0.1)
+  }
+})

@@ -387,6 +387,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   # (IF1 (d), (e)) the declared parameters and the constants' types, checked at run time
   recipe$declarations = lowered$declarations
   recipe$factor_names = lowered$factor_names # (GB2) the factors' names by number
+  recipe$power_is_a_variable = lowered$power_is_a_variable # (C5190) the model has a variable called power
   recipe$fixed_sizes = lowered$fixed_sizes # (S2-a) the data whose size the model fixes when compiling
   recipe$loop_sizes = lowered$loop_sizes # (state-space.md RS) the data read to their end by loops over a number
   recipe$flat_priors = lowered$flat_priors # (C2600) the parameters with an improper flat prior
