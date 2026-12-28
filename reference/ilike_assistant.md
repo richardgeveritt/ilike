@@ -17,7 +17,8 @@ ilike_assistant(
   chat = NULL,
   interface = c("browser", "console", "none"),
   documentation = c("core", "full", "none"),
-  check_models = TRUE
+  check_models = TRUE,
+  save_chat = TRUE
 )
 ```
 
@@ -42,16 +43,26 @@ ilike_assistant(
 
 - documentation:
 
-  How much of the book to put in the model's instructions: `"core"` (the
-  language, models and running inference), `"full"` (the whole book,
-  roughly 300,000 tokens: only for models with large contexts), or
-  `"none"` (the model searches the book when it needs to: cheaper per
-  message, but it may miss things).
+  How much of the book to put in the model's instructions: `"core"`
+  (what is needed to write a file), `"full"` (the whole book, roughly
+  300,000 tokens: only for models with large contexts), or `"none"` (the
+  model searches the book when it needs to: cheaper per message, but it
+  may miss things).
 
 - check_models:
 
   If TRUE, the model can compile the files it writes in this R session,
   to check them.
+
+- save_chat:
+
+  For `interface = "browser"`: if TRUE, shinychat (version 0.5.0 or
+  later) saves the conversation in a folder called `.shinychat` in the
+  working directory, and the menu at the top left of the page opens the
+  earlier ones again. The folder holds everything you and the model
+  wrote, so you may want to keep it out of a shared project or a
+  repository. If FALSE, nothing is saved. The other interfaces never
+  save.
 
 ## Value
 
@@ -60,8 +71,9 @@ The ellmer chat object, invisibly.
 ## Details
 
 The documentation is fetched from the book's website when the chat
-starts, and kept for use offline. The part of the book on the language,
-models and running inference (roughly 150,000 tokens) is put in the
+starts, and kept for use offline. The part of the book that is needed to
+write a file (the language, models and distributions, and the syntax of
+every algorithm, move and setting: roughly 115,000 tokens) is put in the
 model's instructions; with providers that cache instructions (ellmer
 does this for Anthropic), only the first message of a chat pays for all
 of it. The rest of the book is searched by the model when it needs it.
@@ -76,6 +88,7 @@ want the model's code compiled on your computer.
 ``` r
 if (FALSE) { # \dontrun{
 ilike_assistant()
+ilike_assistant(save_chat = FALSE)
 ilike_assistant(ellmer::chat_openai(), interface = "console")
 } # }
 ```

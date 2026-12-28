@@ -30,6 +30,13 @@ tempering sequence, …), choosing how a moved particle is weighted by
   drawn from K, weighted by the target over the mixture of K around the
   whole previous generation.
 
+The power of an annealing or tempering sequence is a variable, called
+power when the section has no sequence (one step from the prior to the
+posterior) or has sequence = repeat(T). It cannot have the name of a
+variable of the model: for a model with a variable called power, choose
+another name, as in sequence = annealing(beta, \[0, 1\]) or sequence =
+repeat(T, variable = beta).
+
 A section with tree = node(…) (or tree = automatic, built from the
 model's statements; see
 [`dc_tree`](https://richardgeveritt.github.io/ilike/reference/dc_tree.md))

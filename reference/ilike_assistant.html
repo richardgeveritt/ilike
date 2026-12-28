@@ -21,7 +21,7 @@ Claude, set the environment variable ANTHROPIC_API_KEY)."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.283.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.284.18</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -67,7 +67,8 @@ Claude, set the environment variable <code>ANTHROPIC_API_KEY</code>).</p>
 <span>  chat <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  interface <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"browser"</span>, <span class="st">"console"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
 <span>  documentation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"core"</span>, <span class="st">"full"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
-<span>  check_models <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  check_models <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  save_chat <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -92,8 +93,8 @@ Its system prompt is replaced by the assistant's.</p></dd>
 
 <dt id="arg-documentation">documentation<a class="anchor" aria-label="anchor" href="#arg-documentation"></a></dt>
 <dd><p>How much of the book to put in the model's
-instructions: <code>"core"</code> (the language, models and running
-inference), <code>"full"</code> (the whole book, roughly 300,000 tokens: only for
+instructions: <code>"core"</code> (what is needed to write
+a file), <code>"full"</code> (the whole book, roughly 300,000 tokens: only for
 models with large contexts), or <code>"none"</code> (the model searches the book
 when it needs to: cheaper per message, but it may miss things).</p></dd>
 
@@ -101,6 +102,15 @@ when it needs to: cheaper per message, but it may miss things).</p></dd>
 <dt id="arg-check-models">check_models<a class="anchor" aria-label="anchor" href="#arg-check-models"></a></dt>
 <dd><p>If TRUE, the model can compile the files it writes in
 this R session, to check them.</p></dd>
+
+
+<dt id="arg-save-chat">save_chat<a class="anchor" aria-label="anchor" href="#arg-save-chat"></a></dt>
+<dd><p>For <code>interface = "browser"</code>: if TRUE, <span class="pkg">shinychat</span>
+(version 0.5.0 or later) saves the conversation in a folder called
+<code>.shinychat</code> in the working directory, and the menu at the top left
+of the page opens the earlier ones again. The folder holds everything you
+and the model wrote, so you may want to keep it out of a shared project or
+a repository. If FALSE, nothing is saved. The other interfaces never save.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -110,8 +120,9 @@ this R session, to check them.</p></dd>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>The documentation is fetched from the book's website when the chat starts,
-and kept for use offline. The part of the book on the language, models and
-running inference (roughly 150,000 tokens) is put in the model's instructions;
+and kept for use offline. The part of the book that is needed to
+write a file (the language, models and distributions, and the syntax of every
+algorithm, move and setting: roughly 115,000 tokens) is put in the model's instructions;
 with providers that cache instructions (<span class="pkg">ellmer</span> does this for
 Anthropic), only the first message of a chat pays for all of it. The rest
 of the book is searched by the model when it needs it.</p>
@@ -125,6 +136,7 @@ want the model's code compiled on your computer.</p>
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
 <span class="r-in"><span><span class="fu">ilike_assistant</span><span class="op">(</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="fu">ilike_assistant</span><span class="op">(</span>save_chat <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">ilike_assistant</span><span class="op">(</span><span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">chat_openai</a></span><span class="op">(</span><span class="op">)</span>, interface <span class="op">=</span> <span class="st">"console"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 </code></pre></div>

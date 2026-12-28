@@ -146,6 +146,9 @@
 - [`load_enk_output()`](https://richardgeveritt.github.io/ilike/reference/load_enk_output.md)
   : Loading ensemble Kalman output into R memory.
 
+- [`load_kf_output()`](https://richardgeveritt.github.io/ilike/reference/load_kf_output.md)
+  : Loading Kalman filter output into R memory.
+
 - [`load_mcmc_adaptation()`](https://richardgeveritt.github.io/ilike/reference/load_mcmc_adaptation.md)
   : Loading the adaptation of adaptive MCMC moves into R memory.
 
