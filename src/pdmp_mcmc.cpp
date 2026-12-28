@@ -460,6 +460,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
     // segment ends there, and the velocity is reflected in the face
     bool at_face = false;
     arma::uword face = 0;
+    double face_at = 0.0; // (its value: (C4980) the Boomerang can turn before it gets there, so the velocity now does not say which)
     if (bounded)
     {
       double first = arma::datum::inf;
@@ -474,6 +475,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
       for (arma::uword i = 0; i < n; ++i)
       {
         double tau = arma::datum::inf;
+        double reaches = (v(i) > 0.0) ? upper : lower;
         if (boomerang)
         {
           const double R = std::sqrt(A(i)*A(i) + B(i)*B(i)), psi = std::atan2(B(i), A(i));
@@ -493,7 +495,11 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
               // (a root at the start is the face it was just reflected at)
               if (s < 1e-10)
                 s += 2.0*arma::datum::pi;
-              tau = std::min(tau, s);
+              if (s < tau)
+              {
+                tau = s;
+                reaches = face_value;
+              }
             }
           }
         }
@@ -506,6 +512,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
         {
           first = tau;
           face = i;
+          face_at = reaches;
         }
       }
       if (first <= h)
@@ -522,7 +529,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
     auto end_point = [&](double s) -> arma::colvec {
       arma::colvec e = position(s);
       if (at_face)
-        e(face) = (v(face) > 0.0) ? upper : lower;
+        e(face) = face_at;
       return e;
     };
     arma::colvec end_g = gradient(end_point(h), true);

@@ -113,6 +113,8 @@ SMC_with_MCMC = function(recipe,
       stop("SMC with tree = ...: the evidence is the product of the nodes' estimates (unbiased = TRUE and other estimators are not available).", call. = FALSE)
     if (waste_free_chains > 0)
       stop("SMC with tree = ...: waste-free SMC is not available with a tree yet.", call. = FALSE)
+    if (!identical(as.numeric(initial_points), 0))
+      stop("SMC with tree = ...: initial_points is not available with a tree (each node draws its own first points).", call. = FALSE)
     if (isTRUE(move_only_after_resampling))
       stop("SMC with tree = ...: move_only_after_resampling is not available with a tree yet.", call. = FALSE)
     if (!is.null(get_method(recipe, "smc_termination")))

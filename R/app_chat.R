@@ -6,12 +6,13 @@
 # Added to the assistant's prompt when it runs in the app
 app_assistant_prompt = function()
 {
-  c("You are in a panel of ilike_app(), an app in which the user edits an .ilike file (tab Model), runs it by MCMC() or SMC() (tab Run) and looks at the results (tab Results).",
+  c("You are in a panel of ilike_app(), an app in which the user edits an .ilike file (tab Model), runs it by MCMC(), SMC(), IS(), PF(), KF(), EnKF(), IENKI(), Laplace(), INLA() or maximise() (tab Run) and looks at the results (tab Results).",
     "",
     "- When the user speaks of \"my model\", \"this file\" or \"the error\", read it with read_editor, read_last_check or read_last_run before answering. Do not ask them to paste what you can read.",
     "- To change or write the file, check your version with check_ilike_model if you have it, then call propose_file with the complete text. The user sees the changes and accepts or rejects them; you cannot change the editor or a file on disk. Do not repeat the file in your reply: say briefly what you changed and why. Change only what is needed, and keep the user's comments and layout.",
     "- You cannot start or stop a run, and must never say that you did. set_run_settings fills in the Run tab; then tell the user to press Run. When they have run it, read_last_run gives the results.",
     "- Judge a run by the numbers read_last_run gives (R-hat, effective sample sizes, how often each value moved, the effective sample size at each target), and say which number a suggestion rests on. Treat a number that is missing as unknown.",
+    "- To use the results elsewhere, the user can keep them in a folder or download them (CSV for other software, .rds for R) at the bottom of the Results tab. Results that are not kept are deleted at the next run.",
     "- The app shows the R code of each run, so give R code only when it is asked for.")
 }
 
@@ -50,7 +51,7 @@ app_chat_client = function(assistant, tools)
   chat$register_tool(ellmer::tool(tools$read_last_check, name = "read_last_check",
     description = "Read the result of the last time the user pressed Check: OK, or the error with its line and column."))
   chat$register_tool(ellmer::tool(tools$read_last_run, name = "read_last_run",
-    description = "Read the last run: the R code, any error and warnings, and a summary of the results. For MCMC, each parameter's mean, SD, quantiles, effective sample size, R-hat and the share of iterations at which it moved. For SMC, the log marginal likelihood estimate, the effective sample size at each target and the final summary."))
+    description = "Read the last run: the R code, any error and warnings, and a summary of the results. For MCMC, each parameter's mean, SD, quantiles, effective sample size, R-hat and the share of iterations at which it moved. For the others, the log marginal likelihood or its estimate, the effective sample sizes of weighted particles, and the summary at the last target or time; for Laplace and INLA, the approximation; for maximise, the optimum, its objective and standard errors, and each start."))
   chat$register_tool(ellmer::tool(tools$propose_file, name = "propose_file",
     description = "Propose a new version of the file in the editor. The user sees the changes and accepts or rejects them; nothing changes until then.",
     arguments = list(text = text("The complete text of the file, without line numbers."),
@@ -59,14 +60,19 @@ app_chat_client = function(assistant, tools)
     description = "Fill in inputs of the Run tab, for the user to look at before pressing Run. Give only those to change. This does not start a run. The number of iterations is in the file, not here.",
     arguments = list(
       algorithm = text("The algorithm section to run, by its name in the file.", FALSE),
+      run_by = text("The function to run it by: MCMC, SMC, IS, PF, KF, EnKF, IENKI, Laplace, INLA or maximise. If left out, the one the section seems to be for.", FALSE),
       chains = whole("MCMC: the number of chains."),
-      particles = whole("SMC: the number of particles."),
+      starts = whole("maximise, with optimiser moves and no initial_values: the number of starts drawn from the prior."),
+      particles = whole("The number of particles (SMC, PF), importance points (IS) or ensemble members (EnKF, IENKI)."),
       burn_in = whole("MCMC: the first iterations of each chain to leave out."),
       thin = whole("MCMC: store one iteration in this many."),
       seed = whole("The seed."),
       parallel = ellmer::type_boolean("Run in parallel threads.", required = FALSE),
-      store = text("The variables to store, separated by commas; empty for all.", FALSE),
-      other = text("Other arguments of MCMC() or SMC(), as R code, e.g. constants = list(n_iter = 1000).", FALSE))))
+      store = text("MCMC, SMC and IS: the variables to store, separated by commas; empty for all.", FALSE),
+      initial_values = text("Laplace, INLA and maximise: where the search starts, as R code, e.g. mu = 0, tau = 1. For maximise, one line for each start.", FALSE),
+      draws = whole("Laplace: the number of draws from the approximation."),
+      correct = ellmer::type_boolean("Laplace: weight the draws by the posterior.", required = FALSE),
+      other = text("Other arguments of the function, as R code, e.g. constants = list(n_iter = 1000).", FALSE))))
   chat
 }
 
@@ -128,16 +134,7 @@ app_describe_run = function(run)
         app_describe_table(table))
     }
     else
-    {
-      targets = app_smc_targets(run$output)
-      first = run$output[!duplicated(run$output$Target), ]
-      ess = paste0(names(targets), ": ", round(first$ISESS))
-      if (length(ess) > 60)
-        ess = c(utils::head(ess, 30), "...", utils::tail(ess, 30))
-      c(paste("Estimate of the log marginal likelihood:", formatC(as.numeric(run$value)[1], digits = 6, format = "g")),
-        paste0("Effective sample size of the weights at each target, of ", max(run$output$Particle), " particles:"), ess,
-        if (is.null(app_missing_for_results("SMC"))) c("Summary at the last target:", app_describe_table(app_smc_table(run$output, max(run$output$Target)))))
-    }
+      app_describe_results(run)
   }, error = function(e) paste("The results could not be summarised:", conditionMessage(e)))
   paste(c("R code:", run$code, "", if (run$ok) paste0("Finished in ", app_format_time(run$elapsed), "."),
           if (length(run$warnings) > 0) c("Warnings:", paste("-", run$warnings)), results), collapse = "\n")

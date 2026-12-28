@@ -275,6 +275,20 @@ rj_estimate_model = function(move, iterations)
   model
 }
 
+# (C4930) with points = N the draws back to the current model reused the forward
+# state's estimates: (0.000, 0.010, 0.990) for (0.5, 0.3, 0.2)
+test_that("birth_death(..., points = 3) beside an estimated factor: the posterior model probabilities", {
+  skip_on_cran()
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(c(f, "rj_output"), recursive = TRUE), add = TRUE)
+  model = rj_estimate_model("birth_death(k, [mu], points = 3)", 60000)
+  writeLines(model$lines, f)
+  ilike::MCMC(suppressMessages(ilike::compile(f)), results_name = "rj_output", seed = 1, initial_values = list(list(k = 1, mu = c(0, 0, 0))))
+  o = ilike::load_mcmc_output("rj_output")
+  k = o$Value[(o$ParameterName == "k") & (o$Iteration > 3000)]
+  expect_lt(max(abs(tabulate(k, 3)/length(k) - model$posterior)), 0.04)
+})
+
 # (C3040) a kernel that also moves a shared parameter m: its value at the end
 # of the path is part of the new state (it was lost, with the right model
 # probabilities but the wrong joint distribution of m and mu)

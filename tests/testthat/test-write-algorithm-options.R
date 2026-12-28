@@ -319,8 +319,10 @@ test_that("importance sampling with smoothed weights", {
 test_that("adaptive multiple importance sampling: every proposal, weight and estimate", {
   skip_on_cran()
   P = 100
-  for (smoothing in c("none", "pareto", "pareto(use = adaptation)"))
+  # (the weights of all the points are smoothed, at each fit and for the estimate, and not those of each run)
+  for (smoothing in c("none", "pareto", "pareto(use = adaptation)", "pareto(above = 0.99)", "pareto(use = adaptation, above = 0.99)"))
   {
+    above = if (grepl("above", smoothing)) 0.99 else -Inf
     run = is_options(c("proposal = mvnorm(u, [1, 0], 0.5*diag(2))", if (smoothing != "none") paste("smoothing =", smoothing)), iterations = 3, adapt = "amis")
     Y = attr(run$value, "weighted_sample")$points
     m = c(1, 0); C = 0.5 * diag(2)
@@ -331,19 +333,22 @@ test_that("adaptive multiple importance sampling: every proposal, weight and est
       q[[t]] = list(m = m, C = C)
       X = Y[(t - 1) * P + 1:P, ]
       w = exp(log_u(X)) / mvn(X, m, C)
-      if (smoothing == "pareto") w = smoothed(w)
       Z = c(Z, log(mean(w)))
       gamma = c(gamma, w * mvn(X, m, C))
       sofar = Y[seq_len(t * P), ]
       u = gamma / rowMeans(sapply(q, function(s) mvn(sofar, s$m, s$C)))
-      v = if (smoothing == "pareto(use = adaptation)") smoothed(u) else u
+      v = if (smoothing == "none") u else smoothed(u, above)
       U = v / sum(v)
       m = colSums(U * sofar)
       C = crossprod(sweep(sofar, 2, m) * sqrt(U))
     }
     expect_equal(as.numeric(attr(run$value, "iterations")), Z, tolerance = 1e-6)
+    if (!grepl("adaptation", smoothing)) u = v
     expect_equal(as.numeric(run$value), log(mean(u)), tolerance = 1e-6)
     expect_equal(as.numeric(exp(attr(run$value, "weighted_sample")$log_weight)), u / sum(u), tolerance = 1e-6)
+    # the results written to file are the last run's points with their raw weights
+    w = exp(log_u(run$u)) / mvn(run$u, q[[3]]$m, q[[3]]$C)
+    expect_equal(run$W, w / sum(w), tolerance = 1e-6)
   }
 })
 

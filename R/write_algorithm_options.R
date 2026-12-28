@@ -256,7 +256,8 @@ adaptive_importance_steps <- function(run, first, weighted, w, smoothing)
   T = number_tex(run$iterations)
   smoothed = !is.null(smoothing) && !smoothing$adaptation
   for_fit = !is.null(smoothing) && smoothing$adaptation
-  smooth = if (smoothed) " Smooth $w_{1}, \\ldots, w_{P}$ by the Pareto smoothing below." else ""
+  # (adapt = amis smooths the weights of all the points, not those of each run)
+  smooth = if (smoothed && (run$adapt != "amis")) " Smooth $w_{1}, \\ldots, w_{P}$ by the Pareto smoothing below." else ""
   if (run$adapt == "amis")
     first$step = paste0("Draw $X_{i} \\sim q$", if (is.null(mixture)) "" else " (at $t = 1$ by its components, as above)")
   draw = paste0("For $i = 1, \\ldots, P$, independently: ", sub("^Draw", "draw", gsub("q_{L_{i}}", "q_{L_{i}}^{\\left(t\\right)}", gsub("\\sim q$", "\\sim q^{\\left(t\\right)}$", first$step, fixed = TRUE), fixed = TRUE)), ", and compute its weight $w_{i} = \\gamma\\left(X_{i}\\right) / q^{\\left(t\\right)}\\left(X_{i}\\right)$.", smooth)
@@ -276,7 +277,7 @@ adaptive_importance_steps <- function(run, first, weighted, w, smoothing)
     document$steps(list(c(list(paste0("For $t = 1, \\ldots, ", T, "$:"), draw, estimate,
       paste0("Add the points to the others: $Y_{\\left(t - 1\\right) P + i} = X_{i}$."),
       paste0("Weight all the points so far, $j = 1, \\ldots, t P$, again: $u_{j} = \\gamma\\left(Y_{j}\\right) / \\left(\\frac{1}{t} \\sum_{s = 1}^{t} q^{\\left(s\\right)}\\left(Y_{j}\\right)\\right)$.",
-             if (smoothed) " In it $\\gamma\\left(Y_{j}\\right)$ is $w_{i} \\, q^{\\left(s\\right)}\\left(X_{i}\\right)$ from the run $s$ that drew the point, so it has the smoothed weight." else ""),
+             if (smoothed) " Smooth $u_{1}, \\ldots, u_{t P}$ by the Pareto smoothing below. (The next time, start again from the formula, not from the smoothed values.)" else ""),
       paste0("If $t < ", T, "$: let $q^{\\left(t + 1\\right)}$ be the normal density with the mean $m = \\sum_{j} U_{j} Y_{j}$ and the covariance matrix $\\sum_{j} U_{j} \\left(Y_{j} - m\\right)\\left(Y_{j} - m\\right)^{\\top}$, where $U_{j} = u_{j} / \\sum_{k} u_{k}$.",
              if (for_fit) " Here (only) the values $u_{j}$ are first smoothed, by the Pareto smoothing below." else ""))),
       paste0("Estimate the normalising constant of $\\gamma$ from the last $u_{j}$: $\\hat{Z} = \\frac{1}{", T, " P} \\sum_{j} u_{j}$."))),

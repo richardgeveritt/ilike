@@ -1193,6 +1193,43 @@ load_enk_output = function(results_directory,
                          factor = factor))
 }
 
+#' Loading Kalman filter output into R memory.
+#'
+#' The output of \code{\link{KF}} is not a sample: at each time the filter's
+#' distribution of the state is Gaussian, so its means and standard deviations
+#' are loaded.
+#'
+#' @param results_directory The folder in which the results are stored.
+#' @return A data frame with one row for each element of the state at each time: Target (the time's number, from 1), TargetParameters (the values of the time variables there), NormalisingConstant (the log marginal likelihood of the data up to this time), ParameterName and Dimension (the element of the state), Mean and SD (of the filtering distribution, given the data up to this time), and PredictedMean and PredictedSD (given the data before it). Its attribute covariances is a list with the filtering covariance matrix of the whole state at each time.
+#' @export
+load_kf_output = function(results_directory)
+{
+  h5_path = file.path(results_directory, "ilike_kf", "output.h5")
+  if (!file.exists(h5_path))
+    stop("load_kf_output: there is no Kalman filter output in ", results_directory, ".", call. = FALSE)
+  h5f = hdf5r::H5File$new(h5_path, mode = "r")
+  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
+  names_of_state = h5_names(h5f, "variable_names")
+  sizes = as.integer(h5_names(h5f, "variable_sizes"))
+  log_likelihood = h5f[["log_likelihood"]]$read()
+  targets = sort(as.integer(names(h5f[["iteration"]])))
+  covariances = vector("list", length(targets))
+  rows = vector("list", length(targets))
+  for (k in seq_along(targets))
+  {
+    group = h5f[[paste0("iteration/", targets[k])]]
+    covariances[[k]] = as.matrix(group[["posterior_covariances"]]$read())
+    rows[[k]] = data.frame(Target = targets[k], TargetParameters = as.character(group[["schedule_parameters"]]$read()),
+                           NormalisingConstant = log_likelihood[k], ParameterName = rep(names_of_state, sizes), Dimension = sequence(sizes),
+                           Mean = as.vector(group[["posterior_means"]]$read()), SD = sqrt(diag(covariances[[k]])),
+                           PredictedMean = as.vector(group[["predicted_means"]]$read()),
+                           PredictedSD = sqrt(diag(as.matrix(group[["predicted_covariances"]]$read()))))
+  }
+  output = do.call(rbind, rows)
+  attr(output, "covariances") = stats::setNames(covariances, targets)
+  output
+}
+
 # #' Change data to be in "wide" format, with one column per variable.
 # #'
 # #' @param output The output from a "load_output" function.

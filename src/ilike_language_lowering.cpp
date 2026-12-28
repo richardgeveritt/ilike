@@ -225,6 +225,30 @@ public:
     }
     this->finish_data();
 
+    // (C4960) data = cpp::f says only when it runs which variables it gives; one
+    // that a statement gives a distribution without being declared as data was
+    // read as a parameter. get_data() compares the two
+    if (this->data_function && (this->data.size() > 0) && this->data[0].contains("data"))
+    {
+      std::set<std::string> drawn;
+      for (const ModelStatement &st : this->model_statements)
+        if ((st.op == "~") && !st.observed)
+          drawn.insert(st.variable);
+      for (const auto &prior : this->builtin_priors)
+        drawn.insert(prior.first);
+      if (!drawn.empty())
+      {
+        RecipeValue entries = RecipeValue::list();
+        for (size_t i = 0; i < this->data.size(); ++i)
+        {
+          RecipeValue entry = this->data[i];
+          if (i == 0)
+            entry.push_back(RecipeValue(std::vector<std::string>(drawn.begin(), drawn.end())), "parameters");
+          entries.push_back(entry);
+        }
+        this->data = entries;
+      }
+    }
     if (this->data.size() > 0)
       this->recipe.push_back(this->data, "data");
     // (DA2) surrogate s = … for lik: the number of the factor it
@@ -8918,6 +8942,7 @@ private:
           this->error(statement, "the index " + loop.index + " is already used by an enclosing loop.");
       loop.from = range["left"];
       loop.to = range["right"];
+      this->note_descending(statement, range, "for (" + loop.index + " in ", ")", "its statements are left out");
       loops.push_back(loop);
       const RecipeValue &body = statement["body"];
       for (size_t k = 0; k < body.size(); ++k)
@@ -10015,6 +10040,116 @@ private:
     return "(" + value + ((reduce == "max") ? " > " : " < ") + best + ") || std::isnan(" + value + ")";
   }
 
+  // (C4970) a range from a larger to a smaller number is empty, as in Stan and
+  // BUGS but not as in R: said once. Ranges with a size in them that end just
+  // before they start (2:n with n = 1) are the usual way to leave a loop out
+  void note_descending(const RecipeValue &where, const RecipeValue &range, const std::string &before, const std::string &after,
+                       const std::string &effect)
+  {
+    arma::mat from, to;
+    if (!this->numeric(range["left"], from) || !this->numeric(range["right"], to) || (from.n_elem != 1) || (to.n_elem != 1) || !(to(0) < from(0)))
+      return;
+    const bool written = (kind_of(range["left"]) == "number") && (kind_of(range["right"]) == "number");
+    if (!written && (to(0) == from(0) - 1.0))
+      return;
+    const std::string line = (where.is_list() && where.contains("line")) ? "line " + std::to_string((int)where["line"].as_double()) + ": " : "";
+    const std::string text = line + before + number_text(from(0)) + ":" + number_text(to(0)) + after + " is empty: a range goes up, so " + effect +
+                             ". Write the smaller number first.";
+    if (std::find(this->notes.begin(), this->notes.end(), text) == this->notes.end())
+      this->notes.push_back(text);
+  }
+
+  // (C5140) a step in every element of a probability vector changes its sum, and
+  // the density is zero wherever the sum is not 1. A move with an accept step
+  // then never moves: a message, since the other moves of the section may still
+  // move the vector. An unadjusted move leaves the simplex and never comes back:
+  // refused. (A covariance that keeps the sum is singular, which the proposals
+  // refuse; a prox map may put the vector back)
+  void check_on_simplex(const RecipeValue &call, const std::string &variables, const std::string &type, const RecipeValue &transform, bool unadjusted,
+                        bool with_prox)
+  {
+    static const std::set<std::string> steps = {"norm_rw", "unif_rw", "mvnorm_rw", "t_rw", "mvt_rw", "langevin", "barker", "adaptive_langevin", "sghmc"};
+    if (!steps.count(type) || with_prox)
+      return;
+    std::stringstream parts(variables);
+    for (std::string x; std::getline(parts, x, ';');)
+    {
+      bool on_other_scale = false;
+      if (!transform.is_null())
+        for (size_t k = 0; k < transform.size(); ++k)
+          on_other_scale = on_other_scale || (transform[k]["variable"].as_string() == x);
+      const RecipeValue prior = this->distribution_of(x);
+      if (on_other_scale || !(this->dirichlet_rows(x) || (!prior.is_null() && (prior["function"].as_string() == "dirichlet"))))
+        continue;
+      const std::string start = type + ": the elements of " + x + " sum to 1, and a step in all of them does not keep their sum, so ";
+      const std::string advice = " Add transform = auto to the move; a covariance then has one row fewer than " + x + " has elements.";
+      if (unadjusted)
+        this->error(call, start + "the chain would leave the values that " + x + " can take." + advice);
+      const std::string text = ((call.is_list() && call.contains("line")) ? "line " + std::to_string((int)call["line"].as_double()) + ": " : "") +
+                               start + "the move is never accepted." + advice;
+      if (std::find(this->notes.begin(), this->notes.end(), text) == this->notes.end())
+        this->notes.push_back(text);
+    }
+  }
+
+  // (C4970) the elements of a parameter x[1], ..., x[n] that no statement gives a
+  // distribution: a draw from the prior sets them to 0, and a move takes their
+  // prior as flat. Only for vectors whose statements' indices are numbers or
+  // the index of a loop with numbers as its ends
+  void elements_without_prior(std::vector<std::string> &messages)
+  {
+    std::map<std::string, std::vector<const ModelStatement*>> own;
+    for (const ModelStatement &st : this->model_statements)
+      if ((st.op == "~") && !st.observed)
+        own[st.variable].push_back(&st);
+    for (const auto &variable : own)
+    {
+      std::set<long> has;
+      bool known = true;
+      for (const ModelStatement *st : variable.second)
+      {
+        if ((st->indices.size() != 1) || !known)
+        {
+          known = false;
+          break;
+        }
+        arma::mat number, from, to;
+        const RecipeValue &index = st->indices[0];
+        if (this->numeric(index, number) && (number.n_elem == 1))
+        {
+          has.insert(std::lround(number(0)));
+          continue;
+        }
+        known = false;
+        if (kind_of(index) == "name")
+          for (const ModelLoop &loop : st->loops)
+            if ((loop.index == index["name"].as_string()) && this->numeric(loop.from, from) && this->numeric(loop.to, to) &&
+                (from.n_elem == 1) && (to.n_elem == 1) && (to(0) - from(0) < 1e5))
+            {
+              known = true;
+              for (long k = std::lround(from(0)); k <= std::lround(to(0)); ++k)
+                has.insert(k);
+            }
+      }
+      if (!known || has.empty())
+        continue;
+      std::string missing;
+      size_t number = 0;
+      for (long k = 1; k < *has.rbegin(); ++k)
+        if (!has.count(k) && (++number <= 3))
+          missing += (missing.empty() ? "" : ", ") + variable.first + "[" + std::to_string(k) + "]";
+      if (number == 0)
+        continue;
+      if (number > 3)
+        missing += ", ...";
+      const RecipeValue &node = variable.second[0]->node;
+      const std::string line = (node.is_list() && node.contains("line")) ? "line " + std::to_string((int)node["line"].as_double()) + ": " : "";
+      messages.push_back(line + missing + ((number == 1) ? " has" : " have") + " no distribution, though later elements of " + variable.first +
+                         " do: a draw from the prior sets " + ((number == 1) ? "it" : "them") + " to 0, and a move takes " +
+                         ((number == 1) ? "its" : "their") + " prior as flat. Give " + ((number == 1) ? "it" : "them") + " a distribution.");
+    }
+  }
+
   // (C233) the C++ loop header of sum(k in a:b, ...), and the context of its body
   std::string sum_loop(const RecipeValue &expression, const CodeContext &context, CodeContext &inner)
   {
@@ -10023,6 +10158,7 @@ private:
     if ((kind_of(range) != "binary") || (range["operator"].as_string() != ":"))
       this->error(expression, f + "'s range is a:b, as in " + f + "(k in 1:n, x[k]).");
     std::string k = expression["index"].as_string();
+    this->note_descending(expression, range, f + "(" + k + " in ", ", ...)", (f == "sum") ? "it is 0" : "it has no terms");
     if (context.indices.count(k) || this->data_names.count(k) || this->constant_names.count(k) || this->is_deterministic(k))
       this->error(expression, f + "'s index " + k + " is already the name of a loop index, data, a constant or a node.");
     std::set<std::string> found;
@@ -15892,7 +16028,7 @@ inline double ilike_model_besag_scale_gradient(const arma::mat &x, const arma::m
 // for an isolated node) and c_k = gamma_k - 1, 2 KLD(phi) = phi^2 B(phi),
 // B = sum_k c_k^2 G(phi c_k), G(t) = (t - log(1 + t))/t^2 (a series near 0), so
 // d(phi) = sqrt(2 KLD) = phi sqrt(B), finite in its derivatives at 0. The prior:
-// d ~ Exp(lambda), lambda = -log(1 - alpha)/d(u) from P(phi < u) = alpha.
+// d ~ Exp(lambda), with lambda from P(phi < u) = alpha.
 inline arma::colvec ilike_model_pc_phi_c(const arma::mat &edges, arma::uword n)
 {
   thread_local arma::mat last_edges;
@@ -15981,28 +16117,58 @@ template <class T> inline void ilike_model_pc_distance(const T &phi, const arma:
   d1 = r + phi*B1/(2.0*r);
   d2 = B1/r + phi*(B2/(2.0*r) - B1*B1/(4.0*B*r));
 }
-inline double ilike_model_pc_rate(const arma::colvec &c, double u, double alpha)
+// the rate lambda, and the distance d_one at the largest phi that is drawn. The
+// distance has no upper limit as phi goes to 1, but a phi within 1e-12 of 1
+// cannot be told from 1: the law is Exp(lambda) cut at d_one. (C5160) lambda
+// solves P(phi < u) = alpha for the law as it is cut,
+//   (1 - exp(-lambda d(u)))/(1 - exp(-lambda d_one)) = alpha,
+// which goes up from d(u)/d_one at lambda = 0 to 1, by bisection. The last one is
+// kept: c, u and alpha are data and constants
+inline double ilike_model_pc_rate(const arma::colvec &c, double u, double alpha, double &d_one)
 {
+  thread_local arma::colvec last_c;
+  thread_local double last_u = -1.0, last_alpha = -1.0, last_rate = 0.0, last_one = 0.0;
+  if ((u == last_u) && (alpha == last_alpha) && (last_c.n_elem == c.n_elem) && std::equal(c.begin(), c.end(), last_c.begin()))
+  {
+    d_one = last_one;
+    return last_rate;
+  }
   if (!(u > 0.0) || !(u < 1.0) || !(alpha > 0.0) || !(alpha < 1.0))
     Rcpp::stop("pc_bym2_phi(E, n, u, alpha): P(phi < u) = alpha with u and alpha in (0, 1).");
   double d, d1, d2;
   ilike_model_pc_distance(u, c, d, d1, d2);
-  return -std::log(1.0 - alpha)/d;
+  ilike_model_pc_distance(1.0 - 1e-12, c, d_one, d1, d2);
+  if (!(alpha > d/d_one))
+    Rcpp::stop("pc_bym2_phi(E, n, u, alpha): no prior of this kind has P(phi < " + std::to_string(u) + ") = " + std::to_string(alpha) +
+               " on this graph, since it favours small phi: alpha must be above " + std::to_string(d/d_one) + ".");
+  // (cutting takes from the values above u only, so the rate without it is an upper limit)
+  double lower = 0.0, upper = -std::log1p(-alpha)/d;
+  for (int k = 0; k < 100; ++k)
+  {
+    const double middle = 0.5*(lower + upper);
+    if ((middle <= lower) || (middle >= upper)) break;
+    if (std::expm1(-middle*d) > alpha*std::expm1(-middle*d_one)) lower = middle; else upper = middle;
+  }
+  last_c = c; last_u = u; last_alpha = alpha; last_one = d_one;
+  last_rate = upper;
+  return last_rate;
 }
 inline double ilike_model_dpc_bym2_phi(double phi, const arma::mat &edges, double n, double u, double alpha)
 {
   if (!(phi > 0.0) || !(phi < 1.0)) return -std::numeric_limits<double>::infinity();
   const arma::colvec c = ilike_model_pc_phi_c(edges, arma::uword(n));
-  const double lambda = ilike_model_pc_rate(c, u, alpha);
-  double d, d1, d2;
+  double d, d1, d2, d_one;
+  const double lambda = ilike_model_pc_rate(c, u, alpha, d_one);
   ilike_model_pc_distance(phi, c, d, d1, d2);
-  return std::log(lambda) - lambda*d + std::log(d1);
+  if (d > d_one) return -std::numeric_limits<double>::infinity();
+  return std::log(lambda) - lambda*d + std::log(d1) - std::log1p(-std::exp(-lambda*d_one));
 }
 // its derivative in phi, on doubles, Dual or Dual2 (so its second and third derivatives too)
 template <class T> inline T ilike_model_dpc_bym2_phi_dphi(const T &phi, const arma::mat &edges, double n, double u, double alpha)
 {
   const arma::colvec c = ilike_model_pc_phi_c(edges, arma::uword(n));
-  const double lambda = ilike_model_pc_rate(c, u, alpha);
+  double d_one;
+  const double lambda = ilike_model_pc_rate(c, u, alpha, d_one);
   T d, d1, d2;
   ilike_model_pc_distance(phi, c, d, d1, d2);
   return -lambda*d1 + d2/d1;
@@ -16010,10 +16176,9 @@ template <class T> inline T ilike_model_dpc_bym2_phi_dphi(const T &phi, const ar
 inline double ilike_model_rpc_bym2_phi(RandomNumberGenerator &rng, const arma::mat &edges, double n, double u, double alpha)
 {
   const arma::colvec c = ilike_model_pc_phi_c(edges, arma::uword(n));
-  const double lambda = ilike_model_pc_rate(c, u, alpha);
-  // d ~ Exp(lambda), phi = d^-1 by bisection on (0, 1) (d increasing); a d past d(1) is drawn again
   double d_one, d1, d2;
-  ilike_model_pc_distance(1.0 - 1e-12, c, d_one, d1, d2);
+  const double lambda = ilike_model_pc_rate(c, u, alpha, d_one);
+  // d ~ Exp(lambda), phi = d^-1 by bisection on (0, 1) (d increasing); a d past d_one is drawn again
   double target = d_one;
   for (int tries = 0; (tries < 1000) && !(target < d_one); ++tries)
     target = rexp(rng, lambda);
@@ -24913,6 +25078,120 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     return {NULL, ""};
   }
 
+  // the body of the user's C++ function f names a variable, as parameters["x"]
+  bool cpp_body_names(const std::string &f, const std::string &variable) const
+  {
+    const std::string &code = this->user_code;
+    auto word = [](char c) { return std::isalnum((unsigned char)c) || (c == '_'); };
+    for (size_t at = code.find(f); at != std::string::npos; at = code.find(f, at + 1))
+    {
+      if (((at > 0) && word(code[at - 1])) || ((at + f.size() < code.size()) && word(code[at + f.size()])))
+        continue;
+      // (a definition: arguments in brackets, then a body)
+      size_t i = code.find_first_not_of(" \t\r\n", at + f.size());
+      if ((i == std::string::npos) || (code[i] != '('))
+        continue;
+      int depth = 0;
+      for (; i < code.size(); ++i)
+      {
+        depth += (code[i] == '(') ? 1 : ((code[i] == ')') ? -1 : 0);
+        if (depth == 0)
+          break;
+      }
+      i = (i < code.size()) ? code.find_first_not_of(" \t\r\n", i + 1) : std::string::npos;
+      if ((i == std::string::npos) || (code[i] != '{'))
+        continue;
+      const size_t start = i;
+      for (depth = 0; i < code.size(); ++i)
+      {
+        depth += (code[i] == '{') ? 1 : ((code[i] == '}') ? -1 : 0);
+        if (depth == 0)
+          break;
+      }
+      if (code.substr(start, i - start).find("\"" + variable + "\"") != std::string::npos)
+        return true;
+    }
+    return false;
+  }
+
+  static void cpp_names_in(const RecipeValue &e, std::set<std::string> &found)
+  {
+    if (!e.is_list())
+      return;
+    if (e.contains("namespace") && e.contains("name") && (kind_of(e) == "name") && (e["namespace"].as_string() == "cpp"))
+      found.insert(e["name"].as_string());
+    for (size_t k = 0; k < e.size(); ++k)
+      cpp_names_in(e[k], found);
+  }
+
+  // the names of the factors in a move's cut_factors = [...]
+  static void cut_names_in(const RecipeValue &e, std::set<std::string> &found)
+  {
+    if (!e.is_list())
+      return;
+    const std::vector<std::string> keys = e.names();
+    for (size_t k = 0; k < e.size(); ++k)
+      if ((k < keys.size()) && (keys[k] == "cut_factors"))
+        names_in_static(e[k], found);
+      else
+        cut_names_in(e[k], found);
+  }
+
+  // (C5000) a move that draws names from what one factor (source) holds, a run
+  // or a filter of its own, and accepts the draw: it is a draw from the full
+  // conditional only if no other factor reads them. Another one was evaluated
+  // at the new values and left out of the draw, without a message. A factor of
+  // C++ functions counts if the body of one of them names the variable. (Not
+  // the factors that a cut model leaves out of a move on purpose)
+  void refuse_other_factors_reading(const RecipeValue &call, const std::vector<std::string> &names, size_t source, const std::string &who)
+  {
+    std::set<std::string> cut;
+    std::map<std::string, std::string> reads_in_code; // (factor, variable)
+    for (size_t t = 0; t < this->trees.size(); ++t)
+      for (size_t k = 0; k < this->trees[t]["sections"].size(); ++k)
+      {
+        const RecipeValue &section = this->trees[t]["sections"][k];
+        const std::string kind = section["section"].as_string();
+        if (kind == "algorithm")
+          cut_names_in(section, cut);
+        else if (kind == "model")
+          for (size_t i = 0; i < section["statements"].size(); ++i)
+          {
+            const RecipeValue &st = section["statements"][i];
+            if (!st.contains("keyword") || !st.contains("target") || (kind_of(st["target"]) != "name") ||
+                ((st["keyword"].as_string() != "factor") && (st["keyword"].as_string() != "prior")))
+              continue;
+            std::set<std::string> functions;
+            cpp_names_in(st["value"], functions);
+            for (const std::string &f : functions)
+              for (const std::string &v : names)
+                if (this->cpp_body_names(f, v))
+                  reads_in_code[st["target"]["name"].as_string()] = v;
+          }
+      }
+    for (const auto &factor : this->factor_numbers)
+    {
+      const size_t n = size_t(factor.second);
+      if ((n == source) || cut.count(factor.first) || this->surrogate_numbers.count(n))
+        continue;
+      std::string read;
+      const auto known = this->generated_factor_reads.find(n);
+      if (known != this->generated_factor_reads.end())
+      {
+        for (const std::string &v : names)
+          if (known->second.count(v))
+            read = v;
+      }
+      else if (reads_in_code.count(factor.first))
+        read = reads_in_code.at(factor.first);
+      if (!read.empty())
+        this->error(call, who + ": the factor " + factor.first + " reads " + read + " too, and this move would leave it out: it draws " + listed_names(names) +
+                          " from the state-space model (or sampler) that holds " + ((names.size() == 1) ? "it" : "them") + " alone. Put what " +
+                          factor.first + " says in that model, as one of its measurements, or move " + listed_names(names) +
+                          " with a move that evaluates every factor (metropolis, conditional_is).");
+    }
+  }
+
   // every factor reading x is written as model statements (what the others read is unknown)
   void check_factors_known(const RecipeValue &call, const Arguments &arguments, const std::string &x, const std::string &label)
   {
@@ -25072,6 +25351,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       loop.index = (*current)["index"].as_string();
       loop.from = range["left"];
       loop.to = range["right"];
+      this->note_descending(statement, range, "for (" + loop.index + " in ", ")", "its statements are left out");
       loops.push_back(loop);
       const RecipeValue &body = (*current)["body"];
       if (body.size() != 1)
@@ -25709,6 +25989,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                            "unless it is given a value for it. Check its spelling, or define it, for example constants { " + name + " = ... }.");
       }
     }
+    this->elements_without_prior(messages);
     return messages;
   }
 
@@ -27750,6 +28031,16 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(proposal, "multiple_try's proposal is a built-in proposal (norm_rw, mvnorm_rw, unif_rw, langevin, …).");
     if (asymmetric && ((type == "hmc") || (type == "hug") || (type == "hop") || (type == "choose")))
       this->error(proposal, "multiple_try's proposal needs a density: " + type + " is not available.");
+    // (C4990) each try's weight needs the density of its own draw, and the
+    // directions of a zeroth-order gradient are kept for the last draw only
+    if (asymmetric)
+    {
+      const Arguments inner = this->split_arguments(proposal);
+      const auto gradient = inner.named.find("gradient");
+      if ((gradient != inner.named.end()) && (kind_of(gradient->second) == "call") && (gradient->second["function"].as_string() == "spsa"))
+        this->error(gradient->second, "multiple_try(" + type + "(…, gradient = spsa(…))): each try would need the density of its own draw, with its own "
+                                      "random directions. Use metropolis_hastings(" + type + "(…, gradient = spsa(…))), or a gradient without random directions.");
+    }
     if (asymmetric && arguments.has("threshold"))
       this->error(call, "multiple_try(q, threshold = c, max_tries = N): q is symmetric (norm_rw, mvnorm_rw, …); with " + type + ", give tries = n.");
     arma::mat number;
@@ -27936,6 +28227,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(call, "averaged(…, latent = " + z + ") { … }: q given by the user is for independent latent variables so far, not for a path held by ssm(…).");
     if (path_factor != 0)
     {
+      this->refuse_other_factors_reading(call, {z}, path_factor, "averaged(…, latent = " + z + ")"); // (C5000)
       std::string proposal_type = ((kind_of(proposal) == "call") && !this->is_function_value(proposal)) ? this->builtin_name(proposal) : "";
       bool symmetric = !proposal_type.empty() && role_exists(proposal_type, BuiltinRole::MProposal);
       RecipeValue outer = RecipeValue::list();
@@ -28791,6 +29083,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(variable, who + ": no factor ssm(inner, path = " + l + ") or pf(inner, …, path = " + l + ") holds the latent path " + l +
                             ((names.size() == 1) ? ", " + l + " is not integrated out with smc(…, keep = true), and it is not a parameter of the model (" + l + " ~ …)." : "."));
     }
+    this->refuse_other_factors_reading(call, names, factor, who); // (C5000)
     if (!arguments.has("particles") && !estimated)
       this->error(call, who + ": particles = N, the number of particles of the conditional filter, is needed.");
     double particles = 0.0;
@@ -28995,6 +29288,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       this->error(call, who + ": factor " + std::to_string(numbers[0]) + " reads " + listed_names(names) + ", so the ratio of the run's "
                             "estimates is not the whole acceptance ratio; pimh needs " + listed_names(names) + " to be read only by the factor "
                             "whose run it is drawn from.");
+    this->refuse_other_factors_reading(call, names, factor, who); // (C5000)
     Move move;
     move.name = name;
     move.prefix = "mh";
@@ -30275,6 +30569,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     if (factor == 0)
       this->error(variable, "ffbs(" + x + "): no factor ssm(inner, path = " + x + ") holds the path " + x +
                             " (for a path drawn after summing the state out, use forward(inner, path = " + x + ") and sample_path(" + x + ")).");
+    this->refuse_other_factors_reading(call, names, factor, "ffbs(" + listed_names(names) + ")"); // (C5000)
     RecipeValue settings = RecipeValue::list();
     settings.push_back(RecipeValue(x), "variable");
     settings.push_back(RecipeValue(double(factor)), "factor");
@@ -31392,6 +31687,10 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         }
         if (!transform.is_null())
           entry.push_back(transform, "transform");
+        {
+          const Arguments given = this->split_arguments(moved_call);
+          this->check_on_simplex(call, variable, type, transform, p == "unadjusted", given.named.find("prox") != given.named.end());
+        }
       }
       else if (arguments.has("transform"))
         this->error(arguments.named["transform"], kind + ": an independent proposal does not move on a transformed scale.");

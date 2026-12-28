@@ -41,11 +41,16 @@ A Shiny app object, which starts when it is printed (as it is when
 Opens an app in the browser, running on your own machine, with three tabs.
 \emph{Model}: an editor for an .ilike file (one of yours, or one of the
 examples installed with ilike), with a button that checks that it compiles.
-\emph{Run}: runs one of the file's algorithms by \code{\link{MCMC}} or
-\code{\link{SMC}}, shows its progress, and gives the R code that does the
-same. \emph{Results}: plots and tables of the run.
+\emph{Run}: runs one of the file's algorithms, shows its progress, and gives
+the R code that does the same. \emph{Results}: plots and tables of the run.
 }
 \details{
+The algorithms are those of \code{\link{MCMC}}, \code{\link{SMC}},
+\code{\link{IS}}, the filters \code{\link{PF}}, \code{\link{KF}} and
+\code{\link{EnKF}}, \code{\link{IENKI}}, \code{\link{Laplace}},
+\code{\link{INLA}} and \code{\link{maximise}}. The app chooses the one that a section of the file seems
+to be for; choose another under \emph{Run by} if it is not what you want.
+
 Each check and each run happens in a separate R process, so a run can be
 stopped, and a crash in a model's code does not end your R session. The app
 runs whatever code is in the model file, as \code{\link{compile}} does, so
@@ -64,11 +69,22 @@ to it, and the rest of the app works without it.
 
 The app needs the packages \pkg{shiny}, \pkg{bslib} and \pkg{callr}. With
 \pkg{shinyAce} the editor has line numbers and colours; without it, it is a
-plain text box. The plots need \pkg{ggmcmc} (MCMC) and \pkg{ggsmc} (SMC,
-version 0.3.0 or later).
+plain text box. The table of an MCMC run comes from \pkg{ggilike} when it is
+installed. The plots need \pkg{ggmcmc} (MCMC) and \pkg{ggsmc} (version
+0.3.0 or later: the algorithms with particles).
 
-Results are written to a temporary folder, deleted when the app's page is
-closed, unless a name for them is given on the Run tab.
+Results are written to a temporary folder, deleted at the next run and when
+the app's page is closed, unless they are kept: give them a name on the Run
+tab before the run, or on the Results tab after it. They are then in a folder
+of that name beside the model file, which the \code{load_} functions read; the
+Results tab shows the R code for it. The Results tab also downloads the
+sample (or, for \code{KF}, the means and standard deviations) and each table
+as a CSV file, and the whole result as an .rds file, which \code{readRDS()}
+reads: a list with \code{value} (what the function returned; NULL for
+\code{MCMC}), \code{output} (the results as loaded; NULL when the run wrote
+none, as with \code{INLA}), \code{algorithm} and \code{code}. For
+\code{INLA} and \code{maximise} there is no folder to keep, so this file is
+the way to keep their results.
 }
 \examples{
 \dontrun{

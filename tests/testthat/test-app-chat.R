@@ -99,6 +99,8 @@ test_that("the tools read the app, and change nothing until the user accepts", {
     expect_match(tools$set_run_settings(algorithm = "nuts"), "It has: mcmc, smc.", fixed = TRUE)
     expect_match(tools$set_run_settings(chains = 0L), "Nothing was changed. The number of chains", fixed = TRUE)
     expect_match(tools$set_run_settings(other = "seed = 2"), "Nothing was changed.", fixed = TRUE)
+    expect_match(tools$set_run_settings(run_by = "HMC"), "The app does not run HMC", fixed = TRUE)
+    expect_match(tools$set_run_settings(run_by = "Laplace", initial_values = "3"), "Nothing was changed.", fixed = TRUE)
     expect_match(tools$set_run_settings(algorithm = "smc", particles = 200L), "the user presses Run", fixed = TRUE)
     expect_null(state$job)
 

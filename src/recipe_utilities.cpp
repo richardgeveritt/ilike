@@ -139,6 +139,14 @@ Data get_data(const RecipeValue &model) {
     RecipeValue data_value = data_list0["data"];
 
     Data output = (data_value).function_pointer<DataPtr>()();
+    // (C4960) what the function gives and a statement gives a distribution to
+    // is data only if the file says so
+    if (data_list0.contains("parameters"))
+      for (const std::string &name : data_list0["parameters"].as_strings())
+        if (output.find_vector(name) != NULL)
+          stop("the function that gives the data returns " + name + ", but the data section does not name " + name + ", so its distribution "
+               "in the model was read as a prior and " + name + " as a parameter. Name it in the data section, on a line of its own, with its type: real " +
+               name + ", int " + name + ", vector " + name + " or matrix " + name + ". (If " + name + " is a parameter, the function should not return it.)");
     apply_data_override(model, output);
     return output;
 

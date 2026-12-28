@@ -102,13 +102,17 @@ remotes::install_github("richardgeveritt/ilike")
 ## An app
 
 `ilike_app()` opens an app in the browser, on your own machine, that edits,
-checks and runs `.ilike` files (MCMC and SMC) and plots the results. It needs
-some more packages:
+checks and runs `.ilike` files (MCMC, SMC, importance sampling, filters, Laplace,
+INLA and maximise) and plots the results. It needs some more packages:
 
 ```r
 install.packages(c("shiny", "bslib", "callr", "shinyAce", "ggmcmc"))
-remotes::install_github("richardgeveritt/ggsmc")   # the plots of SMC
+remotes::install_github("richardgeveritt/ggsmc")   # the plots of the algorithms with particles
+remotes::install_github("richardgeveritt/ggilike") # the summary of MCMC (optional)
 ```
+
+The results of a run can be kept in a folder beside the model, for the `load_`
+functions, or downloaded as CSV files or as an `.rds` file.
 
 The app has a panel with the chat of `ilike_assistant()` (below), which there can
 read your file, its errors and the results of a run, and propose changes for you
@@ -195,9 +199,15 @@ your project folder has its own `.Renviron`, R reads that one instead of the one
 in your home folder.
 
 You pay the provider for what you use. The first message of a chat costs the
-most, because it sends the model roughly 150,000 tokens of ilike's documentation;
+most, because it sends the model roughly 115,000 tokens of ilike's documentation;
 `ilike_assistant(documentation = "none")` sends roughly 20,000, and the model looks
 things up in the book when it needs to.
+
+With shinychat 0.5.0 or later, the chat in the browser saves your conversations
+in a folder called `.shinychat` in the working directory, so that you can open
+them again from the menu at the top left of the page. If the working directory is
+shared or is a git repository, you may want to leave that folder out, or use
+`ilike_assistant(save_chat = FALSE)`, which saves nothing.
 
 ### Using OpenAI models
 
@@ -258,7 +268,14 @@ the steps above, with these differences:
   ```
 
 `documentation = "none"` keeps the messages small, which helps to stay within
-the limits. Which models are free changes over time: see Google's
+the limits. If the answers are slow, asking the model to think less is another
+thing to try, though it may make little difference:
+
+```r
+gemini = ellmer::chat_google_gemini(model = "gemini-3.6-flash", params = ellmer::params(reasoning_effort = "low"))
+```
+
+Which models are free changes over time: see Google's
 [price list](https://ai.google.dev/gemini-api/docs/pricing). Read the
 [terms](https://ai.google.dev/gemini-api/terms) too: depending on where you
 live, Google may use what you send on the free tier to improve its products, and

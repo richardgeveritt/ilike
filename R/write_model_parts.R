@@ -861,7 +861,7 @@ model_fields = list(
   pc_bym2_phi = function(call, w)
   {
     a = field_arguments(call, c("edges", "n", "u", "alpha"), c("u", "alpha"))
-    add_note(paste0("$\\mathrm{PC}(E, u, \\alpha)$ is the penalised-complexity prior of the share $\\varphi$ of a $\\mathrm{BYM2}$ field on the graph with edges $E$: $\\sqrt{2 \\, K(\\varphi)}$ is exponential, with $K(\\varphi)$ the Kullback-Leibler divergence of that field from the one with $\\varphi = 0$, and its rate is the one for which $P(\\varphi < u) = \\alpha$."), w)
+    add_note(paste0("$\\mathrm{PC}(E, u, \\alpha)$ is the penalised-complexity prior of the share $\\varphi$ of a $\\mathrm{BYM2}$ field on the graph with edges $E$: $\\sqrt{2 \\, K(\\varphi)}$ is exponential, with $K(\\varphi)$ the Kullback-Leibler divergence of that field from the one with $\\varphi = 0$, cut at its value for $\\varphi = 1 - 10^{-12}$, and its rate is the one for which, with the cut, $P(\\varphi < u) = \\alpha$."), w)
     paste0("\\mathrm{PC}", bracketed(paste(tex(a$edges, w), setting_tex(a$u, w, "0.5"), setting_tex(a$alpha, w, "2 / 3"), sep = ", ")))
   },
   abc_uniform = function(call, w)

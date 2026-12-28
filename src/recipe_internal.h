@@ -250,6 +250,10 @@ std::vector<MeasurementCovarianceEstimator *> get_measurement_covariance_estimat
 IndependentProposalKernel * get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data *data);
 IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
 IndependentProposalKernel * get_prior_as_simulate_only_proposal(const RecipeValue &model, const RecipeValue &model_parameters);
+// (C4950) stops if the prior is given by its simulator alone and the algorithm evaluates it
+void refuse_prior_without_density(const RecipeValue &model, const std::string &who);
+// (C5170) stops if the recipe has no factor, so no target
+void refuse_no_model(const RecipeValue &model, const std::string &who);
 void refuse_intrinsic_prior_draws(const RecipeValue &model, IndependentProposalKernel *prior, const std::string &who, bool takes_proposal);
 // (TW-S1, TW-S4) the move → reweight → resample sampler (algorithm_interface.cpp):
 // weighting "marginal" (SMCMarginal) or "backward" (SMCGeneric)

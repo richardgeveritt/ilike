@@ -67,6 +67,23 @@ test_that("ilike_assistant builds an ellmer chat with its tools (no request is s
   expect_false("check_ilike_model" %in% names(chat$get_tools()))
 })
 
+test_that("save_chat = FALSE turns off the history of the chat in the browser", {
+  expect_error(ilike_assistant(save_chat = NA), "save_chat must be TRUE or FALSE", fixed = TRUE)
+  skip_if_not_installed("ellmer")
+  skip_if_not_installed("shinychat", "0.5.0")
+  skip_if_not_installed("shiny")
+  chat = ellmer::chat_openai_compatible("http://127.0.0.1:1", credentials = function() "none", model = "stand-in")
+  used = NULL
+  # live_browser() is ellmer's own way to open the page, which saves the chat
+  local_mocked_bindings(live_browser = function(chat, ...) used <<- "saved", .package = "ellmer")
+  local_mocked_bindings(chat_app = function(client, ..., history = TRUE) used <<- history, .package = "shinychat")
+  local_mocked_bindings(runGadget = function(...) NULL, .package = "shiny")
+  ilike_assistant(chat, documentation = "none")
+  expect_identical(used, "saved")
+  expect_message(ilike_assistant(chat, documentation = "none", save_chat = FALSE), "not saved", fixed = TRUE)
+  expect_identical(used, FALSE)
+})
+
 test_that("a package that is not installed and one that does not load get different messages", {
   expect_error(ilike:::check_assistant_packages("notapackage"), "install.packages(c(\"notapackage\"))", fixed = TRUE)
   # A folder with a DESCRIPTION only: found, but R cannot load it.

@@ -7,6 +7,7 @@
 #include "distributions.h"
 #include "factor_variables.h"
 #include "jump_factors.h"
+#include "latent_candidates.h"
 #include "estimate_replay.h"
 #include "vector_factor_variables.h"
 #include "likelihood_estimator_output.h"
@@ -416,6 +417,14 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
       Rcpp::stop(move_name + ": the map does not return " + name + ".");
     out.parameters.overwrite_variable(name, *value);
   }
+  // (C4930) the estimates of the move's factors at the new state. The proposed
+  // particle's were made before the map (synthetic likelihoods and scoring
+  // rules simulate as soon as the particle is made, at the values before the
+  // jump), and with points = N the draws back start from a copy of the forward
+  // state, whose estimates are made: both were taken for the mapped state's.
+  // (streams = shared draws them again from the chain's seeds, below)
+  if (!this->shared_streams)
+    LatentCandidates::make_new_estimates(out, index, move_name);
   Parameters xi_image = out.parameters.deep_copy();
   if (jumps)
     xi_image[to_name] = arma::mat(1, 1, arma::fill::value(k));

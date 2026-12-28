@@ -193,7 +193,7 @@ ilike_assistant_prompt = function(documentation, check_models, in_app = FALSE)
     "",
     if (in_app) app_assistant_prompt()
     else c(
-      "Users who prefer not to write R code can use ilike_app(), an app in the browser that edits, checks and runs a file and plots the results (MCMC and SMC). You are not in that app: do not say that you started a run there.",
+      "Users who prefer not to write R code can use ilike_app(), an app in the browser that edits, checks and runs a file and plots the results (MCMC, SMC, importance sampling, filters, Laplace, INLA and maximise). You are not in that app: do not say that you started a run there.",
       "",
       "Give complete files rather than fragments, followed by the R code that runs them."),
     "",
@@ -201,7 +201,7 @@ ilike_assistant_prompt = function(documentation, check_models, in_app = FALSE)
     "",
     rules,
     "",
-    if (!is.null(documentation)) c("# The ilike documentation: the language, models and running inference", "", documentation)
+    if (!is.null(documentation)) c("# The ilike documentation: the language, models and distributions, and the syntax of every algorithm, move and setting", "", documentation)
   ), collapse = "\n")
 }
 
@@ -238,8 +238,9 @@ check_assistant_packages = function(needed, caller = "ilike_assistant()")
 #' Claude, set the environment variable \code{ANTHROPIC_API_KEY}).
 #'
 #' The documentation is fetched from the book's website when the chat starts,
-#' and kept for use offline. The part of the book on the language, models and
-#' running inference (roughly 150,000 tokens) is put in the model's instructions;
+#' and kept for use offline. The part of the book that is needed to
+#' write a file (the language, models and distributions, and the syntax of every
+#' algorithm, move and setting: roughly 115,000 tokens) is put in the model's instructions;
 #' with providers that cache instructions (\pkg{ellmer} does this for
 #' Anthropic), only the first message of a chat pays for all of it. The rest
 #' of the book is searched by the model when it needs it.
@@ -259,32 +260,55 @@ check_assistant_packages = function(needed, caller = "ilike_assistant()")
 #'   \code{"none"} to return the chat object for use from code
 #'   (\code{chat$chat("...")}).
 #' @param documentation How much of the book to put in the model's
-#'   instructions: \code{"core"} (the language, models and running
-#'   inference), \code{"full"} (the whole book, roughly 300,000 tokens: only for
+#'   instructions: \code{"core"} (what is needed to write
+#'   a file), \code{"full"} (the whole book, roughly 300,000 tokens: only for
 #'   models with large contexts), or \code{"none"} (the model searches the book
 #'   when it needs to: cheaper per message, but it may miss things).
 #' @param check_models If TRUE, the model can compile the files it writes in
 #'   this R session, to check them.
+#' @param save_chat For \code{interface = "browser"}: if TRUE, \pkg{shinychat}
+#'   (version 0.5.0 or later) saves the conversation in a folder called
+#'   \code{.shinychat} in the working directory, and the menu at the top left
+#'   of the page opens the earlier ones again. The folder holds everything you
+#'   and the model wrote, so you may want to keep it out of a shared project or
+#'   a repository. If FALSE, nothing is saved. The other interfaces never save.
 #' @return The \pkg{ellmer} chat object, invisibly.
 #' @examples
 #' \dontrun{
 #' ilike_assistant()
+#' ilike_assistant(save_chat = FALSE)
 #' ilike_assistant(ellmer::chat_openai(), interface = "console")
 #' }
 #' @export
 ilike_assistant = function(chat = NULL,
                            interface = c("browser", "console", "none"),
                            documentation = c("core", "full", "none"),
-                           check_models = TRUE)
+                           check_models = TRUE,
+                           save_chat = TRUE)
 {
   interface = match.arg(interface)
   documentation = match.arg(documentation)
+  if (!isTRUE(save_chat) && !isFALSE(save_chat))
+    stop("ilike_assistant: save_chat must be TRUE or FALSE.")
   check_assistant_packages(c("ellmer", if (interface == "browser") "shinychat"))
   chat = assistant_chat(chat, documentation, check_models)
   switch(interface,
-         browser = ellmer::live_browser(chat),
+         browser = assistant_browser(chat, save_chat),
          console = ellmer::live_console(chat))
   invisible(chat)
+}
+
+# The chat in the browser. ellmer::live_browser() has no way to turn off the
+# history that shinychat saves (from 0.5.0) in .shinychat in the working
+# directory, so without it the page is opened here, as live_browser() does.
+# Older versions of shinychat have no history to turn off.
+assistant_browser = function(chat, save_chat)
+{
+  if (save_chat || !("history" %in% names(formals(shinychat::chat_app))))
+    return(ellmer::live_browser(chat))
+  message("Chat in the browser; press Ctrl+C (Esc in RStudio) to quit. The conversation is not saved.")
+  app = shinychat::chat_app(chat, history = FALSE, app_options = list(quiet = TRUE))
+  tryCatch(shiny::runGadget(app), interrupt = function(condition) NULL)
 }
 
 # The chat, with its prompt and its tools. check_tool compiles the text of a

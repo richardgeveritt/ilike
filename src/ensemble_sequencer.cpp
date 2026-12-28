@@ -221,11 +221,10 @@ void EnsembleSequencer::find_next_target_bisection(EnsembleKalmanOutput* current
 {
   if (current_state->skip_to_end_of_sequence)
   {
-    if (this->current_bisect_value!=this->schedule.back())
-      this->schedule_difference = this->schedule.back()-this->current_bisect_value;
-    else
-      this->schedule_difference = 1.0;
-    
+    // (C4940) the whole of what is left, from the target last reached:
+    // current_bisect_value is the next target to try, not the present one
+    this->schedule_difference = this->schedule.back()-this->previous_bisect_value;
+    this->previous_bisect_value = this->schedule.back();
     this->current_bisect_value = this->schedule.back();
     this->schedule_parameters[this->variable_name] = this->current_bisect_value;
     this->mileometer.reset();
@@ -238,6 +237,7 @@ void EnsembleSequencer::find_next_target_bisection(EnsembleKalmanOutput* current
   {
     this->schedule_difference = this->schedule[this->mileometer.back()]-this->schedule[this->mileometer.back()-1];
     this->current_bisect_value = this->schedule[this->mileometer.back()];
+    this->previous_bisect_value = this->current_bisect_value; // (the target this step reaches)
     this->set_schedule_parameters();
     
     return;
@@ -345,11 +345,10 @@ void EnsembleSequencer::subsample_find_next_target_bisection(EnsembleKalmanOutpu
 {
   if (current_state->skip_to_end_of_sequence)
   {
-    if (this->current_bisect_value!=this->schedule.back())
-      this->schedule_difference = this->schedule.back()-this->schedule[this->mileometer.back()-1];
-    else
-      this->schedule_difference = 0.0;
-    
+    // (C4940) the whole of what is left, from the target last reached:
+    // current_bisect_value is the next target to try, not the present one
+    this->schedule_difference = this->schedule.back()-this->previous_bisect_value;
+    this->previous_bisect_value = this->schedule.back();
     this->current_bisect_value = this->schedule.back();
     current_state->back().set_temperature(this->current_bisect_value);
     this->schedule_parameters[this->variable_name] = this->current_bisect_value;
@@ -364,6 +363,7 @@ void EnsembleSequencer::subsample_find_next_target_bisection(EnsembleKalmanOutpu
     
     this->schedule_difference = this->schedule[this->mileometer.back()]-this->schedule[this->mileometer.back()-1];
     this->current_bisect_value = this->schedule[this->mileometer.back()];
+    this->previous_bisect_value = this->current_bisect_value; // (the target this step reaches)
     this->set_schedule_parameters();
     
     return;

@@ -1,7 +1,7 @@
 Package: ilike
 Type: Package
 Title: Inference for Intractable Likelihoods
-Version: 0.0.283.0
+Version: 0.0.284.13
 Authors@R: 
     person(given = c("Richard","G"),
            family = "Everitt",
@@ -17,8 +17,8 @@ URL: https://github.com/richardgeveritt/ilike, https://richardgeveritt.github.io
 BugReports: https://github.com/richardgeveritt/ilike/issues
 LinkingTo: Rcpp, RcppArmadillo, RcppEigen, RcppParallel, BH, dqrng, sitmo, HighFive, cli
 Imports: Rcpp, RcppXPtrUtils, RcppParallel, reticulate, JuliaCall, poorman, utils, stats, hdf5r, cli
-Suggests: jsonlite, knitr, rmarkdown, testthat (>= 3.0.0), ellmer (>= 0.3.0), shinychat, withr, shiny, bslib, callr, shinyAce, ggplot2, ggmcmc, ggsmc (>= 0.3.0), promises, later, httpuv
-Remotes: richardgeveritt/ggsmc
+Suggests: jsonlite, knitr, rmarkdown, testthat (>= 3.0.0), ellmer (>= 0.3.0), shinychat, withr, shiny, bslib, callr, shinyAce, ggplot2, ggmcmc, ggsmc (>= 0.3.0), ggilike, promises, later, httpuv
+Remotes: richardgeveritt/ggsmc, richardgeveritt/ggilike
 Config/testthat/edition: 3
 Config/testthat/parallel: true
 VignetteBuilder: knitr

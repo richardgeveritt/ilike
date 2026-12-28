@@ -200,6 +200,8 @@ ImportanceSampler *get_importance_sampler(
 
   if (model.contains("is_proposal")) {
 
+    refuse_no_model(model, "Importance sampling"); // (C5170)
+    refuse_prior_without_density(model, "Importance sampling from a proposal"); // (C4950)
     proposal_in = get_proposal(model, parameters, the_data);
 
     likelihood_estimators = get_likelihood_estimators(
@@ -885,6 +887,8 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   if (model.contains("ilike_held_annealing") && !sequencer_types.empty() && factors_affected_by_smc_sequence.empty() &&
       (iequals(sequencer_types[0], "annealing") || iequals(sequencer_types[0], "tempering")))
     stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
+  refuse_no_model(model, "MCMC()"); // (C5170)
+  refuse_prior_without_density(model, "MCMC()"); // (C4950)
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   likelihood_estimators = get_likelihood_estimators(
       &rng, &seed, &the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
@@ -1075,6 +1079,8 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
       (iequals(sequencer_types[0], "annealing") || iequals(sequencer_types[0], "tempering")))
     stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
+  refuse_no_model(model, "unbiased_MCMC()"); // (C5170)
+  refuse_prior_without_density(model, "unbiased_MCMC()"); // (C4950)
   likelihood_estimators = get_likelihood_estimators(
       &rng, &seed, &the_data, model, parameters, algorithm_parameters, KernelDeclaration(),
       sequencer_types, sequencer_variables, sequencer_schedules, NULL,
@@ -1336,6 +1342,11 @@ SMCMCMCMove *get_smc_mcmc_move(
 
   CancellationPlan plan;
 
+  if (model.contains("order_of_mcmc") || model.contains("is_proposal"))
+  {
+    refuse_no_model(model, "SMC"); // (C5170)
+    refuse_prior_without_density(model, "SMC with moves"); // (C4950)
+  }
   if (model.contains("is_proposal")) {
     if (model.contains("tsmc") && !model["tsmc"].is_null())
       stop("sequence = models(…): the first generation is drawn from the first model's prior; an importance proposal is not written yet.");
@@ -2330,6 +2341,8 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   VectorIndex *without_priors_index = NULL;
   VectorIndex *full_index = NULL;
   CancellationPlan plan;
+  refuse_no_model(model, "SMC"); // (C5170)
+  refuse_prior_without_density(model, "SMC with this weighting"); // (C4950)
   const bool from_proposal = model.contains("is_proposal");
   IndependentProposalKernel *proposal_in = from_proposal ? get_proposal(model, parameters, the_data)
                                                          : get_prior_as_simulate_only_proposal(model, parameters);
@@ -3450,6 +3463,8 @@ ParticleFilter *get_particle_filter(
 
   if (model.contains("is_proposal") || twisting) {
 
+    if (!twisting)
+      refuse_prior_without_density(model, "A particle filter from a proposal"); // (C4950)
     proposal_in = twisting ? get_prior_as_simulate_only_proposal(model, parameters)
                            : get_proposal(model, parameters, the_data);
 
@@ -5074,6 +5089,7 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
   const RecipeValue &model_parameters = problem.model_parameters;
   Parameters &algorithm_parameters = problem.algorithm_parameters;
   Parameters &initial = problem.initial;
+  refuse_prior_without_density(model, "Laplace()"); // (C4950)
   Data &the_data = problem.the_data;
   std::vector<std::string> &sequencer_types = problem.sequencer_types, &sequencer_variables = problem.sequencer_variables;
   std::vector<std::vector<double>> &sequencer_schedules = problem.sequencer_schedules;

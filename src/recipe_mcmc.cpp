@@ -358,6 +358,32 @@ IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model,
 // lowering names the variables with a besag or gmrf prior (intrinsic_priors);
 // one of them whose two draws are both all zeros is intrinsic (a proper gmrf
 // gives two different draws).
+// (C4950) prior p = density(simulate = ...) alone: it can be drawn from but not
+// evaluated, so it makes no factor. Importance sampling and a particle filter
+// that start from it need no more (it cancels in the weights); an algorithm
+// that evaluates the target ran with no prior at all, without a message
+void refuse_prior_without_density(const RecipeValue &model, const std::string &who)
+{
+  if (!model.contains("factor"))
+    return;
+  const RecipeValue factors = model["factor"];
+  for (size_t i = 0; i < factors.size(); ++i)
+    if (factors[i].is_list() && factors[i].contains("simulate_prior") && !factors[i].contains("prior") &&
+        !factors[i].contains("evaluate_log_prior"))
+      stop(who + " evaluates the prior, but factor " + std::to_string(i + 1) + " is a prior given only by its simulator "
+           "(density(simulate = ...)): give its log density too, density(log = ..., simulate = ...).");
+}
+
+// (C5170) a file with a proposal or moves and no model: the target is 1
+// everywhere, so the points were weighted by 1/q alone, whose integral is not
+// finite, and a run that writes its results stopped looking for the factors'
+// values. (Not for the filters: a state-space model need not have factors)
+void refuse_no_model(const RecipeValue &model, const std::string &who)
+{
+  if (!model.contains("factor") || (model["factor"].size() == 0))
+    stop(who + ": there is no model, so there is no target. Add a model section, or, if the model is in another file, give both files to compile().");
+}
+
 void refuse_intrinsic_prior_draws(const RecipeValue &model, IndependentProposalKernel *prior, const std::string &who, bool takes_proposal)
 {
   if ((prior == NULL) || !model.contains("intrinsic_priors") || model["intrinsic_priors"].is_null())

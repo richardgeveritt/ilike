@@ -92,6 +92,16 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
   // from Pareto smoothed weights; the estimates and the weighted sample keep
   // the raw ones
   const bool smoothed_fit = alg->is_pareto_smoothing() && (alg->get_pareto_smoothing_when() == 3);
+  // (C5150, amis with smoothing = pareto) the weights that count are those of
+  // all the points by the mixture of the proposals: they are smoothed, once,
+  // from their raw values, at each fit and for the estimate. The runs' own
+  // weights are not: that would change each point's log target, which the
+  // mixture's weights are made from
+  const bool smoothed_combined = (adapt == "amis") && alg->is_pareto_smoothing();
+  const bool smoothed_estimate = smoothed_combined && !smoothed_fit;
+  const double smoothing_above = alg->get_pareto_smoothing_above();
+  if (adapt == "amis")
+    alg->set_pareto_smoothing(false);
 
   std::vector<double> iteration_estimates;
   // (amis) every point so far: its values, log target, and log density
@@ -103,6 +113,16 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
   std::vector<std::unique_ptr<IndependentProposalKernel>> used; // (each run's proposal, as drawn: a mixture's shares)
   std::unique_ptr<SMCOutput> last_output;
   arma::mat final_means;
+  // (amis) the log weight of every point so far by the mixture of the proposals used
+  const auto combined_log_weights = [&](bool smooth) {
+    const arma::colvec log_shares = arma::log(arma::colvec(run_sizes)/arma::accu(arma::colvec(run_sizes)));
+    arma::colvec log_weights(points.n_rows);
+    for (size_t i = 0; i < points.n_rows; ++i)
+      log_weights[i] = log_targets[i] - log_sum_exp(arma::colvec(log_densities.row(i).t() + log_shares));
+    if (smooth)
+      pareto_smooth_log_weights_above(log_weights, smoothing_above);
+    return log_weights;
+  };
 
   for (size_t t = 0; t < T; ++t)
   {
@@ -183,12 +203,7 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
     else
     {
       // AMIS's weights of every point so far, and a Gaussian fitted to them
-      arma::colvec log_shares = arma::log(arma::colvec(run_sizes)/arma::accu(arma::colvec(run_sizes)));
-      arma::colvec log_weights(points.n_rows);
-      for (size_t i = 0; i < points.n_rows; ++i)
-        log_weights[i] = log_targets[i] - log_sum_exp(arma::colvec(log_densities.row(i).t() + log_shares));
-      if (smoothed_fit)
-        pareto_smooth_log_weights(log_weights);
+      const arma::colvec log_weights = combined_log_weights(smoothed_combined);
       arma::colvec W = arma::exp(log_weights - log_sum_exp(log_weights));
       arma::rowvec mean = W.t()*points;
       arma::mat centred = points.each_row() - mean;
@@ -210,10 +225,7 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
   }
   else
   {
-    arma::colvec log_shares = arma::log(arma::colvec(run_sizes)/arma::accu(arma::colvec(run_sizes)));
-    arma::colvec log_weights(points.n_rows);
-    for (size_t i = 0; i < points.n_rows; ++i)
-      log_weights[i] = log_targets[i] - log_sum_exp(arma::colvec(log_densities.row(i).t() + log_shares));
+    const arma::colvec log_weights = combined_log_weights(smoothed_estimate);
     double log_total = log_sum_exp(log_weights);
     result[0] = log_total - std::log(double(points.n_rows));
     result.attr("weighted_sample") = Rcpp::List::create(Rcpp::Named("points") = points,

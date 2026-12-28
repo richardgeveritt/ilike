@@ -14,10 +14,10 @@ file you write by compiling it.
 
 ## Documentation
 
-- The language, models and running inference, in one file (read this before
-  writing a file): https://richardgeveritt.github.io/ilike_documentation/llms-core.txt
-- The whole book (MCMC moves, SMC settings, state-space models, writing C++
-  functions, output): https://richardgeveritt.github.io/ilike_documentation/llms-full.txt
+- The language, models and distributions, with the syntax and an example of
+  every algorithm, move and setting, in one file (read this before writing a file): https://richardgeveritt.github.io/ilike_documentation/llms-core.txt
+- The whole book (also every argument and default, what is refused, tutorials,
+  writing C++ functions, output): https://richardgeveritt.github.io/ilike_documentation/llms-full.txt
 - Index with links to each chapter: https://richardgeveritt.github.io/ilike_documentation/llms.txt
 - The R functions (arguments of `MCMC`, `SMC_with_MCMC`, `load_mcmc_output`, …):
   `?ilike::MCMC` in R, or https://richardgeveritt.github.io/ilike/llms.txt
@@ -72,13 +72,15 @@ compile and see.
    or only at those that do not; `pareto(use = adaptation)` smooths only
    the weights the moves' adaptation, or adaptive IS's proposal fits, read (the
    estimates stay exact); it rarely helps. `pareto(above = 0.5)` smooths only the
-   generations whose raw k-hat is at least 0.5. Not with `is(…, by = element)`. In SMC with MCMC moves each row is a particle (its
+   generations whose raw k-hat is at least 0.5. With `adapt = amis` it smooths the combined weights of all the runs. Not with `is(…, by = element)`. In SMC with MCMC moves each row is a particle (its
    move's final state) with its `LogWeight`, and a target's weights sum to 1;
    with `waste_free_chains` every state of a chain is a particle.
 
 A user who prefers not to write R code can run the file in an app in their
-browser: `ilike::ilike_app("model.ilike")` edits, checks and runs it (MCMC and
-SMC) and plots the results, and has a chat assistant of its own.
+browser: `ilike::ilike_app("model.ilike")` edits, checks and runs it (MCMC,
+SMC, IS, the filters, IENKI, Laplace, INLA and maximise) and plots the results, and has a
+chat assistant of its own. Its Results tab keeps the results in a folder for the
+`load_` functions, or downloads them as CSV or `.rds` files. The output of `KF()` is loaded by `load_kf_output()`.
 
 ## Rules that are easy to get wrong
 
@@ -89,6 +91,15 @@ SMC) and plots the results, and has a chat assistant of its own.
 - Every name a statement reads must be a parameter with a distribution, data, a constant or a node. There
   are no built-in constants: write `constants { pi = 3.141592653589793 }`. `compile()` gives a message
   for a name it cannot find ("xx is not defined in the file"): treat it as an error in the file.
+- A range goes up: `for (i in 3:1)` is empty (a message says so), unlike R. Give every element of a
+  vector a distribution: one that is left out is 0 in draws from the prior and has a flat prior in moves.
+- With `data = cpp::f`, name each variable that `f` returns in the data section, with its type (`real y`,
+  `vector y`, ...); otherwise its statement would be a prior, and the run stops.
+- `prior p = density(simulate = ...)` alone is enough only for importance sampling from the prior and for
+  filters: give `log = ...` too for MCMC, SMC with moves, or another proposal (they stop without it).
+- A path held by `ssm`, `pf` or `forward`, or drawn by `conditional_smc`, `sample_path`, `ffbs`, `pimh` or
+  `averaged`: every measurement of the path belongs in the state-space model. These moves are refused when
+  another factor (`d ~ norm(x[3], 1)`, or a function or simulator that reads x) reads the path as well.
 - Loop a likelihood over its data's size, `for (i in 1:length(y)) y[i] ~ …`, not over a number or a
   constant: that size is read at run time (needed by `tune_rate(score = "log")` and continuing a run
   with new data); a loop that reads a parameter by its index (`theta[i]`) keeps the size fixed, and so
@@ -173,6 +184,8 @@ SMC) and plots the results, and has a chat assistant of its own.
   (`mvnorm_rw([a, b], ...)`).
 - `weighting = backward` with a random walk needs a posterior that is not zero at the edge of
   a parameter's range (not `s ~ gamma(2, 2)`): use `marginal`, or moves with `transform = auto`.
+- A move that steps a whole probability vector (`p ~ dirichlet(...)`) needs `transform = auto`, and its covariance
+  then has one row fewer than p has elements: `metropolis(mvnorm_rw(p, 0.5*diag(2)), transform = auto)` for three.
 - In SMC use `smc_adapt = ...` on the moves: `adapt = ...` is refused there (it is for `MCMC()`).
 - `categorical(p)` and `multinom(n, p)` divide `p` by its sum, and `grid(values, log_weights)` its weights.
 - `x ~ grid(values, log_weights)` works in any model (its arguments read no parameter). Move it with
@@ -686,7 +699,7 @@ SMC) and plots the results, and has a chat assistant of its own.
   laplace()` (`lang_smoother.ilike`). Areal data: `x ~ bym2(E, s, phi, n, constraint = exact)` (s the
   total effect's sd, phi in (0, 1) its structured share; adds `x_structured`, integrated with x by
   `integrate x with laplace()`; `lang_bym2.ilike`); `besag(E, s, n, scaled = true)` is the scaled field;
-  the PC prior for phi is `phi ~ pc_bym2_phi(E, n)` (P(phi < 0.5) = 2/3; `pc_bym2_phi(E, n, u, alpha)`),
+  the PC prior for phi is `phi ~ pc_bym2_phi(E, n)` (P(phi < 0.5) = 2/3; `pc_bym2_phi(E, n, u, alpha)`; an alpha too small for the graph stops, with the limit),
   for s `s ~ exp(-log(alpha)/U)` (P(s > U) = alpha).
 - Spectral (Whittle) likelihood of a stationary series y, written whole:
   `y ~ whittle(ar_spectrum(phi, s2))` or `whittle(arma_spectrum(phi, theta, s2))`
