@@ -1,0 +1,19 @@
+// Three responses on two regressors: the coefficients are a matrix of 2 rows and 3 columns.
+constants { real prior_sd = 2 }
+
+data {
+  X = [[1, 0.5], [1, -1.2], [1, 2], [1, 0.3]]
+  Y = [[0.4, 1.1, -0.7], [1.9, -0.2, 0.6], [-1.3, 2.2, 0.1], [0.8, 0.5, -1.6]]
+}
+
+model {
+  s ~ gamma(2, 1)
+  for (i in 1:2) for (j in 1:3) B[i, j] ~ norm(0, prior_sd)
+  for (n in 1:4) for (j in 1:3) Y[n, j] ~ norm(X[n, 1] * B[1, j] + X[n, 2] * B[2, j], s)
+}
+
+// only s moves: B stays where the chain starts
+algorithm held {
+  move m = metropolis(norm_rw(s, 0.3))
+  termination = iterations(50)
+}

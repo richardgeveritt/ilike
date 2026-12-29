@@ -1,0 +1,16 @@
+// A scoring rule in place of a likelihood. The simulator has no noise (it returns theta), so scores are exact.
+data { y = [0.5, -1.0] }
+
+model {
+  theta ~ norm(0, 2)
+  factor score = sbi(energy_score(2), simulate = cpp::simulate_y, data = y)
+}
+
+cpp {
+Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)
+{
+  arma::colvec y(1);
+  y(0) = parameters["theta"][0];
+  return Data("y", y);
+}
+}

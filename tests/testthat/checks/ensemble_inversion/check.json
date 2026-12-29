@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "description": "Iterative ensemble Kalman inversion on a linear model.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "IENKI",
+      "algorithm": "inversion",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -3.74626833608,
+          "tolerance": 0.08,
+          "source": "exact: the normal density of y with covariance H S H' + R"
+        },
+        {
+          "quantity": "mean",
+          "variable": "theta",
+          "element": 1,
+          "value": 0.67181712963,
+          "tolerance": 0.035,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "theta",
+          "element": 2,
+          "value": 0.00300925925926,
+          "tolerance": 0.035,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "variance",
+          "variable": "theta",
+          "element": 1,
+          "value": 0.260455246914,
+          "tolerance": 0.02,
+          "source": "exact: the conjugate normal posterior"
+        }
+      ]
+    }
+  ]
+}

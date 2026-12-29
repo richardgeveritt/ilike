@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "description": "The ensemble method on a hierarchical model, with MCMC on the population's mean.",
+  "file": "model.ilike",
+  "slow": true,
+  "runs": [
+    {
+      "function": "MFDS",
+      "algorithm": "groups",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 1.39662612789,
+          "tolerance": 0.1,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "variance",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.233817183209,
+          "tolerance": 0.06,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "theta",
+          "element": 4,
+          "value": 2.18699740127,
+          "tolerance": 0.13,
+          "source": "exact: the conjugate normal posterior"
+        }
+      ]
+    }
+  ]
+}

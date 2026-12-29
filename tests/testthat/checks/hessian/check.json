@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "description": "The second derivatives in a number and a matrix together.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_hessian",
+      "algorithm": "held",
+      "seed": 1,
+      "parameters": {
+        "s": [0.8],
+        "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+      },
+      "variables": ["s", "B"],
+      "expect": [
+        {
+          "quantity": "value",
+          "value": {"rows": 7, "columns": 7, "by_columns": [-284.163085938, 3.28125, 39.5390625, -22.8125, -22.3515625, 22.5, 3.7421875, 3.28125, -6.5, -2.5, 0.0, 0.0, 0.0, 0.0, 39.5390625, -2.5, -9.28125, 0.0, 0.0, 0.0, 0.0, -22.8125, 0.0, 0.0, -6.5, -2.5, 0.0, 0.0, -22.3515625, 0.0, 0.0, -2.5, -9.28125, 0.0, 0.0, 22.5, 0.0, 0.0, 0.0, 0.0, -6.5, -2.5, 3.7421875, 0.0, 0.0, 0.0, 0.0, -2.5, -9.28125]},
+          "tolerance": 1e-07,
+          "source": "exact: second derivatives of the normal regression"
+        }
+      ]
+    }
+  ]
+}

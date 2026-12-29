@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "description": "The log density of a model whose likelihood is a Kalman filter on an imported file.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "seed": 1,
+      "parameters": {
+        "a": [0.7]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -6.55026410395,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman filter's log likelihood; the prior is 1 on (0, 1)"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_log",
+      "seed": 1,
+      "parameters": {
+        "a": [0.7]
+      },
+      "constants": {
+        "inner": {
+          "q": [0.8]
+        }
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -6.8510246595,
+          "tolerance": 1e-08,
+          "source": "exact: with the imported file's constant q = 0.8"
+        }
+      ]
+    }
+  ]
+}

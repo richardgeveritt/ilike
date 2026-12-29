@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "description": "A run that needs a warning gives it, and still returns.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "IS",
+      "algorithm": "importance",
+      "seed": 1,
+      "warning": "the flat prior of mu is improper",
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -5.25047308904,
+          "tolerance": 0.04,
+          "source": "exact: the likelihood integrated over mu"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.9,
+          "tolerance": 0.025,
+          "source": "exact: the posterior is N(0.9, 1/5)"
+        }
+      ]
+    }
+  ]
+}

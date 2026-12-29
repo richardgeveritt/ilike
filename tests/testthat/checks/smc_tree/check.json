@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "description": "SMC with a tree: a population for each group, joined at the root.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "SMC",
+      "algorithm": "tree",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -10.4505235078,
+          "tolerance": 0.15,
+          "source": "exact: the normal density of y with the means integrated out"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu0",
+          "element": 1,
+          "value": 1.12105263158,
+          "tolerance": 0.09,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.873684210526,
+          "tolerance": 0.09,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 2,
+          "value": 2.27368421053,
+          "tolerance": 0.09,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 3,
+          "value": 0.340350877193,
+          "tolerance": 0.09,
+          "source": "exact: the conjugate normal posterior"
+        }
+      ]
+    }
+  ]
+}

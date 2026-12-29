@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "description": "The data of a model come back as named matrices with their shapes.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_data",
+      "algorithm": "held",
+      "expect": [
+        {
+          "quantity": "value",
+          "name": "X",
+          "value": {"rows": 4, "columns": 2, "by_columns": [1.0, 1.0, 1.0, 1.0, 0.5, -1.2, 2.0, 0.3]},
+          "tolerance": 1e-12,
+          "source": "the numbers written in the file"
+        },
+        {
+          "quantity": "value",
+          "name": "Y",
+          "value": {"rows": 4, "columns": 3, "by_columns": [0.4, 1.9, -1.3, 0.8, 1.1, -0.2, 2.2, 0.5, -0.7, 0.6, 0.1, -1.6]},
+          "tolerance": 1e-12,
+          "source": "the numbers written in the file"
+        }
+      ]
+    }
+  ]
+}

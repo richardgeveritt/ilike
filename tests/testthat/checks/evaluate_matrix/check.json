@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "description": "The log density of a model whose parameter is a matrix of 2 rows and 3 columns.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "algorithm": "held",
+      "seed": 1,
+      "parameters": {
+        "s": [0.8],
+        "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -51.5480101166,
+          "tolerance": 1e-08,
+          "source": "exact: a gamma and six normal log densities, plus twelve normal log densities"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_log",
+      "algorithm": "held",
+      "seed": 1,
+      "parameters": {
+        "s": [0.8],
+        "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+      },
+      "factors": [2],
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -40.4936022827,
+          "tolerance": 1e-08,
+          "source": "exact: twelve normal log densities"
+        }
+      ]
+    }
+  ]
+}

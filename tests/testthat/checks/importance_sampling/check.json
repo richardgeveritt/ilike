@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "description": "Importance sampling from the prior: the evidence, a mean and a variance.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "IS",
+      "algorithm": "importance",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -7.3230351034,
+          "tolerance": 0.07,
+          "source": "exact: the normal density of y with covariance I + 9"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.880434782609,
+          "tolerance": 0.035,
+          "source": "exact: the posterior is N(0.88043, 0.19565)"
+        },
+        {
+          "quantity": "variance",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.195652173913,
+          "tolerance": 0.022,
+          "source": "exact: the posterior is N(0.88043, 0.19565)"
+        },
+        {
+          "quantity": "table",
+          "table": "output",
+          "columns": ["ExternalIndex", "Target", "Time", "NormalisingConstant", "ISESS", "ParetoK", "TargetParameters", "Iteration", "Particle", "AncestorIndex", "LogWeight", "ParameterName", "Dimension", "Value"],
+          "rows": 20000
+        }
+      ]
+    }
+  ]
+}

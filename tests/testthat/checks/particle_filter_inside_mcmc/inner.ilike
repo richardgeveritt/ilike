@@ -1,0 +1,11 @@
+// The imported model: a state that follows an autoregression, seen with noise at five times. The coefficient a is a
+// parameter of the model that imports this file, and so are the data y.
+constants { real q = 0.5 }
+
+model {
+  x ~ norm(0, 1)
+  transition x = linear_gaussian(matrix = a, covariance = q)
+  factor obs = linear_gaussian(data = y, state = x, matrix = 1, covariance = 1)
+  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}

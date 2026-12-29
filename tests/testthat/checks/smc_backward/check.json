@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "description": "SMC with a kernel and the weights of its reverse, chosen in the section.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "SMC",
+      "algorithm": "backward",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -7.53760503269,
+          "tolerance": 0.2,
+          "source": "exact: the normal density of y with covariance X S X' + 0.49 I"
+        },
+        {
+          "quantity": "mean",
+          "variable": "b",
+          "element": 1,
+          "value": 1.00555561095,
+          "tolerance": 0.05,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "b",
+          "element": 2,
+          "value": 1.35564345813,
+          "tolerance": 0.05,
+          "source": "exact: the conjugate normal posterior"
+        }
+      ]
+    }
+  ]
+}

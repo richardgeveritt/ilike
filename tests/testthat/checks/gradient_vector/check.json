@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "description": "The gradient of the log density in a vector.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_gradient",
+      "algorithm": "importance",
+      "seed": 1,
+      "parameters": {
+        "b": [0.4, -1.3]
+      },
+      "variable": "b",
+      "expect": [
+        {
+          "quantity": "value",
+          "value": {"rows": 2, "columns": 1, "by_columns": [11.8157922855, 27.7868148306]},
+          "tolerance": 1e-08,
+          "source": "exact: S^-1 (m - b) + X'(y - X b)/0.49"
+        }
+      ]
+    }
+  ]
+}

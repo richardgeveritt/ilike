@@ -1,0 +1,41 @@
+// Two states that follow a linear equation, seen through three measurements at five times.
+data {
+  y = [[0.3, 1.2, -0.4], [1.4, 0.9, 0.8], [0.2, -0.5, 1.1], [-0.9, 0.4, -1.3], [0.6, -1.1, 0.2]]
+}
+
+model {
+  x ~ mvnorm([0, 1], [[1, 0.2], [0.2, 0.5]])
+  transition x = linear_gaussian(matrix = [[0.9, 0.3], [-0.2, 0.7]], covariance = [[0.3, 0.05], [0.05, 0.2]])
+  factor obs = linear_gaussian(data = y, state = x, matrix = [[1, 0.5], [0, 1], [-0.4, 0.8]],
+                               covariance = [[0.8, 0, 0], [0, 0.6, 0], [0, 0, 1]])
+  time = ssm(index = i, first_index = 0, last_index = 4, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+algorithm kalman { }
+
+algorithm particles {
+  particles = 5000
+}
+
+algorithm ensemble {
+  ensemble_members = 5000
+  shifter = stochastic()
+}
+
+algorithm smoother {
+  ensemble_members = 5000
+  shifter = stochastic()
+  smoother = true
+}
+
+algorithm short {
+  particles = 500
+  ensemble_members = 500
+}
+
+algorithm short_parallel {
+  particles = 500
+  ensemble_members = 500
+  parallel = true
+}

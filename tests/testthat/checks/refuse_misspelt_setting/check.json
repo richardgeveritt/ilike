@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "description": "A setting that no algorithm has stops a run while it is being prepared.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "IS",
+      "algorithm": "importance",
+      "seed": 1,
+      "error": "The setting particls in the algorithm section is not a setting of this algorithm, or of any other"
+    }
+  ]
+}

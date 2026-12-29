@@ -1,0 +1,15 @@
+// Four observations of a normal field around a mean, all normal. The field x is integrated out.
+constants { int n = 4 }
+
+data { y = [0.9, -0.4, 1.6, 0.3] }
+
+model {
+  mu ~ norm(0, 2)
+  x ~ iid(0.8, n)
+  for (i in 1:n) y[i] ~ norm(mu + x[i], 0.5)
+  integrate x with laplace()
+}
+
+algorithm inla {
+  theta_derivatives = differences
+}

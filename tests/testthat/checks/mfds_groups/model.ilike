@@ -1,0 +1,15 @@
+// Six groups, each with one observation and a parameter of its own, drawn from a population with mean mu.
+data { y = [2.1, 0.3, 1.9, 3.8, -0.4, 1.2] }
+
+model {
+  mu ~ norm(0, 2)
+  for (k in 1:6) theta[k] ~ norm(mu, 0.7)
+  for (k in 1:6) y[k] ~ norm(theta[k], 1)
+}
+
+algorithm groups {
+  ensemble_members = 10
+  draws = 2000
+  move a = metropolis(norm_rw(mu, 1))
+  termination = iterations(4000)
+}

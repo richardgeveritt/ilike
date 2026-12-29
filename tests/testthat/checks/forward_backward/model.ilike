@@ -1,0 +1,9 @@
+// A hidden Markov chain with three states, summed out by the forward algorithm.
+import "inner.ilike" as inner
+
+data { y = [-1.2, 0.4, 2.1, 1.8] }
+
+model {
+  p ~ unif(0, 1)
+  factor lik = forward(inner)
+}

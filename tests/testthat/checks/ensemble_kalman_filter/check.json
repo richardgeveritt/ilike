@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "description": "The ensemble Kalman filter against the Kalman filter's exact answer.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "EnKF",
+      "algorithm": "ensemble",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -20.0498530903,
+          "tolerance": 0.08,
+          "source": "exact: the Kalman filter"
+        },
+        {
+          "quantity": "mean",
+          "variable": "x",
+          "element": 1,
+          "value": 0.219362299655,
+          "tolerance": 0.04,
+          "source": "exact: the Kalman filter"
+        },
+        {
+          "quantity": "mean",
+          "variable": "x",
+          "element": 2,
+          "value": -0.264242730914,
+          "tolerance": 0.04,
+          "source": "exact: the Kalman filter"
+        },
+        {
+          "quantity": "table",
+          "table": "output",
+          "columns": ["ExternalIndex", "Target", "Time", "NormalisingConstant", "ISESS", "TargetParameters", "Iteration", "Particle", "ParameterName", "Dimension", "Value"],
+          "rows": 50000
+        }
+      ]
+    }
+  ]
+}

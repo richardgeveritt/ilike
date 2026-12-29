@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "description": "Burn-in and thinning change what is stored, and the table says so.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "thinned",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.880434782609,
+          "tolerance": 0.12,
+          "source": "exact: the posterior is N(0.88043, 0.19565)"
+        },
+        {
+          "quantity": "table",
+          "table": "output",
+          "attributes": {
+            "burn_in": 100,
+            "thin": 5
+          },
+          "columns": ["ExternalIndex", "Time", "Iteration", "Chain", "ParameterName", "Dimension", "Value"],
+          "rows": 400
+        }
+      ]
+    }
+  ]
+}

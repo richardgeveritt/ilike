@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "description": "One chain of a random walk on a posterior known exactly.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "chain",
+      "seed": 1,
+      "initial_values": {
+        "mu": [0]
+      },
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.880434782609,
+          "tolerance": 0.025,
+          "source": "exact: the posterior is N(0.88043, 0.19565)"
+        },
+        {
+          "quantity": "variance",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.195652173913,
+          "tolerance": 0.02,
+          "source": "exact: the posterior is N(0.88043, 0.19565)"
+        },
+        {
+          "quantity": "table",
+          "table": "output",
+          "columns": ["ExternalIndex", "Time", "Iteration", "Chain", "ParameterName", "Dimension", "Value"],
+          "rows": 20000
+        }
+      ]
+    }
+  ]
+}

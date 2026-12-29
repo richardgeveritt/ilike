@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "description": "The log density of a model with one number as its parameter, whole and factor by factor.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "algorithm": "chain",
+      "seed": 1,
+      "parameters": {
+        "mu": [0.5]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -7.79613237679,
+          "tolerance": 1e-08,
+          "source": "exact: prior plus likelihood"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_log",
+      "algorithm": "chain",
+      "seed": 1,
+      "parameters": {
+        "mu": [0.5]
+      },
+      "factors": [1],
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -2.03143971076,
+          "tolerance": 1e-08,
+          "source": "exact: the normal prior's log density at 0.5"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_log",
+      "algorithm": "chain",
+      "seed": 1,
+      "parameters": {
+        "mu": [0.5]
+      },
+      "factors": [2],
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -5.76469266602,
+          "tolerance": 1e-08,
+          "source": "exact: the sum of five normal log densities"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "description": "Exact draws of a field of 0s and 1s with a known constant.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_simulate_unnormalised",
+      "seed": 1,
+      "parameters": {},
+      "variable": "x",
+      "draws": 20000,
+      "expect": [
+        {
+          "quantity": "mean",
+          "element": 1,
+          "value": 0.603249983146,
+          "tolerance": 0.015,
+          "source": "exact: the sum over the 8 fields"
+        },
+        {
+          "quantity": "mean",
+          "element": 2,
+          "value": 0.434875574802,
+          "tolerance": 0.015,
+          "source": "exact: the sum over the 8 fields"
+        },
+        {
+          "quantity": "mean",
+          "element": 3,
+          "value": 0.788627232655,
+          "tolerance": 0.015,
+          "source": "exact: the sum over the 8 fields"
+        }
+      ]
+    }
+  ]
+}

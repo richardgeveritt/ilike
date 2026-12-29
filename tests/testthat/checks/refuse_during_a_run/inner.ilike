@@ -1,0 +1,18 @@
+// The imported model: the state x takes the values 1, 2 and 3, and y is normal around -1, 0.5 or 2. The first row of the
+// transition matrix sums to 1 - p / 2, not to 1.
+model {
+  x ~ categorical([0.5, 0.3, 0.2])
+  transition x = categorical(matrix = [[1 - p, p / 2, 0], [p / 3, 1 - p, 2 * p / 3], [p / 4, 3 * p / 4, 1 - p]])
+  factor obs = cpp::log_emission
+  time = ssm(index = i, first_index = 0, last_index = 3, time = t, initial_time = 0,
+             time_difference = dt, time_step = 1, predictions_per_update = 1)
+}
+
+cpp {
+double log_emission(const Parameters &parameters, const Data &data)
+{
+  const double mu[3] = {-1.0, 0.5, 2.0};
+  const int x = int(parameters["x"][0]);
+  return dnorm(data["y"][0], mu[x - 1], 1.0);
+}
+}

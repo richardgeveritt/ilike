@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "description": "Pairs of coupled chains: the unbiased estimate of a posterior mean.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "unbiased_MCMC",
+      "algorithm": "pairs",
+      "seed": 1,
+      "initial_values": {
+        "mu": [0]
+      },
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.880434782609,
+          "tolerance": 0.03,
+          "source": "exact: the posterior is N(0.88043, 0.19565)"
+        },
+        {
+          "quantity": "table",
+          "table": "pairs",
+          "columns": ["Pair", "Chain", "Time", "Weight", "ParameterName", "Dimension", "Value"]
+        }
+      ]
+    }
+  ]
+}

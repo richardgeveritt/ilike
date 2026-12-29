@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "description": "The terms of a likelihood, one for each observation.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_terms",
+      "algorithm": "chain",
+      "seed": 1,
+      "parameters": {
+        "mu": [0.5]
+      },
+      "factors": [2],
+      "expect": [
+        {
+          "quantity": "value",
+          "value": [-1.2389385332, -0.963938533205, -0.998938533205, -1.6389385332, -0.923938533205],
+          "tolerance": 1e-08,
+          "source": "exact: five normal log densities"
+        }
+      ]
+    }
+  ]
+}

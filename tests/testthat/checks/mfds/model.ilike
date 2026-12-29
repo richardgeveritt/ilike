@@ -1,0 +1,21 @@
+// Three measurements that are linear in two parameters, with normal noise. The prior's covariance is a constant.
+constants { matrix S = [[1, 0.3], [0.3, 1]] }
+
+data { y = [1.0, -0.5, 0.7] }
+
+model {
+  theta ~ mvnorm([0, 0], S)
+  factor obs = linear_gaussian(data = y, state = theta, matrix = [[1, 0.5], [0, 1], [1, 1]],
+                               covariance = [[0.5, 0, 0], [0, 0.8, 0], [0, 0, 0.3]])
+}
+
+algorithm inversion {
+  sequence = annealing(power, [0, 0.1, 0.3, 0.6, 1])
+  shifter = stochastic()
+  ensemble_members = 10000
+}
+
+algorithm settled {
+  ensemble_members = 1000
+  tolerance = 0.001
+}

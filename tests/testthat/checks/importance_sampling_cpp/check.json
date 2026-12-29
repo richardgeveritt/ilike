@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "description": "Importance sampling with a likelihood in C++ that reads a constant.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "IS",
+      "algorithm": "importance",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -7.3230351034,
+          "tolerance": 0.07,
+          "source": "exact: the normal density of y with covariance I + 9"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.880434782609,
+          "tolerance": 0.035,
+          "source": "exact: the posterior is N(0.88043, 0.19565)"
+        }
+      ]
+    },
+    {
+      "function": "IS",
+      "algorithm": "importance",
+      "seed": 1,
+      "constants": {
+        "sd": [2]
+      },
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -9.54701806793,
+          "tolerance": 0.05,
+          "source": "exact: the normal density of y with covariance 4 I + 9"
+        },
+        {
+          "quantity": "mean",
+          "variable": "mu",
+          "element": 1,
+          "value": 0.826530612245,
+          "tolerance": 0.05,
+          "source": "exact: the conjugate normal posterior with sd = 2"
+        }
+      ]
+    }
+  ]
+}

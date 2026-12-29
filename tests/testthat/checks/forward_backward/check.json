@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "description": "Filtering, smoothing and the most probable path of a hidden Markov chain.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_forward_backward",
+      "parameters": {
+        "p": [0.3]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "name": "log_likelihood",
+          "value": -6.43123860071,
+          "tolerance": 1e-08,
+          "source": "exact: the sum over all 81 paths"
+        },
+        {
+          "quantity": "value",
+          "name": "filtering",
+          "value": {"rows": 4, "columns": 3, "by_columns": [0.872034381566, 0.471593912204, 0.00935087501384, 0.00258575452201, 0.125838989385, 0.440128649248, 0.332459010355, 0.239995464229, 0.00212662904833, 0.0882774385486, 0.658190114631, 0.757418781249]},
+          "tolerance": 1e-08,
+          "source": "exact: enumeration of the paths up to each time"
+        },
+        {
+          "quantity": "value",
+          "name": "smoothing",
+          "value": {"rows": 4, "columns": 3, "by_columns": [0.758939209341, 0.287679208744, 0.00308025162164, 0.00258575452201, 0.237807736875, 0.488787570051, 0.242360511058, 0.239995464229, 0.00325305378327, 0.223533221206, 0.754559237321, 0.757418781249]},
+          "tolerance": 1e-08,
+          "source": "exact: enumeration of the paths"
+        },
+        {
+          "quantity": "value",
+          "name": "viterbi",
+          "value": [1.0, 1.0, 3.0, 3.0],
+          "tolerance": 1e-12,
+          "source": "exact: the path of largest probability"
+        }
+      ]
+    }
+  ]
+}

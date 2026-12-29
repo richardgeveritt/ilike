@@ -1,0 +1,135 @@
+{
+  "format": 1,
+  "description": "Two chains start where they are told to, a matrix included.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "held",
+      "seed": 1,
+      "initial_values": [
+        {
+          "s": [0.8],
+          "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+        },
+        {
+          "s": [1.5],
+          "B": {"rows": 2, "columns": 3, "by_columns": [-1.0, 0.25, 0.5, -0.75, 2.0, 1.5]}
+        }
+      ],
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "B",
+          "element": 1,
+          "value": -0.35,
+          "tolerance": 1e-12,
+          "source": "the average of the two chains' starting values, which no move changes"
+        },
+        {
+          "quantity": "mean",
+          "variable": "B",
+          "element": 2,
+          "value": 0.575,
+          "tolerance": 1e-12,
+          "source": "the average of the two chains' starting values, which no move changes"
+        },
+        {
+          "quantity": "mean",
+          "variable": "B",
+          "element": 3,
+          "value": -0.05,
+          "tolerance": 1e-12,
+          "source": "the average of the two chains' starting values, which no move changes"
+        },
+        {
+          "quantity": "mean",
+          "variable": "B",
+          "element": 4,
+          "value": -0.325,
+          "tolerance": 1e-12,
+          "source": "the average of the two chains' starting values, which no move changes"
+        },
+        {
+          "quantity": "mean",
+          "variable": "B",
+          "element": 5,
+          "value": 1.6,
+          "tolerance": 1e-12,
+          "source": "the average of the two chains' starting values, which no move changes"
+        },
+        {
+          "quantity": "mean",
+          "variable": "B",
+          "element": 6,
+          "value": 0.55,
+          "tolerance": 1e-12,
+          "source": "the average of the two chains' starting values, which no move changes"
+        },
+        {
+          "quantity": "entry",
+          "table": "output",
+          "column": "Value",
+          "where": {
+            "Chain": 1,
+            "Iteration": 50,
+            "ParameterName": "B",
+            "Dimension": 2
+          },
+          "value": 0.9,
+          "tolerance": 1e-12,
+          "source": "the starting value"
+        },
+        {
+          "quantity": "entry",
+          "table": "output",
+          "column": "Value",
+          "where": {
+            "Chain": 1,
+            "Iteration": 50,
+            "ParameterName": "B",
+            "Dimension": 5
+          },
+          "value": 1.2,
+          "tolerance": 1e-12,
+          "source": "the starting value"
+        },
+        {
+          "quantity": "entry",
+          "table": "output",
+          "column": "Value",
+          "where": {
+            "Chain": 2,
+            "Iteration": 50,
+            "ParameterName": "B",
+            "Dimension": 2
+          },
+          "value": 0.25,
+          "tolerance": 1e-12,
+          "source": "the starting value"
+        },
+        {
+          "quantity": "entry",
+          "table": "output",
+          "column": "Value",
+          "where": {
+            "Chain": 2,
+            "Iteration": 50,
+            "ParameterName": "B",
+            "Dimension": 5
+          },
+          "value": 2,
+          "tolerance": 1e-12,
+          "source": "the starting value"
+        },
+        {
+          "quantity": "table",
+          "table": "output",
+          "columns": ["ExternalIndex", "Time", "Iteration", "Chain", "ParameterName", "Dimension", "Value"],
+          "rows": 700
+        }
+      ]
+    }
+  ]
+}

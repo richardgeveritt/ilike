@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "description": "The table of the filters' sizes, when a filter's observations are taken in one by one.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "SMC_with_MCMC",
+      "algorithm": "smc2",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -6.49736029373,
+          "tolerance": 0.06,
+          "source": "exact to 1e-8: numerical integration over a of the Kalman filter's likelihood"
+        },
+        {
+          "quantity": "table",
+          "table": "inner_particles",
+          "columns": ["step", "factor", "acceptance_rate", "particles_before", "particles_after"]
+        },
+        {
+          "quantity": "entry",
+          "table": "inner_particles",
+          "column": "particles_before",
+          "where": {
+            "step": 1
+          },
+          "value": 50,
+          "tolerance": 0,
+          "source": "the size given in the file"
+        },
+        {
+          "quantity": "entry",
+          "table": "inner_particles",
+          "column": "particles_after",
+          "where": {
+            "step": 1
+          },
+          "value": 50,
+          "tolerance": 0,
+          "source": "a size that is never increased"
+        }
+      ]
+    }
+  ]
+}

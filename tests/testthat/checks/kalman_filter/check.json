@@ -1,0 +1,206 @@
+{
+  "format": 1,
+  "description": "The Kalman filter on two states and three measurements: the evidence and the table of means.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "KF",
+      "algorithm": "kalman",
+      "expect": [
+        {
+          "quantity": "log_evidence",
+          "value": -20.0498530903,
+          "tolerance": 1e-08,
+          "source": "exact: the joint normal density of the 15 measurements"
+        },
+        {
+          "quantity": "table",
+          "table": "filter",
+          "columns": ["Target", "TargetParameters", "NormalisingConstant", "ParameterName", "Dimension", "Mean", "SD", "PredictedMean", "PredictedSD"],
+          "rows": 10
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "Mean",
+          "where": {
+            "Target": 1,
+            "Dimension": 1
+          },
+          "value": 0.0840793682072,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "SD",
+          "where": {
+            "Target": 1,
+            "Dimension": 1
+          },
+          "value": 0.633286647091,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "Mean",
+          "where": {
+            "Target": 1,
+            "Dimension": 2
+          },
+          "value": 0.84545330524,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "SD",
+          "where": {
+            "Target": 1,
+            "Dimension": 2
+          },
+          "value": 0.457086606023,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "Mean",
+          "where": {
+            "Target": 3,
+            "Dimension": 1
+          },
+          "value": 0.32861819183,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "SD",
+          "where": {
+            "Target": 3,
+            "Dimension": 1
+          },
+          "value": 0.566353967624,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "Mean",
+          "where": {
+            "Target": 3,
+            "Dimension": 2
+          },
+          "value": 0.255993225143,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "SD",
+          "where": {
+            "Target": 3,
+            "Dimension": 2
+          },
+          "value": 0.410379148544,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "Mean",
+          "where": {
+            "Target": 5,
+            "Dimension": 1
+          },
+          "value": 0.219362299655,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "SD",
+          "where": {
+            "Target": 5,
+            "Dimension": 1
+          },
+          "value": 0.560943003745,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "Mean",
+          "where": {
+            "Target": 5,
+            "Dimension": 2
+          },
+          "value": -0.264242730914,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "SD",
+          "where": {
+            "Target": 5,
+            "Dimension": 2
+          },
+          "value": 0.408779387346,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "PredictedMean",
+          "where": {
+            "Target": 4,
+            "Dimension": 2
+          },
+          "value": 0.113471619234,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "PredictedSD",
+          "where": {
+            "Target": 4,
+            "Dimension": 2
+          },
+          "value": 0.546138139353,
+          "tolerance": 1e-08,
+          "source": "exact: the Kalman recursions"
+        },
+        {
+          "quantity": "entry",
+          "table": "filter",
+          "column": "NormalisingConstant",
+          "where": {
+            "Target": 2,
+            "Dimension": 1
+          },
+          "value": -7.28435154484,
+          "tolerance": 1e-08,
+          "source": "exact: the log density of the first two observations"
+        }
+      ]
+    }
+  ]
+}

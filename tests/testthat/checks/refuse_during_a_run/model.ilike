@@ -1,0 +1,14 @@
+// A hidden Markov chain whose transition matrix is wrong: its rows do not sum to 1.
+import "inner.ilike" as inner
+
+data { y = [-1.2, 0.4, 2.1, 1.8] }
+
+model {
+  p ~ unif(0, 1)
+  factor lik = forward(inner)
+}
+
+algorithm chain {
+  move m = metropolis(unif_rw(p, 0.3))
+  termination = iterations(10)
+}

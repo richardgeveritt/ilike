@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "description": "MCMC on a parameter whose likelihood is estimated by a particle filter on an imported file.",
+  "file": "model.ilike",
+  "slow": true,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "chain",
+      "seed": 1,
+      "initial_values": {
+        "a": [0.5]
+      },
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "a",
+          "element": 1,
+          "value": 0.467558076213,
+          "tolerance": 0.07,
+          "source": "exact to 1e-8: numerical integration over a of the Kalman filter's likelihood"
+        },
+        {
+          "quantity": "variance",
+          "variable": "a",
+          "element": 1,
+          "value": 0.0789061950474,
+          "tolerance": 0.02,
+          "source": "exact to 1e-8: numerical integration over a of the Kalman filter's likelihood"
+        },
+        {
+          "quantity": "mean",
+          "variable": "x",
+          "element": 1,
+          "table": "output",
+          "nesting_level": 1,
+          "factor": 2,
+          "value": 0.300848339261,
+          "tolerance": 0.015,
+          "source": "exact to 1e-8: numerical integration over a of the Kalman filter's likelihood"
+        },
+        {
+          "quantity": "table",
+          "table": "output",
+          "nesting_level": 1,
+          "factor": 2,
+          "columns": ["ExternalIndex", "Target", "Time", "NormalisingConstant", "ISESS", "ParetoK", "TargetParameters", "Iteration", "Particle", "AncestorIndex", "LogWeight", "ParameterName", "Dimension", "Value", "ExternalTarget", "ExternalTargetParameters", "ExternalIteration", "ExternalParticle"],
+          "rows": 200100
+        }
+      ]
+    }
+  ]
+}

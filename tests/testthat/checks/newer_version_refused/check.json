@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "description": "A file written for a later version is refused.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "seed": 1,
+      "parameters": {
+        "mu": [-0.5, 1.5]
+      },
+      "error": "is newer than this ilike"
+    }
+  ]
+}

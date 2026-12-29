@@ -1,0 +1,67 @@
+// A line through five points, with a normal prior on its two coefficients: the posterior and the evidence are known exactly.
+data {
+  X = [[1, 0.2], [1, -1.1], [1, 1.7], [1, 0.6], [1, -0.4]]
+  y = [1.9, -0.8, 3.6, 1.1, 0.7]
+}
+
+model {
+  b ~ mvnorm([0.5, -0.5], [[1, 0.3], [0.3, 2]])
+  for (i in 1:5) y[i] ~ norm(X[i, 1] * b[1] + X[i, 2] * b[2], 0.7)
+}
+
+algorithm nuts {
+  move m = nuts(b, step = 0.4)
+  termination = iterations(4000)
+}
+
+algorithm adaptive {
+  move m = metropolis(mvnorm_rw(b, diag(2)), smc_adapt = gaussian(2.38))
+  termination = iterations(3)
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 4000
+}
+
+algorithm fixed {
+  move m = metropolis(mvnorm_rw(b, 0.2 * diag(2)))
+  termination = iterations(3)
+  sequence = annealing(power, [0, 0.02, 0.08, 0.25, 0.5, 1])
+  particles = 500
+}
+
+algorithm fixed_parallel {
+  move m = metropolis(mvnorm_rw(b, 0.2 * diag(2)))
+  termination = iterations(3)
+  sequence = annealing(power, [0, 0.02, 0.08, 0.25, 0.5, 1])
+  particles = 500
+  parallel = true
+}
+
+algorithm marginal {
+  weighting = marginal
+  kernel = mvnorm_rw(b, diag(2), smc_adapt = gaussian())
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 2000
+}
+
+algorithm backward {
+  weighting = backward
+  kernel = mvnorm_rw(b, diag(2), smc_adapt = gaussian(c = 0.35))
+  sequence = annealing(power, [0, 1])
+  target = cess(0.9)
+  particles = 10000
+}
+
+algorithm importance {
+  importance_points = 1000
+}
+
+algorithm importance_parallel {
+  importance_points = 1000
+  parallel = true
+}
+
+algorithm laplace {
+  draws = 10000
+}

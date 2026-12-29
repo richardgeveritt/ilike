@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "description": "Gibbs moves on the elements of a vector of 0s and 1s.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "gibbs",
+      "seed": 1,
+      "initial_values": {
+        "s": [0, 0, 0, 0]
+      },
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "s",
+          "element": 1,
+          "value": 0.456278693022,
+          "tolerance": 0.035,
+          "source": "exact: the sum over the 16 states"
+        },
+        {
+          "quantity": "mean",
+          "variable": "s",
+          "element": 2,
+          "value": 0.24986006849,
+          "tolerance": 0.035,
+          "source": "exact: the sum over the 16 states"
+        },
+        {
+          "quantity": "mean",
+          "variable": "s",
+          "element": 3,
+          "value": 0.568941300544,
+          "tolerance": 0.035,
+          "source": "exact: the sum over the 16 states"
+        },
+        {
+          "quantity": "mean",
+          "variable": "s",
+          "element": 4,
+          "value": 0.086489866377,
+          "tolerance": 0.035,
+          "source": "exact: the sum over the 16 states"
+        }
+      ]
+    }
+  ]
+}

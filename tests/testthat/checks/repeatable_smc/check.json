@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "description": "The same seed gives the same particles, in parallel too.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "name": "smc",
+      "function": "SMC_with_MCMC",
+      "algorithm": "fixed",
+      "seed": 1
+    },
+    {
+      "function": "SMC_with_MCMC",
+      "algorithm": "fixed",
+      "seed": 1,
+      "identical_to": "smc"
+    },
+    {
+      "function": "SMC_with_MCMC",
+      "algorithm": "fixed_parallel",
+      "seed": 1,
+      "identical_to": "smc"
+    },
+    {
+      "name": "is",
+      "function": "IS",
+      "algorithm": "importance",
+      "seed": 1
+    },
+    {
+      "function": "IS",
+      "algorithm": "importance_parallel",
+      "seed": 1,
+      "identical_to": "is"
+    }
+  ]
+}

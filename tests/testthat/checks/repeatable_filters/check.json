@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "description": "The same seed gives the same filters, in parallel too.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "name": "pf",
+      "function": "PF",
+      "algorithm": "short",
+      "seed": 1
+    },
+    {
+      "function": "PF",
+      "algorithm": "short_parallel",
+      "seed": 1,
+      "identical_to": "pf"
+    },
+    {
+      "name": "enkf",
+      "function": "EnKF",
+      "algorithm": "short",
+      "seed": 1
+    },
+    {
+      "function": "EnKF",
+      "algorithm": "short_parallel",
+      "seed": 1,
+      "identical_to": "enkf"
+    }
+  ]
+}

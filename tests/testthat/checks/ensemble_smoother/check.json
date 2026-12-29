@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "description": "The ensemble Kalman smoother: the states given all the data.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "EnKF",
+      "algorithm": "smoother",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "mean",
+          "element": 1,
+          "name": "smoothed",
+          "value": 0.120104673559,
+          "tolerance": 0.045,
+          "source": "exact: the Kalman smoother"
+        },
+        {
+          "quantity": "mean",
+          "element": 3,
+          "name": "smoothed",
+          "value": 0.310758863939,
+          "tolerance": 0.045,
+          "source": "exact: the Kalman smoother"
+        },
+        {
+          "quantity": "mean",
+          "element": 5,
+          "name": "smoothed",
+          "value": 0.219362299655,
+          "tolerance": 0.045,
+          "source": "exact: the Kalman smoother"
+        },
+        {
+          "quantity": "mean",
+          "element": 6,
+          "name": "smoothed",
+          "value": 0.891081200655,
+          "tolerance": 0.045,
+          "source": "exact: the Kalman smoother"
+        },
+        {
+          "quantity": "mean",
+          "element": 8,
+          "name": "smoothed",
+          "value": 0.135465967499,
+          "tolerance": 0.045,
+          "source": "exact: the Kalman smoother"
+        },
+        {
+          "quantity": "mean",
+          "element": 10,
+          "name": "smoothed",
+          "value": -0.264242730914,
+          "tolerance": 0.045,
+          "source": "exact: the Kalman smoother"
+        }
+      ]
+    }
+  ]
+}

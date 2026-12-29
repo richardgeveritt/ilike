@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "description": "The gradient in a matrix of 2 rows and 3 columns has its shape, at one point and at several.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_gradient",
+      "algorithm": "held",
+      "seed": 1,
+      "parameters": {
+        "s": [0.8],
+        "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+      },
+      "variable": "B",
+      "expect": [
+        {
+          "quantity": "value",
+          "value": {"rows": 2, "columns": 3, "by_columns": [-1.3875, -16.040625, 9.275, 8.915625, -9.3, -1.396875]},
+          "tolerance": 1e-08,
+          "source": "exact: X'(Y - X B)/s^2 - B/4"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_gradient",
+      "algorithm": "held",
+      "seed": 1,
+      "parameters": {
+        "s": [0.8],
+        "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+      },
+      "variable": "s",
+      "expect": [
+        {
+          "quantity": "value",
+          "value": {"rows": 1, "columns": 1, "by_columns": [65.61015625]},
+          "tolerance": 1e-08,
+          "source": "exact: 1/s - 1 - 12/s + RSS/s^3"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_gradients_at_points",
+      "algorithm": "held",
+      "seed": 1,
+      "parameters": {
+        "s": [0.8],
+        "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+      },
+      "variable": "B",
+      "points": {"rows": 3, "columns": 6, "by_columns": [0.3, 0.0, 1.0, 0.9, 0.0, -1.0, -0.6, 0.0, 0.5, 0.1, 0.0, 2.0, 1.2, 0.0, -0.3, -0.4, 0.0, 0.7]},
+      "expect": [
+        {
+          "quantity": "value",
+          "name": "gradients",
+          "value": {"rows": 3, "columns": 6, "by_columns": [-1.3125, 2.8125, -0.9375, -15.815625, -6.9375, -0.40625, 9.125, 5.625, -2.5, 8.940625, 8.34375, -10.96875, -9.0, -2.5, -2.375, -1.496875, -2.109375, -7.68125]},
+          "tolerance": 1e-08,
+          "source": "exact: X'(Y - X B)/s^2 at each point, by columns"
+        }
+      ]
+    }
+  ]
+}

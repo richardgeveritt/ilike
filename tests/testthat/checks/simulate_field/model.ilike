@@ -1,0 +1,10 @@
+// Three sites in a line, each 0 or 1, that tend to agree with their neighbours, in an outside field h.
+data {
+  nb = [[2, 0], [1, 3], [2, 0]]
+  nn = [1, 2, 1]
+  h = [0.3, -0.5, 0.8]
+}
+
+model {
+  x ~ ising(0.4, nb, nn, field = h)
+}

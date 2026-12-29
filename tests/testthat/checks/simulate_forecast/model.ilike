@@ -1,0 +1,19 @@
+// Forecasts of a series of two numbers at each time, drawn one row at a time. They have no noise, so they are exact.
+data { y = [[0.4, 1.0], [0.9, -1.2], [2.0, 0.3], [1.1, 0.7]] }
+
+model {
+  phi ~ norm(0, 1)
+  factor score = sbi(energy_score(2), forecast = cpp::forecast_y, data = y, from = 2)
+}
+
+cpp {
+// the forecast of row t (from 1), from the row before it
+Data forecast_y(RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t)
+{
+  const double phi = parameters["phi"][0];
+  arma::rowvec y(2);
+  y(0) = phi * data["y"](t - 2, 0) + double(t);
+  y(1) = phi * data["y"](t - 2, 1);
+  return Data("y", arma::mat(y));
+}
+}

@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "description": "The same seed gives the same chains, in parallel too, and another seed gives others.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "name": "first",
+      "function": "MCMC",
+      "algorithm": "four_chains",
+      "seed": 1
+    },
+    {
+      "function": "MCMC",
+      "algorithm": "four_chains",
+      "seed": 1,
+      "identical_to": "first"
+    },
+    {
+      "function": "MCMC",
+      "algorithm": "four_chains_parallel",
+      "seed": 1,
+      "identical_to": "first"
+    },
+    {
+      "function": "MCMC",
+      "algorithm": "four_chains",
+      "seed": 4294967297,
+      "differs_from": "first"
+    }
+  ]
+}

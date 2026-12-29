@@ -1,0 +1,8 @@
+// ilike-version: 99.0.0.0
+// A file that says it was written for a later version than any installed.
+data { y = [-1, 0.5, 2] }
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:3) y[i] ~ norm(mu, 1)
+  factor f = pro(y, copies = 2)
+}

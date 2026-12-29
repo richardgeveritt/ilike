@@ -1,0 +1,23 @@
+// The mean of five normal observations, with the likelihood in C++. Their standard deviation is a constant.
+constants { real sd = 1 }
+
+data { y = [1.3, 0.2, 0.9, 1.7, 0.4] }
+
+model {
+  mu ~ norm(0, 3)
+  factor lik = cpp::log_likelihood
+}
+
+cpp {
+double log_likelihood(const Parameters &parameters, const Data &data)
+{
+  double total = 0.0;
+  for (size_t i = 0; i < 5; ++i)
+    total += dnorm(data["y"][i], parameters["mu"][0], parameters["sd"][0]);
+  return total;
+}
+}
+
+algorithm importance {
+  importance_points = 20000
+}

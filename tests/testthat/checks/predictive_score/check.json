@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "description": "The energy score of weighted parameter values on test data.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_predictive_score",
+      "seed": 1,
+      "parameters_list": [
+        {
+          "theta": [1]
+        },
+        {
+          "theta": [-0.5]
+        }
+      ],
+      "log_weights": [-1.38629436112, -0.287682072452],
+      "factors": [2],
+      "draws": 1,
+      "data": {
+        "y": [0.2, 1.5, -0.4]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": 1.05,
+          "tolerance": 1e-08,
+          "source": "exact: the simulator returns theta itself"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_predictive_score",
+      "seed": 1,
+      "parameters_list": [
+        {
+          "theta": [1]
+        },
+        {
+          "theta": [-0.5]
+        }
+      ],
+      "log_weights": [-1.38629436112, -0.287682072452],
+      "factors": [2],
+      "draws": 2,
+      "data": {
+        "y": [0.2, 1.5, -0.4]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": 3.09545454545,
+          "tolerance": 1e-08,
+          "source": "exact: two equal simulations from each value"
+        }
+      ]
+    }
+  ]
+}

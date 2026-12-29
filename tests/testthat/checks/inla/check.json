@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "description": "Integrated nested Laplace approximation on a model where it is exact.",
+  "file": "model.ilike",
+  "slow": false,
+  "needs": ["r"],
+  "runs": [
+    {
+      "function": "INLA",
+      "algorithm": "inla",
+      "seed": 1,
+      "initial_values": {
+        "mu": [0]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "name": "log_evidence",
+          "value": -6.18166214939,
+          "tolerance": 0.001,
+          "source": "exact: the normal density of y with the mean and the field integrated out"
+        },
+        {
+          "quantity": "value",
+          "name": ["latent", "mean"],
+          "value": [0.238465683437, -0.696365777237, 0.741836469954, -0.19299499072],
+          "tolerance": 0.001,
+          "source": "exact: the conjugate normal posterior"
+        }
+      ]
+    }
+  ]
+}

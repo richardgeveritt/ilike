@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "description": "The ensemble method for expensive simulators on a linear model, where it is exact.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MFDS",
+      "algorithm": "settled",
+      "seed": 1,
+      "expect": [
+        {
+          "quantity": "mean",
+          "variable": "theta",
+          "element": 1,
+          "value": 0.67181712963,
+          "tolerance": 0.002,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "theta",
+          "element": 2,
+          "value": 0.00300925925926,
+          "tolerance": 0.002,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "variance",
+          "variable": "theta",
+          "element": 1,
+          "value": 0.260455246914,
+          "tolerance": 0.002,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "variance",
+          "variable": "theta",
+          "element": 2,
+          "value": 0.270987654321,
+          "tolerance": 0.002,
+          "source": "exact: the conjugate normal posterior"
+        }
+      ]
+    }
+  ]
+}

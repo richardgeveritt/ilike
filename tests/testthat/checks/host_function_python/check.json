@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "description": "A likelihood written in Python is called with matrices in their shapes.",
+  "file": "model.ilike",
+  "slow": true,
+  "needs": ["python"],
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "seed": 1,
+      "parameters": {
+        "B": {"rows": 2, "columns": 3, "by_columns": [0.3, 0.9, -0.6, 0.1, 1.2, -0.4]}
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -50.5248665653,
+          "tolerance": 1e-08,
+          "source": "exact: six normal log densities for the prior, twelve for the data"
+        }
+      ]
+    }
+  ]
+}

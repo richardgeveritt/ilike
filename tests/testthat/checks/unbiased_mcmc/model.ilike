@@ -1,0 +1,67 @@
+// The mean of five normal observations, with a normal prior: the posterior and the evidence are known exactly.
+data { y = [1.3, 0.2, 0.9, 1.7, 0.4] }
+
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:5) y[i] ~ norm(mu, 1)
+}
+
+algorithm chain {
+  move m = metropolis(norm_rw(mu, 1))
+  termination = iterations(20000)
+}
+
+algorithm thinned {
+  move m = metropolis(norm_rw(mu, 1))
+  termination = iterations(1100)
+  chains = 2
+  burn_in = 100
+  thin = 5
+}
+
+algorithm four_chains {
+  move m = metropolis(norm_rw(mu, 1))
+  termination = iterations(200)
+  chains = 4
+}
+
+algorithm four_chains_parallel {
+  move m = metropolis(norm_rw(mu, 1))
+  termination = iterations(200)
+  chains = 4
+  parallel = true
+}
+
+algorithm adapted {
+  move m = metropolis(norm_rw(mu, 1), adapt = scaled_am())
+  termination = iterations(200)
+}
+
+algorithm corners {
+  move m = zig_zag(mu, time = 0.5, skeleton = true)
+  termination = iterations(50)
+}
+
+algorithm pairs {
+  move m = metropolis(norm_rw(mu, 1))
+  estimator = unbiased(burn_in = 20, length = 200, lag = 20)
+  pairs = 200
+}
+
+algorithm importance {
+  importance_points = 20000
+}
+
+algorithm tuned {
+  move m = metropolis(norm_rw(mu, 1), smc_adapt = esjd(scale = [0.5, 0.5]))
+  termination = iterations(1)
+  sequence = annealing(power, [0, 0.1, 0.5, 1])
+  particles = 50
+}
+
+algorithm diagnosed {
+  move m = nuts(mu, step = 0.2)
+  termination = iterations(1)
+  sequence = annealing(power, [0, 0.1, 0.5, 1])
+  particles = 50
+}

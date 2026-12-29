@@ -1,0 +1,8 @@
+// ilike-version: 0.0.143.0
+// Until version 0.0.144.0, pro(...) without a rate had rate 1; since then its rate is the number of copies.
+data { y = [-1, 0.5, 2] }
+model {
+  mu ~ norm(0, 3)
+  for (i in 1:3) y[i] ~ norm(mu, 1)
+  factor f = pro(y, copies = 2)
+}

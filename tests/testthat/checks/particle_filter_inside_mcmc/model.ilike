@@ -1,0 +1,14 @@
+// The coefficient of an autoregression, with its likelihood estimated by a particle filter on the imported file.
+import "inner.ilike" as inner
+
+data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }
+
+model {
+  a ~ unif(0, 1)
+  factor lik = pf(inner, particles = 100)
+}
+
+algorithm chain {
+  move m = metropolis(norm_rw(a, 0.5))
+  termination = iterations(2000)
+}

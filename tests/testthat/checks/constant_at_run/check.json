@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "description": "A constant that is a matrix takes its default, or the value given at the run.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "algorithm": "inversion",
+      "seed": 1,
+      "parameters": {
+        "theta": [0.4, -0.2]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -4.58658596112,
+          "tolerance": 1e-08,
+          "source": "exact: with the default prior covariance"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_log",
+      "algorithm": "inversion",
+      "seed": 1,
+      "parameters": {
+        "theta": [0.4, -0.2]
+      },
+      "constants": {
+        "S": {"rows": 2, "columns": 2, "by_columns": [2.0, -0.5, -0.5, 0.7]}
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -4.61605418795,
+          "tolerance": 1e-08,
+          "source": "exact: with the prior covariance given at the run"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_log",
+      "algorithm": "inversion",
+      "seed": 1,
+      "parameters": {
+        "theta": [0.4, -0.2]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -4.58658596112,
+          "tolerance": 1e-08,
+          "source": "exact: the default again"
+        }
+      ]
+    }
+  ]
+}

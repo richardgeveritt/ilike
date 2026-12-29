@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "description": "The log density of a regression whose parameter is a vector and whose data hold a matrix with more rows than columns.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "evaluate_log",
+      "algorithm": "importance",
+      "seed": 1,
+      "parameters": {
+        "b": [0.4, -1.3]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -47.5017315681,
+          "tolerance": 1e-08,
+          "source": "exact: a bivariate normal prior plus five normal log densities"
+        }
+      ]
+    },
+    {
+      "function": "evaluate_log",
+      "algorithm": "importance",
+      "seed": 1,
+      "parameters": {
+        "b": [0.4, -1.3]
+      },
+      "factors": [1],
+      "expect": [
+        {
+          "quantity": "value",
+          "value": -2.32163811152,
+          "tolerance": 1e-08,
+          "source": "exact: the bivariate normal log density"
+        }
+      ]
+    }
+  ]
+}

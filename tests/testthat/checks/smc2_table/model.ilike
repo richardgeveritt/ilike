@@ -1,0 +1,16 @@
+// SMC that takes the observations of the imported model in one at a time, with a particle filter for each value of a.
+import "inner.ilike" as inner
+
+data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }
+
+model {
+  a ~ unif(0, 1)
+  factor lik = pf(inner, particles = 50, increase = exchange(below = 0))
+}
+
+algorithm smc2 {
+  move m = metropolis(norm_rw(a, 0.3))
+  termination = iterations(2)
+  sequence = data(fraction, [0, 0.2, 0.4, 0.6, 0.8, 1], factors = [lik])
+  particles = 200
+}

@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "description": "The tables of adapted settings and of the corners of a path.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "adapted",
+      "seed": 1,
+      "initial_values": {
+        "mu": [0]
+      },
+      "expect": [
+        {
+          "quantity": "table",
+          "table": "adaptation",
+          "columns": ["Chain", "Iteration", "Parameter", "Value"],
+          "rows": 400
+        },
+        {
+          "quantity": "table",
+          "table": "adaptation_final",
+          "columns": ["Chain", "Parameter", "Value"]
+        }
+      ]
+    },
+    {
+      "function": "MCMC",
+      "algorithm": "corners",
+      "seed": 1,
+      "initial_values": {
+        "mu": [0]
+      },
+      "expect": [
+        {
+          "quantity": "table",
+          "table": "skeleton",
+          "columns": ["Chain", "Iteration", "Time", "Kind", "x1", "v1"]
+        },
+        {
+          "quantity": "entry",
+          "table": "skeleton",
+          "column": "Time",
+          "where": {
+            "Iteration": 50,
+            "Kind": "end"
+          },
+          "value": 25,
+          "tolerance": 1e-09,
+          "source": "50 runs of length 0.5"
+        }
+      ]
+    }
+  ]
+}

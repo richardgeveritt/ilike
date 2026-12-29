@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "description": "The Laplace approximation of a posterior that is normal, so that it is exact.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "Laplace",
+      "algorithm": "laplace",
+      "seed": 1,
+      "initial_values": {
+        "b": [0, 0]
+      },
+      "expect": [
+        {
+          "quantity": "value",
+          "name": "log_evidence",
+          "value": -7.53760503269,
+          "tolerance": 1e-06,
+          "source": "exact: the normal density of y with covariance X S X' + 0.49 I"
+        },
+        {
+          "quantity": "value",
+          "name": "covariance",
+          "value": {"rows": 2, "columns": 2, "by_columns": [0.0917637838301, -0.0172278183388, -0.0172278183388, 0.102897859959]},
+          "tolerance": 1e-06,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "value",
+          "name": ["mode", "b"],
+          "value": [1.00555561095, 1.35564345813],
+          "tolerance": 1e-06,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "b",
+          "element": 1,
+          "value": 1.00555561095,
+          "tolerance": 0.015,
+          "source": "exact: the conjugate normal posterior"
+        },
+        {
+          "quantity": "mean",
+          "variable": "b",
+          "element": 2,
+          "value": 1.35564345813,
+          "tolerance": 0.015,
+          "source": "exact: the conjugate normal posterior"
+        }
+      ]
+    }
+  ]
+}

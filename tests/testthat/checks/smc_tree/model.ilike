@@ -1,0 +1,21 @@
+// Three groups of two observations, each group with a mean of its own around an overall mean. A tree with a leaf for
+// each group.
+data {
+  y = [1.1, 0.4, 2.6, 3.1, -0.3, 0.2]
+  group = [1, 1, 2, 2, 3, 3]
+}
+
+model {
+  mu0 ~ norm(0, 3)
+  for (j in 1:3) mu[j] ~ norm(mu0, 1)
+  for (i in 1:6) y[i] ~ norm(mu[group[i]], 1)
+}
+
+algorithm tree {
+  tree = node(mu0, nodes(mu))
+  move m0 = metropolis(norm_rw(mu0, 0.8))
+  for (j in 1:3) move m = metropolis(norm_rw(mu[j], 0.8))
+  sequence = annealing(power, [0, 0.1, 0.25, 0.5, 0.75, 1])
+  termination = iterations(5)
+  particles = 2000
+}

@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "description": "An error raised in the engine reaches the front end with its message.",
+  "file": "model.ilike",
+  "slow": false,
+  "runs": [
+    {
+      "function": "MCMC",
+      "algorithm": "chain",
+      "seed": 1,
+      "initial_values": {
+        "p": [0.3]
+      },
+      "error": "row 1 of P sums to"
+    },
+    {
+      "function": "evaluate_log",
+      "algorithm": "chain",
+      "seed": 1,
+      "parameters": {
+        "p": [0.3]
+      },
+      "error": "row 1 of P sums to"
+    }
+  ]
+}
