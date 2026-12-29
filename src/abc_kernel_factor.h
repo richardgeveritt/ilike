@@ -1,9 +1,8 @@
 #ifndef ABCKERNELFACTOR_H
 #define ABCKERNELFACTOR_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <vector>
 #include "likelihood_factor.h"

@@ -1,9 +1,8 @@
 #ifndef ANNEALEDLIKELIHOODESTIMATOROUTPUT_H
 #define ANNEALEDLIKELIHOODESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include "likelihood_estimator_output.h"
 #include "particles.h"

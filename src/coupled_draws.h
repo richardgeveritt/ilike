@@ -1,7 +1,7 @@
 #ifndef COUPLEDDRAWS_H
 #define COUPLEDDRAWS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <algorithm>
 #include <map>

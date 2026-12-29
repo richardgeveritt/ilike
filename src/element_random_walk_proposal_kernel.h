@@ -1,8 +1,7 @@
 #ifndef ELEMENTRANDOMWALKPROPOSALKERNEL_H
 #define ELEMENTRANDOMWALKPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <string>
 #include "symmetric_proposal_kernel.h"

@@ -1,7 +1,7 @@
 #ifndef RESAMPLINGSCHEME_H
 #define RESAMPLINGSCHEME_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <string>
 #include <vector>
 #include "distributions.h"

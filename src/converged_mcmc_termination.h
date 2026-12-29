@@ -1,8 +1,7 @@
 #ifndef CONVERGEDMCMCTERMINATION_H
 #define CONVERGEDMCMCTERMINATION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "mcmc_termination.h"
 

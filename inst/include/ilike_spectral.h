@@ -4,7 +4,7 @@
 #ifndef ILIKE_SPECTRAL_H
 #define ILIKE_SPECTRAL_H
 
-#include <RcppArmadillo.h>
+#include "ilike_base.h"
 #include <algorithm>
 #include <complex>
 #include <limits>
@@ -22,7 +22,7 @@ inline void ou_step(const arma::mat &A, const arma::mat &Sigma, double h, arma::
   const arma::uword d = A.n_rows;
   arma::mat Q = Sigma*Sigma.t();
   if ((Q.n_rows != d) || (Q.n_cols != d))
-    Rcpp::stop("sde: diffusion gives a covariance of " + std::to_string(Q.n_rows) + " x " + std::to_string(Q.n_cols) +
+    ilike::stop_in_header("sde: diffusion gives a covariance of " + std::to_string(Q.n_rows) + " x " + std::to_string(Q.n_cols) +
                " for a state of " + std::to_string(d) + " elements.");
   arma::mat M(2*d, 2*d, arma::fill::zeros);
   M.submat(0, 0, d - 1, d - 1) = -A*h;
@@ -50,14 +50,14 @@ inline arma::colvec sampled_sde_spectrum(const arma::colvec &omega, const arma::
 {
   const arma::uword d = A.n_rows;
   if (A.n_cols != d)
-    Rcpp::stop("sde_spectrum: linear is a square matrix (here " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ").");
+    ilike::stop_in_header("sde_spectrum: linear is a square matrix (here " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ").");
   if (H_in.n_elem != d)
-    Rcpp::stop("sde_spectrum: observe has one coefficient per element of the state (" + std::to_string(d) + "), here " +
+    ilike::stop_in_header("sde_spectrum: observe has one coefficient per element of the state (" + std::to_string(d) + "), here " +
                std::to_string(H_in.n_elem) + "; the series observed is observe * x.");
   if (R.n_elem != 1)
-    Rcpp::stop("sde_spectrum: noise is the variance of the series' measurement noise, a number.");
+    ilike::stop_in_header("sde_spectrum: noise is the variance of the series' measurement noise, a number.");
   if (!(h > 0.0))
-    Rcpp::stop("sde_spectrum: time_step is positive.");
+    ilike::stop_in_header("sde_spectrum: time_step is positive.");
   const arma::rowvec H = arma::vectorise(H_in).t();
   arma::mat Phi, Q;
   ou_step(A, Sigma, h, Phi, Q);
@@ -139,7 +139,7 @@ inline arma::mat sde_observation(const arma::mat &H, arma::uword d)
     return H;
   if (H.n_elem == d)
     return arma::vectorise(H).t();
-  Rcpp::stop("sde_spectrum: observe is a matrix with one column per element of the state (" + std::to_string(d) + "), one row per series "
+  ilike::stop_in_header("sde_spectrum: observe is a matrix with one column per element of the state (" + std::to_string(d) + "), one row per series "
              "observed (here " + std::to_string(H.n_rows) + " x " + std::to_string(H.n_cols) + "); the series are observe %*% x.");
 }
 // its noise covariance: a number (each series' variance), p variances, or p x p
@@ -151,7 +151,7 @@ inline arma::mat sde_noise(const arma::mat &R, arma::uword p)
     return arma::diagmat(arma::vectorise(R));
   if ((R.n_rows == p) && (R.n_cols == p))
     return R;
-  Rcpp::stop("sde_spectrum: noise is the measurement noise of the " + std::to_string(p) + " series observed: a variance, " + std::to_string(p) +
+  ilike::stop_in_header("sde_spectrum: noise is the measurement noise of the " + std::to_string(p) + " series observed: a variance, " + std::to_string(p) +
              " variances, or a " + std::to_string(p) + " x " + std::to_string(p) + " covariance matrix.");
 }
 // the adjoint of sde_noise, in R's own shape
@@ -172,9 +172,9 @@ inline arma::cx_cube sampled_sde_spectrum_matrix(const arma::colvec &omega, cons
 {
   const arma::uword d = A.n_rows;
   if (A.n_cols != d)
-    Rcpp::stop("sde_spectrum: linear is a square matrix (here " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ").");
+    ilike::stop_in_header("sde_spectrum: linear is a square matrix (here " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ").");
   if (!(h > 0.0))
-    Rcpp::stop("sde_spectrum: time_step is positive.");
+    ilike::stop_in_header("sde_spectrum: time_step is positive.");
   const arma::mat H = sde_observation(H_in, d);
   const arma::uword p = H.n_rows;
   const arma::mat R = sde_noise(R_in, p);
@@ -217,13 +217,13 @@ inline double sde_whittle(const arma::cx_mat &D, const arma::colvec &omega, cons
 {
   const arma::uword d = A.n_rows;
   if (A.n_cols != d)
-    Rcpp::stop("sde_spectrum: linear is a square matrix (here " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ").");
+    ilike::stop_in_header("sde_spectrum: linear is a square matrix (here " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ").");
   if (!(h > 0.0))
-    Rcpp::stop("sde_spectrum: time_step is positive.");
+    ilike::stop_in_header("sde_spectrum: time_step is positive.");
   const arma::mat H = sde_observation(H_in, d);
   const arma::uword p = H.n_rows;
   if (D.n_cols != p)
-    Rcpp::stop("whittle(sde_spectrum(…)): the series has " + std::to_string(D.n_cols) + " column(s) and observe gives " + std::to_string(p) +
+    ilike::stop_in_header("whittle(sde_spectrum(…)): the series has " + std::to_string(D.n_cols) + " column(s) and observe gives " + std::to_string(p) +
                " series (one per row of observe).");
   const arma::mat R = sde_noise(R_in, p);
   if (gradient)

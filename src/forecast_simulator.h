@@ -1,8 +1,7 @@
 #ifndef FORECASTSIMULATOR_H
 #define FORECASTSIMULATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "custom_independent_proposal_kernel.h"
 #include "scored_rows.h"

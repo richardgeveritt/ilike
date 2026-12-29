@@ -1,8 +1,7 @@
 #ifndef HMMINDEX_H
 #define HMMINDEX_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "index.h"

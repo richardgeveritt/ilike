@@ -1,8 +1,7 @@
 #ifndef FACTORS_H
 #define FACTORS_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "distributions.h"
 #include "parameters.h"

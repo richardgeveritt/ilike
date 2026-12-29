@@ -30,7 +30,7 @@
 
 #include <highfive/highfive.hpp>
 #include "hooks.h"
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <string>
 #include <vector>
 #include <map>

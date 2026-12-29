@@ -1,8 +1,7 @@
 #ifndef ABCLIKELIHOODESTIMATOROUTPUT_H
 #define ABCLIKELIHOODESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "likelihood_estimator_output.h"
 #include "particles.h"

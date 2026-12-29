@@ -1,7 +1,7 @@
 #ifndef SIMULATIONJACOBIAN_H
 #define SIMULATIONJACOBIAN_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <string>
 #include "parameters.h"

@@ -1,8 +1,7 @@
 #ifndef ELLIPTICALPOINTPROPOSALKERNEL_H
 #define ELLIPTICALPOINTPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <string>
 #include "slice_point_proposal_kernel.h"

@@ -1,8 +1,7 @@
 #ifndef DCSMC_H
 #define DCSMC_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <deque>
 #include <memory>

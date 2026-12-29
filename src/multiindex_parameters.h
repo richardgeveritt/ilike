@@ -1,9 +1,8 @@
 #ifndef MULTIINDEXPARAMETERS_H
 #define MULTIINDEXPARAMETERS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-#include <RcppCommon.h>
 
 #include <iostream>
 #include <vector>
@@ -83,7 +82,6 @@ protected:
   
 };
 
-#include <RcppArmadillo.h>
 
 inline MultiIndexParameters::MultiIndexParameters()
 {

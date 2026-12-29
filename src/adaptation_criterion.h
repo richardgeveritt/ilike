@@ -1,8 +1,7 @@
 #ifndef ADAPTATIONCRITERION_H
 #define ADAPTATIONCRITERION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <deque>
 #include <memory>

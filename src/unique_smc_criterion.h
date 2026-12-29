@@ -1,8 +1,7 @@
 #ifndef UNIQUESMCCRITERION_H
 #define UNIQUESMCCRITERION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "smc_criterion.h"
 #include "resampling_scheme.h"

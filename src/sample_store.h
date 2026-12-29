@@ -1,8 +1,7 @@
 #ifndef SAMPLE_STORE_H
 #define SAMPLE_STORE_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include <string>

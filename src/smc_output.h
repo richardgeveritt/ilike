@@ -1,8 +1,7 @@
 #ifndef SMCOUTPUT_H
 #define SMCOUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <deque>
 #include <chrono>

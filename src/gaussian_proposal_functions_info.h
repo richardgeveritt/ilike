@@ -1,8 +1,7 @@
 #ifndef GAUSSIANPROPOSALFUNCTIONSINFO_H
 #define GAUSSIANPROPOSALFUNCTIONSINFO_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "scale.h"
 #include "ilike_header.h"

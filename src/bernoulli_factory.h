@@ -1,7 +1,7 @@
 #ifndef BERNOULLIFACTORY_H
 #define BERNOULLIFACTORY_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <vector>
 #include <memory>
 #include "distributions.h"

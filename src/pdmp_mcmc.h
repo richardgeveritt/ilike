@@ -1,9 +1,8 @@
 #ifndef PDMPMCMC_H
 #define PDMPMCMC_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <string>
 #include "metropolis_hastings_mcmc.h"

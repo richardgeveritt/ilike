@@ -1,7 +1,7 @@
 #ifndef SCOREDROWS_H
 #define SCOREDROWS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <string>
 #include <vector>

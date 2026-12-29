@@ -1,7 +1,7 @@
 #ifndef HELDPARAMETERUPDATE_H
 #define HELDPARAMETERUPDATE_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
 #include <functional>
 #include <string>

@@ -1,8 +1,7 @@
 #ifndef LOCALMETRIC_H
 #define LOCALMETRIC_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 namespace ilike
 {

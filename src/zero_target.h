@@ -1,7 +1,7 @@
 #ifndef ZEROTARGET_H
 #define ZEROTARGET_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 
 namespace ilike
 {

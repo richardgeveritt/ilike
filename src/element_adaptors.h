@@ -1,8 +1,7 @@
 #ifndef ELEMENTADAPTORS_H
 #define ELEMENTADAPTORS_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "mcmc_adaptor.h"
 #include "stochastic_approximation.h"

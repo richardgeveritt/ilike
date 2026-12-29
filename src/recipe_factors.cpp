@@ -1223,8 +1223,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     ->set_data_tempering(plan.data_variable, data_tempering.anneal, data_tempering.random_order,
                                          (seed_in != NULL) ? *seed_in : 0);
             } else {
-              Rcout << "SBI type " << type;
-              ilike::stop("SBI type unknown.");
+              ilike::stop("SBI type " + type + " unknown.");
             }
           } else {
             ilike::stop("Missing information for SBI in model file.");

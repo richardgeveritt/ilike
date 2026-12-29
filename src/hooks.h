@@ -1,8 +1,8 @@
 #ifndef HOOKS_H
 #define HOOKS_H
 
-#include <exception>
 #include <string>
+#include "ilike_error.h" // (what stop() throws when no front end has installed its own)
 
 // How the engine speaks to whoever runs it: errors, warnings, notes, the check
 // for a user's interrupt, and progress. The engine calls the functions below;
@@ -15,18 +15,6 @@
 
 namespace ilike
 {
-
-// What stop() throws when no front end has installed its own. It is not a
-// std::runtime_error: some code catches those (Armadillo's) as a point outside
-// the model, which a refusal is not.
-class Error : public std::exception
-{
-public:
-  explicit Error(const std::string &message_in) : message(message_in) {}
-  const char* what() const noexcept override { return this->message.c_str(); }
-private:
-  std::string message;
-};
 
 struct Hooks
 {

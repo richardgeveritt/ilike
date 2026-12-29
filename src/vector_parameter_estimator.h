@@ -1,8 +1,7 @@
 #ifndef VECTORPARAMETERESTIMATOR_H
 #define VECTORPARAMETERESTIMATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "parameter_estimator.h"
 #include "particles.h"

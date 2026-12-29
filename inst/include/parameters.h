@@ -52,7 +52,7 @@
 
 #include <unordered_map>
 #include <memory>
-#include <RcppArmadillo.h>
+#include "ilike_base.h"
 #include <iostream>
 #include <limits>
 #include <vector>
@@ -108,9 +108,9 @@ inline void check_proposal_size(const std::string &name, size_t elements, size_t
   std::string shown = stacked_display_name(name);
   std::string size = std::to_string(proposal_size);
   if (square)
-    Rcpp::stop("The proposal's " + what + " for " + shown + " is " + size + " x " + size +
+    ilike::stop_in_header("The proposal's " + what + " for " + shown + " is " + size + " x " + size +
                ", but " + shown + " has " + std::to_string(elements) + " element(s).");
-  Rcpp::stop("The proposal has " + size + " " + what + " for " + shown +
+  ilike::stop_in_header("The proposal has " + size + " " + what + " for " + shown +
              ", but " + shown + " has " + std::to_string(elements) + " element(s).");
 }
 
@@ -695,8 +695,6 @@ protected:
 typedef Parameters Data;
 typedef Parameters MatrixList;
 
-#include <RcppArmadillo.h>
-
 inline Parameters::Parameters()
 {
   this->vector_parameters.clear();
@@ -802,13 +800,13 @@ inline void Parameters::set_stacked(const std::string &variable,
       continue;
     }
     if (offset + shape.n_elem > value.n_elem)
-      Rcpp::stop("Parameters::set_stacked: the proposed value of " + variable + " has " +
+      ilike::stop_in_header("Parameters::set_stacked: the proposed value of " + variable + " has " +
                  std::to_string(value.n_elem) + " elements, fewer than its variables.");
     (*this)[name] = arma::reshape(value.subvec(offset, offset + shape.n_elem - 1), shape.n_rows, shape.n_cols);
     offset = offset + shape.n_elem;
   }
   if (offset != value.n_elem)
-    Rcpp::stop("Parameters::set_stacked: the proposed value of " + variable + " has " +
+    ilike::stop_in_header("Parameters::set_stacked: the proposed value of " + variable + " has " +
                std::to_string(value.n_elem) + " elements, but its variables have " + std::to_string(offset) + ".");
 }
 
@@ -961,7 +959,7 @@ inline arma::mat &Parameters::operator[](const std::string &variable)
     else
     {
       // if does exist, and is fixed, throw error
-      Rcpp::stop("Parameters::operator[] - parameter " + found->first + " is fixed and cannot be changed.");
+      ilike::stop_in_header("Parameters::operator[] - parameter " + found->first + " is fixed and cannot be changed.");
     }
   }
 }
@@ -985,7 +983,7 @@ inline const arma::mat &Parameters::constant_or_stop(const std::string &variable
   const Parameters &constants = Parameters::run_constants();
   auto found = constants.vector_parameters.find(variable);
   if (found == constants.vector_parameters.end())
-    Rcpp::stop("Parameters::operator[]: variable '" + variable + "' not found in Parameters. The model or its code reads it, but nothing gives it a "
+    ilike::stop_in_header("Parameters::operator[]: variable '" + variable + "' not found in Parameters. The model or its code reads it, but nothing gives it a "
                "value: check its spelling, or give it a distribution, or define it as data or in constants { }.");
   return *found->second.first;
 }
@@ -1003,14 +1001,14 @@ inline arma::colvec Parameters::operator[](const std::vector<std::string> &varia
       if (found != this->vector_parameters.end())
         concatenated_matrix = arma::vectorise(*found->second.first);
       else
-        Rcpp::stop("Parameters::operator[]: variable not found in Parameters.");
+        ilike::stop_in_header("Parameters::operator[]: variable not found in Parameters.");
     }
     else
     {
       if (found != this->vector_parameters.end())
         concatenated_matrix = join_cols(concatenated_matrix, arma::vectorise(*found->second.first));
       else
-        Rcpp::stop("Parameters::operator[]: variable not found in Parameters.");
+        ilike::stop_in_header("Parameters::operator[]: variable not found in Parameters.");
     }
   }
 
@@ -1036,7 +1034,7 @@ inline boost::any &Parameters::operator()(const std::string &variable)
     else
     {
       // if does exist, and is fixed, throw error
-      Rcpp::stop("Parameters::operator() - parameter is fixed and cannot be changed.");
+      ilike::stop_in_header("Parameters::operator() - parameter is fixed and cannot be changed.");
     }
   }
 }
@@ -1048,7 +1046,7 @@ inline boost::any Parameters::operator()(const std::string &variable) const
   if (found != this->any_parameters.end())
     return (*found->second.first);
   else
-    Rcpp::stop("Parameters::operator(): variable not found in Parameters.");
+    ilike::stop_in_header("Parameters::operator(): variable not found in Parameters.");
 }
 
 inline Parameters Parameters::merge(const Parameters &another) const
@@ -1200,7 +1198,7 @@ inline void Parameters::overwrite_variable(const std::string &variable, const ar
     return;
   }
   if (found->second.second == true)
-    Rcpp::stop("Parameters::overwrite_variable - parameter is fixed and cannot be changed.");
+    ilike::stop_in_header("Parameters::overwrite_variable - parameter is fixed and cannot be changed.");
   std::shared_ptr<arma::mat> &old_matrix = found->second.first;
   if ((old_matrix.use_count() == 1) && (old_matrix->n_rows == value.n_rows) && (old_matrix->n_cols == value.n_cols))
     *old_matrix = value;
@@ -1240,7 +1238,7 @@ inline void Parameters::deep_overwrite_with_variables_in_argument(const Paramete
       else
       {
         // if does exist, and is fixed, throw error
-        Rcpp::stop("Parameters::deep_overwrite_with_variables_in_argument - parameter is fixed and cannot be changed.");
+        ilike::stop_in_header("Parameters::deep_overwrite_with_variables_in_argument - parameter is fixed and cannot be changed.");
       }
     }
   }
@@ -1264,7 +1262,7 @@ inline void Parameters::deep_overwrite_with_variables_in_argument(const Paramete
       else
       {
         // if does exist, and is fixed, throw error
-        Rcpp::stop("Parameters::deep_overwrite_with_variables_in_argument - parameter is fixed and cannot be changed.");
+        ilike::stop_in_header("Parameters::deep_overwrite_with_variables_in_argument - parameter is fixed and cannot be changed.");
       }
     }
   }

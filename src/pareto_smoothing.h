@@ -1,7 +1,7 @@
 #ifndef PARETOSMOOTHING_H
 #define PARETOSMOOTHING_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 
 namespace ilike
 {

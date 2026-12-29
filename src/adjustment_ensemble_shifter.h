@@ -1,8 +1,7 @@
 #ifndef ADJUSTMENTENSEMBLESHIFTER_H
 #define ADJUSTMENTENSEMBLESHIFTER_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "ensemble_shifter.h"
 

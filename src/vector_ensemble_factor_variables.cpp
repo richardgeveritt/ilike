@@ -194,7 +194,7 @@ void VectorEnsembleFactorVariables::write_to_file(const std::string &directory_n
        i<this->measurement_covariance_estimator_outputs.size();
        ++i)
   {
-    std::string factor_directory_name = directory_name + "/ensemble_factor" + toString(i);
+    std::string factor_directory_name = directory_name + "/ensemble_factor" + Rcpp::toString(i);
     this->measurement_covariance_estimator_outputs[i]->write_to_file(factor_directory_name,index);
   }
 }

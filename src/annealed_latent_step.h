@@ -1,8 +1,7 @@
 #ifndef ANNEALEDLATENTSTEP_H
 #define ANNEALEDLATENTSTEP_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include <vector>

@@ -121,7 +121,6 @@
 #include "factor_variables.h"
 #include "recipe_value.h"
 
-using namespace Rcpp;
 using namespace ilike;
 
 // A linear-Gaussian model, given either by the separate blocks

@@ -1,8 +1,7 @@
 #ifndef ENSEMBLESHIFTER_H
 #define ENSEMBLESHIFTER_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 

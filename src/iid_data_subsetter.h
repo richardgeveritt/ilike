@@ -1,8 +1,7 @@
 #ifndef IIDDATASUBSETTER_H
 #define IIDDATASUBSETTER_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "data_subsetter.h"

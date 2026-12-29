@@ -1,8 +1,7 @@
 #ifndef KALMANFILTEROUTPUT_H
 #define KALMANFILTEROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <deque>
 

@@ -1,8 +1,7 @@
 #ifndef DISCREPANCYABCKERNELFACTOR_H
 #define DISCREPANCYABCKERNELFACTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "abc_kernel_factor.h"
 #include "discrepancy.h"

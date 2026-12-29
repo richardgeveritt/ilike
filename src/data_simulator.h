@@ -1,8 +1,7 @@
 #ifndef DATASIMULATOR_H
 #define DATASIMULATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "custom_independent_proposal_kernel.h"
 #include "simulation_jacobian.h"

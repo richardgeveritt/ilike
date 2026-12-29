@@ -1,8 +1,7 @@
 #ifndef DISCRETEBOUNCYMCMC_H
 #define DISCRETEBOUNCYMCMC_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <string>
 #include "metropolis_hastings_mcmc.h"

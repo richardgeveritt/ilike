@@ -1,4 +1,4 @@
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <algorithm>
 #include "factor_needs.h"

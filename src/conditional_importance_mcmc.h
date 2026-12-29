@@ -1,8 +1,7 @@
 #ifndef CONDITIONALIMPORTANCEMCMC_H
 #define CONDITIONALIMPORTANCEMCMC_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "metropolis_hastings_mcmc.h"
 #include "latent_candidates.h"

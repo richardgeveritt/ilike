@@ -20,7 +20,7 @@
 #ifndef ILIKE_ODE_H
 #define ILIKE_ODE_H
 
-#include <RcppArmadillo.h>
+#include "ilike_base.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -103,7 +103,7 @@ inline const double *ode_sdirk4_error()
 // what is given for the Jacobian where there is none
 struct OdeNoJacobian
 {
-  void operator()(double, const double*, arma::mat &) const { Rcpp::stop("ode: the implicit method needs the derivatives of dy/dt in y."); }
+  void operator()(double, const double*, arma::mat &) const { ilike::stop_in_header("ode: the implicit method needs the derivatives of dy/dt in y."); }
 };
 struct OdeNoPass
 {
@@ -270,7 +270,7 @@ void ode_solve(F f, const std::vector<T> &initial, double initial_time, const ar
   for (size_t m = 0; m < n; ++m)
   {
     if (!(times[m] >= t) || !std::isfinite(times[m]))
-      Rcpp::stop("ode: the times must increase from the initial time (" + std::to_string(initial_time) + "); time " + std::to_string(m + 1) +
+      ilike::stop_in_header("ode: the times must increase from the initial time (" + std::to_string(initial_time) + "); time " + std::to_string(m + 1) +
                  " is " + std::to_string(times[m]) + ".");
     t = times[m];
   }

@@ -1,10 +1,9 @@
 #ifndef METROPOLISHASTINGSMCMC_H
 #define METROPOLISHASTINGSMCMC_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <typeinfo>
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 #include "mcmc.h"

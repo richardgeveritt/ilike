@@ -3,7 +3,7 @@
 
 #include "combined_smc_criterion.h"
 #include "hooks.h"
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 
 #include <algorithm>
 #include <cctype>

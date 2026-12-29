@@ -1,7 +1,7 @@
 #ifndef ACCEPTSTEP_H
 #define ACCEPTSTEP_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <cmath>
 #include "distributions.h"
 #include "particle.h"

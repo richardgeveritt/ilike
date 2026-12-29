@@ -1,9 +1,8 @@
 #ifndef NORMALSOURCE_H
 #define NORMALSOURCE_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <atomic>
 #include "distributions.h"

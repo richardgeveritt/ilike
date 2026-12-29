@@ -2,7 +2,7 @@
 // by compile() and passed to the do_* functions are converted here, once per
 // run, into RecipeValue trees, which are all the core reads.
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <climits>
 #include "recipe_value.h"
@@ -13,7 +13,6 @@
 #include "gaussian_mcmc_adaptor.h"
 #include "ilike_header.h"
 
-using namespace Rcpp;
 
 namespace ilike
 {
@@ -45,7 +44,7 @@ static RecipeValue convert(SEXP x, const std::string &name)
     case REALSXP:
     {
       if (Rf_isMatrix(x))
-        return RecipeValue(as<arma::mat>(x));
+        return RecipeValue(Rcpp::as<arma::mat>(x));
       R_xlen_t n = Rf_xlength(x);
       std::vector<double> values(REAL(x), REAL(x) + n);
       return RecipeValue(values);
@@ -53,7 +52,7 @@ static RecipeValue convert(SEXP x, const std::string &name)
     case INTSXP:
     {
       if (Rf_isMatrix(x))
-        return RecipeValue(as<arma::mat>(x));
+        return RecipeValue(Rcpp::as<arma::mat>(x));
       if (Rf_isFactor(x))
         return RecipeValue::other("factor");
       R_xlen_t n = Rf_xlength(x);
@@ -123,22 +122,22 @@ SEXP recipe_to_R(const RecipeValue &x)
     case RecipeValue::Kind::Logical:
     {
       std::vector<int> values = x.as_ints();
-      LogicalVector output(values.size());
+      Rcpp::LogicalVector output(values.size());
       for (size_t i = 0; i < values.size(); ++i)
         output[i] = values[i];
       return output;
     }
     case RecipeValue::Kind::Integer:
-      return wrap(x.as_ints());
+      return Rcpp::wrap(x.as_ints());
     case RecipeValue::Kind::Real:
-      return wrap(x.as_doubles());
+      return Rcpp::wrap(x.as_doubles());
     case RecipeValue::Kind::String:
-      return wrap(x.as_strings());
+      return Rcpp::wrap(x.as_strings());
     case RecipeValue::Kind::Matrix:
-      return wrap(x.as_matrix());
+      return Rcpp::wrap(x.as_matrix());
     case RecipeValue::Kind::List:
     {
-      List output(x.size());
+      Rcpp::List output(x.size());
       std::vector<std::string> keys = x.names();
       bool named = false;
       for (size_t i = 0; i < x.size(); ++i)
@@ -148,11 +147,11 @@ SEXP recipe_to_R(const RecipeValue &x)
           named = true;
       }
       if (named)
-        output.attr("names") = wrap(keys);
+        output.attr("names") = Rcpp::wrap(keys);
       return output;
     }
     case RecipeValue::Kind::Function:
-      return wrap(x.as_function().language + "::" + x.as_function().name);
+      return Rcpp::wrap(x.as_function().language + "::" + x.as_function().name);
     case RecipeValue::Kind::Other:
       return R_NilValue;
   }
@@ -185,7 +184,7 @@ SEXP bound_builtin_call(SEXP node, const std::string &role, SEXP constants, cons
 }
 
 // [[Rcpp::export]]
-NumericVector recipe_function_numbers(SEXP compiled)
+Rcpp::NumericVector recipe_function_numbers(SEXP compiled)
 {
   return ilike::recipe_from_R(compiled).function_pointer<ilike::NumericVectorPtr>()();
 }
@@ -193,29 +192,29 @@ NumericVector recipe_function_numbers(SEXP compiled)
 // The values of an SMC sequence (one only), its first included, with those
 // that steps = n adds.
 // [[Rcpp::export]]
-NumericVector smc_schedule(SEXP sequences, SEXP constants)
+Rcpp::NumericVector smc_schedule(SEXP sequences, SEXP constants)
 {
   const ilike::RecipeValue info = get_smc_sequencer_info(ilike::RecipeValue::list(), ilike::recipe_from_R(constants),
                                                                ilike::recipe_from_R(sequences));
   if (info[2].size() != 1)
     ilike::stop("smc_schedule: one sequence is needed.");
-  return wrap(std::vector<double>(info[2][0]));
+  return Rcpp::wrap(std::vector<double>(info[2][0]));
 }
 
 // The time index of a state-space model: its first and last values (the last
 // from the data's size, where the file gives it so), the times, and the
 // number of transitions between two of them.
 // [[Rcpp::export]]
-List ssm_time_index(SEXP recipe, SEXP constants)
+Rcpp::List ssm_time_index(SEXP recipe, SEXP constants)
 {
   const ilike::RecipeValue model = ilike::recipe_from_R(recipe);
   const bool has_data = model.contains("data");
   const Data data = has_data ? get_data(model) : Data();
   const ilike::RecipeValue info = get_ssm_info(model, ilike::recipe_from_R(constants), has_data ? &data : NULL);
-  return List::create(Named("index") = info[0].as_string(), Named("first") = info[1].as_double(), Named("last") = info[2].as_double(),
-                      Named("time") = info[3].as_string(), Named("initial_time") = info[4].as_double(),
-                      Named("time_difference") = info[5].as_string(), Named("time_step") = info[6].as_double(),
-                      Named("predictions") = info[7].as_double());
+  return Rcpp::List::create(Rcpp::Named("index") = info[0].as_string(), Rcpp::Named("first") = info[1].as_double(), Rcpp::Named("last") = info[2].as_double(),
+                      Rcpp::Named("time") = info[3].as_string(), Rcpp::Named("initial_time") = info[4].as_double(),
+                      Rcpp::Named("time_difference") = info[5].as_string(), Rcpp::Named("time_step") = info[6].as_double(),
+                      Rcpp::Named("predictions") = info[7].as_double());
 }
 
 // What a function that the lowering generated returns, for write_algorithm():
@@ -239,7 +238,7 @@ SEXP generated_function_value(SEXP f, bool string, bool takes_parameters)
 // the scale the ensemble moves on, and whether that is the logarithm; and the
 // covariance of each data variable's noise.
 // [[Rcpp::export]]
-List mfds_moments(SEXP recipe, SEXP constants)
+Rcpp::List mfds_moments(SEXP recipe, SEXP constants)
 {
   const ilike::RecipeValue model = ilike::recipe_from_R(recipe);
   ilike::RecipeValue mfds;
@@ -264,11 +263,11 @@ List mfds_moments(SEXP recipe, SEXP constants)
   }
   else
     get_gaussian_prior_moments(model, ilike::recipe_from_R(constants), point, covariances_of, log_variables);
-  List prior;
+  Rcpp::List prior;
   for (const std::string &name : point.get_vector_variables())
-    prior[name] = List::create(Named("mean") = Rcpp::wrap(arma::mat(point[name])), Named("covariance") = Rcpp::wrap(arma::mat(covariances_of[name])),
-                               Named("log") = (std::find(log_variables.begin(), log_variables.end(), name) != log_variables.end()));
-  List noise;
+    prior[name] = Rcpp::List::create(Rcpp::Named("mean") = Rcpp::wrap(arma::mat(point[name])), Rcpp::Named("covariance") = Rcpp::wrap(arma::mat(covariances_of[name])),
+                               Rcpp::Named("log") = (std::find(log_variables.begin(), log_variables.end(), name) != log_variables.end()));
+  Rcpp::List noise;
   if (has_mfds && mfds.contains("noise") && mfds.contains("data_variable"))
   {
     if (mfds.contains("log_transform"))
@@ -279,7 +278,7 @@ List mfds_moments(SEXP recipe, SEXP constants)
     while (std::getline(data, name, ';'))
       noise[name] = Rcpp::wrap(arma::mat(covariances[name]));
   }
-  return List::create(Named("prior") = prior, Named("noise") = noise);
+  return Rcpp::List::create(Rcpp::Named("prior") = prior, Rcpp::Named("noise") = noise);
 }
 
 // The target acceptance rate of a mirror proposal in d dimensions, unless given.

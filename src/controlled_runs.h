@@ -1,9 +1,8 @@
 #ifndef CONTROLLEDRUNS_H
 #define CONTROLLEDRUNS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <vector>
 #include "parameters.h"

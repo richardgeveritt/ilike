@@ -1,8 +1,7 @@
 #ifndef MULTIFIDELITYLIKELIHOODESTIMATOROUTPUT_H
 #define MULTIFIDELITYLIKELIHOODESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include "likelihood_estimator_output.h"

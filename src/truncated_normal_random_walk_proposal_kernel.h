@@ -1,8 +1,7 @@
 #ifndef TRUNCATEDNORMALRANDOMWALKPROPOSALKERNEL_H
 #define TRUNCATEDNORMALRANDOMWALKPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <string>
 #include <vector>

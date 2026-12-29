@@ -1,8 +1,7 @@
 #ifndef SMCTERMINATION_H
 #define SMCTERMINATION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "particles.h"

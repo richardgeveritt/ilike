@@ -1,8 +1,7 @@
 #ifndef ENSEMBLEFACTORVARIABLES_H
 #define ENSEMBLEFACTORVARIABLES_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "parameters.h"
 

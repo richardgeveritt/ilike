@@ -1,9 +1,8 @@
 #ifndef MULTIPLETRYSTEP_H
 #define MULTIPLETRYSTEP_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include "ratio_step.h"
 

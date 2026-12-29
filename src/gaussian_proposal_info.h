@@ -2,8 +2,7 @@
 #define GAUSSIANPROPOSALINFO_H
 
 #include <memory>
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "scale.h"
 #include "parameters.h"

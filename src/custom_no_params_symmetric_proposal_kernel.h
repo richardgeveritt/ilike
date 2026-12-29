@@ -1,8 +1,7 @@
 #ifndef CUSTOMNOPARAMSSYMMETRICPROPOSALKERNEL_H
 #define CUSTOMNOPARAMSSYMMETRICPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 

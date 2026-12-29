@@ -1,9 +1,8 @@
 #ifndef HMMFACTORVARIABLES_H
 #define HMMFACTORVARIABLES_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 #include "factor_variables.h"

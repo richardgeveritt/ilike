@@ -1,7 +1,7 @@
 #ifndef SUBSAMPLEDGRADIENT_H
 #define SUBSAMPLEDGRADIENT_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <map>
 #include <memory>

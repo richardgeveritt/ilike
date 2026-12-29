@@ -1,8 +1,7 @@
 #ifndef DIRECTGAUSSIANMEASUREMENTCOVARIANCEESTIMATOR_H
 #define DIRECTGAUSSIANMEASUREMENTCOVARIANCEESTIMATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "gaussian_measurement_covariance_estimator.h"

@@ -1,8 +1,7 @@
 #ifndef SAMPLECOVARIANCEMATRIXPARAMETERESTIMATOR_H
 #define SAMPLECOVARIANCEMATRIXPARAMETERESTIMATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "matrix_parameter_estimator.h"
 

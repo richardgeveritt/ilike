@@ -1,9 +1,8 @@
 #ifndef SERIESDATA_H
 #define SERIESDATA_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <set>
 #include <string>

@@ -1,9 +1,8 @@
 #ifndef RATIOSTEP_H
 #define RATIOSTEP_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include "distributions.h"
 #include "parameters.h"

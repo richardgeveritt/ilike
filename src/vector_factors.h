@@ -1,9 +1,8 @@
 #ifndef VECTORFACTORS_H
 #define VECTORFACTORS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 #include "factors.h"

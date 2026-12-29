@@ -1,8 +1,7 @@
 #ifndef GAUSSIANMEASUREMENTCOVARIANCEESTIMATOR_H
 #define GAUSSIANMEASUREMENTCOVARIANCEESTIMATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "measurement_covariance_estimator.h"
 

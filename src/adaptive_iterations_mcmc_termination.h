@@ -1,8 +1,7 @@
 #ifndef ADAPTIVEITERATIONSMCMCTERMINATION_H
 #define ADAPTIVEITERATIONSMCMCTERMINATION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include "mcmc_termination.h"

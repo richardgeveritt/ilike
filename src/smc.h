@@ -4,8 +4,7 @@
 #include "resampling_scheme.h"
 #include "hooks.h"
 #include <functional>
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "likelihood_estimator.h"
 #include "particles.h"

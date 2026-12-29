@@ -1,8 +1,7 @@
 #ifndef CUSTOMLIKELIHOODFACTOR_H
 #define CUSTOMLIKELIHOODFACTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "ilike_header.h"

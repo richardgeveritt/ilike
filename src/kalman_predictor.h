@@ -1,9 +1,8 @@
 #ifndef KALMANPREDICTOR_H
 #define KALMANPREDICTOR_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include "parameters.h"
 

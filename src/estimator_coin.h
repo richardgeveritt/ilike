@@ -1,7 +1,7 @@
 #ifndef ESTIMATORCOIN_H
 #define ESTIMATORCOIN_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
 #include "bernoulli_factory.h"
 #include "likelihood_factor.h"

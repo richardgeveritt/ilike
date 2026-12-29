@@ -1,8 +1,7 @@
 #ifndef DIRECTGRADIENTESTIMATOROUTPUT_H
 #define DIRECTGRADIENTESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <boost/unordered_map.hpp>
 

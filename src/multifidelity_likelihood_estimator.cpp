@@ -1,9 +1,11 @@
 #include <algorithm>
 #include "hooks.h"
 #include <cmath>
+#include <sstream>
 #include <vector>
 #include "multifidelity_likelihood_estimator.h"
 #include "multifidelity_likelihood_estimator_output.h"
+#include "chunk_parallel.h"
 
 namespace ilike
 {
@@ -180,9 +182,12 @@ void MultifidelityLikelihoodEstimator::record(bool low_positive, bool continued,
                this->floor1, this->floor2, r.eta1, r.eta2);
   if (!r.chosen)
   {
-    Rcpp::Rcout << "multifidelity: after " << r.n << " points, rates (agree, false positive, false negative) = ("
-                << r.tp/n << ", " << r.fp/n << ", " << r.fn/n << "): continuation = [" << r.eta1 << ", " << r.eta2 << "]"
-                << std::endl;
+    // (not shown from a worker thread, where the front end may not be called:
+    // the tries of multiple_try(..., parallel = true))
+    std::ostringstream note;
+    note << "multifidelity: after " << r.n << " points, rates (agree, false positive, false negative) = ("
+         << r.tp/n << ", " << r.fp/n << ", " << r.fn/n << "): continuation = [" << r.eta1 << ", " << r.eta2 << "]";
+    inform_from_run(note.str());
     if (this->adapt && !r.warned)
     {
       ilike::warning("multifidelity(…, continuation = optimal(…, adapt = TRUE)): the continuation probabilities change after every "

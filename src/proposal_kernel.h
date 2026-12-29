@@ -2,9 +2,8 @@
 #define ProposalKernel_H
 
 #include "factor_needs.h"
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 

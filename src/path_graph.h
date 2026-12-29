@@ -1,7 +1,7 @@
 #ifndef PATHGRAPH_H
 #define PATHGRAPH_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <vector>
 
 namespace ilike

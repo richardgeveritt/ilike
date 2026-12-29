@@ -1,8 +1,7 @@
 #ifndef HOPPROPOSALKERNEL_H
 #define HOPPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "langevin_proposal_kernel.h"
 #include "local_metric.h"

@@ -514,13 +514,15 @@ da_mf_run = function(name, points, continuation)
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
   writeLines(da_mf_lines(continuation), f)
   unlink(name, recursive = TRUE)
-  printed = utils::capture.output(z <- ilike::IS(ilike::compile(f), number_of_importance_points = points, results_name = name, seed = 1))
+  notes = character(0)
+  z = withCallingHandlers(ilike::IS(ilike::compile(f), number_of_importance_points = points, results_name = name, seed = 1),
+                          message = function(m) { notes <<- c(notes, conditionMessage(m)); invokeRestart("muffleMessage") })
   o = ilike::load_smc_output(name)
   o = o[o$ParameterName == "theta", ]
   sgn = if ("Sign" %in% names(o)) o$Sign else rep(1, nrow(o))
   w = sgn * exp(o$LogWeight - max(o$LogWeight))
   list(z = z, mean = sum(w * o$Value) / sum(w), signed = "Sign" %in% names(o), negative = any(sgn < 0),
-       printed = printed[grepl("^multifidelity:", printed)])
+       notes = notes[grepl("^multifidelity:", notes)])
 }
 
 test_that("multifidelity(…) combines a cheap and an expensive simulation", {
@@ -549,8 +551,8 @@ test_that("multifidelity IS has the ABC posterior", {
 # optimum after a burn-in at continuation 1, then fixed
 test_that("continuation = optimal(…) chooses the paper's optimum from the rates seen", {
   x = da_mf_run("da_mf_optimal", 3000, "optimal(pilot = 1000, cost = [1, 20])")
-  expect_length(x$printed, 1)
-  numbers = as.numeric(regmatches(x$printed, gregexpr("-?[0-9.]+(e-?[0-9]+)?", x$printed))[[1]])
+  expect_length(x$notes, 1)
+  numbers = as.numeric(regmatches(x$notes, gregexpr("-?[0-9.]+(e-?[0-9]+)?", x$notes))[[1]])
   # after N points, (tp, fp, fn), then [eta1, eta2]
   r = numbers[2:4]; eta = numbers[5:6]
   phi = function(e1, e2) (r[1] - r[2] + r[2]/e1 + r[3]/e2) * (1 + 20*e1 + 20*e2)
@@ -716,7 +718,7 @@ da_mf_smc = function(name, particles)
                "algorithm smc {", "  move m = metropolis(norm_rw(theta, 1))", "  termination = iterations(5)",
                "  sequence = annealing(power, [0, 0.1, 0.3, 0.6, 1])", "}"), f)
   unlink(name, recursive = TRUE)
-  printed = utils::capture.output(z <- ilike::SMC_with_MCMC(ilike::compile(f), number_of_particles = particles, results_name = name, seed = 1))
+  z = suppressMessages(ilike::SMC_with_MCMC(ilike::compile(f), number_of_particles = particles, results_name = name, seed = 1))
   o = ilike::load_smc_output(name)
   last = o[(o$Target == max(o$Target)) & (o$ParameterName == "theta"), ]
   last = last[last$Iteration == max(last$Iteration), ]
@@ -740,6 +742,31 @@ test_that("SMC with multifidelity continuation adapted between steps has the ABC
   expect_equal(x$mean, m, tolerance = 0.1)
 })
 
+# (C5280) the tries of multiple_try(..., parallel = true) are evaluated on worker
+# threads, where R may not be called: the note of optimal(...) is not given there
+# (it may be, once, if the last point of the pilot is evaluated on the main thread)
+test_that("optimal(…) gives its note as a message, and never from a worker thread", {
+  run = function(parallel)
+  {
+    f = tempfile(fileext = ".ilike")
+    results = tempfile("da_mf_tries")
+    on.exit(unlink(c(f, results), recursive = TRUE), add = TRUE)
+    writeLines(c(da_mf_lines("optimal(pilot = 100, cost = [1, 20])"), "algorithm mcmc {",
+                 paste0("  move m = multiple_try(norm_rw(theta, 1), tries = 8", if (parallel) ", parallel = true", ")"),
+                 "  termination = iterations(100)", "}"), f)
+    recipe = suppressMessages(ilike::compile(f))
+    notes = character(0)
+    printed = utils::capture.output(withCallingHandlers(
+      ilike::MCMC(recipe, seed = 1, results_name = basename(results), results_path = dirname(results), initial_values = list(list(theta = 1))),
+      message = function(m) { notes <<- c(notes, conditionMessage(m)); invokeRestart("muffleMessage") }))
+    c(notes = sum(grepl("^multifidelity:", notes)), printed = sum(grepl("multifidelity:", printed)))
+  }
+  expect_equal(run(FALSE), c(notes = 1, printed = 0))
+  several = run(TRUE)
+  expect_lte(several[["notes"]], 1)
+  expect_equal(several[["printed"]], 0)
+})
+
 # (DA4) multifidelity with common_seeds = true (the high level's simulation
 # from the low one's seeds) and with levels other than sbi(…)
 da_mf_custom = function(name, low, high, extra = "", points = 3000)
@@ -754,7 +781,7 @@ da_mf_custom = function(name, low, high, extra = "", points = 3000)
              after = which(l == "cpp {"))
   writeLines(l, f)
   unlink(name, recursive = TRUE)
-  invisible(utils::capture.output(ilike::IS(ilike::compile(f), number_of_importance_points = points, results_name = name, seed = 1)))
+  suppressMessages(ilike::IS(ilike::compile(f), number_of_importance_points = points, results_name = name, seed = 1))
   o = ilike::load_smc_output(name)
   o[o$ParameterName == "theta", ]
 }

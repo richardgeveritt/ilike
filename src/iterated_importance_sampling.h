@@ -1,7 +1,7 @@
 #ifndef ITERATEDIMPORTANCESAMPLING_H
 #define ITERATEDIMPORTANCESAMPLING_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <string>
 
 namespace ilike

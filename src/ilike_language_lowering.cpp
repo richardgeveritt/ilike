@@ -10,7 +10,7 @@
 #include <functional>
 #include "hooks.h"
 #include <algorithm>
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 
 #include <cctype>
 #include <cmath>

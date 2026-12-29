@@ -1,7 +1,7 @@
 #ifndef NANWEIGHTS_H
 #define NANWEIGHTS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <atomic>
 
 namespace ilike

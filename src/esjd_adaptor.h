@@ -1,8 +1,7 @@
 #ifndef ESJDADAPTOR_H
 #define ESJDADAPTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <functional>
 #include <memory>

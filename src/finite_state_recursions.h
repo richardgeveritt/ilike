@@ -1,7 +1,7 @@
 #ifndef FINITESTATERECURSIONS_H
 #define FINITESTATERECURSIONS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <cmath>
 #include <limits>
 #include <vector>

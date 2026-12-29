@@ -1,8 +1,7 @@
 #ifndef MIRRORPROPOSALKERNEL_H
 #define MIRRORPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include <boost/unordered_map.hpp>

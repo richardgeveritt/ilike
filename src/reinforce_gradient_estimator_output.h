@@ -1,8 +1,7 @@
 #ifndef REINFORCEGRADIENTESTIMATOROUTPUT_H
 #define REINFORCEGRADIENTESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "gradient_estimator_output.h"

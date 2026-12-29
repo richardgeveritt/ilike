@@ -2,8 +2,7 @@
 #define CONDITIONALSMCMCMC_H
 
 #include "resampling_scheme.h"
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include "metropolis_hastings_mcmc.h"

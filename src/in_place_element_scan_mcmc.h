@@ -1,9 +1,8 @@
 #ifndef INPLACEELEMENTSCANMCMC_H
 #define INPLACEELEMENTSCANMCMC_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <memory>
 #include <string>

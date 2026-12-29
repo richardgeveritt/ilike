@@ -2,8 +2,7 @@
 #define ZEROTHORDER_H
 
 #include "factor_needs.h"
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include <string>

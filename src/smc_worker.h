@@ -1,9 +1,8 @@
 #ifndef SMCWORKER_H
 #define SMCWORKER_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include "particles.h"
 #include "distributions.h"

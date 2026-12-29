@@ -1,8 +1,7 @@
 #ifndef ELEMENTIMPORTANCEESTIMATOR_H
 #define ELEMENTIMPORTANCEESTIMATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <cstdint>
 #include <memory>

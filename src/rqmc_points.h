@@ -1,7 +1,7 @@
 #ifndef RQMCPOINTS_H
 #define RQMCPOINTS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <boost/random/detail/sobol_table.hpp>
 #include <cstdint>
 #include <vector>

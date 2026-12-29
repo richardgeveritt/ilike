@@ -1,9 +1,8 @@
 #ifndef ANNEALEDPATH_H
 #define ANNEALEDPATH_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "resampling_scheme.h"
-using namespace Rcpp;
 
 #include <string>
 #include <vector>

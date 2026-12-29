@@ -1,8 +1,7 @@
 #ifndef STOCHASTICAPPROXIMATION_H
 #define STOCHASTICAPPROXIMATION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <cmath>
 #include <vector>

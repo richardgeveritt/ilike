@@ -1,7 +1,7 @@
 #ifndef TRANSPORTPLAN_H
 #define TRANSPORTPLAN_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 
 namespace ilike
 {

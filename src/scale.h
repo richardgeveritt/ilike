@@ -1,8 +1,7 @@
 #ifndef SCALE_H
 #define SCALE_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 

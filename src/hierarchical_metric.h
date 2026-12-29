@@ -1,7 +1,7 @@
 #ifndef HIERARCHICALMETRIC_H
 #define HIERARCHICALMETRIC_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <string>
 #include <vector>

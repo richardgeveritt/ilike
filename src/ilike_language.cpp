@@ -2,7 +2,7 @@
 // I3a): a hand-written lexer and recursive-descent parser producing a syntax
 // tree (RecipeValue). See ilike_language.h for the tree's form.
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 
 #include <cctype>

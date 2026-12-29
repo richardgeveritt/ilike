@@ -1,7 +1,7 @@
 #ifndef COINESTIMATE_H
 #define COINESTIMATE_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "bernoulli_factory.h"
 #include "custom_independent_proposal_kernel.h"
 #include "likelihood_factor.h"

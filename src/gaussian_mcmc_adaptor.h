@@ -2,8 +2,7 @@
 #define GAUSSIANMCMCADAPTOR_H
 
 #include "stochastic_approximation.h"
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include <string>

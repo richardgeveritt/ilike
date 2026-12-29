@@ -1,7 +1,7 @@
 #ifndef MOVESTATE_H
 #define MOVESTATE_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <atomic>
 #include <memory>
 #include <string>

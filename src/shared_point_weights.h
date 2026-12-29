@@ -1,7 +1,7 @@
 #ifndef SHARED_POINT_WEIGHTS_H
 #define SHARED_POINT_WEIGHTS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <vector>
 #include <cmath>

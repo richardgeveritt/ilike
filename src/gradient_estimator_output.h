@@ -1,8 +1,7 @@
 #ifndef GRADIENTESTIMATOROUTPUT_H
 #define GRADIENTESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <string>
 #include "particle.h"

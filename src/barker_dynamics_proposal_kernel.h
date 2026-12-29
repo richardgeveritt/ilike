@@ -1,10 +1,9 @@
 #ifndef BARKERDYNAMICSPROPOSALKERNEL_H
 #define BARKERDYNAMICSPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <functional>
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 

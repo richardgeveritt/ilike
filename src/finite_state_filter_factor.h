@@ -1,8 +1,7 @@
 #ifndef FINITESTATEFILTERFACTOR_H
 #define FINITESTATEFILTERFACTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include <string>

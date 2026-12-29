@@ -1,8 +1,7 @@
 #ifndef PRETUNEADAPTOR_H
 #define PRETUNEADAPTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "esjd_adaptor.h"
 

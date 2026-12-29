@@ -1,9 +1,8 @@
 #ifndef TRANSFORMEDPROPOSALKERNEL_H
 #define TRANSFORMEDPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 

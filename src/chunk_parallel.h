@@ -1,7 +1,7 @@
 #ifndef CHUNK_PARALLEL_H
 #define CHUNK_PARALLEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <RcppParallel.h>
 #include <exception>

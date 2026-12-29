@@ -1,7 +1,7 @@
 #ifndef GIVENPRIORPROPOSALKERNEL_H
 #define GIVENPRIORPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "custom_independent_proposal_kernel.h"
 #include "ilike_header.h"
 #include <memory>

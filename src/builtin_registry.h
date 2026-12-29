@@ -8,7 +8,7 @@
 // built-in gets the same checks, keyword arguments and named run-time
 // constants, whichever front end produced the call.
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 
 #include <functional>
 #include <limits>

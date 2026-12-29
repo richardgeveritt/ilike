@@ -1,7 +1,7 @@
 #ifndef PROPOSALTARGET_H
 #define PROPOSALTARGET_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <cstdint>
 #include "parameters.h"

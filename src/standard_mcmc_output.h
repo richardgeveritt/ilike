@@ -1,10 +1,9 @@
 #ifndef STANDARDMCMCOUTPUT_H
 #define STANDARDMCMCOUTPUT_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
 #include <map>
-using namespace Rcpp;
 
 #include <vector>
 #include "move_output.h"

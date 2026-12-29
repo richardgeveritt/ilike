@@ -1,8 +1,7 @@
 #ifndef SEMCMCTERMINATION_H
 #define SEMCMCTERMINATION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "mcmc_termination.h"

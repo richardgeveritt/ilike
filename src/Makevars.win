@@ -29,7 +29,7 @@ PCH_FLAGS = $(ALL_CPPFLAGS) $(ALL_CXXFLAGS)
 .PHONY: all
 all: $(SHLIB)
 
-pch.h.gch: pch.h
+pch.h.gch: pch.h linear_algebra.h ../inst/include/ilike_base.h
 	$(CXX) $(PCH_FLAGS) -x c++-header -o $@ $<
 
 PKG_CXXFLAGS += -include pch.h

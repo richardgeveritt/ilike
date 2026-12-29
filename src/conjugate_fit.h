@@ -1,7 +1,7 @@
 #ifndef CONJUGATEFIT_H
 #define CONJUGATEFIT_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <cmath>
 
 namespace ilike

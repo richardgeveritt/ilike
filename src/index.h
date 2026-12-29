@@ -1,8 +1,7 @@
 #ifndef INDEX_H
 #define INDEX_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 namespace ilike
 {

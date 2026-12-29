@@ -1,8 +1,7 @@
 #ifndef BRIDGELIKELIHOODESTIMATOR_H
 #define BRIDGELIKELIHOODESTIMATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include <string>

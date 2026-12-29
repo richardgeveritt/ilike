@@ -6,7 +6,7 @@
 
 #include <typeinfo>
 #include "hooks.h"
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <cctype>
 #include <cmath>
 

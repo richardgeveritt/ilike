@@ -1,8 +1,7 @@
 #ifndef UNNORMALISEDGRADIENTESTIMATOROUTPUT_H
 #define UNNORMALISEDGRADIENTESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "likelihood_estimator_output.h"
 

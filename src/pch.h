@@ -1,1 +1,1 @@
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"

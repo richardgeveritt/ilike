@@ -1,8 +1,7 @@
 #ifndef ENKGAUSSIANMEASUREMENTCOVARIANCEESTIMATOROUTPUT_H
 #define ENKGAUSSIANMEASUREMENTCOVARIANCEESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "gaussian_measurement_covariance_estimator_output.h"

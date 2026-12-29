@@ -1,9 +1,8 @@
 #ifndef GAUSSIANDENSITYESTIMATOROUTPUT_H
 #define GAUSSIANDENSITYESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include "density_estimator_output.h"
 

@@ -1,7 +1,7 @@
 #ifndef DATATRANSFORM_H
 #define DATATRANSFORM_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <string>
 #include "parameters.h"
 #include "ilike_spectral.h"

@@ -1,8 +1,7 @@
 #ifndef ESSSMCCRITERION_H
 #define ESSSMCCRITERION_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "smc_criterion.h"

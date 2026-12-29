@@ -1,8 +1,7 @@
 #ifndef SYMMETRICPROPOSALKERNEL_H
 #define SYMMETRICPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 

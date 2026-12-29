@@ -1,9 +1,8 @@
 #ifndef COMPOSITEINDEPENDENTPROPOSALKERNEL_H
 #define COMPOSITEINDEPENDENTPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 

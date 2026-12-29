@@ -1,7 +1,7 @@
 #ifndef PATHCACHETRANSFORMATION_H
 #define PATHCACHETRANSFORMATION_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "smc_transformation.h"
 
 namespace ilike

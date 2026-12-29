@@ -1,7 +1,7 @@
 #ifndef PROXIMALLANGEVINPROPOSALKERNEL_H
 #define PROXIMALLANGEVINPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <vector>
 #include "langevin_proposal_kernel.h"
 

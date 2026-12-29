@@ -1,8 +1,7 @@
 #ifndef SLICEMCMC_H
 #define SLICEMCMC_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "metropolis_hastings_mcmc.h"
 

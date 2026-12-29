@@ -1,8 +1,7 @@
 #ifndef CUSTOMGUIDEDINDEPENDENTPROPOSALKERNEL_H
 #define CUSTOMGUIDEDINDEPENDENTPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 

@@ -1,9 +1,8 @@
 #ifndef ENSEMBLEKALMAN_H
 #define ENSEMBLEKALMAN_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <vector>
 #include <string>

@@ -1,8 +1,7 @@
 #ifndef STACKEDKALMANPREDICTOR_H
 #define STACKEDKALMANPREDICTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "exact_kalman_predictor.h"

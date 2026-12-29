@@ -1,9 +1,8 @@
 #ifndef HMCGRADIENTCACHE_H
 #define HMCGRADIENTCACHE_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include "gradient_estimator_output.h"
 

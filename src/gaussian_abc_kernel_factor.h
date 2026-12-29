@@ -1,8 +1,7 @@
 #ifndef GAUSSIANABCKERNELFACTOR_H
 #define GAUSSIANABCKERNELFACTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "abc_kernel_factor.h"

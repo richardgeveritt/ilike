@@ -2,8 +2,7 @@
 #define SMCPATH_H
 
 #include "resampling_scheme.h"
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <condition_variable>
 #include <memory>

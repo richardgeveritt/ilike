@@ -1,8 +1,7 @@
 #ifndef PCNLANGEVINPROPOSALKERNEL_H
 #define PCNLANGEVINPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "langevin_proposal_kernel.h"
 #include "subspace_basis.h"

@@ -1,8 +1,7 @@
 #ifndef GRIDKERNELS_H
 #define GRIDKERNELS_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "gamma_distribution_factor.h"
 #include "gamma_independent_proposal_kernel.h"

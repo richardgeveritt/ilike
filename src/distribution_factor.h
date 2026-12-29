@@ -1,8 +1,7 @@
 #ifndef DISTRIBUTIONFACTOR_H
 #define DISTRIBUTIONFACTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "factor.h"
 

@@ -1,9 +1,8 @@
 #ifndef ENSEMBLEKALMANOUTPUT_H
 #define ENSEMBLEKALMANOUTPUT_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <deque>
 #include <chrono>

@@ -1,8 +1,7 @@
 #ifndef VECTORINDEX_H
 #define VECTORINDEX_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "index.h"

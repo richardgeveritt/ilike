@@ -1,7 +1,7 @@
 #ifndef COVARIANCETOOLS_H
 #define COVARIANCETOOLS_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <string>
 #include <vector>
 

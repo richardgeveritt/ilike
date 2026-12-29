@@ -1,8 +1,7 @@
 #ifndef SCORINGRULEDENSITYESTIMATOROUTPUT_H
 #define SCORINGRULEDENSITYESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "density_estimator_output.h"
 

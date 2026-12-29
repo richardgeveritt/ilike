@@ -1,8 +1,7 @@
 #ifndef DUALAVERAGINGADAPTOR_H
 #define DUALAVERAGINGADAPTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <string>
 #include <vector>

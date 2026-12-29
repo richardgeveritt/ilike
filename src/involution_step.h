@@ -1,8 +1,7 @@
 #ifndef INVOLUTIONSTEP_H
 #define INVOLUTIONSTEP_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <atomic>
 #include <memory>

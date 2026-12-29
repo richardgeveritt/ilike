@@ -1,8 +1,7 @@
 #ifndef GENERICMEASUREMENTCOVARIANCEESTIMATOROUTPUT_H
 #define GENERICMEASUREMENTCOVARIANCEESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "measurement_covariance_estimator_output.h"
 

@@ -1,7 +1,7 @@
 #ifndef RECIPE_FROM_R_H
 #define RECIPE_FROM_R_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "recipe_value.h"
 
 namespace ilike

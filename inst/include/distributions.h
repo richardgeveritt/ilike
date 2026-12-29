@@ -7,7 +7,7 @@
 #ifndef SIMULATION
 #define SIMULATION
 
-#include <RcppArmadillo.h>
+#include "ilike_base.h"
 
 #include <boost/math/special_functions/gamma.hpp>
 #include <boost/random/discrete_distribution.hpp>

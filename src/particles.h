@@ -2,11 +2,10 @@
 #define PARTICLES_H
 
 #include "resampling_scheme.h"
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
 #include <iostream>
 
-using namespace Rcpp;
 
 #include "particle.h"
 #include "sample_store.h"

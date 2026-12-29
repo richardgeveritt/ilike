@@ -1,4 +1,4 @@
-#include <Rcpp.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include "cancellation_plan.h"
 

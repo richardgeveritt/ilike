@@ -3,9 +3,8 @@
 
 #include "factor_needs.h"
 #include "hooks.h"
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include "kernel.h"
 #include "particle.h"

@@ -1,7 +1,7 @@
 #ifndef ENGINEMODELSIMULATOR_H
 #define ENGINEMODELSIMULATOR_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "custom_independent_proposal_kernel.h"
 #include "smc_path.h"
 

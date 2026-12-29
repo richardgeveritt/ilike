@@ -1,7 +1,7 @@
 #ifndef RQMCTRANSFORM_H
 #define RQMCTRANSFORM_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <cstdint>
 #include <string>
 #include <vector>

@@ -2,9 +2,8 @@
 #define PARTICLE_H
 
 #include "particle_tuning.h"
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 #include <vector>
 #include <iostream>
 #include <boost/unordered_map.hpp>

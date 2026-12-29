@@ -1,8 +1,7 @@
 #ifndef SYMMETRICSCANMCMC_H
 #define SYMMETRICSCANMCMC_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 #include "deterministic_scan_mcmc.h"

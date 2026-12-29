@@ -6,8 +6,7 @@
 #ifndef UTILS_H
 #define UTILS_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "ilike_base.h"
 
 #include <vector>
 #include <functional>
@@ -79,7 +78,7 @@ inline arma::rowvec mean_wt(const arma::mat &x,
                             const arma::colvec &wt)
 {
   if (wt.n_rows!=x.n_rows)
-    Rcpp::stop("meanwt - matrix and weight sizes don't match.");
+    ilike::stop_in_header("meanwt - matrix and weight sizes don't match.");
   arma::mat wt_mat = repmat(wt,1,x.n_cols);
   return arma::sum(wt_mat % x,0);
 }
@@ -282,7 +281,7 @@ inline Parameters list_to_parameters(const Rcpp::List &list)
       }
       else if (Rf_isVector(list[i]))
       {
-        output[Rcpp::as<std::string>(names[i])] = arma::mat(Rcpp::as<arma::vec>(Rcpp::as<NumericVector>(list[i])));
+        output[Rcpp::as<std::string>(names[i])] = arma::mat(Rcpp::as<arma::vec>(Rcpp::as<Rcpp::NumericVector>(list[i])));
       }
       else
       {

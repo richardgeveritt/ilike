@@ -1,8 +1,7 @@
 #ifndef DELAYEDREJECTIONMCMC_H
 #define DELAYEDREJECTIONMCMC_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include "metropolis_hastings_mcmc.h"

@@ -1,8 +1,7 @@
 #ifndef EXACTLIKELIHOODESTIMATOR_H
 #define EXACTLIKELIHOODESTIMATOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 

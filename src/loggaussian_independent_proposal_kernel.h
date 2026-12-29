@@ -1,8 +1,7 @@
 #ifndef LOGGAUSSIANINDEPENDENTPROPOSALKERNEL_H
 #define LOGGAUSSIANINDEPENDENTPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <vector>
 

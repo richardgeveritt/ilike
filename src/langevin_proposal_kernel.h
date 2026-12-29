@@ -1,10 +1,9 @@
 #ifndef LANGEVINPROPOSALKERNEL_H
 #define LANGEVINPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
 #include <map>
-using namespace Rcpp;
 
 #include <vector>
 

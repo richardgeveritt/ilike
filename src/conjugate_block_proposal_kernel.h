@@ -1,8 +1,7 @@
 #ifndef CONJUGATEBLOCKPROPOSALKERNEL_H
 #define CONJUGATEBLOCKPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "hmc_proposal_kernel.h"
 

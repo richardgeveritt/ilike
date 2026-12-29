@@ -1,7 +1,7 @@
 #ifndef RECIPE_VALUE_H
 #define RECIPE_VALUE_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 
 #include <initializer_list>

@@ -3,8 +3,7 @@
 
 #include "discrepancy.h"
 #include "scoring_rule_density_estimator.h"
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "likelihood_estimator.h"
 #include "transform.h"

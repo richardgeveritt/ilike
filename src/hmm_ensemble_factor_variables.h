@@ -1,9 +1,8 @@
 #ifndef HMMENSEMBLEFACTORVARIABLES_H
 #define HMMENSEMBLEFACTORVARIABLES_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 #include "ensemble_factor_variables.h"

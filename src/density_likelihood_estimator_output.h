@@ -2,9 +2,8 @@
 #define DensityLikelihoodEstimatorOutput_H
 
 #include <map>
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <string>
 

@@ -1,8 +1,7 @@
 #ifndef SQUAREROOTENSEMBLESHIFTER_H
 #define SQUAREROOTENSEMBLESHIFTER_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "ensemble_shifter.h"
 

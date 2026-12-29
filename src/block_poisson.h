@@ -1,7 +1,7 @@
 #ifndef BLOCKPOISSON_H
 #define BLOCKPOISSON_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <cstdint>
 #include <vector>
 #include "distributions.h"

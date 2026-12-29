@@ -1,9 +1,8 @@
 #ifndef LIKELIHOODESTIMATOROUTPUT_H
 #define LIKELIHOODESTIMATOROUTPUT_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
-using namespace Rcpp;
 
 #include <vector>
 #include <iostream>

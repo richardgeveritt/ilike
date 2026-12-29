@@ -73,7 +73,7 @@ std::vector<Parameters> make_initial_points(const Rcpp::List &initial_values) {
     if (Rf_isNewList(initial_values[i])) {
       Rcpp::List list_params = initial_values[i];
       if (list_params.size() > 0) {
-        CharacterVector names = list_params.names();
+        Rcpp::CharacterVector names = list_params.names();
 
         for (size_t i = 0; i < names.size(); ++i) {
           // (a matrix first: the vector test is also true for a matrix,
@@ -86,9 +86,9 @@ std::vector<Parameters> make_initial_points(const Rcpp::List &initial_values) {
             current_parameters[Rcpp::as<std::string>(names[i])] = param;
           } else if (isNumericVectorInList(recipe_from_R(list_params),
                                            Rcpp::as<std::string>(names[i]))) {
-            NumericVector param = list_params[Rcpp::as<std::string>(names[i])];
+            Rcpp::NumericVector param = list_params[Rcpp::as<std::string>(names[i])];
             current_parameters[Rcpp::as<std::string>(names[i])] =
-                as<arma::colvec>(param);
+                Rcpp::as<arma::colvec>(param);
           } else if (isNumericMatrixInList(recipe_from_R(list_params),
                                            Rcpp::as<std::string>(names[i]))) {
             arma::mat param = list_params[Rcpp::as<std::string>(names[i])];
@@ -3811,7 +3811,7 @@ Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::Li
 
 // Factor numbers given by the user in evaluate_log are 1-based (as in .ilike
 // files); C++ indexes the factors from 0.
-VectorIndex* user_factor_index(const IntegerVector &index_in,
+VectorIndex* user_factor_index(const Rcpp::IntegerVector &index_in,
                                size_t number_of_factors)
 {
   std::vector<size_t> indices_in;
@@ -3872,7 +3872,7 @@ arma::mat do_evaluate_gradient_log(const Rcpp::List &model_R,
                                    const Rcpp::List &model_parameters_R,
                                    const Rcpp::List &parameters_in,
                                    const std::string &variable,
-                                   const IntegerVector &index_in,
+                                   const Rcpp::IntegerVector &index_in,
                                    size_t seed)
 {
   RecipeValue model = recipe_from_R(model_R);
@@ -3981,7 +3981,7 @@ arma::mat do_evaluate_hessian_log(const Rcpp::List &model_R,
                                   const Rcpp::List &model_parameters_R,
                                   const Rcpp::List &parameters_in,
                                   const std::vector<std::string> &variables,
-                                  const IntegerVector &index_in,
+                                  const Rcpp::IntegerVector &index_in,
                                   size_t seed)
 {
   RecipeValue model = recipe_from_R(model_R);
@@ -4031,7 +4031,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
                                            const Rcpp::List &parameters_in,
                                            const arma::mat &points,
                                            const std::string &variable,
-                                           const IntegerVector &index_in,
+                                           const Rcpp::IntegerVector &index_in,
                                            size_t draws,
                                            size_t seed)
 {
@@ -4252,7 +4252,7 @@ Rcpp::NumericVector do_evaluate_log(const Rcpp::List &model_R,
                        const Rcpp::List &model_parameters_R,
                        const Rcpp::List &algorithm_parameter_list_R,
                        const Rcpp::List &parameters_in,
-                       const IntegerVector &index_in,
+                       const Rcpp::IntegerVector &index_in,
                        const std::string &results_name_in,
                        size_t seed)
 {
@@ -4364,7 +4364,7 @@ Rcpp::NumericVector do_evaluate_log(const Rcpp::List &model_R,
 double do_predictive_score(const Rcpp::List &model_R,
                            const Rcpp::List &model_parameters_R,
                            const Rcpp::List &particles_in,
-                           const NumericVector &log_weights_in,
+                           const Rcpp::NumericVector &log_weights_in,
                            int factor_in,
                            size_t points_per_particle,
                            const Rcpp::List &test_in,
@@ -4413,7 +4413,7 @@ double do_predictive_score(const Rcpp::List &model_R,
 // as model statements (number factor_in, from 1), each at parameters_in; an
 // empty vector for a factor that is not made of terms
 // [[Rcpp::export]]
-NumericVector do_evaluate_terms(const Rcpp::List &model_R,
+Rcpp::NumericVector do_evaluate_terms(const Rcpp::List &model_R,
                                 const Rcpp::List &model_parameters_R,
                                 const Rcpp::List &parameters_in,
                                 int factor_in,
@@ -4457,15 +4457,15 @@ NumericVector do_evaluate_terms(const Rcpp::List &model_R,
       {
         Parameters parameters = list_to_parameters(parameters_in);
         std::vector<double> values = pro->term_values(parameters);
-        return NumericVector(values.begin(), values.end());
+        return Rcpp::NumericVector(values.begin(), values.end());
       }
   if (plate == NULL)
-    return NumericVector(0);
+    return Rcpp::NumericVector(0);
   Parameters parameters = list_to_parameters(parameters_in);
   plate->setup(parameters);
   delete plate->initialise(); // (the plate's terms are built with its first output)
   std::vector<double> values = plate->term_values(parameters);
-  return NumericVector(values.begin(), values.end());
+  return Rcpp::NumericVector(values.begin(), values.end());
 }
 
 // (RL2) the model's data (with any data_override applied), as a named list of
@@ -4623,8 +4623,8 @@ Rcpp::List shared_point_weights_check(const Rcpp::List &points_per_particle,
   arma::colvec all_normalised_log_weights;
   shared_point_weights(points, normalised_log_weights, all_points,
                        all_normalised_log_weights);
-  return Rcpp::List::create(Named("points") = vector_of_parameters_to_mat("x", all_points),
-                      Named("log_weights") = all_normalised_log_weights);
+  return Rcpp::List::create(Rcpp::Named("points") = vector_of_parameters_to_mat("x", all_points),
+                      Rcpp::Named("log_weights") = all_normalised_log_weights);
 }
 
 // (C2300) copy_audit's subsample: all of the data
@@ -4689,9 +4689,9 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   }
 
   std::vector<std::string> messages;
-  NumericVector original(likelihood_estimators.size(), NA_REAL);
-  NumericVector copy(likelihood_estimators.size(), NA_REAL);
-  NumericVector original_again(likelihood_estimators.size(), NA_REAL);
+  Rcpp::NumericVector original(likelihood_estimators.size(), NA_REAL);
+  Rcpp::NumericVector copy(likelihood_estimators.size(), NA_REAL);
+  Rcpp::NumericVector original_again(likelihood_estimators.size(), NA_REAL);
   for (size_t i = 0; i < likelihood_estimators.size(); ++i) {
     std::string message = "";
     try {
@@ -4711,7 +4711,7 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
 
   // one MCMC move by the move and by its copy
   std::string mcmc_message = "";
-  NumericVector mcmc_values(3, NA_REAL);
+  Rcpp::NumericVector mcmc_values(3, NA_REAL);
   arma::mat subsample_chains;
   std::string subsample_message = "";
   VectorFactors *factors = new VectorFactors(likelihood_estimators);
@@ -4777,13 +4777,13 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   if (full_index != NULL)
     delete full_index;
 
-  return Rcpp::List::create(Named("original") = original, Named("copy") = copy,
-                      Named("original_again") = original_again,
-                      Named("messages") = messages,
-                      Named("mcmc") = mcmc_values,
-                      Named("mcmc_message") = mcmc_message,
-                      Named("subsample_chains") = subsample_chains,
-                      Named("subsample_message") = subsample_message);
+  return Rcpp::List::create(Rcpp::Named("original") = original, Rcpp::Named("copy") = copy,
+                      Rcpp::Named("original_again") = original_again,
+                      Rcpp::Named("messages") = messages,
+                      Rcpp::Named("mcmc") = mcmc_values,
+                      Rcpp::Named("mcmc_message") = mcmc_message,
+                      Rcpp::Named("subsample_chains") = subsample_chains,
+                      Rcpp::Named("subsample_message") = subsample_message);
 }
 
 // Record R's main thread when the package is loaded, for the interrupt

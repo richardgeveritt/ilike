@@ -1,10 +1,9 @@
 #ifndef FACTORVARIABLES_H
 #define FACTORVARIABLES_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "hooks.h"
 #include <map>
-using namespace Rcpp;
 
 #include "parameters.h"
 #include "distributions.h"

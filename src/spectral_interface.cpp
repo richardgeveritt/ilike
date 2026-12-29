@@ -1,7 +1,7 @@
 // (WH stage 3, dev/algorithms/state-space.md Q13) the spectral density of a
 // sampled linear SDE for R's sde_spectrum() (the same code as the Whittle
 // likelihood's, ilike_spectral.h)
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include "ilike_spectral.h"
 
 // [[Rcpp::export]]

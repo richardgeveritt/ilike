@@ -1,8 +1,7 @@
 #ifndef LIKELIHOODFACTOR_H
 #define LIKELIHOODFACTOR_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include "factor.h"
 #include "distributions.h"

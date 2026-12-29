@@ -3,8 +3,7 @@
 
 // [[Rcpp::interfaces(r, cpp)]]
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "ilike_base.h"
 
 #include "parameters.h"
 #include "distributions.h"
@@ -159,13 +158,13 @@ typedef double (*PowerFunctionPtr)(const Parameters &current_state,
 
 
 
-typedef double (*EstimateLogLikelihoodPtr)(const List &inputs, const List &observed_data, const List &auxiliary_variables);
+typedef double (*EstimateLogLikelihoodPtr)(const Rcpp::List &inputs, const Rcpp::List &observed_data, const Rcpp::List &auxiliary_variables);
 
 //typedef List (*SimulateModelPtr)(const List &inputs, const List &observed_data);
 
-typedef List (*SimulateAuxiliaryVariablesPtr)(const List &inputs, const List &observed_data);
+typedef Rcpp::List (*SimulateAuxiliaryVariablesPtr)(const Rcpp::List &inputs, const Rcpp::List &observed_data);
 
-typedef XPtr<EstimateLogLikelihoodPtr> (*SetupLikelihoodEstimatorPtr)(const List &inputs, const List &auxiliary_variables);
+typedef Rcpp::XPtr<EstimateLogLikelihoodPtr> (*SetupLikelihoodEstimatorPtr)(const Rcpp::List &inputs, const Rcpp::List &auxiliary_variables);
 
 typedef double (*EvaluateLogABCKernelPtr)(const arma::colvec &simulated_stats,
                                           const arma::colvec &observed_stats,
@@ -173,11 +172,11 @@ typedef double (*EvaluateLogABCKernelPtr)(const arma::colvec &simulated_stats,
 
 //typedef arma::colvec (*SummaryStatisticsPtr)(const List &observed_data);
 
-typedef List (*GetDataFromSimulationPtr)(const List &simulation);
+typedef Rcpp::List (*GetDataFromSimulationPtr)(const Rcpp::List &simulation);
 
 typedef Data (*DataPtr)();
 
-typedef NumericVector (*NumericVectorPtr)();
+typedef Rcpp::NumericVector (*NumericVectorPtr)();
 
 typedef std::string (*StringPtr)();
 
@@ -275,211 +274,211 @@ typedef std::string (*StringPtr)();
 
 inline EvaluateLogDistributionPtr load_evaluate_log_distribution(const SEXP &evaluate_log_distribution_SEXP)
 {
-  XPtr<EvaluateLogDistributionPtr> evaluate_log_distribution_XPtr(evaluate_log_distribution_SEXP);
+  Rcpp::XPtr<EvaluateLogDistributionPtr> evaluate_log_distribution_XPtr(evaluate_log_distribution_SEXP);
   return *evaluate_log_distribution_XPtr;
 }
 
 inline EvaluateGradientLogDistributionPtr load_evaluate_gradient_log_distribution(const SEXP &evaluate_gradient_log_distribution_SEXP)
 {
-  XPtr<EvaluateGradientLogDistributionPtr> evaluate_gradient_log_distribution_XPtr(evaluate_gradient_log_distribution_SEXP);
+  Rcpp::XPtr<EvaluateGradientLogDistributionPtr> evaluate_gradient_log_distribution_XPtr(evaluate_gradient_log_distribution_SEXP);
   return *evaluate_gradient_log_distribution_XPtr;
 }
 
 inline EvaluateGradientLogLikelihoodPtr load_evaluate_gradient_log_likelihood(const SEXP &evaluate_gradient_log_likelihood_SEXP)
 {
-  XPtr<EvaluateGradientLogLikelihoodPtr> evaluate_gradient_log_likelihood_XPtr(evaluate_gradient_log_likelihood_SEXP);
+  Rcpp::XPtr<EvaluateGradientLogLikelihoodPtr> evaluate_gradient_log_likelihood_XPtr(evaluate_gradient_log_likelihood_SEXP);
   return *evaluate_gradient_log_likelihood_XPtr;
 }
 
 inline EvaluateSecondGradientLogDistributionPtr load_evaluate_second_gradient_log_distribution(const SEXP &evaluate_second_gradient_log_distribution_SEXP)
 {
-  XPtr<EvaluateSecondGradientLogDistributionPtr> XPtr_in(evaluate_second_gradient_log_distribution_SEXP);
+  Rcpp::XPtr<EvaluateSecondGradientLogDistributionPtr> XPtr_in(evaluate_second_gradient_log_distribution_SEXP);
   return *XPtr_in;
 }
 
 inline EvaluateSecondGradientLogLikelihoodPtr load_evaluate_second_gradient_log_likelihood(const SEXP &evaluate_second_gradient_log_likelihood_SEXP)
 {
-  XPtr<EvaluateSecondGradientLogLikelihoodPtr> XPtr_in(evaluate_second_gradient_log_likelihood_SEXP);
+  Rcpp::XPtr<EvaluateSecondGradientLogLikelihoodPtr> XPtr_in(evaluate_second_gradient_log_likelihood_SEXP);
   return *XPtr_in;
 }
 
 inline SimulateDistributionPtr load_simulate_distribution(const SEXP &simulate_distribution_SEXP)
 {
-  XPtr<SimulateDistributionPtr> simulate_distribution_XPtr(simulate_distribution_SEXP);
+  Rcpp::XPtr<SimulateDistributionPtr> simulate_distribution_XPtr(simulate_distribution_SEXP);
   return *simulate_distribution_XPtr;
 }
 
 inline EvaluateLogGuidedDistributionPtr load_evaluate_log_guided_distribution(const SEXP &evaluate_log_guided_distribution_SEXP)
 {
-  XPtr<EvaluateLogGuidedDistributionPtr> evaluate_log_guided_distribution_XPtr(evaluate_log_guided_distribution_SEXP);
+  Rcpp::XPtr<EvaluateLogGuidedDistributionPtr> evaluate_log_guided_distribution_XPtr(evaluate_log_guided_distribution_SEXP);
   return *evaluate_log_guided_distribution_XPtr;
 }
 
 inline SimulateGuidedDistributionPtr load_simulate_guided_distribution(const SEXP &simulate_guided_distribution_SEXP)
 {
-  XPtr<SimulateGuidedDistributionPtr> simulate_guided_distribution_XPtr(simulate_guided_distribution_SEXP);
+  Rcpp::XPtr<SimulateGuidedDistributionPtr> simulate_guided_distribution_XPtr(simulate_guided_distribution_SEXP);
   return *simulate_guided_distribution_XPtr;
 }
 
 inline EvaluateLogIndependentProposalPtr load_evaluate_log_independent_proposal(const SEXP &evaluate_log_independent_proposal_SEXP)
 {
-  XPtr<EvaluateLogIndependentProposalPtr> evaluate_log_independent_proposal_XPtr(evaluate_log_independent_proposal_SEXP);
+  Rcpp::XPtr<EvaluateLogIndependentProposalPtr> evaluate_log_independent_proposal_XPtr(evaluate_log_independent_proposal_SEXP);
   return *evaluate_log_independent_proposal_XPtr;
 }
 
 inline SimulateGuidedIndependentProposalPtr load_guided_simulate_independent_proposal(const SEXP &simulate_guided_independent_proposal_SEXP)
 {
-  XPtr<SimulateGuidedIndependentProposalPtr> simulate_guided_distribution_XPtr(simulate_guided_independent_proposal_SEXP);
+  Rcpp::XPtr<SimulateGuidedIndependentProposalPtr> simulate_guided_distribution_XPtr(simulate_guided_independent_proposal_SEXP);
   return *simulate_guided_distribution_XPtr;
 }
 
 inline EvaluateLogGuidedIndependentProposalPtr load_evaluate_log_guided_independent_proposal(const SEXP &evaluate_log_guided_independent_proposal_SEXP)
 {
-  XPtr<EvaluateLogGuidedIndependentProposalPtr> evaluate_log_guided_independent_proposal_XPtr(evaluate_log_guided_independent_proposal_SEXP);
+  Rcpp::XPtr<EvaluateLogGuidedIndependentProposalPtr> evaluate_log_guided_independent_proposal_XPtr(evaluate_log_guided_independent_proposal_SEXP);
   return *evaluate_log_guided_independent_proposal_XPtr;
 }
 
 inline SimulateGuidedIndependentProposalPtr load_simulate_guided_independent_proposal(const SEXP &simulate_guided_independent_proposal_SEXP)
 {
-  XPtr<SimulateGuidedIndependentProposalPtr> simulate_guided_independent_proposal_XPtr(simulate_guided_independent_proposal_SEXP);
+  Rcpp::XPtr<SimulateGuidedIndependentProposalPtr> simulate_guided_independent_proposal_XPtr(simulate_guided_independent_proposal_SEXP);
   return *simulate_guided_independent_proposal_XPtr;
 }
 
 inline SimulateIndependentProposalPtr load_simulate_independent_proposal(const SEXP &simulate_independent_proposal_SEXP)
 {
-  XPtr<SimulateIndependentProposalPtr> simulate_independent_proposal_XPtr(simulate_independent_proposal_SEXP);
+  Rcpp::XPtr<SimulateIndependentProposalPtr> simulate_independent_proposal_XPtr(simulate_independent_proposal_SEXP);
   return *simulate_independent_proposal_XPtr;
 }
 
 inline EvaluateLogNoParamsMCMCProposalPtr load_evaluate_log_no_params_mcmc_proposal(const SEXP &evaluate_log_no_params_mcmc_proposal_SEXP)
 {
-  XPtr<EvaluateLogNoParamsMCMCProposalPtr> evaluate_log_no_params_mcmc_proposal_XPtr(evaluate_log_no_params_mcmc_proposal_SEXP);
+  Rcpp::XPtr<EvaluateLogNoParamsMCMCProposalPtr> evaluate_log_no_params_mcmc_proposal_XPtr(evaluate_log_no_params_mcmc_proposal_SEXP);
   return *evaluate_log_no_params_mcmc_proposal_XPtr;
 }
 
 inline SimulateNoParamsMCMCProposalPtr load_simulate_no_params_mcmc_proposal(const SEXP &simulate_no_params_mcmc_proposal_SEXP)
 {
-  XPtr<SimulateNoParamsMCMCProposalPtr> simulate_no_params_mcmc_proposal_XPtr(simulate_no_params_mcmc_proposal_SEXP);
+  Rcpp::XPtr<SimulateNoParamsMCMCProposalPtr> simulate_no_params_mcmc_proposal_XPtr(simulate_no_params_mcmc_proposal_SEXP);
   return *simulate_no_params_mcmc_proposal_XPtr;
 }
 
 inline EvaluateLogGuidedNoParamsMCMCProposalPtr load_evaluate_log_guided_no_params_mcmc_proposal(const SEXP &evaluate_log_mcmc_guided_no_params_proposal_SEXP)
 {
-  XPtr<EvaluateLogGuidedNoParamsMCMCProposalPtr> evaluate_log_mcmc_guided_no_params_proposal_XPtr(evaluate_log_mcmc_guided_no_params_proposal_SEXP);
+  Rcpp::XPtr<EvaluateLogGuidedNoParamsMCMCProposalPtr> evaluate_log_mcmc_guided_no_params_proposal_XPtr(evaluate_log_mcmc_guided_no_params_proposal_SEXP);
   return *evaluate_log_mcmc_guided_no_params_proposal_XPtr;
 }
 
 inline SimulateGuidedNoParamsMCMCProposalPtr load_simulate_guided_no_params_mcmc_proposal(const SEXP &simulate_mcmc_guided_no_params_proposal_SEXP)
 {
-  XPtr<SimulateGuidedNoParamsMCMCProposalPtr> simulate_mcmc_guided_no_params_proposal_XPtr(simulate_mcmc_guided_no_params_proposal_SEXP);
+  Rcpp::XPtr<SimulateGuidedNoParamsMCMCProposalPtr> simulate_mcmc_guided_no_params_proposal_XPtr(simulate_mcmc_guided_no_params_proposal_SEXP);
   return *simulate_mcmc_guided_no_params_proposal_XPtr;
 }
 
 inline EvaluateLogMCMCProposalPtr load_evaluate_log_mcmc_proposal(const SEXP &evaluate_log_mcmc_proposal_SEXP)
 {
-  XPtr<EvaluateLogMCMCProposalPtr> evaluate_log_mcmc_proposal_XPtr(evaluate_log_mcmc_proposal_SEXP);
+  Rcpp::XPtr<EvaluateLogMCMCProposalPtr> evaluate_log_mcmc_proposal_XPtr(evaluate_log_mcmc_proposal_SEXP);
   return *evaluate_log_mcmc_proposal_XPtr;
 }
 
 inline AdaptProposalPtr load_adapt_proposal(const SEXP &adapt_proposal_SEXP)
 {
-  XPtr<AdaptProposalPtr> adapt_proposal_XPtr(adapt_proposal_SEXP);
+  Rcpp::XPtr<AdaptProposalPtr> adapt_proposal_XPtr(adapt_proposal_SEXP);
   return *adapt_proposal_XPtr;
 }
 
 inline SimulateMCMCProposalPtr load_simulate_mcmc_proposal(const SEXP &simulate_mcmc_proposal_SEXP)
 {
-  XPtr<SimulateMCMCProposalPtr> simulate_mcmc_proposal_XPtr(simulate_mcmc_proposal_SEXP);
+  Rcpp::XPtr<SimulateMCMCProposalPtr> simulate_mcmc_proposal_XPtr(simulate_mcmc_proposal_SEXP);
   return *simulate_mcmc_proposal_XPtr;
 }
 
 inline EvaluateLogGuidedMCMCProposalPtr load_evaluate_log_guided_mcmc_proposal(const SEXP &evaluate_log_guided_mcmc_proposal_SEXP)
 {
-  XPtr<EvaluateLogGuidedMCMCProposalPtr> evaluate_log_guided_mcmc_proposal_XPtr(evaluate_log_guided_mcmc_proposal_SEXP);
+  Rcpp::XPtr<EvaluateLogGuidedMCMCProposalPtr> evaluate_log_guided_mcmc_proposal_XPtr(evaluate_log_guided_mcmc_proposal_SEXP);
   return *evaluate_log_guided_mcmc_proposal_XPtr;
 }
 
 inline SimulateGuidedMCMCProposalPtr load_simulate_guided_mcmc_proposal(const SEXP &simulate_guided_mcmc_proposal_SEXP)
 {
-  XPtr<SimulateGuidedMCMCProposalPtr> simulate_guided_mcmc_proposal_XPtr(simulate_guided_mcmc_proposal_SEXP);
+  Rcpp::XPtr<SimulateGuidedMCMCProposalPtr> simulate_guided_mcmc_proposal_XPtr(simulate_guided_mcmc_proposal_SEXP);
   return *simulate_guided_mcmc_proposal_XPtr;
 }
 
 inline EvaluateLogLikelihoodPtr load_evaluate_log_likelihood(const SEXP &evaluate_log_likelihood_SEXP)
 {
-  XPtr<EvaluateLogLikelihoodPtr> evaluate_log_likelihood_XPtr(evaluate_log_likelihood_SEXP);
+  Rcpp::XPtr<EvaluateLogLikelihoodPtr> evaluate_log_likelihood_XPtr(evaluate_log_likelihood_SEXP);
   return *evaluate_log_likelihood_XPtr;
 }
 
 inline EstimateLogLikelihoodPtr load_estimate_log_likelihood(const SEXP &estimate_log_likelihood_SEXP)
 {
-  XPtr<EstimateLogLikelihoodPtr> estimate_log_likelihood_XPtr(estimate_log_likelihood_SEXP);
+  Rcpp::XPtr<EstimateLogLikelihoodPtr> estimate_log_likelihood_XPtr(estimate_log_likelihood_SEXP);
   return *estimate_log_likelihood_XPtr;
 }
 
 inline SimulateModelPtr load_simulate_data_model(const SEXP &simulate_data_model_SEXP)
 {
-  XPtr<SimulateModelPtr> simulate_data_model_XPtr(simulate_data_model_SEXP);
+  Rcpp::XPtr<SimulateModelPtr> simulate_data_model_XPtr(simulate_data_model_SEXP);
   return *simulate_data_model_XPtr;
 }
 
 inline SimulateAuxiliaryVariablesPtr load_simulate_auxiliary_variables(const SEXP &simulate_auxiliary_variables_SEXP)
 {
-  XPtr<SimulateAuxiliaryVariablesPtr> simulate_auxiliary_variables_XPtr(simulate_auxiliary_variables_SEXP);
+  Rcpp::XPtr<SimulateAuxiliaryVariablesPtr> simulate_auxiliary_variables_XPtr(simulate_auxiliary_variables_SEXP);
   return *simulate_auxiliary_variables_XPtr;
 }
 
 inline SetupLikelihoodEstimatorPtr load_setup_likelihood_estimator(const SEXP &setup_likelihood_estimator_SEXP)
 {
-  XPtr<SetupLikelihoodEstimatorPtr> setup_likelihood_estimator_XPtr(setup_likelihood_estimator_SEXP);
+  Rcpp::XPtr<SetupLikelihoodEstimatorPtr> setup_likelihood_estimator_XPtr(setup_likelihood_estimator_SEXP);
   return *setup_likelihood_estimator_XPtr;
 }
 
 inline EvaluateLogABCKernelPtr load_evaluate_log_abc_kernel(const SEXP &evaluate_log_abc_kernel_SEXP)
 {
-  XPtr<EvaluateLogABCKernelPtr> evaluate_log_abc_kernel_XPtr(evaluate_log_abc_kernel_SEXP);
+  Rcpp::XPtr<EvaluateLogABCKernelPtr> evaluate_log_abc_kernel_XPtr(evaluate_log_abc_kernel_SEXP);
   return *evaluate_log_abc_kernel_XPtr;
 }
 
 inline SummaryStatisticsPtr load_summary_statistics(const SEXP &summary_statistics_SEXP)
 {
-  XPtr<SummaryStatisticsPtr> summary_statistics_XPtr(summary_statistics_SEXP);
+  Rcpp::XPtr<SummaryStatisticsPtr> summary_statistics_XPtr(summary_statistics_SEXP);
   return *summary_statistics_XPtr;
 }
 
 inline TransformPtr load_transform(const SEXP &transform_SEXP)
 {
-  XPtr<TransformPtr> transform_XPtr(transform_SEXP);
+  Rcpp::XPtr<TransformPtr> transform_XPtr(transform_SEXP);
   return *transform_XPtr;
 }
 
 inline GetDataFromSimulationPtr load_get_data_from_simulation(const SEXP &get_data_from_simulation_SEXP)
 {
-  XPtr<GetDataFromSimulationPtr> get_data_from_simulation_XPtr(get_data_from_simulation_SEXP);
+  Rcpp::XPtr<GetDataFromSimulationPtr> get_data_from_simulation_XPtr(get_data_from_simulation_SEXP);
   return *get_data_from_simulation_XPtr;
 }
 
 inline arma::colvec load_vector(const SEXP &get_vector_SEXP)
 {
-  XPtr<GetNoParamsVectorPtr> get_vector_XPtr(get_vector_SEXP);
+  Rcpp::XPtr<GetNoParamsVectorPtr> get_vector_XPtr(get_vector_SEXP);
   return (*get_vector_XPtr)();
 }
 
 inline arma::mat load_matrix(const SEXP &get_matrix_SEXP)
 {
-  XPtr<GetNoParamsMatrixPtr> get_matrix_XPtr(get_matrix_SEXP);
+  Rcpp::XPtr<GetNoParamsMatrixPtr> get_matrix_XPtr(get_matrix_SEXP);
   return (*get_matrix_XPtr)();
 }
 
 inline GetVectorPtr load_vector_function(const SEXP &get_vector_SEXP)
 {
-  XPtr<GetVectorPtr> get_vector_XPtr(get_vector_SEXP);
+  Rcpp::XPtr<GetVectorPtr> get_vector_XPtr(get_vector_SEXP);
   return *get_vector_XPtr;
 }
 
 inline GetMatrixPtr load_matrix_function(const SEXP &get_matrix_SEXP)
 {
-  XPtr<GetMatrixPtr> get_matrix_XPtr(get_matrix_SEXP);
+  Rcpp::XPtr<GetMatrixPtr> get_matrix_XPtr(get_matrix_SEXP);
   return *get_matrix_XPtr;
 }
 
@@ -489,30 +488,30 @@ inline GetMatrixPtr load_matrix_function(const SEXP &get_matrix_SEXP)
 //   return *observed_data_XPtr;
 // }
 
-inline NumericVector load_numeric_vector(const SEXP &numeric_vector_SEXP)
+inline Rcpp::NumericVector load_numeric_vector(const SEXP &numeric_vector_SEXP)
 {
-  XPtr<NumericVectorPtr> numeric_vector_XPtr(numeric_vector_SEXP);
+  Rcpp::XPtr<NumericVectorPtr> numeric_vector_XPtr(numeric_vector_SEXP);
   //return Parameters();
   return (*numeric_vector_XPtr)();
 }
 
 inline Data load_data(const SEXP &data_SEXP)
 {
-  XPtr<DataPtr> data_XPtr(data_SEXP);
+  Rcpp::XPtr<DataPtr> data_XPtr(data_SEXP);
   //return Parameters();
   return (*data_XPtr)();
 }
 
 inline DataPtr load_data_function(const SEXP &data_SEXP)
 {
-  XPtr<DataPtr> data_XPtr(data_SEXP);
+  Rcpp::XPtr<DataPtr> data_XPtr(data_SEXP);
   //return Parameters();
   return *data_XPtr;
 }
 
 inline std::string load_string(const SEXP &string_SEXP)
 {
-  XPtr<StringPtr> string_XPtr(string_SEXP);
+  Rcpp::XPtr<StringPtr> string_XPtr(string_SEXP);
   //return Parameters();
   return (*string_XPtr)();
 }

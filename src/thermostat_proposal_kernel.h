@@ -1,8 +1,7 @@
 #ifndef THERMOSTATPROPOSALKERNEL_H
 #define THERMOSTATPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <string>
 #include "langevin_proposal_kernel.h"

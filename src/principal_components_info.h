@@ -1,7 +1,7 @@
 #ifndef PRINCIPALCOMPONENTSINFO_H
 #define PRINCIPALCOMPONENTSINFO_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 
 namespace ilike
 {

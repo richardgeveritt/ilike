@@ -1,7 +1,7 @@
 #ifndef DISCRETEGRADIENTPROPOSALKERNEL_H
 #define DISCRETEGRADIENTPROPOSALKERNEL_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
 #include <vector>
 #include "proposal_kernel.h"

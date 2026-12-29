@@ -1,8 +1,7 @@
 #ifndef AVERAGEDLATENTSTEP_H
 #define AVERAGEDLATENTSTEP_H
 
-#include <RcppArmadillo.h>
-using namespace Rcpp;
+#include "linear_algebra.h"
 
 #include <memory>
 #include <string>

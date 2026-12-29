@@ -1,9 +1,8 @@
 #ifndef ZIGZAGMCMC_H
 #define ZIGZAGMCMC_H
 
-#include <RcppArmadillo.h>
+#include "linear_algebra.h"
 #include <memory>
-using namespace Rcpp;
 
 #include <vector>
 #include "mcmc.h"
