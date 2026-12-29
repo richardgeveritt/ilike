@@ -606,8 +606,8 @@ bool EnsembleKalmanMFDS::is_last_iteration(const EnsembleKalmanOutput* current_s
 void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixed(EnsembleKalmanOutput* current_state)
 {
   // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
+  bool terminate = false;
+  while (terminate==false)
   {
     this->the_worker->pack(&current_state->back());
     if (current_state->enk_iteration==0)
@@ -798,8 +798,8 @@ void EnsembleKalmanMFDS::ensemble_kalman_evaluate_smcadaptive_part_given_smcfixe
                                                                                   const Parameters &conditioned_on_parameters)
 {
   // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
+  bool terminate = false;
+  while (terminate==false)
   {
     
     this->the_worker->pack(&current_state->back());
@@ -913,8 +913,8 @@ void EnsembleKalmanMFDS::ensemble_kalman_subsample_evaluate_smcadaptive_part_giv
                                                                                             const Parameters &conditioned_on_parameters)
 {
   // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
+  bool terminate = false;
+  while (terminate==false)
   {
     this->the_worker->pack(&current_state->back());
     this->find_measurement_covariances(current_state);

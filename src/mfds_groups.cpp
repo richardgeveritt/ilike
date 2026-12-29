@@ -34,7 +34,7 @@
 
 #include "recipe_internal.h"
 #include "distribution_factor.h"
-#include "recipe_from_r.h"
+#include "core_functions.h"
 #include "measurement_covariance_estimator.h"
 #include "plate_likelihood_estimator.h"
 #include "exact_likelihood_estimator.h"
@@ -474,13 +474,12 @@ std::string count(size_t n, const std::string &what)
 // (MH) stage 1, and what stage 2 needs. working: a named list, each
 // variable's mean and sd on its unbounded scale (empty: from draws of the
 // file's prior).
-// [[Rcpp::export]]
-Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameters_R, size_t number_of_ensemble_members,
-                          size_t number_of_iterations, double delta_t, double tolerance, size_t points, double df,
-                          double prior_weight, const Rcpp::List &working, const Rcpp::List &start, size_t seed)
+RecipeValue ilike::do_mfds_groups(const RecipeValue &model, const RecipeValue &constants, size_t number_of_ensemble_members,
+                                  size_t number_of_iterations, double delta_t, double tolerance, size_t points, double df,
+                                  double prior_weight, const RecipeValue &working, bool start_given,
+                                  const std::function<Parameters()> &start, size_t seed)
 {
   current_fit.reset();
-  const RecipeValue model = recipe_from_R(model_R), constants = recipe_from_R(parameters_R);
   std::shared_ptr<GroupedFit> fit = std::make_shared<GroupedFit>();
   fit->data = get_data(model);
   const RecipeValue mfds = model["mfds"];
@@ -515,7 +514,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
   catch (std::exception &)
   {
     // (an improper prior: the starting values give the parameters' sizes)
-    const Parameters given_values = list_to_parameters(start);
+    const Parameters given_values = start();
     const std::vector<std::string> given_names = given_values.get_vector_variables();
     for (const std::string &name : model["laplace"]["variables"].as_strings())
     {
@@ -628,9 +627,9 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
   Parameters typical = first;
   if (unknown_noise)
   {
-    if (start.size() > 0)
+    if (start_given)
     {
-      const Parameters values = list_to_parameters(start);
+      const Parameters values = start();
       typical = first.deep_copy();
       for (const std::string &name : values.get_vector_variables())
         if (variable_of.count(name))
@@ -877,14 +876,14 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
   const size_t M = 4000;
   std::vector<bool> given(fit->names.size(), false);
   arma::colvec given_sd(fit->size, arma::fill::zeros);
-  const std::vector<std::string> working_names = working.size() ? Rcpp::as<std::vector<std::string>>(working.names()) : std::vector<std::string>();
+  const std::vector<std::string> working_names = working.names();
   for (size_t w = 0; w < working_names.size(); ++w)
   {
     auto found = variable_of.find(working_names[w]);
     if ((found == variable_of.end()) || !fit->is_theta[found->second])
       ilike::stop("MFDS: working_prior has " + working_names[w] + ", which is not a parameter that the data's mean reads.");
     const size_t j = found->second;
-    const std::vector<double> values = Rcpp::as<std::vector<double>>(working[w]);
+    const std::vector<double> values = working[w].as_doubles();
     if ((values.size() != 2) || !(values[1] > 0.0) || !std::isfinite(values[0]) || !std::isfinite(values[1]))
       ilike::stop("MFDS: working_prior gives each parameter c(mean, sd), with sd above 0.");
     given[j] = true;
@@ -1258,15 +1257,15 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
         fit->noise_variables.push_back(j);
     }
 
-  // for R: the groups and the points
-  Rcpp::List theta;
+  // for the front end: the groups and the points
+  RecipeValue theta = RecipeValue::list();
   for (size_t j = 0; j < fit->names.size(); ++j)
     if (fit->is_theta[j])
     {
       arma::mat values(N, first[fit->names[j]].n_elem);
       for (size_t i = 0; i < N; ++i)
         values.row(i) = arma::vectorise(fit->point_parameters[i][fit->names[j]]).t();
-      theta[fit->names[j]] = Rcpp::wrap(values);
+      theta.push_back(std::move(values), fit->names[j]);
     }
   std::vector<double> sizes, quadratic;
   for (const Group &g : fit->groups)
@@ -1280,43 +1279,47 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
       for (size_t e = 0; e < first[fit->names[j]].n_elem; ++e)
         element_group.push_back(double(group_of[fit->offsets[j] + e] + 1));
   current_fit = fit;
-  return Rcpp::List::create(Rcpp::Named("hyperparameters") = phi_names, Rcpp::Named("groups") = double(K), Rcpp::Named("group_sizes") = sizes,
-                            Rcpp::Named("quadratic") = quadratic, Rcpp::Named("element_group") = element_group,
-                            Rcpp::Named("iterations") = double(iterations), Rcpp::Named("settled") = (tolerance > 0.0) && (below >= 2),
-                            Rcpp::Named("distance") = distance, Rcpp::Named("evaluations") = double(evaluations), Rcpp::Named("points") = theta,
-                            Rcpp::Named("improper") = std::vector<std::string>(improper.begin(), improper.end()));
+  RecipeValue result = RecipeValue::list();
+  result.push_back(phi_names, "hyperparameters");
+  result.push_back(double(K), "groups");
+  result.push_back(sizes, "group_sizes");
+  result.push_back(quadratic, "quadratic");
+  result.push_back(element_group, "element_group");
+  result.push_back(double(iterations), "iterations");
+  result.push_back((tolerance > 0.0) && (below >= 2), "settled");
+  result.push_back(distance, "distance");
+  result.push_back(double(evaluations), "evaluations");
+  result.push_back(theta, "points");
+  result.push_back(std::vector<std::string>(improper.begin(), improper.end()), "improper");
+  return result;
 }
 
 // (MH) stage 2's log target, as a likelihood function of a recipe
-// [[Rcpp::export]]
-SEXP do_mfds_groups_target()
+EvaluateLogLikelihoodPtr ilike::do_mfds_groups_target()
 {
-  return Rcpp::XPtr<EvaluateLogLikelihoodPtr>(new EvaluateLogLikelihoodPtr(&grouped_fit_log_target));
+  return &grouped_fit_log_target;
 }
 
 // (MH) and its gradient, for moves that use one (NULL when a prior's term
 // has none)
-// [[Rcpp::export]]
-SEXP do_mfds_groups_target_gradient()
+EvaluateGradientLogLikelihoodPtr ilike::do_mfds_groups_target_gradient()
 {
   if ((current_fit == NULL) || !current_fit->has_gradient)
-    return R_NilValue;
-  return Rcpp::XPtr<EvaluateGradientLogLikelihoodPtr>(new EvaluateGradientLogLikelihoodPtr(&grouped_fit_gradient));
+    return NULL;
+  return &grouped_fit_gradient;
 }
 
 // (MH) the gradient at one value of the hyperparameters, for the tests
-// [[Rcpp::export]]
-arma::colvec do_mfds_groups_gradient_at(const Rcpp::List &phi)
+arma::colvec ilike::do_mfds_groups_gradient_at(const Parameters &phi)
 {
   if (current_fit == NULL)
     ilike::stop("MFDS: the stored points are not available.");
-  return current_fit->gradient(list_to_parameters(phi));
+  return current_fit->gradient(phi);
 }
 
 // (MH) stage 2's log target at rows of values of the hyperparameters (in the
 // order of `names`, each variable's elements by column)
-// [[Rcpp::export]]
-arma::colvec do_mfds_groups_log_target(const std::vector<std::string> &names, const arma::mat &phi)
+arma::colvec ilike::do_mfds_groups_log_target(const std::vector<std::string> &names, const arma::mat &phi)
 {
   if (current_fit == NULL)
     ilike::stop("MFDS: the stored points are not available.");
@@ -1338,12 +1341,10 @@ arma::colvec do_mfds_groups_log_target(const std::vector<std::string> &names, co
 
 // (MH) n starting points for the hyperparameters: draws of the prior, chosen
 // by their weights under the target
-// [[Rcpp::export]]
-Rcpp::List do_mfds_groups_start(const Rcpp::List &model_R, const Rcpp::List &parameters_R, size_t n, size_t seed)
+RecipeValue ilike::do_mfds_groups_start(const RecipeValue &model, const RecipeValue &constants, size_t n, size_t seed)
 {
   if (current_fit == NULL)
     ilike::stop("MFDS: the stored points are not available.");
-  const RecipeValue model = recipe_from_R(model_R), constants = recipe_from_R(parameters_R);
   std::unique_ptr<IndependentProposalKernel> prior(get_prior_as_simulate_only_proposal(model, constants));
   RandomNumberGenerator rng;
   rng.seed(seed);
@@ -1362,7 +1363,7 @@ Rcpp::List do_mfds_groups_start(const Rcpp::List &model_R, const Rcpp::List &par
   if (!std::isfinite(weights.max()))
     ilike::stop("MFDS: no draw of the hyperparameters' prior has a finite density: give starting values with initial_values.");
   const arma::colvec probabilities = arma::exp(weights - log_sum_exp(weights));
-  Rcpp::List out(n);
+  RecipeValue out = RecipeValue::list();
   for (size_t c = 0; c < n; ++c)
   {
     const double target = runif(rng);
@@ -1374,25 +1375,24 @@ Rcpp::List do_mfds_groups_start(const Rcpp::List &model_R, const Rcpp::List &par
         chosen = m;
         break;
       }
-    Rcpp::List point;
+    RecipeValue point = RecipeValue::list();
     for (size_t j = 0; j < current_fit->names.size(); ++j)
       if (!current_fit->is_theta[j])
       {
         const arma::mat &value = draws[chosen][current_fit->names[j]];
         if (value.n_cols == 1)
-          point[current_fit->names[j]] = std::vector<double>(value.begin(), value.end());
+          point.push_back(std::vector<double>(value.begin(), value.end()), current_fit->names[j]);
         else
-          point[current_fit->names[j]] = Rcpp::wrap(value);
+          point.push_back(value, current_fit->names[j]);
       }
-    out[c] = point;
+    out.push_back(point);
   }
   return out;
 }
 
 // (MH) theta given the hyperparameters at each row of phi, drawn from the
 // stored points; and each group's effective sample size there, averaged
-// [[Rcpp::export]]
-Rcpp::List do_mfds_groups_theta(const std::vector<std::string> &names, const arma::mat &phi, size_t seed)
+RecipeValue ilike::do_mfds_groups_theta(const std::vector<std::string> &names, const arma::mat &phi, size_t seed)
 {
   if (current_fit == NULL)
     ilike::stop("MFDS: the stored points are not available.");
@@ -1451,5 +1451,8 @@ Rcpp::List do_mfds_groups_theta(const std::vector<std::string> &names, const arm
     if ((r % 500) == 0)
       ilike::check_user_interrupt();
   }
-  return Rcpp::List::create(Rcpp::Named("theta") = out, Rcpp::Named("ess") = std::vector<double>(ess.begin(), ess.end()));
+  RecipeValue result = RecipeValue::list();
+  result.push_back(std::move(out), "theta");
+  result.push_back(std::vector<double>(ess.begin(), ess.end()), "ess");
+  return result;
 }

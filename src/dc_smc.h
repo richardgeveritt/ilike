@@ -68,8 +68,9 @@ public:
   // and (DC-e) its mixture stage's (the root's run gives the rest); known
   // after build_root
   double root_starting_log_evidence() const { return this->root_start; }
-  // a table of the nodes: parent, elements, log evidence (the root's given)
-  Rcpp::DataFrame nodes_table(double root_log_evidence) const;
+  // a table of the nodes (a list of its columns): parent, elements, log
+  // evidence (the root's given)
+  RecipeValue nodes_table(double root_log_evidence) const;
   size_t number_of_nodes() const { return this->nodes.size(); }
 
 private:

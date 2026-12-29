@@ -22,7 +22,7 @@ AnnealedLikelihoodEstimator::AnnealedLikelihoodEstimator(RandomNumberGenerator* 
   this->function_power = function_power_in;
   this->power_variable = power_variable_in;
   this->constant_power = 1.0;
-  this->use_constant = FALSE;
+  this->use_constant = false;
 }
 
 AnnealedLikelihoodEstimator::AnnealedLikelihoodEstimator(RandomNumberGenerator* rng_in,
@@ -39,7 +39,7 @@ AnnealedLikelihoodEstimator::AnnealedLikelihoodEstimator(RandomNumberGenerator* 
   this->constant_power = constant_power_in;
   // (DC-d: was FALSE, so power() called the null function; no caller used
   // this constructor before divide-and-conquer SMC's absent factors)
-  this->use_constant = TRUE;
+  this->use_constant = true;
 }
 
 AnnealedLikelihoodEstimator::~AnnealedLikelihoodEstimator()

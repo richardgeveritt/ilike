@@ -23,8 +23,6 @@ typedef boost::unordered_map< std::string, arma::mat>::const_iterator vector_par
 typedef boost::unordered_map< std::string, boost::spirit::hold_any>::iterator any_parameter_iterator;
 typedef boost::unordered_map< std::string, boost::spirit::hold_any>::const_iterator any_parameter_const_iterator;
 
-RCPP_EXPOSED_CLASS(MultiIndexParameters)
-
 class MultiIndexParameters
 {
   
@@ -117,9 +115,9 @@ inline MultiIndexParameters* MultiIndexParameters::duplicate() const
 inline bool MultiIndexParameters::is_empty() const
 {
   if ( (this->vector_parameters.size()==0) && (this->any_parameters.size()==0) )
-    return TRUE;
+    return true;
   else
-    return FALSE;
+    return false;
 }
 
 inline arma::colvec MultiIndexParameters::get_vector() const

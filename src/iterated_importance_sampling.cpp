@@ -63,9 +63,9 @@ Parameters point_parameters(const ProposalShape &shape, const arma::rowvec &x, d
 
 }
 
-Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
-                                                     const RecipeValue &model,
-                                                     const std::string &results_name)
+RecipeValue run_iterated_importance_sampling(ImportanceSampler *alg,
+                                             const RecipeValue &model,
+                                             const std::string &results_name)
 {
   const size_t T = size_t(model["is_iterations"].as_double());
   const std::string adapt = model.contains("is_adapt") ? model["is_adapt"].as_string() : std::string("none");
@@ -218,21 +218,23 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
     }
   }
 
-  Rcpp::NumericVector result(1);
+  RecipeValue result = RecipeValue::list();
   if (adapt == "means")
   {
-    result[0] = log_sum_exp(arma::colvec(iteration_estimates)) - std::log(double(T));
-    result.attr("component_means") = final_means;
+    result.push_back(log_sum_exp(arma::colvec(iteration_estimates)) - std::log(double(T)), "value");
+    result.push_back(std::move(final_means), "component_means");
   }
   else
   {
     const arma::colvec log_weights = combined_log_weights(smoothed_estimate);
     double log_total = log_sum_exp(log_weights);
-    result[0] = log_total - std::log(double(points.n_rows));
-    result.attr("weighted_sample") = Rcpp::List::create(Rcpp::Named("points") = points,
-                                                        Rcpp::Named("log_weight") = Rcpp::wrap(arma::colvec(log_weights - log_total)));
+    result.push_back(log_total - std::log(double(points.n_rows)), "value");
+    RecipeValue sample = RecipeValue::list();
+    sample.push_back(std::move(points), "points");
+    sample.push_back(arma::mat(log_weights - log_total), "log_weight"); // (a matrix of one column, as R has it)
+    result.push_back(sample, "weighted_sample");
   }
-  result.attr("iterations") = Rcpp::wrap(iteration_estimates);
+  result.push_back(iteration_estimates, "iterations");
   if (!results_name.empty())
     last_output->write(results_name.c_str());
   return result;

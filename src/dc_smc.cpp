@@ -1369,25 +1369,26 @@ SMC *DCSMC::build_root(const std::string &results_name, size_t smc_iterations_to
   return guard.release();
 }
 
-Rcpp::DataFrame DCSMC::nodes_table(double root_log_evidence) const
+RecipeValue DCSMC::nodes_table(double root_log_evidence) const
 {
-  const size_t K = this->nodes.size();
-  Rcpp::IntegerVector node(K), parent(K);
-  Rcpp::CharacterVector elements(K);
-  Rcpp::NumericVector log_evidence(K);
-  Rcpp::IntegerVector terms(K);
-  for (size_t k = 0; k < K; ++k)
+  std::vector<int> node, parent, terms;
+  std::vector<std::string> elements;
+  std::vector<double> log_evidence;
+  for (size_t k = 0; k < this->nodes.size(); ++k)
   {
-    terms[k] = int(this->nodes[k].n_terms);
-    node[k] = int(k + 1);
-    parent[k] = (this->nodes[k].parent < 0) ? NA_INTEGER : int(this->nodes[k].parent + 1);
-    elements[k] = this->nodes[k].label;
-    log_evidence[k] = (k == this->root) ? root_log_evidence : this->nodes[k].log_evidence;
+    terms.push_back(int(this->nodes[k].n_terms));
+    node.push_back(int(k + 1));
+    parent.push_back((this->nodes[k].parent < 0) ? missing_integer : int(this->nodes[k].parent + 1));
+    elements.push_back(this->nodes[k].label);
+    log_evidence.push_back((k == this->root) ? root_log_evidence : this->nodes[k].log_evidence);
   }
-  return Rcpp::DataFrame::create(Rcpp::Named("node") = node, Rcpp::Named("parent") = parent,
-                                 Rcpp::Named("elements") = elements, Rcpp::Named("terms") = terms,
-                                 Rcpp::Named("log_evidence") = log_evidence,
-                                 Rcpp::Named("stringsAsFactors") = false);
+  RecipeValue table = RecipeValue::list();
+  table.push_back(node, "node");
+  table.push_back(parent, "parent");
+  table.push_back(elements, "elements");
+  table.push_back(terms, "terms");
+  table.push_back(log_evidence, "log_evidence");
+  return table;
 }
 
 }

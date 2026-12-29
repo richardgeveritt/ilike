@@ -423,9 +423,9 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
   // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
   
   // iterate until stop.
-  bool terminate = FALSE;
+  bool terminate = false;
   bool weighted = false; // (C2180) the latest generation was weighted as it was moved
-  while (terminate==FALSE)
+  while (terminate==false)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
     if (this->show_progress)
@@ -707,9 +707,9 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
   // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
   
   // iterate until stop.
-  bool terminate = FALSE;
+  bool terminate = false;
   bool weighted = false; // (C2180) the latest generation was weighted as it was moved
-  while (terminate==FALSE)
+  while (terminate==false)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
     if (this->show_progress)

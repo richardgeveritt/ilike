@@ -5,6 +5,7 @@
 #include "hooks.h"
 
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -23,6 +24,12 @@ struct FunctionReference
   std::string name;
   const void *pointer = nullptr;
 };
+
+// What a result holds where a number is missing. In R these are NA: the first is
+// a NaN with the bits of R's NA_real_ (1954 in its low half), which R shows as NA
+// and not NaN; the second is R's NA_integer_. Elsewhere, a NaN and the least int.
+double missing_number();
+const int missing_integer = std::numeric_limits<int>::min();
 
 // Something the user gave that nothing reads (a line of an algorithm section
 // that the algorithm run does not use, an argument of a built-in that its
@@ -59,6 +66,7 @@ public:
   RecipeValue(const std::vector<bool> &values);
   RecipeValue(const std::vector<std::string> &values);
   RecipeValue(const arma::mat &value);
+  RecipeValue(arma::mat &&value); // (takes the matrix over, without copying it)
   RecipeValue(const arma::colvec &value);
   RecipeValue(const FunctionReference &value);
   RecipeValue(const std::vector<std::vector<double>> &values); // a list of real vectors
@@ -124,6 +132,9 @@ public:
   std::vector<size_t> as_size_ts() const;
   std::vector<std::string> as_strings() const;
   const FunctionReference &as_function() const;
+  // what a matrix, or a vector of reals, holds, without copying it
+  const arma::mat &matrix() const;
+  const std::vector<double> &reals() const;
 
   operator double() const { return this->as_double(); }
   operator bool() const { return this->as_bool(); }

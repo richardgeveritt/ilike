@@ -145,8 +145,64 @@ ilike_transport_plan <- function(mu, nu, D) {
     .Call(`_ilike_ilike_transport_plan`, mu, nu, D)
 }
 
-covariance_tools_check <- function(points, weights, block_size) {
-    .Call(`_ilike_covariance_tools_check`, points, weights, block_size)
+reset_informs <- function() {
+    invisible(.Call(`_ilike_reset_informs`))
+}
+
+ilike_rdtsc <- function() {
+    .Call(`_ilike_ilike_rdtsc`)
+}
+
+ilike_language_syntax_tree <- function(text, file_name, json) {
+    .Call(`_ilike_ilike_language_syntax_tree`, text, file_name, json)
+}
+
+is_ilike_language_text <- function(text) {
+    .Call(`_ilike_is_ilike_language_text`, text)
+}
+
+ilike_language_lower <- function(texts, file_names, constant_values = NULL) {
+    .Call(`_ilike_ilike_language_lower`, texts, file_names, constant_values)
+}
+
+ilike_find_cpp_function_signature <- function(code, name) {
+    .Call(`_ilike_ilike_find_cpp_function_signature`, code, name)
+}
+
+builtin_registry_table <- function() {
+    .Call(`_ilike_builtin_registry_table`)
+}
+
+recipe_json <- function(recipe) {
+    .Call(`_ilike_recipe_json`, recipe)
+}
+
+bound_builtin_call <- function(node, role, constants, proposal_type, barker) {
+    .Call(`_ilike_bound_builtin_call`, node, role, constants, proposal_type, barker)
+}
+
+recipe_function_numbers <- function(compiled) {
+    .Call(`_ilike_recipe_function_numbers`, compiled)
+}
+
+smc_schedule <- function(sequences, constants) {
+    .Call(`_ilike_smc_schedule`, sequences, constants)
+}
+
+ssm_time_index <- function(recipe, constants) {
+    .Call(`_ilike_ssm_time_index`, recipe, constants)
+}
+
+generated_function_value <- function(f, string, takes_parameters) {
+    .Call(`_ilike_generated_function_value`, f, string, takes_parameters)
+}
+
+mfds_moments <- function(recipe, constants) {
+    .Call(`_ilike_mfds_moments`, recipe, constants)
+}
+
+mirror_default_target <- function(d) {
+    .Call(`_ilike_mirror_default_target`, d)
 }
 
 do_mfds_groups <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, tolerance, points, df, prior_weight, working, start, seed) {
@@ -189,79 +245,23 @@ do_weighted_pareto_k_hat <- function(log_values, log_particle_weights) {
     .Call(`_ilike_do_weighted_pareto_k_hat`, log_values, log_particle_weights)
 }
 
-path_tree_check <- function(nodes, root, V, neighbours, queries) {
-    .Call(`_ilike_path_tree_check`, nodes, root, V, neighbours, queries)
-}
-
-recipe_json <- function(recipe) {
-    .Call(`_ilike_recipe_json`, recipe)
-}
-
-builtin_registry_table <- function() {
-    .Call(`_ilike_builtin_registry_table`)
-}
-
-bound_builtin_call <- function(node, role, constants, proposal_type, barker) {
-    .Call(`_ilike_bound_builtin_call`, node, role, constants, proposal_type, barker)
-}
-
-recipe_function_numbers <- function(compiled) {
-    .Call(`_ilike_recipe_function_numbers`, compiled)
-}
-
-smc_schedule <- function(sequences, constants) {
-    .Call(`_ilike_smc_schedule`, sequences, constants)
-}
-
-ssm_time_index <- function(recipe, constants) {
-    .Call(`_ilike_ssm_time_index`, recipe, constants)
-}
-
-generated_function_value <- function(f, string, takes_parameters) {
-    .Call(`_ilike_generated_function_value`, f, string, takes_parameters)
-}
-
-mfds_moments <- function(recipe, constants) {
-    .Call(`_ilike_mfds_moments`, recipe, constants)
-}
-
-mirror_default_target <- function(d) {
-    .Call(`_ilike_mirror_default_target`, d)
-}
-
-ilike_language_syntax_tree <- function(text, file_name, json) {
-    .Call(`_ilike_ilike_language_syntax_tree`, text, file_name, json)
-}
-
-is_ilike_language_text <- function(text) {
-    .Call(`_ilike_is_ilike_language_text`, text)
-}
-
-ilike_language_lower <- function(texts, file_names, constant_values = NULL) {
-    .Call(`_ilike_ilike_language_lower`, texts, file_names, constant_values)
-}
-
-ilike_find_cpp_function_signature <- function(code, name) {
-    .Call(`_ilike_ilike_find_cpp_function_signature`, code, name)
-}
-
-ilike_rdtsc <- function() {
-    .Call(`_ilike_ilike_rdtsc`)
-}
-
-reset_informs <- function() {
-    invisible(.Call(`_ilike_reset_informs`))
-}
-
-sample_store_check <- function() {
-    .Call(`_ilike_sample_store_check`)
-}
-
 sampled_sde_spectrum_cpp <- function(omega, A, Sigma, H, R, h) {
     .Call(`_ilike_sampled_sde_spectrum_cpp`, omega, A, Sigma, H, R, h)
 }
 
 sampled_sde_spectrum_matrix_cpp <- function(omega, A, Sigma, H, R, h) {
     .Call(`_ilike_sampled_sde_spectrum_matrix_cpp`, omega, A, Sigma, H, R, h)
+}
+
+covariance_tools_check <- function(points, weights, block_size) {
+    .Call(`_ilike_covariance_tools_check`, points, weights, block_size)
+}
+
+path_tree_check <- function(nodes, root, V, neighbours, queries) {
+    .Call(`_ilike_path_tree_check`, nodes, root, V, neighbours, queries)
+}
+
+sample_store_check <- function() {
+    .Call(`_ilike_sample_store_check`)
 }
 

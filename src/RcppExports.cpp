@@ -659,16 +659,178 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// covariance_tools_check
-Rcpp::List covariance_tools_check(const arma::mat& points, const arma::colvec& weights, int block_size);
-RcppExport SEXP _ilike_covariance_tools_check(SEXP pointsSEXP, SEXP weightsSEXP, SEXP block_sizeSEXP) {
+// reset_informs
+void reset_informs();
+RcppExport SEXP _ilike_reset_informs() {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    reset_informs();
+    return R_NilValue;
+END_RCPP
+}
+// ilike_rdtsc
+size_t ilike_rdtsc();
+RcppExport SEXP _ilike_ilike_rdtsc() {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type points(pointsSEXP);
-    Rcpp::traits::input_parameter< const arma::colvec& >::type weights(weightsSEXP);
-    Rcpp::traits::input_parameter< int >::type block_size(block_sizeSEXP);
-    rcpp_result_gen = Rcpp::wrap(covariance_tools_check(points, weights, block_size));
+    rcpp_result_gen = Rcpp::wrap(ilike_rdtsc());
+    return rcpp_result_gen;
+END_RCPP
+}
+// ilike_language_syntax_tree
+SEXP ilike_language_syntax_tree(const std::string& text, const std::string& file_name, bool json);
+RcppExport SEXP _ilike_ilike_language_syntax_tree(SEXP textSEXP, SEXP file_nameSEXP, SEXP jsonSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type text(textSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type file_name(file_nameSEXP);
+    Rcpp::traits::input_parameter< bool >::type json(jsonSEXP);
+    rcpp_result_gen = Rcpp::wrap(ilike_language_syntax_tree(text, file_name, json));
+    return rcpp_result_gen;
+END_RCPP
+}
+// is_ilike_language_text
+bool is_ilike_language_text(const std::string& text);
+RcppExport SEXP _ilike_is_ilike_language_text(SEXP textSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type text(textSEXP);
+    rcpp_result_gen = Rcpp::wrap(is_ilike_language_text(text));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ilike_language_lower
+SEXP ilike_language_lower(const std::vector<std::string>& texts, const std::vector<std::string>& file_names, SEXP constant_values);
+RcppExport SEXP _ilike_ilike_language_lower(SEXP textsSEXP, SEXP file_namesSEXP, SEXP constant_valuesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type texts(textsSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type file_names(file_namesSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constant_values(constant_valuesSEXP);
+    rcpp_result_gen = Rcpp::wrap(ilike_language_lower(texts, file_names, constant_values));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ilike_find_cpp_function_signature
+std::string ilike_find_cpp_function_signature(const std::string& code, const std::string& name);
+RcppExport SEXP _ilike_ilike_find_cpp_function_signature(SEXP codeSEXP, SEXP nameSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type code(codeSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type name(nameSEXP);
+    rcpp_result_gen = Rcpp::wrap(ilike_find_cpp_function_signature(code, name));
+    return rcpp_result_gen;
+END_RCPP
+}
+// builtin_registry_table
+SEXP builtin_registry_table();
+RcppExport SEXP _ilike_builtin_registry_table() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(builtin_registry_table());
+    return rcpp_result_gen;
+END_RCPP
+}
+// recipe_json
+std::string recipe_json(SEXP recipe);
+RcppExport SEXP _ilike_recipe_json(SEXP recipeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type recipe(recipeSEXP);
+    rcpp_result_gen = Rcpp::wrap(recipe_json(recipe));
+    return rcpp_result_gen;
+END_RCPP
+}
+// bound_builtin_call
+SEXP bound_builtin_call(SEXP node, const std::string& role, SEXP constants, const std::string& proposal_type, bool barker);
+RcppExport SEXP _ilike_bound_builtin_call(SEXP nodeSEXP, SEXP roleSEXP, SEXP constantsSEXP, SEXP proposal_typeSEXP, SEXP barkerSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type node(nodeSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type role(roleSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type proposal_type(proposal_typeSEXP);
+    Rcpp::traits::input_parameter< bool >::type barker(barkerSEXP);
+    rcpp_result_gen = Rcpp::wrap(bound_builtin_call(node, role, constants, proposal_type, barker));
+    return rcpp_result_gen;
+END_RCPP
+}
+// recipe_function_numbers
+Rcpp::NumericVector recipe_function_numbers(SEXP compiled);
+RcppExport SEXP _ilike_recipe_function_numbers(SEXP compiledSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type compiled(compiledSEXP);
+    rcpp_result_gen = Rcpp::wrap(recipe_function_numbers(compiled));
+    return rcpp_result_gen;
+END_RCPP
+}
+// smc_schedule
+Rcpp::NumericVector smc_schedule(SEXP sequences, SEXP constants);
+RcppExport SEXP _ilike_smc_schedule(SEXP sequencesSEXP, SEXP constantsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type sequences(sequencesSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
+    rcpp_result_gen = Rcpp::wrap(smc_schedule(sequences, constants));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ssm_time_index
+Rcpp::List ssm_time_index(SEXP recipe, SEXP constants);
+RcppExport SEXP _ilike_ssm_time_index(SEXP recipeSEXP, SEXP constantsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type recipe(recipeSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ssm_time_index(recipe, constants));
+    return rcpp_result_gen;
+END_RCPP
+}
+// generated_function_value
+SEXP generated_function_value(SEXP f, bool string, bool takes_parameters);
+RcppExport SEXP _ilike_generated_function_value(SEXP fSEXP, SEXP stringSEXP, SEXP takes_parametersSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type f(fSEXP);
+    Rcpp::traits::input_parameter< bool >::type string(stringSEXP);
+    Rcpp::traits::input_parameter< bool >::type takes_parameters(takes_parametersSEXP);
+    rcpp_result_gen = Rcpp::wrap(generated_function_value(f, string, takes_parameters));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mfds_moments
+Rcpp::List mfds_moments(SEXP recipe, SEXP constants);
+RcppExport SEXP _ilike_mfds_moments(SEXP recipeSEXP, SEXP constantsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type recipe(recipeSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
+    rcpp_result_gen = Rcpp::wrap(mfds_moments(recipe, constants));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mirror_default_target
+double mirror_default_target(int d);
+RcppExport SEXP _ilike_mirror_default_target(SEXP dSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type d(dSEXP);
+    rcpp_result_gen = Rcpp::wrap(mirror_default_target(d));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -798,206 +960,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// path_tree_check
-Rcpp::List path_tree_check(const arma::mat& nodes, const arma::rowvec& root, const arma::mat& V, size_t neighbours, const arma::mat& queries);
-RcppExport SEXP _ilike_path_tree_check(SEXP nodesSEXP, SEXP rootSEXP, SEXP VSEXP, SEXP neighboursSEXP, SEXP queriesSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type nodes(nodesSEXP);
-    Rcpp::traits::input_parameter< const arma::rowvec& >::type root(rootSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type V(VSEXP);
-    Rcpp::traits::input_parameter< size_t >::type neighbours(neighboursSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type queries(queriesSEXP);
-    rcpp_result_gen = Rcpp::wrap(path_tree_check(nodes, root, V, neighbours, queries));
-    return rcpp_result_gen;
-END_RCPP
-}
-// recipe_json
-std::string recipe_json(SEXP recipe);
-RcppExport SEXP _ilike_recipe_json(SEXP recipeSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type recipe(recipeSEXP);
-    rcpp_result_gen = Rcpp::wrap(recipe_json(recipe));
-    return rcpp_result_gen;
-END_RCPP
-}
-// builtin_registry_table
-SEXP builtin_registry_table();
-RcppExport SEXP _ilike_builtin_registry_table() {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    rcpp_result_gen = Rcpp::wrap(builtin_registry_table());
-    return rcpp_result_gen;
-END_RCPP
-}
-// bound_builtin_call
-SEXP bound_builtin_call(SEXP node, const std::string& role, SEXP constants, const std::string& proposal_type, bool barker);
-RcppExport SEXP _ilike_bound_builtin_call(SEXP nodeSEXP, SEXP roleSEXP, SEXP constantsSEXP, SEXP proposal_typeSEXP, SEXP barkerSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type node(nodeSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type role(roleSEXP);
-    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type proposal_type(proposal_typeSEXP);
-    Rcpp::traits::input_parameter< bool >::type barker(barkerSEXP);
-    rcpp_result_gen = Rcpp::wrap(bound_builtin_call(node, role, constants, proposal_type, barker));
-    return rcpp_result_gen;
-END_RCPP
-}
-// recipe_function_numbers
-Rcpp::NumericVector recipe_function_numbers(SEXP compiled);
-RcppExport SEXP _ilike_recipe_function_numbers(SEXP compiledSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type compiled(compiledSEXP);
-    rcpp_result_gen = Rcpp::wrap(recipe_function_numbers(compiled));
-    return rcpp_result_gen;
-END_RCPP
-}
-// smc_schedule
-Rcpp::NumericVector smc_schedule(SEXP sequences, SEXP constants);
-RcppExport SEXP _ilike_smc_schedule(SEXP sequencesSEXP, SEXP constantsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type sequences(sequencesSEXP);
-    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
-    rcpp_result_gen = Rcpp::wrap(smc_schedule(sequences, constants));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ssm_time_index
-Rcpp::List ssm_time_index(SEXP recipe, SEXP constants);
-RcppExport SEXP _ilike_ssm_time_index(SEXP recipeSEXP, SEXP constantsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type recipe(recipeSEXP);
-    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
-    rcpp_result_gen = Rcpp::wrap(ssm_time_index(recipe, constants));
-    return rcpp_result_gen;
-END_RCPP
-}
-// generated_function_value
-SEXP generated_function_value(SEXP f, bool string, bool takes_parameters);
-RcppExport SEXP _ilike_generated_function_value(SEXP fSEXP, SEXP stringSEXP, SEXP takes_parametersSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type f(fSEXP);
-    Rcpp::traits::input_parameter< bool >::type string(stringSEXP);
-    Rcpp::traits::input_parameter< bool >::type takes_parameters(takes_parametersSEXP);
-    rcpp_result_gen = Rcpp::wrap(generated_function_value(f, string, takes_parameters));
-    return rcpp_result_gen;
-END_RCPP
-}
-// mfds_moments
-Rcpp::List mfds_moments(SEXP recipe, SEXP constants);
-RcppExport SEXP _ilike_mfds_moments(SEXP recipeSEXP, SEXP constantsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type recipe(recipeSEXP);
-    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
-    rcpp_result_gen = Rcpp::wrap(mfds_moments(recipe, constants));
-    return rcpp_result_gen;
-END_RCPP
-}
-// mirror_default_target
-double mirror_default_target(int d);
-RcppExport SEXP _ilike_mirror_default_target(SEXP dSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< int >::type d(dSEXP);
-    rcpp_result_gen = Rcpp::wrap(mirror_default_target(d));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ilike_language_syntax_tree
-SEXP ilike_language_syntax_tree(const std::string& text, const std::string& file_name, bool json);
-RcppExport SEXP _ilike_ilike_language_syntax_tree(SEXP textSEXP, SEXP file_nameSEXP, SEXP jsonSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const std::string& >::type text(textSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type file_name(file_nameSEXP);
-    Rcpp::traits::input_parameter< bool >::type json(jsonSEXP);
-    rcpp_result_gen = Rcpp::wrap(ilike_language_syntax_tree(text, file_name, json));
-    return rcpp_result_gen;
-END_RCPP
-}
-// is_ilike_language_text
-bool is_ilike_language_text(const std::string& text);
-RcppExport SEXP _ilike_is_ilike_language_text(SEXP textSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const std::string& >::type text(textSEXP);
-    rcpp_result_gen = Rcpp::wrap(is_ilike_language_text(text));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ilike_language_lower
-SEXP ilike_language_lower(const std::vector<std::string>& texts, const std::vector<std::string>& file_names, SEXP constant_values);
-RcppExport SEXP _ilike_ilike_language_lower(SEXP textsSEXP, SEXP file_namesSEXP, SEXP constant_valuesSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type texts(textsSEXP);
-    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type file_names(file_namesSEXP);
-    Rcpp::traits::input_parameter< SEXP >::type constant_values(constant_valuesSEXP);
-    rcpp_result_gen = Rcpp::wrap(ilike_language_lower(texts, file_names, constant_values));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ilike_find_cpp_function_signature
-std::string ilike_find_cpp_function_signature(const std::string& code, const std::string& name);
-RcppExport SEXP _ilike_ilike_find_cpp_function_signature(SEXP codeSEXP, SEXP nameSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const std::string& >::type code(codeSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type name(nameSEXP);
-    rcpp_result_gen = Rcpp::wrap(ilike_find_cpp_function_signature(code, name));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ilike_rdtsc
-size_t ilike_rdtsc();
-RcppExport SEXP _ilike_ilike_rdtsc() {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    rcpp_result_gen = Rcpp::wrap(ilike_rdtsc());
-    return rcpp_result_gen;
-END_RCPP
-}
-// reset_informs
-void reset_informs();
-RcppExport SEXP _ilike_reset_informs() {
-BEGIN_RCPP
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    reset_informs();
-    return R_NilValue;
-END_RCPP
-}
-// sample_store_check
-Rcpp::List sample_store_check();
-RcppExport SEXP _ilike_sample_store_check() {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    rcpp_result_gen = Rcpp::wrap(sample_store_check());
-    return rcpp_result_gen;
-END_RCPP
-}
 // sampled_sde_spectrum_cpp
 arma::colvec sampled_sde_spectrum_cpp(const arma::colvec& omega, const arma::mat& A, const arma::mat& Sigma, const arma::mat& H, const arma::mat& R, double h);
 RcppExport SEXP _ilike_sampled_sde_spectrum_cpp(SEXP omegaSEXP, SEXP ASEXP, SEXP SigmaSEXP, SEXP HSEXP, SEXP RSEXP, SEXP hSEXP) {
@@ -1027,6 +989,44 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const arma::mat& >::type R(RSEXP);
     Rcpp::traits::input_parameter< double >::type h(hSEXP);
     rcpp_result_gen = Rcpp::wrap(sampled_sde_spectrum_matrix_cpp(omega, A, Sigma, H, R, h));
+    return rcpp_result_gen;
+END_RCPP
+}
+// covariance_tools_check
+Rcpp::List covariance_tools_check(const arma::mat& points, const arma::colvec& weights, int block_size);
+RcppExport SEXP _ilike_covariance_tools_check(SEXP pointsSEXP, SEXP weightsSEXP, SEXP block_sizeSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type points(pointsSEXP);
+    Rcpp::traits::input_parameter< const arma::colvec& >::type weights(weightsSEXP);
+    Rcpp::traits::input_parameter< int >::type block_size(block_sizeSEXP);
+    rcpp_result_gen = Rcpp::wrap(covariance_tools_check(points, weights, block_size));
+    return rcpp_result_gen;
+END_RCPP
+}
+// path_tree_check
+Rcpp::List path_tree_check(const arma::mat& nodes, const arma::rowvec& root, const arma::mat& V, size_t neighbours, const arma::mat& queries);
+RcppExport SEXP _ilike_path_tree_check(SEXP nodesSEXP, SEXP rootSEXP, SEXP VSEXP, SEXP neighboursSEXP, SEXP queriesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type nodes(nodesSEXP);
+    Rcpp::traits::input_parameter< const arma::rowvec& >::type root(rootSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type V(VSEXP);
+    Rcpp::traits::input_parameter< size_t >::type neighbours(neighboursSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type queries(queriesSEXP);
+    rcpp_result_gen = Rcpp::wrap(path_tree_check(nodes, root, V, neighbours, queries));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sample_store_check
+Rcpp::List sample_store_check();
+RcppExport SEXP _ilike_sample_store_check() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(sample_store_check());
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1068,7 +1068,21 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_inla_points", (DL_FUNC) &_ilike_do_inla_points, 16},
     {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
     {"_ilike_ilike_transport_plan", (DL_FUNC) &_ilike_ilike_transport_plan, 3},
-    {"_ilike_covariance_tools_check", (DL_FUNC) &_ilike_covariance_tools_check, 3},
+    {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
+    {"_ilike_ilike_rdtsc", (DL_FUNC) &_ilike_ilike_rdtsc, 0},
+    {"_ilike_ilike_language_syntax_tree", (DL_FUNC) &_ilike_ilike_language_syntax_tree, 3},
+    {"_ilike_is_ilike_language_text", (DL_FUNC) &_ilike_is_ilike_language_text, 1},
+    {"_ilike_ilike_language_lower", (DL_FUNC) &_ilike_ilike_language_lower, 3},
+    {"_ilike_ilike_find_cpp_function_signature", (DL_FUNC) &_ilike_ilike_find_cpp_function_signature, 2},
+    {"_ilike_builtin_registry_table", (DL_FUNC) &_ilike_builtin_registry_table, 0},
+    {"_ilike_recipe_json", (DL_FUNC) &_ilike_recipe_json, 1},
+    {"_ilike_bound_builtin_call", (DL_FUNC) &_ilike_bound_builtin_call, 5},
+    {"_ilike_recipe_function_numbers", (DL_FUNC) &_ilike_recipe_function_numbers, 1},
+    {"_ilike_smc_schedule", (DL_FUNC) &_ilike_smc_schedule, 2},
+    {"_ilike_ssm_time_index", (DL_FUNC) &_ilike_ssm_time_index, 2},
+    {"_ilike_generated_function_value", (DL_FUNC) &_ilike_generated_function_value, 3},
+    {"_ilike_mfds_moments", (DL_FUNC) &_ilike_mfds_moments, 2},
+    {"_ilike_mirror_default_target", (DL_FUNC) &_ilike_mirror_default_target, 1},
     {"_ilike_do_mfds_groups", (DL_FUNC) &_ilike_do_mfds_groups, 12},
     {"_ilike_do_mfds_groups_target", (DL_FUNC) &_ilike_do_mfds_groups_target, 0},
     {"_ilike_do_mfds_groups_target_gradient", (DL_FUNC) &_ilike_do_mfds_groups_target_gradient, 0},
@@ -1079,33 +1093,19 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_pareto_k_hat", (DL_FUNC) &_ilike_do_pareto_k_hat, 1},
     {"_ilike_do_pareto_smooth_log_weights", (DL_FUNC) &_ilike_do_pareto_smooth_log_weights, 1},
     {"_ilike_do_weighted_pareto_k_hat", (DL_FUNC) &_ilike_do_weighted_pareto_k_hat, 2},
-    {"_ilike_path_tree_check", (DL_FUNC) &_ilike_path_tree_check, 5},
-    {"_ilike_recipe_json", (DL_FUNC) &_ilike_recipe_json, 1},
-    {"_ilike_builtin_registry_table", (DL_FUNC) &_ilike_builtin_registry_table, 0},
-    {"_ilike_bound_builtin_call", (DL_FUNC) &_ilike_bound_builtin_call, 5},
-    {"_ilike_recipe_function_numbers", (DL_FUNC) &_ilike_recipe_function_numbers, 1},
-    {"_ilike_smc_schedule", (DL_FUNC) &_ilike_smc_schedule, 2},
-    {"_ilike_ssm_time_index", (DL_FUNC) &_ilike_ssm_time_index, 2},
-    {"_ilike_generated_function_value", (DL_FUNC) &_ilike_generated_function_value, 3},
-    {"_ilike_mfds_moments", (DL_FUNC) &_ilike_mfds_moments, 2},
-    {"_ilike_mirror_default_target", (DL_FUNC) &_ilike_mirror_default_target, 1},
-    {"_ilike_ilike_language_syntax_tree", (DL_FUNC) &_ilike_ilike_language_syntax_tree, 3},
-    {"_ilike_is_ilike_language_text", (DL_FUNC) &_ilike_is_ilike_language_text, 1},
-    {"_ilike_ilike_language_lower", (DL_FUNC) &_ilike_ilike_language_lower, 3},
-    {"_ilike_ilike_find_cpp_function_signature", (DL_FUNC) &_ilike_ilike_find_cpp_function_signature, 2},
-    {"_ilike_ilike_rdtsc", (DL_FUNC) &_ilike_ilike_rdtsc, 0},
-    {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
-    {"_ilike_sample_store_check", (DL_FUNC) &_ilike_sample_store_check, 0},
     {"_ilike_sampled_sde_spectrum_cpp", (DL_FUNC) &_ilike_sampled_sde_spectrum_cpp, 6},
     {"_ilike_sampled_sde_spectrum_matrix_cpp", (DL_FUNC) &_ilike_sampled_sde_spectrum_matrix_cpp, 6},
+    {"_ilike_covariance_tools_check", (DL_FUNC) &_ilike_covariance_tools_check, 3},
+    {"_ilike_path_tree_check", (DL_FUNC) &_ilike_path_tree_check, 5},
+    {"_ilike_sample_store_check", (DL_FUNC) &_ilike_sample_store_check, 0},
     {NULL, NULL, 0}
 };
 
-void ilike_record_main_thread(DllInfo* dll);
 void ilike_install_r_hooks(DllInfo* dll);
+void ilike_record_main_thread(DllInfo* dll);
 RcppExport void R_init_ilike(DllInfo *dll) {
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
-    ilike_record_main_thread(dll);
     ilike_install_r_hooks(dll);
+    ilike_record_main_thread(dll);
 }

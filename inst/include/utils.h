@@ -238,6 +238,7 @@ inline double scaled_Lp_distance(const arma::colvec &x,
   return std::pow(arma::sum(arma::pow(d,p)),1/p);
 }
 
+#ifndef ILIKE_WITHOUT_R
 /*!
 Converts an `ilike::Parameters` object to an `Rcpp::List`.
 */
@@ -293,6 +294,7 @@ inline Parameters list_to_parameters(const Rcpp::List &list)
   
   return output;
 }
+#endif
 
 /*!
 Implements Henze-Zirkler’s test for multivariate linearity: a translation into C++ of the code found in the MVN R package.

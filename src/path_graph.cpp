@@ -1,6 +1,7 @@
 #include <queue>
 #include <algorithm>
 #include "path_graph.h"
+#include "core_functions.h"
 
 namespace ilike
 {
@@ -157,27 +158,30 @@ int PathTree::first_node(const arma::rowvec &theta, double &total) const
 // (M2) for the tests: the tree on the points (rows of nodes), rooted at root,
 // with the score's matrix V and k neighbours, and the best path of each
 // point of queries. Parents and first points are 1-based, 0 for the root.
-// [[Rcpp::export]]
-Rcpp::List path_tree_check(const arma::mat &nodes, const arma::rowvec &root, const arma::mat &V, size_t neighbours,
-                           const arma::mat &queries)
+ilike::RecipeValue ilike::path_tree_check(const arma::mat &nodes, const arma::rowvec &root, const arma::mat &V, size_t neighbours,
+                                          const arma::mat &queries)
 {
   ilike::PathTree tree;
   tree.build(nodes, root, V, neighbours);
-  Rcpp::IntegerVector parent(nodes.n_rows);
-  Rcpp::NumericVector cost(nodes.n_rows);
+  std::vector<int> parent(nodes.n_rows);
+  std::vector<double> cost(nodes.n_rows);
   for (size_t n = 0; n < nodes.n_rows; ++n)
   {
     parent[n] = tree.parent(n) + 1;
     cost[n] = tree.cost_to_root(n);
   }
-  Rcpp::IntegerVector first(queries.n_rows);
-  Rcpp::NumericVector total(queries.n_rows);
+  std::vector<int> first(queries.n_rows);
+  std::vector<double> total(queries.n_rows);
   for (size_t q = 0; q < queries.n_rows; ++q)
   {
     double t = 0.0;
     first[q] = tree.first_node(queries.row(q), t) + 1;
     total[q] = t;
   }
-  return Rcpp::List::create(Rcpp::Named("parent") = parent, Rcpp::Named("cost") = cost,
-                            Rcpp::Named("first") = first, Rcpp::Named("total") = total);
+  RecipeValue result = RecipeValue::list();
+  result.push_back(parent, "parent");
+  result.push_back(cost, "cost");
+  result.push_back(first, "first");
+  result.push_back(total, "total");
+  return result;
 }

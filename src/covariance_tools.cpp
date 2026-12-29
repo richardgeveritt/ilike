@@ -1,4 +1,5 @@
 #include "covariance_tools.h"
+#include "core_functions.h"
 #include "transform.h"
 #include "particles.h"
 #include "ensemble.h"
@@ -253,8 +254,7 @@ bool population_weights(const Particles &generation,
 
 // For tests: the numerics above on given points (dev/plan.md, "conditional
 // scaling of partial moves").
-// [[Rcpp::export]]
-Rcpp::List covariance_tools_check(const arma::mat &points, const arma::colvec &weights, int block_size)
+ilike::RecipeValue ilike::covariance_tools_check(const arma::mat &points, const arma::colvec &weights, int block_size)
 {
   arma::colvec w = weights/arma::accu(weights);
   arma::rowvec mean;
@@ -268,8 +268,14 @@ Rcpp::List covariance_tools_check(const arma::mat &points, const arma::colvec &w
   bool ok = ilike::conditional_moments(points, w, size_t(block_size), block_mean, block_covariance);
   arma::colvec variances;
   bool ok_variances = ilike::conditional_variances(points, w, variances);
-  return Rcpp::List::create(Rcpp::Named("covariance") = covariance, Rcpp::Named("shrunk") = shrunk,
-                            Rcpp::Named("lambda") = lambda, Rcpp::Named("ok") = ok,
-                            Rcpp::Named("block_mean") = block_mean, Rcpp::Named("block_covariance") = block_covariance,
-                            Rcpp::Named("ok_variances") = ok_variances, Rcpp::Named("variances") = variances);
+  RecipeValue result = RecipeValue::list();
+  result.push_back(covariance, "covariance");
+  result.push_back(shrunk, "shrunk");
+  result.push_back(lambda, "lambda");
+  result.push_back(ok, "ok");
+  result.push_back(arma::mat(block_mean), "block_mean");
+  result.push_back(block_covariance, "block_covariance");
+  result.push_back(ok_variances, "ok_variances");
+  result.push_back(arma::mat(variances), "variances");
+  return result;
 }

@@ -3332,9 +3332,9 @@ void SMCMCMCMove::run_steps(SMCOutput* current_state, const Parameters* conditio
   const bool standalone = (conditioned_on_parameters == NULL);
 
   // iterate until stop.
-  bool terminate = FALSE;
+  bool terminate = false;
   bool first_step = true;
-  while (terminate==FALSE)
+  while (terminate==false)
   {
     check_interrupt(); // between SMC steps (dev/plan.md 3.11)
     // (U7, C461) TSMC's jump to the next model, at a model's point, so that

@@ -266,25 +266,3 @@ double pareto_smooth_log_weights_above(arma::colvec &log_weights, double above)
 }
 
 }
-
-// (P7) for R: load_smc_output's ParetoK column, and the tests
-// [[Rcpp::export]]
-double do_pareto_k_hat(const arma::colvec &log_weights)
-{
-  return ilike::pareto_k_hat(log_weights);
-}
-
-// (P7 stage 3) for the tests: the smoothed log weights
-// [[Rcpp::export]]
-arma::colvec do_pareto_smooth_log_weights(arma::colvec log_weights)
-{
-  ilike::pareto_smooth_log_weights(log_weights);
-  return log_weights;
-}
-
-// (P7 stage 2) for the tests: the weighted fit the target role of khat(c) uses
-// [[Rcpp::export]]
-double do_weighted_pareto_k_hat(const arma::colvec &log_values, const arma::colvec &log_particle_weights)
-{
-  return ilike::weighted_pareto_k_hat(log_values, log_particle_weights);
-}

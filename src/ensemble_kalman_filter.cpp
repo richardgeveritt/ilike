@@ -375,8 +375,8 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
   // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
   
   // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
+  bool terminate = false;
+  while (terminate==false)
   {
     current_state->log_likelihood = current_state->log_likelihood + this->assimilate(current_state, true);
 
@@ -601,8 +601,8 @@ void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate_smcadaptive_part_g
   // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
   
   // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
+  bool terminate = false;
+  while (terminate==false)
   {
     current_state->log_likelihood = current_state->log_likelihood + this->assimilate(current_state, true);
     
@@ -676,8 +676,8 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
   // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
   
   // iterate until stop.
-  bool terminate = FALSE;
-  while (terminate==FALSE)
+  bool terminate = false;
+  while (terminate==false)
   {
     current_state->log_likelihood = current_state->log_likelihood + this->assimilate(current_state, true);
     
@@ -1635,25 +1635,33 @@ arma::mat EnsembleKalmanFilter::smoothed_path(const EnsembleKalmanOutput &output
   ilike::stop("sample_path(" + variable + "): " + variable + " is not a state of the ensemble Kalman filter's inner model.");
 }
 
-Rcpp::NumericVector EnsembleKalmanFilter::smoothed_array(const EnsembleKalmanOutput &output) const
+std::vector<size_t> EnsembleKalmanFilter::smoothed_sizes(const EnsembleKalmanOutput &output) const
 {
   const size_t N = output.smoothed.size();
-  const size_t T = (N > 0) ? output.smoothed[0].n_rows : 0, d = (N > 0) ? output.smoothed[0].n_cols : 0;
-  Rcpp::NumericVector a(N*T*d);
-  for (size_t k = 0; k < d; ++k)
-    for (size_t t = 0; t < T; ++t)
-      for (size_t i = 0; i < N; ++i)
-        a[i + N*(t + T*k)] = output.smoothed[i](t, k);
-  a.attr("dim") = Rcpp::IntegerVector::create(int(N), int(T), int(d));
-  Rcpp::CharacterVector columns(d);
+  return {N, (N > 0) ? size_t(output.smoothed[0].n_rows) : 0, (N > 0) ? size_t(output.smoothed[0].n_cols) : 0};
+}
+
+std::vector<std::string> EnsembleKalmanFilter::smoothed_columns(const EnsembleKalmanOutput &output) const
+{
+  const size_t d = this->smoothed_sizes(output)[2];
+  std::vector<std::string> columns(d);
   for (size_t j = 0; j < this->packing_instructions.states_names.size(); ++j)
   {
     const std::pair<size_t, size_t> &span = this->packing_instructions.states_start_and_end[j];
     for (size_t c = span.first; (c <= span.second) && (c < d); ++c)
       columns[c] = this->packing_instructions.states_names[j] + "[" + std::to_string(c - span.first + 1) + "]";
   }
-  a.attr("dimnames") = Rcpp::List::create(R_NilValue, R_NilValue, columns);
-  return a;
+  return columns;
+}
+
+void EnsembleKalmanFilter::write_smoothed(const EnsembleKalmanOutput &output, double *into) const
+{
+  const std::vector<size_t> sizes = this->smoothed_sizes(output);
+  const size_t N = sizes[0], T = sizes[1], d = sizes[2];
+  for (size_t k = 0; k < d; ++k)
+    for (size_t t = 0; t < T; ++t)
+      for (size_t i = 0; i < N; ++i)
+        into[i + N*(t + T*k)] = output.smoothed[i](t, k);
 }
 
 }

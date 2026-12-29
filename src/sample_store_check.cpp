@@ -1,13 +1,13 @@
 #include "linear_algebra.h"
 #include "sample_store.h"
+#include "core_functions.h"
 using namespace ilike;
 
 // Internal check of SampleStore (tests/testthat/test-sample-store.R): builds
 // a store from points with a matrix variable, a scalar and a non-matrix
 // variable, and returns what the store gives next to what the existing
 // Parameters functions give, for the test to compare.
-// [[Rcpp::export]]
-Rcpp::List sample_store_check()
+RecipeValue ilike::sample_store_check()
 {
   std::vector<Parameters> points;
   for (int i = 0; i < 5; ++i)
@@ -73,23 +73,25 @@ Rcpp::List sample_store_check()
     wide_extra[999] = i;
     wide.append(points[i], wide_extra.data());
   }
-  Rcpp::NumericVector wide_last(5);
+  std::vector<double> wide_last(5);
   for (int i = 0; i < 5; ++i) wide_last[i] = wide.extra_at(i, 999);
 
-  return Rcpp::List::create(Rcpp::_["wide_bytes"] = wide_bytes,
-                      Rcpp::_["wide_last"] = wide_last,
-                      Rcpp::_["size"] = store.size(),
-                      Rcpp::_["matrix"] = store.matrix_of(variables),
-                      Rcpp::_["expected"] = expected,
-                      Rcpp::_["transposed"] = transposed,
-                      Rcpp::_["theta3"] = theta3,
-                      Rcpp::_["expected_theta3"] = arma::mat(points[3]["theta"]),
-                      Rcpp::_["sigma3"] = sigma3,
-                      Rcpp::_["label3"] = label3,
-                      Rcpp::_["extras"] = extras,
-                      Rcpp::_["compatible_same"] = store.compatible(points[0]),
-                      Rcpp::_["compatible_wrong_size"] = store.compatible(wrong_size),
-                      Rcpp::_["compatible_missing"] = store.compatible(missing),
-                      Rcpp::_["copy_cleared_size"] = copy.size(),
-                      Rcpp::_["original_size_after_copy_cleared"] = store.size());
+  RecipeValue result = RecipeValue::list();
+  result.push_back(wide_bytes, "wide_bytes");
+  result.push_back(wide_last, "wide_last");
+  result.push_back(store.size(), "size");
+  result.push_back(store.matrix_of(variables), "matrix");
+  result.push_back(expected, "expected");
+  result.push_back(transposed, "transposed");
+  result.push_back(theta3, "theta3");
+  result.push_back(arma::mat(points[3]["theta"]), "expected_theta3");
+  result.push_back(sigma3, "sigma3");
+  result.push_back(label3, "label3");
+  result.push_back(extras, "extras");
+  result.push_back(store.compatible(points[0]), "compatible_same");
+  result.push_back(store.compatible(wrong_size), "compatible_wrong_size");
+  result.push_back(store.compatible(missing), "compatible_missing");
+  result.push_back(copy.size(), "copy_cleared_size");
+  result.push_back(store.size(), "original_size_after_copy_cleared");
+  return result;
 }

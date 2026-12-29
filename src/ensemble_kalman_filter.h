@@ -191,9 +191,13 @@ public:
   }
   // member k's smoothed path of the state variable (one row per update time)
   arma::mat smoothed_path(const EnsembleKalmanOutput &output, size_t k, const std::string &variable) const;
-  // (QM-13, EnKF(…, smoother = TRUE)) the smoothed members as an R array
-  // (member, time, state column), the columns named x[1], x[2], …
-  Rcpp::NumericVector smoothed_array(const EnsembleKalmanOutput &output) const;
+  // (QM-13, EnKF(…, smoother = TRUE)) the smoothed members as an array of
+  // (member, time, state column), the first changing fastest, written straight
+  // into the caller's memory: its three sizes, the columns' names (x[1], x[2],
+  // …), and the numbers
+  std::vector<size_t> smoothed_sizes(const EnsembleKalmanOutput &output) const;
+  std::vector<std::string> smoothed_columns(const EnsembleKalmanOutput &output) const;
+  void write_smoothed(const EnsembleKalmanOutput &output, double *into) const;
 
   // (QM-6) early rejection in Metropolis-Hastings: a proposed run is deferred
   // to its evaluation, which stops once the estimate so far plus the bounds of

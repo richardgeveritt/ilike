@@ -1,5 +1,7 @@
 #include <RcppArmadillo.h>
 #include <cli/progress.h>
+#include <thread>
+#include "chunk_parallel.h"
 #include "hooks.h"
 
 // The R package's side of hooks.h: what the engine's errors, warnings, notes,
@@ -79,4 +81,12 @@ static void r_progress_done()
 void ilike_install_r_hooks(DllInfo* dll)
 {
   ilike::install_hooks({r_stop, r_warning, r_message, r_interrupt, r_progress_start, r_progress_set, r_progress_done});
+}
+
+// Record R's main thread when the package is loaded, for the interrupt
+// checks (check_interrupt in chunk_parallel.h; dev/plan.md 3.11).
+// [[Rcpp::init]]
+void ilike_record_main_thread(DllInfo* dll)
+{
+  ilike::ilike_main_thread() = std::this_thread::get_id();
 }

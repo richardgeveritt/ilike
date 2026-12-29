@@ -2,7 +2,9 @@
 #include "hooks.h"
 #include <cstdlib>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include "recipe_value.h"
 
@@ -97,6 +99,13 @@ RecipeValue::RecipeValue(const arma::mat &value)
   this->node->matrix = value;
 }
 
+RecipeValue::RecipeValue(arma::mat &&value)
+:node(std::make_shared<Node>())
+{
+  this->node->kind = Kind::Matrix;
+  this->node->matrix = std::move(value);
+}
+
 RecipeValue::RecipeValue(const arma::colvec &value)
 :node(std::make_shared<Node>())
 {
@@ -120,6 +129,18 @@ RecipeValue::RecipeValue(const std::vector<std::vector<double>> &values)
     this->node->items.push_back(RecipeValue(value));
     this->node->keys.push_back("");
   }
+}
+
+const arma::mat &RecipeValue::matrix() const
+{
+  this->require(this->node->kind == Kind::Matrix, "a matrix");
+  return this->node->matrix;
+}
+
+const std::vector<double> &RecipeValue::reals() const
+{
+  this->require(this->node->kind == Kind::Real, "a vector of reals");
+  return this->node->reals;
 }
 
 void RecipeValue::set(const std::string &name, const RecipeValue &value)
@@ -257,6 +278,14 @@ size_t RecipeValue::size() const
     case Kind::Function: return 1;
     default: return 0;
   }
+}
+
+double missing_number()
+{
+  const std::uint64_t bits = (std::uint64_t(0x7FF00000) << 32) | 1954;
+  double value;
+  std::memcpy(&value, &bits, sizeof(value));
+  return value;
 }
 
 void setting_not_read(const std::string &message)

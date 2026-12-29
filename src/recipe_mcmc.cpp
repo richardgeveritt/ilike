@@ -1133,7 +1133,7 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
 
   auto read_index = [&](const std::string &name) {
     RecipeValue index_value = proposal_info[name];
-    std::vector<double> index = Rcpp::as<std::vector<double>>((index_value).function_pointer<NumericVectorPtr>()());
+    std::vector<double> index = numbers_from((index_value).function_pointer<NumericVectorPtr>());
     std::vector<size_t> result;
     for (size_t k = 0; k < index.size(); ++k) {
       double value = index[k];
@@ -1715,7 +1715,7 @@ static AnnealedPathKernel read_jump_path(const RecipeValue &info, const RecipeVa
     return AnnealedPathKernel();
   std::vector<double> path_factors;
   if (info.contains("mh_factor_index"))
-    path_factors = Rcpp::as<std::vector<double>>((info["mh_factor_index"]).function_pointer<NumericVectorPtr>()());
+    path_factors = numbers_from((info["mh_factor_index"]).function_pointer<NumericVectorPtr>());
   else
     for (size_t k = 0; k < model["factor"].size(); ++k)
       path_factors.push_back(double(k + 1));
@@ -1751,7 +1751,7 @@ static AnnealedLatentStep* read_annealed_step(const RecipeValue &info, const std
   std::vector<double> path_factors;
   const std::string index_name = prefix + "_factor_index";
   if (info.contains(index_name.c_str()))
-    path_factors = Rcpp::as<std::vector<double>>((info[index_name]).function_pointer<NumericVectorPtr>()());
+    path_factors = numbers_from((info[index_name]).function_pointer<NumericVectorPtr>());
   else
     for (size_t k = 0; k < model["factor"].size(); ++k)
       path_factors.push_back(double(k + 1));
@@ -2692,7 +2692,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
       std::vector<double> mcmc_weights;
 
       RecipeValue mcmc_weights_value = mcmc_weights_method["func"];
-      mcmc_weights = Rcpp::as<std::vector<double>>((mcmc_weights_value).function_pointer<NumericVectorPtr>()());
+      mcmc_weights = numbers_from((mcmc_weights_value).function_pointer<NumericVectorPtr>());
       // (C3810) simulated tempering adds a move along the path to the
       // section's own, whose weights do not count it (it was then never
       // made): half of the iterations make it
@@ -2744,12 +2744,6 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
     ilike::stop("get_mcmc: order_of_mcmc not specified in model.");
   }
 }
-
-
-
-// [[Rcpp::export]]
-size_t ilike_rdtsc() { return rdtsc(); }
-
 
 
 // (C366) resampling_scheme = multinomial | stratified | systematic | residual

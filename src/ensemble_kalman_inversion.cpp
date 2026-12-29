@@ -693,12 +693,12 @@ namespace ilike
       ilike::stop("EnsembleKalmanInversion::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
 
     // iterate until stop.
-    bool terminate = FALSE;
+    bool terminate = false;
     // (path sampling: the last ensemble's log-likelihood moments)
     bool path_started = false;
     double path_mean = 0.0;
     double path_variance = 0.0;
-    while (terminate == FALSE)
+    while (terminate == false)
     {
       this->the_worker->pack(&current_state->back());
 
@@ -888,12 +888,12 @@ namespace ilike
       this->sequencer.reset();
 
     // iterate until stop.
-    bool terminate = FALSE;
+    bool terminate = false;
     // (path sampling: the last ensemble's log-likelihood moments)
     bool path_started = false;
     double path_mean = 0.0;
     double path_variance = 0.0;
-    while (terminate == FALSE)
+    while (terminate == false)
     {
       this->the_worker->pack(&current_state->back());
 
@@ -1054,12 +1054,12 @@ namespace ilike
       this->sequencer.reset();
 
     // iterate until stop.
-    bool terminate = FALSE;
+    bool terminate = false;
     // (path sampling: the last ensemble's log-likelihood moments)
     bool path_started = false;
     double path_mean = 0.0;
     double path_variance = 0.0;
-    while (terminate == FALSE)
+    while (terminate == false)
     {
       this->the_worker->pack(&current_state->back());
 

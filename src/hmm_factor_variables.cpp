@@ -351,7 +351,7 @@ void HMMFactorVariables::write_to_file(const std::string &directory_name,
        i<this->likelihood_estimator_outputs.size();
        ++i)
   {
-    std::string factor_directory_name = directory_name + "/factor" + Rcpp::toString(i+1);
+    std::string factor_directory_name = directory_name + "/factor" + std::to_string(i+1);
     this->likelihood_estimator_outputs[i]->write_to_file(factor_directory_name,index);
   }
 }

@@ -26,12 +26,13 @@ class RecipeValue;
 //    proposals depend on the points). The proposals must be densities of the
 //    point alone (a Gaussian, or a mixture with heuristic = balance).
 // The importance sampler's own run (the last one) is written as usual when
-// a results name is given. Returns the log evidence with attributes
-// "iterations" (each run's own log estimate) and, for amis,
-// "weighted_sample" (all the points and their normalised log weights).
-Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
-                                                     const RecipeValue &model,
-                                                     const std::string &results_name);
+// a results name is given. Returns a list: value (the log evidence),
+// iterations (each run's own log estimate) and, for means, component_means
+// or, for amis, weighted_sample (all the points and their normalised log
+// weights).
+RecipeValue run_iterated_importance_sampling(ImportanceSampler *alg,
+                                             const RecipeValue &model,
+                                             const std::string &results_name);
 
 }
 

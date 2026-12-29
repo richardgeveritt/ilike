@@ -77,7 +77,7 @@ SMCGeneric::SMCGeneric(RandomNumberGenerator* rng_in,
                                                                                   data_in,
                                                                                   evaluate_log_prior_in,
                                                                                   evaluate_log_likelihood_in,
-                                                                                  TRUE);
+                                                                                  true);
   
   PowerFunctionPtr power = annealing_power;
   
@@ -95,7 +95,7 @@ SMCGeneric::SMCGeneric(RandomNumberGenerator* rng_in,
                                                                                    seed_in,
                                                                                    data_in,
                                                                                    evaluate_log_proposal_in,
-                                                                                   TRUE);
+                                                                                   true);
   
   PowerFunctionPtr second_power = annealing_one_minus_power;
   
@@ -115,7 +115,7 @@ SMCGeneric::SMCGeneric(RandomNumberGenerator* rng_in,
   this->particle_simulator.reset(new ParameterParticleSimulator(proposal,
                                                             likelihood_estimators));
   
-  if (parallel_in==TRUE)
+  if (parallel_in==true)
   {
   }
   else

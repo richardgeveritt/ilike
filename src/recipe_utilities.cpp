@@ -3,6 +3,7 @@
 #include <thread>
 #include "recipe_internal.h"
 #include "rqmc_points.h"
+#include "core_functions.h"
 
 // Start-of-run notes (dev/plan.md 3.11): each printed once per run, as a
 // message (suppressMessages() hides them) — inner algorithms repeated them
@@ -40,8 +41,7 @@ void ilike::inform_from_run(const std::string &note)
   inform_once(note);
 }
 
-// [[Rcpp::export]]
-void reset_informs()
+void ilike::reset_informs()
 {
   informed_notes().clear();
 }
@@ -477,7 +477,7 @@ std::vector<size_t> get_enk_likelihood_indices(const RecipeValue &model,
         std::vector<double> indices;
 
         RecipeValue index_info_value = current_method["enk_likelihood_index"];
-        indices = Rcpp::as<std::vector<double>>((index_info_value).function_pointer<NumericVectorPtr>()());
+        indices = numbers_from((index_info_value).function_pointer<NumericVectorPtr>());
 
         enk_likelihood_indices.reserve(indices.size());
         for (size_t j = 0; j < indices.size(); ++j) {
@@ -666,12 +666,10 @@ void check_section_keys(const RecipeValue &model, const std::string &who)
     {"unadjusted_proposal", "move"}, {"smc_kernel", "kernel"}, {"ode_solver", "solver"}, {"dc_tree", "tree"},
     {"enk_likelihood_index", "likelihood"}};
   auto word = [&](const std::string &key) { auto found = words.find(key); return (found == words.end()) ? key : found->second; };
+  // (what the front end's own code read: it puts the names in the recipe that it gives the engine)
   std::vector<std::string> in_r;
-  {
-    Rcpp::Environment package = Rcpp::Environment::namespace_env("ilike");
-    Rcpp::Function read = package["section_entries_read_in_r"];
-    in_r = Rcpp::as<std::vector<std::string>>(read());
-  }
+  if (model.contains("ilike_read_by_front_end"))
+    in_r = model["ilike_read_by_front_end"].as_strings();
   auto read_in_r = [&](const std::string &key) { return std::find(in_r.begin(), in_r.end(), key) != in_r.end(); };
   std::set<std::string> unread;
   if (!model["ilike_section_keys"].is_null())

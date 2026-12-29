@@ -592,10 +592,10 @@ Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp:
   // (dev/algorithms/smc.md MIS-5) iterations = T with adapt = means | amis:
   // T runs, the proposal adapted between them
   if (model.contains("is_iterations") && (model["is_iterations"].as_double() > 1.0)) {
-    Rcpp::NumericVector iterated = run_iterated_importance_sampling(alg, model, results_name_in);
+    const RecipeValue iterated = run_iterated_importance_sampling(alg, model, results_name_in);
     warn_if_nan_weights();
     warn_if_parallel_refused(alg);
-    return iterated;
+    return result_to_R(iterated);
   }
   check_section_keys(model, "IS");
   SMCOutput *output = alg->run();
@@ -2143,7 +2143,7 @@ Rcpp::NumericVector do_dc_smc(
   std::unique_ptr<SMCOutput> output_owner(output);
   warn_if_nan_weights();
   Rcpp::NumericVector result = evidence_result(output);
-  result.attr("nodes") = tree.nodes_table(output->log_likelihood);
+  result.attr("nodes") = table_to_R(tree.nodes_table(output->log_likelihood));
   return result;
 }
 
@@ -2160,7 +2160,7 @@ Rcpp::DataFrame do_dc_tree(const Rcpp::List &model_R, const Rcpp::List &paramete
   DCSMC tree(&rng, &seed, &the_data, model, parameters, Parameters(), 1, RecipeValue::list(), RecipeValue::list(),
              RecipeValue::list(), RecipeValue::list());
   tree.prepare();
-  return tree.nodes_table(NA_REAL);
+  return table_to_R(tree.nodes_table(missing_number()));
 }
 
 // for write_algorithm(): the same table for a tree inside a factor (integrate
@@ -2178,7 +2178,7 @@ Rcpp::DataFrame do_dc_tree_given(const Rcpp::List &model_R, const Rcpp::List &pa
              RecipeValue::list(), RecipeValue::list());
   tree.set_fit_draws(2);
   tree.prepare(&given);
-  return tree.nodes_table(NA_REAL);
+  return table_to_R(tree.nodes_table(missing_number()));
 }
 
 // (WS, dev/algorithms/state-space.md) controlled(warm_start = …)
@@ -3414,7 +3414,14 @@ Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const R
   Rcpp::NumericVector result = Rcpp::NumericVector::create(output->log_likelihood);
   // (QM-13) the smoothed members
   if (alg->keeps_smoother())
-    result.attr("smoothed") = alg->smoothed_array(*output);
+  {
+    const std::vector<size_t> sizes = alg->smoothed_sizes(*output);
+    Rcpp::NumericVector smoothed(sizes[0]*sizes[1]*sizes[2]);
+    alg->write_smoothed(*output, smoothed.begin());
+    smoothed.attr("dim") = Rcpp::IntegerVector::create(int(sizes[0]), int(sizes[1]), int(sizes[2]));
+    smoothed.attr("dimnames") = Rcpp::List::create(R_NilValue, R_NilValue, Rcpp::wrap(alg->smoothed_columns(*output)));
+    result.attr("smoothed") = smoothed;
+  }
 
   delete output;
   delete alg;
@@ -4785,14 +4792,6 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                       Rcpp::Named("subsample_chains") = subsample_chains,
                       Rcpp::Named("subsample_message") = subsample_message);
 }
-
-// Record R's main thread when the package is loaded, for the interrupt
-// checks (check_interrupt in chunk_parallel.h; dev/plan.md 3.11).
-// [[Rcpp::init]]
-void ilike_record_main_thread(DllInfo* dll) {
-  ilike::ilike_main_thread() = std::this_thread::get_id();
-}
-
 
 // Draws from the simulator of an unnormalised distribution (dev/plan.md
 // 3.20, S3): method "exact" (coupling from the past) or "sweeps" (that many

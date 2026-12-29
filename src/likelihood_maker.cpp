@@ -401,8 +401,8 @@ namespace ilike
                                     prior_in,
                                     transition_model_in,
                                     measurement_covariance_estimators_in,
-                                    TRUE,
-                                    TRUE,
+                                    true,
+                                    true,
                                     parallel_in,
                                     grain_size_in,
                                     "");

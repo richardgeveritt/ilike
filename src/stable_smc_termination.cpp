@@ -59,8 +59,8 @@ bool StableSMCTermination::terminate(double score)
     this->counter = 0;
   
   if (this->counter >= this->number_in_a_row)
-    return TRUE;
+    return true;
   else
-    return FALSE;
+    return false;
 }
 }

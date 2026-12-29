@@ -286,7 +286,9 @@ typedef VectorParameterMap::const_iterator vector_parameter_const_iterator;
 typedef AnyParameterMap::iterator any_parameter_iterator;
 typedef AnyParameterMap::const_iterator any_parameter_const_iterator;
 
+#ifndef ILIKE_WITHOUT_R
 RCPP_EXPOSED_CLASS(Parameters)
+#endif
 
 using boost::any_cast;
 
@@ -759,9 +761,9 @@ inline Parameters *Parameters::duplicate() const
 inline bool Parameters::is_empty() const
 {
   if ((this->vector_parameters.size() == 0) && (this->any_parameters.size() == 0))
-    return TRUE;
+    return true;
   else
-    return FALSE;
+    return false;
 }
 
 inline arma::colvec Parameters::get_colvec(const std::string &variable) const

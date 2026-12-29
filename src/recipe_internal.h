@@ -6,7 +6,7 @@
 // parameters and settings), recipe_factors.cpp (factors, likelihood
 // estimators, transition models), recipe_mcmc.cpp (proposals, MCMC moves,
 // SMC settings) and algorithm_interface.cpp (algorithms and the functions
-// exported to R). dev/plan.md 3.5, CH4.
+// that run them). dev/plan.md 3.5, CH4.
 
 #include "discrepancy.h"
 #include <set>
@@ -325,7 +325,6 @@ EnsembleKalmanInversion *get_enki( RandomNumberGenerator *rng, Data *the_data, c
 KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t kf_iterations_to_store, bool write_to_file_at_each_iteration, const std::string &results_name_in);
 EnsembleKalmanFilter *get_ensemble_kalman_filter( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_ensemble_members, EnsembleShifter *shifter, size_t enk_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
 ParticleFilter *get_particle_filter( RandomNumberGenerator *rng, Data *the_data, const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters, size_t number_of_particles, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t *seed, std::deque<Data> &data_created_in_get_likelihood_estimators, std::deque<Data> &data_created_in_get_measurement_covariance_estimators);
-void ilike_record_main_thread(DllInfo* dll);
 // (dev/plan.md 3.22 U4) the general engine of an unnormalised distribution written as a block
 // (C316) the functions of a jump move: kind "rj" (the user's) or "birth_death" (built in)
 InvolutionFunctions *read_involution_functions(const RecipeValue &settings, const std::string &kind, const Data *data);

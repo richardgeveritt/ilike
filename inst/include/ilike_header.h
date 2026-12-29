@@ -158,6 +158,7 @@ typedef double (*PowerFunctionPtr)(const Parameters &current_state,
 
 
 
+#ifndef ILIKE_WITHOUT_R // (types and functions of R's; the engine uses none of them)
 typedef double (*EstimateLogLikelihoodPtr)(const Rcpp::List &inputs, const Rcpp::List &observed_data, const Rcpp::List &auxiliary_variables);
 
 //typedef List (*SimulateModelPtr)(const List &inputs, const List &observed_data);
@@ -165,6 +166,7 @@ typedef double (*EstimateLogLikelihoodPtr)(const Rcpp::List &inputs, const Rcpp:
 typedef Rcpp::List (*SimulateAuxiliaryVariablesPtr)(const Rcpp::List &inputs, const Rcpp::List &observed_data);
 
 typedef Rcpp::XPtr<EstimateLogLikelihoodPtr> (*SetupLikelihoodEstimatorPtr)(const Rcpp::List &inputs, const Rcpp::List &auxiliary_variables);
+#endif
 
 typedef double (*EvaluateLogABCKernelPtr)(const arma::colvec &simulated_stats,
                                           const arma::colvec &observed_stats,
@@ -172,11 +174,29 @@ typedef double (*EvaluateLogABCKernelPtr)(const arma::colvec &simulated_stats,
 
 //typedef arma::colvec (*SummaryStatisticsPtr)(const List &observed_data);
 
+#ifndef ILIKE_WITHOUT_R
 typedef Rcpp::List (*GetDataFromSimulationPtr)(const Rcpp::List &simulation);
+#endif
 
 typedef Data (*DataPtr)();
 
+// a model's function that returns numbers (a factor index, the weights of a
+// sweep). The C++ made for a model in R returns R's vector
+#ifdef ILIKE_WITHOUT_R
+typedef std::vector<double> (*NumericVectorPtr)();
+#else
 typedef Rcpp::NumericVector (*NumericVectorPtr)();
+#endif
+
+// The numbers it returns, whichever its type: the engine calls it only so.
+inline std::vector<double> numbers_from(NumericVectorPtr f)
+{
+#ifdef ILIKE_WITHOUT_R
+  return f();
+#else
+  return Rcpp::as<std::vector<double>>(f());
+#endif
+}
 
 typedef std::string (*StringPtr)();
 
@@ -272,6 +292,9 @@ typedef std::string (*StringPtr)();
 // List get_data_from_simulation_cpp(const SEXP &get_data_from_simulation_SEXP,
 //                                            const List &simulation);
 
+// The function that one of R's external pointers holds (nothing in the package
+// calls these: recipe_from_r.cpp reads the pointers).
+#ifndef ILIKE_WITHOUT_R
 inline EvaluateLogDistributionPtr load_evaluate_log_distribution(const SEXP &evaluate_log_distribution_SEXP)
 {
   Rcpp::XPtr<EvaluateLogDistributionPtr> evaluate_log_distribution_XPtr(evaluate_log_distribution_SEXP);
@@ -515,6 +538,7 @@ inline std::string load_string(const SEXP &string_SEXP)
   //return Parameters();
   return (*string_XPtr)();
 }
+#endif
 
 // // [[Rcpp::export]]
 // List simulate_distribution_cpp(const SEXP &simulate_distribution_SEXP)
